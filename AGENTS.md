@@ -68,7 +68,9 @@ request determines scope; a plan or skill never supplies deployment permission.
 - `origin`: the Pingufunk Forgejo repository; `github`: the public
   `superions/pingufunk` export; `upstream`: `rundfunkarr/rundfunkarr`.
 - Protect Pingufunk's shipped contracts on `main`; upstream parity is not a gate.
-  Work on focused `codex/<topic>` branches.
+  **Work directly on `main` by default** (user decision 2026-12-05). Use
+  separate topic branches (`codex/<topic>`) only in explicitly justified
+  exceptions or on explicit user request.
 - Prefer small, coherent commits and causal regression tests.
 - Follow `CONTRIBUTING.md`: German documentation, English code/comments and
   Conventional Commit messages. The user-facing README is explicitly maintained
@@ -76,9 +78,10 @@ request determines scope; a plan or skill never supplies deployment permission.
 - Do not push to upstream or open upstream issues/PRs without user direction.
 - Preserve unrelated dirty work. Do not reset, clean, force-push or rewrite
   published history to simplify a task. Inspect branch, remotes and changes first.
-- Commit and push coherent completed checkpoints to the own Forgejo topic branch
-  during long implementation tasks. A pushed checkpoint is not a release,
-  deployment or proof that another checkout or served bundle changed.
+- Commit and push coherent completed checkpoints directly to `origin/main`
+  (or the active exception branch when explicitly used) during long
+  implementation tasks. A pushed checkpoint is not a release, deployment or
+  proof that another checkout or served bundle changed.
 - Generate Prisma clients and other generated artifacts with their actual tools;
   do not hand-edit them. Inspect staged paths for local config, audit artifacts
   and database dumps before committing.

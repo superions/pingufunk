@@ -98,8 +98,10 @@ unberührt.
 - **Umsetzungsregel:** Beginn beim ersten offenen Punkt entlang der
   Abhängigkeitskette; ein Punkt gilt erst als `[x]`, wenn Producer und Consumer
   gemeinsam umgestellt sind, ein Owner-Review ohne offene Findings erfolgt ist
-  und alle binären Abnahmekriterien grün sind. Kohärente abgeschlossene
-  Checkpoints auf den eigenen Forgejo-Topic-Branch (`origin`) pushen.
+  und alle binären Abnahmekriterien grün sind. **Arbeit erfolgt standardmäßig
+  direkt auf `main`** (Nutzerentscheidung 2026-12-05; eigene Branches nur in
+  begründeten Ausnahmefällen); kohärente abgeschlossene Checkpoints direkt auf
+  `origin/main` pushen.
 
 ### Phasen-Übersicht und Abhängigkeiten
 
@@ -119,8 +121,7 @@ alle folgenden Wrapper-, Matrix- und Stack-Upgrades direkt auf dieser Basis
 entstehen.
 
 - [ ] **M1.1 — Node 26 LTS und Yarn `4.19.0` (`nodeLinker: node-modules`, Corepack) durchgängig einführen.**
-      Voraussetzung: keine (sauberer Topic-Branch ab aktuellem `codex/architecture-overhaul`
-      bzw. nach Merge von `A5.5`/`A5.6`).
+      Voraussetzung: keine (direkte Arbeit auf `main`).
       Owner: `package.json`, neu `.node-version`, neu `.yarnrc.yml`, neu `yarn.lock`,
       neu `scripts/tooling/verify-toolchain.sh`, `Dockerfile`, `.dockerignore`,
       `.gitignore`, `.husky/pre-commit`, `.forgejo/workflows/ci.yml`,
