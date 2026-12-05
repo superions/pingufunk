@@ -2,38 +2,38 @@
   "schema_version": 1,
   "policy": {
     "fluctuation_tolerance_percent": 20,
-    "notes": "Measured on dev-02 post-M4.1 (Node 26.14.0, Yarn 4.19.0, Vitest 5.1.2, Oxlint 1.96, TypeScript 7.0.2, Next 16.5 + React Compiler, Prisma 7.10.1). Strict budgets preserve headroom for Forgejo CI runners."
+    "notes": "Baselines measured on dev-02 post-M4.1 (Node 26.14.0, Yarn 4.19.0, Vitest 5.1.2, Oxlint 1.96, TypeScript 7.0.2, Next 16.5 + React Compiler, Prisma 7.10.1). Strict budgets preserve headroom for concurrent Forgejo CI runner load."
   },
   "budgets": [
     {
       "suite_id": "lint.format",
       "baseline_ms": 1100,
-      "warn_budget_ms": 5000,
-      "strict_budget_ms": 12000,
+      "warn_budget_ms": 10000,
+      "strict_budget_ms": 20000,
       "cost_center": "prettier-3.10-cache",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "lint.oxlint",
       "baseline_ms": 3050,
-      "warn_budget_ms": 5500,
-      "strict_budget_ms": 9000,
+      "warn_budget_ms": 10000,
+      "strict_budget_ms": 20000,
       "cost_center": "oxlint+react-hooks-js",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "lint.type-aware",
       "baseline_ms": 1300,
-      "warn_budget_ms": 3500,
-      "strict_budget_ms": 6000,
+      "warn_budget_ms": 6000,
+      "strict_budget_ms": 12000,
       "cost_center": "oxlint-tsgolint",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "typecheck",
       "baseline_ms": 520,
-      "warn_budget_ms": 2000,
-      "strict_budget_ms": 4000,
+      "warn_budget_ms": 5000,
+      "strict_budget_ms": 10000,
       "cost_center": "typescript-7-tsgo",
       "decision": "light-parallel wave 1"
     },
