@@ -1,7 +1,7 @@
 import type { ApiResultItem, TvdbData } from "@/types";
 import type { MediathekProgrammeBinding } from "../mediathek-programme";
 import { unknownJobMediaExpectations } from "../media-expectations";
-import { mediaSourceIdentity } from "@/services/source-audio";
+import { mediaSourceIdentity } from "@/sources/enrichment-store";
 
 export const programmeBinding: MediathekProgrammeBinding = {
   website: "https://example.invalid/programmes/solstice",

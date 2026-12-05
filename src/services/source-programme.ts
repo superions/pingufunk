@@ -10,7 +10,7 @@ import { type MediaExpectations, parseMediaExpectations } from "@/lib/media-expe
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { parseEpisodeFromTitle } from "./newznab";
 import { classifyLanguageEdition } from "./language-editions";
-import { mediaSourceIdentity } from "./source-audio";
+import { mediaSourceIdentity } from "@/sources/enrichment-store";
 
 type ProgrammeExpectations = Extract<MediaExpectations, { version: 6 | 7 }>;
 const normalized = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");

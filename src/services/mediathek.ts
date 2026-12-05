@@ -9,7 +9,7 @@ import {
   searchCacheContext,
   RSS_SYNC_CANDIDATE_LIMIT,
 } from "./content-search";
-import { enrichTvCandidates } from "./source-audio";
+import { enrichTvCandidates } from "@/sources/registry";
 import { getBaseShowForSonarrRss, getShowInfoByTvdbId } from "./shows";
 import { getSonarrRssMatches } from "./sonarr-rss";
 import { matchSonarrEpisodes } from "./sonarr-matcher";

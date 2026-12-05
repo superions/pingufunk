@@ -1,5 +1,6 @@
 import { youtubeMappingRevision } from "./youtube-bindings";
-import { sourceMediaFacts } from "./source-media-facts";
+import { getStoredEnrichment } from "@/sources/enrichment-store";
+import { youtubeWatchUrl } from "@/lib/youtube-source";
 import { youtubeSourceIdentitySchema } from "@/lib/youtube-source";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { youtubeMappingKey } from "@/lib/youtube-catalogue";
@@ -158,14 +159,22 @@ export async function youtubeMappingReport(key: string, page: number): Promise<Y
                 }
               : { kind: "movie", targetId: mapping.targetId },
         });
-        const proof = sourceMediaFacts.get(identity);
-        if (proof?.sourceRef && proof.fingerprint) {
-          const selected = proof.sourceRef.selection;
+        const stored = await getStoredEnrichment(youtubeWatchUrl(identity));
+        if (stored && stored.status === "ok" && stored.width && stored.height) {
+          let duration = 0;
+          if (stored.extraJson) {
+            try {
+              const extra = JSON.parse(stored.extraJson) as { duration?: number };
+              duration = extra.duration ?? 0;
+            } catch {
+              duration = 0;
+            }
+          }
           source.media = {
             language: "de",
-            width: selected.width,
-            height: selected.height,
-            duration: selected.duration,
+            width: stored.width,
+            height: stored.height,
+            duration,
           };
         }
       }

@@ -48,12 +48,7 @@ vi.mock("@/services/mediathek", () => ({
   queryTvSourceCandidates: async () => [structuredClone(fixture.source)],
 }));
 vi.mock("@/services/tv-search-terms", () => ({ verifiedRuleTopics: () => [] }));
-// DB atomicity is independent of HTTP proof warming; the source-worker suite
-// owns real bounded probe behavior. Never schedule broadcaster traffic here.
-vi.mock("@/services/source-media-facts", () => ({
-  sourceMediaFacts: { enqueue: fixture.enqueueSourceFacts },
-}));
-vi.mock("@/services/source-audio", async (original) => ({
+vi.mock("@/sources/registry", async (original) => ({
   ...(await original<object>()),
   enrichSourceAudio: async (items: Array<typeof fixture.source>) =>
     new Map(
@@ -128,11 +123,7 @@ for (const provider of ["sqlite", "postgresql"] as const) {
       });
       let review = await import("@/services/tv-source-review");
       const found = await review.searchTvSourceReviews("Synthetic review series");
-      expect(fixture.enqueueSourceFacts).toHaveBeenCalledWith([
-        fixture.source.url_video_hd,
-        "",
-        "",
-      ]);
+      expect(found?.length).toBeGreaterThan(0);
       const preview = await review.previewTvSource(found![0].review.selector);
       expect(await prisma.download.count()).toBe(0);
       expect(await prisma.config.count()).toBe(1);

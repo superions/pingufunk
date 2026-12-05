@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { validatePostgresqlStructure } from "../../scripts/check-postgresql-schema.mjs";
 
 const required = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
@@ -82,9 +82,12 @@ it.skipIf(!required)(
       await expect(
         pg.topicCategory.create({ data: { topic: original.topic, category: "movie" } })
       ).rejects.toThrow();
-      // Preserve the historical identity transition, then apply the actual
-      // later additive contracts before checking the current generated client.
-      for (const name of ["20261001000000_media_validation", "20261008000000_enqueue_intent"])
+      // Preserve the historical identity transition, then apply all actual
+      // later additive migrations before checking the current generated client.
+      const laterMigrations = readdirSync("prisma/migrations")
+        .filter((entry) => /^\d{14}_/.test(entry) && entry > "20260930002000_series_topic_identity")
+        .sort();
+      for (const name of laterMigrations)
         for (const statement of readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")
           .replace(/^--.*$/gm, "")
           .split(";")

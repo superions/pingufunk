@@ -99,10 +99,11 @@ docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_
   -c 'CREATE SCHEMA p17_source_workers AUTHORIZATION pingufunk_qa_runtime' \
   -c 'CREATE SCHEMA hls_progress AUTHORIZATION pingufunk_qa_runtime' \
   -c 'CREATE SCHEMA p2_metadata AUTHORIZATION pingufunk_qa_runtime' \
+  -c 'CREATE SCHEMA p3_sources AUTHORIZATION pingufunk_qa_runtime' \
   -c 'GRANT CONNECT ON DATABASE pingufunk_qa TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE ON SCHEMA public TO pingufunk_qa_runtime' \
   -c 'GRANT SELECT ON TABLE "_prisma_migrations" TO pingufunk_qa_runtime' \
-  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "MigrationCheckpoint" TO pingufunk_qa_runtime' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "SourceEnrichment", "MigrationCheckpoint" TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO pingufunk_qa_runtime' \
   >/dev/null
 docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_qa \
@@ -120,7 +121,7 @@ PINGUFUNK_REQUIRE_PG_TESTS=1 \
 PINGUFUNK_REQUIRE_PG_TESTS=1 \
   PINGUFUNK_TEST_DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
   DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
-  npx vitest run tests/integration/media-expectations-runtime.test.ts tests/integration/tv-source-review-runtime.test.ts tests/integration/tv-delivery-runtime.test.ts
+  npx vitest run tests/integration/media-expectations-runtime.test.ts tests/integration/tv-source-review-runtime.test.ts tests/integration/sources-enrichment-runtime.test.ts
 
 PINGUFUNK_REQUIRE_PG_TESTS=1 \
   PINGUFUNK_TEST_DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \

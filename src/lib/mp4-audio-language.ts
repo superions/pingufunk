@@ -1,4 +1,4 @@
-import { isArteProgressiveUrl } from "./arte-media-url";
+import { isArteProgressiveUrl } from "@/sources/arte";
 import { readBoundedProviderBytes } from "./bounded-provider-json";
 import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";

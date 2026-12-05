@@ -29,7 +29,7 @@ it("keeps generated domain contracts equal across both clients", () => {
   expect(domain(SqlitePrisma.dmmf.datamodel.models)).toEqual(
     domain(PgPrisma.dmmf.datamodel.models)
   );
-  expect(SqlitePrisma.dmmf.datamodel.models).toHaveLength(11);
+  expect(SqlitePrisma.dmmf.datamodel.models).toHaveLength(12);
 });
 
 function modelNames(schema: string): string[] {
@@ -55,7 +55,7 @@ describe("PostgreSQL schema lineage", () => {
     expect(schema).toContain('provider = "postgresql"');
     expect(lock).toContain('provider = "postgresql"');
     expect(legacy).toContain('provider = "sqlite"');
-    expect(modelNames(schema)).toHaveLength(12);
+    expect(modelNames(schema)).toHaveLength(13);
     for (const model of modelNames(schema)) {
       expect(allMigrationsSql).toContain(`CREATE TABLE "${model}"`);
     }
@@ -110,6 +110,7 @@ it.skipIf(!required)("checks the applied PostgreSQL catalog, types and relations
         "ArrSeries",
         "ArrEpisode",
         "ArrMovie",
+        "SourceEnrichment",
         "_prisma_migrations",
         "MigrationCheckpoint",
       ])

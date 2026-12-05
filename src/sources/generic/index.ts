@@ -1,0 +1,45 @@
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
+import type { ApiResultItem } from "@/types";
+import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+
+/**
+ * Fallback source module for ZDF, 3sat, ORF, KiKA, Phoenix, etc.
+ * Uses catalogue metadata plus optional bounded MP4 header probing (audio language + video dimensions).
+ */
+export const genericSource: SourceModule = {
+  id: "generic",
+  name: "Mediathek Generic",
+  description: "ZDF, 3sat, ORF, KiKA, Phoenix und weitere Mediathek-Sender (MP4-Header-Probing)",
+  supportsStreaming: false,
+  matches(_item: ApiResultItem): boolean {
+    return true;
+  },
+  async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
+    const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
+    const probeTarget = urls.find((url) => isProbeableMp4(url));
+    if (!probeTarget) return null;
+
+    const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 4_000);
+    const facts = await probeMp4MediaFacts(probeTarget, budget, true, undefined, ctx.signal);
+    const dim = facts.videoDimensions;
+    return {
+      sourceModule: "generic",
+      audioLanguage: facts.audioLanguage ?? item.audioLanguage ?? null,
+      originalVersion: item.originalVersion ?? false,
+      audioDescription: item.audioDescription ?? false,
+      signLanguage: item.signLanguage ?? false,
+      clearSpeech: item.clearSpeech ?? false,
+      width: dim?.width ?? null,
+      height: dim?.height ?? null,
+      ...(dim ? { videoDimensions: [{ url: probeTarget, ...dim }] } : {}),
+      status: "ok",
+    };
+  },
+  async isEnabled() {
+    return true;
+  },
+  async getStatus() {
+    return { enabled: true, healthy: true };
+  },
+};

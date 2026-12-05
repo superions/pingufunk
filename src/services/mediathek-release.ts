@@ -4,7 +4,7 @@ import type { ApiResultItem, MatchedEpisodeInfo, NewznabItem, TmdbMovieData } fr
 import type { QualityPreference } from "./newznab";
 import { generateRssItems, generateGenericRssItems, generateMatchedMovieRssItems } from "./newznab";
 import { getConfiguredLanguagePolicy } from "./content-search";
-import { enrichTvMatches, enrichSourceAudio } from "./source-audio";
+import { enrichTvMatches, enrichSourceAudio } from "@/sources/registry";
 import { selectLanguageVariants } from "./language-editions";
 import type { MovieMatchResult } from "./movie-matcher";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";

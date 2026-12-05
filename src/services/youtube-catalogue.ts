@@ -246,8 +246,8 @@ export async function saveYoutubeCatalogue(input: YoutubeSave): Promise<YoutubeS
   }
   runtime.controller?.abort();
   clearSettingsCache();
-  const { sourceMediaFacts } = await import("./source-media-facts");
-  sourceMediaFacts.invalidateYoutube();
+  const { clearEnrichmentMemoryState } = await import("@/sources/enrichment-store");
+  clearEnrichmentMemoryState();
   // Independent database readback; a lost acknowledgement is never retried automatically.
   const confirmed = await youtubeCatalogueSnapshot();
   if (

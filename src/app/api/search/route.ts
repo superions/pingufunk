@@ -11,8 +11,8 @@ import {
   type ContentSearchWindow,
 } from "@/services/content-search";
 import { selectLanguageVariants } from "@/services/language-editions";
-import { enrichSourceAudio } from "@/services/source-audio";
-import { arteVideoId } from "@/services/arte-editions";
+import { enrichSourceAudio } from "@/sources/registry";
+import { arteVideoId } from "@/sources/arte";
 import { eligibleRenditionItem, selectRenditions } from "@/services/rendition-quality";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/services/ui-nzb";
 import type { ApiResultItem, UiNzbDownloads, UiSearchCoverage } from "@/types";

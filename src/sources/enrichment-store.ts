@@ -1,0 +1,175 @@
+import { createHash } from "node:crypto";
+import { prisma } from "@/lib/db";
+import { writesEnabled } from "@/lib/write-gate";
+import { logger } from "@/lib/logger";
+import { stableUrlIdentity } from "@/services/language-editions";
+import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/youtube-source";
+import type { SourceFacts, SourceModuleId } from "./types";
+
+const DEFAULT_ENRICHMENT_TTL_SECONDS = 6 * 60 * 60; // 6 hours
+const NEGATIVE_COOLDOWN_MS = 60_000;
+
+const negativeCooldowns = new Map<string, number>();
+
+export function clearEnrichmentMemoryState(): void {
+  negativeCooldowns.clear();
+}
+
+export function isInNegativeCooldown(urlHash: string): boolean {
+  const until = negativeCooldowns.get(urlHash);
+  if (!until) return false;
+  if (Date.now() < until) return true;
+  negativeCooldowns.delete(urlHash);
+  return false;
+}
+
+export function markNegativeCooldown(urlHash: string, ms = NEGATIVE_COOLDOWN_MS): void {
+  negativeCooldowns.set(urlHash, Date.now() + ms);
+  if (negativeCooldowns.size > 2048) {
+    const oldest = negativeCooldowns.keys().next().value;
+    if (oldest) negativeCooldowns.delete(oldest);
+  }
+}
+
+/** Stable URL identity hash stripped of short-lived query tokens (e.g. Akamai signatures). */
+export function urlIdentityHash(url: string): string {
+  return createHash("sha256").update(stableUrlIdentity(url)).digest("hex");
+}
+
+/** Canonical media identity shared across NZB/JobSpec and SourceEnrichment. */
+export function mediaSourceIdentity(url: string, source?: YoutubeSourceReference): string {
+  if (source) return createHash("sha256").update(youtubeRenditionIdentity(source)).digest("hex");
+  return urlIdentityHash(url);
+}
+
+export interface StoredEnrichmentRow {
+  urlHash: string;
+  sourceModule: SourceModuleId;
+  audioLanguage: string | null;
+  originalVersion: boolean;
+  audioDescription: boolean;
+  signLanguage: boolean;
+  clearSpeech: boolean;
+  width: number | null;
+  height: number | null;
+  availableUntil: Date | null;
+  extraJson: string | null;
+  status: "ok" | "unavailable" | "error";
+  enrichedAt: Date;
+  expiresAt: Date;
+}
+
+function mapRow(row: {
+  urlHash: string;
+  sourceModule: string;
+  audioLanguage: string | null;
+  originalVersion: boolean;
+  audioDescription: boolean;
+  signLanguage: boolean;
+  clearSpeech: boolean;
+  width: number | null;
+  height: number | null;
+  availableUntil: Date | null;
+  extraJson: string | null;
+  status: string;
+  enrichedAt: Date;
+  expiresAt: Date;
+}): StoredEnrichmentRow {
+  return {
+    ...row,
+    sourceModule: (["ard", "arte", "srf", "youtube", "generic"].includes(row.sourceModule)
+      ? row.sourceModule
+      : "generic") as SourceModuleId,
+    status: (["ok", "unavailable", "error"].includes(row.status) ? row.status : "ok") as
+      | "ok"
+      | "unavailable"
+      | "error",
+  };
+}
+
+export async function getStoredEnrichment(url: string): Promise<StoredEnrichmentRow | null> {
+  if (!url) return null;
+  const hash = urlIdentityHash(url);
+  try {
+    const row = await prisma.sourceEnrichment.findUnique({ where: { urlHash: hash } });
+    if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+    return mapRow(row);
+  } catch {
+    return null;
+  }
+}
+
+export async function getStoredEnrichments(
+  urls: string[]
+): Promise<Map<string, StoredEnrichmentRow>> {
+  const result = new Map<string, StoredEnrichmentRow>();
+  const uniqueHashes = [...new Set(urls.filter(Boolean).map(urlIdentityHash))];
+  if (uniqueHashes.length === 0) return result;
+  try {
+    const now = new Date();
+    const rows = await prisma.sourceEnrichment.findMany({
+      where: {
+        urlHash: { in: uniqueHashes },
+        expiresAt: { gt: now },
+      },
+    });
+    for (const row of rows) {
+      result.set(row.urlHash, mapRow(row));
+    }
+  } catch {
+    /* Return empty map when DB table is unavailable in isolated unit tests. */
+  }
+  return result;
+}
+
+/** Persist enrichment facts under strict writesEnabled() guard so read-only startups never fail. */
+export async function saveStoredEnrichment(
+  url: string,
+  facts: SourceFacts,
+  ttlSeconds = DEFAULT_ENRICHMENT_TTL_SECONDS
+): Promise<void> {
+  if (!writesEnabled() || !url) return;
+  const urlHash = urlIdentityHash(url);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + Math.max(60, ttlSeconds) * 1000);
+  try {
+    await prisma.sourceEnrichment.upsert({
+      where: { urlHash },
+      create: {
+        urlHash,
+        sourceModule: facts.sourceModule,
+        audioLanguage: facts.audioLanguage,
+        originalVersion: facts.originalVersion,
+        audioDescription: facts.audioDescription,
+        signLanguage: facts.signLanguage,
+        clearSpeech: facts.clearSpeech,
+        width: facts.width ?? null,
+        height: facts.height ?? null,
+        availableUntil: facts.availableUntil ?? null,
+        extraJson: facts.extraJson ?? null,
+        status: facts.status,
+        enrichedAt: now,
+        expiresAt,
+      },
+      update: {
+        sourceModule: facts.sourceModule,
+        audioLanguage: facts.audioLanguage,
+        originalVersion: facts.originalVersion,
+        audioDescription: facts.audioDescription,
+        signLanguage: facts.signLanguage,
+        clearSpeech: facts.clearSpeech,
+        width: facts.width ?? null,
+        height: facts.height ?? null,
+        availableUntil: facts.availableUntil ?? null,
+        extraJson: facts.extraJson ?? null,
+        status: facts.status,
+        enrichedAt: now,
+        expiresAt,
+      },
+    });
+  } catch {
+    logger.warn("Sources", "Failed to persist SourceEnrichment row", {
+      sourceModule: facts.sourceModule,
+    });
+  }
+}

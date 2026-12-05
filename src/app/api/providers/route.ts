@@ -1,24 +1,16 @@
 import { NextResponse } from "next/server";
-import { providerRegistry, initializeProviders } from "@/providers";
+import { getProvidersOverview } from "@/sources/registry";
+import { describeError, logger } from "@/lib/logger";
 
 /**
  * GET /api/providers - List all providers and their status
  */
 export async function GET() {
   try {
-    await initializeProviders();
-
-    const providerInfo = providerRegistry.getProviderInfo();
-    const statuses = await providerRegistry.getProvidersStatus();
-
-    const providers = providerInfo.map((info) => ({
-      ...info,
-      status: statuses[info.id],
-    }));
-
+    const providers = await getProvidersOverview();
     return NextResponse.json({ providers });
-  } catch {
-    console.error("Failed to get providers");
+  } catch (error) {
+    logger.error("Providers", "Failed to get providers overview", { ...describeError(error) });
     return NextResponse.json({ error: "Failed to get providers" }, { status: 500 });
   }
 }

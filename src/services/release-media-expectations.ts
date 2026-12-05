@@ -7,7 +7,7 @@ import {
 import { productSettingsContext } from "@/lib/product-settings-context";
 import { configuredSetting } from "@/lib/settings-schema";
 import { classifyLanguageEdition } from "./language-editions";
-import { mediaSourceIdentity } from "./source-audio";
+import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { renditionDimensions } from "./rendition-quality";
 import { youtubeSourceReferenceSchema, youtubeWatchUrl } from "@/lib/youtube-source";
 import { matchedRuntimeMinutes } from "@/lib/episode-scope";

@@ -3,7 +3,6 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { readYoutubeCatalogueIndex } from "@/services/youtube-catalogue";
 import { boundYoutubeItems } from "@/services/youtube-bindings";
 import type { ContentSearchAdapter, ContentSearchWindow } from "@/types/provider";
-import { sourceMediaFacts } from "@/services/source-media-facts";
 import type { ApiResultItem } from "@/types";
 import { youtubeMappingKey } from "@/lib/youtube-catalogue";
 let failureEpoch = 0;
@@ -11,7 +10,7 @@ export async function youtubeSearchContext(): Promise<unknown> {
   if ((await getSetting("provider.youtube.enabled")) !== "true") return null;
   try {
     const index = await readYoutubeCatalogueIndex();
-    return [index.revision, index.current, index.at, sourceMediaFacts.contextKey, failureEpoch];
+    return [index.revision, index.current, index.at, failureEpoch];
   } catch {
     return ["unavailable", failureEpoch];
   }
@@ -90,8 +89,8 @@ export const youtubeSearchAdapter: ContentSearchAdapter = {
         }
       }
       const offset = options.offset ?? 0;
-      const { enrichSourceAudio } = await import("@/services/source-audio");
-      const proven = await enrichSourceAudio(items.slice(0, 1000), budget, 4, true);
+      const { enrichSourceAudio } = await import("@/sources/registry");
+      const proven = await enrichSourceAudio(items.slice(0, 1000), budget);
       const ready = [...proven.values()].flat();
       return {
         items: ready.slice(offset, offset + size),

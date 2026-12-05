@@ -5,7 +5,7 @@ import { classifyLanguageEdition, isLanguageEditionVisible } from "./language-ed
 import { DEFAULT_LANGUAGE_POLICY, type LanguagePolicy } from "@/lib/language-policy";
 import type { ApiResultItem, MatchedEpisodeInfo, TvdbData } from "@/types";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "./ruleset-identity";
-import { arteVideoId } from "./arte-editions";
+import { arteVideoId } from "@/sources/arte";
 import { verifiedDurationCheck as sonarrDurationCheck } from "@/lib/verified-duration";
 import { recordDecision } from "@/server/decision-diagnostics";
 import { hasMediathekProgrammeBinding, matchBoundSourceEpisode } from "./source-programme";

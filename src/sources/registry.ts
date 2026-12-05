@@ -1,0 +1,428 @@
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
+import type { SourceAudioEvidence } from "@/lib/media-expectations";
+import { decisionFailure } from "@/server/decision-diagnostics";
+import { getSetting } from "@/lib/settings";
+import { isGermanLanguageCode, type LanguagePolicy } from "@/lib/language-policy";
+import { classifyLanguageEdition, selectLanguageVariants } from "@/services/language-editions";
+import { selectRenditions, type QualityPreference } from "@/services/rendition-quality";
+import type { ApiResultItem, MatchedEpisodeInfo } from "@/types";
+import { ardSource, ardEdition, getArdMedia, isArdProgressiveMp4 } from "./ard";
+import { arteSource, isArteProgressiveUrl, parseArteProgressiveEdition } from "./arte";
+import { srfSource } from "./srf";
+import { youtubeSource, verifyYoutubeAudio } from "./youtube";
+import { genericSource } from "./generic";
+import {
+  clearEnrichmentMemoryState,
+  getStoredEnrichments,
+  isInNegativeCooldown,
+  markNegativeCooldown,
+  mediaSourceIdentity,
+  saveStoredEnrichment,
+  urlIdentityHash,
+  type StoredEnrichmentRow,
+} from "./enrichment-store";
+import type { SourceEnrichmentContext, SourceFacts, SourceModule, SourceModuleId } from "./types";
+
+export { mediaSourceIdentity, urlIdentityHash, clearEnrichmentMemoryState };
+
+const DEFAULT_BATCH_CONCURRENCY = 5;
+const DEFAULT_ITEM_TIMEOUT_MS = 4_000;
+
+/** The 5 isolated source modules evaluated in specificity order behind the error firewall. */
+export const sourceModules: readonly SourceModule[] = [
+  ardSource,
+  arteSource,
+  srfSource,
+  youtubeSource,
+  genericSource,
+];
+
+export function getSourceModule(id: SourceModuleId): SourceModule {
+  const found = sourceModules.find((mod) => mod.id === id);
+  if (!found) throw new Error(`Unknown source module: ${id}`);
+  return found;
+}
+
+export function selectSourceModule(item: ApiResultItem): SourceModule {
+  return sourceModules.find((mod) => mod.matches(item)) ?? genericSource;
+}
+
+function primaryItemUrl(item: ApiResultItem): string {
+  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
+}
+
+function applyStoredFacts(
+  item: ApiResultItem,
+  row: StoredEnrichmentRow,
+  url: string
+): ApiResultItem {
+  const dimensions =
+    row.width && row.height && url ? [{ url, width: row.width, height: row.height }] : undefined;
+  let extra: {
+    sourceRef?: ApiResultItem["sourceRef"];
+    renditions?: ApiResultItem["sourceRenditions"];
+    fingerprint?: string;
+    duration?: number;
+  } | null = null;
+  if (row.extraJson) {
+    try {
+      extra = JSON.parse(row.extraJson);
+    } catch {
+      extra = null;
+    }
+  }
+  const ytRef = extra?.sourceRef && "selection" in extra.sourceRef ? extra.sourceRef : undefined;
+  return {
+    ...item,
+    ...(row.audioLanguage ? { audioLanguage: row.audioLanguage } : {}),
+    ...(row.originalVersion ? { originalVersion: true } : {}),
+    ...(row.audioDescription ? { audioDescription: true } : {}),
+    ...(row.signLanguage ? { signLanguage: true } : {}),
+    ...(row.clearSpeech ? { clearSpeech: true } : {}),
+    ...(dimensions && !item.sourceVideoDimensions?.length
+      ? { sourceVideoDimensions: dimensions }
+      : {}),
+    ...(ytRef
+      ? {
+          sourceRef: ytRef,
+          ...(extra?.renditions ? { sourceRenditions: extra.renditions } : {}),
+          ...(extra?.duration ? { duration: extra.duration } : {}),
+          ...(extra?.fingerprint ? { sourceAssetFingerprint: extra.fingerprint } : {}),
+          sourceAudioEvidence: {
+            provider: "youtube" as const,
+            videoId: ytRef.videoId,
+            channelId: ytRef.channelId,
+            language: "de" as const,
+            mediaIdentity: extra?.fingerprint ?? mediaSourceIdentity(item.url_website, ytRef),
+            selection: ytRef.selection,
+          },
+        }
+      : {}),
+  };
+}
+
+function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResultItem {
+  let extra: {
+    sourceRef?: ApiResultItem["sourceRef"];
+    renditions?: ApiResultItem["sourceRenditions"];
+    fingerprint?: string;
+    duration?: number;
+  } | null = null;
+  if (facts.extraJson) {
+    try {
+      extra = JSON.parse(facts.extraJson);
+    } catch {
+      extra = null;
+    }
+  }
+  return {
+    ...item,
+    ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
+    ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
+    ...(facts.originalVersion !== undefined ? { originalVersion: facts.originalVersion } : {}),
+    ...(facts.audioDescription ? { audioDescription: true } : {}),
+    ...(facts.signLanguage ? { signLanguage: true } : {}),
+    ...(facts.clearSpeech ? { clearSpeech: true } : {}),
+    ...(facts.videoDimensions?.length ? { sourceVideoDimensions: facts.videoDimensions } : {}),
+    ...(facts.sourceAvailability ? { sourceAvailability: facts.sourceAvailability } : {}),
+    ...(facts.sourceAudioEvidence ? { sourceAudioEvidence: facts.sourceAudioEvidence } : {}),
+    ...(facts.arteVerifiedVideoId ? { arteVerifiedVideoId: facts.arteVerifiedVideoId } : {}),
+    ...(extra?.sourceRef ? { sourceRef: extra.sourceRef } : {}),
+    ...(extra?.renditions ? { sourceRenditions: extra.renditions } : {}),
+    ...(extra?.duration ? { duration: extra.duration } : {}),
+    ...(extra?.fingerprint ? { sourceAssetFingerprint: extra.fingerprint } : {}),
+  };
+}
+
+async function withFirewallTimeout<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  timeoutMs: number,
+  parentSignal?: AbortSignal
+): Promise<T> {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  parentSignal?.addEventListener("abort", onAbort, { once: true });
+  if (parentSignal?.aborted) controller.abort();
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation(controller.signal),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Source enrichment timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    parentSignal?.removeEventListener("abort", onAbort);
+  }
+}
+
+/**
+ * Error-firewalled parallel batch enrichment backed by persistent SourceEnrichment.
+ * - Reads warm DB rows first (survives restarts with 0 external calls)
+ * - Runs at bounded concurrency (default 5) with per-item timeout (default 4s)
+ * - Isolates every failing/slow item: logs redacted error, sets short negative cooldown,
+ *   and leaves the item neutral without ever breaking other items or throwing HTTP 503.
+ */
+export async function enrichSourceAudio(
+  items: ApiResultItem[],
+  budget?: HttpRequestBudget,
+  options?: {
+    concurrency?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    modules?: readonly SourceModule[];
+  }
+): Promise<Map<ApiResultItem, ApiResultItem[]>> {
+  const output = new Map<ApiResultItem, ApiResultItem[]>();
+  if (items.length === 0) return output;
+
+  const activeModules = options?.modules ?? sourceModules;
+  const concurrency = Math.max(1, Math.min(8, options?.concurrency ?? DEFAULT_BATCH_CONCURRENCY));
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_ITEM_TIMEOUT_MS;
+
+  const primaryUrls = items.map(primaryItemUrl);
+  const storedByHash = await getStoredEnrichments(primaryUrls);
+
+  const queue: Array<{ item: ApiResultItem; url: string; hash: string }> = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const url = primaryUrls[i];
+    const hash = url ? urlIdentityHash(url) : "";
+    const cached = hash ? storedByHash.get(hash) : undefined;
+    if (cached && cached.status === "ok") {
+      output.set(item, [applyStoredFacts(item, cached, url)]);
+      continue;
+    }
+    if (!url || (hash && isInNegativeCooldown(hash))) {
+      output.set(item, [item]);
+      continue;
+    }
+    queue.push({ item, url, hash });
+  }
+
+  let cursor = 0;
+  async function worker() {
+    while (cursor < queue.length) {
+      const idx = cursor++;
+      const entry = queue[idx];
+      if (!entry) break;
+      const { item, url, hash } = entry;
+      const mod = activeModules.find((candidate) => candidate.matches(item)) ?? genericSource;
+      try {
+        const itemBudget =
+          budget && budget.remainingAttempts > 0 && Date.now() < budget.deadlineAt
+            ? budget
+            : new HttpRequestBudget(6, Math.min(timeoutMs, 15_000));
+        const enriched = await withFirewallTimeout(
+          async (signal) => {
+            const ctx: SourceEnrichmentContext = { budget: itemBudget, signal, timeoutMs };
+            if (mod.enrichRenditions) {
+              const expanded = await mod.enrichRenditions(item, ctx);
+              if (expanded && expanded.length > 0) {
+                for (const row of expanded) {
+                  const rowUrl = primaryItemUrl(row);
+                  const dim = row.sourceVideoDimensions?.[0];
+                  await saveStoredEnrichment(rowUrl, {
+                    sourceModule: mod.id,
+                    audioLanguage: row.audioLanguage ?? null,
+                    originalVersion: row.originalVersion ?? false,
+                    audioDescription: row.audioDescription ?? false,
+                    signLanguage: row.signLanguage ?? false,
+                    clearSpeech: row.clearSpeech ?? false,
+                    width: dim?.width ?? null,
+                    height: dim?.height ?? null,
+                    status: "ok",
+                  });
+                }
+                return expanded;
+              }
+              if (mod.id !== "generic") {
+                const fallbackFacts = await genericSource.enrich(item, ctx);
+                if (fallbackFacts) {
+                  await saveStoredEnrichment(url, fallbackFacts);
+                  return [applyLiveFacts(item, fallbackFacts)];
+                }
+              }
+              return [item];
+            }
+            const facts = await mod.enrich(item, ctx);
+            if (!facts) return [item];
+            await saveStoredEnrichment(url, facts);
+            return [applyLiveFacts(item, facts)];
+          },
+          timeoutMs,
+          options?.signal
+        );
+        output.set(item, enriched);
+      } catch (error) {
+        if (hash) markNegativeCooldown(hash);
+        logger.warn("Sources", "Isolated source enrichment failure", {
+          sourceModule: mod.id,
+          ...describeError(error),
+        });
+        if (mod.id !== "generic") {
+          try {
+            const fallbackBudget = new HttpRequestBudget(4, Math.min(timeoutMs, 15_000));
+            const fallbackFacts = await withFirewallTimeout(
+              (signal) => genericSource.enrich(item, { budget: fallbackBudget, signal, timeoutMs }),
+              timeoutMs,
+              options?.signal
+            );
+            if (fallbackFacts) {
+              await saveStoredEnrichment(url, fallbackFacts);
+              output.set(item, [applyLiveFacts(item, fallbackFacts)]);
+              continue;
+            }
+          } catch {
+            /* Generic fallback failure stays isolated and leaves item neutral. */
+          }
+        }
+        output.set(item, [item]);
+      }
+    }
+  }
+
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => worker()));
+  return output;
+}
+
+/** Enrich candidate items for TV matching and apply the configured language policy. */
+export async function enrichTvCandidates(
+  items: ApiResultItem[],
+  budget: HttpRequestBudget,
+  policy: LanguagePolicy,
+  _quality?: QualityPreference,
+  _hlsEnabled?: boolean
+): Promise<ApiResultItem[]> {
+  const enrichedMap = await enrichSourceAudio(items, budget);
+  const expanded = items.flatMap((item) => enrichedMap.get(item) ?? [item]);
+  return selectLanguageVariants(expanded, policy);
+}
+
+/** Enrich matched TV episodes and filter by language policy + eligible renditions. */
+export async function enrichTvMatches(
+  matches: MatchedEpisodeInfo[],
+  budget: HttpRequestBudget,
+  policy: LanguagePolicy,
+  quality: QualityPreference,
+  hlsEnabled: boolean,
+  _foreground = true
+): Promise<MatchedEpisodeInfo[]> {
+  const uniqueItems = [...new Set(matches.map((match) => match.item))];
+  const enrichedMap = await enrichSourceAudio(uniqueItems, budget);
+  const result: MatchedEpisodeInfo[] = [];
+  for (const match of matches) {
+    const candidates = selectLanguageVariants(enrichedMap.get(match.item) ?? [match.item], policy);
+    for (const candidate of candidates) {
+      const renditions = selectRenditions(candidate, quality, hlsEnabled);
+      if (!renditions.length) continue;
+      result.push({ ...match, item: candidate });
+    }
+  }
+  return result;
+}
+
+/**
+ * Revalidate stored provider audio evidence before worker-side MKV/MP4 language tagging.
+ * Uses ARD Page-Gateway, ARTE rendition identity, or YouTube audio proof without legacy HbbTV OPA v3.
+ */
+export async function verifySourceAudio(
+  expected: SourceAudioEvidence,
+  url: string,
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+): Promise<SourceAudioEvidence> {
+  signal?.throwIfAborted();
+  if (expected.provider === "youtube") {
+    return verifyYoutubeAudio(expected, url, signal);
+  }
+  if (expected.provider === "arte_hbbtv") {
+    if (!isArteProgressiveUrl(url) || mediaSourceIdentity(url) !== expected.mediaIdentity)
+      throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+    const filenameEdition = parseArteProgressiveEdition(url, expected.videoId);
+    if (filenameEdition?.audioLanguage === expected.language) return expected;
+    // Check persisted SourceEnrichment if URL filename lacks version code.
+    const stored = await getStoredEnrichments([url]);
+    const row = stored.get(urlIdentityHash(url));
+    if (row && row.audioLanguage && isGermanLanguageCode(row.audioLanguage)) return expected;
+    throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+  }
+  if (!isArdProgressiveMp4(url) || mediaSourceIdentity(url) !== expected.mediaIdentity)
+    throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+  const edition = ardEdition(await getArdMedia(expected.videoId, budget, signal), url);
+  if (!edition || edition.audioLanguage !== expected.language)
+    throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+  return expected;
+}
+
+/** Compatibility bridge for GET /api/providers backed directly by the 5 source modules. */
+export async function getProvidersOverview() {
+  const [mvEnabled, orfEnabled] = await Promise.all([
+    getSetting("provider.mediathekview.enabled").then((v) => v !== "false"),
+    getSetting("provider.orf.enabled").then((v) => v === "true"),
+  ]);
+  const [srfStatus, ytStatus] = await Promise.all([
+    srfSource.getStatus!(),
+    youtubeSource.getStatus!(),
+  ]);
+  return [
+    {
+      id: "mediathekview",
+      name: "MediathekView (DE/AT/CH)",
+      country: "DE",
+      capabilities: {
+        supportsHls: true,
+        supportsDirectDownload: true,
+        requiresProxy: false,
+        hasOfficialApi: false,
+      },
+      status: { enabled: mvEnabled, healthy: true },
+    },
+    {
+      id: "orf",
+      name: "ORF ON (AT)",
+      country: "AT",
+      capabilities: {
+        supportsHls: true,
+        supportsDirectDownload: true,
+        requiresProxy: true,
+        hasOfficialApi: false,
+      },
+      status: { enabled: orfEnabled, healthy: true },
+    },
+    {
+      id: "srf",
+      name: srfSource.name,
+      country: "CH",
+      capabilities: {
+        supportsHls: true,
+        supportsDirectDownload: false,
+        requiresProxy: true,
+        hasOfficialApi: true,
+      },
+      status: srfStatus,
+    },
+    {
+      id: "youtube",
+      name: youtubeSource.name,
+      country: "DE",
+      capabilities: {
+        supportsHls: false,
+        supportsDirectDownload: true,
+        requiresProxy: false,
+        hasOfficialApi: false,
+      },
+      status: ytStatus,
+    },
+  ];
+}
+
+export function isItemGermanAudio(item: ApiResultItem): boolean {
+  return classifyLanguageEdition(item).audioLanguage === "de";
+}

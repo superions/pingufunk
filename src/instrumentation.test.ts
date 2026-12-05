@@ -17,6 +17,11 @@ const catalogue = vi.hoisted(() => ({
   stopYoutubeCatalogueRefresh: vi.fn(),
 }));
 vi.mock("@/services/youtube-catalogue", () => catalogue);
+const inventory = vi.hoisted(() => ({
+  startInventorySync: vi.fn(),
+  stopInventorySync: vi.fn(),
+}));
+vi.mock("@/inventory/sync", () => inventory);
 vi.mock("@/server/download-manager", () => ({
   recoverInterruptedDownloads,
   startDownloadProcessing,
@@ -51,7 +56,13 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   expect(recoverInterruptedDownloads).not.toHaveBeenCalled();
   expect(startDownloadProcessing).toHaveBeenCalledTimes(1);
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
-  expect(installWorkerShutdownHandlers).toHaveBeenCalledWith(catalogue.stopYoutubeCatalogueRefresh);
+  expect(inventory.startInventorySync).toHaveBeenCalledOnce();
+  expect(installWorkerShutdownHandlers).toHaveBeenCalledOnce();
+  const shutdownHook = installWorkerShutdownHandlers.mock.calls[0]?.[0];
+  expect(typeof shutdownHook).toBe("function");
+  shutdownHook();
+  expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
+  expect(inventory.stopInventorySync).toHaveBeenCalledOnce();
   expect(installWorkerShutdownHandlers.mock.invocationCallOrder[0]).toBeLessThan(
     startDownloadProcessing.mock.invocationCallOrder[0]
   );

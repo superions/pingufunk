@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { NextRequest } from "next/server";
 import { generateFakeNzb } from "@/services/nzb-release";
 import { unknownMediaExpectations, parseMediaExpectations } from "@/lib/media-expectations";
-import { mediaSourceIdentity } from "@/services/source-audio";
+import { mediaSourceIdentity } from "@/sources/enrichment-store";
 
 vi.mock("@/server/download-manager", () => ({ startDownloadProcessing: vi.fn(async () => {}) }));
 const { queryContentWindow } = vi.hoisted(() => ({ queryContentWindow: vi.fn() }));

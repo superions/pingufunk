@@ -145,7 +145,7 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
     );
     expect(fetch).toHaveBeenCalledTimes(5);
   });
-  it("does not publish partial results when an edition page fails", async () => {
+  it("isolates a failing supplementary edition lookup and still publishes healthy ARTE editions", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof globalThis.fetch>(async (url, init) => {
@@ -157,14 +157,14 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
         return Response.json({ result: { results: [makeItem("Nordfall", "123456-001-A", "fr")] } });
       })
     );
-    await expect(
-      fetchSearchResultsById(
-        fixtures.shows.get(42)!,
-        { query: null, tvdbId: 42, season: "1", episode: "1" },
-        50,
-        0,
-        new HttpRequestBudget()
-      )
-    ).rejects.toThrow("Search provider unavailable");
+    const xml = await fetchSearchResultsById(
+      fixtures.shows.get(42)!,
+      { query: null, tvdbId: 42, season: "1", episode: "1" },
+      50,
+      0,
+      new HttpRequestBudget()
+    );
+    expect(xml).toContain('total="1"');
+    expect(xml).toContain("Nordfall.S01E01.First.episode.GERMAN.");
   });
 });

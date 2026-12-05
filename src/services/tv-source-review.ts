@@ -18,7 +18,7 @@ import { getBaseShowInfoByTvdbId } from "./shows";
 import { queryTvSourceCandidates } from "./mediathek";
 import { matchSonarrEpisodes } from "./sonarr-matcher";
 import { getConfiguredLanguagePolicy, type ContentSearchWindow } from "./content-search";
-import { enrichSourceAudio } from "./source-audio";
+import { enrichSourceAudio } from "@/sources/registry";
 import { tvReviewMediaExpectations } from "./release-media-expectations";
 import { verifiedRuleTopics } from "./tv-search-terms";
 import { stableUrlIdentity, classifyLanguageEdition } from "./language-editions";
@@ -38,7 +38,6 @@ import {
   renditionSelector,
   selectedRendition,
 } from "./rendition-quality";
-import { sourceMediaFacts, type MediaFactsSource } from "./source-media-facts";
 import { applySourceAdmission } from "@/lib/source-admission";
 
 const hex = z.string().regex(/^[a-f0-9]{64}$/);
@@ -191,22 +190,13 @@ export async function searchTvSourceReviews(
   if (owners.length === 0) return null;
   if (owners.length !== 1) throw new TvSourceReviewError();
   const { found, tolerance } = await matches(owners[0].tvdbId, budget, undefined, reportCoverage);
-  sourceMediaFacts.enqueue(
-    found.flatMap<MediaFactsSource>((info) =>
-      info.item.sourceRef
-        ? [info.item.sourceRef]
-        : Object.values(fields).map((field) => info.item[field])
-    )
-  );
   // Keep one review row per source while each opaque NZB retains its own proof.
   // Reuse native rendition enrichment and keep language decisions on the server.
   const bound = found.filter((info) => info.mediathekProgramme);
   const editions = bound.length
     ? await enrichSourceAudio(
         bound.map((info) => info.item),
-        budget,
-        16,
-        true
+        budget
       )
     : new Map<ApiResultItem, ApiResultItem[]>();
   return found
@@ -259,7 +249,7 @@ async function prepare(selector: TvReviewSelector): Promise<PreparedSource> {
     url_video_low: "",
     ...(!info.item.sourceRef ? { [concrete.field]: url } : {}),
   };
-  const enriched = (await enrichSourceAudio([selected], budget, 4, false, "approval"))
+  const enriched = (await enrichSourceAudio([selected], budget))
     .get(selected)
     ?.filter((item) => selectedRendition(item, selector.rendition)?.url === url);
   if (enriched?.length !== 1) throw new TvSourceReviewError();

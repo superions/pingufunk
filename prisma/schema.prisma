@@ -159,6 +159,26 @@ model ArrMovie {
   @@index([imdbId])
 }
 
+// Reconstructible source-enrichment cache (audio language, dimensions, rights expiry).
+model SourceEnrichment {
+  urlHash          String    @id
+  sourceModule     String
+  audioLanguage    String?
+  originalVersion  Boolean   @default(false)
+  audioDescription Boolean   @default(false)
+  signLanguage     Boolean   @default(false)
+  clearSpeech      Boolean   @default(false)
+  width            Int?
+  height           Int?
+  availableUntil   DateTime? @db.Timestamptz(3)
+  extraJson        String?
+  status           String    @default("ok")
+  enrichedAt       DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+
+  @@index([sourceModule, expiresAt])
+}
+
 // PostgreSQL-only operational state; never imported from the legacy SQLite source.
 model MigrationCheckpoint {
   key       String   @id

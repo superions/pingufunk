@@ -5,9 +5,8 @@ import {
   type MediathekQueryOptions,
 } from "@/lib/mediathek-client";
 import { getSetting } from "@/lib/settings";
-import { srfProvider } from "@/providers/srf";
-import { resolveArteSeriesEditions } from "@/services/arte-editions";
-import { providerItemToApiResult } from "@/providers/content-item";
+import { isSrfEnabled, searchSrfItems } from "@/sources/srf";
+import { resolveArteSeriesEditions } from "@/sources/arte";
 import { recordDecision } from "@/server/decision-diagnostics";
 import type { ApiResultItem } from "@/types";
 import type { ContentSearchAdapter, ContentSearchWindow, SearchProviderId } from "@/types/provider";
@@ -66,7 +65,7 @@ async function searchWindow(
   ]);
   const mvEnabled = (!scope || scope.includes("mediathekview")) && mvSetting !== "false";
   const orfEnabled = (!scope || scope.includes("orf")) && orfSetting === "true";
-  const srfEnabled = (!scope || scope.includes("srf")) && (await srfProvider.isEnabled());
+  const srfEnabled = (!scope || scope.includes("srf")) && (await isSrfEnabled());
 
   const deadlineAt = options.deadlineAt;
   try {
@@ -81,7 +80,7 @@ async function searchWindow(
           )
         : Promise.resolve({ items: [], limited: false }),
       srfEnabled && size > 0
-        ? srfProvider.search({
+        ? searchSrfItems({
             query: queries.find((q) => q.fields.includes("topic"))?.query || "",
             limit: Math.min(size, 100),
             requestBudget: options.requestBudget,
@@ -113,8 +112,7 @@ async function searchWindow(
     const items = (indexed?.items ?? []).filter((item) =>
       /^ORF\b/i.test(item.channel) ? orfEnabled : mvEnabled
     );
-    for (const item of swiss ?? []) {
-      const converted = providerItemToApiResult(item);
+    for (const converted of swiss ?? []) {
       if (
         queries.every(({ fields, query }) =>
           fields.some((field) =>

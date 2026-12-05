@@ -6,7 +6,7 @@ import {
   type MatchedEpisodeInfo,
 } from "@/types";
 import { selectRenditions, itemForRendition, renditionSelector } from "./rendition-quality";
-import { mediaSourceIdentity } from "./source-audio";
+import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { generateFakeNzb } from "./nzb-release";
 import { programmeRenditionVerified, releaseMediaExpectations } from "./release-media-expectations";
 import { formatTitle, generateTitle } from "./newznab";

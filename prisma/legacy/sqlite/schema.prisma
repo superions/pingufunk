@@ -159,3 +159,23 @@ model ArrMovie {
   @@index([monitored, hasFile])
   @@index([imdbId])
 }
+
+// Reconstructible source-enrichment cache (audio language, dimensions, rights expiry).
+model SourceEnrichment {
+  urlHash          String    @id
+  sourceModule     String
+  audioLanguage    String?
+  originalVersion  Boolean   @default(false)
+  audioDescription Boolean   @default(false)
+  signLanguage     Boolean   @default(false)
+  clearSpeech      Boolean   @default(false)
+  width            Int?
+  height           Int?
+  availableUntil   DateTime?
+  extraJson        String?
+  status           String    @default("ok")
+  enrichedAt       DateTime  @default(now())
+  expiresAt        DateTime
+
+  @@index([sourceModule, expiresAt])
+}

@@ -1,0 +1,73 @@
+import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { SourceAvailability } from "@/lib/content-dates";
+import type { SourceAudioEvidence } from "@/lib/media-expectations";
+import type { ApiResultItem } from "@/types";
+
+export type SourceModuleId = "ard" | "arte" | "srf" | "youtube" | "generic";
+
+export interface SourceDimension {
+  url: string;
+  width: number;
+  height: number;
+}
+
+export interface SourceFacts {
+  sourceModule: SourceModuleId;
+  audioLanguage: string | null;
+  subtitleLanguage?: string | null;
+  originalVersion: boolean;
+  audioDescription: boolean;
+  signLanguage: boolean;
+  clearSpeech: boolean;
+  width?: number | null;
+  height?: number | null;
+  videoDimensions?: SourceDimension[];
+  availableUntil?: Date | null;
+  sourceAvailability?: SourceAvailability;
+  sourceAudioEvidence?: SourceAudioEvidence;
+  arteVerifiedVideoId?: string;
+  extraJson?: string | null;
+  status: "ok" | "unavailable" | "error";
+}
+
+export interface SourceEnrichmentContext {
+  budget?: HttpRequestBudget;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface ResolvedStream {
+  videoUrl: string;
+  audioUrl?: string;
+  language?: "de";
+  width?: number;
+  height?: number;
+  originalVersion?: boolean;
+  clearSpeech?: boolean;
+}
+
+export interface SourceProviderStatus {
+  enabled: boolean;
+  healthy: boolean;
+  message?: string;
+}
+
+export interface SourceModule {
+  readonly id: SourceModuleId;
+  readonly name: string;
+  readonly description: string;
+  readonly supportsStreaming?: boolean;
+  matches(item: ApiResultItem): boolean;
+  enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null>;
+  /** Optional multi-rendition expansion (e.g. ARD / ARTE items with separate per-URL facts). */
+  enrichRenditions?(
+    item: ApiResultItem,
+    ctx: SourceEnrichmentContext
+  ): Promise<ApiResultItem[] | null>;
+  resolveStream?(
+    url: string,
+    ctx: SourceEnrichmentContext & { maxHeight?: number }
+  ): Promise<ResolvedStream | null>;
+  isEnabled?(): Promise<boolean>;
+  getStatus?(): Promise<SourceProviderStatus>;
+}

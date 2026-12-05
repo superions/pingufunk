@@ -24,7 +24,6 @@ vi.mock("@/lib/db", () => ({ prisma: { config: {} } }));
 import { getRadarrMovie } from "./radarr-provider";
 import { fetchMovieSearchForRssSync } from "./mediathek";
 import { clearMetadataCaches } from "@/lib/cache";
-import { sourceMediaFacts } from "./source-media-facts";
 import { GET as getRss } from "@/app/api/newznab/route";
 import { GET as getNzb } from "@/app/api/newznab/fake_nzb_download/route";
 import { parseNzbContent } from "./nzb-release";
@@ -89,15 +88,12 @@ beforeEach(() => {
   );
 });
 afterEach(async () => {
-  await sourceMediaFacts.idle();
   clearMetadataCaches();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 it("carries Radarr 7 API-v3 goals through real movie RSS enrichment and NZB without a product-version gate", async () => {
   const request = () => new NextRequest("http://fixture.invalid/api/newznab?t=movie&cat=2000");
-  await getRss(request());
-  await sourceMediaFacts.idle();
   const result = await getRss(request());
   expect(result.status).toBe(200);
   const xml = await result.text();

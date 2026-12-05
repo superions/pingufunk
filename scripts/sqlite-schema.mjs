@@ -18,7 +18,13 @@ export const modelNames = [
 ];
 
 /** Reconstructible caches/snapshots; optional in historical SQLite snapshots and not imported into PG. */
-export const reconstructibleModelNames = ["ArrEpisode", "ArrMovie", "ArrSeries", "TmdbMovie"];
+export const reconstructibleModelNames = [
+  "ArrEpisode",
+  "ArrMovie",
+  "ArrSeries",
+  "SourceEnrichment",
+  "TmdbMovie",
+];
 
 /** Only this append-only model is absent from accepted historical sources. */
 export function sourceRows(db, model) {

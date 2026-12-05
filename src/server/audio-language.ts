@@ -61,7 +61,7 @@ export async function correctAudioLanguage(
 
   let temporary: string | undefined;
   try {
-    const { verifySourceAudio } = await import("@/services/source-audio");
+    const { verifySourceAudio } = await import("@/sources/registry");
     await verifySourceAudio(expected, sourceUrl, new HttpRequestBudget(), lease.signal);
     lease.checkTransfer();
     temporary = await fs.mkdtemp(path.join(jobDirectory, ".audio-language-"));

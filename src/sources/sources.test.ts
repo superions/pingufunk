@@ -1,0 +1,270 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { ApiResultItem } from "@/types";
+import { ardSource, ardEdition, getArdSource } from "./ard";
+import {
+  arteSource,
+  isArteHls,
+  parseArteHls,
+  parseArteProgressiveEdition,
+  arteHlsAudioMetadata,
+} from "./arte";
+import { enrichSourceAudio, clearEnrichmentMemoryState, getProvidersOverview } from "./registry";
+import type { SourceModule } from "./types";
+
+vi.mock("@/lib/settings", () => ({
+  getSetting: async (key: string) =>
+    (
+      ({
+        "provider.mediathekview.enabled": "true",
+        "provider.orf.enabled": "false",
+        "provider.srf.enabled": "false",
+        "provider.youtube.enabled": "false",
+      }) as Record<string, string>
+    )[key] ?? null,
+}));
+
+function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
+  return {
+    channel: "ARD",
+    topic: "Test",
+    title: "Testfolge",
+    description: "",
+    filmlisteTimestamp: 1_700_000_000,
+    duration: 2700,
+    size: 100,
+    url_website: "https://example.invalid/video",
+    url_video: "https://cdn.example.invalid/video.mp4",
+    url_video_hd: "",
+    url_video_low: "",
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  clearEnrichmentMemoryState();
+});
+
+afterEach(() => {
+  clearEnrichmentMemoryState();
+  vi.unstubAllGlobals();
+});
+
+it("isolates throwing and slow source modules in the error firewall without aborting healthy items", async () => {
+  let failingCalls = 0;
+  const failingModule: SourceModule = {
+    id: "ard",
+    name: "Failing",
+    description: "",
+    matches: (item) => item.channel === "BROKEN",
+    async enrich() {
+      failingCalls++;
+      throw new Error("Simulated upstream crash");
+    },
+  };
+  const slowModule: SourceModule = {
+    id: "arte",
+    name: "Slow",
+    description: "",
+    matches: (item) => item.channel === "SLOW",
+    async enrich(_item, ctx) {
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, 500);
+        ctx.signal?.addEventListener("abort", () => {
+          clearTimeout(t);
+          reject(new Error("Aborted"));
+        });
+      });
+      return null;
+    },
+  };
+  const healthyModule: SourceModule = {
+    id: "generic",
+    name: "Healthy",
+    description: "",
+    matches: () => true,
+    async enrich() {
+      return {
+        sourceModule: "generic",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      };
+    },
+  };
+
+  const brokenItem = makeItem({ channel: "BROKEN", url_video: "https://cdn.invalid/broken.mp4" });
+  const slowItem = makeItem({ channel: "SLOW", url_video: "https://cdn.invalid/slow.mp4" });
+  const okItem = makeItem({ channel: "ZDF", url_video: "https://cdn.invalid/ok.mp4" });
+
+  const result = await enrichSourceAudio([brokenItem, slowItem, okItem], undefined, {
+    timeoutMs: 60,
+    modules: [failingModule, slowModule, healthyModule],
+  });
+
+  expect(result.get(brokenItem)).toEqual([brokenItem]);
+  expect(result.get(slowItem)).toEqual([slowItem]);
+  expect(result.get(okItem)?.[0]).toMatchObject({ audioLanguage: "de" });
+
+  // Negative cooldown prevents hammering the failing item again immediately.
+  await enrichSourceAudio([brokenItem], undefined, {
+    timeoutMs: 60,
+    modules: [failingModule, healthyModule],
+  });
+  expect(failingCalls).toBe(1);
+});
+
+it("parses ARD tolerantly (availableTo: null, blockedByFsk with mediaCollection: null, BR/NDR CDN, AD vs standard, origLang=de without OV)", async () => {
+  const id = Buffer.from("crid://ard.de/synthetic/br-item").toString("base64url");
+  const stdUrl = "https://cdn-storage.br.de/MUJIuUOVBwQIbtChb6-f/standard.mp4";
+  const adUrl = "https://mediandr-a.akamaihd.net/progressive/ad.mp4";
+
+  // 1. blockedByFsk with mediaCollection: null returns null cleanly without throwing
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            id,
+            type: "player_ondemand",
+            blockedByFsk: true,
+            availableTo: null,
+            mediaCollection: null,
+          },
+        ],
+      })
+    )
+  );
+  expect(await getArdSource(id, new HttpRequestBudget())).toBeNull();
+
+  // 2. availableTo: null + origLang=de + BR/NDR CDN + AD vs standard
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            id,
+            type: "player_ondemand",
+            blockedByLoginOnly: false,
+            blockedByFsk: false,
+            geoblocked: false,
+            availableTo: null,
+            mediaCollection: {
+              embedded: {
+                meta: { ovLanguageCode: "deu" },
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      {
+                        url: stdUrl,
+                        mimeType: "video/mp4",
+                        audios: [{ kind: "standard", languageCode: "deu" }],
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 1080,
+                      },
+                      {
+                        url: adUrl,
+                        mimeType: "video/mp4",
+                        audios: [{ kind: "audio-description", languageCode: "deu" }],
+                        maxHResolutionPx: 1280,
+                        maxVResolutionPx: 720,
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+
+  const source = await getArdSource(id, new HttpRequestBudget());
+  expect(source).not.toBeNull();
+  expect(source!.availableUntil).toBeNull();
+  // origLang=de on German production must NOT be marked OV!
+  expect(ardEdition(source!.media, stdUrl)).toEqual({
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+    clearSpeech: false,
+  });
+  expect(ardEdition(source!.media, adUrl)).toEqual({
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: true,
+    clearSpeech: false,
+  });
+  expect(
+    ardSource.matches(makeItem({ url_website: `https://www.ardmediathek.de/video/${id}` }))
+  ).toBe(true);
+});
+
+it("handles ARTE LANGUAGE='de' over voa-deu, VA-STA without SUBBED, multi-track HLS, arbitrary HTTPS host and non-avc1 codecs", async () => {
+  // 1. Explicit LANGUAGE="de" with voa-deu is German standard, NOT OV
+  expect(arteHlsAudioMetadata("de", "tv.arte.audio.version.voa-deu")).toEqual({
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+  });
+
+  // 2. VA-STA MP4 filename decodes to German audio (and subtitleLanguage "de", NOT OV/SUBBED)
+  const vaSta = "https://cdn.arte-provider.example/am/123456-001-A_SQ_0_VA-STA_1_MP4-2200.mp4";
+  expect(parseArteProgressiveEdition(vaSta, "123456-001-A")).toEqual({
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+    subtitleLanguage: "de",
+  });
+
+  // 3. Multi-track HLS on arbitrary HTTPS host with hvc1 codec selects deterministic German standard track
+  const master = "https://cdn-alt.arte-edge.example/api/manifest/v1/Generate/de/123456-001-A.m3u8";
+  expect(isArteHls(master, "123456-001-A")).toBe(true);
+  const manifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch AD",CHARACTERISTICS="tv.arte.audio.version.vaaud-deu,public.accessibility.describes-video",URI="https://media.arte-edge.example/ad.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch Klare Sprache",CHARACTERISTICS="public.accessibility.enhances-speech-intelligibility",URI="https://media.arte-edge.example/clear.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch Stereo",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.voa-deu",URI="https://media.arte-edge.example/de-stereo.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch 5.1",DEFAULT=NO,CHARACTERISTICS="tv.arte.audio.version.va-deu",URI="https://media.arte-edge.example/de-51.m3u8"
+#EXT-X-STREAM-INF:CODECS="hvc1.1.6.L120.90,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="aud"
+https://media.arte-edge.example/video-1080.m3u8
+`;
+  const parsed = parseArteHls(manifest, master);
+  expect(parsed).toMatchObject({
+    videoUrl: "https://media.arte-edge.example/video-1080.m3u8",
+    audioUrl: "https://media.arte-edge.example/de-stereo.m3u8",
+    width: 1920,
+    height: 1080,
+    originalVersion: false,
+    clearSpeech: false,
+  });
+
+  // 4. 404 returns null cleanly
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () => new Response("Not Found", { status: 404 }))
+  );
+  expect(
+    await arteSource.enrich(
+      makeItem({
+        url_website: "https://www.arte.tv/de/videos/123456-001-A/missing/",
+        url_video: "https://cdn.example.invalid/other.mp4",
+      }),
+      { budget: new HttpRequestBudget() }
+    )
+  ).toBeNull();
+});
+
+it("serves the preserved /api/providers contract directly from src/sources/registry", async () => {
+  const providers = await getProvidersOverview();
+  expect(providers.map((p) => p.id)).toEqual(["mediathekview", "orf", "srf", "youtube"]);
+  expect(providers[0].status).toEqual({ enabled: true, healthy: true });
+});

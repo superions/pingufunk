@@ -532,7 +532,7 @@ Dateien verteilte ARTE-Logik und die tote alte `src/providers/`-Registry durch
 **5 sauber gekapselte Sendermodule** hinter einer gemeinsamen Fehler-Firewall
 ablösen und gewonnene Medienfakten persistent in `SourceEnrichment` speichern.
 
-- [ ] **A3.1 — Sendermodul-Interface, Fehler-Firewall & persistente `SourceEnrichment`-Tabelle aufbauen.**
+- [x] **A3.1 — Sendermodul-Interface, Fehler-Firewall & persistente `SourceEnrichment`-Tabelle aufbauen.**
       Voraussetzung: Phase 2. Owner: neu `src/sources/types.ts`,
       neu `src/sources/registry.ts`, neu `src/sources/enrichment-store.ts`,
       `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma`,
@@ -567,7 +567,7 @@ ablösen und gewonnene Medienfakten persistent in `SourceEnrichment` speichern.
       `checkSqliteSchema` und `db-schema.test.ts` sind grün; Firewall-Test
       belegt Isolation bei werfendem oder langsamem Modul.
 
-- [ ] **A3.2 — Sendermodule `src/sources/ard/` und `src/sources/arte/` sauber neu aufbauen.**
+- [x] **A3.2 — Sendermodule `src/sources/ard/` und `src/sources/arte/` sauber neu aufbauen.**
       Voraussetzung: `A3.1`. Owner: neu `src/sources/ard/`, neu `src/sources/arte/`,
       Consumer: `src/providers/hls/download.ts`, `src/services/tv-search-candidates.ts`,
       `src/providers/mediathek/search.ts`, `src/app/api/search/route.ts`,
@@ -596,7 +596,7 @@ ablösen und gewonnene Medienfakten persistent in `SourceEnrichment` speichern.
       Mehrspur-HLS, beliebiger HTTPS-Manifest-Host, 404 vs. leer); alle 5
       obsoleten Altdateien sind entfernt und `npm run build` grün.
 
-- [ ] **A3.3 — Sendermodule `src/sources/srf/`, `src/sources/youtube/` und `src/sources/generic/` konsolidieren, `source-audio.ts` & tote `src/providers/`-Registry ablösen.**
+- [x] **A3.3 — Sendermodule `src/sources/srf/`, `src/sources/youtube/` und `src/sources/generic/` konsolidieren, `source-audio.ts` & tote `src/providers/`-Registry ablösen.**
       Voraussetzung: `A3.2`. Owner: neu `src/sources/srf/`, neu `src/sources/youtube/`,
       neu `src/sources/generic/`, `src/app/api/providers/route.ts`,
       `src/app/api/search/route.ts`, `src/services/mediathek-release.ts`,
