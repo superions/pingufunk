@@ -82,9 +82,33 @@ jobs:
 
       - name: Build the compatible Mediathek programme receiver without publishing
         run: |
+          set -euo pipefail
           # The private Forgejo fixture tag keeps this public historical commit reachable.
           test "$(git rev-parse refs/tags/ci/programme-receiver-3e13fd7)" = 3e13fd7363641e342f7cdc4498ab47d347baeee0
-          git archive 3e13fd7363641e342f7cdc4498ab47d347baeee0 | docker buildx build --builder default --load --platform linux/amd64 --target runner --label org.opencontainers.image.revision=3e13fd7363641e342f7cdc4498ab47d347baeee0 -t "$PINGUFUNK_ARR_QA_RECEIVER_IMAGE" -
+          ctx="$(mktemp -d)"
+          trap 'rm -rf "$ctx"' EXIT
+          git archive 3e13fd7363641e342f7cdc4498ab47d347baeee0 | tar -x -C "$ctx"
+          # Alpine 3.24+ abuild-keygen writes keys to /root/.config/abuild instead of /root/.abuild.
+          # Adapt only the build-time key path; keep the pinned historical app code untouched.
+          node -e '
+            const fs = require("node:fs");
+            const file = process.argv[1];
+            const src = fs.readFileSync(file, "utf8");
+            const next = src
+              .replace(
+                "cp /root/.abuild/*.rsa.pub /etc/apk/keys/",
+                "(cp /root/.config/abuild/*.rsa.pub /etc/apk/keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /etc/apk/keys/)"
+              )
+              .replace(
+                "cp /root/.abuild/*.rsa.pub /media-package-keys/",
+                "(cp /root/.config/abuild/*.rsa.pub /media-package-keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /media-package-keys/)"
+              );
+            if (next === src) throw new Error("Expected abuild key path not found in 3e13fd73 Dockerfile");
+            fs.writeFileSync(file, next);
+          ' "$ctx/Dockerfile"
+          docker buildx build --builder default --load --platform linux/amd64 --target runner \
+            --label org.opencontainers.image.revision=3e13fd7363641e342f7cdc4498ab47d347baeee0 \
+            -t "$PINGUFUNK_ARR_QA_RECEIVER_IMAGE" "$ctx"
 
       - name: Verify bound Mediathek programmes through native Arr on both backends
         env:
