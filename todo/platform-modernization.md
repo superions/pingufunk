@@ -175,7 +175,7 @@ stillen Skips. Alle lokalen Gates, Diagnose-Läufe und Forgejo-CI-Jobs konvergie
 auf ein schnelles, prozessgruppen-gesichertes Wrapper- und Matrix-Framework auf
 Basis von Vitest `5.1.2` + Vite `8.4.1`.
 
-- [ ] **M2.1 — Zentrales Wrapper-CLI (`scripts/pf.mjs`), Tooling-Wrapper & Prozessgruppen-Runner einführen.**
+- [x] **M2.1 — Zentrales Wrapper-CLI (`scripts/pf.mjs`), Tooling-Wrapper & Prozessgruppen-Runner einführen.**
       Voraussetzung: `M1.1`.
       Owner: neu `scripts/pf` (ausführbarer POSIX-Shim), neu `scripts/pf.mjs`,
       neu `scripts/test/process-tree-runner.mjs`, neu `scripts/tooling/preflight.mjs`,

@@ -51,7 +51,7 @@ COPY . .
 
 # Build the application
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN node .yarn/releases/yarn-4.19.0.cjs build
+RUN node node_modules/next/dist/bin/next build
 
 # Move standalone files to fixed location
 # Handle both cases: files directly in standalone/ OR in a subdirectory

@@ -1,4 +1,4 @@
-#!/usr/bin/env tsx
+#!/usr/bin/env node
 /**
  * Data Validation Script
  * Validates shows.json and rulesets.json against their JSON schemas
@@ -7,12 +7,12 @@
 
 import Ajv, { type AnySchema } from "ajv";
 import addFormats from "ajv-formats";
-import * as fs from "fs";
-import * as path from "path";
-import { youtubeRegistrySchema } from "../src/lib/youtube-catalogue";
-import { mediathekProgrammeBindingSchema } from "../src/lib/mediathek-programme";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { youtubeRegistrySchema } from "../src/lib/youtube-catalogue.ts";
+import { mediathekProgrammeBindingSchema } from "../src/lib/mediathek-programme.ts";
 
-const ROOT_DIR = path.resolve(__dirname, "..");
+const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const DATA_DIR = path.join(ROOT_DIR, "data");
 const SCHEMAS_DIR = path.join(ROOT_DIR, ".github", "schemas");
 

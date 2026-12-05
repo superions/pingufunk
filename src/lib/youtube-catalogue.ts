@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { sourceDay } from "./content-dates";
+import { sourceDay } from "./content-dates.ts";
 
 export const YOUTUBE_REGISTRY_KEY = "internal.youtube.registry.v1";
 export const YOUTUBE_INDEX_KEY = "internal.youtube.catalogue.v1";
@@ -276,9 +276,11 @@ export const youtubeIndexRowSchema = z
 export type YoutubeIndexRow = z.infer<typeof youtubeIndexRowSchema>;
 
 export class YoutubeCatalogueDataError extends Error {
+  readonly reason:
+    "missing_id" | "foreign_uploader" | "invalid_row" | "duplicate_id" | "detail_limit";
+
   constructor(
-    readonly reason:
-      "missing_id" | "foreign_uploader" | "invalid_row" | "duplicate_id" | "detail_limit"
+    reason: "missing_id" | "foreign_uploader" | "invalid_row" | "duplicate_id" | "detail_limit"
   ) {
     super(
       {
@@ -291,6 +293,7 @@ export class YoutubeCatalogueDataError extends Error {
         detail_limit: "Zehn ergänzende Verfügbarkeitsprüfungen erreicht; Katalog unvollständig.",
       }[reason]
     );
+    this.reason = reason;
   }
 }
 function metadataObject(value: unknown): Record<string, unknown> {
