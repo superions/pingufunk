@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
-*Read this in [German (Deutsch)](README.de.md).*
+_Read this in [German (Deutsch)](README.de.md)._
 
 Public-broadcast media indexer and downloader for **Sonarr**, **Radarr**, and **Prowlarr**. Pingufunk indexes German-language public broadcasters (ARD, ZDF, ARTE, 3sat, ORF, SRF, KiKA, Phoenix, and more) plus optional curated YouTube sources, and exposes standard Newznab and SABnzbd endpoints.
 
@@ -33,20 +33,21 @@ Pingufunk follows a strict separation of concerns: Pingufunk handles **search, m
 - **Lossless German Audio Tagging & Optional MKV Remux** — Tags confirmed German audio tracks as `deu` via `ffmpeg` stream-copy; MKV conversion can be toggled off when downstream tools (e.g., Tdarr) manage containers.
 - **Equal SQLite & PostgreSQL Support** — Deliberate backend selection via `DATABASE_URL` or `DATABASE_URL_FILE` with append-only provider-specific migrations and zero silent fallback.
 - **Observability & Diagnostics** — Auto-redacting structured logger (`src/lib/logger.ts`), 100-event in-memory activity ring buffer at `/logs` (`/api/diagnostics`), and honest job/Arr-import diagnostics on `/downloads`.
-- **Wanted Inventory View (`/shows`)** — Shows monitored missing Sonarr series and Radarr movies with derived source availability badges (*ARD*, *ARTE*, *ZDF*, *SRF*, *YouTube*, or *not found*).
+- **Wanted Inventory View (`/shows`)** — Shows monitored missing Sonarr series and Radarr movies with derived source availability badges (_ARD_, _ARTE_, _ZDF_, _SRF_, _YouTube_, or _not found_).
 - **Optional YouTube Registry** — Manage channels and playlist/video mappings via the web UI with canonical episode coverage reports.
 
 ## Getting Started
 
-### Local Development (Node.js ≥ 24)
+### Local Development (Node.js 26 LTS & Yarn 4.19.0)
 
 ```bash
-npm ci
-npm run db:migrate
-npm run dev
+yarn install --immutable
+./scripts/pf preflight
+./scripts/pf db:migrate
+./scripts/pf dev
 ```
 
-Normal application startups never initialize or migrate databases automatically; run migrations explicitly via `npm run db:migrate` (or the one-shot `migrator` container target). See [docs/database.md](docs/database.md) for SQLite and PostgreSQL setup, secret-file configuration, and migration runbooks.
+Normal application startups never initialize or migrate databases automatically; run migrations explicitly via `./scripts/pf db:migrate` (or the one-shot `migrator` container target). See [docs/database.md](docs/database.md) for SQLite and PostgreSQL setup, secret-file configuration, and migration runbooks.
 
 ### Docker Compose
 
@@ -56,36 +57,36 @@ Normal application startups never initialize or migrate databases automatically;
 
 ### Key Environment Variables
 
-| Variable                         | Description                                                                   | Default                           |
-| -------------------------------- | ----------------------------------------------------------------------------- | --------------------------------- |
-| `PUID` / `PGID`                  | User / group ID for file permissions in the container                         | `1001`                            |
-| `DOWNLOAD_FOLDER_PATH`           | Completed downloads directory                                                 | `/downloads`                      |
-| `DOWNLOAD_TEMP_PATH`             | Incomplete transfer directory                                                 | `$DOWNLOAD_FOLDER_PATH/incomplete`|
-| `DATABASE_URL_FILE`              | Absolute path to mounted secret file containing the DB connection URL         | unset                             |
-| `DATABASE_URL`                   | `file:...` (SQLite) or `postgresql://...` (PostgreSQL)                        | local SQLite file                 |
-| `PINGUFUNK_WRITES_ENABLED`       | Explicit write gate (`0` = strict read-only maintenance mode)                 | SQLite `1`, PostgreSQL `0`        |
-| `PINGUFUNK_TVDB_KEY_FILE`        | Server-side secret file for TVDB API key (`PINGUFUNK_TVDB_PIN_FILE` optional) | unset                             |
-| `PINGUFUNK_TMDB_READ_TOKEN_FILE` | Server-side secret file for TMDB Read Access Token                            | unset                             |
-| `PINGUFUNK_SONARR_API_KEY_FILE`  | Server-side secret file for read-only Sonarr integration                      | unset                             |
-| `PINGUFUNK_RADARR_API_KEY_FILE`  | Server-side secret file for read-only Radarr integration                      | unset                             |
-| `PINGUFUNK_SRGSSR_*_FILE`        | Server-side secret files for SRG-SSR Consumer Key & Secret (SRF)              | unset                             |
-| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optional proxy URL for `yt-dlp` HLS/SRF streams (no embedded credentials) | unset                             |
+| Variable                             | Description                                                                   | Default                            |
+| ------------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------- |
+| `PUID` / `PGID`                      | User / group ID for file permissions in the container                         | `1001`                             |
+| `DOWNLOAD_FOLDER_PATH`               | Completed downloads directory                                                 | `/downloads`                       |
+| `DOWNLOAD_TEMP_PATH`                 | Incomplete transfer directory                                                 | `$DOWNLOAD_FOLDER_PATH/incomplete` |
+| `DATABASE_URL_FILE`                  | Absolute path to mounted secret file containing the DB connection URL         | unset                              |
+| `DATABASE_URL`                       | `file:...` (SQLite) or `postgresql://...` (PostgreSQL)                        | local SQLite file                  |
+| `PINGUFUNK_WRITES_ENABLED`           | Explicit write gate (`0` = strict read-only maintenance mode)                 | SQLite `1`, PostgreSQL `0`         |
+| `PINGUFUNK_TVDB_KEY_FILE`            | Server-side secret file for TVDB API key (`PINGUFUNK_TVDB_PIN_FILE` optional) | unset                              |
+| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Server-side secret file for TMDB Read Access Token                            | unset                              |
+| `PINGUFUNK_SONARR_API_KEY_FILE`      | Server-side secret file for read-only Sonarr integration                      | unset                              |
+| `PINGUFUNK_RADARR_API_KEY_FILE`      | Server-side secret file for read-only Radarr integration                      | unset                              |
+| `PINGUFUNK_SRGSSR_*_FILE`            | Server-side secret files for SRG-SSR Consumer Key & Secret (SRF)              | unset                              |
+| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optional proxy URL for `yt-dlp` HLS/SRF streams (no embedded credentials)     | unset                              |
 
 All secrets are stored strictly server-side and automatically redacted from logs, diagnostics, and UI responses.
 
 ## Sonarr, Radarr & Prowlarr Setup
 
-1. **Indexer (Prowlarr, Sonarr, or Radarr):** Add a *Generic Newznab* indexer pointing to `http://<pingufunk-host>:6767/api/newznab` (any non-empty API key value).
-2. **Download Client (directly in Sonarr and Radarr):** Add a *SABnzbd* client pointing to `<pingufunk-host>`, port `6767`, category `sonarr` or `radarr`. Prowlarr syncs indexers only—configure the SABnzbd download client directly in Sonarr and Radarr.
+1. **Indexer (Prowlarr, Sonarr, or Radarr):** Add a _Generic Newznab_ indexer pointing to `http://<pingufunk-host>:6767/api/newznab` (any non-empty API key value).
+2. **Download Client (directly in Sonarr and Radarr):** Add a _SABnzbd_ client pointing to `<pingufunk-host>`, port `6767`, category `sonarr` or `radarr`. Prowlarr syncs indexers only—configure the SABnzbd download client directly in Sonarr and Radarr.
 
 ## API Overview
 
-| Area          | Endpoints                                                                                                 |
-| ------------- | --------------------------------------------------------------------------------------------------------- |
-| **Newznab**   | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download`          |
-| **SABnzbd**   | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr`          |
-| **System/Ops**| `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                                   |
-| **Sync/UI**   | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`           |
+| Area           | Endpoints                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| **Newznab**    | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download` |
+| **SABnzbd**    | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr` |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                          |
+| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`  |
 
 ## Project Structure
 
@@ -115,12 +116,10 @@ src/
 ### Verification Commands
 
 ```bash
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
-npm run test:pg   # Disposable PostgreSQL 18 integration suite (Docker)
-npm run build
+./scripts/pf preflight
+./scripts/pf test --tier fast --tier contract --strict
+./scripts/pf test --suite database.postgresql --strict   # Disposable PostgreSQL 18 integration suite (Docker)
+./scripts/pf build
 ```
 
 ## Origin & Attribution

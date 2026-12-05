@@ -126,7 +126,16 @@ if (!oxlintOnly && !typeAwareOnly) {
       ? explicitFiles
       : changedFiles
         ? changedFiles
-        : ["src", "tests", "scripts", "test-matrix"];
+        : [
+            "src",
+            "tests",
+            "scripts",
+            "test-matrix",
+            "prisma.config.ts",
+            "prisma/legacy/sqlite/prisma.config.ts",
+            "next.config.ts",
+            "vitest.config.mts",
+          ];
 
   if (formatTargets.length > 0) {
     const prettierArgs = [

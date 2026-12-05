@@ -71,10 +71,10 @@
     },
     {
       "suite_id": "matrix.self-check",
-      "baseline_ms": 520,
-      "warn_budget_ms": 3000,
-      "strict_budget_ms": 6000,
-      "cost_center": "matrix-self-check",
+      "baseline_ms": 1300,
+      "warn_budget_ms": 3500,
+      "strict_budget_ms": 7000,
+      "cost_center": "matrix-and-tooling-self-check",
       "decision": "light-parallel wave 1"
     },
     {

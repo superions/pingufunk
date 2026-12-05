@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
 
-*Diese README gibt es auch auf [Englisch (English)](README.md).*
+_Diese README gibt es auch auf [Englisch (English)](README.md)._
 
 Öffentlich-rechtlicher Mediathek-Indexer und Downloader für **Sonarr**, **Radarr** und **Prowlarr**. Pingufunk indiziert deutschsprachige Mediatheken (ARD, ZDF, ARTE, 3sat, ORF, SRF, KiKA, Phoenix u. a.) sowie optionale YouTube-Quellen und stellt standardkonforme Newznab- und SABnzbd-Schnittstellen bereit.
 
@@ -33,20 +33,21 @@ Pingufunk folgt einer strikten Aufgabentrennung nach KISS: Pingufunk übernimmt 
 - **Verlustfreies deutsches Audio-Tagging & optionales MKV-Remux** — Setzt bei nachweislich deutschsprachigem Ton den Sprachtag verlustfrei auf `deu`; MKV-Konvertierung lässt sich deaktivieren, wenn nachgelagerte Tools (z. B. Tdarr) den Container übernehmen.
 - **Gleichwertige SQLite- & PostgreSQL-Unterstützung** — Bewusste Backend-Auswahl über `DATABASE_URL` oder `DATABASE_URL_FILE` mit append-only Migrationen pro Provider und ohne stilles Fallback.
 - **Observability & Diagnose** — Auto-redaktierender Logger (`src/lib/logger.ts`), 100-Ereignisse-Ringpuffer unter `/logs` (`/api/diagnostics`) sowie ehrliche Auftrags-/Import-Diagnose unter `/downloads`.
-- **Gesuchter Bestand (`/shows`)** — Übersicht aller überwachten fehlenden Sonarr-Serien und Radarr-Filme mit abgeleiteten Quellen-Badges (*ARD*, *ARTE*, *ZDF*, *SRF*, *YouTube* oder *nicht gefunden*).
+- **Gesuchter Bestand (`/shows`)** — Übersicht aller überwachten fehlenden Sonarr-Serien und Radarr-Filme mit abgeleiteten Quellen-Badges (_ARD_, _ARTE_, _ZDF_, _SRF_, _YouTube_ oder _nicht gefunden_).
 - **Optionales YouTube-Quellenregister** — Kanäle sowie Playlist-/Video-Zuordnungen per Web-UI pflegen inkl. kanonischem Zuordnungsbericht.
 
 ## Einstieg
 
-### Lokale Entwicklung (Node.js ≥ 24)
+### Lokale Entwicklung (Node.js 26 LTS & Yarn 4.19.0)
 
 ```bash
-npm ci
-npm run db:migrate
-npm run dev
+yarn install --immutable
+./scripts/pf preflight
+./scripts/pf db:migrate
+./scripts/pf dev
 ```
 
-Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch; Migrationen werden ausdrücklich über `npm run db:migrate` (bzw. das One-Shot-Target `migrator`) ausgeführt. Details zu SQLite, PostgreSQL, Secret-Files und Migrations-Runbooks stehen in [docs/database.md](docs/database.md).
+Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch; Migrationen werden ausdrücklich über `./scripts/pf db:migrate` (bzw. das One-Shot-Target `migrator`) ausgeführt. Details zu SQLite, PostgreSQL, Secret-Files und Migrations-Runbooks stehen in [docs/database.md](docs/database.md).
 
 ### Docker Compose
 
@@ -56,36 +57,36 @@ Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch; Mi
 
 ### Wichtige Umgebungsvariablen
 
-| Variable                             | Beschreibung                                                                  | Standard                          |
-| ------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------- |
-| `PUID` / `PGID`                      | Benutzer-/Gruppen-ID für Dateiberechtigungen im Container                     | `1001`                            |
-| `DOWNLOAD_FOLDER_PATH`               | Verzeichnis für fertige Downloads                                             | `/downloads`                      |
-| `DOWNLOAD_TEMP_PATH`                 | Verzeichnis für laufende Transfers (incomplete)                               | `$DOWNLOAD_FOLDER_PATH/incomplete`|
-| `DATABASE_URL_FILE`                  | Absoluter Pfad zu gemounteter Secret-Datei mit DB-Verbindungs-URL             | nicht gesetzt                     |
-| `DATABASE_URL`                       | `file:...` (SQLite) oder `postgresql://...` (PostgreSQL)                      | lokale SQLite-Datei               |
-| `PINGUFUNK_WRITES_ENABLED`           | Expliziter Schreibschalter (`0` = strikter Lesemodus / Maintenance)           | SQLite `1`, PostgreSQL `0`        |
-| `PINGUFUNK_TVDB_KEY_FILE`            | Serverseitige Secret-Datei für TVDB API-Key (`PINGUFUNK_TVDB_PIN_FILE` opt.)  | nicht gesetzt                     |
-| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Serverseitige Secret-Datei für TMDB Read Access Token                         | nicht gesetzt                     |
-| `PINGUFUNK_SONARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Sonarr-Anbindung                     | nicht gesetzt                     |
-| `PINGUFUNK_RADARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Radarr-Anbindung                     | nicht gesetzt                     |
-| `PINGUFUNK_SRGSSR_*_FILE`            | Serverseitige Secret-Dateien für SRG-SSR Consumer Key & Secret (SRF)          | nicht gesetzt                     |
-| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optionaler Proxy für `yt-dlp`-HLS-/SRF-Streams (ohne eingebettete Passwörter) | nicht gesetzt                     |
+| Variable                             | Beschreibung                                                                  | Standard                           |
+| ------------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------- |
+| `PUID` / `PGID`                      | Benutzer-/Gruppen-ID für Dateiberechtigungen im Container                     | `1001`                             |
+| `DOWNLOAD_FOLDER_PATH`               | Verzeichnis für fertige Downloads                                             | `/downloads`                       |
+| `DOWNLOAD_TEMP_PATH`                 | Verzeichnis für laufende Transfers (incomplete)                               | `$DOWNLOAD_FOLDER_PATH/incomplete` |
+| `DATABASE_URL_FILE`                  | Absoluter Pfad zu gemounteter Secret-Datei mit DB-Verbindungs-URL             | nicht gesetzt                      |
+| `DATABASE_URL`                       | `file:...` (SQLite) oder `postgresql://...` (PostgreSQL)                      | lokale SQLite-Datei                |
+| `PINGUFUNK_WRITES_ENABLED`           | Expliziter Schreibschalter (`0` = strikter Lesemodus / Maintenance)           | SQLite `1`, PostgreSQL `0`         |
+| `PINGUFUNK_TVDB_KEY_FILE`            | Serverseitige Secret-Datei für TVDB API-Key (`PINGUFUNK_TVDB_PIN_FILE` opt.)  | nicht gesetzt                      |
+| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Serverseitige Secret-Datei für TMDB Read Access Token                         | nicht gesetzt                      |
+| `PINGUFUNK_SONARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Sonarr-Anbindung                     | nicht gesetzt                      |
+| `PINGUFUNK_RADARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Radarr-Anbindung                     | nicht gesetzt                      |
+| `PINGUFUNK_SRGSSR_*_FILE`            | Serverseitige Secret-Dateien für SRG-SSR Consumer Key & Secret (SRF)          | nicht gesetzt                      |
+| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optionaler Proxy für `yt-dlp`-HLS-/SRF-Streams (ohne eingebettete Passwörter) | nicht gesetzt                      |
 
 Alle Zugangsdaten verbleiben strikt serverseitig und werden in Logs, Diagnosen und UI-Antworten automatisch redaktiert.
 
 ## Sonarr-, Radarr- & Prowlarr-Einrichtung
 
-1. **Indexer (Prowlarr, Sonarr oder Radarr):** *Generic Newznab*-Indexer mit URL `http://<pingufunk-host>:6767/api/newznab` anlegen (beliebiger nicht-leerer API-Key).
-2. **Download-Client (direkt in Sonarr und Radarr):** *SABnzbd*-Client mit Host `<pingufunk-host>`, Port `6767` und Kategorie `sonarr` bzw. `radarr` anlegen. Prowlarr synchronisiert ausschließlich den Indexer — der Download-Client muss direkt in Sonarr und Radarr konfiguriert werden.
+1. **Indexer (Prowlarr, Sonarr oder Radarr):** _Generic Newznab_-Indexer mit URL `http://<pingufunk-host>:6767/api/newznab` anlegen (beliebiger nicht-leerer API-Key).
+2. **Download-Client (direkt in Sonarr und Radarr):** _SABnzbd_-Client mit Host `<pingufunk-host>`, Port `6767` und Kategorie `sonarr` bzw. `radarr` anlegen. Prowlarr synchronisiert ausschließlich den Indexer — der Download-Client muss direkt in Sonarr und Radarr konfiguriert werden.
 
 ## API-Übersicht
 
-| Bereich         | Endpunkte                                                                                                 |
-| --------------- | --------------------------------------------------------------------------------------------------------- |
-| **Newznab**     | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download`          |
-| **SABnzbd**     | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr`          |
-| **System/Ops**  | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                                   |
-| **Sync/UI**     | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`           |
+| Bereich        | Endpunkte                                                                                        |
+| -------------- | ------------------------------------------------------------------------------------------------ |
+| **Newznab**    | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download` |
+| **SABnzbd**    | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr` |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                          |
+| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`  |
 
 ## Projektstruktur
 
@@ -115,12 +116,10 @@ src/
 ### Prüf- und Testbefehle
 
 ```bash
-npm run format:check
-npm run lint
-npm run typecheck
-npm test
-npm run test:pg   # Isolierte PostgreSQL-18-Integrationssuite (Docker)
-npm run build
+./scripts/pf preflight
+./scripts/pf test --tier fast --tier contract --strict
+./scripts/pf test --suite database.postgresql --strict   # Isolierte PostgreSQL-18-Integrationssuite (Docker)
+./scripts/pf build
 ```
 
 ## Ursprung & Credits

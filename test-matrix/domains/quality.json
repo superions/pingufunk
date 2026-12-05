@@ -10,7 +10,7 @@
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": true,
-      "default_inclusion_reason": "Enforces Yarn 4, forbids legacy npm/npx regressions and protects the 21 container script paths.",
+      "default_inclusion_reason": "Enforces Yarn 4, forbids legacy npm/npx regressions and protects all container runtime/migration script paths.",
       "required_services": [],
       "timeout_seconds": 30,
       "execution_class": "light-parallel",
