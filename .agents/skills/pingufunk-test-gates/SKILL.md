@@ -1,13 +1,15 @@
 ---
 name: pingufunk-test-gates
-description: Select and report Pingufunk implementation and CI verification using npm, Vitest, ESLint, TypeScript and Next. Use for meaningful regression tests, explicit test cleanup, changed-code gates and evidence reuse; production integration requires authorization.
+description: Select and report Pingufunk implementation and CI verification using ./scripts/pf, test-matrix, Yarn 4, Vitest 5, Oxlint, TypeScript 7 and Next 16.5. Use for meaningful regression tests, explicit test cleanup, changed-code gates and evidence reuse; production integration requires authorization.
 ---
 
 # Pingufunk Test-Gates
 
-Lies AGENTS.md, den betroffenen Planvertrag, package.json, vitest.config.ts und
-einschlägige Tests/Workflows. Pingufunk hat keine Myoxus-Testmatrix oder Cargo-
-Wrapper. Befehle und verfügbare Gate-Scripts aus diesem Checkout nehmen.
+Lies AGENTS.md, den betroffenen Planvertrag, package.json, vitest.config.mts,
+test-matrix/ und einschlägige Tests/Workflows. Pingufunk nutzt seinen eigenen
+Wrapper `./scripts/pf` und die Domänen-Matrix unter `test-matrix/` (Node 26 LTS,
+Yarn 4.19.0, Vitest 5, Oxlint + `oxlint-tsgolint`, Prettier 3.10, TypeScript 7,
+Next 16.5) — keine Myoxus-Cargo-Wrapper oder fremden Hosts.
 
 ## Testansatz und Bereinigung
 
@@ -35,12 +37,16 @@ Testanzahl und Coverage sind kein Qualitäts- oder Freigabenachweis.
 
 ## Ausführung und Nachweis
 
-Gates aus aktuellem package.json und CI wählen. Fokusprüfung zur Diagnose,
-danach passende Suite; bestehende grüne Evidenz ohne relevante Änderung nutzen.
-Lint, Typecheck, Format und Build entsprechend dem tatsächlichen Änderungsscope.
-Keine lokalen Container auf diesem Mac. Datenbankabläufe gegen disposable SQLite
-und PostgreSQL prüfen, wenn beide betroffen sind; keine Produktion im Test.
-Ressourcen und eigene Prozesse begrenzen und nach Testende schließen.
+Gates aus `test-matrix/`, `package.json` und CI wählen (`./scripts/pf preflight`,
+`./scripts/pf test --changed`, `./scripts/pf test --tier fast --tier contract --strict`,
+`./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`).
+Fokusprüfung zur Diagnose (`./scripts/pf vitest run <pfad>` oder `--project`),
+danach passende Matrix-Suite; bestehende grüne Evidenz ohne relevante Änderung nutzen.
+Lint (`oxlint` + `oxlint-tsgolint`), Typecheck (`tsgo`), Format und Build
+entsprechend dem tatsächlichen Änderungsscope. Datenbankabläufe gegen disposable
+SQLite und disposable `postgres:18-alpine` prüfen, wenn beide betroffen sind;
+keine Produktion im Test.
+Ressourcen und eigene Prozessgruppen begrenzen und nach Testende schließen.
 UI-Änderungen separat am ausgelieferten Desktop-Bundle prüfen.
 
 Ergebnis nennt die geprüften Produktabläufe, relevante Grenzen sowie entfernte

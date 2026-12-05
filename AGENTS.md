@@ -100,8 +100,11 @@ request determines scope; a plan or skill never supplies deployment permission.
   ignored local environment files and secret-file support for integrations.
 - Do not copy the private proxy source wholesale into this public fork. Extract
   behavior into independently implemented fixes and sanitized regression cases.
-- Use Node.js >=24 and `npm ci`. Run `npm test`, `npm run lint`,
-  `npm run typecheck`, `npm run format:check`, and `npm run build` as appropriate.
+- Use Node.js 26 LTS (`.node-version`) and Yarn `4.19.0` (`yarn install --immutable`).
+  Run `./scripts/pf preflight`, `./scripts/pf test --tier fast --tier contract --strict`,
+  `./scripts/pf lint`, `./scripts/pf typecheck`, and `./scripts/pf build` as appropriate
+  (backed by `test-matrix/`, Vitest 5, Oxlint + `oxlint-tsgolint`, Prettier 3.10,
+  TypeScript 7, Next 16.5 with React Compiler, and Prisma 7 with driver adapters).
   Report existing failures separately from regressions caused by a change.
 - Frontend verification is desktop-only. No mobile/compact/device tests.
 - Tests must mock Sonarr, Radarr, metadata providers and download sources unless
@@ -125,10 +128,11 @@ request determines scope; a plan or skill never supplies deployment permission.
 
 ## Verification and evidence
 
-- Select gates from current `package.json`, tests and workflow definitions.
-  Use focused tests for diagnosis, then the relevant owning suite at the coherent
-  milestone. The normal implementation gates remain `npm test`, `npm run lint`,
-  `npm run typecheck`, `npm run format:check` and `npm run build` as appropriate.
+- Select gates from current `package.json`, `test-matrix/`, tests and workflow definitions.
+  Use focused tests for diagnosis (`./scripts/pf vitest run ...`), then the relevant owning
+  matrix suite at the coherent milestone. The normal implementation gates are
+  `./scripts/pf test --tier fast --tier contract --strict`, `./scripts/pf test --suite database.postgresql --strict`,
+  `./scripts/pf lint`, `./scripts/pf typecheck`, and `./scripts/pf build` as appropriate.
 - Tests must fail for the actual protected behavior. Status 200, nonempty XML,
   source-string assertions or an always-successful mock are not sufficient proof
   of matching, data preservation or import safety. Assert the consuming contract
@@ -151,8 +155,8 @@ request determines scope; a plan or skill never supplies deployment permission.
   cache invalidation and persistence invariants. Keep useful English comments;
   remove stale rationale rather than narrating obvious code or inventing history.
 - Put maintained references and runbooks in the five core documents under
-  `docs/`. The sole executable phased contract lives in
-  `todo/architecture-overhaul.md`; track executable work only there.
+  `docs/`. Executable phased contracts live under `todo/`
+  (`todo/architecture-overhaul.md` and `todo/platform-modernization.md`).
   Do not add duplicate TODO indexes, ledgers or done archives without a need.
 
 ## Repository skills

@@ -58,7 +58,8 @@ Journey. Geplante Charakterisierung in P00 bleibt ausdrücklich zulässig.
 Tests schützen konkrete Regressionen/Consumer, nicht nur Statuscodes oder
 Source-Strings. Wertvolle Tests erhalten; keine blanket skips. Produktgates bei
 reinem TODO-Authoring nicht ausführen. Grüne Evidenz ohne relevante Änderung
-wiederverwenden; keine Myoxus-Matrix-/Cargo-/Yarn-Kommandos erfinden.
+wiederverwenden; Pingufunks eigene Befehle (`./scripts/pf`, `test-matrix/`,
+`yarn`) verwenden und keine Myoxus-Cargo- oder Fremdhost-Kommandos erfinden.
 UI-TODOs benennen reale Pingufunk-Routen, Zustände und Pointer-/Keyboard-
 Interaktionen; Desktop-only, keine Mobil-/Geräte-/Simulatorchecks.
 Dokumentationsowner in die Checkbox des geänderten Vertrags integrieren.

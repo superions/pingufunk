@@ -11,9 +11,10 @@ Konfiguration lesen. Keine Myoxus-Hosts, Ports oder Stackwrapper voraussetzen.
 
 ## Workflow
 
-- Checkout/Branch/Remotes, dirty work, Node/npm, gestartete Prozesse und das
-  betroffene Laufzeitprofil erfassen. Lokales Next-dev, Container und isolierter
-  Testbetrieb sind unterschiedliche Ziele; Produktion nicht als Testinstanz nutzen.
+- Checkout/Branch/Remotes, dirty work, Node 26 / Yarn 4.19 (`./scripts/pf preflight`),
+  gestartete Prozesse und das betroffene Laufzeitprofil erfassen. Lokales Next-dev
+  (`./scripts/pf dev`), Container und isolierter Testbetrieb sind unterschiedliche
+  Ziele; Produktion nicht als Testinstanz nutzen.
 - Tatsächlich gelieferte UI/API, Image-Digest/Revision und begrenzte Logs prüfen.
   Eine Version-Antwort beweist weder DB-Readiness noch Matching-/Importparität.
   Keine vollständigen environment-/docker-inspect-Blöcke mit Secrets ausgeben.

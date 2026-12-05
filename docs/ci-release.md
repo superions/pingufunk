@@ -4,12 +4,21 @@ Das eigene Forgejo-Repository ist die Entwicklungsquelle; GitHub (`superions/pin
 ist ausschließlich ein schreibgeschützter Fast-Forward-Export des öffentlichen
 Quellcodes. Dependency-Updates (inkl. Sicherheitsupdates) laufen ausschließlich
 über Forgejo; Dependabot-PRs und direkte Merges auf GitHub sind deaktiviert.
-Themenzweige laufen durch die Forgejo-CI, ohne GitHub oder GHCR zu verändern. Der Runner verwendet einen Build-Cache, Node 26 LTS mit Yarn `4.19.0` (`scripts/tooling/verify-toolchain.sh`, `yarn install --immutable`) sowie ausschließlich
+Themenzweige laufen durch die Forgejo-CI, ohne GitHub oder GHCR zu verändern. Der Runner verwendet einen Build-Cache, Node 26 LTS mit Yarn `4.19.0`
+(`scripts/tooling/verify-toolchain.sh`, `yarn install --immutable`) sowie ausschließlich
 eigene Testcontainer, synthetische Dateien und temporäre Datenbanken. Die
 Codeprüfung (`scripts/test/run.sh --tier fast --tier contract --strict`),
 PostgreSQL-Tests (`scripts/test/run.sh --suite database.postgresql --strict`)
-und der Image-Build laufen parallel. Der Image-Build
-enthält den Produktbuild; ein zweiter Build außerhalb des Containers entfällt.
+und der mehrstufige Docker-Image-Build (`deps`, `media-tools`, `migrator`,
+`builder`, `runner`) laufen parallel. Der `builder`-Stage nutzt BuildKit-Cache-Mounts
+für Yarn und `.next/cache`; `runner`- und `migrator`-Images enthalten weder
+Paketmanager (`npm`, `npx`, `yarn`, `corepack`, `/app/.yarn`) noch
+Prisma-6-Rust-Query-Engines (`libquery_engine*`). Der `runner`-Stage liefert
+ausschließlich die Next-16.5-Standalone-Ausgabe, die Rust-freien generierten
+Prisma-7-Clients (`generated/`), die Laufzeit-Adapter (`@prisma/adapter-pg`,
+`@prisma/adapter-better-sqlite3`) und die geprüften Container-Skripte
+(`/app/scripts/...`) aus. Der Image-Build enthält den Produktbuild; ein zweiter
+Build außerhalb des Containers entfällt.
 Vor einer Veröffentlichung prüfen isolierte Tests SQLite und PostgreSQL sowie
 die Wiederentdeckung alter Folgen direkt und über Prowlarr.
 

@@ -16,9 +16,10 @@ Genehmigte Planverträge dürfen nicht im Implementierungsmodus abgeschwächt we
 
 PostgreSQL ist zusätzlich eine ausdrückliche Pingufunk-Nutzerentscheidung;
 Myoxus' SQLx-Migrationssystem oder Runtime-Stack ist dafür keine Vorlage.
-Technische Referenz: [Datenbank-Architektur](database.md). Der einzige aktive
-ausführbare Phasenvertrag liegt in
-[todo/architecture-overhaul.md](../todo/architecture-overhaul.md).
+Technische Referenz: [Datenbank-Architektur](database.md). Die ausführbaren
+Phasenverträge liegen unter `todo/`:
+[todo/architecture-overhaul.md](../todo/architecture-overhaul.md) und
+[todo/platform-modernization.md](../todo/platform-modernization.md).
 Die lebende Fachdokumentation umfasst fünf Dateien unter `docs/`:
 [architecture.md](architecture.md), [database.md](database.md),
 [ci-release.md](ci-release.md), [providers.md](providers.md) und
@@ -26,16 +27,16 @@ Die lebende Fachdokumentation umfasst fünf Dateien unter `docs/`:
 
 ## Auswahl und Anpassung der Skills
 
-| Quelle in Myoxus                                                         | Projektlokaler Skill                                                                            | Bewusste Anpassung                                                                                                       |
-| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| myoxus-test-gates; Qualitäts-/Cleanup-Grundsätze aus myoxus-test-cleanup | [pingufunk-test-gates](../.agents/skills/pingufunk-test-gates/SKILL.md)                         | npm/Vitest/ESLint/TypeScript/Next statt Yarn-, Cargo- und Matrixwrapper; keine implizite Testlöschung                    |
-| myoxus-dev-runtime                                                       | [pingufunk-dev-runtime](../.agents/skills/pingufunk-dev-runtime/SKILL.md)                       | Next/Container/Servarr-Verträge, Zustandserhebung read-only; keine Myoxus-Hosts, Ports oder Scripts                      |
-| myoxus-visual-qa                                                         | [pingufunk-visual-qa](../.agents/skills/pingufunk-visual-qa/SKILL.md)                           | Tatsächliche Pingufunk-Routen und Desktopzustände; keine Editor-, Mantine-/Facade- oder Dokumentmutationsregeln          |
-| myoxus-dependency-review                                                 | [pingufunk-dependency-review](../.agents/skills/pingufunk-dependency-review/SKILL.md)           | package-lock/Prisma/Next/native Medienwerkzeuge; keine Rust-/Electron-/Branding-Annahmen                                 |
-| myoxus-container-release                                                 | [pingufunk-container-release](../.agents/skills/pingufunk-container-release/SKILL.md)           | Eigenes Forgejo, öffentlicher GitHub-Export und geprüfte OCI-Workflows ohne Myoxus-Zugangsdaten                         |
-| inline-doc                                                               | [pingufunk-inline-doc](../.agents/skills/pingufunk-inline-doc/SKILL.md)                         | TS/TSX, Shell und Prisma-/SQL-Verträge, English comments; keine Rust/Oxlint-Kommandos                                    |
-| myoxus-import-export-fidelity                                            | [pingufunk-postgresql-migration](../.agents/skills/pingufunk-postgresql-migration/SKILL.md)     | Semantische Preserve/Normalize/Reject-Matrix für SQLite→PostgreSQL, BigInt/Zeiten/IDs und Rollback statt Dokumentformate |
-| myoxus-agentic-todo-authoring                                            | [pingufunk-agentic-todo-authoring](../.agents/skills/pingufunk-agentic-todo-authoring/SKILL.md) | Ein deutscher, codeverankerter Phasenvertrag; keine Myoxus-Frameworks, Metaindizes oder Done-Archive                     |
+| Quelle in Myoxus                                                         | Projektlokaler Skill                                                                            | Bewusste Anpassung                                                                                                                   |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| myoxus-test-gates; Qualitäts-/Cleanup-Grundsätze aus myoxus-test-cleanup | [pingufunk-test-gates](../.agents/skills/pingufunk-test-gates/SKILL.md)                         | `./scripts/pf`, `test-matrix/`, Yarn 4.19, Vitest 5, Oxlint + `oxlint-tsgolint`, TypeScript 7, Next 16.5; keine Cargo-/Rust-Annahmen |
+| myoxus-dev-runtime                                                       | [pingufunk-dev-runtime](../.agents/skills/pingufunk-dev-runtime/SKILL.md)                       | Next/Container/Servarr-Verträge, `./scripts/pf preflight`, Zustandserhebung read-only; keine Myoxus-Hosts, Ports oder Scripts        |
+| myoxus-visual-qa                                                         | [pingufunk-visual-qa](../.agents/skills/pingufunk-visual-qa/SKILL.md)                           | Tatsächliche Pingufunk-Routen und Desktopzustände (Next 16.5 + React Compiler); keine Editor-, Mantine-/Facade- oder Dokumentregeln  |
+| myoxus-dependency-review                                                 | [pingufunk-dependency-review](../.agents/skills/pingufunk-dependency-review/SKILL.md)           | `yarn.lock`/Prisma 7/Next 16.5/native Medienwerkzeuge; keine Rust-/Electron-/Branding-Annahmen                                       |
+| myoxus-container-release                                                 | [pingufunk-container-release](../.agents/skills/pingufunk-container-release/SKILL.md)           | Eigenes Forgejo, öffentlicher GitHub-Export und geprüfte OCI-Workflows ohne Myoxus-Zugangsdaten                                      |
+| inline-doc                                                               | [pingufunk-inline-doc](../.agents/skills/pingufunk-inline-doc/SKILL.md)                         | TS/TSX, Shell und Prisma-/SQL-Verträge, English comments; keine Rust-Kommandos                                                       |
+| myoxus-import-export-fidelity                                            | [pingufunk-postgresql-migration](../.agents/skills/pingufunk-postgresql-migration/SKILL.md)     | Semantische Preserve/Normalize/Reject-Matrix für SQLite→PostgreSQL, Prisma-7-Adapter, BigInt/Zeiten/IDs und Rollback                 |
+| myoxus-agentic-todo-authoring                                            | [pingufunk-agentic-todo-authoring](../.agents/skills/pingufunk-agentic-todo-authoring/SKILL.md) | Codeverankerte deutsche Phasenverträge unter `todo/`; keine Myoxus-Frameworks, Metaindizes oder Done-Archive                         |
 
 Quell-SKILL.md-Dateien und ihre einschlägigen Referenzen wurden vor der
 Anpassung vollständig gelesen. Übernommen sind Arbeitsprinzipien, keine rohe
@@ -48,7 +49,7 @@ aufgelöst. Neue Skills ändern keine Freigabegrenzen.
 
 - Myoxus-Entwicklungshosts, SSH-Benutzer, absolute Pfade, private Endpunkte,
   Profile, Datenbank-/Registry-Zugangsdaten und öffentliche Mirror-Regeln.
-- Rust/SQLx/GraphQL, Yarn/Cargo-Wrappers, Mantine/Facade, Virgultum, Editor-
+- Rust/SQLx/GraphQL, Cargo-Wrappers, Mantine/Facade, Virgultum, Editor-
   Snapshots, Browser-Workspace-Verbote, Monetarisierungs-/Branding-Vorgaben.
 - Forgejo-Token-, Host-Handoff-, Housekeeping-, i18n-Codegen-, Editor-Debug-
   und Rust-Slice-Skills ohne passendes Pingufunk-Subsystem.

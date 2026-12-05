@@ -472,7 +472,7 @@ neue Plattform umschalten und die tatsächlich gemessenen Vorher-/Nachher-
 Laufzeiten als verbindliche Budgets in `test-matrix/runtime-budgets.json`
 einfrieren.
 
-- [ ] **M5.1 — `AGENTS.md`, Projekt-Skills, `docs/` und gemessene Runtime-Budgets finalisieren.**
+- [x] **M5.1 — `AGENTS.md`, Projekt-Skills, `docs/` und gemessene Runtime-Budgets finalisieren.**
       Voraussetzung: `M4.1`.
       Owner: `AGENTS.md`, `.agents/skills/pingufunk-test-gates/SKILL.md`,
       `.agents/skills/pingufunk-dev-runtime/SKILL.md`,

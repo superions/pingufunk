@@ -17,7 +17,7 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 2. **Säule 2 — Bestands- / Wanted-Snapshot (`src/inventory/`):**
    Persistenter **Read-Only-Snapshot** des überwachten Bestands aus Sonarr und
    Radarr (`ArrSeries`, `ArrEpisode`, `ArrMovie`, periodischer Sync). Sonarr und
-   Radarr bleiben alleinige *Source of Truth* für Überwachung und Dateibesitz.
+   Radarr bleiben alleinige _Source of Truth_ für Überwachung und Dateibesitz.
    Die Quellen-Verfügbarkeit wird aus `ArrInventory` × `CatalogueStore` ×
    `SourceEnrichment` abgeleitet.
 3. **Säule 3 — Quellen-Katalog, Sendermodule & Enrichment (`src/catalogue/` + `src/sources/*`):**
@@ -71,3 +71,17 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 - Alle Geheimnisse (API-Keys, Tokens, `DATABASE_URL`, Proxy-URLs) liegen
   ausschließlich serverseitig (`*_FILE` unterstützt) und werden im Logger und
   in API-Antworten automatisch redaktiert.
+
+## Laufzeit- & Plattform-Stack
+
+- **Runtime & Paketmanager:** Node.js 26 LTS (`.node-version`), Yarn `4.19.0`
+  (im Repository gepinnt), zentraler Wrapper `./scripts/pf` (`scripts/pf.mjs`).
+- **Web & UI:** Next.js `16.5` (App Router, Standalone-Ausgabe, React Compiler
+  `reactCompiler: true`), React `19.3`, Tailwind CSS `4.3` (CSS-first).
+- **Persistenz:** Prisma `7.10.1` (`prisma-client`, Rust-frei) über die zentrale
+  Client-Factory `scripts/create-prisma-client.mjs` mit `@prisma/adapter-pg`
+  (PostgreSQL 18) und `@prisma/adapter-better-sqlite3` (SQLite) sowie separatem
+  `catalogue.sqlite` via `node:sqlite`.
+- **Qualität & Tests:** TypeScript `7` (`tsgo`), Oxlint + `oxlint-tsgolint`,
+  Prettier `3.10`, Vitest `5` (4 isolierte Projekte) und Domänen-Test-Matrix
+  unter `test-matrix/`.

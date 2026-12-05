@@ -2,36 +2,36 @@
   "schema_version": 1,
   "policy": {
     "fluctuation_tolerance_percent": 20,
-    "notes": "Measured on dev-02 (Node 26 LTS, Yarn 4.19.0, Vitest 5.1.2). Updated to final post-M4.1 measurements in M5.1."
+    "notes": "Measured on dev-02 post-M4.1 (Node 26.14.0, Yarn 4.19.0, Vitest 5.1.2, Oxlint 1.96, TypeScript 7.0.2, Next 16.5 + React Compiler, Prisma 7.10.1). Strict budgets preserve headroom for Forgejo CI runners."
   },
   "budgets": [
     {
       "suite_id": "lint.format",
-      "baseline_ms": 2000,
-      "warn_budget_ms": 8000,
-      "strict_budget_ms": 15000,
-      "cost_center": "prettier",
+      "baseline_ms": 1100,
+      "warn_budget_ms": 5000,
+      "strict_budget_ms": 12000,
+      "cost_center": "prettier-3.10-cache",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "lint.oxlint",
-      "baseline_ms": 2500,
-      "warn_budget_ms": 4500,
-      "strict_budget_ms": 7000,
+      "baseline_ms": 3050,
+      "warn_budget_ms": 5500,
+      "strict_budget_ms": 9000,
       "cost_center": "oxlint+react-hooks-js",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "lint.type-aware",
-      "baseline_ms": 1100,
-      "warn_budget_ms": 2500,
-      "strict_budget_ms": 5000,
+      "baseline_ms": 1300,
+      "warn_budget_ms": 3500,
+      "strict_budget_ms": 6000,
       "cost_center": "oxlint-tsgolint",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "typecheck",
-      "baseline_ms": 500,
+      "baseline_ms": 520,
       "warn_budget_ms": 2000,
       "strict_budget_ms": 4000,
       "cost_center": "typescript-7-tsgo",
@@ -39,31 +39,31 @@
     },
     {
       "suite_id": "data.validate",
-      "baseline_ms": 400,
-      "warn_budget_ms": 3000,
-      "strict_budget_ms": 6000,
+      "baseline_ms": 220,
+      "warn_budget_ms": 2500,
+      "strict_budget_ms": 5000,
       "cost_center": "ajv-zod-node26",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "tooling.guard",
-      "baseline_ms": 200,
-      "warn_budget_ms": 2000,
-      "strict_budget_ms": 4000,
+      "baseline_ms": 40,
+      "warn_budget_ms": 1500,
+      "strict_budget_ms": 3000,
       "cost_center": "repo-guard",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "test.quality-ratchet",
-      "baseline_ms": 200,
-      "warn_budget_ms": 2000,
-      "strict_budget_ms": 4000,
+      "baseline_ms": 40,
+      "warn_budget_ms": 1500,
+      "strict_budget_ms": 3000,
       "cost_center": "test-audit",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "audit.dependencies",
-      "baseline_ms": 1200,
+      "baseline_ms": 1400,
       "warn_budget_ms": 10000,
       "strict_budget_ms": 20000,
       "cost_center": "yarn-npm-audit",
@@ -71,51 +71,51 @@
     },
     {
       "suite_id": "matrix.self-check",
-      "baseline_ms": 700,
-      "warn_budget_ms": 4000,
-      "strict_budget_ms": 8000,
+      "baseline_ms": 520,
+      "warn_budget_ms": 3000,
+      "strict_budget_ms": 6000,
       "cost_center": "matrix-self-check",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "ci.workflows",
-      "baseline_ms": 200,
-      "warn_budget_ms": 2000,
-      "strict_budget_ms": 4000,
+      "baseline_ms": 35,
+      "warn_budget_ms": 1500,
+      "strict_budget_ms": 3000,
       "cost_center": "workflow-guard",
       "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "unit.all",
-      "baseline_ms": 1800,
+      "baseline_ms": 1950,
       "warn_budget_ms": 6000,
       "strict_budget_ms": 12000,
-      "cost_center": "vitest-unit",
+      "cost_center": "vitest-5-unit",
       "decision": "serial phase 2 (subsumes pillar unit suites)"
     },
     {
       "suite_id": "sqlite.all",
-      "baseline_ms": 6500,
+      "baseline_ms": 6450,
       "warn_budget_ms": 15000,
       "strict_budget_ms": 25000,
-      "cost_center": "vitest-sqlite",
+      "cost_center": "vitest-5-sqlite-prisma-7",
       "decision": "serial phase 2 (subsumes pillar sqlite suites)"
     },
     {
       "suite_id": "database.postgresql",
-      "baseline_ms": 22000,
+      "baseline_ms": 23400,
       "warn_budget_ms": 45000,
       "strict_budget_ms": 75000,
-      "cost_center": "disposable-postgres-18",
+      "cost_center": "disposable-postgres-18-prisma-7",
       "decision": "service-serial dedicated CI job"
     },
     {
       "suite_id": "ui.build",
-      "baseline_ms": 15000,
-      "warn_budget_ms": 45000,
-      "strict_budget_ms": 90000,
-      "cost_center": "next-build",
-      "decision": "cpu-bounded production build"
+      "baseline_ms": 6200,
+      "warn_budget_ms": 30000,
+      "strict_budget_ms": 60000,
+      "cost_center": "next-16.5-react-compiler",
+      "decision": "cpu-bounded production build (6.2s cold / 2.3s warm)"
     }
   ]
 }

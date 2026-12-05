@@ -5,7 +5,7 @@ description: Prepare, review or verify Pingufunk OCI releases and inherited GitH
 
 # Pingufunk Container-Release
 
-AGENTS.md, Dockerfile, package-lock.json, entrypoint.sh und aktuelle Workflows
+AGENTS.md, Dockerfile, yarn.lock, .yarnrc.yml, entrypoint.sh und aktuelle Workflows
 lesen. Pingufunks eigenes Forgejo ist die Entwicklungsquelle;
 superions/pingufunk ist der öffentliche GitHub-Export. Keine Myoxus-Forgejo- oder
 Registry-Zugangsdaten oder Releasewrapper voraussetzen.

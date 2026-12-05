@@ -14,9 +14,12 @@ migration oder Dienständerung an einer bestehenden Installation.
 
 ## Entscheidung und Implementierung
 
-- Tatsächlich gelockte Prisma-Version und Source-/Zielschemas feststellen.
-  Beide Provider mit passenden Clients und eigenen SQL-Ketten unterstützen;
-  alte SQLite-Kette unverändert erhalten. Kein SQLite-Ledger im PG-Ziel.
+- Tatsächlich gelockte Prisma-7-Version (`prisma-client`), beide `prisma.config.ts`-
+  Dateien, die zentrale Adapter-Factory (`scripts/create-prisma-client.mjs` mit
+  `@prisma/adapter-pg` und `@prisma/adapter-better-sqlite3`) und Source-/Zielschemas
+  feststellen. Beide Provider mit passenden Clients, DMMF-Snapshots und eigenen
+  SQL-Ketten unterstützen; alte SQLite-Kette unverändert erhalten. Kein
+  SQLite-Ledger im PG-Ziel.
 - Datenvertrag für alle sechs Modelle anhand realer Spalten/Defaults prüfen:
   IDs/FK/Unique, NULL, BigInt, Zeiten, Config, Queue/History und Stringpayloads
   bewusst Preserve/Normalize/Reject zuordnen. Verlust ist kein stiller Erfolg.

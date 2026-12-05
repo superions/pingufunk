@@ -14,13 +14,18 @@ leere oder widersprüchliche Konfiguration sowie ein Verbindungsfehler wechseln
   Konsistenzprüfung und muss zur URL passen; Widersprüche brechen ab.
 - Aufgelöste Verbindungs-URLs sind Secrets und werden weder geloggt noch als
   Prozessargument ausgegeben.
-- Beide Prisma-Clients (gepinnte Version `6.19.3`) werden bei `npm ci` über
-  `scripts/generate-database-clients.mjs` erzeugt.
-- Migrationsketten sind strikt getrennt und append-only:
-  - PostgreSQL: `prisma/schema.prisma` + `prisma/migrations/`
-  - SQLite: `prisma/legacy/sqlite/schema.prisma` + `prisma/legacy/sqlite/migrations/`
-  Historische SQLite-SQL bleibt unverändert und wird niemals gegen PostgreSQL
-  ausgeführt.
+- Beide Rust-freien Prisma-7-Clients (`prisma-client`, gepinnte Version `7.10.1`)
+  samt zugehöriger DMMF-Snapshots (`generated/{postgresql,sqlite}/dmmf.json`)
+  werden bei `yarn install --immutable` über `scripts/generate-database-clients.mjs`
+  erzeugt. Die zentrale Client-Factory `scripts/create-prisma-client.mjs` kapselt
+  beide Driver Adapters (`@prisma/adapter-pg` über `pg` und
+  `@prisma/adapter-better-sqlite3` über `better-sqlite3`) inklusive begrenzter
+  Pool-/Query-Timeouts und Secret-freier Fehlerbehandlung.
+- Migrationsketten und Prisma-7-Konfigurationen sind strikt getrennt und append-only:
+  - PostgreSQL: `prisma.config.ts` + `prisma/schema.prisma` + `prisma/migrations/`
+  - SQLite: `prisma/legacy/sqlite/prisma.config.ts` + `prisma/legacy/sqlite/schema.prisma` + `prisma/legacy/sqlite/migrations/`
+    Historische SQLite-SQL bleibt unverändert und wird niemals gegen PostgreSQL
+    ausgeführt.
 
 ## Operative Modelle vs. rekonstruierbare Caches/Snapshots
 
@@ -42,10 +47,10 @@ leere oder widersprüchliche Konfiguration sowie ein Verbindungsfehler wechseln
 ## Lokale Entwicklung & Migration
 
 ```sh
-npm ci
+yarn install --immutable
 mkdir -p prisma/data
-npm run db:migrate
-npm run dev
+./scripts/pf db:migrate
+./scripts/pf dev
 ```
 
 `db:migrate` erstellt bei Bedarf exklusiv eine leere SQLite-Datei und führt die
@@ -63,8 +68,9 @@ Klartext zurückfallen kann.
 ## Optionaler SQLite→PostgreSQL-Cutover & Rollback-Grenze
 
 Ein produktiver Datenbankwechsel bleibt separat freigabepflichtig:
+
 1. Schreibstopp am aktiven SQLite-Writer, konsistentes Backup, Integritäts- und
-   FK-Prüfung (`scripts/sqlite-preflight.mjs` / `scripts/postgresql-preflight.mjs`).
+   FK-Prüfung (`scripts/check-sqlite-schema.mjs` / `scripts/postgresql-preflight.mjs`).
 2. Zielschema über den offiziellen Migrator anlegen (kein `db push`, kein `migrate reset`).
 3. Typisierter, read-only Import der operativen Modelle (`scripts/postgresql-import.mjs`)
    inkl. nativer PostgreSQL-Sequenz-Synchronisation und semantischer
@@ -82,8 +88,8 @@ Ein produktiver Datenbankwechsel bleibt separat freigabepflichtig:
 ## Reproduzierbare Prüfung
 
 ```sh
-npm test
-npm run test:pg
+./scripts/pf test --tier fast --tier contract --strict
+./scripts/pf test --suite database.postgresql --strict
 ```
 
 Tests laufen ausschließlich gegen disposable lokale SQLite-Dateien und

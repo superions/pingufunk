@@ -13,8 +13,8 @@ Vielen Dank für dein Interesse an Pingufunk! Wir freuen uns über jede Art von 
 
 ### Voraussetzungen
 
-- Node.js >= 24
-- npm
+- Node.js 26 LTS (siehe `.node-version`)
+- Yarn `4.19.0` (im Repo über `.yarn/releases/yarn-4.19.0.cjs` und `packageManager` gepinnt)
 - FFmpeg (optional, für MKV-Konvertierung)
 - Git
 
@@ -25,61 +25,58 @@ Vielen Dank für dein Interesse an Pingufunk! Wir freuen uns über jede Art von 
 git clone https://github.com/your-username/pingufunk.git
 cd pingufunk
 
-# Dependencies installieren
-npm ci
+# Dependencies installieren (inkl. Prisma-7-Client-Generierung)
+yarn install --immutable
+
+# Preflight prüfen
+./scripts/pf preflight
 
 # Nur neue disposable SQLite-Entwicklungsinstallation initialisieren
 mkdir -p prisma/data
-npm run db:migrate
+./scripts/pf db:migrate
 
 # Development Server starten
-npm run dev
+./scripts/pf dev
 ```
 
-### Verfügbare Scripts
+### Verfügbare Befehle (`./scripts/pf` & `package.json`)
 
-| Script                       | Beschreibung                                                           |
-| ---------------------------- | ---------------------------------------------------------------------- |
-| `npm run dev`                | Startet den Development Server mit Hot Reload                          |
-| `npm run build`              | Erstellt einen Production Build                                        |
-| `npm run lint`               | Führt ESLint aus                                                       |
-| `npm run lint:fix`           | Führt ESLint mit Auto-Fix aus                                          |
-| `npm run format`             | Formatiert Code mit Prettier                                           |
-| `npm run format:check`       | Prüft Formatierung mit Prettier                                        |
-| `npm run typecheck`          | Führt TypeScript Type-Checking aus                                     |
-| `npm run test:coverage`      | Führt die Tests mit dem V8-Coverage-Provider aus                       |
-| `npm run audit:dependencies` | Prüft Laufzeit- und Dev-Abhängigkeiten auf bekannte Sicherheitsbefunde |
+| Befehl                                                   | Beschreibung                                                                                 |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `./scripts/pf dev`                                       | Startet den Development Server (Next 16.5 + React Compiler)                                  |
+| `./scripts/pf build`                                     | Erstellt einen Production Build                                                              |
+| `./scripts/pf preflight`                                 | Prüft Node 26, Yarn-Lockfile-Parität und generierte Prisma-7-Clients                         |
+| `./scripts/pf lint`                                      | Führt Oxlint, `oxlint-tsgolint` (type-aware) und Prettier-Check aus                          |
+| `yarn lint:fix`                                          | Führt Oxlint mit Auto-Fix aus                                                                |
+| `yarn format`                                            | Formatiert Code mit Prettier (`--cache`)                                                     |
+| `yarn format:check`                                      | Prüft Formatierung mit Prettier (`--cache`)                                                  |
+| `./scripts/pf typecheck`                                 | Führt TypeScript-7-Typecheck (`tsgo`) aus                                                    |
+| `./scripts/pf test --tier fast --tier contract --strict` | Führt die komplette Fast-/Contract-Test-Matrix (inkl. SQLite-Tests) aus                      |
+| `./scripts/pf test --suite database.postgresql --strict` | Führt die PostgreSQL-18-Integrationssuite gegen disposable Container aus                     |
+| `yarn test:coverage`                                     | Führt Vitest 5 mit V8-Coverage über Unit- und SQLite-Projekte aus                            |
+| `./scripts/pf audit`                                     | Prüft Laufzeit- und Dev-Abhängigkeiten per `yarn npm audit --all --recursive --severity low` |
+| `./scripts/pf guard`                                     | Prüft Legacy-Tooling-Verbot und geschützte Container-Skriptpfade                             |
 
-Der Dependency-Audit gehört zur normalen CI und bricht bereits bei LOW-Befunden
-ab. `--include=dev` schließt Test-/Buildwerkzeuge ausdrücklich ein. Audit- oder
-Registryfehler bleiben fehlgeschlagene Gates; keine pauschalen Ignores oder
-`npm audit fix --force` verwenden. Der Audit prüft bekannte Paketbefunde und
-ersetzt keinen Scan eines tatsächlich gebauten Images.
+Der Dependency-Audit gehört zur normalen CI (`audit.dependencies`) und bricht
+bereits bei LOW-Befunden ab (`--all --recursive --severity low`, inkl.
+Dev-/Test-/Buildwerkzeuge). Audit- oder Registryfehler bleiben fehlgeschlagene
+Gates; keine pauschalen Ignores und keine erzwungenen Blind-Upgrades verwenden.
+Der Audit prüft bekannte Paketbefunde und ersetzt keinen Scan eines tatsächlich
+gebauten Images.
 
-Vitest und `@vitest/coverage-v8` gemeinsam auf kompatible, identische Versionen
+Vitest 5 und `@vitest/coverage-v8` gemeinsam auf kompatible, identische Versionen
 aktualisieren. Transitive Updates zuerst über die erlaubten Versionsbereiche
-der übergeordneten Pakete auflösen und mit `npm ci` sowie der tatsächlich
-verwendeten Coverage-/Schema-Prüfung verifizieren; zusätzliche Overrides nur bei
-einer belegten, anderweitig nicht lösbaren Abhängigkeitsgrenze einführen.
+der übergeordneten Pakete auflösen und mit `yarn install --immutable`,
+`./scripts/pf preflight` sowie den betroffenen Matrix-Suites verifizieren;
+zusätzliche `resolutions` in `package.json` nur bei einer belegten, anderweitig
+nicht lösbaren Sicherheits- oder Kompatibilitätsgrenze einführen.
 
-Die Lint-Werkzeuge verwenden gemeinsam minimatch 11.0.3 über den internen
-Dev-Adapter `tools/minimatch-compat`. Ältere ESLint-/React-/A11y-/Import-Consumer
-erwarten einen aufrufbaren CommonJS-Export, der TypeScript-Parser benannte
-Exporte. Der Adapter verbindet diese Aufrufarten mit derselben korrigierten
-Glob-Engine. `eslint-plugin-import` verwendet von `makeRe` ausschließlich
-`test`; dieses Prädikat delegiert ebenfalls an den Matcher. Die Schnittstelle
-ist auf die tatsächlich genutzten Lint-Consumer begrenzt.
-
-`.npmrc` lässt `npm ci` den lokalen Adapter als Paket installieren. Dieselben
-Eingaben werden vor dem Docker-Installationsschritt kopiert. Die Consumerfälle
-in `scripts/dependency-glob-contract.test.ts` schützen Dateiauswahl, Regeln und
-negative Treffer. Der Adapter kann entfallen, sobald sämtliche gelockten
-Consumer die korrigierte minimatch-API direkt unterstützen. Beim Aktualisieren
-die tatsächlich aufgelösten Pakete mit `npm ls minimatch minimatch-engine`
-und dem unveränderten vollständigen Dependency-Audit prüfen.
-Die typisierten Regelübersteuerungen sind an dieselben TS-/TSX-Dateien wie
-Nexts Pluginregistrierung gebunden; JavaScript-Devdateien nutzen ihre ebenfalls
-geprüften allgemeinen Regeln.
+Linting läuft nativ über Oxlint (`.oxlintrc.json` inkl. React-Compiler-Regeln
+über `eslint-plugin-react-hooks` als `jsPlugins`), `oxlint-tsgolint`
+(`scripts/tooling/run-oxlint-type-aware.mjs`) für typgeprüfte Async-/Promise-
+Regeln und Prettier `3.10` (`--cache`). ESLint und `tools/minimatch-compat`
+sind vollständig entfernt und durch `scripts/tooling/forbid-legacy-tooling.mjs`
+gesperrt.
 
 ## Pull Requests
 
@@ -90,12 +87,9 @@ geprüften allgemeinen Regeln.
 3. Mache deine Änderungen
 4. Stelle sicher, dass alle Checks bestehen:
    ```bash
-   npm run audit:dependencies
-   npm run test:coverage
-   npm run lint
-   npm run format:check
-   npm run typecheck
-   npm run build
+   ./scripts/pf preflight
+   ./scripts/pf test --tier fast --tier contract --strict
+   ./scripts/pf build
    ```
 5. Committe deine Änderungen mit Conventional Commits
 6. Push zu deinem Fork
@@ -130,7 +124,7 @@ Wir verwenden [Conventional Commits](https://www.conventionalcommits.org/) für 
 feat(indexer): add support for Arte mediathek
 fix(download): handle timeout errors gracefully
 docs: update installation instructions
-chore(deps): update eslint to v9
+chore(deps): update oxlint and prettier
 ```
 
 ## Shows & Rulesets hinzufügen
@@ -197,15 +191,15 @@ Eine der einfachsten Möglichkeiten beizutragen ist das Hinzufügen neuer Shows 
 
 Teste dein Ruleset lokal:
 
-1. Starte den Development Server: `npm run dev`
+1. Starte den Development Server: `./scripts/pf dev`
 2. Rufe den Newznab-Endpoint auf: `http://localhost:3000/api/newznab?t=tvsearch&tvdbid=123456`
 3. Prüfe ob die Episoden korrekt gematcht werden
 
 ## Code Style
 
-- Wir verwenden ESLint und Prettier für konsistenten Code Style
-- Pre-commit Hooks prüfen automatisch Lint und Formatierung
-- TypeScript Strict Mode ist aktiviert
+- Wir verwenden Oxlint (`oxlint` + `oxlint-tsgolint`) und Prettier für konsistenten Code Style
+- Pre-commit Hooks (`.husky/pre-commit` → `./scripts/pf precommit`) prüfen automatisch Guard, Oxlint und Formatierung
+- TypeScript 7 Strict Mode (`ES2024`) ist aktiviert
 
 ### Regeln
 
