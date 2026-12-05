@@ -67,7 +67,7 @@ existiert.
     (konfigurierbar).
   - `A5.2`: Manuelle SHA-256-Laufzeit-Ausnahmefreigabe (`tv-source-review` /
     `v4`) vollständig entfernen.
-  - `A5.5` / `A5.6`: Newznab-/RSS- und SABnzbd-/NZB-Adapter vollständig und
+  - `A5.5`–`A5.8`: Newznab-/RSS- und SABnzbd-/NZB-Adapter vollständig und
     performant nach Spezifikation umsetzen — inkl. vollständiger standardisierter
     Newznab-Kategorieliste, vollständiger ISO-639-/Arr-Sprachenliste,
     vollständiger `<caps>`-/`<newznab:attr>`-Felder und vollständiger
@@ -119,7 +119,7 @@ existiert.
 4. **Phase 2 — Säule 1 & 2** (`A2.1`–`A2.2`): Quellenunabhängige Metadaten-Schicht (`src/metadata/`) & persistenter Read-Only-Snapshot des Sonarr-/Radarr-Bestands (`src/inventory/`). *Benötigt Phase 0B + Phase 1.*
 5. **Phase 3 — Säule 3a** (`A3.1`–`A3.3`): 5 isolierte Sendermodule (`src/sources/*`) hinter Fehler-Firewall & persistenter `SourceEnrichment`-Speicher (Ablösung von `source-audio.ts`, `source-media-facts.ts` und alter `src/providers/`-Registry). *Benötigt Phase 2.*
 6. **Phase 4 — Säule 3b** (`A4.1`–`A4.4`): Lokaler Mediathek-Katalog (`Filmliste-akt.xz` / `Filmliste-diff.xz` im `CatalogueStore`), Such-/RSS-Umstellung, Demand-Driven Enrichment-Worker (`ArrInventory` × `CatalogueStore`) & abgeleitete Bestands-Verfügbarkeitsansicht. *Benötigt Phase 3.*
-7. **Phase 5 — Säule 4** (`A5.1`–`A5.3`, `A5.5`–`A5.6`, abschließend `A5.4`): Eine lineare Matching-Pipeline (inkl. Löschung von `tv-search-delivery.ts`), flaches `JobSpec` (inkl. Löschung von `tv-source-review` / `MediaExpectations v1–v7`), Transport-Umzug nach `src/transports/` + Monolithen-Split, vollständiges Newznab-/RSS-Protokoll inkl. kompletter Kategorie-/Sprachen-Taxonomie (`A5.5`), vollständiger SABnzbd-/NZB-Adapter (`A5.6`) sowie Abschluss-QA & README DE/EN (`A5.4`). *Benötigt Phase 4 (`A5.5` und `A5.6` sind auf Basis von `A5.1`–`A5.3` parallel startbar; `A5.4` läuft abschließend nach `A5.5` und `A5.6`).*
+7. **Phase 5 — Säule 4** (`A5.1`–`A5.3`, `A5.5`–`A5.8`, abschließend `A5.4`): Eine lineare Matching-Pipeline (inkl. Löschung von `tv-search-delivery.ts`), flaches `JobSpec` (inkl. Löschung von `tv-source-review` / `MediaExpectations v1–v7`), Transport-Umzug nach `src/transports/` + Monolithen-Split, kanonische Newznab-Kategorie- & ISO-639-Sprachen-Taxonomie (`A5.5`), vollständiges Newznab-/RSS-Protokoll (`A5.6`), SABnzbd-Queue-Steuerung/Live-Abbruch/Status (`A5.7`), SABnzbd-Ingress/Multipart/NZB-1.1 (`A5.8`) sowie Abschluss-QA & README DE/EN (`A5.4`). *Benötigt Phase 4 (`A5.5`→`A5.6` und `A5.7` sind auf Basis von `A5.1`–`A5.3` parallel startbar; `A5.8` benötigt `A5.6` + `A5.7`; `A5.4` läuft abschließend nach `A5.5`–`A5.8`).*
 8. **Phase 6** (`A6.1`): Separater, ausdrücklich freizugebender Homelab-/Betriebs-Abschluss.
 
 ---
@@ -922,41 +922,27 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
       `/shows`, `/downloads` und `/logs` (Navigation, Formular-Speichern &
       Fehlerzustand per Maus + Tastatur) ohne Konsolenfehler.
 
-- [ ] **A5.5 — Vollständige Newznab-Kategorie- & Sprachen-Taxonomie sowie vollständiges, performantes Newznab-/RSS-Protokoll umsetzen.**
+- [ ] **A5.5 — Vollständige Newznab-Kategorie- & ISO-639-Sprachen-Taxonomie sowie Schema-Vorbereitung (`ArrSeries`, `SourceEnrichment`).**
       Voraussetzung: `A4.3`, `A5.1`, `A5.2`, `A5.3` (alle erfüllt; sofort
       startbar). Owner: neu `src/lib/newznab-taxonomy.ts`, neu
-      `src/lib/languages.ts`, neu `src/lib/api-key-auth.ts`,
-      `src/lib/credential-settings.ts`, `src/services/newznab-xml.ts`,
-      `src/services/release-title.ts`, `src/services/nzb-release.ts`,
-      `src/services/language-editions.ts`, `src/lib/language-policy.ts`,
-      `src/metadata/series.ts`, `src/inventory/sync.ts`,
-      `src/inventory/store.ts`, `src/services/sonarr-metadata.ts`,
-      `src/app/api/newznab/route.ts`, `src/app/api/newznab/api/route.ts`,
-      `src/app/api/newznab/fake_nzb_download/route.ts`,
-      `src/services/mediathek.ts`, `src/services/sonarr-rss.ts`,
-      `src/sources/*`, `src/server/audio-language.ts`, `prisma/schema.prisma`,
+      `src/lib/languages.ts`, `src/lib/language-policy.ts`,
+      `src/services/language-editions.ts`, `src/services/release-title.ts`,
+      `src/services/newznab-xml.ts`, `src/app/api/newznab/route.ts` (nur
+      `<caps>`-Quelle), `src/sources/*`, `src/server/audio-language.ts`,
+      `src/services/sonarr-metadata.ts`, `src/inventory/types.ts`,
+      `src/inventory/sync.ts`, `src/inventory/store.ts`,
+      `src/metadata/types.ts`, `src/types/index.ts`, `prisma/schema.prisma`,
       `prisma/legacy/sqlite/schema.prisma`, `prisma/migrations/`,
       `prisma/legacy/sqlite/migrations/`, `scripts/check-postgresql-schema.mjs`,
       `scripts/sqlite-schema.mjs`, `src/lib/db-schema.test.ts`,
       `docs/architecture.md`.
-      **Nutzerentscheidung (2026-12-05):** Vollständige Newznab-/Prowlarr-
-      Kategorieliste, vollständige ISO-639-/Arr-Sprachenliste sowie vollständige
-      Newznab-/`<caps>`-/RSS-Protokollfelder als kanonischen Standard
-      implementieren — unabhängig davon, welche Kategorien oder Sprachen bereits
-      durch heutige Quellen befüllt werden.
+      **Nutzerentscheidung (2026-12-05):** Vollständige standardisierte
+      Newznab-/Prowlarr-Kategorieliste und vollständige ISO-639-/Arr-Sprachenliste
+      als einzige, kanonische Datenquelle implementieren — unabhängig davon,
+      welche Kategorien oder Sprachen heute aktiv durch Downloadquellen befüllt
+      werden.
       **Umsetzung:**
-      1. **Append-only Schema-Ergänzungen (SQLite + PostgreSQL):**
-         - `ArrSeries` ergänzen um `seriesType String @default("standard")`,
-           `imdbId String?`, `tmdbId Int?`, `tvMazeId Int?`, `tvRageId Int?`
-           (mit passenden Indizes und Übernahme aus Sonarr `/api/v3/series` in
-           `src/services/sonarr-metadata.ts` + `src/inventory/sync.ts`).
-         - `SourceEnrichment` ergänzen um `subtitleLanguagesJson String?`
-           (HLS-`bandwidthBps` wird im bestehenden `extraJson` abgelegt).
-         - Append-only Migrationen in beiden Ketten (`prisma/migrations/` &
-           `prisma/legacy/sqlite/migrations/`), Parität in
-           `check-postgresql-schema.mjs`, `sqlite-schema.mjs` und
-           `db-schema.test.ts` sicherstellen.
-      2. **Vollständige Newznab-/Torznab-Kategorie-Taxonomie (`src/lib/newznab-taxonomy.ts`):**
+      1. **Vollständige Newznab-/Torznab-Kategorie-Taxonomie (`src/lib/newznab-taxonomy.ts`):**
          - Komplette standardisierte Newznab-Kategorie-Hierarchie als Single
            Source of Truth definieren: `1000` Console (`1010`–`1180`), `2000`
            Movies (`2010` Foreign, `2020` Other, `2030` SD, `2040` HD, `2045`
@@ -966,220 +952,350 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
            (`4010`–`4070`), `5000` TV (`5010` WEB-DL, `5020` Foreign, `5030`
            SD, `5040` HD, `5045` UHD, `5050` Other, `5060` Sport, `5070` Anime,
            `5080` Documentary, `5090` x265), `6000` XXX (`6010`–`6090`), `7000`
-           Books (`7010`–`7060`), `8000` Other (`8010`–`8020`), inkl.
-           Parent↔Child-Auflösung (`expandCategoryIds`,
-           `matchesRequestedCategories`, `resolveMediaCategories`).
-         - **Genau eine `<caps>`-Quelle & echte Parameter-Abdeckung:** Tote
+           Books (`7010`–`7060`), `8000` Other (`8010`–`8020`).
+         - Reine Hilfsfunktionen für Parent↔Child-Auflösung
+           (`expandCategoryIds`, `matchesRequestedCategories`,
+           `resolveMediaCategories`, `classifyCategoryScope`), ohne versteckte
+           Seiteneffekte.
+         - **Genau eine `<caps>`-Quelle & saubere TV-/Film-Kategorien:** Tote
            `getCapabilitiesXml()`-Kopie (`newznab-xml.ts:556-597`) und das
-           hartkodierte `<caps>` in `route.ts:132-152` zusammenführen; `t=caps`
-           rendert direkt aus `newznab-taxonomy.ts` mit vollständigem
-           `<server>`, `<limits>`, `<registration>`, `<searching>` (`search`
-           mit `q`, `tv-search` mit `q,tvdbid,imdbid,tmdbid,tvmazeid,rid,season,ep`,
-           `movie-search` mit `q,imdbid,tmdbid,year,genre`,
-           `audio-search`/`book-search` sauber deklariert) und dem
-           vollständigen `<categories>`-Baum. Alle in `<caps>` beworbenen
-           Suchparameter (`imdbid`, `tmdbid`, `tvmazeid`, `rid` in `tvsearch`
-           via `ArrSeries`/`src/metadata/series.ts`, `genre` in `movie`) werden
-           in `newznab/route.ts` tatsächlich geparst und aufgelöst statt
-           ignoriert oder abgewiesen.
-         - **Kategorie-Verschmutzung beseitigen & präzise zuordnen:** TV-Releases
-           in `newznab-xml.ts:319-330` senden **niemals** mehr Movie-Kategorien
-           (`2000`/`2030`/`2040`). Auflösung & Typ mappen exakt
-           (`2160p → 5045/2045`, `1080p/720p → 5040/2040` + `5010/2080` WEB-DL,
-           `<720p → 5030/2030`; `5070` Anime / `5080` Documentary / `5060`
-           Sport / `5020`/`2010` Foreign sofern faktisch aus
-           `ArrSeries`/`Metadata`/Quelle bekannt).
-         - **Korrektes Mixed-Category-Routing & `cat=`-Filtering:**
-           `t=search&cat=2000,5000` (Prowlarr/Multi-App) in `route.ts:179`
-           bedient **sowohl** Filme als auch Serien (statt TV abzuschneiden).
-           Jede Anfrage mit `cat=` filtert Ergebnisse exakt nach
-           Parent-/Subkategorie (z. B. `cat=5040` liefert nur HD-TV,
-           `cat=2045` nur UHD-Filme).
-      3. **Vollständige ISO-639-/Arr-/Newznab-Sprachenliste (`src/lib/languages.ts`):**
-         - Komplette standardisierte Sprach-Registry mit ISO 639-1, ISO 639-2/B
-           & 639-2/T, BCP-47-Normalisierung, englischem Newznab-/Arr-Namen,
-           deutschem UI-Namen, Release-Titel-Tag und FFmpeg-Code (alle gängigen
-           und erweiterten ISO-639-Sprachen inkl. `de/deu/ger`, `en/eng`,
-           `fr/fra/fre`, `it/ita`, `es/spa`, `nl/nld/dut`, `pl/pol`, `pt/por`,
-           `ja/jpn`, `ko/kor`, `zh/zho/chi`, `ru/rus`, `sv/swe`, `da/dan`,
-           `no/nor`, `fi/fin`, `cs/ces/cze`, `tr/tur`, `ar/ara`, `uk/ukr`,
-           `hu/hun`, `ro/ron/rum`, `el/ell/gre`, `he/heb`, `hi/hin`, `hr/hrv`,
+           hartkodierte `<caps>` in `route.ts:132-152` durch einen einzigen
+           Renderer aus `newznab-taxonomy.ts` ablösen; TV-Kategorie-Verschmutzung
+           in `newznab-xml.ts:319-330` entfernen (TV-Releases senden niemals
+           `2000`/`2030`/`2040`, Auflösung mappt exakt auf `5030`/`5040`/`5045`
+           + `5010` WEB-DL bzw. `2030`/`2040`/`2045` + `2080` WEB-DL; Anime
+           `5070`, Documentary `5080`, Sport `5060`, Foreign `5020`/`2010`
+           sofern faktisch belegt).
+      2. **Vollständige ISO-639-/Arr-/Newznab-Sprachenliste (`src/lib/languages.ts`):**
+         - Komplette standardisierte Sprach-Registry mit ISO 639-1 (2-stellig),
+           ISO 639-2/B & 639-2/T (3-stellig), BCP-47-Normalisierung
+           (`de-DE`/`de_AT` → `deu`), englischem Newznab-/Arr-Namen, deutschem
+           UI-Namen, Release-Titel-Tag und FFmpeg-Tag (vollständige
+           ISO-639-Abdeckung aller Sonarr-/Radarr-/Prowlarr- und europäischen/
+           internationalen Sprachen inkl. `de/deu/ger`, `en/eng`, `fr/fra/fre`,
+           `it/ita`, `es/spa`, `nl/nld/dut`, `pl/pol`, `pt/por`, `ja/jpn`,
+           `ko/kor`, `zh/zho/chi`, `ru/rus`, `sv/swe`, `da/dan`, `no/nor`,
+           `fi/fin`, `cs/ces/cze`, `tr/tur`, `ar/ara`, `uk/ukr`, `hu/hun`,
+           `ro/ron/rum`, `el/ell/gre`, `he/heb`, `hi/hin`, `hr/hrv`,
            `sk/slk/slo`, `sl/slv`, `bg/bul`, `sr/srp`, `ca/cat`, `eu/eus/baq`,
            `gl/glg`, `rm/roh`, `lb/ltz`, `multi/MULTi`, `und/Unknown` usw.).
          - Alle Sprach-Consumer (`language-policy.ts`, `language-editions.ts`,
-           `release-title.ts`, `newznab-xml.ts`, `src/sources/*`,
-           `src/server/audio-language.ts`) auf diese eine Registry umstellen;
-           `<newznab:attr name="language" value="..."/>` (und `subs`, sofern
-           bekannt) sowie standardkonforme Release-Tags streng faktenbasiert
-           ausgeben (niemals unbestätigte Sprache erfinden).
-      4. **Vollständige `<newznab:attr>`-Felder, HLS-Größenschätzung & Daily-Shows:**
-         - Auf allen TV-, Film- und generischen Items konsistent alle faktisch
-           vorhandenen Standard-Attribute ausgeben: `category`, `size`, `guid`,
-           `language`, `subs`, `tvdbid`, `season`, `episode` (auch auf
-           gematchten TV-Items in `newznab-xml.ts:50-66`!), `tvairdate`,
-           `tmdbid`, `imdb` (numerisch ohne `tt`, Newznab-Standard) + `imdbid`
-           (`tt...`), `tvmazeid`, `rageid`, `year`, `resolution`/`video`,
-           `audio`, `usenetdate`, `files`, `poster`.
-         - **Keine `<enclosure length="0">`-Falle bei HLS/YouTube:** Bei
+           `release-title.ts`, `src/sources/*`, `src/server/audio-language.ts`)
+           auf diese eine Registry umstellen: `applyLanguageEdition` bereinigt
+           Quell-Sprachbehauptungen über `languages.ts` und gibt verifizierte
+           Sprach-Tags (`GERMAN`, `ENGLISH`, `FRENCH`, `MULTi`, `OV`, …) streng
+           faktenbasiert aus; bewährte Fail-Closed-Regel bleibt unverändert
+           (kein Sprachtag ohne positive Quellen-Evidenz; Untertitel erzeugen
+           niemals falsches `SUBBED`; Default-`LanguagePolicy` unverändert).
+      3. **Append-only Schema-Ergänzungen für Protokoll-Metadaten (SQLite + PostgreSQL):**
+         - `ArrSeries` ergänzen um `seriesType String @default("standard")`,
+           `imdbId String?`, `tmdbId Int?`, `tvMazeId Int?`, `tvRageId Int?`
+           (mit Indizes auf `imdbId`, `tmdbId`, `tvMazeId`, `tvRageId`) und in
+           `src/services/sonarr-metadata.ts`, `src/inventory/types.ts`,
+           `src/inventory/sync.ts` und `src/inventory/store.ts` (inkl.
+           `findArrSeriesByExternalId`) aus Sonarr `/api/v3/series` übernehmen.
+         - `SourceEnrichment` ergänzen um `subtitleLanguagesJson String?`
+           (HLS-`bandwidthBps` bleibt schlank im bestehenden `extraJson`).
+         - Append-only Migrationen in beiden Ketten (`prisma/migrations/` &
+           `prisma/legacy/sqlite/migrations/`), Prisma-Clients über
+           `node scripts/generate-database-clients.mjs` regenerieren;
+           `SeriesLookupInput` (`src/metadata/types.ts`) sowie `TvSearchContext`
+           und `TvdbData` (`src/types/index.ts`) sauber typisieren (keine
+           `as any`-Casts); historische SQLite-Shapes in
+           `scripts/sqlite-schema.mjs` erhalten, Parität in
+           `scripts/check-postgresql-schema.mjs` und `src/lib/db-schema.test.ts`
+           verifizieren.
+      **Abnahme:** Kausale Tests (SQLite + PG 18) belegen: (a)
+      `newznab-taxonomy.ts` löst Parent↔Child-Kategorien und Auflösungs-/Typ-
+      Mappings für alle Standardkategorien deterministisch auf; `t=caps` nutzt
+      genau diese eine Quelle und TV-Items enthalten keine `2000`-Kategorien
+      mehr; (b) `languages.ts` normalisiert ISO-639-1, ISO-639-2/B+T, BCP-47,
+      Arr-/Newznab-Namen und FFmpeg-Codes konsistent bidirektional ohne
+      Regressionen in `language-editions`/`audio-language`; (c) `ArrSeries`
+      übernimmt `seriesType` und Fremd-IDs aus Sonarr-Fixtures;
+      `validatePostgresqlStructure`, `checkSqliteSchema`, `db-schema.test.ts`,
+      `npm run lint`, `npm run typecheck`, `npm test` grün.
+
+- [ ] **A5.6 — Vollständiges, performantes Newznab-/RSS-Protokoll, XML-Fehler, optionaler Secret-`apikey` & zustandsloses `t=get`.**
+      Voraussetzung: `A5.5`. Owner: neu `src/lib/api-key-auth.ts`,
+      `src/lib/settings-redaction.ts`, `src/lib/credential-settings.ts`,
+      `src/app/api/settings/route.ts`, `src/services/newznab-xml.ts`,
+      `src/services/release-title.ts`, `src/services/nzb-release.ts`,
+      `src/metadata/series.ts`, `src/app/api/newznab/route.ts`,
+      `src/app/api/newznab/api/route.ts`,
+      `src/app/api/newznab/fake_nzb_download/route.ts`,
+      `src/services/mediathek.ts`, `src/services/sonarr-rss.ts`,
+      `src/app/api/newznab/route.test.ts`, `src/services/arte-consumer.test.ts`,
+      `src/services/radarr-provider.test.ts`, `scripts/arr-test-provider.mjs`,
+      `scripts/media-container-contract.mjs`, `docs/architecture.md`.
+      **Umsetzung:**
+      1. **Vollständige `<caps>`-Parameter, Mixed-Category-Routing & `cat=`-Filtering:**
+         - `t=caps` deklariert vollständiges `<server>`, `<limits max="5000" default="100"/>`,
+           `<registration available="no" open="no"/>`, `<searching>` (`search`
+           mit `q`, `tv-search` mit `q,tvdbid,imdbid,tmdbid,tvmazeid,rid,season,ep`,
+           `movie-search` mit `q,imdbid,tmdbid,year,genre`, `audio-search` /
+           `book-search` ehrlich als `available="no"`) und den kompletten
+           `<categories>`-Baum aus `newznab-taxonomy.ts`.
+         - Alle beworbenen Suchparameter tatsächlich auswerten: `tvsearch` parst
+           und löst neben `tvdbid` auch `imdbid` (mit/ohne `tt`-Präfix wie in
+           `movie-search-context.ts`), `tmdbid`, `tvmazeid` und `rid` (über
+           `findArrSeriesByExternalId` / `src/metadata/series.ts`) auf; `movie`
+           akzeptiert und validiert `genre` sauber statt abzubrechen; Standard-
+           Parameter `extended=0|1`, `attrs=...` und `o=xml` werden sauber
+           akzeptiert (unbekanntes `o` → XML `<error code="201"/>`).
+         - **Mixed-Category-Routing (`t=search&cat=2000,5000`) & Kategorie-Isolation:**
+           Route in `newznab/route.ts:179` bedient bei kombinierten Film-+TV-
+           Kategorien (Prowlarr!) beide Domänen gemeinsam statt TV zu verwerfen;
+           jede Anfrage mit `cat=` filtert Ergebnisse exakt über
+           `matchesRequestedCategories` (z. B. `cat=5040` → nur HD-TV,
+           `cat=2045` → nur UHD-Filme, unbefüllte Kategorien wie `cat=3000`/
+           `7000` liefern ehrlich leeres XML `total="0"` ohne TV-/Film-Leak;
+           `t=music`/`t=book` liefern XML `<error code="203"/>`).
+      2. **Vollständige `<newznab:attr>`-Attribute, HLS-Größenschätzung & Daily-Shows:**
+         - Konsistente Ausgabe aller faktisch vorhandenen Newznab-Attribute auf
+           TV-, Film- und generischen Items: `category`, `size`, `guid`,
+           `language` (aus `languages.ts`), `subs` (sofern vorhanden), `tvdbid`,
+           `season`, `episode` (endlich auch auf gematchten TV-Items in
+           `newznab-xml.ts:50-66`!), `tvairdate`, `tmdbid`, `imdb` (numerisch
+           ohne `tt`, Newznab-Standard) + `imdbid` (`tt...`), `tvmazeid`,
+           `rageid`, `year`, `resolution`/`video`, `audio`, `usenetdate`,
+           `files`, `poster` — niemals erfundene Werte.
+         - **Keine `<enclosure length="0">`-Falle für HLS/YouTube:** Bei
            unbekannter Bytegröße (`size === 0`) deterministische, realistische
            Größenschätzung aus `SourceEnrichment.extraJson.bandwidthBps × duration`
-           oder Fallback `duration × auflösungsabhängige Standard-Bitrate` für
-           `enclosure.length` und `<newznab:attr name="size">`, damit Standard-
-           Quality-Definitions in Sonarr/Radarr (ohne `minSize: 0`-Workaround)
-           HLS-Releases annehmen.
-         - Daily-Titel (`Show.yyyy-MM-dd...`) zusätzlich über
+           oder Fallback `duration × auflösungsabhängige Standard-Bitrate`
+           (z. B. `2160p`/`1080p`/`720p`/`576p`/`480p`) für `enclosure.length`
+           und `<newznab:attr name="size">`, damit Standard-Quality-Definitions
+           in Sonarr/Radarr ohne `minSize: 0`-Workaround greifen.
+         - Daily-Titel (`Show.yyyy-MM-dd...`) zusätzlich bei
            `ArrSeries.seriesType === "daily"` erzeugen, nicht nur bei
            `seasonNumber > 1950` (`newznab-xml.ts:296`).
-      5. **Newznab-Fehlercodes, optionaler `apikey`, kompakte zustandslose NZB-URLs & `t=get`:**
-         - Vollständige Newznab-XML-Fehlercodes (`100` Credentials/API-Key,
-           `200` Missing Parameter, `201` Incorrect Parameter, `202` No Such
-           Function, `203` Function Not Available, `300` No Such Item, `900`
-           Unavailable) mit `Content-Type: application/xml; charset=utf-8`
-           konsistent für alle Fehlerzweige in `route.ts` und
-           `/api/newznab/fake_nzb_download` statt JSON.
-         - Optionalen API-Key strikt als Secret über
-           `src/lib/credential-settings.ts` (`PINGUFUNK_API_KEY` /
-           `PINGUFUNK_API_KEY_FILE`, niemals unredaktiert in Logs oder plain
-           Settings) und gemeinsamen Guard `src/lib/api-key-auth.ts`
-           unterstützen (ungesetzt = offen für Abwärtskompatibilität; gesetzt =
-           Prüfung in Newznab mit XML `<error code="100"/>` und in SAB mit
-           `{ status: false, error }`).
-         - **Kompakte, neustart- & read-only-feste NZB-URLs + `t=get`:**
-           Standard-Endpunkte `t=get&id=<token>` und `t=details&id=<token>`
-           ergänzen; Enclosures nutzen kompaktes, zustandsloses
+      3. **Newznab-XML-Fehlercodes & optionaler Secret-`apikey`:**
+         - Alle Fehlerantworten von `/api/newznab`, `/api/newznab/api` und
+           `/api/newznab/fake_nzb_download` liefern standardkonformes
+           Newznab-XML (`<?xml version="1.0" encoding="UTF-8"?><error code="..." description="..."/>`
+           mit `Content-Type: application/xml; charset=utf-8`):
+           - `HTTP 200` + `<error code="100|200|201|202|203|300" .../>` für
+             Protokoll-, Auth-, Parameter- und Not-Found-Fehler (`100`
+             Credentials/API-Key, `200` fehlender Parameter, `201` ungültiger
+             Parameter, `202` unbekannte Funktion `t`, `203` Funktion nicht
+             verfügbar, `300` unbekannte Release-ID), damit Sonarr/Radarr/
+             Prowlarr (`NewznabRssParser.PreProcess`) den Fehlercode sauber
+             auswerten können statt bei `4xx` abzubrechen.
+           - `HTTP 503` + `<error code="900" description="..."/>` strikt bei
+             echtem Totalausfall oder fehlkonfiguriertem API-Key-Secret
+             (`CredentialConfigurationError` schlägt fail-closed fehl — niemals
+             stiller Fallback auf ungeschützten Betrieb!).
+         - Optionalen API-Key über `CREDENTIAL_ENV["api.pingufunk.key"] = "PINGUFUNK_API_KEY"`
+           in `src/lib/settings-redaction.ts` + `credential-settings.ts`
+           (`PINGUFUNK_API_KEY` / `PINGUFUNK_API_KEY_FILE` inkl. automatischer
+           Log-Redaktion, UI-Maskierung und sauberem `credentialPresence`-Handling
+           in `src/app/api/settings/route.ts`) sowie neuen Guard
+           `src/lib/api-key-auth.ts` (zeitkonstanter Vergleich via
+           `crypto.timingSafeEqual`, akzeptiert Query `apikey` oder Header
+           `X-Api-Key`; ungesetzt = offen für volle Abwärtskompatibilität).
+      4. **Kompakte, zustandslose NZB-URLs, `t=get`/`t=details` & seitenstabile RSS-Performance:**
+         - Standard-Endpunkte `t=get&id=<token>` und `t=details&id=<token>`
+           ergänzen; Enclosures nutzen standardkonform
+           `/api/newznab?t=get&id=<token>` mit kompaktem, zustandslosem
            `deflateRaw`+`base64url`-Release-Token über das flache `JobSpec` aus
-           `A5.2` (typisch 200–600 Zeichen statt langer Base64-Query,
-           funktioniert über Neustarts hinweg und unter
-           `PINGUFUNK_WRITES_ENABLED=0`); abwärtskompatibler
-           `/api/newznab/fake_nzb_download`-Pfad bleibt erhalten; Alt-Strings
-           `rundfunk-*.nzb` / `rundfunkarr-validation` auf `pingufunk-*`
-           bereinigen; toten `movieOnly`-Validation-Zweig sauber auflösen und
-           Indexer-Testverhalten für Sonarr, Radarr und Prowlarr einheitlich
-           sicherstellen.
-      6. **Schnelle & seitenstabile RSS-Pagination:**
-         - Stabile kurzlebige Seiten-Snapshots über alle RSS-Modi (TV, Film,
-           Mixed) für `offset > 0` (der alte `tvRssPageSnapshot` entfiel mit
-           `tv-search-delivery.ts`, sodass aktuell jede Folgeseite alles neu
-           berechnet); NZB-URL-Erzeugung erst nach dem Slicing
-           (`offset..offset+limit`) und kompakte XML-Serialisierung ohne
-           unnötiges Pretty-Printing (`renderOpts: { pretty: false }`).
-      **Abnahme:** Kausale Protokoll- & Vertragstests (SQLite + PG 18) weisen
-      nach: (a) `t=caps` liefert die vollständige Standard-Kategorieliste und
-      Suchparameter aus `newznab-taxonomy.ts`, und `tvsearch` mit `imdbid`/
-      `tmdbid`/`tvmazeid`/`rid` löst Serien über `ArrSeries`/`src/metadata/` auf
-      (`validatePostgresqlStructure`, `checkSqliteSchema`, `db-schema.test.ts`
-      grün); (b) `t=search&cat=2000,5000` liefert sowohl Filme als auch Serien,
-      `cat=5040` filtert exakt auf HD-TV, TV-Items tragen keine `2000`-Kategorien;
-      (c) gematchte TV- und Film-Items enthalten `episode`, `size`, `language`,
-      `imdb` + `imdbid`, `tmdbid`, `tvdbid`; (d) HLS-Releases ohne
-      Katalog-Bytegröße liefern realistische `length > 0` und bestehen
-      Standard-Sonarr-/Radarr-Quality-Definitions ohne `minSize: 0`-Override;
-      (e) Fehlerantworten (inkl. falschem optionalen `apikey` ohne Secret-Leak
-      im Log und `t=get` auf unbekannte ID) liefern valides Newznab-XML
-      `<error code="..."/>`; (f) vollständige `languages.ts`-Registry deckt
-      ISO-639-1/2(B/T)/Arr/FFmpeg-Mapping bidirektional ab; (g) `offset > 0`-
-      Pagination über TV-, Film- und Mixed-RSS liefert konsistente Seiten ohne
-      Neuberechnung, und `t=get` + kompakte NZB-URLs (<2.000 Zeichen) arbeiten
-      zustandslos auch unter `PINGUFUNK_WRITES_ENABLED=0`.
+           `A5.2` (typisch 200–600 Zeichen, neustart- und
+           `PINGUFUNK_WRITES_ENABLED=0`-fest, mit hartem Input-Limit ≤2.048
+           Zeichen und `zlib.inflateRawSync(..., { maxOutputLength: 8192 })`
+           gegen Deflate-Bomben sowie identischer URL-/Titel-/`JobSpec`- und
+           `validateReleaseSource`-Prüfung über einen gemeinsamen Decoder für
+           `t=get`, `/api/newznab/fake_nzb_download` und später `A5.8` `addurl`).
+           **Gemeinsamer Consumer-Cutover:** `scripts/media-container-contract.mjs`,
+           `scripts/arr-test-provider.mjs`, `src/services/arte-consumer.test.ts`,
+           `src/services/radarr-provider.test.ts` und
+           `src/app/api/newznab/route.test.ts` im selben Schritt auf die neue
+           Enclosure-URL + XML-Fehler umstellen; bestehender
+           `/api/newznab/fake_nzb_download`-Pfad bleibt für `?token=` und
+           historische `?encodedUrl=...`-Links (inkl. `youtube-arr-smoke.mjs`)
+           vollständig abwärtskompatibel; Alt-Strings `rundfunk-*.nzb` /
+           `rundfunkarr-validation` auf `pingufunk-*` bereinigen; toten
+           `movieOnly`-Validation-Zweig auflösen und Validation-RSS streng auf
+           `offset === 0` bei TV-/Standard-RSS begrenzen (Film-RSS bleibt bei
+           `total="0"` ehrlich leer; niemals Validation-Item bei `offset > 0`
+           oder fremden Kategorien wie `cat=3000`).
+         - Stabile kurzlebige RSS-Seiten-Snapshots (z. B. 60 s, begrenzte LRU,
+           invalidiert bei Katalog-/Bestands-Sync sowie in
+           `invalidateSettingConsumers` in `src/app/api/settings/route.ts`)
+           über alle RSS-Modi (TV, Film, Mixed) für konsistente `offset > 0`-
+           Pagination; NZB-URLs erst nach dem Slicing (`offset..offset+limit`)
+           erzeugen und XML kompakt serialisieren (`renderOpts: { pretty: false }`).
+      **Abnahme:** Kausale Protokoll- & Sicherheitstests (SQLite + PG 18) weisen
+      nach: (a) `tvsearch` mit `imdbid`/`tmdbid`/`tvmazeid`/`rid` löst Serien
+      korrekt auf, `t=search&cat=2000,5000` liefert Film + TV, `cat=5040`
+      filtert exakt auf HD-TV; (b) gematchte TV- und Film-Items enthalten
+      `episode`, `size`, `language`, `imdb` + `imdbid`, `tmdbid`, `tvdbid`;
+      (c) HLS-Releases ohne Katalog-Bytegröße liefern realistische `length > 0`
+      (Standard-Sonarr-/Radarr-Quality-Definitions bestehen ohne `minSize: 0`);
+      (d) Fehlerfälle (`t=unknown`, ungültige Pagination, fehlender/falscher
+      optionaler `apikey`, `t=get` mit ungültiger ID, Deflate-Bomben-Token)
+      liefern valides Newznab-XML `<error code="..."/>` ohne Secret-Leak im Log;
+      (e) `t=get&id=<token>` und `t=details&id=<token>` funktionieren zustandslos
+      auch unter `PINGUFUNK_WRITES_ENABLED=0` mit URLs <2.000 Zeichen;
+      (f) `offset > 0`-Pagination über TV-, Film- und Mixed-RSS liefert stabile
+      Seiten ohne Neuberechnung; bestehende Tests in `route.test.ts` sind sauber
+      auf das XML-Fehlerformat umgestellt.
 
-- [ ] **A5.6 — Vollständige SABnzbd- & NZB-Download-Client-Kompatibilität herstellen.**
+- [ ] **A5.7 — SABnzbd-Queue-Steuerung, Live-Abbruch (`AbortSignal.any`), persistente Priorität/Pause & echte Status-/Diskspace-Metriken.**
       Voraussetzung: `A1.1`, `A5.2`, `A5.3` (alle erfüllt; sofort parallel zu
-      `A5.5` startbar; teilt `src/lib/api-key-auth.ts` +
-      `src/lib/credential-settings.ts` mit `A5.5`). Owner:
-      `src/services/sab-api.ts`, `src/services/download.ts`,
-      `src/lib/download-read.ts`, `src/lib/enqueue-request.ts`,
-      `src/services/nzb-release.ts`, `src/server/download-manager.ts`,
-      `src/server/download-worker-state.ts`, `src/transports/dispatch.ts`,
-      `src/transports/mp4.ts`, `src/transports/hls.ts`,
-      `src/transports/hls-downloader.ts`, `src/transports/youtube.ts`,
-      `src/app/api/route.ts`, `src/app/api/download/route.ts`,
-      `src/lib/api-key-auth.ts`, `src/lib/credential-settings.ts`,
-      `src/lib/settings-schema.ts`, `prisma/schema.prisma`,
-      `prisma/legacy/sqlite/schema.prisma`, `prisma/migrations/`,
-      `prisma/legacy/sqlite/migrations/`, `scripts/check-postgresql-schema.mjs`,
-      `scripts/sqlite-schema.mjs`, `src/lib/db-schema.test.ts`,
+      `A5.5`/`A5.6` startbar). Owner: `src/services/sab-api.ts`,
+      `src/services/download.ts`, `src/lib/download-read.ts`,
+      `src/server/download-manager.ts`, `src/server/download-worker-state.ts`,
+      `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma`,
+      `prisma/migrations/`, `prisma/legacy/sqlite/migrations/`,
+      `scripts/check-postgresql-schema.mjs`, `scripts/sqlite-schema.mjs`,
+      `scripts/postgresql-preflight.mjs`, `scripts/postgresql-row-transform.mjs`,
+      `scripts/postgresql-verify.mjs`, `src/lib/db-schema.test.ts`,
       `docs/architecture.md`.
       **Umsetzung:**
-      1. **Queue-Steuerung, Persistenz (`paused` & `priority`) & echter Abbruch laufender Downloads:**
+      1. **Persistente Priorität & pro-Job-Pause ohne Migrationsbruch (SQLite + PG):**
          - Append-only Spalte `priority Int @default(0)` an `Download` in beiden
-           DB-Ketten (SQLite + PostgreSQL, abwärtskompatibel für ältere
-           SQLite-Importe in `sqlite-schema.mjs`, DMMF-Parität in
-           `db-schema.test.ts`); pro-Job-Pause über bestehenden
-           `Download.status = "paused"` (in `readDownloads("queue", ...)` und
-           `download-read.ts` als Status `"Paused"` einbinden; Worker überspringt
-           pausierte Jobs und sortiert aktive Queue-Jobs nach
-           `[{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }]`).
-         - In `download-worker-state.ts` & `download-manager.ts` pro laufendem
-           Job einen `AbortController` registrieren und an alle 3 Transports
-           (`src/transports/{mp4,hls,youtube}.ts`, `hls-downloader.ts`, `ffmpeg`,
-           `yt-dlp`) durchreichen sowie einen globalen Queue-Pause-Zustand
-           verwalten.
-         - `mode=queue&name=delete&value=<nzo_id|all>` (inkl. `del_files=1`)
-           implementieren: bricht aktive Transfers/Subprozesse sauber ab, räumt
-           unvollständige Temp-Dateien auf und entfernt den Job atomar aus der
-           Queue.
-         - `mode=queue&name=pause`, `mode=queue&name=resume`,
-           `mode=queue&name=priority`, `mode=queue&name=change_cat`, globales
-           `mode=pause`, `mode=resume` sowie `mode=history&name=delete&value=all`
-           implementieren.
-      2. **Echte `fullstatus`-/Queue-Metriken, Diskspace & dynamische Kategorien:**
+           DB-Ketten (Prisma-Clients via `node scripts/generate-database-clients.mjs`
+           regenerieren); da `Download` eines der 7 operativen Migrationsmodelle
+           ist, `scripts/postgresql-preflight.mjs` (`sourceFieldContract.Download`),
+           `scripts/postgresql-row-transform.mjs` (Default `priority: 0n` für
+           historische SQLite-Snapshots ohne `priority`-Spalte) und
+           `scripts/sqlite-schema.mjs` (`knownShapes`/`validateSourceLedger`)
+           gemeinsam aktualisieren, sodass ältere SQLite-Backups weiterhin
+           verlustfrei nach PostgreSQL importierbar und verifizierbar bleiben!
+         - Pro-Job-Pause über bestehende Spalte `Download.status = "paused"`
+           (keine Extra-Spalte): in `download.ts` (`readDownloads("queue")`) und
+           `download-read.ts` (`statuses.queue.Paused = "paused"`) einbinden;
+           Queue und Worker sortieren aktive Jobs deterministisch nach
+           `[{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }]` und
+           überspringen `"paused"`-Jobs.
+      2. **Echter Live-Abbruch laufender Transfers & Queue-Kommandos (KISS):**
+         - Alle 3 Transport-Adapter (`mp4`, `hls`, `youtube`, `hls-downloader`,
+           `ffmpeg`) respektieren `context.signal` bereits — in
+           `download-worker-state.ts` & `download-manager.ts` pro aktivem Job
+           einen `AbortController` (`activeControllers: Map<string, AbortController>`)
+           plus `cancelledJobs: Set<string>` und globalen `queuePaused`-Zustand
+           verwalten und `AbortSignal.any([lease.signal, jobController.signal])`
+           an `transferSource` und `convertMp4ToMkv` übergeben. Ein gelöschter
+           aktiver Job bricht Transfer/Subprozess sofort ab, bereinigt sein
+           Staging-Verzeichnis und wird im `catch`/`finally` **nicht** mehr als
+           `"failed"` zurückgeschrieben.
+         - In `sab-api.ts` implementieren (inkl. SABnzbd-Komma-Listen bis max.
+           100 IDs bei `value=id1,id2,...` für Sonarr-/Radarr-Bulk-Aktionen und
+           SABnzbd-Prioritätsskala `-100` Default→`0`, `-2` Pause, `-1` Low,
+           `0` Normal, `1` High, `2` Force):
+           - `mode=queue&name=delete&value=<id1,id2|all>` (inkl. `del_files=1`,
+             schützt via `writesEnabled()` und `UnsafeDownloadPathError`; räumt
+             nach `fs.unlink` auch das leere Job-Verzeichnis non-rekursiv auf)
+           - `mode=queue&name=pause&value=<id1,id2>` (ohne `value` = globale
+             Pause), `mode=queue&name=resume&value=<id1,id2>` (ohne `value` =
+             globales Resume), `mode=queue&name=priority&value=<id>&value2=<prio>`,
+             `mode=queue&name=change_cat&value=<id>&value2=<cat>`
+           - Globales `mode=pause` & `mode=resume` (setzt `queuePaused` und
+             stößt bei `resume` `triggerDownloadProcessing()` an)
+           - `mode=history&name=delete&value=<id1,id2|all>` (inkl. `del_files=1`
+             + non-rekursiver Bereinigung leerer Job-Verzeichnisse).
+      3. **Echte `fullstatus`-/Queue-Metriken & Dateisystem-Diskspace:**
          - `mode=fullstatus`, `mode=status` und `mode=qstatus` liefern reale
-           Laufzeitdaten (`state`: `Downloading`/`Idle`/`Paused`, `paused`,
-           `speed`, `kbpersec`, `mb`, `mbleft`, `noofslots`, `have_warnings: "0"`)
-           plus echte Dateisystem-Werte (`fs.statfs` auf Download-/Temp-Pfad →
-           `diskspace1`, `diskspace2`, `diskspacetotal1`, `diskspacetotal2` in
-           GB; bei statfs-Fehler sicherer Fallback ohne Crash).
-         - `getQueue` liefert dieselben Top-Level-Felder (`paused`, `speed`,
+           Live-Werte aus `getQueue()` + Worker-State (`state`: `"Downloading"`
+           | `"Paused"` | `"Idle"`, `paused`, `speed`, `kbpersec`, `mb`,
+           `mbleft`, `noofslots`, `have_warnings: "0"`) statt harter Nullen.
+         - Echte Speicherplatz-Abfrage per `fs.statfs` auf Download- und
+           Temp-Pfad (`diskspace1`, `diskspace2`, `diskspacetotal1`,
+           `diskspacetotal2` in GB, defensiver Fallback bei `statfs`-Fehler).
+         - `getQueue()` liefert dieselben Top-Level-Felder (`paused`, `speed`,
            `kbpersec`, `mb`, `mbleft`, `diskspace1`, `diskspace2`,
            `diskspacetotal1`, `diskspacetotal2`, `status`) neben `slots` und
-           Pagination.
-         - `mode=get_cats` implementieren; `mode=get_config` liefert dynamisch
-           die Standard- plus benutzerdefinierten Kategorien (konfigurierbar
-           sowie aus vorhandenen Queue-/History-Kategorien abgeleitet, keine
-           Health-Warnings bei eigenen Arr-Kategorien).
-      3. **Standardkonformes `addfile` (echtes Multipart), `addurl` & Fehlerformat:**
-         - `sab-api.ts` / `enqueue-request.ts` parsen `multipart/form-data`,
-           `application/x-www-form-urlencoded` und rohes `application/x-nzb`
-           korrekt: `mode`, `cat`, `nzbname`, `priority`, `pp` und `apikey`
-           werden sowohl aus Query-Parametern **als auch** aus Form-Feldern
-           gelesen; `nzbname` übernimmt optional den Anzeigenamen sauber unter
-           `validateReleaseTitle`; optionales `Content-Encoding: gzip` wird
-           unter hartem dekomprimiertem Byte-Limit (`MAX_NZB_BYTES`, Schutz vor
-           Gzip-Bomben) akzeptiert.
-         - `mode=addurl` (`GET` & `POST`) implementieren — streng auf eigene
-           Pingufunk-NZB-URLs / verifizierte Release-Tokens begrenzt (kein
-           offener SSRF-Fetcher!).
-         - Alle Fehlerantworten vereinheitlichen auf SABnzbds Format
-           `{ status: false, error: "..." }` inkl. optionalem `apikey`-Check
-           über `src/lib/api-key-auth.ts` (wie `A5.5`); vollständige
-           NZB-1.1-`<head><meta>`-Felder (`title`, `category`, `language`) beim
-           Generieren und Parsen sauber unterstützen.
-      **Abnahme:** Kausale Tests (SQLite + PG 18) weisen nach: (a)
+           bestehender Pagination (`noofslots`, `noofslots_total`, `start`,
+           `limit`).
+      **Abnahme:** Kausale Tests auf disposable SQLite + PG 18 belegen: (a)
       `mode=queue&name=delete&value=<id>` bricht einen laufenden Download
-      nachweislich ab, bereinigt die Temp-Datei und entfernt den Slot;
-      `mode=queue&name=pause`/`resume`/`priority`/`change_cat` sowie globales
-      `mode=pause`/`resume` wirken persistent auf die Queue-Reihenfolge und
-      Ausführung (`validatePostgresqlStructure`, `checkSqliteSchema` und
-      `db-schema.test.ts` grün); (b) `mode=fullstatus` und `mode=queue` melden
-      während aktivem Download reale `speed`/`kbpersec`/`mb`/`mbleft`/`state`
-      sowie valide `diskspace*`-Werte; (c) `POST /api` mit `mode=addfile`,
-      `cat`, `priority` und `nzbname` im `multipart/form-data`-Body (inkl.
-      gzip-Test + Gzip-Bomben-Ablehnung) sowie `mode=addurl` (eigene URL
-      erlaubt, fremde/interne SSRF-URL blockiert) funktionieren korrekt;
-      (d) `mode=get_cats` und `mode=get_config` enthalten dynamische Kategorien;
-      (e) alle Fehlerpfade (inkl. optionalem `apikey` ohne Secret-Leak im Log)
-      liefern `{ status: false, error }`.
+      nachweislich ab, löscht die Temp-Datei, entfernt den Slot und erzeugt
+      keinen nachträglichen `"failed"`-Eintrag; (b) `pause`/`resume`/`priority`/
+      `change_cat` sowie globales `mode=pause`/`resume` und
+      `history&name=delete&value=all` wirken persistent auf Queue-Reihenfolge
+      und Verarbeitung; (c) historischer SQLite-Snapshot ohne `priority`-Spalte
+      migriert und verifiziert weiterhin sauber via `postgresql-import.mjs` nach
+      PostgreSQL (`validatePostgresqlStructure`, `checkSqliteSchema`,
+      `db-schema.test.ts` grün); (d) `fullstatus`, `status`, `qstatus` und
+      `queue` liefern während aktivem Download reale Live-Metriken und valide
+      `diskspace*`-Werte.
+
+- [ ] **A5.8 — SABnzbd-Ingress (`multipart/form-data`, `gzip`, SSRF-sicheres `addurl`, `get_cats`, dynamische Kategorien, NZB-1.1 & Fehlerformat).**
+      Voraussetzung: `A5.6`, `A5.7`. Owner: `src/services/sab-api.ts`,
+      `src/services/download.ts`, `src/lib/enqueue-request.ts`,
+      `src/services/nzb-release.ts`, `src/lib/api-key-auth.ts`,
+      `src/lib/settings-schema.ts`, `src/app/api/route.ts`,
+      `src/app/api/download/route.ts`, `docs/architecture.md`.
+      **Umsetzung:**
+      1. **Echtes `multipart/form-data`-, Form- & `gzip`-Parsing für `addfile`:**
+         - `enqueue-request.ts` & `sab-api.ts` parsen `multipart/form-data`,
+           `application/x-www-form-urlencoded` und rohes `application/x-nzb`
+           strukturiert statt Regex über rohe Multipart-Boundaries: `mode`,
+           `cat`, `nzbname`, `priority`, `pp` und `apikey` werden sowohl aus
+           Query-Parametern **als auch** aus Form-Feldern akzeptiert (Query und
+           Form dürfen nicht widersprüchlich kollidieren); `nzbname` überschreibt
+           optional den Job-Titel sicher unter `validateReleaseTitle`.
+         - Optionales `Content-Encoding: gzip` wird unter strengem
+           dekomprimiertem Byte-Limit (`MAX_NZB_BYTES` via Streaming-`Gunzip`,
+           Schutz vor Gzip-Bomben) akzeptiert; bestehende `MAX_NZB_BYTES`-,
+           Timeout- und `EnqueueIntent`-Idempotenz-Grenzen
+           (`tests/integration/enqueue-runtime.test.ts`, unveränderter
+           Payload-Hash bei Standard-Priorität `0`) bleiben vollständig erhalten.
+      2. **SSRF-sicheres, netzwerkfreies `mode=addurl` (`GET` & `POST`):**
+         - `mode=addurl` (Parameter `name=<url>`, optional `cat`, `nzbname`,
+           `priority`) akzeptiert ausschließlich Pingufunks eigene NZB-URLs
+           (`/api/newznab?t=get&id=...`, `/api/newznab/api?t=get&id=...` oder
+           `/api/newznab/fake_nzb_download?...`, Origin strikt abgeglichen
+           gegen `PINGUFUNK_PUBLIC_URL` bzw. Request-Origin) und dekodiert das
+           Release **direkt in-process** über den gemeinsamen Decoder aus `A5.6`
+           — **ohne** eigenen HTTP-`fetch()` (null SSRF-Angriffsfläche, kein
+           Self-Deadlock hinter Reverse-Proxys!).
+      3. **`mode=get_cats`, dynamische Kategorien, NZB-1.1 & SAB-Fehlerformat:**
+         - `mode=get_cats` implementieren; `mode=get_config` liefert dynamisch
+           Standard- plus benutzerdefinierte Kategorien: neues Setting
+           `download.categories` in `settings-schema.ts` mit striktem
+           `category-list`-Validator über `validateCategory()` aus
+           `src/lib/download-paths.ts` (max. 32 Einträge, kein Path-Traversal)
+           ergänzt um aktive Queue-/History-Kategorien, sodass eigene
+           Arr-Kategorien keine Health-Warnings auslösen.
+         - Alle Fehlerantworten in `sab-api.ts` auf SABnzbds konsistentes
+           Format `{ status: false, error: "..." }` vereinheitlichen,
+           SAB-Priorität `-100` (Sonarr-/Radarr-Default) sauber auf `0`
+           normalisieren und den optionalen API-Key-Guard aus
+           `src/lib/api-key-auth.ts` (Query `apikey`, Form-Feld `apikey` oder
+           Header `X-Api-Key`) anbinden.
+         - Vollständige NZB-1.1-`<head><meta>`-Unterstützung (`title`,
+           `category`, `language` zusätzlich zu `pingufunk-media-expectations`)
+           beim Generieren und Parsen in `nzb-release.ts` ohne Bruch historischer
+           NZBs.
+      **Abnahme:** Kausale Tests (SQLite + PG 18) weisen nach: (a) `POST /api`
+      mit `mode=addfile`, `cat`, `priority` (inkl. Sonarr-Default `-100 → 0`),
+      `nzbname` und NZB-Upload im `multipart/form-data`-Body (sowie
+      `application/x-www-form-urlencoded`, `Content-Encoding: gzip` + Ablehnung
+      einer Gzip-Bombe > `MAX_NZB_BYTES`, Konflikt zwischen Query & Form sowie
+      rohem `application/x-nzb`) enqueuet sauber ohne Bruch von
+      `enqueue-runtime.test.ts`; (b) `mode=addurl` verarbeitet eigene
+      Pingufunk-NZB-URLs/`t=get`-Tokens in-process (0 ausgehende HTTP-Calls)
+      und lehnt fremde/Loopback-/Private-IP-URLs ab (SSRF-Test); (c)
+      `mode=get_cats` und `mode=get_config` spiegeln konfigurierte
+      (`download.categories` mit Path-Traversal-Ablehnung) und genutzte
+      Kategorien wider; (d) alle Fehlerpfade inkl. falschem oder
+      fehlkonfiguriertem optionalem `apikey` (fail-closed, ohne Secret-Leak im
+      Log) liefern `{ status: false, error }`; (e) NZB-1.1-Roundtrip erhält
+      `title`, `category`, `language` und `job_spec_v1`; Inline-Verträge
+      (Gzip-/Deflate-Limits, fail-closed Auth, Prioritäts-Mapping,
+      Cancellation-Guard) sind knapp auf Englisch dokumentiert (`pingufunk-inline-doc`).
 
 - [ ] **A5.4 — Abschluss-Vertragstests (SQLite + PG 18) & neue Produkt-README (DE/EN, ehem. `P18.1`).**
-      Voraussetzung: `A5.1`, `A5.2`, `A5.3`, `A5.5`, `A5.6`. Owner: `tests/`,
-      `README.md`, `README.de.md`, `docs/architecture.md`.
+      Voraussetzung: `A5.1`, `A5.2`, `A5.3`, `A5.5`, `A5.6`, `A5.7`, `A5.8`.
+      Owner: `tests/`, `README.md`, `README.de.md`, `docs/architecture.md`.
       **Zwischenstand (2026-12-05):** Basis-Vertragstests (SQLite + PostgreSQL
       18), Desktop-Visual-QA über alle 7 geänderten Routen, neue zweisprachige
       Produkt-README (`README.md` EN + `README.de.md` DE), aktualisierte
       `docs/architecture.md` sowie Forgejo-CI (`ci.yml` Lauf `#54` auf
       `29eca4d`: `checks`, `postgresql-integration` und `container`) waren für
       `A5.1`–`A5.3` bereits grün. **Offene Restpunkte vor `[x]`:** Umsetzung
-      und Verifikation von `A5.5` & `A5.6`, anschließender grüner Abschlusslauf
+      und Verifikation von `A5.5`–`A5.8`, anschließender grüner Abschlusslauf
       von `ci.yml` sowie ausdrückliche Dispatch-Freigabe bzw. Lauf von
       `.forgejo/workflows/integration.yml` (`workflow_dispatch`, Extended
       Integration).
