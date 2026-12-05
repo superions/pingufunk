@@ -2,9 +2,9 @@
 
 Pingufunk trennt **Metadaten-/Bestandsquellen** (TVDB, TMDB, Sonarr, Radarr,
 `data/shows.json`) strikt von **Download-/Katalogquellen** (lokaler
-Mediathek-Katalog + 5 isolierte Sendermodule).
+Mediathek-Katalog + 6 isolierte Sendermodule).
 
-## 5 isolierte Sendermodule (`src/sources/`)
+## 6 isolierte Sendermodule (`src/sources/`)
 
 Alle Sendermodule implementieren dasselbe minimale Interface (`id`, `matches`,
 `enrich`, optional `resolveStream`) hinter einer gemeinsamen Fehler-Firewall
@@ -18,18 +18,31 @@ Treffer unberührt weiterlaufen.
    (`availableTo: null`, `mediaCollection: null`, Block-Flags ohne Crash), keine
    CDN-Host-Allowlists, klare Trennung von Standard, Audiodeskription und Klarer
    Sprache; `origLang=de` wird nicht als `OV` markiert.
-2. **`src/sources/arte/`:** Konsolidiert Player-v2-API und HLS-Manifest-Parser.
-   Explizites `LANGUAGE="de"` hat Vorrang vor Versionscodes; Fallback über
+2. **`src/sources/zdf/`:** ZDF-Familie (`ZDF`, `ZDFneo`, `ZDFinfo`, `ZDFtivi`)
+   und `3sat`. Dreistufige, fehlertolerante Auflösung ohne fest einkodierte
+   API-Secrets und ohne CDN-Host-Allowlists: (1) strikt SSRF-geschützte
+   Seiten-/JSON-LD-/Next.js-/PTMD-v2-Auflösung für echte Ablaufdaten
+   (`availableUntil`), Sperrflags (`geoblocked`, `fsk`, `drm`, `expired`),
+   Fassungstrennung (`Standard`, `Klare Sprache`, `AD`, `DGS`, `OV`) und
+   strukturierte Untertitel (`vtt`/`ttml`/`xml`, `main` vs. `hoh`); (2)
+   gemeinsamer RFC-8216-HLS-Master-Parser (`src/lib/hls-manifest.ts`) für
+   mehrspurige HLS-Streams inkl. generischem `resolveStream`-Dispatch; (3)
+   Graceful Degradation auf begrenztes MP4-Header-Probing und
+   Filmlisten-Untertitel bei Upstream-Layout-Wechseln.
+3. **`src/sources/arte/`:** Konsolidiert Player-v2-API und den gemeinsamen
+   RFC-8216-HLS-Manifest-Parser (`src/lib/hls-manifest.ts`). Explizites
+   `LANGUAGE="de"` hat Vorrang vor Versionscodes; Fallback über
    Versionscode-Mapping (`VA-STA`) für `und`-MP4s ohne falsches `SUBBED`;
    mehrspur-tolerant (Standard > Klare Sprache, AD ausgeschlossen), keine
    Akamai-Host-Allowlist und keine `avc1.`-Verengung. Der alte HbbTV-OPA-v3-Pfad
    entfällt.
-3. **`src/sources/srf/`:** SRG-SSR-Katalogsuche und URN→HLS-Auflösung.
-4. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
+4. **`src/sources/srf/`:** SRG-SSR-Katalogsuche und URN→HLS-Auflösung.
+5. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
    Format-/Audio-Fakten; nutzt ausschließlich `src/metadata/` (Säule 1) für
    Serien-/Film-Zuordnung und `SourceEnrichment` für persistente Fakten.
-5. **`src/sources/generic/`:** Fallback für ZDF, 3sat, ORF, KiKA, Phoenix usw.
-   über Katalog-Metadaten und optionales begrenztes MP4-Header-Probing.
+6. **`src/sources/generic/`:** Fallback für verbleibende generische Sender
+   (ORF, KiKA, Phoenix usw.) über Katalog-Metadaten und optionales begrenztes
+   MP4-Header-Probing.
 
 ## Persistenter Enrichment-Speicher & Sprachpolitik
 
@@ -56,6 +69,6 @@ Treffer unberührt weiterlaufen.
   gesamte Inventar mit `HTTP 503` abzubrechen.
 - **Persistenter Read-Only-Snapshot (`src/inventory/`):** Synchronisiert
   periodisch überwachte Serien, Episoden (`monitored`, `hasFile`) und Filme als
-  reine Lesekopie. Sonarr/Radarr bleiben alleinige *Source of Truth*.
+  reine Lesekopie. Sonarr/Radarr bleiben alleinige _Source of Truth_.
 - **Regelsätze (`data/rulesets.json` & `GeneratedRuleset`):** Bundled Rulesets
   sind mit dem Image gepinnt; optionale externe Updates erfordern Opt-in.

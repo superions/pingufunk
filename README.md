@@ -20,7 +20,7 @@ Pingufunk follows a strict separation of concerns: Pingufunk handles **search, m
 2. **Read-Only Arr Inventory Snapshot (`src/inventory/`)** — Periodic read-only snapshot of monitored Sonarr series/episodes and Radarr movies (`ArrSeries`, `ArrEpisode`, `ArrMovie`), supporting Sonarr v5+ and Radarr v7+ with per-row fault isolation. Availability per broadcaster is derived dynamically from `ArrInventory × CatalogueStore × SourceEnrichment`.
 3. **Local Mediathek Catalogue & Isolated Source Modules (`src/catalogue/` + `src/sources/`)**:
    - **Local Mediathek Catalogue:** Streams the official MediathekView `Filmliste-akt.xz` daily and `Filmliste-diff.xz` hourly into a backend-native store (`catalogue.sqlite` with WAL + FTS5 on SQLite, or `CatalogueItem` with German GIN FTS on PostgreSQL 18), filtering short clips under configurable default `120 s`. Searches and RSS sync run locally in milliseconds without depending on external query APIs.
-   - **5 Isolated Source Modules (`ard`, `arte`, `srf`, `youtube`, `generic`):** Run behind a shared error firewall with bounded concurrency and per-entry timeouts so a single broken item or broadcaster outage never breaks an entire search or triggers Prowlarr cooldowns.
+   - **6 Isolated Source Modules (`ard`, `zdf`, `arte`, `srf`, `youtube`, `generic`):** Run behind a shared error firewall with bounded concurrency, per-entry timeouts, and a shared RFC-8216 HLS master parser (`src/lib/hls-manifest.ts`) so a single broken item or broadcaster outage never breaks an entire search or triggers Prowlarr cooldowns.
    - **Persistent `SourceEnrichment` & Demand-Driven Worker:** Persists confirmed audio language, resolution buckets (supporting Cinemascope and 4:3 HD), and edition flags (`AD`, `OV`, clear speech), pre-warming only candidates matching monitored missing Arr items.
 4. **Linear Matching Pipeline, Flat `JobSpec` & Protocol Transports (`src/matching/`, `src/transports/`)**:
    - **Linear Matching:** Explicit programme/YouTube bindings → canonical metadata episode/movie match (including multi-part `(1/6)` across broadcasters) → rulesets → neutral raw candidates. No hidden title-word blacklists.
@@ -96,7 +96,7 @@ src/
 ├── metadata/     # Pillar 1: TVDB, TMDB, shows.json & Arr metadata facade
 ├── inventory/    # Pillar 2: Read-only Arr snapshots & derived availability
 ├── catalogue/    # Pillar 3a: Local Filmliste parser, sync & SQLite/PG stores
-├── sources/      # Pillar 3b: 5 isolated broadcaster modules (ard, arte, srf, youtube, generic) + SourceEnrichment
+├── sources/      # Pillar 3b: 6 isolated broadcaster modules (ard, zdf, arte, srf, youtube, generic) + SourceEnrichment
 ├── matching/     # Pillar 4a: Linear series & movie matching pipeline
 ├── transports/   # Pillar 4b: Protocol transports (mp4, hls, youtube)
 ├── services/     # Newznab XML, release titles, SAB API, rulesets & Arr clients

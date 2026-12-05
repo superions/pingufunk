@@ -142,6 +142,254 @@ for (const provider of selectedTestBackends()) {
         status: "ok",
       });
       expect(await getStoredEnrichment(expiredUrl)).toBeNull();
+
+      // 5. E1.2: ZDF & 3sat items enrich deterministically via zdfSource, persist availableUntil,
+      //    subtitleLanguages, subtitleTracks, audioTracks, preserve multi-slot cache separation,
+      //    and clamp expiresAt to availableUntil across SQLite and PostgreSQL 18.
+      let zdfCalls = 0;
+      const zdfStdUrl = "https://cdn-edge.zdf-fixture.invalid/zdf/26/std-1080.mp4?token=old1";
+      const zdfAdUrl = "https://cdn-edge.zdf-fixture.invalid/zdf/26/ad-720.mp4?token=old2";
+      const zdfSubUrl = "https://cdn-edge.zdf-fixture.invalid/zdf/26/deu-hoh.vtt";
+      const threeSatUrl = "https://cdn-edge.zdf-fixture.invalid/3sat/26/kultur-1080.mp4";
+      const soonExpiryIso = new Date(Date.now() + 90 * 60 * 1000).toISOString();
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async (input) => {
+          const href = String(input);
+          if (href.startsWith("https://www.zdf.de/")) {
+            zdfCalls++;
+            return new Response(
+              `<script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/zdf-persist-1"}}</script>`,
+              { status: 200 }
+            );
+          }
+          if (href.startsWith("https://api.zdf.de/")) {
+            zdfCalls++;
+            return Response.json({
+              documentId: "zdf-persist-1",
+              status: { statusCode: "ok" },
+              attributes: { endDate: soonExpiryIso },
+              priorityList: [
+                {
+                  formitaeten: [
+                    {
+                      mimeType: "video/mp4",
+                      qualities: [
+                        {
+                          width: 1920,
+                          height: 1080,
+                          bitrate: 3_600_000,
+                          audio: {
+                            tracks: [
+                              { uri: zdfStdUrl, language: "deu", class: "main", label: "Deutsch" },
+                            ],
+                          },
+                        },
+                        {
+                          width: 1280,
+                          height: 720,
+                          audio: {
+                            tracks: [
+                              {
+                                uri: zdfAdUrl,
+                                language: "deu",
+                                class: "ad",
+                                label: "Audiodeskription",
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+              captions: [
+                {
+                  uri: zdfSubUrl,
+                  language: "deu",
+                  format: "webvtt",
+                  class: "hoh",
+                },
+              ],
+            });
+          }
+          if (href.startsWith("https://www.3sat.de/")) {
+            zdfCalls++;
+            return new Response(
+              `<script type="application/ld+json">{"@type":"VideoObject","name":"Kulturzeit","expires":"2099-03-01T00:00:00Z"}</script>
+               <script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"/tmd/2/ngplayer_2_5/vod/ptmd/3sat/3sat-1"}}</script>`,
+              { status: 200 }
+            );
+          }
+          if (href.startsWith("https://api.3sat.de/")) {
+            zdfCalls++;
+            return Response.json({
+              documentId: "3sat-1",
+              status: { statusCode: "ok" },
+              attributes: { endDate: "2099-03-01T00:00:00Z" },
+              priorityList: [
+                {
+                  formitaeten: [
+                    {
+                      mimeType: "video/mp4",
+                      qualities: [
+                        {
+                          width: 1920,
+                          height: 1080,
+                          audio: { tracks: [{ uri: threeSatUrl, language: "deu", class: "main" }] },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+              captions: [],
+            });
+          }
+          if (href.includes("arte-dispatch-master.m3u8")) {
+            return new Response(
+              `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://cdn-edge.arte-fixture.invalid/de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080,AUDIO="aud"
+https://cdn-edge.arte-fixture.invalid/v1080.m3u8
+`,
+              { status: 200 }
+            );
+          }
+          if (href.includes("zdf-dispatch-master.m3u8")) {
+            return new Response(
+              `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="deu",NAME="Deutsch",DEFAULT=YES,URI="https://cdn-edge.zdf-fixture.invalid/zdf/de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="eng",NAME="Originalton",URI="https://cdn-edge.zdf-fixture.invalid/zdf/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1920x1080,AUDIO="aud"
+https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
+`,
+              { status: 200 }
+            );
+          }
+          return new Response("Not Found", { status: 404 });
+        })
+      );
+
+      const zdfMultiItem: ApiResultItem = {
+        channel: "ZDF",
+        topic: "Krimi",
+        title: "Fall 1",
+        description: "",
+        duration: 3600,
+        size: 1200,
+        filmlisteTimestamp: 1_750_000_000,
+        url_website: "https://www.zdf.de/video/serien/krimi/fall-1-100",
+        url_video_hd: zdfStdUrl,
+        url_video: zdfAdUrl,
+        url_video_low: "",
+      };
+      const threeSatItem: ApiResultItem = {
+        channel: "3sat",
+        topic: "Kulturzeit",
+        title: "Kulturzeit Spezial",
+        description: "",
+        duration: 2400,
+        size: 900,
+        filmlisteTimestamp: 1_750_000_000,
+        url_website: "https://www.3sat.de/kultur/kulturzeit/sendung-100.html",
+        url_video_hd: threeSatUrl,
+        url_video: "",
+        url_video_low: "",
+      };
+
+      const zdfBatch = await enrichSourceAudio([zdfMultiItem, threeSatItem]);
+      const zdfRows = zdfBatch.get(zdfMultiItem)!;
+      expect(zdfRows).toHaveLength(2);
+      expect(zdfRows[0]).toMatchObject({
+        url_video_hd: zdfStdUrl,
+        audioLanguage: "de",
+        subtitleLanguages: ["de"],
+        sourceSubtitleTracks: [
+          { url: zdfSubUrl, language: "deu", format: "vtt", hearingImpaired: true },
+        ],
+      });
+      expect(zdfRows[1]).toMatchObject({
+        url_video: zdfAdUrl,
+        audioLanguage: "de",
+        audioDescription: true,
+      });
+      expect(zdfBatch.get(threeSatItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        sourceVideoDimensions: [{ url: threeSatUrl, width: 1920, height: 1080 }],
+      });
+
+      const storedZdf = await getStoredEnrichment(zdfStdUrl);
+      expect(storedZdf?.sourceModule).toBe("zdf");
+      expect(storedZdf?.availableUntil?.toISOString()).toBe(soonExpiryIso);
+      expect(storedZdf!.expiresAt.getTime()).toBeLessThanOrEqual(new Date(soonExpiryIso).getTime());
+
+      // Warm DB cache hit with rotated query tokens preserves per-slot separation with 0 new API calls
+      const callsBeforeWarm = zdfCalls;
+      clearEnrichmentMemoryState();
+      const rotatedZdf: ApiResultItem = {
+        ...zdfMultiItem,
+        url_video_hd: "https://cdn-edge.zdf-fixture.invalid/zdf/26/std-1080.mp4?token=new1",
+        url_video: "https://cdn-edge.zdf-fixture.invalid/zdf/26/ad-720.mp4?token=new2",
+      };
+      const warmRows = (await enrichSourceAudio([rotatedZdf])).get(rotatedZdf)!;
+      expect(zdfCalls).toBe(callsBeforeWarm);
+      expect(warmRows).toHaveLength(2);
+      expect(warmRows[0]).toMatchObject({
+        audioLanguage: "de",
+        subtitleLanguages: ["de"],
+        sourceSubtitleTracks: [
+          { url: zdfSubUrl, language: "deu", format: "vtt", hearingImpaired: true },
+        ],
+      });
+      expect(warmRows[0].audioDescription).toBeUndefined();
+      expect(warmRows[1].audioDescription).toBe(true);
+
+      // 6. E1.2: Generic HLS stream resolution dispatches both ARTE and ZDF HLS manifests cleanly
+      const { resolveSourceStream } = await import("../../src/sources/registry");
+      const arteResolved = await resolveSourceStream(
+        "https://cdn-edge.arte-fixture.invalid/api/manifest/v1/Generate/de/123456-001-A.m3u8?case=arte-dispatch-master.m3u8",
+        {}
+      );
+      expect(arteResolved).toMatchObject({
+        videoUrl: "https://cdn-edge.arte-fixture.invalid/v1080.m3u8",
+        audioUrl: "https://cdn-edge.arte-fixture.invalid/de.m3u8",
+        language: "de",
+      });
+      const zdfResolved = await resolveSourceStream(
+        "https://cdn-edge.zdf-fixture.invalid/zdf/zdf-dispatch-master.m3u8",
+        {}
+      );
+      expect(zdfResolved).toMatchObject({
+        videoUrl: "https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8",
+        audioUrl: "https://cdn-edge.zdf-fixture.invalid/zdf/de.m3u8",
+        language: "de",
+        secondaryAudio: {
+          url: "https://cdn-edge.zdf-fixture.invalid/zdf/en.m3u8",
+          language: "eng",
+          title: "Originalton",
+        },
+      });
+
+      // 7. E1.2: GET /api/providers reports the new zdf module cleanly
+      const { GET: getProviders } = await import("../../src/app/api/providers/route");
+      const providersRes = await getProviders();
+      expect(providersRes.status).toBe(200);
+      const providersBody = (await providersRes.json()) as {
+        providers: Array<{ id: string }>;
+        sourceModules: Array<{ id: string; supportsStreaming: boolean }>;
+      };
+      expect(providersBody.sourceModules.map((m) => m.id)).toEqual([
+        "ard",
+        "zdf",
+        "arte",
+        "srf",
+        "youtube",
+        "generic",
+      ]);
+      expect(providersBody.sourceModules.find((m) => m.id === "zdf")?.supportsStreaming).toBe(true);
     } finally {
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       if (pg) {

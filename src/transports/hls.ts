@@ -3,7 +3,7 @@ import { assertNewOutputPath } from "@/lib/download-paths";
 import { getStreamHeight, srfUrnFromUrl, isStreamingUrl } from "@/lib/stream-url";
 import { SourceDownloadError } from "@/server/download-failure";
 import type { SourceDownloadAdapter } from "@/types/provider";
-import { arteSource, isArteHls } from "@/sources/arte";
+import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream } from "./hls-downloader";
 import { verifyProgrammeDownload } from "./programme";
 
@@ -46,18 +46,19 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     const extension = `.${container}`;
     const outputPath = path.join(context.stagingDirectory, context.filename + extension);
     await assertNewOutputPath(outputPath);
-    const arte = isArteHls(streamUrl)
-      ? await arteSource.resolveStream!(streamUrl, { signal: context.signal, maxHeight })
-      : undefined;
+    const resolvedStream = await resolveSourceStream(streamUrl, {
+      signal: context.signal,
+      maxHeight,
+    });
     const result = await downloadHlsStream(
-      arte?.videoUrl ?? streamUrl,
+      resolvedStream?.videoUrl ?? streamUrl,
       outputPath,
       context.onProgress,
       container,
       maxHeight,
       context.signal,
-      ...(arte?.audioUrl
-        ? ([{ url: arte.audioUrl, language: "de" as const }] as const)
+      ...(resolvedStream?.audioUrl
+        ? ([{ url: resolvedStream.audioUrl, language: "de" as const }] as const)
         : ([] as const))
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));

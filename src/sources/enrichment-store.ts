@@ -79,7 +79,7 @@ function mapRow(row: {
 }): StoredEnrichmentRow {
   return {
     ...row,
-    sourceModule: (["ard", "arte", "srf", "youtube", "generic"].includes(row.sourceModule)
+    sourceModule: (["ard", "zdf", "arte", "srf", "youtube", "generic"].includes(row.sourceModule)
       ? row.sourceModule
       : "generic") as SourceModuleId,
     status: (["ok", "unavailable", "error"].includes(row.status) ? row.status : "ok") as
@@ -152,6 +152,27 @@ export async function saveStoredEnrichment(
       : facts.subtitleLanguage
         ? JSON.stringify([facts.subtitleLanguage])
         : null;
+  let mergedExtraJson = facts.extraJson ?? null;
+  if (facts.subtitleTracks?.length || facts.audioTracks?.length) {
+    let base: Record<string, unknown> = {};
+    if (mergedExtraJson) {
+      try {
+        const parsed: unknown = JSON.parse(mergedExtraJson);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          base = parsed as Record<string, unknown>;
+        }
+      } catch {
+        base = {};
+      }
+    }
+    if (facts.subtitleTracks?.length && !base.subtitleTracks) {
+      base.subtitleTracks = facts.subtitleTracks;
+    }
+    if (facts.audioTracks?.length && !base.audioTracks) {
+      base.audioTracks = facts.audioTracks;
+    }
+    mergedExtraJson = JSON.stringify(base);
+  }
   try {
     await prisma.sourceEnrichment.upsert({
       where: { urlHash },
@@ -167,7 +188,7 @@ export async function saveStoredEnrichment(
         width: facts.width ?? null,
         height: facts.height ?? null,
         availableUntil: facts.availableUntil ?? null,
-        extraJson: facts.extraJson ?? null,
+        extraJson: mergedExtraJson,
         status: facts.status,
         enrichedAt: now,
         expiresAt,
@@ -183,7 +204,7 @@ export async function saveStoredEnrichment(
         width: facts.width ?? null,
         height: facts.height ?? null,
         availableUntil: facts.availableUntil ?? null,
-        extraJson: facts.extraJson ?? null,
+        extraJson: mergedExtraJson,
         status: facts.status,
         enrichedAt: now,
         expiresAt,

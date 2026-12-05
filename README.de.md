@@ -20,7 +20,7 @@ Pingufunk folgt einer strikten Aufgabentrennung nach KISS: Pingufunk übernimmt 
 2. **Read-Only Arr-Bestands-Snapshot (`src/inventory/`)** — Periodischer reiner Lese-Snapshot überwachter Sonarr-Serien/-Episoden und Radarr-Filme (`ArrSeries`, `ArrEpisode`, `ArrMovie`), kompatibel mit Sonarr v5+ und Radarr v7+ inkl. Per-Row-Fehlerisolation. Die Quellen-Verfügbarkeit wird dynamisch aus `ArrInventory × CatalogueStore × SourceEnrichment` abgeleitet.
 3. **Lokaler Mediathek-Katalog & isolierte Sendermodule (`src/catalogue/` + `src/sources/`)**:
    - **Lokaler Mediathek-Katalog:** Streamt täglich `Filmliste-akt.xz` und stündlich `Filmliste-diff.xz` in einen backend-nativen Speicher (`catalogue.sqlite` mit WAL + FTS5 unter SQLite bzw. `CatalogueItem` mit deutschem GIN-Volltextindex unter PostgreSQL 18) und filtert kurze Clips unter konfigurierbarem Standard `120 s`. Suchen und RSS-Sync laufen lokal in Millisekunden ohne Live-Abhängigkeit von externen Such-APIs.
-   - **5 isolierte Sendermodule (`ard`, `arte`, `srf`, `youtube`, `generic`):** Laufen hinter einer gemeinsamen Fehler-Firewall mit begrenzter Parallelität und Einzel-Timeouts, sodass ein defekter Eintrag oder Teilausfall niemals eine gesamte Suche sprengt oder Prowlarr-Cooldowns auslöst.
+   - **6 isolierte Sendermodule (`ard`, `zdf`, `arte`, `srf`, `youtube`, `generic`):** Laufen hinter einer gemeinsamen Fehler-Firewall mit begrenzter Parallelität, Einzel-Timeouts und gemeinsamem RFC-8216-HLS-Master-Parser (`src/lib/hls-manifest.ts`), sodass ein defekter Eintrag oder Teilausfall niemals eine gesamte Suche sprengt oder Prowlarr-Cooldowns auslöst.
    - **Persistentes `SourceEnrichment` & Demand-Driven Worker:** Speichert bestätigte Audiosprache, Auflösungs-Buckets (inkl. Cinemascope und 4:3-HD) sowie Fassungs-Flags (`AD`, `OV`, Klare Sprache) und wärmt gezielt nur Kandidaten fehlender überwachter Arr-Titel vor.
 4. **Lineare Matching-Pipeline, flaches `JobSpec` & Protokoll-Transporte (`src/matching/`, `src/transports/`)**:
    - **Lineares Matching:** Explizite Programm-/YouTube-Bindung → kanonischer Metadaten-Abgleich (inkl. Mehrteiler `(1/6)` über alle Sender) → Rulesets → neutrale Rohkandidaten. Keine versteckten Titelwort-Filter.
@@ -96,7 +96,7 @@ src/
 ├── metadata/     # Säule 1: TVDB, TMDB, shows.json & Arr-Metadaten-Fassade
 ├── inventory/    # Säule 2: Read-Only Arr-Snapshots & abgeleitete Verfügbarkeit
 ├── catalogue/    # Säule 3a: Lokaler Filmlisten-Parser, Sync & SQLite/PG-Stores
-├── sources/      # Säule 3b: 5 isolierte Sendermodule (ard, arte, srf, youtube, generic) + SourceEnrichment
+├── sources/      # Säule 3b: 6 isolierte Sendermodule (ard, zdf, arte, srf, youtube, generic) + SourceEnrichment
 ├── matching/     # Säule 4a: Lineare Serien- & Film-Matching-Pipeline
 ├── transports/   # Säule 4b: Protokoll-Transporte (mp4, hls, youtube)
 ├── services/     # Newznab-XML, Release-Titel, SAB-API, Rulesets & Arr-Clients

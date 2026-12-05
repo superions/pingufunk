@@ -8,6 +8,7 @@ import { classifyLanguageEdition, selectLanguageVariants } from "@/services/lang
 import { selectRenditions, type QualityPreference } from "@/services/rendition-quality";
 import type { ApiResultItem, MatchedEpisodeInfo } from "@/types";
 import { ardSource, ardEdition, getArdMedia, isArdProgressiveMp4 } from "./ard";
+import { zdfSource } from "./zdf";
 import { arteSource, isArteProgressiveUrl, parseArteProgressiveEdition } from "./arte";
 import { srfSource } from "./srf";
 import { youtubeSource, verifyYoutubeAudio } from "./youtube";
@@ -22,16 +23,25 @@ import {
   urlIdentityHash,
   type StoredEnrichmentRow,
 } from "./enrichment-store";
-import type { SourceEnrichmentContext, SourceFacts, SourceModule, SourceModuleId } from "./types";
+import type {
+  ResolvedStream,
+  SourceAudioTrack,
+  SourceEnrichmentContext,
+  SourceFacts,
+  SourceModule,
+  SourceModuleId,
+  SourceSubtitleTrack,
+} from "./types";
 
 export { mediaSourceIdentity, urlIdentityHash, clearEnrichmentMemoryState };
 
 const DEFAULT_BATCH_CONCURRENCY = 5;
 const DEFAULT_ITEM_TIMEOUT_MS = 4_000;
 
-/** The 5 isolated source modules evaluated in specificity order behind the error firewall. */
+/** The 6 isolated source modules evaluated in specificity order behind the error firewall. */
 export const sourceModules: readonly SourceModule[] = [
   ardSource,
+  zdfSource,
   arteSource,
   srfSource,
   youtubeSource,
@@ -65,6 +75,8 @@ function applyStoredFacts(
     fingerprint?: string;
     duration?: number;
     bandwidthBps?: number;
+    subtitleTracks?: SourceSubtitleTrack[];
+    audioTracks?: SourceAudioTrack[];
   } | null = null;
   if (row.extraJson) {
     try {
@@ -100,6 +112,12 @@ function applyStoredFacts(
     ...(typeof extra?.bandwidthBps === "number" && extra.bandwidthBps > 0
       ? { bandwidthBps: extra.bandwidthBps }
       : {}),
+    ...(Array.isArray(extra?.subtitleTracks) && extra.subtitleTracks.length > 0
+      ? { sourceSubtitleTracks: extra.subtitleTracks }
+      : {}),
+    ...(Array.isArray(extra?.audioTracks) && extra.audioTracks.length > 0
+      ? { sourceAudioTracks: extra.audioTracks }
+      : {}),
     ...(row.originalVersion ? { originalVersion: true } : {}),
     ...(row.audioDescription ? { audioDescription: true } : {}),
     ...(row.signLanguage ? { signLanguage: true } : {}),
@@ -133,6 +151,8 @@ function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResultItem 
     fingerprint?: string;
     duration?: number;
     bandwidthBps?: number;
+    subtitleTracks?: SourceSubtitleTrack[];
+    audioTracks?: SourceAudioTrack[];
   } | null = null;
   if (facts.extraJson) {
     try {
@@ -141,11 +161,23 @@ function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResultItem 
       extra = null;
     }
   }
+  const subtitleTracks = facts.subtitleTracks?.length
+    ? facts.subtitleTracks
+    : Array.isArray(extra?.subtitleTracks) && extra.subtitleTracks.length > 0
+      ? extra.subtitleTracks
+      : undefined;
+  const audioTracks = facts.audioTracks?.length
+    ? facts.audioTracks
+    : Array.isArray(extra?.audioTracks) && extra.audioTracks.length > 0
+      ? extra.audioTracks
+      : undefined;
   return {
     ...item,
     ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
     ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
     ...(facts.subtitleLanguages?.length ? { subtitleLanguages: facts.subtitleLanguages } : {}),
+    ...(subtitleTracks ? { sourceSubtitleTracks: subtitleTracks } : {}),
+    ...(audioTracks ? { sourceAudioTracks: audioTracks } : {}),
     ...(typeof extra?.bandwidthBps === "number" && extra.bandwidthBps > 0
       ? { bandwidthBps: extra.bandwidthBps }
       : {}),
@@ -240,6 +272,10 @@ export async function enrichSourceAudio(
         const slotCached = storedByHash.get(urlIdentityHash(slotUrl));
         return { slot, slotUrl, slotCached };
       });
+      if (slotRows.some((entry) => entry.slotCached?.status === "unavailable")) {
+        output.set(item, []);
+        continue;
+      }
       if (slotRows.every((entry) => entry.slotCached?.status === "ok")) {
         output.set(
           item,
@@ -267,6 +303,10 @@ export async function enrichSourceAudio(
     }
 
     const cached = hash ? storedByHash.get(hash) : undefined;
+    if (cached && cached.status === "unavailable") {
+      output.set(item, []);
+      continue;
+    }
     if (cached && cached.status === "ok") {
       output.set(item, [applyStoredFacts(item, cached, url)]);
       continue;
@@ -296,7 +336,23 @@ export async function enrichSourceAudio(
             const ctx: SourceEnrichmentContext = { budget: itemBudget, signal, timeoutMs };
             if (mod.enrichRenditions) {
               const expanded = await mod.enrichRenditions(item, ctx);
-              if (expanded && expanded.length > 0) {
+              if (expanded !== null) {
+                if (expanded.length === 0) {
+                  await saveStoredEnrichment(
+                    url,
+                    {
+                      sourceModule: mod.id,
+                      audioLanguage: null,
+                      originalVersion: false,
+                      audioDescription: false,
+                      signLanguage: false,
+                      clearSpeech: false,
+                      status: "unavailable",
+                    },
+                    900
+                  );
+                  return [];
+                }
                 for (const row of expanded) {
                   const rowUrl = primaryItemUrl(row);
                   const dim = row.sourceVideoDimensions?.[0];
@@ -305,9 +361,23 @@ export async function enrichSourceAudio(
                     row.sourceAvailability.endsAt !== null
                       ? new Date(row.sourceAvailability.endsAt * 1000)
                       : null;
+                  const rowExtra: Record<string, unknown> = {};
+                  if (typeof row.bandwidthBps === "number" && row.bandwidthBps > 0) {
+                    rowExtra.bandwidthBps = row.bandwidthBps;
+                  }
+                  if (row.sourceSubtitleTracks?.length) {
+                    rowExtra.subtitleTracks = row.sourceSubtitleTracks;
+                  }
+                  if (row.sourceAudioTracks?.length) {
+                    rowExtra.audioTracks = row.sourceAudioTracks;
+                  }
                   await saveStoredEnrichment(rowUrl, {
                     sourceModule: mod.id,
                     audioLanguage: row.audioLanguage ?? null,
+                    subtitleLanguage: row.subtitleLanguage ?? null,
+                    subtitleLanguages: row.subtitleLanguages,
+                    subtitleTracks: row.sourceSubtitleTracks,
+                    audioTracks: row.sourceAudioTracks,
                     originalVersion: row.originalVersion ?? false,
                     audioDescription: row.audioDescription ?? false,
                     signLanguage: row.signLanguage ?? false,
@@ -315,6 +385,9 @@ export async function enrichSourceAudio(
                     width: dim?.width ?? null,
                     height: dim?.height ?? null,
                     availableUntil: availEndsAt,
+                    ...(Object.keys(rowExtra).length > 0
+                      ? { extraJson: JSON.stringify(rowExtra) }
+                      : {}),
                     status: "ok",
                   });
                 }
@@ -341,6 +414,7 @@ export async function enrichSourceAudio(
               return [item];
             }
             await saveStoredEnrichment(url, facts);
+            if (facts.status === "unavailable") return [];
             return [applyLiveFacts(item, facts)];
           },
           timeoutMs,
@@ -440,12 +514,55 @@ export async function verifySourceAudio(
     if (row && row.audioLanguage && isGermanLanguageCode(row.audioLanguage)) return expected;
     throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
   }
+  if (expected.provider === "zdf_media") {
+    if (mediaSourceIdentity(url) !== expected.mediaIdentity)
+      throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+    const stored = await getStoredEnrichments([url]);
+    const row = stored.get(urlIdentityHash(url));
+    if (
+      row &&
+      row.sourceModule === "zdf" &&
+      row.audioLanguage &&
+      isGermanLanguageCode(row.audioLanguage) &&
+      !row.audioDescription &&
+      !row.signLanguage
+    ) {
+      return expected;
+    }
+    throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+  }
   if (!isArdProgressiveMp4(url) || mediaSourceIdentity(url) !== expected.mediaIdentity)
     throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
   const edition = ardEdition(await getArdMedia(expected.videoId, budget, signal), url);
   if (!edition || edition.audioLanguage !== expected.language)
     throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
   return expected;
+}
+
+/** Generic HLS stream resolution dispatched across source modules implementing `resolveStream`. */
+export async function resolveSourceStream(
+  url: string,
+  ctx: SourceEnrichmentContext & { maxHeight?: number }
+): Promise<ResolvedStream | null> {
+  for (const mod of sourceModules) {
+    if (!mod.resolveStream) continue;
+    const resolved = await mod.resolveStream(url, ctx);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+/** Dynamic status overview of all registered isolated source modules (ARD, ZDF, ARTE, SRF, YouTube, Generic). */
+export async function getSourceModulesOverview() {
+  return Promise.all(
+    sourceModules.map(async (mod) => ({
+      id: mod.id,
+      name: mod.name,
+      description: mod.description,
+      supportsStreaming: Boolean(mod.supportsStreaming),
+      status: mod.getStatus ? await mod.getStatus() : { enabled: true, healthy: true },
+    }))
+  );
 }
 
 /** Compatibility bridge for GET /api/providers backed directly by the 5 source modules. */

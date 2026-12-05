@@ -23,8 +23,9 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 3. **Säule 3 — Quellen-Katalog, Sendermodule & Enrichment (`src/catalogue/` + `src/sources/*`):**
    - **Lokaler Mediathek-Katalog** (`Filmliste-akt.xz` täglich + `Filmliste-diff.xz`
      stündlich im backend-nativen `CatalogueStore`, Standard-Mindestdauer `120 s`).
-   - **5 isolierte Sendermodule** (`ard/`, `arte/`, `srf/`, `youtube/`, `generic/`)
-     hinter einer gemeinsamen Fehler-Firewall.
+   - **6 isolierte Sendermodule** (`ard/`, `zdf/`, `arte/`, `srf/`, `youtube/`, `generic/`)
+     hinter einer gemeinsamen Fehler-Firewall inkl. gemeinsamem RFC-8216-HLS-Parser
+     (`src/lib/hls-manifest.ts`) und generischem `resolveStream`-Dispatch.
    - **Persistentes `SourceEnrichment`** + **Demand-Driven Enrichment-Worker**,
      der lokal `ArrInventory` × `CatalogueStore` (+ SRF/YouTube) abgleicht und
      gezielt nur relevante Treffer vorwärmt.

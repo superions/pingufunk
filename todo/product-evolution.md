@@ -133,7 +133,7 @@ strukturierten Untertitel-Fakten, nativer HLS-Auflösung und robuster
 Degradation bei Upstream-Layout-Änderungen (ohne fest einkodierte API-Secrets
 und ohne CDN-Host-Allowlists).
 
-- [ ] **E1.1 — Gemeinsamer pure RFC-8216 HLS-Manifest-Parser (`src/lib/hls-manifest.ts`) & modulares ZDF-/3sat-Kernmodul (`src/sources/zdf/`).**
+- [x] **E1.1 — Gemeinsamer pure RFC-8216 HLS-Manifest-Parser (`src/lib/hls-manifest.ts`) & modulares ZDF-/3sat-Kernmodul (`src/sources/zdf/`).**
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/lib/hls-manifest.ts` (neu), `src/lib/hls-manifest.test.ts`
@@ -229,7 +229,7 @@ und ohne CDN-Host-Allowlists).
     `./scripts/pf check` und `./scripts/pf test --suite sources.unit --strict`
     grün.
 
-- [ ] **E1.2 — ZDF-/3sat-Integration in Registry, `SourceEnrichment`, generischen HLS-Stream-Dispatch & Doku.**
+- [x] **E1.2 — ZDF-/3sat-Integration in Registry, `SourceEnrichment`, generischen HLS-Stream-Dispatch & Doku.**
 
   - **Voraussetzung:** `E1.1`.
   - **Owner:** `src/sources/types.ts`, `src/sources/registry.ts`,
