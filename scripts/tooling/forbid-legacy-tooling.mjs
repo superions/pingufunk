@@ -18,6 +18,7 @@ export const FORBIDDEN_DEPENDENCIES = [
   "eslint-config-next",
   "eslint-config-prettier",
   "minimatch",
+  "tsx",
 ];
 
 export const PROTECTED_RUNTIME_SCRIPTS = [

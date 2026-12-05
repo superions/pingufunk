@@ -31,11 +31,11 @@
     },
     {
       "suite_id": "typecheck",
-      "baseline_ms": 2200,
-      "warn_budget_ms": 8000,
-      "strict_budget_ms": 15000,
-      "cost_center": "typescript",
-      "decision": "light-parallel wave 1 (tightened after M3.2 TS 7)"
+      "baseline_ms": 500,
+      "warn_budget_ms": 2000,
+      "strict_budget_ms": 4000,
+      "cost_center": "typescript-7-tsgo",
+      "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "data.validate",

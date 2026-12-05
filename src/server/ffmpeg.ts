@@ -52,7 +52,6 @@ async function downloadFfmpeg(): Promise<boolean> {
 
     // Save to temp file
     const fileStream = createWriteStream(tempFilePath);
-    // @ts-expect-error - Node.js stream compatibility
     await pipeline(response.body, fileStream);
     console.log(`[FFmpeg] Downloaded to ${tempFilePath}`);
 

@@ -348,7 +348,7 @@ Compiler, React `19.3.1`, Tailwind `4.3.5` und aktuelles gepinntes `yt-dlp`.
       läuft in **< 1,5 s** komplett grün. - `eslint.config.mjs`, `tools/minimatch-compat/` und `.npmrc` sind entfernt;
       `yarn npm audit --all --recursive --severity low` meldet **0 `minimatch`-/`eslint`-Advisories**. - Forgejo-CI (`checks` + `container`) grün.
 
-- [ ] **M3.2 — TypeScript `7.0.2` (`tsgo`, nativ Go) einführen, `tsconfig.json` auf `ES2024` modernisieren & `tsx` ablösen.**
+- [x] **M3.2 — TypeScript `7.0.2` (`tsgo`, nativ Go) einführen, `tsconfig.json` auf `ES2024` modernisieren & `tsx` ablösen.**
       Voraussetzung: `M3.1` (ESLint/`typescript-eslint` muss entfernt sein, da
       TypeScript 7 die alte JS-Compiler-API `lib/typescript.js` entfernt).
       Owner: `package.json`, `yarn.lock`, `tsconfig.json`,
