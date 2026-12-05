@@ -163,7 +163,6 @@ export async function getSonarrRssMatches(
         if (pages < 1) break;
         const page = await queryContent([query], 5000, {
           requestBudget: budget,
-          progressiveOnly: !hlsEnabled,
           arteSeries: show,
           deferLanguageSelection: true,
           maxCandidatePages: Math.min(5, pages),

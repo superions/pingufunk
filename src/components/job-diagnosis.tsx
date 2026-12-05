@@ -30,7 +30,6 @@ const reasons = {
   category_unknown: "Kategorie keiner Arr-Anbindung zugeordnet",
   not_associated: "Kein vollständiger Download-ID-/Dateibeleg",
   window_limited: "Begrenztes API-Fenster – unvollständiger Nachweis",
-  unsupported_version: "Arr-Version nicht unterstützt",
   request_failed: "API-Anfrage fehlgeschlagen",
   title_mismatch: "Serientitel passt nicht",
   language_mismatch: "Sprache passt nicht",

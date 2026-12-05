@@ -215,10 +215,16 @@ export async function downloadFile(
           if (percent > lastProgressUpdate) {
             lastProgressUpdate = percent;
             phase = "progress";
-            await onProgress(percent, downloadedBytes, expectedBytes, currentSpeed);
-            if (timedOut) {
-              fail("inactivity_timeout");
-              return failure;
+            // Pause the network inactivity timer while progress persistence runs
+            // so a slow or transiently failing DB write never aborts an active HTTP transfer.
+            clearTimeout(stallTimer);
+            stallTimer = undefined;
+            try {
+              await onProgress(percent, downloadedBytes, expectedBytes, currentSpeed);
+            } catch {
+              // Progress persistence is best-effort; never fail the transfer.
+            } finally {
+              if (!abortController.signal.aborted) resetStallTimer();
             }
           }
         }

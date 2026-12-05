@@ -29,8 +29,8 @@ export const DEFAULT_LANGUAGE_POLICY: LanguagePolicy = {
   version: LANGUAGE_POLICY_VERSION,
   includeOriginalAudio: false,
   includeGermanSubtitleOnly: false,
-  includeAudioDescription: true,
-  includeSignLanguage: true,
+  includeAudioDescription: false,
+  includeSignLanguage: false,
   includeClearSpeech: true,
   includeUnverifiedLegacy: true,
 };

@@ -7,7 +7,6 @@ import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { MatchingStrategy } from "@/types";
-import { mediathekCache } from "@/lib/cache";
 import type { Ruleset, TvdbData } from "@/types";
 import {
   getGeneratedRulesets,
@@ -151,7 +150,6 @@ export function loadRulesets(): Promise<void> {
 async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
   try {
     // Bundled rules are pinned to the image. Remote updates require explicit opt-in.
-    const previousSource = activeSource?.sha256;
     let allRulesets = await fetchFromGitHub(budget);
     if (budget && Date.now() >= budget.deadlineAt) throw new Error("Search deadline exceeded");
 
@@ -164,7 +162,6 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
 
     // Also load generated rulesets from database
     await loadGeneratedRulesets();
-    if (activeSource?.sha256 !== previousSource) mediathekCache.clear();
 
     lastFetchTime = Date.now();
   } catch {
@@ -192,7 +189,6 @@ export async function loadGeneratedRulesets(): Promise<void> {
   } catch {
     console.warn("[Rulesets] Error loading generated rulesets");
     generatedRulesetsByTopic = new Map();
-    mediathekCache.clear();
     throw new Error("Generated rules unavailable");
   }
 }

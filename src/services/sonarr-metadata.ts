@@ -29,8 +29,8 @@ const episodeSchema = z.object({
   id: positiveId,
   seriesId: positiveId,
   seasonNumber: z.number().int().nonnegative().max(2_147_483_647),
-  episodeNumber: positiveId,
-  title: z.string().trim().min(1),
+  episodeNumber: z.number().int().nonnegative().max(2_147_483_647),
+  title: z.string().trim().nullish(),
   airDateUtc: z.string().nullish(),
   airDate: z.string().nullish(),
   monitored: z.boolean().optional(),
@@ -62,26 +62,20 @@ export interface SonarrEpisodeMetadata {
   hasFile: boolean;
 }
 
-/** Fail closed on unsupported majors; API v3 is not the Sonarr major version. */
-export function parseSonarrVersion(payload: unknown): string {
-  const result = z
-    .object({ version: z.string().regex(/^[34]\.\d+\.\d+(?:\.\d+)?$/) })
-    .safeParse(payload);
-  if (!result.success) throw new SonarrMetadataError();
-  return result.data.version;
-}
-
-/** Local IDs belong to this instance only; TVDB identifies the requested series. */
+/** Local IDs belong to this instance only; TVDB identifies the requested series. Skip malformed rows individually. */
 export function parseSonarrSeries(payload: unknown): SonarrSeriesMetadata[] {
-  const result = z.array(seriesSchema).max(5_000).safeParse(payload);
-  if (!result.success) throw new SonarrMetadataError();
+  if (!Array.isArray(payload)) throw new SonarrMetadataError();
   const ids = new Set<number>();
   const tvdbIds = new Set<number>();
-  return result.data.map((series) => {
-    if (ids.has(series.id) || tvdbIds.has(series.tvdbId)) throw new SonarrMetadataError();
+  const seriesList: SonarrSeriesMetadata[] = [];
+  for (const row of payload) {
+    const parsed = seriesSchema.safeParse(row);
+    if (!parsed.success) continue;
+    const series = parsed.data;
+    if (ids.has(series.id) || tvdbIds.has(series.tvdbId)) continue;
     ids.add(series.id);
     tvdbIds.add(series.tvdbId);
-    return {
+    seriesList.push({
       sonarrId: series.id,
       tvdbId: series.tvdbId,
       title: series.title,
@@ -105,8 +99,9 @@ export function parseSonarrSeries(payload: unknown): SonarrSeriesMetadata[] {
             ],
           }
         : {}),
-    };
-  });
+    });
+  }
+  return seriesList;
 }
 
 /** UTC timestamps only; date-only broadcast days do not prove an RSS instant. */
@@ -134,30 +129,34 @@ function parseAired(value: string | null | undefined): Date | null {
   return Number.isFinite(aired.getTime()) ? aired : null;
 }
 
-/** Reject foreign/duplicate coordinates rather than publishing a partial snapshot. */
+/** Skip malformed, foreign or duplicate episode rows individually instead of aborting the whole series. */
 export function parseSonarrEpisodes(payload: unknown, seriesId: number): SonarrEpisodeMetadata[] {
-  if (!positiveId.safeParse(seriesId).success) throw new SonarrMetadataError();
-  const result = z.array(episodeSchema).max(20_000).safeParse(payload);
-  if (!result.success) throw new SonarrMetadataError();
+  if (!positiveId.safeParse(seriesId).success || !Array.isArray(payload))
+    throw new SonarrMetadataError();
   const ids = new Set<number>();
   const coordinates = new Set<string>();
-  return result.data.map((episode) => {
+  const episodes: SonarrEpisodeMetadata[] = [];
+  for (const row of payload) {
+    const parsed = episodeSchema.safeParse(row);
+    if (!parsed.success) continue;
+    const episode = parsed.data;
     const coordinate = `${episode.seasonNumber}:${episode.episodeNumber}`;
     if (episode.seriesId !== seriesId || ids.has(episode.id) || coordinates.has(coordinate))
-      throw new SonarrMetadataError();
+      continue;
     ids.add(episode.id);
     coordinates.add(coordinate);
-    return {
+    episodes.push({
       sonarrId: episode.id,
       seriesId: episode.seriesId,
       seasonNumber: episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
-      title: episode.title,
+      title: episode.title ?? "",
       aired: parseAired(episode.airDateUtc),
       ...(sourceDay(episode.airDate) ? { airedDay: sourceDay(episode.airDate) } : {}),
       expectedRuntimeSeconds: episode.runtime ? episode.runtime * 60 : null,
       monitored: episode.monitored === true,
       hasFile: episode.hasFile === true,
-    };
-  });
+    });
+  }
+  return episodes;
 }

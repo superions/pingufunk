@@ -1,8 +1,10 @@
 # CI und öffentlicher Export
 
-Das eigene Forgejo-Repository ist die Entwicklungsquelle; GitHub enthält den
-öffentlichen Quellcode. Themenzweige laufen durch die Forgejo-CI, ohne GitHub
-oder GHCR zu verändern. Der Runner verwendet einen Build-Cache und ausschließlich
+Das eigene Forgejo-Repository ist die Entwicklungsquelle; GitHub (`superions/pingufunk`)
+ist ausschließlich ein schreibgeschützter Fast-Forward-Export des öffentlichen
+Quellcodes. Dependency-Updates (inkl. Sicherheitsupdates) laufen ausschließlich
+über Forgejo; Dependabot-PRs und direkte Merges auf GitHub sind deaktiviert.
+Themenzweige laufen durch die Forgejo-CI, ohne GitHub oder GHCR zu verändern. Der Runner verwendet einen Build-Cache und ausschließlich
 eigene Testcontainer, synthetische Dateien und temporäre Datenbanken. Die
 Codeprüfung, PostgreSQL-Tests und der Image-Build laufen parallel. Der Image-Build
 enthält den Produktbuild; ein zweiter Build außerhalb des Containers entfällt.

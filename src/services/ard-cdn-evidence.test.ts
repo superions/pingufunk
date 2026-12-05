@@ -109,7 +109,7 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
       false
     );
     expect(rss.title).toContain(".2024.GERMAN.");
-    expect(rss.title).toContain(index === 2 ? ".UNKNOWN." : `.${dimensions[index][1]}p.WEB.`);
+    expect(rss.title).toContain(index === 2 ? ".480p.WEB." : `.${dimensions[index][1]}p.WEB.`);
     expect(rss.link).toBe(urls[index]);
     const query = new URL(rss.enclosure.url, "http://localhost").searchParams;
     const expected = decodeMediaExpectations(query.get("encodedExpectations")!);

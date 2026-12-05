@@ -498,7 +498,7 @@ export async function downloadVideo(
     const owned = bindOwnedProcessAbort(proc, options.signal);
 
     let progressUpdates = Promise.resolve();
-    let progressError: unknown;
+    let lastProgressWarnAt = 0;
     let ended = false;
     let timedOut = false;
     let stallTimer: ReturnType<typeof setTimeout>;
@@ -528,9 +528,13 @@ export async function downloadVideo(
         const eta = progressMatch[3];
         progressUpdates = progressUpdates
           .then(() => options.onProgress?.(percent, speed, eta))
-          .catch((error) => {
-            progressError = error;
-            owned.terminate();
+          .catch(() => {
+            // Never kill a running yt-dlp transfer when progress persistence fails transiently.
+            const now = Date.now();
+            if (now - lastProgressWarnAt >= 10_000) {
+              lastProgressWarnAt = now;
+              console.warn("[yt-dlp] Progress callback failed; continuing stream download");
+            }
           });
       }
     });
@@ -552,10 +556,6 @@ export async function downloadVideo(
             ? "yt-dlp timed out after 10 minutes without output"
             : "Stream download interrupted",
         });
-        return;
-      }
-      if (progressError) {
-        resolve({ success: false, error: "Failed to persist download progress" });
         return;
       }
       if (code === 0) {

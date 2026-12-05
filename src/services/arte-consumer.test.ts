@@ -25,7 +25,6 @@ vi.mock("./shows", () => ({
 }));
 vi.mock("./category", () => ({ getCategoriesForTopics: vi.fn(async () => new Map()) }));
 import { fetchSearchResultsById, fetchSearchResultsForRssSync } from "./mediathek";
-import { mediathekCache } from "@/lib/cache";
 import { GET as getNzb } from "@/app/api/newznab/fake_nzb_download/route";
 import { parseNzbContent } from "./download";
 
@@ -80,7 +79,6 @@ function player(show: TvdbData, id: string) {
   };
 }
 beforeEach(() => {
-  mediathekCache.clear();
   fixtures.shows.clear();
   fixtures.rules = [];
   for (const show of [makeShow(42, "Nordfall"), makeShow(43, "Suedfall")]) {
@@ -147,8 +145,7 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
     );
     expect(fetch).toHaveBeenCalledTimes(5);
   });
-  it("does not publish or cache partial results when an edition page fails", async () => {
-    const cacheWrite = vi.spyOn(mediathekCache, "set");
+  it("does not publish partial results when an edition page fails", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof globalThis.fetch>(async (url, init) => {
@@ -169,6 +166,5 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
         new HttpRequestBudget()
       )
     ).rejects.toThrow("Search provider unavailable");
-    expect(cacheWrite).not.toHaveBeenCalled();
   });
 });

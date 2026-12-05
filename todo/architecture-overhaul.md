@@ -128,20 +128,27 @@ und alle akut im Produktivcode liegenden Ausfallrisiken (503-Kaskaden,
       `scripts/ci-public-git-push.sh`, `docs/ci-release.md`.
       **Zwischenstand (2026-12-05):** Fast-Forward von `origin/main` und lokalem
       `main` auf `57e583c` (Dependabot PR #32, `next` `16.4.3 → 16.4.5`) ist
-      bereits ausgeführt (`origin/main` = `github/main` = `main`, Abweichung `0 0`).
+      ausgeführt (`origin/main` = `github/main` = `main`, Abweichung `0 0`).
+      Dependabot-Sicherheitsupdates auf GitHub (`superions/pingufunk`) sind
+      deaktiviert (`status: disabled`, 0 offene PRs) und `docs/ci-release.md`
+      hält fest, dass Dependency-Updates ausschließlich über Forgejo laufen.
+      **Offener Blocker auf `main`:** Forgejo-CI-Lauf `#43` (`run_id: 33751`)
+      für `57e583c` hat `postgresql-integration` bestanden, aber `checks` und
+      `container` sind fehlgeschlagen, weshalb `export-public-source` und
+      `publish-ghcr` übersprungen wurden (erst nach `main`-Merge/Fix abhakbar).
       **Restaufgaben bis Abnahme:**
-      1. Dependabot-PRs / direktes Mergen auf dem GitHub-Mirror `superions/pingufunk`
+      1. [x] Dependabot-PRs / direktes Mergen auf dem GitHub-Mirror `superions/pingufunk`
          deaktivieren, sodass GitHub ausschließlich schreibgeschützter Export ist.
-      2. Prüfen, dass der Forgejo-CI-Lauf für `57e583c` inkl. `export-public-source`
+      2. [ ] Prüfen, dass der Forgejo-CI-Lauf auf `main` inkl. `export-public-source`
          und `publish-ghcr` grün durchläuft.
-      3. In `docs/ci-release.md` festhalten, dass Dependency-Updates ausschließlich
+      3. [x] In `docs/ci-release.md` festhalten, dass Dependency-Updates ausschließlich
          über Forgejo laufen.
       **Abnahme:** `git rev-list --left-right --count origin/main...github/main`
       liefert `0 0`, Dependabot-Merges auf GitHub sind deaktiviert, und der
       Forgejo-CI-Lauf auf `main` schließt `export-public-source` + `publish-ghcr`
       erfolgreich ab.
 
-- [ ] **A0.2 — Alle Arr-Produktversionschecks entfernen & Per-Row-Isolation in Sonarr-/Radarr-Parsern herstellen.**
+- [x] **A0.2 — Alle Arr-Produktversionschecks entfernen & Per-Row-Isolation in Sonarr-/Radarr-Parsern herstellen.**
       Voraussetzung: `A0.1` für Merge/Export (Entwicklung auf Topic-Branch
       sofort startbar). Owner: `src/services/arr-import-diagnostics.ts`,
       `src/services/sonarr-metadata.ts`, `src/services/sonarr-provider.ts`,
@@ -176,7 +183,7 @@ und alle akut im Produktivcode liegenden Ausfallrisiken (503-Kaskaden,
       und leerem Episodentitel liefert valide Episoden normal zurück.
       `npm run typecheck && npm run lint && npm test` grün.
 
-- [ ] **A0.3 — Akute Laufzeit-Zeitbomben sofort entschärfen (Auflösung, Defaults, Progress-Grenze, optional Zwischen-Schutzplanke).**
+- [x] **A0.3 — Akute Laufzeit-Zeitbomben sofort entschärfen (Auflösung, Defaults, Progress-Grenze, optional Zwischen-Schutzplanke).**
       Voraussetzung: `A0.1` für Merge/Export (parallel zu `A0.2` auf Topic-Branch
       sofort startbar). Owner: `src/services/rendition-quality.ts`,
       `src/lib/language-policy.ts`, `src/services/mediathek.ts`,

@@ -114,11 +114,9 @@ it("carries Radarr 7 API-v3 goals through real movie RSS enrichment and NZB with
     productionYear: 2001,
   });
 });
-it("withholds RSS for malformed movie metadata and rejects a conflicting requested identity", async () => {
+it("isolates malformed inventory rows, accepts TBD year/originalTitle, and rejects a conflicting single lookup", async () => {
   state.malformed = true;
-  await expect(fetchMovieSearchForRssSync(100, 0)).rejects.toThrow(
-    "Optional movie metadata unavailable"
-  );
+  expect(await fetchMovieSearchForRssSync(100, 0)).toContain('total="0"');
   state.malformed = false;
   state.mismatched = true;
   await expect(getRadarrMovie(42, null, new HttpRequestBudget())).rejects.toThrow(

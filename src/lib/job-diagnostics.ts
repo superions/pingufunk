@@ -9,7 +9,6 @@ export const importDiagnosisSchema = z
       "category_unknown",
       "not_associated",
       "window_limited",
-      "unsupported_version",
       "request_failed",
       "title_mismatch",
       "language_mismatch",
@@ -24,7 +23,7 @@ export const importDiagnosisSchema = z
   .superRefine((value, ctx) => {
     const allowed = {
       unknown: ["integration_disabled", "category_unknown", "not_associated", "window_limited"],
-      unavailable: ["unsupported_version", "request_failed"],
+      unavailable: ["request_failed"],
       blocked: [
         "title_mismatch",
         "language_mismatch",

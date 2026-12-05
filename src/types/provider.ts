@@ -202,8 +202,6 @@ export interface ContentSearchOptions {
   offset?: number;
   deadlineAt?: number;
   requestBudget?: import("@/lib/fetch-retry").HttpRequestBudget;
-  /** Callers can restrict their candidate window to progressive renditions. */
-  progressiveOnly?: boolean;
   /** Verified metadata owner; shared-topic ARTE editions are resolved before language selection. */
   arteSeries?: import("@/types").TvdbData;
   /** Internal catalogue owner must resolve verified editions before final selection. */

@@ -15,20 +15,15 @@ export class RadarrUnavailableError extends Error {
 }
 
 const id = z.number().int().positive().max(2_147_483_647);
+const imdbIdPattern = /^tt\d{7,10}$/;
 const movieSchema = z.object({
   tmdbId: id,
-  imdbId: z
-    .string()
-    .regex(/^tt\d{7,10}$/)
-    .nullish(),
+  imdbId: z.string().trim().nullish(),
   title: z.string().trim().min(1).max(500),
-  originalTitle: z.string().trim().min(1).max(500),
-  year: z.number().int().min(1800).max(2200),
+  originalTitle: z.string().trim().max(500).nullish(),
+  year: z.number().int().min(0).max(2200).nullish(),
   runtime: z.number().int().nonnegative().max(100_000).nullish(),
-  alternateTitles: z
-    .array(z.object({ title: z.string().trim().min(1).max(500) }))
-    .max(200)
-    .optional(),
+  alternateTitles: z.array(z.object({ title: z.string().trim().max(500).nullish() })).nullish(),
 });
 
 /** Only documented movie metadata; never paths, credentials or library state. */
@@ -36,14 +31,24 @@ export function parseRadarrMovie(payload: unknown): TmdbMovieData {
   const parsed = movieSchema.safeParse(payload);
   if (!parsed.success) throw new RadarrUnavailableError();
   const movie = parsed.data;
+  const imdbId = movie.imdbId && imdbIdPattern.test(movie.imdbId) ? movie.imdbId : null;
+  const productionYear =
+    typeof movie.year === "number" && movie.year >= 1800 && movie.year <= 2200 ? movie.year : null;
+  const aliases = [
+    ...new Set(
+      (movie.alternateTitles ?? [])
+        .map((alias) => alias.title ?? "")
+        .filter((title) => title.length > 0)
+    ),
+  ];
   return {
     tmdbId: movie.tmdbId,
-    imdbId: movie.imdbId ?? null,
-    title: movie.originalTitle,
+    imdbId,
+    title: movie.originalTitle || movie.title,
     germanTitle: movie.title,
-    aliases: [...new Set(movie.alternateTitles?.map((alias) => alias.title) ?? [])],
+    aliases,
     runtime: movie.runtime || null,
-    productionYear: movie.year,
+    productionYear,
     // Radarr provides a year, not a synthetic January 1 release date.
     releaseDate: null,
   };
@@ -82,21 +87,27 @@ export async function getRadarrMonitoredMovies(
     if (stored && Date.now() < stored.expiresAt) return structuredClone(stored.value);
     const client = createReadOnlyArrJsonClient(url, credential.value);
     // The API-v3 payload below defines compatibility; product versions do not.
-    const payload = z
-      .array(z.unknown())
-      .max(2000)
-      // Library responses include cover/overview fields. Bound this larger,
-      // explicitly selected response separately; all individual lookups keep 5 MiB.
-      .safeParse(await client("api/v3/movie", undefined, { requestBudget: budget }, maximumBytes));
-    if (!payload.success) throw new RadarrUnavailableError();
+    // Library responses include cover/overview fields; inventoryMaxMiB bounds response size.
+    const rawPayload = await client(
+      "api/v3/movie",
+      undefined,
+      { requestBudget: budget },
+      maximumBytes
+    );
+    if (!Array.isArray(rawPayload)) throw new RadarrUnavailableError();
     const seen = new Set<number>();
     const movies: TmdbMovieData[] = [];
-    for (const row of payload.data) {
+    for (const row of rawPayload) {
       const monitored = z.object({ monitored: z.boolean() }).safeParse(row);
-      if (!monitored.success) throw new RadarrUnavailableError();
-      if (!monitored.data.monitored) continue;
-      const movie = parseRadarrMovie(row);
-      if (seen.has(movie.tmdbId)) throw new RadarrUnavailableError();
+      if (!monitored.success || !monitored.data.monitored) continue;
+      let movie: TmdbMovieData;
+      try {
+        movie = parseRadarrMovie(row);
+      } catch {
+        // Isolate malformed inventory rows so one unexpected entry never breaks RSS.
+        continue;
+      }
+      if (seen.has(movie.tmdbId)) continue;
       seen.add(movie.tmdbId);
       movies.push(movie);
     }

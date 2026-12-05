@@ -35,6 +35,29 @@ async function getDownloadTempPath(): Promise<string> {
   return process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete");
 }
 
+/** Clamp and round progress fields at the DB boundary so Int/BigInt writes never fail on floats. */
+export function sanitizeProgressUpdate(
+  progress: number,
+  downloadedBytes: number,
+  totalBytes: number,
+  speed: number
+): { progress: number; downloadedBytes: bigint; totalSize: bigint; speed: bigint } {
+  const safeInt = (value: number): bigint => {
+    if (!Number.isFinite(value) || value <= 0) return BigInt(0);
+    const rounded = Math.round(value);
+    return Number.isSafeInteger(rounded) ? BigInt(rounded) : BigInt(0);
+  };
+  const clampedProgress = Number.isFinite(progress)
+    ? Math.min(100, Math.max(0, Math.round(progress)))
+    : 0;
+  return {
+    progress: clampedProgress,
+    downloadedBytes: safeInt(downloadedBytes),
+    totalSize: safeInt(totalBytes),
+    speed: safeInt(speed),
+  };
+}
+
 const runtime = getDownloadWorkerState();
 
 /** One delayed wakeup reconciles durable outcomes; it never re-enqueues a job. */
@@ -417,6 +440,7 @@ async function processOwnedDownload(
         enabled ? ("mkv" as const) : ("mp4" as const)
       ));
     // The validated durable payload selects its source; the worker stays source-agnostic.
+    let lastProgressErrorLogAt = 0;
     const artifact = await transferSource(source, {
       stagingDirectory: tempJobDir,
       filename,
@@ -424,13 +448,26 @@ async function processOwnedDownload(
       expectations,
       signal: lease.signal,
       onProgress: async (progress, downloadedBytes, totalBytes, speed) => {
-        lease.checkTransfer();
-        await lease.mutate((tx) =>
-          tx.download.update({
-            where: { id: downloadId },
-            data: { progress, downloadedBytes, totalSize: totalBytes, speed },
-          })
-        );
+        if (lease.ownershipLost || lease.signal.aborted) return;
+        const data = sanitizeProgressUpdate(progress, downloadedBytes, totalBytes, speed);
+        try {
+          await lease.mutate((tx) =>
+            tx.download.update({
+              where: { id: downloadId },
+              data,
+            })
+          );
+        } catch (error) {
+          // Never abort an active transfer for a transient progress DB write failure.
+          const now = Date.now();
+          if (now - lastProgressErrorLogAt >= 10_000) {
+            lastProgressErrorLogAt = now;
+            const code = error instanceof Error ? error.name : "unknown";
+            console.warn(
+              `[Download] Transient progress write failed for ${downloadId} (${code}); continuing transfer`
+            );
+          }
+        }
       },
     });
     lease.checkTransfer();

@@ -1,4 +1,4 @@
-import { cacheContextEpoch, mediathekCache } from "@/lib/cache";
+import { cacheContextEpoch } from "@/lib/cache";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import {
@@ -16,7 +16,6 @@ import { matchSonarrEpisodes } from "./sonarr-matcher";
 import { SonarrUnavailableError, openSonarrSession } from "./sonarr-provider";
 import { registerTvSearchDelivery, getTvSearchDeliveryItems } from "./tv-search-delivery";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { createHash } from "node:crypto";
 import { ensureRulesetsLoaded, getRulesetContext } from "./rulesets";
 import {
   generateGenericRssItems,
@@ -41,7 +40,6 @@ import type {
 import { applyRulesetFilters } from "./ruleset-matcher";
 import { queryTvSearchCandidates, resolveArteCatalogueCandidates } from "./tv-search-candidates";
 import {
-  tvSearchContextKey,
   getDesiredEpisodes,
   hasEpisodeCoordinates,
   applyDesiredEpisodeFilter,
@@ -60,7 +58,6 @@ import {
 
 const QUERY_FIELDS = ["topic", "title"];
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
-const CONTENT_SEARCH_CACHE_VERSION = "v18-integrated-tv-delivery";
 
 /** One bounded retrieval owner for native indexer searches and manual review. */
 export async function queryTvSourceCandidates(
@@ -72,9 +69,6 @@ export async function queryTvSourceCandidates(
   await ensureRulesetsLoaded(requestBudget);
   const desiredEpisodes = getDesiredEpisodes(tvdbData, context);
   const searchQuery = context.query || tvdbData.germanName || tvdbData.name;
-  const supplemented = (desiredEpisodes ?? tvdbData.episodes).some(
-    (episode) => episode.metadataSource === "sonarr"
-  );
   const searchQueries = tvSearchQueries(
     tvdbData,
     searchQuery,
@@ -86,14 +80,7 @@ export async function queryTvSourceCandidates(
         const options = {
           arteSeries: tvdbData,
           deferLanguageSelection: true,
-          ...(supplemented
-            ? {
-                requestBudget,
-                progressiveOnly: (desiredEpisodes ?? tvdbData.episodes).every(
-                  (episode) => episode.metadataSource === "sonarr"
-                ),
-              }
-            : { requestBudget }),
+          requestBudget,
         };
         if (!reportCoverage) return queryContent([query], TV_SEARCH_CANDIDATE_LIMIT, options);
         const window = await queryContentWindow([query], TV_SEARCH_CANDIDATE_LIMIT, options);
@@ -137,11 +124,7 @@ export async function fetchSearchResultsById(
     `[Mediathek] fetchSearchResultsById: tvdbId=${tvdbData.id}, name="${tvdbData.name}", germanName="${tvdbData.germanName}", season=${context.season}, episode=${context.episode}, quality=${quality}, minDuration=${minDuration}`
   );
 
-  const contextKey = tvSearchContextKey(context);
   await ensureRulesetsLoaded(requestBudget);
-  const rulesetContext = getRulesetContext();
-  const sourceContext = await searchCacheContext();
-  const metadataContext = createHash("sha256").update(JSON.stringify(tvdbData)).digest("hex");
 
   const desiredEpisodes = getDesiredEpisodes(tvdbData, context);
   console.log(`[Mediathek] Desired episodes: ${desiredEpisodes?.length ?? 0}`);
@@ -154,24 +137,11 @@ export async function fetchSearchResultsById(
     return response;
   }
 
-  // Check for cached API response
-  // Bound rule topics change retrieval itself, not only the final identity filter.
-  const apiCacheKey = `mediathekapi_tvdb_arte-v1_${CONTENT_SEARCH_CACHE_VERSION}_${contextKey}_${sourceContext}_${metadataContext}_${rulesetContext}`;
-  let results: ApiResultItem[] | null;
-  const cachedApi = mediathekCache.get(apiCacheKey);
-
-  if (cachedApi && cachedApi.results.length === 0) {
-    console.log(`[Mediathek] Using cached API response for ${apiCacheKey}`);
-    results = cachedApi.results;
-  } else {
-    console.log(`[Mediathek] Searching MediathekView API with query: "${searchQuery}"`);
-    results = await queryTvSourceCandidates(tvdbData, context, requestBudget);
-    if (results === null) throw new Error("Search provider unavailable");
-    if (results.length === 0) {
-      return serializeRss(getEmptyRssResult(offset));
-    }
-
-    mediathekCache.set(apiCacheKey, { results });
+  console.log(`[Mediathek] Searching MediathekView API with query: "${searchQuery}"`);
+  const results = await queryTvSourceCandidates(tvdbData, context, requestBudget);
+  if (results === null) throw new Error("Search provider unavailable");
+  if (results.length === 0) {
+    return serializeRss(getEmptyRssResult(offset));
   }
 
   console.log(`[Mediathek] API returned ${results.length} results`);
@@ -293,21 +263,10 @@ export async function fetchSearchResultsByString(
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
   const hlsEnabled = await isHlsEnabled();
-  const contextKey = tvSearchContextKey(context);
-  const sourceContext = await searchCacheContext();
 
-  const apiCacheKey = `mediathekapi_q_${CONTENT_SEARCH_CACHE_VERSION}_${contextKey}_${sourceContext}`;
-  let results: ApiResultItem[] | null;
-  const cachedApi = mediathekCache.get(apiCacheKey);
-
-  if (cachedApi && cachedApi.results.length === 0) {
-    results = cachedApi.results;
-  } else {
-    results = await queryTvSearchCandidates(context, budget);
-    if (results === null) {
-      throw new Error("Search provider unavailable");
-    }
-    mediathekCache.set(apiCacheKey, { results });
+  let results = await queryTvSearchCandidates(context, budget);
+  if (results === null) {
+    throw new Error("Search provider unavailable");
   }
 
   results = await resolveArteCatalogueCandidates(results, budget);
@@ -403,22 +362,13 @@ export async function fetchSearchResultsForRssSync(limit: number, offset: number
     recordDecision("catalogue", "source_failed", "unavailable");
   }
 
-  const apiCacheKey = `rss_mediathekview_results_${CONTENT_SEARCH_CACHE_VERSION}_${sourceContext}`;
-  let results: ApiResultItem[] | null;
-  const cachedApi = mediathekCache.get(apiCacheKey);
-
-  if (cachedApi && cachedApi.results.length === 0) {
-    results = cachedApi.results;
-  } else {
-    // total below counts verified matches in this bounded source window only.
-    results = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
-      requestBudget: budget,
-      deferLanguageSelection: true,
-    });
-    if (results === null) {
-      throw new Error("Search provider unavailable");
-    }
-    mediathekCache.set(apiCacheKey, { results });
+  // total below counts verified matches in this bounded source window only.
+  let results = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
+    requestBudget: budget,
+    deferLanguageSelection: true,
+  });
+  if (results === null) {
+    throw new Error("Search provider unavailable");
   }
 
   results = await resolveArteCatalogueCandidates(results, budget);
@@ -471,22 +421,12 @@ export async function fetchMovieSearchForRssSync(
   const quality = await getQualityPreference();
   const minimum = await getMinDurationSeconds();
   const hlsEnabled = await isHlsEnabled();
-  const sourceContext = await searchCacheContext();
-  // A minute-scoped source window cannot be kept stale by the usual hour TTL.
-  const window = Math.floor(Date.now() / 60_000);
-  const key = JSON.stringify(["movie-recent", CONTENT_SEARCH_CACHE_VERSION, window, sourceContext]);
-  const cached = mediathekCache.get(key);
-  let sources: ApiResultItem[];
-  if (cached && cached.results.length === 0) sources = cached.results;
-  else {
-    const fetched = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
-      requestBudget: budget,
-      deferLanguageSelection: true,
-    });
-    if (fetched === null) throw new Error("Search provider unavailable");
-    sources = fetched;
-  }
-  const eligible = sources;
+  const fetched = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
+    requestBudget: budget,
+    deferLanguageSelection: true,
+  });
+  if (fetched === null) throw new Error("Search provider unavailable");
+  const eligible = fetched;
   // Recent publishes exact source-title/alias candidates only. Index them once
   // instead of parsing every source again for every film in a large library.
   const byTitle = new Map<string, ApiResultItem[]>();
@@ -524,8 +464,6 @@ export async function fetchMovieSearchForRssSync(
   );
   if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
     throw new Error("Search provider unavailable");
-  // Only definitive empty source windows may be cached after a complete snapshot.
-  mediathekCache.set(key, { results: sources });
   return rss;
 }
 
@@ -545,8 +483,6 @@ export async function fetchMovieSearchResults(
     `[Mediathek] fetchMovieSearchResults: tmdbId=${movieData.tmdbId}, title="${movieData.title}", germanTitle="${movieData.germanTitle}", runtime=${movieData.runtime} min, quality=${quality}, minDuration=${minDuration}s`
   );
 
-  const sourceContext = await searchCacheContext();
-
   // Search by German title and original title in parallel
   const searchTerms = movieSearchTerms([
     movieData.germanTitle,
@@ -556,14 +492,6 @@ export async function fetchMovieSearchResults(
 
   // Helper function to fetch results for a single search term
   async function fetchForTerm(searchTerm: string): Promise<ApiResultItem[] | null> {
-    const apiCacheKey = `mediathekapi_movie_${CONTENT_SEARCH_CACHE_VERSION}_${searchTerm}_${sourceContext}`;
-    const cachedApi = mediathekCache.get(apiCacheKey);
-
-    if (cachedApi && cachedApi.results.length === 0) {
-      console.log(`[Mediathek] Using cached API response for movie search: "${searchTerm}"`);
-      return cachedApi.results;
-    }
-
     console.log(`[Mediathek] Searching MediathekView API for movie: "${searchTerm}"`);
     // A broadcaster/topic bearing the film's name must not crowd the bounded
     // source window with unrelated programmes before exact-title matching.
@@ -573,7 +501,6 @@ export async function fetchMovieSearchResults(
     });
     if (results === null) return null;
     console.log(`[Mediathek] API returned ${results.length} results for "${searchTerm}"`);
-    mediathekCache.set(apiCacheKey, { results });
     return results;
   }
 
@@ -656,35 +583,22 @@ export async function fetchMovieSearchByQuery(
     `[Mediathek] fetchMovieSearchByQuery: query="${query}", cleanedQuery="${cleanedQuery}", year=${searchYear}, quality=${quality}, minDuration=${minDuration}s`
   );
 
-  const sourceContext = await searchCacheContext();
-
-  // Search Mediathek by query (without year)
-  const apiCacheKey = `mediathekapi_movie_query_${CONTENT_SEARCH_CACHE_VERSION}_${cleanedQuery}_${sourceContext}`;
-  let results: ApiResultItem[] | null;
-  const cachedApi = mediathekCache.get(apiCacheKey);
-
-  if (cachedApi && cachedApi.results.length === 0) {
-    console.log(`[Mediathek] Using cached API response for movie query: "${cleanedQuery}"`);
-    results = cachedApi.results;
-  } else {
-    console.log(`[Mediathek] Searching MediathekView API for movie query: "${cleanedQuery}"`);
-    const pages = await Promise.all(
-      movieSearchTerms([cleanedQuery]).map((term) =>
-        queryContent([{ fields: QUERY_FIELDS, query: term }], 500, {
-          requestBudget,
-          deferLanguageSelection: true,
-        })
-      )
-    );
-    if (pages.some((page) => page === null)) {
-      throw new Error("Search provider unavailable");
-    }
-    results = pages.flatMap((page) => page ?? []);
-    console.log(
-      `[Mediathek] API returned ${results.length} results for movie query "${cleanedQuery}"`
-    );
-    mediathekCache.set(apiCacheKey, { results });
+  console.log(`[Mediathek] Searching MediathekView API for movie query: "${cleanedQuery}"`);
+  const pages = await Promise.all(
+    movieSearchTerms([cleanedQuery]).map((term) =>
+      queryContent([{ fields: QUERY_FIELDS, query: term }], 500, {
+        requestBudget,
+        deferLanguageSelection: true,
+      })
+    )
+  );
+  if (pages.some((page) => page === null)) {
+    throw new Error("Search provider unavailable");
   }
+  const results = pages.flatMap((page) => page ?? []);
+  console.log(
+    `[Mediathek] API returned ${results.length} results for movie query "${cleanedQuery}"`
+  );
 
   if (results.length === 0) {
     console.log(`[Mediathek] No API response for movie query`);

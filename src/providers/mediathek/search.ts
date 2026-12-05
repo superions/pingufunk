@@ -66,12 +66,7 @@ async function searchWindow(
   ]);
   const mvEnabled = (!scope || scope.includes("mediathekview")) && mvSetting !== "false";
   const orfEnabled = (!scope || scope.includes("orf")) && orfSetting === "true";
-  // This scope cannot publish HLS/SRF references; avoid spending its bounded
-  // Sonarr budget on sources whose only renditions are currently ineligible.
-  const srfEnabled =
-    (!scope || scope.includes("srf")) &&
-    !options.progressiveOnly &&
-    (await srfProvider.isEnabled());
+  const srfEnabled = (!scope || scope.includes("srf")) && (await srfProvider.isEnabled());
 
   const deadlineAt = options.deadlineAt;
   try {

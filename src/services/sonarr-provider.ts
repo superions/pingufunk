@@ -7,7 +7,6 @@ import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cac
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import {
-  parseSonarrVersion,
   parseSonarrSeries,
   parseSonarrEpisodes,
   type SonarrSeriesMetadata,
@@ -115,18 +114,9 @@ export class SonarrSession {
   }
 
   async inventory(budget: HttpRequestBudget, refresh = false): Promise<SonarrSeriesMetadata[]> {
-    await this.version(budget);
     if (refresh) metadata.delete(metadataCacheKey("sonarr", "inventory", this.context));
     return this.cached("inventory", budget, async () =>
       parseSonarrSeries(await this.client("api/v3/series", undefined, { requestBudget: budget }))
-    );
-  }
-
-  private async version(budget: HttpRequestBudget): Promise<string> {
-    return this.cached("version", budget, async () =>
-      parseSonarrVersion(
-        await this.client("api/v3/system/status", undefined, { requestBudget: budget })
-      )
     );
   }
 
@@ -137,7 +127,6 @@ export class SonarrSession {
   ): Promise<SonarrShow | null> {
     if (!Number.isSafeInteger(tvdbId) || tvdbId < 1 || tvdbId > 2_147_483_647)
       throw new SonarrUnavailableError();
-    await this.version(budget);
     if (refresh) {
       metadata.delete(metadataCacheKey("sonarr", ["show", tvdbId], this.context));
       await this.inventory(budget, true);

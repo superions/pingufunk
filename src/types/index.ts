@@ -112,7 +112,7 @@ export interface TmdbMovieData {
   runtime: number | null; // Runtime in minutes
   releaseDate: string | null;
   /** Explicit source year; do not manufacture a release date from it. */
-  productionYear?: number;
+  productionYear?: number | null;
   aliases?: string[];
 }
 

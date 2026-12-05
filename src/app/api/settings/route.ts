@@ -10,7 +10,7 @@ import {
   isWritableSettingKey,
 } from "@/lib/settings-schema";
 import { clearSettingsCache, getSetting } from "@/lib/settings";
-import { clearTTLCache, clearMetadataCaches, mediathekCache, rulesetsCache } from "@/lib/cache";
+import { clearTTLCache, clearMetadataCaches, rulesetsCache } from "@/lib/cache";
 import {
   CREDENTIAL_ENV,
   isCredentialSettingKey,
@@ -42,7 +42,6 @@ function visibleSetting(key: string, value: string): string {
 
 function invalidateSettingConsumers(keys: string[]): void {
   clearSettingsCache();
-  mediathekCache.clear();
   clearMetadataCaches();
   rulesetsCache.clear();
   clearSrfTokenCache();

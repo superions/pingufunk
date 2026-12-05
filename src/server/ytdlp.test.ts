@@ -258,21 +258,23 @@ it("awaits pending progress updates before marking a download complete", async (
   expect((await done).success).toBe(true);
 });
 
-it("reports rejected progress writes without an unhandled rejection", async () => {
+it("continues and succeeds when progress persistence rejects without unhandled rejection", async () => {
+  const onProgress = vi.fn(async () => {
+    throw new Error("database unavailable");
+  });
   const done = downloadVideo("https://example.org/master.m3u8", {
     outputPath: "/tmp/result.mkv",
-    onProgress: async () => {
-      throw new Error("database unavailable");
-    },
+    onProgress,
   });
   await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
   child.stdout.emit(
     "data",
     Buffer.from("[download]  45.2% of 500.00MiB at 10.50MiB/s ETA 00:25\n")
   );
-  await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+  await vi.waitFor(() => expect(onProgress).toHaveBeenCalled());
+  expect(child.kill).not.toHaveBeenCalled();
   child.emit("close", 0);
-  expect((await done).success).toBe(false);
+  expect((await done).success).toBe(true);
 });
 
 it.each([480, 720, 1080] as const)(

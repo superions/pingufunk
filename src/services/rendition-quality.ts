@@ -13,6 +13,37 @@ import {
 } from "@/lib/youtube-source";
 
 export type QualityPreference = "all" | "best" | "1080p" | "720p" | "480p";
+export type ResolutionBucket = "2160p" | "1080p" | "720p" | "576p" | "480p" | "UNKNOWN";
+
+/** Standard width/height buckets so widescreen (e.g. 1920x800) and 4:3 HD (1440x1080) are classified cleanly. */
+export function resolutionBucket(width: number, height: number): ResolutionBucket {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    return "UNKNOWN";
+  }
+  if (width >= 3800 || height >= 2000) return "2160p";
+  if (width >= 1900 || height >= 1000) return "1080p";
+  if (width >= 1200 || height >= 680) return "720p";
+  if (width >= 900 || height >= 520) return "576p";
+  if (width >= 640 || height >= 400) return "480p";
+  return "UNKNOWN";
+}
+
+function resolutionRank(quality: string): number {
+  switch (quality) {
+    case "2160p":
+      return 2160;
+    case "1080p":
+      return 1080;
+    case "720p":
+      return 720;
+    case "576p":
+      return 576;
+    case "480p":
+      return 480;
+    default:
+      return 0;
+  }
+}
 
 function rightsPermit(item: ApiResultItem, url: string): boolean {
   if (!url) return false;
@@ -134,9 +165,7 @@ export function selectRenditions(
     const url = item[slot.field];
     if (!rightsPermit(item, url) || !isRenditionAllowed(url, hlsEnabled)) return [];
     const dimensions = renditionDimensions(item, url);
-    const height = dimensions?.height;
-    const quality =
-      height && [480, 576, 720, 1080, 2160].includes(height) ? `${height}p` : "UNKNOWN";
+    const quality = dimensions ? resolutionBucket(dimensions.width, dimensions.height) : "UNKNOWN";
     return [{ ...slot, url, dimensions, quality }];
   });
   if (preference === "best") {
@@ -145,8 +174,9 @@ export function selectRenditions(
     return [...renditions]
       .sort(
         (a, b) =>
-          (b.quality === "UNKNOWN" ? 0 : b.dimensions!.height) -
-          (a.quality === "UNKNOWN" ? 0 : a.dimensions!.height)
+          resolutionRank(b.quality) - resolutionRank(a.quality) ||
+          (b.dimensions?.width ?? 0) - (a.dimensions?.width ?? 0) ||
+          (b.dimensions?.height ?? 0) - (a.dimensions?.height ?? 0)
       )
       .slice(0, 1);
   }

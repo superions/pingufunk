@@ -66,15 +66,6 @@ export async function diagnoseArrImport(
       if (epoch !== cacheContextEpoch()) throw Error();
       return value;
     };
-    const status = z
-      .object({ version: z.string().max(50) })
-      .parse(await read("api/v3/system/status"));
-    if (
-      !(app === "sonarr" ? /^[34]\.\d+\.\d+(?:\.\d+)?$/ : /^6\.\d+\.\d+(?:\.\d+)?$/).test(
-        status.version
-      )
-    )
-      return { state: "unavailable", reason: "unsupported_version" };
     const page = paging.parse(
       await read(
         "api/v3/history",
@@ -153,7 +144,7 @@ export async function diagnoseArrImport(
               hasFile: z.boolean(),
               episodeFileId: positiveId,
               seasonNumber: z.number().int().nonnegative().optional(),
-              episodeNumber: positiveId.optional(),
+              episodeNumber: z.number().int().nonnegative().max(2_147_483_647).optional(),
             })
             .parse(await read(`api/v3/episode/${row.episodeId}`));
           if (

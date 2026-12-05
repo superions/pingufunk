@@ -1,19 +1,18 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { mediathekCache, clearMetadataCaches, rulesetsCache } from "@/lib/cache";
+import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
 
 // DELETE /api/cache - Clear all caches
 export async function DELETE() {
   try {
     // Clear in-memory caches
-    mediathekCache.clear();
     clearMetadataCaches();
     rulesetsCache.clear();
 
     return NextResponse.json({
       success: true,
       cleared: {
-        memoryCaches: ["mediathekCache", "metadataCaches", "rulesetsCache"],
+        memoryCaches: ["metadataCaches", "rulesetsCache"],
         legacyDatabaseRows: "preserved",
       },
     });
