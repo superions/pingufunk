@@ -301,14 +301,17 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
 
     const tsQuery = buildPgTsQuery(query.queries);
     if (tsQuery) {
-      // Guard against stopword-only tsquery evaluating to empty ''::tsquery.
-      conditions.push(
-        Prisma.sql`(
-          to_tsquery('german', ${tsQuery}) = ''::tsquery
-          OR to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", ''))
-             @@ to_tsquery('german', ${tsQuery})
-        )`
+      // Check whether German stemming leaves a non-empty tsquery before adding @@ so
+      // the planner receives a pure indexable predicate (CatalogueItem_fts_idx GIN)
+      // instead of an unplannable OR with a bind parameter.
+      const [compiled] = await prisma.$queryRaw<Array<{ q: string }>>(
+        Prisma.sql`SELECT to_tsquery('german', ${tsQuery})::text AS q`
       );
+      if (compiled?.q && compiled.q.trim().length > 0) {
+        conditions.push(
+          Prisma.sql`to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', ${tsQuery})`
+        );
+      }
     }
 
     const whereSql =

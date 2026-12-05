@@ -18,6 +18,7 @@ import type { ContentSearchAdapter, ContentSearchWindow, SearchProviderId } from
 
 const MAX_COLD_START_CANDIDATES = 5000;
 const PROVIDER_IDS = ["mediathekview", "orf", "srf"] as const;
+const ORF_CHANNELS = ["ORF", "ORF 1", "ORF 2", "ORF III", "ORF SPORT+"];
 
 /**
  * Cold-start fallback to mediathekviewweb.de/api/query ONLY while local CatalogueStore has 0 items.
@@ -60,15 +61,25 @@ async function queryLocalCatalogueIfReady(
   mvEnabled: boolean,
   orfEnabled: boolean
 ): Promise<{ items: ApiResultItem[]; limited: boolean } | null> {
+  if (size <= 0) return { items: [], limited: false };
   try {
     const store = getCatalogueStore();
     const status = await store.status();
     if (status.itemCount === 0) return null;
 
-    const effectiveLimit = Math.max(1, Math.min(size > 0 ? size : 100, 10_000));
+    const pages = options.maxCandidatePages;
+    if (pages !== undefined && (!Number.isSafeInteger(pages) || pages < 1 || pages > 5)) {
+      throw new Error("Invalid candidate window");
+    }
+    const requestedCap =
+      pages !== undefined
+        ? Math.min(MAX_COLD_START_CANDIDATES, pages * MEDIATHEK_VIEW_MAX_PAGE_SIZE)
+        : size;
+    const effectiveLimit = Math.max(1, Math.min(requestedCap, 10_000));
+    const fetchLimit = Math.min(effectiveLimit + 1, 10_000);
     const entries = await store.search({
       queries,
-      limit: effectiveLimit,
+      limit: fetchLimit,
       offset: options.offset ?? 0,
       sortBy:
         options.sortBy === "timestamp" || options.sortBy === "filmlisteTimestamp"
@@ -77,15 +88,19 @@ async function queryLocalCatalogueIfReady(
       sortOrder: options.sortOrder,
       future: options.future ?? true,
       ...(!mvEnabled && orfEnabled
-        ? { channels: ["ORF", "ORF 1", "ORF 2", "ORF III", "ORF SPORT+"] }
-        : {}),
+        ? { channels: ORF_CHANNELS }
+        : mvEnabled && !orfEnabled
+          ? { excludeChannels: ORF_CHANNELS }
+          : {}),
     });
-    const items = entries
+    const limited = entries.length > effectiveLimit;
+    const sliced = limited ? entries.slice(0, effectiveLimit) : entries;
+    const items = sliced
       .map(catalogueEntryToApiItem)
       .filter((item) => (/^ORF\b/i.test(item.channel) ? orfEnabled : mvEnabled));
     // Non-blocking Priority 1 demand trigger for unenriched local hits.
     enqueueDemandEnrichment(items.slice(0, 32));
-    return { items, limited: false };
+    return { items, limited };
   } catch (error) {
     logger.warn("CatalogueSearch", "Local catalogue read failed; falling back to cold-start API", {
       ...describeError(error),
@@ -192,6 +207,12 @@ async function searchWindow(
         )
       : items;
     const complete = sources.every((source) => source.state !== "failed") && editions !== null;
+    const coreFailed = sources.some(
+      (source) => source.state === "failed" && source.providerId !== "srf"
+    );
+    const baseComplete =
+      complete ||
+      (editions !== null && !coreFailed && sources.some((source) => source.state === "complete"));
     for (const source of sources) {
       if (source.state === "failed") recordDecision("catalogue", "source_failed", "unavailable");
       else if (source.state === "complete")
@@ -211,6 +232,7 @@ async function searchWindow(
       items: editions ?? [],
       coverage: {
         complete,
+        ...(!complete ? { baseComplete } : {}),
         candidateWindowLimited:
           indexed?.limited === true ||
           (srfEnabled && size > 0 && (swiss?.length ?? 0) >= Math.min(size, 100)),

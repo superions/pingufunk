@@ -10,6 +10,8 @@ import {
   arteHlsAudioMetadata,
 } from "./arte";
 import { enrichSourceAudio, clearEnrichmentMemoryState, getProvidersOverview } from "./registry";
+import { genericSource } from "./generic";
+import { srfSource } from "./srf";
 import type { SourceModule } from "./types";
 
 vi.mock("@/lib/settings", () => ({
@@ -267,4 +269,29 @@ it("serves the preserved /api/providers contract directly from src/sources/regis
   const providers = await getProvidersOverview();
   expect(providers.map((p) => p.id)).toEqual(["mediathekview", "orf", "srf", "youtube"]);
   expect(providers[0].status).toEqual({ enabled: true, healthy: true });
+});
+
+it("never emits empty status='ok' enrichments from SRF or generic MP4 probes without extracted facts", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () => new Response("Not Found", { status: 404 }))
+  );
+  expect(
+    await srfSource.enrich(
+      makeItem({
+        channel: "SRF",
+        url_video: "https://cdn.srf.example/episode.mp4",
+      }),
+      { budget: new HttpRequestBudget() }
+    )
+  ).toBeNull();
+  expect(
+    await genericSource.enrich(
+      makeItem({
+        channel: "ZDF",
+        url_video: "https://cdn.zdf.example/unprobeable.mp4",
+      }),
+      { budget: new HttpRequestBudget() }
+    )
+  ).toBeNull();
 });

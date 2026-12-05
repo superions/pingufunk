@@ -23,9 +23,11 @@ export const genericSource: SourceModule = {
     const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 4_000);
     const facts = await probeMp4MediaFacts(probeTarget, budget, true, undefined, ctx.signal);
     const dim = facts.videoDimensions;
+    const audioLanguage = facts.audioLanguage ?? item.audioLanguage ?? null;
+    if (!audioLanguage && !dim) return null;
     return {
       sourceModule: "generic",
-      audioLanguage: facts.audioLanguage ?? item.audioLanguage ?? null,
+      audioLanguage,
       originalVersion: item.originalVersion ?? false,
       audioDescription: item.audioDescription ?? false,
       signLanguage: item.signLanguage ?? false,

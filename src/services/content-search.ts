@@ -122,13 +122,7 @@ export async function queryContentWindow(
             providerId
           ),
     ]);
-    const baseComplete = base
-      ? base.coverage.sources.some((source) => source.state === "complete") &&
-        (base.coverage.complete ||
-          base.coverage.sources
-            .filter((source) => source.state === "failed")
-            .every((source) => source.providerId === "srf"))
-      : false;
+    const baseComplete = base ? (base.coverage.baseComplete ?? base.coverage.complete) : false;
     const failedSources = [
       ...(base?.coverage.sources ?? []),
       ...(supplemental?.coverage.sources ?? []),
@@ -150,20 +144,19 @@ export async function queryContentWindow(
     const complete = base
       ? base.coverage.complete && (supplemental?.coverage.complete ?? true)
       : (supplemental?.coverage.complete ?? false);
+    const hasPartialGracefulBase =
+      !complete &&
+      providerId !== "youtube" &&
+      (baseComplete || Boolean(supplemental?.coverage.sources.length));
     const window: ContentSearchWindow = {
       items: [...(base?.items ?? []), ...(supplemental?.items ?? [])],
       coverage: {
         complete,
-        ...(supplemental?.coverage.sources.length
-          ? {
-              baseComplete:
-                providerId === "youtube"
-                  ? complete
-                  : base?.coverage.complete === false
-                    ? false
-                    : baseComplete || complete,
-            }
-          : {}),
+        ...(hasPartialGracefulBase
+          ? { baseComplete }
+          : supplemental?.coverage.sources.length && providerId === "youtube"
+            ? { baseComplete: complete }
+            : {}),
         candidateWindowLimited: !!(
           base?.coverage.candidateWindowLimited || supplemental?.coverage.candidateWindowLimited
         ),

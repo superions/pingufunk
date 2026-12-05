@@ -127,14 +127,16 @@ async function runSonarrSync(): Promise<boolean> {
       throw new Error("All Sonarr episode fetches failed; retaining previous snapshot");
     }
     await replaceSonarrSnapshot(items, new Date(), { retainTvdbIds: failedTvdbIds });
-    state().sonarrLastError = null;
+    state().sonarrLastError =
+      failedTvdbIds.length > 0 ? `partial_episodes:${failedTvdbIds.length}` : null;
     recordActivity({
       category: "sync",
       type: "inventory.sonarr",
       target: `${items.length} Serien`,
       durationMs: Date.now() - startedAt,
       resultCount: items.reduce((sum, entry) => sum + entry.episodes.length, 0),
-      outcome: "ok",
+      outcome: failedTvdbIds.length > 0 ? "partial" : "ok",
+      ...(failedTvdbIds.length > 0 ? { errorCode: "sonarr_partial_episodes" } : {}),
     });
     return true;
   } catch (error) {

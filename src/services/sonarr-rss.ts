@@ -52,33 +52,49 @@ export async function getSonarrRssMatches(
     includeEpisodes: true,
   });
   if (snapshotSeries.length > 0) {
-    const budget = callerBudget ?? new HttpRequestBudget();
+    const deadlineAt = callerBudget?.deadlineAt ?? Date.now() + 20_000;
     const matches: MatchedEpisodeInfo[] = [];
     for (const seriesRow of snapshotSeries) {
-      const missingEpisodes = seriesRow.episodes.filter((ep) => ep.monitored && !ep.hasFile);
-      if (missingEpisodes.length === 0) continue;
-      const base = await loadBase(seriesRow.tvdbId);
-      const merged = mergeSonarrShow(
-        base,
-        arrSeriesToSonarrShow({ ...seriesRow, episodes: missingEpisodes })
+      if (Date.now() >= deadlineAt) break;
+      const missingCoordinates = new Set(
+        seriesRow.episodes
+          .filter((ep) => ep.monitored && !ep.hasFile)
+          .map((ep) => `${ep.seasonNumber}:${ep.episodeNumber}`)
       );
+      if (missingCoordinates.size === 0) continue;
+      const base = await loadBase(seriesRow.tvdbId);
+      // Match against the COMPLETE episode list so repeated episode titles on already-owned
+      // episodes remain ambiguous instead of being mislabeled as a different missing episode.
+      const merged = mergeSonarrShow(base, arrSeriesToSonarrShow(seriesRow));
       if (!merged) continue;
-      const searchQueries = tvSearchQueries(merged, merged.germanName || merged.name);
-      const results = await queryContent(searchQueries, 500, {
-        arteSeries: merged,
-        deferLanguageSelection: true,
-        requestBudget: budget,
-      });
-      if (!results || results.length === 0) continue;
+      const searchQueries = tvSearchQueries(merged, merged.germanName || merged.name).slice(0, 2);
+      const remainingMs = Math.max(1_000, deadlineAt - Date.now());
+      const seriesBudget = new HttpRequestBudget(6, Math.min(remainingMs, 8_000));
+      const candidates = [];
+      for (const query of searchQueries) {
+        if (Date.now() >= deadlineAt) break;
+        const page = await queryContent([query], 500, {
+          arteSeries: merged,
+          deferLanguageSelection: true,
+          requestBudget: seriesBudget,
+        });
+        if (page) candidates.push(...page);
+      }
+      if (candidates.length === 0) continue;
+      const uniqueCandidates = [
+        ...new Map(candidates.map((item) => [JSON.stringify(item), item])).values(),
+      ];
       const matched = matchSonarrEpisodes(
         merged,
-        results,
+        uniqueCandidates,
         minimum,
         tolerance,
         languagePolicy,
         hlsEnabled,
         true,
         verifiedRuleTopics(merged)
+      ).filter((match) =>
+        missingCoordinates.has(`${match.episode.seasonNumber}:${match.episode.episodeNumber}`)
       );
       matches.push(...matched);
     }

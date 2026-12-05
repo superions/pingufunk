@@ -77,12 +77,44 @@ function makeSynthetic25kCatalogue(): CatalogueEntry[] {
       urlSubtitle: "",
       isNew: true,
     },
+    {
+      channel: "NDR",
+      topic: "Der Kriminalist",
+      title: "Schottys Kampf",
+      description: "Krimi mit Christian Berkel",
+      duration: 1800,
+      size: 400 * 1024 * 1024,
+      broadcastAt: baseTs + 61000,
+      catalogueUpdatedAt: baseTs + 61000,
+      urlWebsite: "https://www.ardmediathek.de/video/kriminalist/1",
+      urlVideo: "https://cdn.ndr.example/kriminalist-1.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
+    {
+      channel: "WDR",
+      topic: "Die Sendung mit der Maus",
+      title: "Lach- und Sachgeschichten",
+      description: "Klassiker",
+      duration: 1750,
+      size: 380 * 1024 * 1024,
+      broadcastAt: baseTs + 62000,
+      catalogueUpdatedAt: baseTs + 62000,
+      urlWebsite: "https://www.ardmediathek.de/video/maus/1",
+      urlVideo: "https://cdn.wdr.example/maus-1.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
   ];
   for (const t of targets) {
     entries.push({ ...t, id: catalogueEntryId(t) });
   }
   const channels = ["ARD", "ZDF", "BR", "NDR", "WDR", "SWR", "ARTE.DE", "3sat", "KiKA"];
-  for (let i = 0; i < 24_997; i++) {
+  for (let i = 0; i < 24_995; i++) {
     const channel = channels[i % channels.length];
     const base = {
       channel,
@@ -259,6 +291,26 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
           "Grauroter Morgen",
           "Schmale-Schultern",
         ]);
+
+        // Cycle 2 regression: German stopword-containing titles must match on BOTH SQLite and PG 18
+        // and PG 18 must use the CatalogueItem_fts_idx GIN index rather than a Seq Scan.
+        const stopwordHit1 = await store.search({
+          queries: [{ fields: ["topic", "title"], query: "Der Kriminalist" }],
+          limit: 10,
+        });
+        expect(stopwordHit1.map((e) => e.title)).toEqual(["Schottys Kampf"]);
+        const stopwordHit2 = await store.search({
+          queries: [{ fields: ["topic", "title"], query: "Die Sendung mit der Maus" }],
+          limit: 10,
+        });
+        expect(stopwordHit2.map((e) => e.title)).toEqual(["Lach- und Sachgeschichten"]);
+        if (backend === "postgresql") {
+          const planRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
+            `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', 'der:* & kriminalist:*')`
+          );
+          const planText = planRows.map((row) => row["QUERY PLAN"]).join("\n");
+          expect(planText).toContain("CatalogueItem_fts_idx");
+        }
 
         // SQLite corrupt-file recovery must not affect main DB
         if (backend === "sqlite") {
@@ -531,6 +583,80 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         expect(winterMovie?.sources[0]?.label).toBe("ARTE DE");
         expect(missingMovie?.status).toBe("not_found");
         expect(missingMovie?.sources).toHaveLength(0);
+
+        // Cycle 2 regression: getSonarrRssMatches in snapshot mode queries aliases via OR (not AND)
+        // AND matches against the complete episode list so duplicate titles across owned+missing
+        // episodes remain ambiguous instead of mislabeling an already-owned episode.
+        const { getSonarrRssMatches } = await import("@/services/sonarr-rss");
+        await replaceSonarrSnapshot([
+          {
+            series: {
+              sonarrId: 10,
+              tvdbId: 9001,
+              title: "Nordkrimi",
+              monitored: true,
+              aliases: ["Northern Crime Alias"],
+            },
+            episodes: [
+              {
+                sonarrId: 101,
+                seriesId: 10,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Grauroter Morgen",
+                aired: new Date("2019-12-01T19:15:00Z"),
+                airedDay: "2019-12-01",
+                expectedRuntimeSeconds: 5280,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ]);
+        const rssMatchesAlias = await getSonarrRssMatches(async () => null);
+        expect(rssMatchesAlias).toHaveLength(1);
+        expect(rssMatchesAlias[0].episode.episodeNumber).toBe(1);
+
+        // Add an already-owned duplicate-titled S02E01 -> title-only match must now stay ambiguous (0 matches)
+        await replaceSonarrSnapshot([
+          {
+            series: {
+              sonarrId: 10,
+              tvdbId: 9001,
+              title: "Nordkrimi",
+              monitored: true,
+              aliases: ["Northern Crime Alias"],
+            },
+            episodes: [
+              {
+                sonarrId: 101,
+                seriesId: 10,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Grauroter Morgen",
+                aired: new Date("2019-12-01T19:15:00Z"),
+                airedDay: "2019-12-01",
+                expectedRuntimeSeconds: 5280,
+                monitored: true,
+                hasFile: true,
+              },
+              {
+                sonarrId: 102,
+                seriesId: 10,
+                seasonNumber: 2,
+                episodeNumber: 1,
+                title: "Grauroter Morgen",
+                aired: new Date("2020-12-01T19:15:00Z"),
+                airedDay: "2020-12-01",
+                expectedRuntimeSeconds: 5280,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ]);
+        const rssMatchesAmbiguous = await getSonarrRssMatches(async () => null);
+        expect(rssMatchesAmbiguous).toHaveLength(0);
 
         // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");

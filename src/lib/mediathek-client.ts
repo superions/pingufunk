@@ -1,14 +1,9 @@
 /**
- * Shared MediathekViewWeb API client.
+ * Shared MediathekViewWeb cold-start API client.
  *
- * Before this existed, the same "POST to mediathekviewweb.de/api/query,
- * parse `result.results`" logic was reimplemented independently in
- * services/mediathek.ts, services/ruleset-generator.ts, and
- * providers/mediathekview.ts - each with its own response-parsing types.
- * They drifted apart: ruleset-generator's copy read `data.results` instead
- * of the real `data.result.results`, silently returning empty for every
- * query and breaking ruleset auto-generation for every show. Consolidating
- * to one implementation removes that whole class of bug.
+ * Centralizes POST requests to mediathekviewweb.de/api/query and strict
+ * response parsing for cold-start fallback (while local CatalogueStore is empty)
+ * and ruleset generation.
  */
 import { fetchWithRetry, requestDeadline } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";

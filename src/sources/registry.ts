@@ -228,6 +228,11 @@ export async function enrichSourceAudio(
                 for (const row of expanded) {
                   const rowUrl = primaryItemUrl(row);
                   const dim = row.sourceVideoDimensions?.[0];
+                  const availEndsAt =
+                    row.sourceAvailability?.state === "declared_rights" &&
+                    row.sourceAvailability.endsAt !== null
+                      ? new Date(row.sourceAvailability.endsAt * 1000)
+                      : null;
                   await saveStoredEnrichment(rowUrl, {
                     sourceModule: mod.id,
                     audioLanguage: row.audioLanguage ?? null,
@@ -237,6 +242,7 @@ export async function enrichSourceAudio(
                     clearSpeech: row.clearSpeech ?? false,
                     width: dim?.width ?? null,
                     height: dim?.height ?? null,
+                    availableUntil: availEndsAt,
                     status: "ok",
                   });
                 }
@@ -252,7 +258,16 @@ export async function enrichSourceAudio(
               return [item];
             }
             const facts = await mod.enrich(item, ctx);
-            if (!facts) return [item];
+            if (!facts) {
+              if (mod.id !== "generic" && mod.id !== "youtube") {
+                const fallbackFacts = await genericSource.enrich(item, ctx);
+                if (fallbackFacts) {
+                  await saveStoredEnrichment(url, fallbackFacts);
+                  return [applyLiveFacts(item, fallbackFacts)];
+                }
+              }
+              return [item];
+            }
             await saveStoredEnrichment(url, facts);
             return [applyLiveFacts(item, facts)];
           },

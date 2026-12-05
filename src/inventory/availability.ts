@@ -108,7 +108,9 @@ function buildSourceBadges(
     const parts = [source];
     if (resLabel) parts.push(resLabel);
     if (isAdOrOvOnly) {
-      parts.push(enriched?.audioDescription ? "nur AD" : "nur OV");
+      parts.push(
+        enriched?.audioDescription ? "nur AD" : enriched?.signLanguage ? "nur DGS" : "nur OV"
+      );
     } else if (audioLanguage) {
       parts.push(audioLanguage.toUpperCase());
     }

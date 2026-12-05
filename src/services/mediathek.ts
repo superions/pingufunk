@@ -6,7 +6,6 @@ import {
   queryContent,
   queryContentWindow,
   type ContentSearchWindow,
-  searchCacheContext,
   RSS_SYNC_CANDIDATE_LIMIT,
 } from "./content-search";
 import { enrichTvCandidates } from "@/sources/registry";
@@ -26,7 +25,7 @@ import {
 } from "@/matching/pipeline";
 import { SonarrUnavailableError, openSonarrSession } from "./sonarr-provider";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { ensureRulesetsLoaded, getRulesetContext } from "./rulesets";
+import { ensureRulesetsLoaded } from "./rulesets";
 import {
   generateGenericRssItems,
   convertItemsToRss,
@@ -40,7 +39,11 @@ import { recordActivity } from "@/server/activity-log";
 import { movieSearchTerms } from "./movie-search-terms";
 import { tvSearchQueries, verifiedRuleTopics } from "./tv-search-terms";
 import { getRadarrMonitoredMovies } from "./radarr-provider";
-import { arrMovieToTmdbData, listArrMovieSnapshots } from "@/inventory/store";
+import {
+  arrMovieToTmdbData,
+  listArrMovieSnapshots,
+  listArrSeriesSnapshots,
+} from "@/inventory/store";
 import type {
   ApiResultItem,
   TvdbData,
@@ -238,15 +241,23 @@ export async function fetchSearchResultsByString(
   const trimmedQ = context.query;
   // Title forwarding without an ID must reach the same verified episode owner.
   if (trimmedQ && context.tvdbId === null) {
-    const session = await openSonarrSession();
-    if (session) {
-      const normalize = (value: string) =>
-        value
-          .normalize("NFC")
-          .toLocaleLowerCase("de-DE")
-          .replace(/[.\s]+/g, " ")
-          .trim();
-      const owners = (await session.inventory(budget)).filter((series) =>
+    const normalize = (value: string) =>
+      value
+        .normalize("NFC")
+        .toLocaleLowerCase("de-DE")
+        .replace(/[.\s]+/g, " ")
+        .trim();
+    const snapshotSeries = await listArrSeriesSnapshots();
+    let inventory: Array<{ tvdbId: number; title: string; aliases?: string[] }> | null =
+      snapshotSeries.length > 0
+        ? snapshotSeries.map((s) => ({ tvdbId: s.tvdbId, title: s.title, aliases: s.aliases }))
+        : null;
+    if (!inventory) {
+      const session = await openSonarrSession();
+      if (session) inventory = await session.inventory(budget);
+    }
+    if (inventory) {
+      const owners = inventory.filter((series) =>
         [series.title, ...(series.aliases ?? [])].some(
           (name) => normalize(name) === normalize(trimmedQ)
         )
@@ -320,27 +331,12 @@ export async function fetchSearchResultsByString(
   return response;
 }
 
-let tvRssPageSnapshot: { key: string; expiresAt: number; items: NewznabItem[] } | undefined;
-
 export async function fetchSearchResultsForRssSync(limit: number, offset: number): Promise<string> {
   const budget = new HttpRequestBudget();
   await ensureRulesetsLoaded(budget);
-  const minDuration = await getMinDurationSeconds();
   const quality = await getQualityPreference();
   const hlsEnabled = await isHlsEnabled();
-  const sourceContext = await searchCacheContext();
-  const pageKey = JSON.stringify([
-    cacheContextEpoch(),
-    sourceContext,
-    getRulesetContext(),
-    quality,
-    minDuration,
-    hlsEnabled,
-  ]);
-  if (tvRssPageSnapshot?.key === pageKey && tvRssPageSnapshot.expiresAt > Date.now())
-    return convertItemsToRss(tvRssPageSnapshot.items, limit, offset);
-  // Ordinary RSS always reads fresh catalogue rows. Only deferred delivery
-  // freezes one bounded consumer poll so background proofs cannot shift pages.
+  // Ordinary RSS always reads fresh catalogue rows.
   let supplementalMatches: MatchedEpisodeInfo[] = [];
   try {
     supplementalMatches = await getSonarrRssMatches(getBaseShowForSonarrRss, budget);
@@ -406,10 +402,12 @@ export async function fetchMovieSearchForRssSync(
 ): Promise<string> {
   const epoch = cacheContextEpoch();
   // Prefer persistent read-only ArrMovie snapshot when populated (zero live Radarr API calls).
-  const snapshotMovies = await listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true });
+  const allSnapshotMovies = await listArrMovieSnapshots();
   const movies =
-    snapshotMovies.length > 0
-      ? snapshotMovies.map(arrMovieToTmdbData)
+    allSnapshotMovies.length > 0
+      ? allSnapshotMovies
+          .filter((movie) => movie.monitored && !movie.hasFile)
+          .map(arrMovieToTmdbData)
       : await getRadarrMonitoredMovies(budget);
   if (movies.length === 0) return serializeRss(getEmptyRssResult(offset));
   const quality = await getQualityPreference();

@@ -80,9 +80,13 @@ export const srfSource: SourceModule = {
   },
   async enrich(item: ApiResultItem): Promise<SourceFacts | null> {
     if (!this.matches(item)) return null;
+    // Only persist explicit SRF metadata; return null for progressive MP4s or unenriched
+    // srgssr: URNs so enrichSourceAudio can fall back to generic MP4 header probing instead
+    // of caching an empty status="ok" row.
+    if (!item.audioLanguage) return null;
     return {
       sourceModule: "srf",
-      audioLanguage: item.audioLanguage ?? null,
+      audioLanguage: item.audioLanguage,
       originalVersion: item.originalVersion ?? false,
       audioDescription: item.audioDescription ?? false,
       signLanguage: item.signLanguage ?? false,
