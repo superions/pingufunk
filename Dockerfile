@@ -115,7 +115,7 @@ COPY --from=builder /app/standalone-out/ ./
 COPY --from=builder /app/.next/static ./.next/static
 
 # Copy generated Prisma 7 clients and runtime-only Prisma driver packages (no Rust query engines).
-# Migrations run only in the migrator target.
+# Optional opt-in startup auto-migrations run via scripts/database-auto-migrate.mjs without Prisma CLI.
 COPY --from=builder /app/prisma/migrations ./prisma/migrations
 COPY --from=builder /app/prisma/legacy/sqlite ./prisma/legacy/sqlite
 COPY --from=builder /app/generated ./generated
@@ -125,7 +125,7 @@ COPY --from=builder /app/node_modules/@prisma/adapter-pg ./node_modules/@prisma/
 COPY --from=builder /app/node_modules/@prisma/adapter-better-sqlite3 ./node_modules/@prisma/adapter-better-sqlite3
 COPY --from=builder /app/node_modules/@prisma/driver-adapter-utils ./node_modules/@prisma/driver-adapter-utils
 COPY --from=builder /app/node_modules/@prisma/debug ./node_modules/@prisma/debug
-COPY scripts/resolve-database-url.mjs scripts/database-config.mjs scripts/create-prisma-client.mjs scripts/check-database-schema.mjs scripts/check-sqlite-schema.mjs scripts/sqlite-schema.mjs scripts/check-postgresql-schema.mjs scripts/download-directories.mjs ./scripts/
+COPY scripts/resolve-database-url.mjs scripts/database-config.mjs scripts/create-prisma-client.mjs scripts/database-auto-migrate.mjs scripts/check-database-schema.mjs scripts/check-sqlite-schema.mjs scripts/sqlite-schema.mjs scripts/check-postgresql-schema.mjs scripts/download-directories.mjs ./scripts/
 
 # Create directories for data and downloads
 # Symlink system FFmpeg and yt-dlp so the app finds them at expected locations

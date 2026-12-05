@@ -48,7 +48,19 @@ case "${PINGUFUNK_WRITES_ENABLED:-$DEFAULT_WRITES}" in
     *) fail "Invalid write gate configuration" ;;
 esac
 
-echo "Checking selected database schema without applying migrations..."
+case "${PINGUFUNK_AUTO_MIGRATE:-0}" in
+    0|false|FALSE)
+        echo "Checking selected database schema without applying migrations..."
+        ;;
+    1|true|TRUE)
+        echo "Applying pending database migrations (PINGUFUNK_AUTO_MIGRATE enabled)..."
+        su-exec "$USER_NAME" node /app/scripts/database-auto-migrate.mjs || fail "Automatic database migration failed"
+        ;;
+    *)
+        fail "Invalid PINGUFUNK_AUTO_MIGRATE configuration"
+        ;;
+esac
+
 su-exec "$USER_NAME" node /app/scripts/check-database-schema.mjs || fail "Database schema check failed"
 
 if [ "$PINGUFUNK_WRITES_ENABLED" = 1 ]; then

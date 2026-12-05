@@ -386,7 +386,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       const syncFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
         const url = String(input);
         const headers = new Headers(init?.headers);
-        if (url === "https://verteiler.mediathekview.de/Filmliste-akt.xz") {
+        if (url === "https://liste.mediathekview.de/Filmliste-akt.xz") {
           return new Response(null, {
             status: 302,
             headers: { location: "https://mirror.mediathekview.de/Filmliste-akt.xz" },
@@ -398,7 +398,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
             headers: { etag: '"full-etag-1"' },
           });
         }
-        if (url === "https://verteiler.mediathekview.de/Filmliste-diff.xz") {
+        if (url === "https://liste.mediathekview.de/Filmliste-diff.xz") {
           if (headers.get("if-none-match") === '"diff-etag-1"') {
             return new Response(null, { status: 304 });
           }

@@ -113,7 +113,7 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     });
 
     const res = await fetchWithSafeRedirects(
-      "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+      "https://liste.mediathekview.de/Filmliste-akt.xz",
       {},
       { fetchImpl: okFetch, lookupHost: publicLookup }
     );
@@ -130,7 +130,7 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     );
     await expect(
       fetchWithSafeRedirects(
-        "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+        "https://liste.mediathekview.de/Filmliste-akt.xz",
         {},
         { fetchImpl: downgradeFetch, lookupHost: publicLookup }
       )
@@ -146,7 +146,7 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     );
     await expect(
       fetchWithSafeRedirects(
-        "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+        "https://liste.mediathekview.de/Filmliste-akt.xz",
         {},
         { fetchImpl: privateFetch, lookupHost: publicLookup }
       )
@@ -175,7 +175,7 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     for (const addr of blockedIps) {
       await expect(
         fetchWithSafeRedirects(
-          "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+          "https://liste.mediathekview.de/Filmliste-akt.xz",
           {},
           {
             fetchImpl: vi.fn<typeof globalThis.fetch>(async () => new Response("ok")),
@@ -187,7 +187,7 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
 
     // Allow public IPv6 target
     const ipv6Ok = await fetchWithSafeRedirects(
-      "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+      "https://liste.mediathekview.de/Filmliste-akt.xz",
       {},
       {
         fetchImpl: vi.fn<typeof globalThis.fetch>(async () => new Response("ok", { status: 200 })),

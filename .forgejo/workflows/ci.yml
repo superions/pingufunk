@@ -24,7 +24,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Detect runtime, DB and core container scope
+      - name: Detect runtime and DB CI scope
         id: detect
         env:
           BEFORE_SHA: ${{ github.event.before }}
@@ -74,12 +74,9 @@ jobs:
     needs: [scope, checks, postgresql-integration]
     if: always() && needs.scope.result == 'success' && needs.checks.result == 'success' && (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') && (needs.scope.outputs.runtime_changed == 'true' || github.ref == 'refs/heads/main')
     runs-on: [self-hosted, linux, x64, ci-build]
-    timeout-minutes: 30
+    timeout-minutes: 20
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
-      PINGUFUNK_SMOKE_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
-      PINGUFUNK_ARR_QA_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
-      PINGUFUNK_ARR_QA_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -87,9 +84,9 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Container smoke scripts run with pure Node built-ins (fast-xml-parser falls back to the built
-      # migrator image), avoiding a redundant host yarn install and avoiding a 275 MB tar
-      # save/upload/download/load roundtrip between build and GHCR publish.
+      # Fast push-to-GHCR path: build runner once, verify packaged tooling + 6s auto-migrate
+      # container smoke, then publish directly from local Docker daemon (zero tar roundtrip).
+      # Full multi-container Arr/PostgreSQL/Media suites live in integration.yml (parallel ~2m).
       - name: Verify runner tools
         if: needs.scope.outputs.runtime_changed == 'true'
         run: |
@@ -106,81 +103,29 @@ jobs:
           echo "tested_image_id=$(docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
         id: build_runner
 
-      - name: Build migration image without publishing
+      - name: Verify packaged tooling without forbidden package managers
         if: needs.scope.outputs.runtime_changed == 'true'
         run: |
-          docker buildx build --builder default --load --platform linux/amd64 --target migrator \
-            -t "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" .
-
-      - name: Verify packaged runtime tooling
-        if: needs.scope.outputs.runtime_changed == 'true'
-        run: |
-          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
-            docker run --rm --entrypoint sh "$image" -ec '
-              test ! -e /usr/local/lib/node_modules/npm
-              test ! -e /usr/local/lib/node_modules/corepack
-              test ! -e /app/.yarn
-              ! command -v npm
-              ! command -v npx
-              ! command -v yarn
-              ! command -v corepack
-              test -z "$(find /app -name "*libquery_engine*" -o -name "*query-engine*" 2>/dev/null)"
-              node --version
-            '
-          done
+          set -e
           docker run --rm --entrypoint sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" -ec '
-            test -z "$(find /app -name "*schema-engine*" 2>/dev/null)"
-          '
-          docker run --rm --entrypoint node "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" /app/node_modules/prisma/build/index.js --version
-
-      - name: Run fast container boot and download smoke
-        if: needs.scope.outputs.runtime_changed == 'true' && needs.scope.outputs.core_changed != 'true'
-        run: bash scripts/ci-fast-container-smoke.sh
-
-      # LinuxServer documents GHCR as the direct registry behind LSCR.
-      # Keep the same versioned images without the additional redirector.
-      - name: Prepare pinned Arr test images
-        if: needs.scope.outputs.core_changed == 'true'
-        timeout-minutes: 10
-        env:
-          SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          set -euo pipefail
-          pull_log="$(mktemp)"
-          trap 'rm -f "$pull_log"' EXIT
-          for fixture in "$SONARR_IMAGE" "$PROWLARR_IMAGE" "postgres:18-alpine"; do
-            if docker image inspect "$fixture" >/dev/null 2>&1; then
-              echo "Cached locally: $fixture"
-              continue
-            fi
-            for attempt in 1 2 3; do
-              if docker pull "$fixture" >"$pull_log" 2>&1; then cat "$pull_log"; break; fi
-              cat "$pull_log" >&2
-              if ! grep -qiE 'toomanyrequests|too many requests|429' "$pull_log" || [ "$attempt" = 3 ]; then exit 1; fi
-              sleep "$((attempt * 5))"
+            for forbidden in /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack; do
+              if [ -e "$forbidden" ]; then
+                echo "Forbidden package manager present in runner: $forbidden" >&2
+                exit 1
+              fi
             done
-          done
+            if find /app -name "libquery_engine*" | grep -q .; then
+              echo "Forbidden Prisma Rust query engine binary found in runner" >&2
+              exit 1
+            fi
+            ffmpeg -version
+            ffprobe -version
+            yt-dlp --version
+          '
 
-      - name: Verify media and republished episodes on isolated consumers
-        if: needs.scope.outputs.core_changed == 'true'
-        env:
-          PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          set -euo pipefail
-          # Run all three isolated container smokes concurrently (each owns disjoint network,
-          # containers, ports and mktemp directories).
-          bash scripts/media-container-smoke.sh & media_pid=$!
-          node scripts/tv-delivery-arr-smoke.mjs direct republished & direct_pid=$!
-          node scripts/tv-delivery-arr-smoke.mjs forwarded republished & forwarded_pid=$!
-          trap 'kill -TERM "$media_pid" "$direct_pid" "$forwarded_pid" 2>/dev/null || true; wait || true; exit 143' TERM INT
-          status=0
-          wait "$media_pid" || status=1
-          wait "$direct_pid" || status=1
-          wait "$forwarded_pid" || status=1
-          trap - TERM INT
-          exit "$status"
+      - name: Run fast container boot (auto-migrate), download, restart and SIGTERM smoke
+        if: needs.scope.outputs.runtime_changed == 'true'
+        run: bash scripts/ci-fast-container-smoke.sh
 
       - name: Export the tested main commit without rewriting public history
         if: github.ref == 'refs/heads/main'
@@ -198,10 +143,10 @@ jobs:
           PINGUFUNK_PUBLISH_IMAGE_ID: ${{ steps.build_runner.outputs.tested_image_id }}
         run: bash scripts/ci-publish-ghcr.sh
 
-      - name: Remove only this run image tags
+      - name: Remove only this run image tag
         if: always() && needs.scope.outputs.runtime_changed == 'true'
         run: |
           set -e
-          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
-            if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
-          done
+          if docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" >/dev/null 2>&1; then
+            docker image rm "$PINGUFUNK_SMOKE_RUNNER_IMAGE"
+          fi

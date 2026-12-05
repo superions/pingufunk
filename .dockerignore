@@ -84,6 +84,7 @@ scripts/*
 !scripts/database-config.mjs
 !scripts/create-prisma-client.mjs
 !scripts/database-migrate.mjs
+!scripts/database-auto-migrate.mjs
 !scripts/load-database-environment.mjs
 !scripts/generate-database-clients.mjs
 !scripts/check-database-schema.mjs

@@ -62,11 +62,11 @@ if (!ciContent.includes("node scripts/ci-detect-scope.mjs")) {
 }
 if (
   !ciContent.includes("needs.scope.outputs.db_changed == 'true'") ||
-  !ciContent.includes("needs.scope.outputs.core_changed == 'true'") ||
+  !ciContent.includes("needs.scope.outputs.runtime_changed == 'true'") ||
   !ciContent.includes("bash scripts/ci-fast-container-smoke.sh")
 ) {
   errors.push(
-    ".forgejo/workflows/ci.yml: must wire 3-tier scope outputs (db_changed, core_changed) and fast container smoke"
+    ".forgejo/workflows/ci.yml: must wire scope outputs (runtime_changed, db_changed) and fast container smoke"
   );
 }
 if (

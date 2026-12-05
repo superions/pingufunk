@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Fast (~15s) packaged container boot, Newznab XML/NZB, real MP4 download,
-# restart persistence and controlled SIGTERM smoke for non-core CI changes.
+# Fast (~6s) packaged container boot (with built-in PINGUFUNK_AUTO_MIGRATE=true),
+# Newznab XML/NZB, real MP4 download, restart persistence and controlled SIGTERM smoke.
 RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-p09-runtime-qa}"
-MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-p09-migrator-qa}"
 MEDIA_QA_ID="${RANDOM}-${RANDOM}"
 APP_CONTAINER="pingufunk-fast-smoke-${MEDIA_QA_ID}"
 QA_PARENT="$(pwd)/downloads"
@@ -23,14 +22,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-DATABASE_URL="file:/qa/database.sqlite" docker run --rm --network none --user "$(id -u):$(id -g)" \
-  -e DATABASE_URL -e DATABASE_PROVIDER=sqlite \
-  --mount "type=bind,src=${QA_ROOT},dst=/qa" \
-  --entrypoint node "$MIGRATOR_IMAGE" /app/scripts/database-migrate.mjs >/dev/null
-
 DATABASE_URL="file:/qa/database.sqlite" docker run -d --name "$APP_CONTAINER" --network none \
   --label "pingufunk.media-qa.owner=$MEDIA_QA_ID" \
-  -e DATABASE_URL -e DATABASE_PROVIDER=sqlite -e PINGUFUNK_WRITES_ENABLED=1 \
+  -e DATABASE_URL -e DATABASE_PROVIDER=sqlite -e PINGUFUNK_AUTO_MIGRATE=true \
+  -e PINGUFUNK_WRITES_ENABLED=1 \
   -e PINGUFUNK_PUBLIC_URL=http://127.0.0.1:6767 \
   -e "PINGUFUNK_MEDIA_QA_OWNER=$MEDIA_QA_ID" \
   -e NODE_OPTIONS='--import /qa/provider.mjs' \
@@ -44,14 +39,12 @@ DATABASE_URL="file:/qa/database.sqlite" docker run -d --name "$APP_CONTAINER" --
   ' >/dev/null
 APP_STARTED=1
 
-PINGUFUNK_SMOKE_MIGRATOR_IMAGE="$MIGRATOR_IMAGE" \
-  PINGUFUNK_MEDIA_QA_OWNER="$MEDIA_QA_ID" \
+PINGUFUNK_MEDIA_QA_OWNER="$MEDIA_QA_ID" \
   node --input-type=module - "$APP_CONTAINER" <<'NODE'
 import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
 const container = process.argv[2];
-const migratorImage = process.env.PINGUFUNK_SMOKE_MIGRATOR_IMAGE;
 
 function run(args, input) {
   const result = spawnSync("docker", args, {
@@ -84,10 +77,19 @@ async function waitReady(timeoutMs = 30_000) {
   throw new Error("Fast container smoke app did not become ready");
 }
 
-async function parseXml(xml) {
+function decodeXmlEntities(value) {
+  return value
+    .replaceAll("&amp;", "&")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'");
+}
+
+async function extractCapsAndEnclosure(capsXml, rssXml) {
   try {
     const { XMLParser } = await import("fast-xml-parser");
-    return new XMLParser({
+    const parser = new XMLParser({
       ignoreAttributes: false,
       attributeNamePrefix: "@_",
       textNodeName: "#text",
@@ -95,43 +97,44 @@ async function parseXml(xml) {
       parseAttributeValue: false,
       isArray: (_tagName, jpath) =>
         jpath === "rss.channel.item" ||
-        jpath === "rss.channel.item.newznab:attr" ||
-        jpath === "caps.categories.category" ||
-        jpath === "caps.categories.category.subcat",
-    }).parse(xml);
+        jpath === "caps.categories.category",
+    });
+    const caps = parser.parse(capsXml);
+    const rss = parser.parse(rssXml);
+    return {
+      categoryIds: (caps.caps?.categories?.category ?? []).map((c) => c["@_id"]),
+      nzbUrl: rss.rss?.channel?.item?.[0]?.enclosure?.["@_url"] ?? null,
+    };
   } catch (error) {
-    if (error?.code !== "ERR_MODULE_NOT_FOUND" || !migratorImage) throw error;
-    const code =
-      'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",(c)=>{s+=c;});process.stdin.on("end",async()=>{const {XMLParser}=await import("fast-xml-parser");const p=new XMLParser({ignoreAttributes:false,attributeNamePrefix:"@_",textNodeName:"#text",parseTagValue:false,parseAttributeValue:false,isArray:(_,j)=>["rss.channel.item","rss.channel.item.newznab:attr","caps.categories.category","caps.categories.category.subcat"].includes(j)});console.log(JSON.stringify(p.parse(s)));});';
-    return JSON.parse(
-      run(
-        ["run", "--rm", "-i", "--network", "none", "--entrypoint", "node", migratorImage, "--input-type=module", "-e", code],
-        xml
-      )
-    );
+    if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    const categoryIds = [...capsXml.matchAll(/<category\b[^>]*\bid="(\d+)"/g)].map((m) => m[1]);
+    const encMatch = /<enclosure\b[^>]*\burl="([^"]+)"/.exec(rssXml);
+    return {
+      categoryIds,
+      nzbUrl: encMatch ? decodeXmlEntities(encMatch[1]) : null,
+    };
   }
 }
 
 await waitReady();
 
-// 1. Health readiness
+// 1. Health readiness (proves built-in PINGUFUNK_AUTO_MIGRATE bootstrapped & validated SQLite)
 const health = JSON.parse(curl("http://localhost:6767/api/health?mode=ready"));
-if (!health || health.liveness !== "alive" || health.schema?.ready !== true || health.writesEnabled !== true) throw new Error("Fast smoke readiness payload mismatch");
-
-// 2. Newznab caps & search -> NZB
-const caps = await parseXml(curl("http://localhost:6767/api/newznab?t=caps"));
-const categoryIds = (caps.caps?.categories?.category ?? []).map((c) => c["@_id"]);
-if (!categoryIds.includes("2000") || !categoryIds.includes("5000")) {
-  throw new Error("Fast smoke Newznab caps missing 2000/5000");
+if (!health || health.liveness !== "alive" || health.schema?.ready !== true || health.writesEnabled !== true) {
+  throw new Error("Fast smoke readiness payload mismatch");
 }
 
+// 2. Newznab caps & search -> NZB
+const capsXml = curl("http://localhost:6767/api/newznab?t=caps");
 curl(
   "http://localhost:6767/api/settings",
   JSON.stringify({ "matching.minDuration": "0", "download.quality": "all", "download.convertToMkv": "false" })
 );
-const rss = await parseXml(curl("http://localhost:6767/api/newznab?t=search&q=Synthetic&limit=1"));
-const item = rss.rss?.channel?.item?.[0];
-const nzbUrl = item?.enclosure?.["@_url"];
+const rssXml = curl("http://localhost:6767/api/newznab?t=search&q=Synthetic&limit=1");
+const { categoryIds, nzbUrl } = await extractCapsAndEnclosure(capsXml, rssXml);
+if (!categoryIds.includes("2000") || !categoryIds.includes("5000")) {
+  throw new Error("Fast smoke Newznab caps missing 2000/5000");
+}
 if (!nzbUrl) throw new Error("Fast smoke Newznab search missing enclosure");
 const nzbBody = curl(nzbUrl);
 
@@ -163,7 +166,7 @@ const filesPresent = run([
 ]).trim();
 if (!filesPresent) throw new Error("Fast smoke completed download has no physical media file");
 
-// 4. Restart persistence
+// 4. Restart persistence (also verifies idempotent PINGUFUNK_AUTO_MIGRATE second boot)
 run(["restart", container]);
 await waitReady();
 const persisted = JSON.parse(curl("http://localhost:6767/api/download?mode=history&limit=10")).history.slots.find(
@@ -178,5 +181,5 @@ run(["stop", "--time", "15", container]);
 if (run(["inspect", "--format", "{{.State.ExitCode}}", container]).trim() !== "143") {
   throw new Error("Fast smoke did not exit cleanly with SIGTERM (143)");
 }
-console.log("Fast container boot, Newznab/SAB download, restart persistence and SIGTERM gate passed");
+console.log("Fast container boot (auto-migrate), Newznab/SAB download, restart persistence and SIGTERM gate passed");
 NODE
