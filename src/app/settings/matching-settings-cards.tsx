@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Save, Loader2, RefreshCw } from "lucide-react";
 import type { InventorySyncStatus } from "@/inventory/types";
+import type { CatalogueStatus } from "@/catalogue/types";
 import {
   SETTING_DEFINITIONS,
   DEFAULT_PRODUCT_SETTINGS,
@@ -480,6 +481,153 @@ export function InventorySyncCard({ form }: MatchingCardProps) {
           >
             <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
             Arr-Bestand jetzt synchronisieren
+          </Button>
+        </div>
+        {syncError && (
+          <p role="alert" className="text-sm text-destructive">
+            {syncError}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+type CatalogueStatusPayload = CatalogueStatus & {
+  running?: boolean;
+  minDurationSeconds?: number;
+};
+
+export function CatalogueSyncCard({ form }: MatchingCardProps) {
+  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const [status, setStatus] = useState<CatalogueStatusPayload | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/catalogue/sync", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as CatalogueStatusPayload;
+      setStatus(data);
+    } catch {
+      /* Status refresh is optional on transient network error. */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  const triggerSync = async () => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      const response = await fetch("/api/catalogue/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "auto" }),
+      });
+      const data = (await response.json()) as {
+        status?: CatalogueStatusPayload | null;
+        error?: string;
+      };
+      if (data.status) setStatus(data.status);
+      if (!response.ok) {
+        setSyncError(data.error ?? "Katalog-Aktualisierung fehlgeschlagen");
+      }
+    } catch {
+      setSyncError("Katalog-Aktualisierung fehlgeschlagen");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const minDurationValue = getFieldValue("catalogue.minDurationSeconds");
+  const minDurationInvalid =
+    normalizeSetting("catalogue.minDurationSeconds", minDurationValue) === null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Lokaler Mediathek-Katalog</CardTitle>
+        <CardDescription>
+          Speichert die offizielle MediathekView-Filmliste lokal (täglicher Voll-Sync + stündliches
+          Diff) für schnelle lokale Suchen ohne externe API-Abhängigkeit.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {status && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div className="rounded-md border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">Einträge</span>
+                <Badge variant={status.itemCount > 0 ? "default" : "secondary"}>
+                  {status.itemCount.toLocaleString("de-DE")} ({status.backend})
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Voll-Sync:{" "}
+                {status.lastFullSyncAt
+                  ? new Date(status.lastFullSyncAt).toLocaleString("de-DE")
+                  : "ausstehend"}
+              </p>
+            </div>
+            <div className="rounded-md border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">Inkrementelles Diff</span>
+                <Badge variant={status.lastError ? "destructive" : "secondary"}>
+                  {status.running || syncing ? "läuft" : status.lastError ? "Fehler" : "bereit"}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Letztes Diff:{" "}
+                {status.lastDiffSyncAt
+                  ? new Date(status.lastDiffSyncAt).toLocaleString("de-DE")
+                  : "noch keines"}
+                {status.lastError ? ` · ${status.lastError}` : ""}
+              </p>
+            </div>
+          </div>
+        )}
+        <div>
+          <label htmlFor="catalogue-min-duration" className="text-sm font-medium">
+            Mindestdauer beim Import (Sekunden)
+          </label>
+          <Input
+            id="catalogue-min-duration"
+            type="number"
+            min="0"
+            max="7200"
+            step="1"
+            value={minDurationValue}
+            aria-invalid={minDurationInvalid}
+            onChange={(event) => setFieldValue("catalogue.minDurationSeconds", event.target.value)}
+            className="mt-1"
+          />
+          <p className="text-xs text-muted-foreground mt-1">
+            Filtert kurze Nachrichten-Schnipsel beim Katalog-Import (0–7200 s; Produktdefault 120
+            s).
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => handleSave(["catalogue.minDurationSeconds"])}
+            disabled={minDurationInvalid}
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
+          >
+            <Save className="w-4 h-4 mr-2" />
+            Mindestdauer speichern
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => void triggerSync()}
+            disabled={syncing}
+            aria-busy={syncing}
+          >
+            <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
+            Katalog jetzt aktualisieren
           </Button>
         </div>
         {syncError && (

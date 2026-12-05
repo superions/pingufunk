@@ -7,9 +7,7 @@ import type { TvdbData, TmdbMovieData, Ruleset } from "@/types";
 import { clearEnrichmentMemoryState } from "@/sources/enrichment-store";
 
 // Default TTL values (in seconds)
-const DEFAULT_SEARCH_TTL = Number(SETTING_DEFINITIONS["cache.ttl.search"].defaultValue);
 const DEFAULT_METADATA_TTL = Number(SETTING_DEFINITIONS["cache.ttl.metadata"].defaultValue);
-const MAX_SEARCH_TTL = SETTING_DEFINITIONS["cache.ttl.search"].max!;
 const MAX_METADATA_TTL = SETTING_DEFINITIONS["cache.ttl.metadata"].max!;
 
 function boundedTTL(value: string | undefined, fallback: number, maximum: number): number {
@@ -19,49 +17,31 @@ function boundedTTL(value: string | undefined, fallback: number, maximum: number
 }
 
 // Cache for TTL settings (short TTL to pick up changes)
-let cachedSearchTTL: number | null = null;
 let cachedMetadataTTL: number | null = null;
 let lastTTLFetch = 0;
 const TTL_CACHE_DURATION = 60 * 1000; // 1 minute
 
-async function fetchTTLSettings(): Promise<{ searchTTL: number; metadataTTL: number }> {
+async function fetchTTLSettings(): Promise<{ metadataTTL: number }> {
   const now = Date.now();
-  if (
-    cachedSearchTTL !== null &&
-    cachedMetadataTTL !== null &&
-    now - lastTTLFetch < TTL_CACHE_DURATION
-  ) {
-    return { searchTTL: cachedSearchTTL, metadataTTL: cachedMetadataTTL };
+  if (cachedMetadataTTL !== null && now - lastTTLFetch < TTL_CACHE_DURATION) {
+    return { metadataTTL: cachedMetadataTTL };
   }
 
   try {
     const configs = await prisma.config.findMany({
-      where: { key: { in: ["cache.ttl.search", "cache.ttl.metadata"] } },
+      where: { key: { in: ["cache.ttl.metadata"] } },
     });
 
     const configMap = new Map(configs.map((c) => [c.key, c.value]));
-
-    const searchTTLStr = configMap.get("cache.ttl.search");
     const metadataTTLStr = configMap.get("cache.ttl.metadata");
-
-    cachedSearchTTL = boundedTTL(searchTTLStr, DEFAULT_SEARCH_TTL, MAX_SEARCH_TTL);
     cachedMetadataTTL = boundedTTL(metadataTTLStr, DEFAULT_METADATA_TTL, MAX_METADATA_TTL);
-
     lastTTLFetch = now;
   } catch {
     // Fallback to defaults on error
-    cachedSearchTTL = cachedSearchTTL ?? DEFAULT_SEARCH_TTL;
     cachedMetadataTTL = cachedMetadataTTL ?? DEFAULT_METADATA_TTL;
   }
 
-  return { searchTTL: cachedSearchTTL, metadataTTL: cachedMetadataTTL };
-}
-
-// Synchronous TTL getters (use cached values)
-export function getSearchTTL(): number {
-  const snapshot = productSettingsContext.getStore();
-  if (snapshot) return Number(snapshot.values["cache.ttl.search"]);
-  return cachedSearchTTL ?? DEFAULT_SEARCH_TTL;
+  return { metadataTTL: cachedMetadataTTL };
 }
 
 export function getMetadataTTL(): number {
@@ -77,7 +57,6 @@ export async function initCacheTTL(): Promise<void> {
 
 // Clear TTL cache (call when settings change)
 export function clearTTLCache(): void {
-  cachedSearchTTL = null;
   cachedMetadataTTL = null;
   lastTTLFetch = 0;
   clearMetadataCaches();

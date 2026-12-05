@@ -22,6 +22,16 @@ const inventory = vi.hoisted(() => ({
   stopInventorySync: vi.fn(),
 }));
 vi.mock("@/inventory/sync", () => inventory);
+const localCatalogue = vi.hoisted(() => ({
+  startCatalogueSync: vi.fn(),
+  stopCatalogueSync: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/catalogue/sync", () => localCatalogue);
+const enrichment = vi.hoisted(() => ({
+  startEnrichmentWorker: vi.fn(),
+  stopEnrichmentWorker: vi.fn(),
+}));
+vi.mock("@/server/enrichment-worker", () => enrichment);
 vi.mock("@/server/download-manager", () => ({
   recoverInterruptedDownloads,
   startDownloadProcessing,
@@ -57,12 +67,16 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   expect(startDownloadProcessing).toHaveBeenCalledTimes(1);
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
+  expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
+  expect(enrichment.startEnrichmentWorker).toHaveBeenCalledOnce();
   expect(installWorkerShutdownHandlers).toHaveBeenCalledOnce();
   const shutdownHook = installWorkerShutdownHandlers.mock.calls[0]?.[0];
   expect(typeof shutdownHook).toBe("function");
-  shutdownHook();
+  await shutdownHook();
+  expect(enrichment.stopEnrichmentWorker).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();
+  expect(localCatalogue.stopCatalogueSync).toHaveBeenCalledOnce();
   expect(installWorkerShutdownHandlers.mock.invocationCallOrder[0]).toBeLessThan(
     startDownloadProcessing.mock.invocationCallOrder[0]
   );

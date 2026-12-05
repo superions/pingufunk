@@ -8,13 +8,21 @@ import { getSetting } from "@/lib/settings";
 import { isSrfEnabled, searchSrfItems } from "@/sources/srf";
 import { resolveArteSeriesEditions } from "@/sources/arte";
 import { recordDecision } from "@/server/decision-diagnostics";
+import { enqueueDemandEnrichment } from "@/server/enrichment-worker";
+import { logger, describeError } from "@/lib/logger";
+import { getCatalogueStore } from "./store";
+import { catalogueEntryToApiItem } from "./types";
 import type { ApiResultItem } from "@/types";
 import type { ContentSearchAdapter, ContentSearchWindow, SearchProviderId } from "@/types/provider";
 
-const MAX_MEDIATHEK_CANDIDATES = 5000;
+const MAX_COLD_START_CANDIDATES = 5000;
 const PROVIDER_IDS = ["mediathekview", "orf", "srf"] as const;
 
-async function queryMediathekCandidateWindow(
+/**
+ * Cold-start fallback to mediathekviewweb.de/api/query ONLY while local CatalogueStore has 0 items.
+ * Once the local Filmliste catalogue is populated, searches never call mediathekviewweb.de.
+ */
+async function queryColdStartMediathekView(
   queries: MediathekQueryField[],
   requestedSize: number,
   options: MediathekQueryOptions
@@ -22,14 +30,11 @@ async function queryMediathekCandidateWindow(
   if (requestedSize <= 0) return { items: [], limited: false };
 
   const candidates: ApiResultItem[] = [];
-
-  // Scan a bounded source window before edition selection. MediathekViewWeb's
-  // `id` hashes its full source row, so it is not a stable cursor or release key.
   const pages = options.maxCandidatePages;
   if (pages !== undefined && (!Number.isSafeInteger(pages) || pages < 1 || pages > 5))
     throw new Error("Invalid candidate window");
   const candidateLimit = Math.min(
-    MAX_MEDIATHEK_CANDIDATES,
+    MAX_COLD_START_CANDIDATES,
     (pages ?? 5) * MEDIATHEK_VIEW_MAX_PAGE_SIZE
   );
   for (let offset = 0; offset < candidateLimit; offset += MEDIATHEK_VIEW_MAX_PAGE_SIZE) {
@@ -44,16 +49,55 @@ async function queryMediathekCandidateWindow(
     if (page.length < pageSize) return { items: candidates, limited: false };
   }
 
-  // This is intentionally a bounded candidate set, not a claim that the provider
-  // catalog or all matching releases have been exhausted.
   return { items: candidates, limited: true };
+}
+
+async function queryLocalCatalogueIfReady(
+  queries: MediathekQueryField[],
+  size: number,
+  options: MediathekQueryOptions,
+  mvEnabled: boolean,
+  orfEnabled: boolean
+): Promise<{ items: ApiResultItem[]; limited: boolean } | null> {
+  try {
+    const store = getCatalogueStore();
+    const status = await store.status();
+    if (status.itemCount === 0) return null;
+
+    const effectiveLimit = Math.max(1, Math.min(size > 0 ? size : 100, 10_000));
+    const entries = await store.search({
+      queries,
+      limit: effectiveLimit,
+      offset: options.offset ?? 0,
+      sortBy:
+        options.sortBy === "timestamp" || options.sortBy === "filmlisteTimestamp"
+          ? options.sortBy
+          : "filmlisteTimestamp",
+      sortOrder: options.sortOrder,
+      future: options.future ?? true,
+      ...(!mvEnabled && orfEnabled
+        ? { channels: ["ORF", "ORF 1", "ORF 2", "ORF III", "ORF SPORT+"] }
+        : {}),
+    });
+    const items = entries
+      .map(catalogueEntryToApiItem)
+      .filter((item) => (/^ORF\b/i.test(item.channel) ? orfEnabled : mvEnabled));
+    // Non-blocking Priority 1 demand trigger for unenriched local hits.
+    enqueueDemandEnrichment(items.slice(0, 32));
+    return { items, limited: false };
+  } catch (error) {
+    logger.warn("CatalogueSearch", "Local catalogue read failed; falling back to cold-start API", {
+      ...describeError(error),
+    });
+    return null;
+  }
 }
 
 async function searchWindow(
   queries: MediathekQueryField[],
   size: number,
   options: MediathekQueryOptions = {},
-  hlsEnabled: boolean,
+  _hlsEnabled: boolean,
   providerId?: SearchProviderId
 ): Promise<ContentSearchWindow> {
   if (providerId !== undefined && !PROVIDER_IDS.some((id) => id === providerId))
@@ -69,16 +113,29 @@ async function searchWindow(
 
   const deadlineAt = options.deadlineAt;
   try {
-    const [indexedResult, swissResult] = await Promise.allSettled([
+    const indexedPromise =
       mvEnabled || orfEnabled
-        ? queryMediathekCandidateWindow(
-            !mvEnabled && orfEnabled
-              ? [...queries, { fields: ["channel"], query: "ORF" }]
-              : queries,
-            size,
-            { ...options, deadlineAt }
-          )
-        : Promise.resolve({ items: [], limited: false }),
+        ? (async () => {
+            const local = await queryLocalCatalogueIfReady(
+              queries,
+              size,
+              options,
+              mvEnabled,
+              orfEnabled
+            );
+            if (local !== null) return local;
+            return queryColdStartMediathekView(
+              !mvEnabled && orfEnabled
+                ? [...queries, { fields: ["channel"], query: "ORF" }]
+                : queries,
+              size,
+              { ...options, deadlineAt }
+            );
+          })()
+        : Promise.resolve({ items: [], limited: false });
+
+    const [indexedResult, swissResult] = await Promise.allSettled([
+      indexedPromise,
       srfEnabled && size > 0
         ? searchSrfItems({
             query: queries.find((q) => q.fields.includes("topic"))?.query || "",
@@ -88,7 +145,7 @@ async function searchWindow(
           })
         : Promise.resolve([]),
     ]);
-    // Never publish earlier pages of a failed source as complete candidates.
+
     const indexed = indexedResult.status === "fulfilled" ? indexedResult.value : null;
     const swiss = swissResult.status === "fulfilled" ? swissResult.value : null;
     const sources: ContentSearchWindow["coverage"]["sources"] = PROVIDER_IDS.filter(
@@ -109,6 +166,7 @@ async function searchWindow(
         candidateCount: enabled ? (candidates?.length ?? 0) : 0,
       };
     });
+
     const items = (indexed?.items ?? []).filter((item) =>
       /^ORF\b/i.test(item.channel) ? orfEnabled : mvEnabled
     );
@@ -124,6 +182,7 @@ async function searchWindow(
       )
         items.push(converted);
     }
+
     const editions = options.arteSeries
       ? await resolveArteSeriesEditions(items, options.arteSeries, options.requestBudget!)
       : items;
@@ -142,6 +201,7 @@ async function searchWindow(
       recordDecision("catalogue", "sources_disabled", "not_required");
     if (indexed?.limited || (srfEnabled && size > 0 && (swiss?.length ?? 0) >= Math.min(size, 100)))
       recordDecision("catalogue", "window_limited", "missing");
+
     return {
       items: editions ?? [],
       coverage: {
@@ -152,51 +212,25 @@ async function searchWindow(
         sources,
       },
     };
-  } catch {
-    console.error("[ContentSearch] Provider failed");
-    // Configuration/edition failures are not a successful empty catalogue.
+  } catch (error) {
+    logger.error("CatalogueSearch", "Provider search failed", { ...describeError(error) });
     throw new Error("Content source unavailable");
   }
 }
 
-/** One Mediathek family: MVW and ORF share pages, SRF retains its own API contract. */
 export const mediathekSearchAdapter: ContentSearchAdapter = {
   providerIds: PROVIDER_IDS,
-  rssWindowAttempts: Math.ceil(MAX_MEDIATHEK_CANDIDATES / MEDIATHEK_VIEW_MAX_PAGE_SIZE),
   cacheSettingKeys: [
     "provider.mediathekview.enabled",
     "provider.orf.enabled",
     "provider.srf.enabled",
-    "api.srgssr.consumerKey",
-    "api.srgssr.consumerSecret",
+    "api.srf.clientId",
+    "api.srf.clientSecret",
   ],
-  providerForItem: (item) =>
-    /^ORF\b/i.test(item.channel)
-      ? "orf"
-      : item.sourceProviderId === "srf"
-        ? "srf"
-        : "mediathekview",
+  rssWindowAttempts: 6,
+  providerForItem(item: ApiResultItem): SearchProviderId {
+    if (item.sourceProviderId === "srf") return "srf";
+    return /^ORF\b/i.test(item.channel) ? "orf" : "mediathekview";
+  },
   searchWindow,
 };
-
-/** Preserve the single-page helper contract used by the existing provider classes. */
-export async function queryProviderCatalogue(
-  provider: "mediathekview" | "orf",
-  query: import("@/types/provider").ProviderSearchQuery
-): Promise<ApiResultItem[]> {
-  if (provider !== "mediathekview" && provider !== "orf") throw new Error("Unknown content source");
-  const term = query.query.trim();
-  if (!term || term.length < 2) return [];
-  const enabled = await getSetting(`provider.${provider}.enabled`);
-  if (enabled === "false" || (provider === "orf" && enabled !== "true")) return [];
-  const result = await queryMediathekView(
-    [
-      { fields: ["topic", "title"], query: term },
-      ...(provider === "orf" ? [{ fields: ["channel"], query: "ORF" }] : []),
-    ],
-    (query.limit || (provider === "mediathekview" ? 100 : 50)) * 3,
-    { requestBudget: query.requestBudget, deadlineAt: query.deadlineAt }
-  );
-  if (result === null) throw new Error("Provider search failed");
-  return result;
-}

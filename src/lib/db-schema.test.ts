@@ -5,10 +5,12 @@ import { PrismaClient } from "@prisma/client";
 import { Prisma as PgPrisma } from "@prisma/client";
 import { Prisma as SqlitePrisma } from "../../generated/sqlite";
 
+const PG_ONLY_MODELS = new Set(["MigrationCheckpoint", "CatalogueItem", "CatalogueSyncState"]);
+
 it("keeps generated domain contracts equal across both clients", () => {
   const domain = (models: typeof PgPrisma.dmmf.datamodel.models) =>
     models
-      .filter((model) => model.name !== "MigrationCheckpoint")
+      .filter((model) => !PG_ONLY_MODELS.has(model.name))
       .map((model) => ({
         name: model.name,
         uniqueFields: model.uniqueFields,
@@ -55,7 +57,7 @@ describe("PostgreSQL schema lineage", () => {
     expect(schema).toContain('provider = "postgresql"');
     expect(lock).toContain('provider = "postgresql"');
     expect(legacy).toContain('provider = "sqlite"');
-    expect(modelNames(schema)).toHaveLength(13);
+    expect(modelNames(schema)).toHaveLength(15);
     for (const model of modelNames(schema)) {
       expect(allMigrationsSql).toContain(`CREATE TABLE "${model}"`);
     }
@@ -111,6 +113,8 @@ it.skipIf(!required)("checks the applied PostgreSQL catalog, types and relations
         "ArrEpisode",
         "ArrMovie",
         "SourceEnrichment",
+        "CatalogueItem",
+        "CatalogueSyncState",
         "_prisma_migrations",
         "MigrationCheckpoint",
       ])

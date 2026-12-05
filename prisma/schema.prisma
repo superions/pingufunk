@@ -184,3 +184,43 @@ model MigrationCheckpoint {
   key       String   @id
   createdAt DateTime @default(now()) @db.Timestamptz(3)
 }
+
+// PostgreSQL-only local MediathekView catalogue (SQLite uses a separate catalogue.sqlite with FTS5).
+// Natural SHA-256 primary key avoids sequences; never imported from legacy SQLite.
+model CatalogueItem {
+  id                 String  @id
+  channel            String
+  topic              String
+  title              String
+  description        String  @default("")
+  duration           Int     @default(0)
+  size               BigInt  @default(0)
+  broadcastAt        Int     @default(0)
+  catalogueUpdatedAt Int     @default(0)
+  urlWebsite         String  @default("")
+  urlVideo           String  @default("")
+  urlVideoHd         String  @default("")
+  urlVideoLow        String  @default("")
+  urlSubtitle        String  @default("")
+  isNew              Boolean @default(false)
+  syncGeneration     Int     @default(0)
+
+  @@index([channel, topic])
+  @@index([broadcastAt])
+  @@index([catalogueUpdatedAt])
+}
+
+// PostgreSQL-only local catalogue sync metadata.
+model CatalogueSyncState {
+  key              String    @id
+  itemCount        Int       @default(0)
+  syncGeneration   Int       @default(0)
+  lastFullSyncAt   DateTime? @db.Timestamptz(3)
+  lastDiffSyncAt   DateTime? @db.Timestamptz(3)
+  fullEtag         String?
+  fullLastModified String?
+  diffEtag         String?
+  diffLastModified String?
+  lastError        String?
+  updatedAt        DateTime  @default(now()) @db.Timestamptz(3)
+}

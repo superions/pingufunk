@@ -33,8 +33,8 @@ interface Settings {
   "matching.minDuration": string;
   "matching.languagePolicy": string;
 
-  // Cache
-  "cache.ttl.search": string;
+  // Cache & Catalogue
+  "catalogue.minDurationSeconds": string;
   "cache.ttl.metadata": string;
 
   // System

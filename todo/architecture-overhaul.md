@@ -643,7 +643,7 @@ in Millisekunden ohne 5.000er-Abschnitt und verbindet sich sauber mit
 `ArrInventory` (Säule 2) und `SourceEnrichment` (Säule 3a) für bedarfsgesteuerte
 Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
 
-- [ ] **A4.1 — Backend-nativen lokalen Katalog-Speicher (`CatalogueStore`) umsetzen.**
+- [x] **A4.1 — Backend-nativen lokalen Katalog-Speicher (`CatalogueStore`) umsetzen.**
       Voraussetzung: Phase 3. Owner: neu `src/catalogue/types.ts`,
       neu `src/catalogue/store.ts`, neu `src/catalogue/store-pg.ts`,
       neu `src/catalogue/store-sqlite.ts`, `src/lib/settings-schema.ts`,
@@ -727,7 +727,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       Heap; Desktop-only UI-Prüfung auf `/settings` (Katalog-Karte & Trigger per
       Maus + Tastatur) ohne Konsolenfehler.
 
-- [ ] **A4.3 — Suche, RSS und Ruleset-Generator auf den lokalen Katalog + `ArrInventory` umstellen.**
+- [x] **A4.3 — Suche, RSS und Ruleset-Generator auf den lokalen Katalog + `ArrInventory` umstellen.**
       Voraussetzung: `A4.2`. Owner: neu `src/catalogue/search.ts` (löst
       `src/providers/mediathek/search.ts` ab), `src/services/content-search.ts`,
       `src/services/mediathek.ts`, `src/services/sonarr-rss.ts`,

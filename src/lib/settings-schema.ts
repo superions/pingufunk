@@ -68,7 +68,7 @@ export const SETTING_DEFINITIONS = {
     "MiB"
   ),
   "inventory.syncIntervalMinutes": integer(15, 1, 1440, "minutes"),
-  "cache.ttl.search": integer(3600, 0, 86400, "seconds"),
+  "catalogue.minDurationSeconds": integer(120, 0, 7200, "seconds"),
   "cache.ttl.metadata": integer(86400, 0, 604800, "seconds"),
   "system.setupComplete": bool(false),
 } satisfies Record<string, Definition>;

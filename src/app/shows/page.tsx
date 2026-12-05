@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -10,11 +10,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RefreshCw, Search, Tv, ExternalLink } from "lucide-react";
+import { RefreshCw, Search, Tv, Film, ExternalLink } from "lucide-react";
 import Link from "next/link";
+import type { InventoryAvailabilityResponse } from "@/inventory/availability";
 
 interface Show {
   id: number;
@@ -30,34 +32,66 @@ interface Show {
   };
 }
 
+type AvailabilityFilter = "all" | "available" | "not_found";
+type MediaKindFilter = "all" | "series" | "movies";
+
 export default function ShowsPage() {
   const [shows, setShows] = useState<Show[]>([]);
   const [filteredShows, setFilteredShows] = useState<Show[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoadingShows, setIsLoadingShows] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [showsError, setShowsError] = useState<string | null>(null);
 
-  const fetchShows = async () => {
-    setIsLoading(true);
-    setError(null);
+  const [inventory, setInventory] = useState<InventoryAvailabilityResponse | null>(null);
+  const [isLoadingInventory, setIsLoadingInventory] = useState(true);
+  const [inventoryError, setInventoryError] = useState<string | null>(null);
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>("all");
+  const [kindFilter, setKindFilter] = useState<MediaKindFilter>("all");
+
+  const fetchShows = useCallback(async () => {
+    setIsLoadingShows(true);
+    setShowsError(null);
     try {
-      const res = await fetch("/api/shows");
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
+      const res = await fetch("/api/shows", { cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setShows(Array.isArray(data) ? data : []);
       setFilteredShows(Array.isArray(data) ? data : []);
     } catch {
-      setError("Die gespeicherten Shows konnten nicht geladen werden. Bitte erneut versuchen.");
+      setShowsError(
+        "Die gespeicherten Shows konnten nicht geladen werden. Bitte erneut versuchen."
+      );
     } finally {
-      setIsLoading(false);
+      setIsLoadingShows(false);
     }
-  };
+  }, []);
+
+  const fetchInventory = useCallback(
+    async (avail = availabilityFilter, kind = kindFilter) => {
+      setIsLoadingInventory(true);
+      setInventoryError(null);
+      try {
+        const params = new URLSearchParams({ type: kind, availability: avail });
+        const res = await fetch(`/api/inventory?${params.toString()}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as InventoryAvailabilityResponse;
+        setInventory(data);
+      } catch {
+        setInventoryError("Der gesuchte Arr-Bestand konnte nicht geladen werden.");
+      } finally {
+        setIsLoadingInventory(false);
+      }
+    },
+    [availabilityFilter, kindFilter]
+  );
 
   useEffect(() => {
-    fetchShows();
-  }, []);
+    void fetchShows();
+  }, [fetchShows]);
+
+  useEffect(() => {
+    void fetchInventory(availabilityFilter, kindFilter);
+  }, [availabilityFilter, kindFilter, fetchInventory]);
 
   useEffect(() => {
     if (searchQuery.trim() === "") {
@@ -74,121 +108,346 @@ export default function ShowsPage() {
     }
   }, [searchQuery, shows]);
 
+  const handleRefreshAll = () => {
+    void fetchInventory(availabilityFilter, kindFilter);
+    void fetchShows();
+  };
+
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Shows</h1>
-          <p className="text-muted-foreground text-sm">Historisch gespeicherte TVDB-Serien</p>
+          <h1 className="text-2xl font-bold">Bestand &amp; Shows</h1>
+          <p className="text-muted-foreground text-sm">
+            Abgeleitete Quellen-Verfügbarkeit für überwachte Sonarr-/Radarr-Titel sowie gespeicherte
+            TVDB-Serien
+          </p>
         </div>
-        <Button variant="outline" onClick={fetchShows} disabled={isLoading}>
-          <RefreshCw className="w-4 h-4 mr-2" />
+        <Button
+          variant="outline"
+          onClick={handleRefreshAll}
+          disabled={isLoadingShows || isLoadingInventory}
+        >
+          <RefreshCw
+            className={`w-4 h-4 mr-2 ${isLoadingShows || isLoadingInventory ? "animate-spin" : ""}`}
+          />
           Aktualisieren
         </Button>
       </div>
 
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
+      <Tabs defaultValue="wanted" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="wanted">
+            Gesuchter Bestand
+            {inventory
+              ? ` (${inventory.summary.wantedSeriesCount + inventory.summary.wantedMovieCount})`
+              : ""}
+          </TabsTrigger>
+          <TabsTrigger value="shows">Historische Shows ({shows.length})</TabsTrigger>
+        </TabsList>
 
-      <p className="text-sm text-muted-foreground">
-        Diese historischen Metadaten belegen weder aktuelle Mediathektreffer noch Downloads oder
-        Arr-Importe. Aktuelle Quellen-/Fassungsgründe findest du in der{" "}
-        <Link href="/search" className="underline">
-          Suche
-        </Link>
-        , Job-/Importbelege bei{" "}
-        <Link href="/downloads" className="underline">
-          Downloads
-        </Link>
-        .
-      </p>
-      {/* Search */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder="Shows durchsuchen..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-10"
-            />
-          </div>
-        </CardContent>
-      </Card>
+        <TabsContent value="wanted" className="space-y-4">
+          <Card>
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Verfügbarkeit filtern"
+              >
+                {(
+                  [
+                    ["all", "Alle"],
+                    ["available", "Verfügbar"],
+                    ["not_found", "Nicht gefunden"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={availabilityFilter === value ? "default" : "outline"}
+                    onClick={() => setAvailabilityFilter(value)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="group"
+                aria-label="Medientyp filtern"
+              >
+                {(
+                  [
+                    ["all", "Serien & Filme"],
+                    ["series", "Nur Serien"],
+                    ["movies", "Nur Filme"],
+                  ] as const
+                ).map(([value, label]) => (
+                  <Button
+                    key={value}
+                    size="sm"
+                    variant={kindFilter === value ? "secondary" : "outline"}
+                    onClick={() => setKindFilter(value)}
+                  >
+                    {label}
+                  </Button>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
 
-      {/* Shows Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Tv className="w-5 h-5" />
-            {filteredShows.length} Shows
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {isLoading ? (
-            <p className="text-muted-foreground text-center py-8">Laden...</p>
-          ) : !error && filteredShows.length === 0 ? (
-            <p className="text-muted-foreground text-center py-8">
-              {shows.length === 0
-                ? "Keine historischen Shows gespeichert. Neue Metadaten werden nicht in dieser Liste persistiert."
-                : "Keine Shows gefunden für diese Suche."}
+          {inventoryError && (
+            <p role="alert" className="text-sm text-destructive">
+              {inventoryError}
             </p>
+          )}
+
+          {inventory && (
+            <p className="text-xs text-muted-foreground">
+              Abgeleitet aus Read-Only Arr-Snapshot ({inventory.summary.wantedSeriesCount} Serien /{" "}
+              {inventory.summary.wantedEpisodeCount} fehlende Episoden,{" "}
+              {inventory.summary.wantedMovieCount} fehlende Filme) × lokalem Katalog (
+              {inventory.summary.catalogueItemCount.toLocaleString("de-DE")} Einträge) ×
+              SourceEnrichment. Sonarr und Radarr bleiben alleinige Besitz-Quelle.
+            </p>
+          )}
+
+          {isLoadingInventory ? (
+            <Card>
+              <CardContent className="p-8 text-center text-muted-foreground">
+                Lade Bestands-Verfügbarkeit...
+              </CardContent>
+            </Card>
+          ) : !inventory || (inventory.series.length === 0 && inventory.movies.length === 0) ? (
+            <Card>
+              <CardContent className="p-8 text-center text-muted-foreground">
+                Keine passenden überwachten fehlenden Titel gefunden. Konfiguriere Sonarr/Radarr in
+                den{" "}
+                <Link href="/settings" className="underline">
+                  Einstellungen
+                </Link>{" "}
+                oder ändere den Filter.
+              </CardContent>
+            </Card>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>TVDB ID</TableHead>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Deutscher Name</TableHead>
-                    <TableHead>Episoden</TableHead>
-                    <TableHead>Erstausstrahlung</TableHead>
-                    <TableHead className="w-20">Links</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredShows.map((show) => (
-                    <TableRow key={show.id}>
-                      <TableCell>
-                        <Badge variant="outline">{show.id}</Badge>
-                      </TableCell>
-                      <TableCell className="font-medium">{show.name}</TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {show.germanName || "-"}
-                      </TableCell>
-                      <TableCell>{show._count.episodes}</TableCell>
-                      <TableCell>
-                        {show.firstAired
-                          ? new Date(show.firstAired).toLocaleDateString("de-DE")
-                          : "-"}
-                      </TableCell>
-                      <TableCell>
-                        {show.slug ? (
-                          <a
-                            href={`https://thetvdb.com/series/${show.slug}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-primary hover:underline inline-flex items-center gap-1"
-                          >
-                            TVDB <ExternalLink className="w-3 h-3" />
-                          </a>
-                        ) : (
-                          "-"
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+            <div className="space-y-4">
+              {inventory.series.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                      <Tv className="w-4 h-4" />
+                      Überwachte Serien ({inventory.series.length})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Serie</TableHead>
+                          <TableHead>Fehlend</TableHead>
+                          <TableHead>Quellen-Verfügbarkeit</TableHead>
+                          <TableHead className="text-right">Aktion</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {inventory.series.map((series) => (
+                          <TableRow key={series.tvdbId}>
+                            <TableCell className="font-medium">
+                              <div>{series.title}</div>
+                              <div className="text-xs text-muted-foreground">
+                                TVDB {series.tvdbId}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline">
+                                {series.missingEpisodeCount} Episode(n)
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap gap-1.5">
+                                {series.sources.length > 0 ? (
+                                  series.sources.map((badge) => (
+                                    <Badge
+                                      key={`${badge.source}-${badge.label}`}
+                                      variant={badge.adOrOvOnly ? "secondary" : "default"}
+                                    >
+                                      {badge.label}
+                                    </Badge>
+                                  ))
+                                ) : (
+                                  <Badge variant="outline">nicht gefunden</Badge>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Link href={series.searchHref}>
+                                <Button size="sm" variant="outline">
+                                  <Search className="w-3.5 h-3.5 mr-1.5" />
+                                  Suchen
+                                </Button>
+                              </Link>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
+
+              {inventory.movies.length > 0 && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-base">
+                      <Film className="w-4 h-4" />
+                      Überwachte Filme ({inventory.movies.length})
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Film</TableHead>
+                          <TableHead>Jahr</TableHead>
+                          <TableHead>Quellen-Verfügbarkeit</TableHead>
+                          <TableHead className="text-right">Aktion</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {inventory.movies.map((movie) => (
+                          <TableRow key={movie.tmdbId}>
+                            <TableCell className="font-medium">
+                              <div>{movie.title}</div>
+                              <div className="text-xs text-muted-foreground">
+                                TMDB {movie.tmdbId}
+                              </div>
+                            </TableCell>
+                            <TableCell>{movie.year ?? "—"}</TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap gap-1.5">
+                                {movie.sources.length > 0 ? (
+                                  movie.sources.map((badge) => (
+                                    <Badge
+                                      key={`${badge.source}-${badge.label}`}
+                                      variant={badge.adOrOvOnly ? "secondary" : "default"}
+                                    >
+                                      {badge.label}
+                                    </Badge>
+                                  ))
+                                ) : (
+                                  <Badge variant="outline">nicht gefunden</Badge>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell className="text-right">
+                              <Link href={movie.searchHref}>
+                                <Button size="sm" variant="outline">
+                                  <Search className="w-3.5 h-3.5 mr-1.5" />
+                                  Suchen
+                                </Button>
+                              </Link>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </CardContent>
+                </Card>
+              )}
             </div>
           )}
-        </CardContent>
-      </Card>
+        </TabsContent>
+
+        <TabsContent value="shows" className="space-y-4">
+          {showsError && (
+            <p role="alert" className="text-sm text-destructive">
+              {showsError}
+            </p>
+          )}
+
+          <p className="text-sm text-muted-foreground">
+            Diese historischen Metadaten belegen weder aktuelle Mediathektreffer noch Downloads oder
+            Arr-Importe. Aktuelle Quellen-/Fassungsgründe findest du in der{" "}
+            <Link href="/search" className="underline">
+              Suche
+            </Link>
+            , Job-/Importbelege bei{" "}
+            <Link href="/downloads" className="underline">
+              Downloads
+            </Link>
+            .
+          </p>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  placeholder="Shows durchsuchen..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-10"
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Tv className="w-4 h-4" />
+                Gespeicherte Shows ({filteredShows.length})
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {isLoadingShows ? (
+                <div className="p-8 text-center text-muted-foreground">Lade Shows...</div>
+              ) : filteredShows.length === 0 ? (
+                <div className="p-8 text-center text-muted-foreground">
+                  {searchQuery
+                    ? "Keine Shows für diese Suche gefunden."
+                    : "Noch keine Shows im Metadaten-Cache gespeichert."}
+                </div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Deutscher Titel</TableHead>
+                      <TableHead>TVDB ID</TableHead>
+                      <TableHead>Episoden</TableHead>
+                      <TableHead>Erstausstrahlung</TableHead>
+                      <TableHead className="text-right">Aktionen</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredShows.map((show) => (
+                      <TableRow key={show.id}>
+                        <TableCell className="font-medium">{show.name}</TableCell>
+                        <TableCell>{show.germanName || "—"}</TableCell>
+                        <TableCell>
+                          <Badge variant="outline">{show.id}</Badge>
+                        </TableCell>
+                        <TableCell>{show._count.episodes}</TableCell>
+                        <TableCell>{show.firstAired || "—"}</TableCell>
+                        <TableCell className="text-right">
+                          <Link
+                            href={`/search?q=${encodeURIComponent(show.germanName || show.name)}`}
+                            className="inline-flex items-center gap-1 text-sm text-primary hover:underline"
+                          >
+                            Suchen
+                            <ExternalLink className="w-3 h-3" />
+                          </Link>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

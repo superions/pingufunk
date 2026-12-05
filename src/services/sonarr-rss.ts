@@ -4,6 +4,7 @@ import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { openSonarrSession, mergeSonarrShow, SonarrUnavailableError } from "./sonarr-provider";
+import { arrSeriesToSonarrShow, listArrSeriesSnapshots } from "@/inventory/store";
 import { matchSonarrEpisodes } from "./sonarr-matcher";
 import { tvSearchQueries, verifiedRuleTopics } from "./tv-search-terms";
 import { getRulesetContext } from "./rulesets";
@@ -35,6 +36,56 @@ export async function getSonarrRssMatches(
   loadBase: (tvdbId: number) => Promise<TvdbData | null>,
   callerBudget?: HttpRequestBudget
 ): Promise<MatchedEpisodeInfo[]> {
+  const tolerance = Number(
+    configuredSetting(
+      "matching.sonarr.tolerancePercent",
+      await getSetting("matching.sonarr.tolerancePercent")
+    )
+  );
+  const minimum = await getMinDurationSeconds();
+  const languagePolicy = await getConfiguredLanguagePolicy();
+  const hlsEnabled = true;
+
+  // Prefer persistent read-only ArrInventory snapshot when populated (covers arbitrarily old
+  // republished episodes locally against CatalogueStore with zero live Sonarr API calls).
+  const snapshotSeries = await listArrSeriesSnapshots({
+    monitoredOnly: true,
+    includeEpisodes: true,
+  });
+  if (snapshotSeries.length > 0) {
+    const budget = callerBudget ?? new HttpRequestBudget();
+    const matches: MatchedEpisodeInfo[] = [];
+    for (const seriesRow of snapshotSeries) {
+      const missingEpisodes = seriesRow.episodes.filter((ep) => ep.monitored && !ep.hasFile);
+      if (missingEpisodes.length === 0) continue;
+      const base = await loadBase(seriesRow.tvdbId);
+      const merged = mergeSonarrShow(
+        base,
+        arrSeriesToSonarrShow({ ...seriesRow, episodes: missingEpisodes })
+      );
+      if (!merged) continue;
+      const searchQueries = tvSearchQueries(merged, merged.germanName || merged.name);
+      const results = await queryContent(searchQueries, 500, {
+        arteSeries: merged,
+        deferLanguageSelection: true,
+        requestBudget: budget,
+      });
+      if (!results || results.length === 0) continue;
+      const matched = matchSonarrEpisodes(
+        merged,
+        results,
+        minimum,
+        tolerance,
+        languagePolicy,
+        hlsEnabled,
+        true,
+        verifiedRuleTopics(merged)
+      );
+      matches.push(...matched);
+    }
+    return matches;
+  }
+
   const session = await openSonarrSession();
   if (!session) return [];
   const epoch = cacheContextEpoch();
@@ -45,15 +96,6 @@ export async function getSonarrRssMatches(
       await getSetting("integration.sonarr.windowDays")
     )
   );
-  const tolerance = Number(
-    configuredSetting(
-      "matching.sonarr.tolerancePercent",
-      await getSetting("matching.sonarr.tolerancePercent")
-    )
-  );
-  const minimum = await getMinDurationSeconds();
-  const languagePolicy = await getConfiguredLanguagePolicy();
-  const hlsEnabled = true;
   if (
     !Number.isSafeInteger(window) ||
     window < 1 ||

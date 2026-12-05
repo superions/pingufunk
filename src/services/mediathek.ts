@@ -31,6 +31,7 @@ import { recordActivity } from "@/server/activity-log";
 import { movieSearchTerms } from "./movie-search-terms";
 import { tvSearchQueries, verifiedRuleTopics } from "./tv-search-terms";
 import { getRadarrMonitoredMovies } from "./radarr-provider";
+import { arrMovieToTmdbData, listArrMovieSnapshots } from "@/inventory/store";
 import type {
   ApiResultItem,
   TvdbData,
@@ -429,7 +430,12 @@ export async function fetchMovieSearchForRssSync(
   budget = new HttpRequestBudget()
 ): Promise<string> {
   const epoch = cacheContextEpoch();
-  const movies = await getRadarrMonitoredMovies(budget);
+  // Prefer persistent read-only ArrMovie snapshot when populated (zero live Radarr API calls).
+  const snapshotMovies = await listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true });
+  const movies =
+    snapshotMovies.length > 0
+      ? snapshotMovies.map(arrMovieToTmdbData)
+      : await getRadarrMonitoredMovies(budget);
   if (movies.length === 0) return serializeRss(getEmptyRssResult(offset));
   const quality = await getQualityPreference();
   const minimum = await getMinDurationSeconds();

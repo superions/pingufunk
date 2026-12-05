@@ -31,6 +31,7 @@ import {
 import { useSettingsForm } from "./use-settings-form";
 import { YoutubeSettings } from "./youtube-settings";
 import {
+  CatalogueSyncCard,
   ToleranceSettingsCard,
   SonarrMetadataCard,
   RadarrMetadataCard,
@@ -589,32 +590,19 @@ export default function SettingsPage() {
               />
             </TabsContent>
 
-            {/* Cache Tab */}
+            {/* Cache & Catalogue Tab */}
             <TabsContent value="cache" className="space-y-4">
+              <CatalogueSyncCard form={form} settings={settings} arrCredentials={arrCredentials} />
+
               <Card>
                 <CardHeader>
-                  <CardTitle>Cache-Einstellungen</CardTitle>
+                  <CardTitle>Metadaten-Cache</CardTitle>
                   <CardDescription>
-                    Der Cache speichert Daten temporär, um wiederholte Anfragen zu beschleunigen.
-                    Die TTL (Time-to-Live) bestimmt, wie lange Daten im Cache bleiben bevor sie neu
-                    geladen werden.
+                    Bestimmt, wie lange geladene Serien- und Film-Metadaten (TVDB/TMDB) im lokalen
+                    Cache zwischengespeichert werden.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  <div>
-                    <label className="text-sm font-medium">Such-Cache (Sekunden)</label>
-                    <Input
-                      type="number"
-                      value={getFieldValue("cache.ttl.search")}
-                      onChange={(e) => setFieldValue("cache.ttl.search", e.target.value)}
-                      className="mt-1"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Wie lange Suchergebnisse von der Mediathek zwischengespeichert werden.
-                      Standard: 3600 (1 Stunde). Niedrigere Werte = aktuellere Ergebnisse, mehr
-                      API-Anfragen.
-                    </p>
-                  </div>
                   <div>
                     <label className="text-sm font-medium">Metadaten-Cache (Sekunden)</label>
                     <Input
@@ -630,7 +618,7 @@ export default function SettingsPage() {
                   </div>
                   <div className="flex gap-2">
                     <Button
-                      onClick={() => handleSave(["cache.ttl.search", "cache.ttl.metadata"])}
+                      onClick={() => handleSave(["cache.ttl.metadata"])}
                       aria-disabled={isSaving}
                       aria-busy={isSaving}
                     >

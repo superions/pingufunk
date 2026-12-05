@@ -9,7 +9,7 @@ import { eligibleRenditionItem } from "./rendition-quality";
 import { recordDecision } from "@/server/decision-diagnostics";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/server/activity-log";
-import { mediathekSearchAdapter } from "@/providers/mediathek/search";
+import { mediathekSearchAdapter } from "@/catalogue/search";
 import { youtubeSearchAdapter, youtubeSearchContext } from "@/providers/youtube/search";
 import type { ApiResultItem } from "@/types";
 import type {

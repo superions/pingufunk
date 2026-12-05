@@ -18,12 +18,19 @@ export async function register() {
         const { startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh } =
           await import("@/services/youtube-catalogue");
         const { startInventorySync, stopInventorySync } = await import("@/inventory/sync");
+        const { startCatalogueSync, stopCatalogueSync } = await import("@/catalogue/sync");
+        const { startEnrichmentWorker, stopEnrichmentWorker } =
+          await import("@/server/enrichment-worker");
         installWorkerShutdownHandlers(async () => {
+          stopEnrichmentWorker();
           stopInventorySync();
+          await stopCatalogueSync();
           await stopYoutubeCatalogueRefresh();
         });
         startYoutubeCatalogueRefresh();
         startInventorySync();
+        startCatalogueSync();
+        startEnrichmentWorker();
         // Recovery happens inside the exclusive lease, never before acquisition.
         void startDownloadProcessing().catch(() => {
           console.error("[Download] Queue startup failed; a later enqueue can retry it");

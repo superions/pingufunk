@@ -3,6 +3,8 @@ import { prisma, databaseSizeBytes } from "@/lib/db";
 import { getToolCapabilities, unavailableToolCapabilities } from "@/server/tool-capabilities";
 import { boundedRuntimeRead, getSchemaReadiness, runtimeState } from "@/server/runtime-readiness";
 import { getInventorySyncStatus } from "@/inventory/sync";
+import { getCatalogueSyncStatus } from "@/catalogue/sync";
+import { getEnrichmentWorkerStatus } from "@/server/enrichment-worker";
 
 // GET /api/system - Get system information
 export async function GET() {
@@ -21,6 +23,7 @@ export async function GET() {
       tools,
       schema,
       inventory,
+      catalogue,
     ] = await boundedRuntimeRead(
       Promise.all([
         prisma.tvdbSeries.count(),
@@ -36,6 +39,7 @@ export async function GET() {
         toolsPromise,
         schemaPromise,
         getInventorySyncStatus().catch(() => undefined),
+        getCatalogueSyncStatus().catch(() => undefined),
       ])
     );
     if (!schema.ready) throw new Error("Runtime schema unavailable");
@@ -59,6 +63,8 @@ export async function GET() {
         },
         downloads: { completed, inQueue, failed },
         ...(inventory ? { inventory } : {}),
+        ...(catalogue ? { catalogue } : {}),
+        enrichment: getEnrichmentWorkerStatus(),
         uptime: process.uptime(),
       },
       { headers }

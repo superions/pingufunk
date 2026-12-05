@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
 import { recordDecision } from "@/server/decision-diagnostics";
 import { LRUCache } from "lru-cache";
-import { getSearchTTL } from "./cache";
 
 const MAX_BYTES = 1024 * 1024;
 const hosts = new Set([
@@ -453,7 +452,7 @@ async function readMp4MediaFacts(
         )
         .digest("hex");
       onVerifiedAsset?.(fingerprint);
-      const ttl = key ? Math.min(getSearchTTL(), 300) * 1000 : 0;
+      const ttl = key ? 300_000 : 0;
       if (key && validator && total && ttl > 0 && (facts.audioLanguage || facts.videoDimensions))
         proofs.set(key, {
           facts: structuredClone(facts),

@@ -142,14 +142,27 @@ export async function validatePostgresqlStructure(pg) {
     }
   }
   const indexes = await pg.$queryRaw`
-    SELECT c.relname AS table_name, i.indisunique AS unique, i.indisprimary AS primary,
-      (i.indpred IS NOT NULL OR i.indexprs IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready) AS unsupported,
+    SELECT c.relname AS table_name, ic.relname AS index_name, am.amname AS access_method,
+      i.indisunique AS unique, i.indisprimary AS primary,
+      (i.indpred IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready) AS invalid_or_partial,
+      (i.indexprs IS NOT NULL) AS is_expression,
+      pg_get_indexdef(i.indexrelid) AS index_def,
       ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(num,ord)
         JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.num ORDER BY k.ord) AS columns
     FROM pg_index i JOIN pg_class c ON c.oid=i.indrelid
+    JOIN pg_class ic ON ic.oid=i.indexrelid
+    JOIN pg_am am ON am.oid=ic.relam
     JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=current_schema() AND c.relname <> '_prisma_migrations'
   `;
+  const declaredExpressionIndexes = [
+    {
+      table_name: "CatalogueItem",
+      index_name: "CatalogueItem_fts_idx",
+      access_method: "gin",
+      requiredSubstring: "to_tsvector('german'::regconfig,",
+    },
+  ];
   const expectedIndexes = [];
   for (const model of models) {
     const pk = model.fields.filter((field) => field.isId).map((field) => field.name);
@@ -198,9 +211,25 @@ export async function validatePostgresqlStructure(pg) {
         })
       )
       .sort();
+  if (indexes.some((index) => index.invalid_or_partial)) throw new Error("PostgreSQL index drift");
+  const expressionIndexes = indexes.filter((index) => index.is_expression);
+  const regularIndexes = indexes.filter((index) => !index.is_expression);
+  const matchedExpressionIndexes = expressionIndexes.filter((index) =>
+    declaredExpressionIndexes.some(
+      (declared) =>
+        declared.table_name === index.table_name &&
+        declared.index_name === index.index_name &&
+        declared.access_method === index.access_method &&
+        !index.unique &&
+        !index.primary &&
+        typeof index.index_def === "string" &&
+        index.index_def.includes(declared.requiredSubstring)
+    )
+  );
   if (
-    indexes.some((index) => index.unsupported) ||
-    JSON.stringify(canonical(indexes)) !== JSON.stringify(canonical(expectedIndexes))
+    expressionIndexes.length !== declaredExpressionIndexes.length ||
+    matchedExpressionIndexes.length !== declaredExpressionIndexes.length ||
+    JSON.stringify(canonical(regularIndexes)) !== JSON.stringify(canonical(expectedIndexes))
   )
     throw new Error("PostgreSQL index drift");
   // PostgreSQL 18 also catalogs NOT NULL constraints. Validated entries are
