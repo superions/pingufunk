@@ -16,7 +16,7 @@ RUN --mount=type=cache,id=pingufunk-yarn-cache,target=/usr/local/share/.cache/ya
 
 # Build only the media CLI's required external libraries. Keep an actual APK
 # receipt for vulnerability/package coverage; the build key never leaves here.
-FROM node:26-alpine AS media-tools
+FROM alpine:3.25 AS media-tools
 RUN apk add --no-cache alpine-sdk openssl-dev x264-dev dav1d-dev zlib-dev nasm
 COPY docker/media-tools/APKBUILD /build/media-tools/APKBUILD
 WORKDIR /build/media-tools
@@ -39,13 +39,9 @@ RUN apk add --no-cache su-exec && chmod +x ./scripts/migrate-entrypoint.sh \
 ENTRYPOINT ["/app/scripts/migrate-entrypoint.sh"]
 CMD ["node", "/app/scripts/database-migrate.mjs"]
 
-# Stage 2: Builder
-FROM node:26-alpine AS builder
-WORKDIR /app
-
-# Copy dependencies
-COPY --from=deps /app/node_modules ./node_modules
-COPY --from=deps /app/generated ./generated
+# Stage 2: Builder — inherit /app/node_modules and /app/generated directly from deps
+# instead of duplicating ~970 MB across overlayfs stages.
+FROM deps AS builder
 COPY . .
 
 # Build the application

@@ -68,6 +68,16 @@ docker-compose*
 README.md
 *.md
 
+# Non-runtime documentation, planning, matrix and local QA outputs must not bust builder cache.
+docs
+todo
+test-matrix
+artwork
+output
+.husky
+.vitest
+*.tsbuildinfo
+
 # Only the migration/startup scripts belong in the production build context.
 scripts/*
 !scripts/resolve-database-url.mjs

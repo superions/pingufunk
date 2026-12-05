@@ -11,6 +11,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    runs-on: [self-hosted, linux, x64, ci-build]
+    outputs:
+      runtime_changed: ${{ steps.detect.outputs.runtime_changed }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect runtime scope
+        id: detect
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/ci-detect-scope.mjs
+
   checks:
     runs-on: [self-hosted, linux, x64, ci-build]
 
@@ -30,6 +48,8 @@ jobs:
         run: bash scripts/test/run.sh --tier fast --tier contract --strict
 
   postgresql-integration:
+    needs: [scope]
+    if: needs.scope.outputs.runtime_changed == 'true'
     runs-on: [self-hosted, linux, x64, ci-build]
     steps:
       - name: Checkout repository
@@ -49,6 +69,8 @@ jobs:
         run: bash scripts/test/run.sh --suite database.postgresql --strict
 
   container:
+    needs: [scope]
+    if: needs.scope.outputs.runtime_changed == 'true'
     runs-on: [self-hosted, linux, x64, ci-build]
     timeout-minutes: 45
     env:
@@ -64,13 +86,12 @@ jobs:
           fetch-depth: 0
 
       # The host builder keeps its cache across jobs; image tags are run-owned.
+      # Container smoke scripts run with pure Node built-ins (xml2js falls back to the built migrator image),
+      # avoiding a redundant host yarn install in this job.
       - name: Verify runner tools
         run: |
           bash scripts/tooling/verify-toolchain.sh
           docker buildx inspect default
-
-      - name: Install locked harness dependencies
-        run: yarn install --immutable
 
       - name: Build application image without publishing
         run: |
@@ -110,13 +131,12 @@ jobs:
         timeout-minutes: 10
         env:
           SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
           PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
         run: |
           set -euo pipefail
           pull_log="$(mktemp)"
           trap 'rm -f "$pull_log"' EXIT
-          for fixture in "$SONARR_IMAGE" "$RADARR_IMAGE" "$PROWLARR_IMAGE" "postgres:18-alpine"; do
+          for fixture in "$SONARR_IMAGE" "$PROWLARR_IMAGE" "postgres:18-alpine"; do
             if docker image inspect "$fixture" >/dev/null 2>&1; then
               echo "Cached locally: $fixture"
               continue
@@ -132,7 +152,6 @@ jobs:
       - name: Verify media and republished episodes on isolated consumers
         env:
           PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
           PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
         run: |
           set -euo pipefail
@@ -181,8 +200,8 @@ jobs:
           done
 
   export-public-source:
-    if: github.ref == 'refs/heads/main'
-    needs: [checks, postgresql-integration, container]
+    if: always() && github.ref == 'refs/heads/main' && needs.scope.result == 'success' && needs.checks.result == 'success' && (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') && (needs.container.result == 'success' || needs.container.result == 'skipped')
+    needs: [scope, checks, postgresql-integration, container]
     runs-on: [self-hosted, linux, x64, ci-build]
     steps:
       - uses: actions/checkout@v7
@@ -196,8 +215,8 @@ jobs:
         run: bash scripts/ci-export-github.sh
 
   publish-ghcr:
-    if: github.ref == 'refs/heads/main'
-    needs: [export-public-source, container]
+    if: github.ref == 'refs/heads/main' && needs.scope.outputs.runtime_changed == 'true'
+    needs: [scope, export-public-source, container]
     runs-on: [self-hosted, linux, x64, ci-build]
     steps:
       - uses: actions/checkout@v7

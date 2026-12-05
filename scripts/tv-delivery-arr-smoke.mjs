@@ -19,6 +19,7 @@ if (!["direct", "forwarded"].includes(transport))
   throw new Error("Owned direct/forwarded selection required");
 if (process.argv[3] && !republished) throw new Error("Unknown TV delivery scenario");
 process.env.PINGUFUNK_ARR_QA_TV_DELIVERY = "1";
+process.env.PINGUFUNK_ARR_QA_SKIP_RADARR = "1";
 let root, manifest;
 const removeSignalHandlers = disposeOnSignal(() => [root, manifest]);
 const fail = (message) => {
@@ -145,6 +146,7 @@ try {
     "matching.minDuration": "0",
     "download.quality": "best",
     "download.convertToMkv": "false",
+    "download.parallel.mp4": "8",
     "download.path": "/downloads",
   });
   docker(["restart", controller]); // Real cold process, not just a neutral RSS string assertion.

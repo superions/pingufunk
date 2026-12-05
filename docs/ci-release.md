@@ -21,10 +21,19 @@ Prisma-7-Clients (`generated/`), die Laufzeit-Adapter (`@prisma/adapter-pg`,
 Build außerhalb des Containers entfällt.
 Vor einer Veröffentlichung prüfen isolierte Tests SQLite und PostgreSQL sowie
 die Wiederentdeckung alter Folgen direkt und über Prowlarr **3-fach parallel**
-(`media-container-smoke.sh`, `direct`, `forwarded`, mit lokalem Image-Cache-Check
-und gebündelter Dateiprüfung). Überholte Läufe desselben Branches (inkl. `main`)
-werden per `cancel-in-progress: true` sofort abgebrochen, damit keine veralteten
-Commits die Runner-Queue blockieren.
+(`media-container-smoke.sh` mit parallelen SQLite-/PostgreSQL-Containern sowie
+`direct` und `forwarded` ohne ungenutztes Radarr, mit lokalem Image-Cache-Check
+und gebündelter Dateiprüfung). Der `container`-Job kommt ohne separates
+Host-`yarn install` aus (XML-Prüfung nutzt bei fehlendem lokalem `node_modules`
+das gebaute `migrator`-Image), `media-tools` baut auf `alpine:3.25` entkoppelt
+von Node-Patch-Releases und `builder` erbt `node_modules` direkt von `deps`.
+Der vorgeschaltete `scope`-Job (`scripts/ci-detect-scope.mjs`) überspringt
+`postgresql-integration`, `container` und `publish-ghcr` ausschließlich bei
+reinen Doku-/Planungs-/Skill-Änderungen mit nachweislich bestandenem
+Vorgänger-CI-Lauf (fail-open bei abgebrochenen oder ungeprüften Vorgängern);
+`checks` und auf `main` `export-public-source` laufen immer. Überholte Läufe
+desselben Branches (inkl. `main`) werden per `cancel-in-progress: true` sofort
+abgebrochen, damit keine veralteten Commits die Runner-Queue blockieren.
 
 Die ausführlichen nativen Import-, Qualitäts-, Migrations- und Rollbackprüfungen
 bleiben als manuell startbarer Forgejo-Workflow `Pingufunk extended integration`

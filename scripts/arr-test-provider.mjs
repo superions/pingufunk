@@ -1,5 +1,5 @@
 const nativeFetch = globalThis.fetch;
-import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, appendFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { setTimeout as delay } from "node:timers/promises";
@@ -107,6 +107,7 @@ const germanUrl = "https://fixture.akamaized.net/german.mp4";
 const frenchUrl = "https://fixture.akamaized.net/french.mp4";
 const ardId = Buffer.from("crid://example.invalid/synthetic/cdn-film").toString("base64url");
 const ardUrl = "https://media.example.invalid/synthetic/film-1080.mp4?edition=standard";
+let deliveryCache;
 globalThis.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
   if (programmeResponse) {
@@ -188,7 +189,17 @@ globalThis.fetch = async (input, init) => {
     tvDelivery &&
     /^https:\/\/rodlzdf-a\.akamaihd\.net\/synthetic\/delivery-\d{2}-\d{2}\.mp4$/.test(url.href)
   ) {
-    const file = readFileSync("/qa/delivery.mp4");
+    const stat = statSync("/qa/delivery.mp4");
+    const cacheKey = `${stat.mtimeMs}:${stat.size}`;
+    if (deliveryCache?.key !== cacheKey) {
+      const data = readFileSync("/qa/delivery.mp4");
+      deliveryCache = {
+        key: cacheKey,
+        data,
+        etag: `"${createHash("sha256").update(data).digest("hex")}"`,
+      };
+    }
+    const file = deliveryCache.data;
     const range = new Headers(init?.headers).get("Range");
     const statsPath = "/qa/delivery-source-stats.json";
     const stats = existsSync(statsPath)
@@ -198,11 +209,11 @@ globalThis.fetch = async (input, init) => {
     writeFileSync(statsPath, JSON.stringify(stats));
     const headers = {
       "Content-Type": "video/mp4",
-      ETag: `"${createHash("sha256").update(file).digest("hex")}"`,
+      ETag: deliveryCache.etag,
     };
     if (!range)
       return new Response(file, { headers: { ...headers, "Content-Length": String(file.length) } });
-    await delay(50); // Bounded async range probe latency without starving full-series RSS enrichment.
+    await delay(10); // Bounded async range probe latency without starving full-series RSS enrichment.
     const part = /^bytes=(\d+)-(\d+)$/.exec(range);
     if (!part) throw new Error("Owned exact bounded range required");
     const start = Number(part[1]),

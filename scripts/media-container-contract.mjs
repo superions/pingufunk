@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseStringPromise } from "xml2js";
 import { createHash, randomUUID } from "node:crypto";
 
 const container = process.argv[2];
@@ -28,7 +27,7 @@ function run(args, input) {
 if (
   !container ||
   !owner ||
-  !/^pingufunk-media-app-\d+-\d+$/.test(container) ||
+  !/^pingufunk-media-app-\d+-\d+(?:-(?:sqlite|postgresql))?$/.test(container) ||
   run([
     "inspect",
     "--format",
@@ -59,6 +58,39 @@ function request(endpoint, body, enqueueKey, expectedStatus) {
 }
 function rawRequest(url) {
   return run(["exec", container, "curl", "-fsS", "--max-time", "5", url]);
+}
+async function parseXml(xml) {
+  // Parse the actual producer with the same locked XML library used by this product;
+  // prefer local node_modules when present, otherwise use the tested migrator image
+  // so CI container jobs do not need a duplicate host yarn install.
+  try {
+    const { parseStringPromise } = await import("xml2js");
+    return await parseStringPromise(xml);
+  } catch (error) {
+    if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    const migratorImage = process.env.PINGUFUNK_SMOKE_MIGRATOR_IMAGE;
+    if (!migratorImage) throw error;
+    const code =
+      'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",(c)=>{s+=c;});process.stdin.on("end",async()=>{const {parseStringPromise}=await import("xml2js");console.log(JSON.stringify(await parseStringPromise(s)));});';
+    return JSON.parse(
+      run(
+        [
+          "run",
+          "--rm",
+          "-i",
+          "--network",
+          "none",
+          "--entrypoint",
+          "node",
+          migratorImage,
+          "--input-type=module",
+          "-e",
+          code,
+        ],
+        xml
+      )
+    );
+  }
 }
 function nzb(filename, duration, resolution = null) {
   const expected =
@@ -98,6 +130,57 @@ function readJob(id) {
   }
   throw lastError;
 }
+function readJobs(ids) {
+  const code = `const { createDatabaseClient } = await import('./scripts/create-prisma-client.mjs'); const { client: db } = createDatabaseClient(); try { const ids = JSON.parse(process.argv[1]); const rows = await db.download.findMany({ where: { id: { in: ids } } }); const out = Object.fromEntries(rows.map((row) => [row.id, { status: row.status, expectations: row.mediaExpectations, validation: row.mediaValidation, category: row.category, filePath: row.filePath }])); console.log(JSON.stringify(out)); } catch (error) { const code = /^P\\d{4}$/.test(error?.code ?? '') ? error.code : (error?.name || 'UnknownError').replace(/[^A-Za-z0-9_.-]/g, ''); console.error('Owned database read failed: ' + code); process.exitCode = 1; } finally { await db.$disconnect(); }`;
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return JSON.parse(
+        run(["exec", container, "node", "--input-type=module", "-e", code, JSON.stringify(ids)])
+      );
+    } catch (error) {
+      lastError = error;
+      if (attempt < 4 && !/container-stopped|P2025/.test(String(error?.message))) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastError;
+}
+async function waitForReady(timeoutMs = 30_000, endpoint = "api/download?mode=version") {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      request(endpoint);
+      return true;
+    } catch {
+      await delay(150);
+    }
+  }
+  return false;
+}
+async function waitForTerminal(id, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const slots = request("api?mode=history&limit=100").history.slots;
+    if (slots.some((slot) => slot.nzo_id === id)) break;
+    await delay(100);
+  }
+  return readJob(id);
+}
+function muxReady() {
+  return (
+    run([
+      "exec",
+      container,
+      "sh",
+      "-c",
+      "test -f /tmp/media-mux-ready && echo true || echo false",
+    ]).trim() === "true"
+  );
+}
 const terminalSnapshots = new Map();
 function assertCompletedDiagnosis(id, job) {
   const diagnosis = request(`api/downloads/${id}/diagnostics`);
@@ -124,11 +207,7 @@ let previousGuid;
 let keyedReceipt;
 for (const endpoint of ["api/newznab", "api/newznab/api"]) {
   const rss = rawRequest(`http://localhost:6767/${endpoint}?t=search&q=Synthetic&limit=1`);
-  // Parse the actual producer with the same XML library used by this product;
-  // this is not a hand-authored NZB or a string-only RSS success assertion.
-  // Next bundles this dependency; it is not a standalone Node module in the
-  // runner image. Parse in the harness's npm-ci environment instead.
-  const parsed = await parseStringPromise(rss);
+  const parsed = await parseXml(rss);
   const channel = parsed.rss.channel[0];
   if (channel.item?.length !== 1 || channel["newznab:response"][0].$.total !== "1")
     throw new Error("Source RSS count mismatch");
@@ -159,10 +238,7 @@ for (const endpoint of ["api/newznab", "api/newznab/api"]) {
     if (request("api?mode=addfile&cat=sonarr", body, key).nzo_ids[0] !== id)
       throw new Error("Lost-response acknowledgement created another transfer");
   }
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline && !["completed", "failed"].includes(readJob(id).status))
-    await delay(200);
-  const row = readJob(id);
+  const row = await waitForTerminal(id, 30_000);
   const expected = JSON.parse(row.expectations ?? "null");
   const facts = JSON.parse(row.validation ?? "null");
   const history = request("api?mode=history").history.slots.find((slot) => slot.nzo_id === id);
@@ -199,10 +275,7 @@ const labeledId = request(
   "api?mode=addfile&cat=sonarr",
   expectedNzb("audio-label.mp4", audioExpected, audioSource).body
 ).nzo_ids[0];
-const labelDeadline = Date.now() + 30_000;
-while (Date.now() < labelDeadline && !["completed", "failed"].includes(readJob(labeledId).status))
-  await delay(200);
-const labeled = readJob(labeledId);
+const labeled = await waitForTerminal(labeledId, 30_000);
 if (labeled.status !== "completed" || labeled.validation !== null || !labeled.filePath)
   throw new Error("Audio label fixture did not complete");
 const label = JSON.parse(
@@ -284,10 +357,7 @@ for (const [label, expected, filename, expectedTransport] of [
   if (added.status !== true || added.nzo_ids.length !== 1)
     throw new Error(`Fixture enqueue failed (${label})`);
   const id = added.nzo_ids[0];
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline && !["completed", "failed"].includes(readJob(id).status))
-    await delay(200);
-  const job = readJob(id);
+  const job = await waitForTerminal(id, 60_000);
   const stored = JSON.parse(job.expectations ?? "null");
   if (
     job.status !== "completed" ||
@@ -335,13 +405,7 @@ for (const [filename, duration, status, convert, resolution] of [
   if (added.status !== true || added.nzo_ids.length !== 1)
     throw new Error("Synthetic enqueue failed");
   const id = added.nzo_ids[0];
-  const deadline = Date.now() + 60_000;
-  let job;
-  do {
-    job = readJob(id);
-    if (["completed", "failed"].includes(job.status)) break;
-    await delay(250);
-  } while (Date.now() < deadline);
+  const job = await waitForTerminal(id, 60_000);
   if (
     job.status !== status ||
     job.expectations !== (fixture.expected === null ? null : JSON.stringify(fixture.expected)) ||
@@ -374,19 +438,11 @@ for (const [filename, duration, status, convert, resolution] of [
   terminalSnapshots.set(id, job);
 }
 run(["restart", container]);
-let restartReady = false;
-const restartDeadline = Date.now() + 30_000;
-do {
-  try {
-    request("api/download?mode=version");
-    restartReady = true;
-  } catch {
-    await delay(200);
-  }
-} while (!restartReady && Date.now() < restartDeadline);
-if (!restartReady) throw new Error("Disposable media runtime failed to restart");
+if (!(await waitForReady(30_000, "api/download?mode=version")))
+  throw new Error("Disposable media runtime failed to restart");
+const afterRestart = readJobs([...terminalSnapshots.keys()]);
 for (const [id, before] of terminalSnapshots) {
-  if (JSON.stringify(readJob(id)) !== JSON.stringify(before))
+  if (JSON.stringify(afterRestart[id]) !== JSON.stringify(before))
     throw new Error("Restart changed persisted terminal media facts");
 }
 if (!keyedReceipt) throw new Error("Keyed enqueue fixture missing");
@@ -423,9 +479,10 @@ function fileExists(file) {
     run([
       "exec",
       container,
-      "node",
-      "-e",
-      'console.log(require("node:fs").existsSync(process.argv[1]))',
+      "sh",
+      "-c",
+      'test -e "$1" && echo true || echo false',
+      "_",
       file,
     ]).trim() === "true"
   );
@@ -449,13 +506,7 @@ const failedEntry = [...terminalSnapshots].find(([, row]) => row.status === "fai
 const retried = request(`api/download?mode=history&name=retry&value=${failedEntry[0]}`);
 if (retried.status !== true || !retried.nzo_id || retried.nzo_id === failedEntry[0])
   throw new Error("Retry failed to create an independent job");
-const retryDeadline = Date.now() + 30_000;
-while (
-  Date.now() < retryDeadline &&
-  !["completed", "failed"].includes(readJob(retried.nzo_id).status)
-)
-  await delay(200);
-const retryRow = readJob(retried.nzo_id);
+const retryRow = await waitForTerminal(retried.nzo_id, 30_000);
 if (
   retryRow.status !== "failed" ||
   retryRow.validation !== null ||
@@ -475,10 +526,14 @@ run([
   "-e",
   'const fs=require("node:fs");fs.writeFileSync("/tmp/slow-next-mux","synthetic",{flag:"wx"});fs.chownSync("/tmp/slow-next-mux",Number(process.env.PUID),Number(process.env.PGID));',
 ]);
-const shutdownId = request("api?mode=addfile&cat=sonarr", nzb("slow-mux.mp4", 10).body).nzo_ids[0];
+const shutdownId = request("api?mode=addfile&cat=sonarr", nzb("slow-mux.mp4", 5).body).nzo_ids[0];
 const muxDeadline = Date.now() + 30_000;
 let actualMux = false;
-do {
+while (!actualMux && Date.now() < muxDeadline) {
+  if (!muxReady()) {
+    await delay(100);
+    continue;
+  }
   actualMux =
     run([
       "exec",
@@ -490,7 +545,7 @@ do {
       'const fs=require("node:fs");console.log(fs.existsSync("/tmp/media-mux-ready")&&fs.readdirSync("/proc").filter(x=>/^\\d+$/.test(x)).some(pid=>{try{const a=fs.readFileSync("/proc/"+pid+"/cmdline","utf8").split("\\0");const executable=a[0]==="/usr/bin/ffmpeg"||(/^\\/usr\\/bin\\/qemu-(x86_64|aarch64)$/.test(a[0])&&a[1]==="/usr/bin/ffmpeg"&&a[2]==="/usr/bin/ffmpeg");return executable&&a.includes("-re");}catch{return false}}));',
     ]).trim() === "true";
   if (!actualMux) await delay(100);
-} while (!actualMux && Date.now() < muxDeadline);
+}
 if (!actualMux || readJob(shutdownId).status !== "converting")
   throw new Error("Actual owned mux was not running before shutdown");
 const neighborBefore = run([
@@ -509,29 +564,19 @@ run(["stop", "--time", "15", container]);
 if (run(["inspect", "--format", "{{.State.ExitCode}}", container]).trim() !== "143")
   throw new Error("Writer did not drain through its controlled SIGTERM handler");
 run(["start", container]);
-let afterStopReady = false;
 const afterStopDeadline = Date.now() + 30_000;
-do {
-  try {
-    request("api?mode=version");
-    afterStopReady = true;
-  } catch {
-    await delay(200);
-  }
-} while (!afterStopReady && Date.now() < afterStopDeadline);
-if (!afterStopReady) throw new Error("Writer did not restart after mux shutdown");
+if (!(await waitForReady(30_000, "api?mode=version")))
+  throw new Error("Writer did not restart after mux shutdown");
 const shutRow = readJob(shutdownId);
 if (shutRow.status !== "failed" || shutRow.validation !== null)
   throw new Error(
     `Mux shutdown left status=${shutRow.status}; validation=${shutRow.validation === null ? "absent" : "present"}`
   );
-while (readJob(followingId).status === "queued" && Date.now() < afterStopDeadline) await delay(100);
-while (
-  !["completed", "failed"].includes(readJob(followingId).status) &&
-  Date.now() < afterStopDeadline
-)
-  await delay(100);
-if (readJob(followingId).status !== "completed" || !fileExists(readJob(followingId).filePath))
+const followingRow = await waitForTerminal(
+  followingId,
+  Math.max(1_000, afterStopDeadline - Date.now())
+);
+if (followingRow.status !== "completed" || !fileExists(followingRow.filePath))
   throw new Error("Following queue job lost progress after mux shutdown");
 if (
   run([
@@ -566,20 +611,13 @@ if (pgContainer) {
     "-e",
     'const fs=require("node:fs");fs.rmSync("/tmp/media-mux-ready",{force:true});fs.writeFileSync("/tmp/slow-next-mux","synthetic",{flag:"wx"});fs.chownSync("/tmp/slow-next-mux",Number(process.env.PUID),Number(process.env.PGID));',
   ]);
-  const interruptedFixture = nzb("slow-mux.mp4", 10);
+  const interruptedFixture = nzb("slow-mux.mp4", 5);
   const fixture = nzb("valid.mp4", 2);
   const interruptedId = request("api?mode=addfile&cat=sonarr", interruptedFixture.body).nzo_ids[0];
   const muxDeadline = Date.now() + 30_000;
   let ready = false;
   do {
-    ready =
-      run([
-        "exec",
-        container,
-        "node",
-        "-e",
-        'console.log(require("node:fs").existsSync("/tmp/media-mux-ready"))',
-      ]).trim() === "true";
+    ready = muxReady();
     if (!ready) await delay(100);
   } while (!ready && Date.now() < muxDeadline);
   if (!ready) throw new Error("Owned mux synchronization failed");
@@ -686,9 +724,8 @@ if (pgContainer) {
     );
   }
   console.log("Owned reconnect acknowledgement has one independently persisted PostgreSQL row");
-  const reconnectDeadline = Date.now() + 30_000;
-  while (Date.now() < reconnectDeadline && readJob(nextId).status !== "completed") await delay(200);
-  if (readJob(interruptedId).status !== "failed" || readJob(nextId).status !== "completed")
+  const nextRow = await waitForTerminal(nextId, 30_000);
+  if (readJob(interruptedId).status !== "failed" || nextRow.status !== "completed")
     throw new Error("Worker reconnect did not reconcile and drain safely");
   console.log("Owned PostgreSQL worker outage, failed-write pause and next-wakeup recovery passed");
 }
@@ -703,8 +740,9 @@ run([
   "-e",
   'const fs=require("node:fs");fs.rmSync("/tmp/media-mux-ready",{force:true});fs.writeFileSync("/tmp/slow-next-mux","synthetic",{flag:"wx"});fs.chownSync("/tmp/slow-next-mux",Number(process.env.PUID),Number(process.env.PGID));',
 ]);
-const plannedId = request("api?mode=addfile&cat=sonarr", nzb("slow-mux.mp4", 10).body).nzo_ids[0];
+const plannedId = request("api?mode=addfile&cat=sonarr", nzb("slow-mux.mp4", 5).body).nzo_ids[0];
 const plannedDeadline = Date.now() + 40_000;
+while (Date.now() < plannedDeadline && !muxReady()) await delay(100);
 while (Date.now() < plannedDeadline && readJob(plannedId).status !== "converting") await delay(100);
 if (readJob(plannedId).status !== "converting") throw new Error("Planned drain had no active mux");
 run(["kill", "--signal", "USR2", container]);
@@ -712,8 +750,7 @@ request("api/settings", JSON.stringify({ "download.convertToMkv": "false" }));
 const plannedNext = request("api?mode=addfile&cat=sonarr", nzb("valid.mp4", 2).body).nzo_ids[0];
 const waitingBefore = readJob(plannedNext);
 if (waitingBefore.status !== "queued") throw new Error("Planned drain started a later job");
-while (Date.now() < plannedDeadline && readJob(plannedId).status !== "completed") await delay(200);
-const plannedFile = readJob(plannedId);
+const plannedFile = await waitForTerminal(plannedId, Math.max(1_000, plannedDeadline - Date.now()));
 if (plannedFile.status !== "completed" || !fileExists(plannedFile.filePath))
   throw new Error("Planned drain lost its active media");
 let idle = false;
@@ -731,13 +768,18 @@ run(["stop", "--time", "15", container]);
 if (run(["inspect", "--format", "{{.State.ExitCode}}", container]).trim() !== "143")
   throw new Error("Planned update did not stop its idle writer cleanly");
 run(["start", container]);
-let resumed = false;
 const resumedDeadline = Date.now() + 40_000;
-while (Date.now() < resumedDeadline && !resumed) {
-  resumed = readJob(plannedNext).status === "completed";
-  if (!resumed) await delay(200);
-}
-if (!resumed || !fileExists(readJob(plannedNext).filePath) || !fileExists(plannedFile.filePath))
+if (!(await waitForReady(40_000, "api?mode=version")))
+  throw new Error("Planned update failed to restart");
+const plannedNextRow = await waitForTerminal(
+  plannedNext,
+  Math.max(1_000, resumedDeadline - Date.now())
+);
+if (
+  plannedNextRow.status !== "completed" ||
+  !fileExists(plannedNextRow.filePath) ||
+  !fileExists(plannedFile.filePath)
+)
   throw new Error("Planned update lost completed media or its queued successor");
 console.log(
   "Planned SIGUSR2 drain finished active mux, retained admission and resumed after idle restart"

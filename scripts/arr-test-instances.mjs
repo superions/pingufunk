@@ -271,15 +271,16 @@ async function up(onAllocated) {
       ))
   )
     throw new Error("Owned quality QA requires the bounded source-audio fixture");
+  const skipRadarr = process.env.PINGUFUNK_ARR_QA_SKIP_RADARR === "1" && !movieCorrelation;
+  const arrApps = skipRadarr ? ["sonarr", "prowlarr"] : ["sonarr", "radarr", "prowlarr"];
   const appImages = Object.fromEntries(
-    ["sonarr", "radarr", "prowlarr"].map((app) => [
+    arrApps.map((app) => [
       app,
       process.env[`PINGUFUNK_ARR_QA_${app.toUpperCase()}_IMAGE`] ??
         `lscr.io/linuxserver/${app}:latest`,
     ])
   );
-  for (const app of ["sonarr", "radarr", "prowlarr"])
-    docker(["image", "inspect", appImages[app], "--format", "{{.Id}}"]);
+  for (const app of arrApps) docker(["image", "inspect", appImages[app], "--format", "{{.Id}}"]);
   docker(["image", "inspect", runnerTag, "--format", "{{.Id}}"]);
   const migrator = docker(["image", "inspect", migratorTag, "--format", "{{.Id}}"]);
   const parent = resolve("downloads");
@@ -354,7 +355,7 @@ async function up(onAllocated) {
     ]);
     databaseUrl = `postgresql://pingufunk_media_qa@${name}/pingufunk_media_qa`;
   }
-  for (const app of ["sonarr", "radarr", "prowlarr"]) {
+  for (const app of arrApps) {
     const dir = join(root, app);
     mkdirSync(dir, { mode: 0o700 });
     writeFileSync(
@@ -496,27 +497,29 @@ async function up(onAllocated) {
     ...(youtube ? ["sh", "-ec", "export PINGUFUNK_BOOT_QUEUE=0; exec node server.js"] : []),
   ]);
   load(root);
-  for (const app of Object.keys(ports)) {
-    let ready = false;
-    for (let attempt = 0; attempt < 60; attempt++) {
-      try {
-        const status = await api(
-          root,
-          manifest,
-          app,
-          app === "pingufunk"
-            ? "/api/download?mode=queue"
-            : `/api/${app === "prowlarr" ? "v1" : "v3"}/system/status`
-        );
-        manifest.apps[app].version = status.version ?? "1.3.0";
-        ready = true;
-        break;
-      } catch {
-        await delay(1000);
+  await Promise.all(
+    Object.keys(manifest.apps).map(async (app) => {
+      let ready = false;
+      for (let attempt = 0; attempt < 120; attempt++) {
+        try {
+          const status = await api(
+            root,
+            manifest,
+            app,
+            app === "pingufunk"
+              ? "/api/download?mode=queue"
+              : `/api/${app === "prowlarr" ? "v1" : "v3"}/system/status`
+          );
+          manifest.apps[app].version = status.version ?? "1.3.0";
+          ready = true;
+          break;
+        } catch {
+          await delay(500);
+        }
       }
-    }
-    if (!ready) throw new Error(`Owned ${app} readiness failed; retained QA state at ${root}`);
-  }
+      if (!ready) throw new Error(`Owned ${app} readiness failed; retained QA state at ${root}`);
+    })
+  );
   if (movieCorrelation)
     await api(root, manifest, "pingufunk", "/api/settings", {
       "integration.radarr.enabled": "true",
@@ -633,7 +636,7 @@ async function bootstrap(root, manifest) {
   // Radarr's create forceSave still tests enabled definitions. Bootstrap disabled,
   // then explicitly enable interactive search via its supported update contract.
   // This does not turn an empty-feed validation error into a passing test.
-  for (const app of ["prowlarr", "radarr", "sonarr"]) {
+  for (const app of ["prowlarr", "radarr", "sonarr"].filter((name) => name in manifest.apps)) {
     const prefix = `/api/${app === "prowlarr" ? "v1" : "v3"}`;
     const schema = (await api(root, manifest, app, `${prefix}/indexer/schema`)).find(
       (row) => row.implementation === "Newznab"

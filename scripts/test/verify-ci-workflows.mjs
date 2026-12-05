@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Verifies Forgejo workflow references and toolchain convergence.
+// Verifies Forgejo workflow references, toolchain convergence and CI scope detection.
 
+import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+
+import { detectCiScope, hasPassingParentCiRun, isNonRuntimePath } from "../ci-detect-scope.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const workflowsDir = path.join(repoRoot, ".forgejo/workflows");
@@ -48,6 +51,153 @@ if (!ciContent.includes("scripts/test/run.sh --suite database.postgresql --stric
     ".forgejo/workflows/ci.yml: postgresql-integration job must run via scripts/test/run.sh --suite database.postgresql --strict"
   );
 }
+if (!ciContent.includes("node scripts/ci-detect-scope.mjs")) {
+  errors.push(".forgejo/workflows/ci.yml: scope job must run scripts/ci-detect-scope.mjs");
+}
+if (!ciContent.includes("needs.scope.outputs.runtime_changed == 'true'")) {
+  errors.push(
+    ".forgejo/workflows/ci.yml: heavy runtime jobs must gate on needs.scope.outputs.runtime_changed == 'true'"
+  );
+}
+if (
+  !ciContent.includes("needs.checks.result == 'success'") ||
+  !ciContent.includes("needs.container.result == 'skipped'")
+) {
+  errors.push(
+    ".forgejo/workflows/ci.yml: export-public-source must require passing checks and allow skipped runtime jobs on docs-only commits"
+  );
+}
+
+// Causal contract checks for scripts/ci-detect-scope.mjs
+for (const nonRuntime of [
+  "docs/ci-release.md",
+  "todo/release-hardening.md",
+  ".agents/skills/pingufunk-test-gates/SKILL.md",
+  "artwork/logo.svg",
+  "README.md",
+  "README.de.md",
+  "AGENTS.md",
+  "CONTRIBUTING.md",
+  "LICENSE",
+]) {
+  assert.equal(
+    isNonRuntimePath(nonRuntime),
+    true,
+    `Expected non-runtime classification for "${nonRuntime}"`
+  );
+}
+
+for (const runtime of [
+  "src/app/api/newznab/route.ts",
+  "Dockerfile",
+  ".dockerignore",
+  ".forgejo/workflows/ci.yml",
+  "docker/media-tools/APKBUILD",
+  "prisma/schema.prisma",
+  "scripts/media-container-smoke.sh",
+  "package.json",
+  "yarn.lock",
+  "test-matrix/domains/ci-container.json",
+  "tests/integration/postgresql-runtime.test.ts",
+  "data/shows.json",
+  "public/favicon.ico",
+  "../docs/escape.md",
+  "",
+]) {
+  assert.equal(
+    isNonRuntimePath(runtime),
+    false,
+    `Expected runtime classification for "${runtime}"`
+  );
+}
+
+const baseSha = "a".repeat(40);
+const headSha = "b".repeat(40);
+
+const docsPassingParent = await detectCiScope({
+  beforeSha: baseSha,
+  headSha,
+  gitDiffImpl: () => ["docs/ci-release.md", "todo/release-hardening.md"],
+  verifyParentRunImpl: async () => ({ ok: true, reason: "parent ci.yml succeeded" }),
+});
+assert.equal(docsPassingParent.runtimeChanged, false);
+
+const docsCancelledParent = await detectCiScope({
+  beforeSha: baseSha,
+  headSha,
+  gitDiffImpl: () => ["todo/release-hardening.md"],
+  verifyParentRunImpl: async () => ({
+    ok: false,
+    reason: "parent commit has no passing ci.yml run",
+  }),
+});
+assert.equal(
+  docsCancelledParent.runtimeChanged,
+  true,
+  "Docs-only push on top of an untested/cancelled parent commit must fail open"
+);
+
+const mixedScope = await detectCiScope({
+  beforeSha: baseSha,
+  headSha,
+  gitDiffImpl: () => ["docs/ci-release.md", "Dockerfile"],
+  verifyParentRunImpl: async () => ({ ok: true }),
+});
+assert.equal(mixedScope.runtimeChanged, true);
+
+const initialBranch = await detectCiScope({
+  beforeSha: "0".repeat(40),
+  headSha,
+  gitDiffImpl: () => ["docs/ci-release.md"],
+  verifyParentRunImpl: async () => ({ ok: true }),
+});
+assert.equal(initialBranch.runtimeChanged, true);
+
+const emptyDiff = await detectCiScope({
+  beforeSha: baseSha,
+  headSha,
+  gitDiffImpl: () => [],
+  verifyParentRunImpl: async () => ({ ok: true }),
+});
+assert.equal(emptyDiff.runtimeChanged, true);
+
+const unreachableParent = await detectCiScope({
+  beforeSha: baseSha,
+  headSha,
+  gitDiffImpl: () => {
+    throw new Error("unknown revision");
+  },
+  verifyParentRunImpl: async () => ({ ok: true }),
+});
+assert.equal(unreachableParent.runtimeChanged, true);
+
+const apiSuccess = await hasPassingParentCiRun({
+  serverUrl: "https://git.example.invalid",
+  repository: "owner/repo",
+  token: "synthetic-token",
+  beforeSha: baseSha,
+  fetchImpl: async () => ({
+    ok: true,
+    json: async () => ({
+      workflow_runs: [{ workflow_id: "ci.yml", commit_sha: baseSha, status: "success" }],
+    }),
+  }),
+});
+assert.equal(apiSuccess.ok, true);
+
+const apiCancelled = await hasPassingParentCiRun({
+  serverUrl: "https://git.example.invalid",
+  repository: "owner/repo",
+  token: "synthetic-token",
+  beforeSha: baseSha,
+  fetchImpl: async () => ({
+    ok: true,
+    json: async () => ({
+      workflow_runs: [{ workflow_id: "ci.yml", commit_sha: baseSha, status: "cancelled" }],
+    }),
+  }),
+});
+assert.equal(apiCancelled.ok, false);
 
 if (errors.length > 0) {
   console.error("CI workflow verification failed:");
@@ -55,4 +205,6 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`CI workflow verification passed (${workflowFiles.length} workflow(s) checked).`);
+console.log(
+  `CI workflow and scope verification passed (${workflowFiles.length} workflow(s) checked).`
+);
