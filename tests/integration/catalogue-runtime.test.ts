@@ -736,6 +736,37 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         )
       ).toEqual(["Clean Survivor"]);
 
+      // Regression: out-of-INT4 epoch/duration, non-finite size, and NUL bytes never fail PG upsert (22003 / 22021)
+      const boundaryBase = {
+        ...survivorBase,
+        topic: "BoundaryTopic",
+        title: "PG Safe\u0000Title",
+        description: "Clean\u0000Desc",
+        duration: 9_999_999_999,
+        size: Number.POSITIVE_INFINITY,
+        broadcastAt: 7_414_292_700,
+        catalogueUpdatedAt: 7_414_292_700,
+        urlVideo: "https://cdn.example.invalid/boundary.mp4",
+      };
+      const boundaryResult = await store.replaceAll([
+        { ...boundaryBase, id: catalogueEntryId(boundaryBase) },
+      ]);
+      expect(boundaryResult.itemCount).toBe(1);
+      const boundaryRows = await store.search({
+        queries: [{ fields: ["topic"], query: "BoundaryTopic" }],
+      });
+      expect(boundaryRows).toHaveLength(1);
+      if (backend === "postgresql") {
+        expect(boundaryRows[0]).toMatchObject({
+          title: "PG SafeTitle",
+          description: "CleanDesc",
+          duration: 2_147_483_647,
+          size: 0,
+          broadcastAt: 0,
+          catalogueUpdatedAt: 0,
+        });
+      }
+
       // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       const skippedWarm = await warmWantedInventoryEnrichment({ store });

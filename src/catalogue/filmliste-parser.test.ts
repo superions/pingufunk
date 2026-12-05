@@ -3,6 +3,8 @@ import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import {
   parseFilmlisteDuration,
+  parseFilmlisteHeaderDate,
+  parseFilmlisteJsonStream,
   parseFilmlisteXzStream,
   resolveCompactFilmlisteUrl,
   type FilmlisteParseStats,
@@ -195,5 +197,85 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
       }
     );
     expect(ipv6Ok.status).toBe(200);
+  });
+
+  it("sanitizes out-of-INT4 timestamps, durations, oversized sizes, and NUL bytes", async () => {
+    const json = [
+      "{",
+      '  "Filmliste": ["05.12.2026, 12:00", "05.12.2026, 10:00", "3", "MSearch", "id"],',
+      '  "X": ["ARD","Doku","Year 2204 Fallback","01.12.2026","20:15:00","00:45:00","900","Text\u0000Clean","https://cdn.ard.example/fallback.mp4","https://www.ardmediathek.de/1","","","","","","","7414292700","","DE","false"],',
+      '  "X": ["ARD","Doku","Year 2204 Both\u0000","13.12.2204","18:45:00","00:30:00","999999999999","Huge size + bogus future date","https://cdn.ard.example/both2204.mp4","https://www.ardmediathek.de/2","","","","","","","7414292700","","DE","false"],',
+      '  "X": ["ARD","Doku","Bogus Duration","01.12.2026","20:15:00","9999999999","100","Overflow duration","https://cdn.ard.example/overflow-dur.mp4","https://www.ardmediathek.de/3","","","","","","","1796152500","","DE","false"]',
+      "}",
+    ].join("\n");
+
+    const entries = [];
+    for await (const entry of parseFilmlisteJsonStream(
+      (async function* () {
+        yield json;
+      })(),
+      { minDurationSeconds: 120 }
+    )) {
+      entries.push(entry);
+    }
+
+    // Overflowing duration parses to 0 and is filtered out by minDurationSeconds=120.
+    expect(entries).toHaveLength(2);
+    // Out-of-INT4 datumL (7414292700) falls back to valid DD.MM.YYYY dateStr.
+    expect(entries[0]).toMatchObject({
+      title: "Year 2204 Fallback",
+      description: "TextClean",
+      broadcastAt: Math.floor(Date.UTC(2026, 11, 1, 20, 15, 0) / 1000),
+      size: 900 * 1024 * 1024,
+    });
+    // Year 2204 in both datumL and dateStr sanitizes to 0 (never overflows INT4 or clamps to 2038).
+    expect(entries[1]).toMatchObject({
+      title: "Year 2204 Both",
+      broadcastAt: 0,
+      size: 0,
+    });
+    expect(parseFilmlisteDuration("9999999999")).toBe(0);
+    expect(parseFilmlisteHeaderDate("13.12.2204, 18:45")).toBeNull();
+  });
+
+  it("terminates xz cleanly without unhandledRejection when the consumer aborts mid-stream", async () => {
+    const rows: string[] = [
+      "{",
+      '  "Filmliste": ["05.12.2026, 12:00", "05.12.2026, 10:00", "3", "MSearch", "id"],',
+    ];
+    for (let i = 0; i < 400; i++) {
+      const comma = i < 399 ? "," : "";
+      rows.push(
+        `  "X": ["ARD","Topic","Title ${i}","01.12.2026","20:15:00","00:30:00","400","${"x".repeat(256)}","https://cdn.ard.example/item-${i}.mp4","https://www.ardmediathek.de/${i}","","","","","","","1796152500","","DE","false"]${comma}`
+      );
+    }
+    rows.push("}");
+    const compressed = compressXz(rows.join("\n"));
+
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(
+        (async () => {
+          let seen = 0;
+          for await (const _entry of parseFilmlisteXzStream(Readable.from([compressed]), {
+            minDurationSeconds: 120,
+          })) {
+            seen++;
+            if (seen === 1) {
+              throw new Error("Simulated downstream store abort");
+            }
+          }
+        })()
+      ).rejects.toThrow("Simulated downstream store abort");
+      // Allow any async child close/SIGPIPE events to settle.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });

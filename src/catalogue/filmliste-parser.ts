@@ -6,6 +6,21 @@ import { catalogueEntryId, type CatalogueEntry } from "./types";
 
 const MAX_DECOMPRESSED_BYTES = 1024 * 1024 * 1024; // 1 GiB safety ceiling
 const DEFAULT_DECOMPRESS_TIMEOUT_MS = 5 * 60 * 1000;
+// Signed 32-bit integer ceiling matching PostgreSQL INT4 columns (duration, broadcastAt, catalogueUpdatedAt).
+const MAX_PG_INT32 = 2_147_483_647;
+// 10 TB in MiB — comfortably below Number.MAX_SAFE_INTEGER bytes and PostgreSQL BIGINT.
+const MAX_FILMLISTE_SIZE_MB = 10_000_000;
+
+function stripNul(value: string): string {
+  return value.includes("\0") ? value.replaceAll("\0", "") : value;
+}
+
+function normalizeEpochInt32(epochSeconds: number): number {
+  if (!Number.isSafeInteger(epochSeconds) || epochSeconds <= 0 || epochSeconds > MAX_PG_INT32) {
+    return 0;
+  }
+  return epochSeconds;
+}
 
 export interface FilmlisteParserOptions {
   /** Skip items shorter than this duration in seconds (0 disables duration filter). */
@@ -41,15 +56,20 @@ export function resolveCompactFilmlisteUrl(baseUrl: string, value: string): stri
 export function parseFilmlisteDuration(raw: string): number {
   const trimmed = raw.trim();
   if (!trimmed) return 0;
-  if (/^\d+$/.test(trimmed)) return Number(trimmed);
-  const parts = trimmed.split(":");
-  if (parts.length === 3 && parts.every((p) => /^\d+$/.test(p))) {
-    return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  let seconds = 0;
+  if (/^\d+$/.test(trimmed)) {
+    seconds = Number(trimmed);
+  } else {
+    const parts = trimmed.split(":");
+    if (parts.length === 3 && parts.every((p) => /^\d+$/.test(p))) {
+      seconds = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+    } else if (parts.length === 2 && parts.every((p) => /^\d+$/.test(p))) {
+      seconds = Number(parts[0]) * 60 + Number(parts[1]);
+    } else {
+      return 0;
+    }
   }
-  if (parts.length === 2 && parts.every((p) => /^\d+$/.test(p))) {
-    return Number(parts[0]) * 60 + Number(parts[1]);
-  }
-  return 0;
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= MAX_PG_INT32 ? seconds : 0;
 }
 
 /** Parse Filmliste header timestamp like `05.12.2026, 12:00` (UTC/local) to epoch seconds. */
@@ -58,14 +78,16 @@ export function parseFilmlisteHeaderDate(raw: string): number | null {
   if (!match) return null;
   const [, day, month, year, hour, minute] = match;
   const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+  if (!Number.isFinite(ms)) return null;
+  const epoch = normalizeEpochInt32(Math.floor(ms / 1000));
+  return epoch > 0 ? epoch : null;
 }
 
-/** Parse German date + time fields (`DD.MM.YYYY` + `HH:MM:SS`) to epoch seconds. */
+/** Parse German date + time fields (`DD.MM.YYYY` + `HH:MM:SS`) to INT4-safe epoch seconds. */
 function parseBroadcastDate(datumL: string, dateStr: string, timeStr: string): number {
   if (/^\d{8,12}$/.test(datumL.trim())) {
-    const parsed = Number(datumL.trim());
-    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+    const parsed = normalizeEpochInt32(Number(datumL.trim()));
+    if (parsed > 0) return parsed;
   }
   const dateMatch = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(dateStr.trim());
   if (!dateMatch) return 0;
@@ -75,7 +97,7 @@ function parseBroadcastDate(datumL: string, dateStr: string, timeStr: string): n
   const minute = timeMatch ? Number(timeMatch[2]) : 0;
   const second = timeMatch && timeMatch[3] ? Number(timeMatch[3]) : 0;
   const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), hour, minute, second);
-  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+  return Number.isFinite(ms) ? normalizeEpochInt32(Math.floor(ms / 1000)) : 0;
 }
 
 function parseFilmlisteRow(
@@ -89,15 +111,17 @@ function parseFilmlisteRow(
     stats.skippedMalformedRows++;
     return null;
   }
-  const channel = fields[0].trim() || state.lastChannel;
-  const topic = fields[1].trim() || state.lastTopic;
-  if (fields[0].trim()) state.lastChannel = channel;
-  if (fields[1].trim()) state.lastTopic = topic;
+  const rawChannel = stripNul(fields[0].trim());
+  const rawTopic = stripNul(fields[1].trim());
+  const channel = rawChannel || state.lastChannel;
+  const topic = rawTopic || state.lastTopic;
+  if (rawChannel) state.lastChannel = channel;
+  if (rawTopic) state.lastTopic = topic;
 
-  const title = fields[2].trim();
-  const urlVideo = fields[8].trim();
-  const urlVideoLow = resolveCompactFilmlisteUrl(urlVideo, fields[12] ?? "");
-  const urlVideoHd = resolveCompactFilmlisteUrl(urlVideo, fields[14] ?? "");
+  const title = stripNul(fields[2].trim());
+  const urlVideo = stripNul(fields[8].trim());
+  const urlVideoLow = stripNul(resolveCompactFilmlisteUrl(urlVideo, fields[12] ?? ""));
+  const urlVideoHd = stripNul(resolveCompactFilmlisteUrl(urlVideo, fields[14] ?? ""));
   if (!channel || !title || (!urlVideo && !urlVideoHd && !urlVideoLow)) {
     stats.skippedMalformedRows++;
     return null;
@@ -110,9 +134,12 @@ function parseFilmlisteRow(
   }
 
   const sizeMb = /^\d+$/.test((fields[6] ?? "").trim()) ? Number(fields[6].trim()) : 0;
-  const size = sizeMb > 0 ? sizeMb * 1024 * 1024 : 0;
-  const urlWebsite = (fields[9] ?? "").trim();
-  const urlSubtitle = (fields[10] ?? "").trim();
+  const size =
+    Number.isSafeInteger(sizeMb) && sizeMb > 0 && sizeMb <= MAX_FILMLISTE_SIZE_MB
+      ? sizeMb * 1024 * 1024
+      : 0;
+  const urlWebsite = stripNul((fields[9] ?? "").trim());
+  const urlSubtitle = stripNul((fields[10] ?? "").trim());
   const broadcastAt = parseBroadcastDate(fields[16] ?? "", fields[3] ?? "", fields[4] ?? "");
   const isNew = (fields[19] ?? "").trim().toLowerCase() === "true";
 
@@ -129,11 +156,11 @@ function parseFilmlisteRow(
     channel,
     topic,
     title,
-    description: (fields[7] ?? "").trim(),
+    description: stripNul((fields[7] ?? "").trim()),
     duration,
     size,
     broadcastAt,
-    catalogueUpdatedAt: state.catalogueUpdatedAt || broadcastAt,
+    catalogueUpdatedAt: normalizeEpochInt32(state.catalogueUpdatedAt) || broadcastAt,
     urlWebsite,
     urlVideo,
     urlVideoHd,
@@ -163,7 +190,9 @@ export async function* parseFilmlisteJsonStream(
   const state = {
     lastChannel: "",
     lastTopic: "",
-    catalogueUpdatedAt: options.fallbackTimestamp ?? Math.floor(Date.now() / 1000),
+    catalogueUpdatedAt: normalizeEpochInt32(
+      options.fallbackTimestamp ?? Math.floor(Date.now() / 1000)
+    ),
     headerParsed: false,
   };
 
@@ -366,6 +395,9 @@ export async function* parseFilmlisteXzStream(
       else resolve(code ?? 1);
     });
   });
+  // Attach a no-op rejection handler so early consumer aborts (generator.return() -> finally)
+  // never surface SIGPIPE/termination as a Node unhandledRejection before finally drains it.
+  exitPromise.catch(() => {});
 
   // Pipe compressed input into xz stdin without unhandled EPIPE crashes.
   let pipeError: unknown = null;
@@ -428,6 +460,7 @@ export async function* parseFilmlisteXzStream(
     }
   }
 
+  let completed = false;
   try {
     yield* parseFilmlisteJsonStream(boundedStdout(), options);
     await feedPromise;
@@ -440,14 +473,20 @@ export async function* parseFilmlisteXzStream(
       });
       throw new Error(`xz decompression failed with exit code ${exitCode}`);
     }
-  } catch (error) {
-    owned.terminate();
-    await feedPromise.catch(() => {});
-    await exitPromise.catch(() => {});
-    throw error;
+    completed = true;
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onParentAbort);
+    if (!completed) {
+      // Runs on both internal errors and external generator.return() (consumer throw/break),
+      // ensuring xz and its pipes terminate cleanly with zero unhandledRejection or child leak.
+      controller.abort();
+      child.stdin.destroy();
+      child.stdout.destroy();
+      owned.terminate();
+      await feedPromise.catch(() => {});
+      await exitPromise.catch(() => {});
+    }
     owned.dispose();
   }
 }

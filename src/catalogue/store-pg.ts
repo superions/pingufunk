@@ -73,28 +73,57 @@ function buildPgTsQuery(queries: CatalogueSearchQuery["queries"]): string | null
   return unique.map((token) => `${token}:*`).join(" & ");
 }
 
+const MAX_PG_INT32 = 2_147_483_647;
+const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
+
+function stripPgNul(value: string): string {
+  return value.includes("\0") ? value.replaceAll("\0", "") : value;
+}
+
+function toPgNonNegativeInt32(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const truncated = Math.trunc(value);
+  return truncated > MAX_PG_INT32 ? MAX_PG_INT32 : truncated;
+}
+
+function toPgEpochInt32(value: number): number {
+  // Reject bogus future timestamps beyond signed 32-bit Unix epoch (e.g. year 2204) as unknown (0)
+  // rather than clamping to 2038 and polluting newest-first catalogue ordering.
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const truncated = Math.trunc(value);
+  return truncated > MAX_PG_INT32 ? 0 : truncated;
+}
+
+function toPgNonNegativeBigInt(value: number): bigint {
+  if (!Number.isFinite(value) || value <= 0) return 0n;
+  const truncated = Math.trunc(value);
+  if (!Number.isSafeInteger(truncated)) return 0n;
+  const asBigInt = BigInt(truncated);
+  return asBigInt > MAX_PG_BIGINT ? MAX_PG_BIGINT : asBigInt;
+}
+
 async function upsertBatch(entries: CatalogueEntry[], generation: number): Promise<void> {
   if (entries.length === 0) return;
   const deduped = [...new Map(entries.map((entry) => [entry.id, entry])).values()];
   const values = deduped.map(
     (entry) =>
       Prisma.sql`(
-      ${entry.id},
-      ${entry.channel},
-      ${entry.topic},
-      ${entry.title},
-      ${entry.description},
-      ${entry.duration}::integer,
-      ${BigInt(Math.max(0, Math.trunc(entry.size)))}::bigint,
-      ${entry.broadcastAt}::integer,
-      ${entry.catalogueUpdatedAt}::integer,
-      ${entry.urlWebsite},
-      ${entry.urlVideo},
-      ${entry.urlVideoHd},
-      ${entry.urlVideoLow},
-      ${entry.urlSubtitle},
+      ${stripPgNul(entry.id)},
+      ${stripPgNul(entry.channel)},
+      ${stripPgNul(entry.topic)},
+      ${stripPgNul(entry.title)},
+      ${stripPgNul(entry.description)},
+      ${toPgNonNegativeInt32(entry.duration)}::integer,
+      ${toPgNonNegativeBigInt(entry.size)}::bigint,
+      ${toPgEpochInt32(entry.broadcastAt)}::integer,
+      ${toPgEpochInt32(entry.catalogueUpdatedAt)}::integer,
+      ${stripPgNul(entry.urlWebsite)},
+      ${stripPgNul(entry.urlVideo)},
+      ${stripPgNul(entry.urlVideoHd)},
+      ${stripPgNul(entry.urlVideoLow)},
+      ${stripPgNul(entry.urlSubtitle)},
       ${entry.isNew}::boolean,
-      ${generation}::integer
+      ${toPgNonNegativeInt32(generation)}::integer
     )`
   );
   await prisma.$executeRaw(Prisma.sql`
