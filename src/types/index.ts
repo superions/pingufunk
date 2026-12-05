@@ -66,7 +66,7 @@ export interface ApiResultItem {
   /** Transient adapter proof, never accepted from raw MediathekView fields. */
   arteVerifiedVideoId?: string;
   /** Server-only exact-rendition proof; untrusted catalogue fields never supply this. */
-  sourceAudioEvidence?: import("@/lib/media-expectations").SourceAudioEvidence;
+  sourceAudioEvidence?: import("@/sources/types").SourceAudioEvidence;
   /** Bounded MP4 metadata windows/version, never accepted from raw catalogue fields. */
   sourceAssetFingerprint?: string;
   /** Preserve shipped rendition identity when better evidence adds release labels. */

@@ -6,7 +6,7 @@ import {
   assertLocalFileSafeForRemoval,
   UnsafeDownloadPathError,
 } from "@/lib/download-paths";
-import { readPersistedMediaExpectations } from "@/lib/media-expectations";
+import { readPersistedJobSpec, isPairedProgrammeJobSpec } from "@/lib/job-spec";
 import { jobDiagnosisSchema, type JobDiagnosis } from "@/lib/job-diagnostics";
 import { boundedRuntimeRead } from "@/server/runtime-readiness";
 import { diagnoseArrImport } from "./arr-import-diagnostics";
@@ -70,7 +70,7 @@ async function inspectJob(id: string): Promise<JobDiagnosis | null> {
   // Import is independent: a native Arr move can legitimately remove our local file.
   let expected;
   try {
-    expected = readPersistedMediaExpectations(row.mediaExpectations);
+    expected = readPersistedJobSpec(row.mediaExpectations);
   } catch {
     diagnosis.import = { state: "conflicting", reason: "file_mismatch" };
     return jobDiagnosisSchema.parse(diagnosis);
@@ -78,7 +78,11 @@ async function inspectJob(id: string): Promise<JobDiagnosis | null> {
   diagnosis.import = await diagnoseArrImport(
     id,
     row.category,
-    expected?.version === 7 ? expected.sourceProgramme : undefined
+    isPairedProgrammeJobSpec(expected) &&
+      expected?.programmeBinding &&
+      "targets" in expected.programmeBinding
+      ? expected.programmeBinding
+      : undefined
   );
   diagnosis.checkedAt = Date.now();
   return jobDiagnosisSchema.parse(diagnosis);

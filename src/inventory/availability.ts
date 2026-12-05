@@ -6,7 +6,7 @@ import {
   type CatalogueStore,
 } from "@/catalogue/types";
 import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
-import { youtubeSearchAdapter } from "@/providers/youtube/search";
+import { youtubeSearchAdapter } from "@/sources/youtube/search";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "./store";
 import type { ApiResultItem } from "@/types";
 

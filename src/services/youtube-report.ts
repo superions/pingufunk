@@ -14,7 +14,7 @@ import { youtubeReportSchema, type YoutubeReport } from "@/lib/youtube-report";
 import { getShowInfoByTvdbId } from "./shows";
 import { getRadarrMovie } from "./radarr-provider";
 import { getMovieInfoByTmdbId } from "./tmdb";
-import { movieSourceTitle } from "./movie-matcher";
+import { movieSourceTitle } from "@/matching/pipeline";
 import {
   readYoutubeCatalogueIndex,
   assertYoutubeCatalogueRevision,

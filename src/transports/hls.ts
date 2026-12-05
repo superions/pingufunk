@@ -1,11 +1,11 @@
 import path from "node:path";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { getStreamHeight, srfUrnFromUrl, isStreamingUrl } from "@/lib/stream-url";
-import { downloadHlsStream } from "@/server/ytdlp";
 import { SourceDownloadError } from "@/server/download-failure";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { arteSource, isArteHls } from "@/sources/arte";
-import { verifyProgrammeDownload } from "@/providers/mediathek/programme";
+import { downloadHlsStream } from "./hls-downloader";
+import { verifyProgrammeDownload } from "./programme";
 
 const streamErrors = new Set([
   "Stream download interrupted",
@@ -28,7 +28,7 @@ function streamFailure(value: string | undefined): string {
     : "HLS download failed";
 }
 
-/** Streaming transfer owns playlist resolution and muxing, independently of direct HTTP. */
+/** HLS streaming transport owning playlist resolution and local FFmpeg muxing. */
 export const hlsDownloadAdapter: SourceDownloadAdapter = {
   async transfer(source, context) {
     if (source.family !== "hls" || !isStreamingUrl(source.url))

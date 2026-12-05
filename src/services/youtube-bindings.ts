@@ -17,7 +17,7 @@ import { readYoutubeCatalogueIndex, assertYoutubeCatalogueRevision } from "./you
 import { getShowInfoByTvdbId } from "./shows";
 import { getRadarrMovie } from "./radarr-provider";
 import { getMovieInfoByTmdbId } from "./tmdb";
-import { movieSourceTitle } from "./movie-matcher";
+import { movieSourceTitle } from "@/matching/title-normalize";
 import type { ApiResultItem, TvdbData } from "@/types";
 
 type Index = Awaited<ReturnType<typeof readYoutubeCatalogueIndex>>;

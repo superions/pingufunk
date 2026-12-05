@@ -1,4 +1,4 @@
-import { readYoutubeMetadata } from "@/server/ytdlp";
+import { readYoutubeMetadata } from "./metadata";
 import {
   youtubeInput,
   youtubeVideoId,

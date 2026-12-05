@@ -4,7 +4,7 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isProbeableMp4 } from "@/lib/mp4-audio-language";
 import { isArdProgressiveMp4 } from "@/sources/ard";
 import { enrichSourceAudio, mediaSourceIdentity, verifySourceAudio } from "@/sources/registry";
-import { generateMovieRssItems } from "./newznab";
+import { generateMovieRssItems } from "./newznab-xml";
 import { decodeMediaExpectations, generateFakeNzb } from "./nzb-release";
 import { parseNzbContent } from "./download";
 
@@ -113,25 +113,28 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
     expect(rss.link).toBe(urls[index]);
     const query = new URL(rss.enclosure.url, "http://localhost").searchParams;
     const expected = decodeMediaExpectations(query.get("encodedExpectations")!);
-    expect(expected).toMatchObject({
-      audio: null,
-      sourceAudio: {
-        provider: "ard_media",
-        videoId: id,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(urls[index]),
-      },
-      resolution: { width: dimensions[index][0], height: dimensions[index][1] },
+    expect(expected).toEqual({
+      schema: "job_spec_v1",
+      transport: "mp4",
+      audioLanguage: "de",
     });
     expect(
       parseNzbContent(
         generateFakeNzb({ title: rss.title, url: urls[index], mediaExpectations: expected })
       )
     ).toEqual({ title: rss.title, url: urls[index], mediaExpectations: expected });
-    if (!("sourceAudio" in expected) || !expected.sourceAudio) throw new Error("Missing evidence");
     await expect(
-      verifySourceAudio(expected.sourceAudio, urls[index], new HttpRequestBudget())
-    ).resolves.toEqual(expected.sourceAudio);
+      verifySourceAudio(
+        {
+          provider: "ard_media",
+          videoId: id,
+          language: "de",
+          mediaIdentity: mediaSourceIdentity(urls[index]),
+        },
+        urls[index],
+        new HttpRequestBudget()
+      )
+    ).resolves.toMatchObject({ provider: "ard_media", videoId: id, language: "de" });
   }
   expect(fetch).toHaveBeenCalledTimes(4);
   expect(item).not.toHaveProperty("audioLanguage");

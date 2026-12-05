@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readYoutubeMediaMetadata } from "@/server/ytdlp";
+import { readYoutubeMediaMetadata } from "./metadata";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { youtubeChannelId, youtubeVideoId } from "@/lib/youtube-catalogue";
 import { youtubeSelectionSchema, type YoutubeSelection } from "@/lib/youtube-source";

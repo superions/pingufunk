@@ -1,19 +1,18 @@
 import path from "node:path";
 import * as fs from "node:fs/promises";
-import { resolveYoutubeMedia } from "./resolve";
+import { resolveYoutubeMedia } from "@/sources/youtube/resolve";
 import { youtubeSourceReferenceSchema } from "@/lib/youtube-source";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { SourceDownloadError, transferFailureMessage } from "@/server/download-failure";
 import { downloadFile } from "@/server/download-transfer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
-/** Source-only resolution and mux. The existing worker owns lease, completion and cleanup. */
+/** YouTube dual-stream transport and local FFmpeg mux. */
 export const youtubeDownloadAdapter: SourceDownloadAdapter = {
   async transfer(value, context) {
     const source = youtubeSourceReferenceSchema.parse(value);
     context.signal.throwIfAborted();
     const { getFfmpegPath, mergeVideoAudio } = await import("@/server/ffmpeg");
-    // Missing tooling is a closed capability failure, never a runtime installer.
     await fs.access(getFfmpegPath());
     const resolved = await resolveYoutubeMedia(source, context.signal, source.selection);
     const extension = "." + (await context.getContainer());
@@ -37,8 +36,6 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
             speed
           ),
         context.signal,
-        // Same 10 MiB request bound as the pinned yt-dlp YouTube extractor.
-        // A single full-file HTTP request can be throttled by the source CDN.
         { chunkSize: 10 * 1024 * 1024 }
       );
       if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);

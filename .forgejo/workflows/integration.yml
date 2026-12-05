@@ -155,11 +155,6 @@ jobs:
         run: |
           PINGUFUNK_SMOKE_ROLLBACK_IMAGE="$(docker image inspect "$PINGUFUNK_SQLITE_ROLLBACK_IMAGE" --format '{{.Id}}')" bash scripts/sqlite-container-smoke.sh
 
-      - name: Verify explicit TV source review and real worker on both backends
-        run: |
-          bash scripts/tv-review-container-smoke.sh sqlite
-          bash scripts/tv-review-container-smoke.sh postgresql
-
       - name: Remove only this run image tags
         if: always()
         run: |

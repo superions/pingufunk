@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { getFfmpegPath } from "./ffmpeg";
 import { getFfprobePath } from "./tool-paths";
-import { getConfiguredYtdlpPath } from "./ytdlp";
+import { getConfiguredYtdlpPath } from "./ytdlp-binary";
 import { readBoundedProcess, type ProcessReadState } from "./bounded-process";
 
 export interface ToolCapability {

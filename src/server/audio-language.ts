@@ -1,22 +1,23 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isGermanLanguageCode } from "@/lib/language-policy";
-import { sourceAudioExpectation, type MediaExpectations } from "@/lib/media-expectations";
+import type { JobSpec } from "@/lib/job-spec";
 import { readBoundedProcess } from "./bounded-process";
 import { getFfprobePath } from "./tool-paths";
 import type { WorkerLease } from "./worker-lease";
 
-/** Correct only a proven German single-track label; never gate the transfer on media contents. */
+/**
+ * Losslessly tag single-track German audio (`und` -> `deu`) using the frozen JobSpec.audioLanguage.
+ * Never performs a second live broadcaster API re-check after download and never gates completion.
+ */
 export async function correctAudioLanguage(
   file: string,
   jobDirectory: string,
-  sourceUrl: string,
-  expectations: MediaExpectations | null,
+  _sourceUrl: string,
+  spec: JobSpec | null,
   lease: WorkerLease
 ): Promise<void> {
-  const expected = sourceAudioExpectation(expectations);
-  if (expected?.language !== "de") return;
+  if (!spec?.audioLanguage || !isGermanLanguageCode(spec.audioLanguage)) return;
   lease.checkTransfer();
   const probe = getFfprobePath();
   if (!path.isAbsolute(probe)) return;
@@ -61,8 +62,6 @@ export async function correctAudioLanguage(
 
   let temporary: string | undefined;
   try {
-    const { verifySourceAudio } = await import("@/sources/registry");
-    await verifySourceAudio(expected, sourceUrl, new HttpRequestBudget(), lease.signal);
     lease.checkTransfer();
     temporary = await fs.mkdtemp(path.join(jobDirectory, ".audio-language-"));
     const output = path.join(temporary, "media" + path.extname(file));

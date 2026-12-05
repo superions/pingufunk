@@ -1,7 +1,23 @@
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { SourceAvailability } from "@/lib/content-dates";
-import type { SourceAudioEvidence } from "@/lib/media-expectations";
+import type { YoutubeSelection } from "@/lib/youtube-source";
 import type { ApiResultItem } from "@/types";
+
+export type SourceAudioEvidence =
+  | {
+      provider: "ard_media" | "arte_hbbtv";
+      videoId: string;
+      language: string;
+      mediaIdentity: string;
+    }
+  | {
+      provider: "youtube";
+      videoId: string;
+      channelId: string;
+      language: string;
+      mediaIdentity: string;
+      selection: YoutubeSelection;
+    };
 
 export type SourceModuleId = "ard" | "arte" | "srf" | "youtube" | "generic";
 

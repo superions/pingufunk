@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchSonarrEpisodes, sonarrDurationCheck } from "./sonarr-matcher";
+import { matchSonarrEpisodes, sonarrDurationCheck } from "@/matching/pipeline";
 import type { ApiResultItem, TvdbData } from "@/types";
 import { withDecisionDiagnostics } from "@/server/decision-diagnostics";
 
@@ -218,19 +218,7 @@ describe("identity before duration/identity stamping", () => {
       { duration: 200 },
     ])
       expect(matchSonarrEpisodes(base, [{ ...source, ...override }], 300, 10)).toEqual([]);
-    expect(
-      matchSonarrEpisodes(
-        base,
-        [{ ...source, duration: 200 }],
-        300,
-        10,
-        undefined,
-        false,
-        false,
-        [],
-        true
-      )
-    ).toEqual([]);
+    expect(matchSonarrEpisodes(base, [{ ...source, duration: 200 }], 300, 10)).toEqual([]);
     expect(
       matchSonarrEpisodes({ ...base, sonarrVerifiedCoordinates: [] }, [source], 300, 10)
     ).toEqual([]);
@@ -246,38 +234,16 @@ describe("identity before duration/identity stamping", () => {
       )
     ).toEqual([]);
   });
-  it("exposes only uniquely coordinate-bound duration conflicts for explicit review, not RSS acceptance", () => {
+  it("rejects out-of-tolerance duration candidates cleanly without manual runtime-override flags", () => {
     const pending = {
       ...show,
       episodes: [{ ...show.episodes[0], name: "TBA", runtime: 50, aired: new Date("2099-01-01") }],
     };
     const candidate = { ...item, title: "Source title (S02/E03)", duration: 3540 };
     expect(matchSonarrEpisodes(pending, [candidate], 300, 15)).toEqual([]);
-    const review = (overrides: Partial<ApiResultItem> = {}) =>
-      matchSonarrEpisodes(
-        pending,
-        [{ ...candidate, ...overrides }],
-        300,
-        15,
-        undefined,
-        false,
-        false,
-        [],
-        true
-      );
-    expect(review()).toEqual([
-      expect.objectContaining({ runtimeConflict: true, episode: pending.episodes[0] }),
-    ]);
-    for (const invalid of [
-      { topic: "Unrelated series" },
-      { title: "Source title" },
-      { title: "Source title (S02/E04)" },
-      { title: "Trailer (S02/E03)" },
-      { duration: 0 },
-      { duration: NaN },
-    ])
-      expect(review(invalid)).toEqual([]);
-    expect(review({ duration: 3450 })[0].runtimeConflict).toBeUndefined();
+    expect(matchSonarrEpisodes(pending, [{ ...candidate, duration: 3450 }], 300, 15)).toHaveLength(
+      1
+    );
   });
   it("never uses duration to select one of two same-title episodes", () => {
     const ambiguous = {

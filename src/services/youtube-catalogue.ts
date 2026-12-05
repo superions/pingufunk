@@ -4,11 +4,8 @@ import seedData from "../../data/youtube-sources.json";
 import { prisma } from "@/lib/db";
 import { clearSettingsCache } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
-import { readYoutubeMetadata, YoutubeMetadataError } from "@/server/ytdlp";
-import {
-  readYoutubeCataloguePage,
-  type YoutubeCatalogueChecks,
-} from "@/providers/youtube/catalogue";
+import { readYoutubeMetadata, YoutubeMetadataError } from "@/sources/youtube/metadata";
+import { readYoutubeCataloguePage, type YoutubeCatalogueChecks } from "@/sources/youtube/catalogue";
 import {
   YOUTUBE_ENABLED_KEY,
   YOUTUBE_INDEX_KEY,

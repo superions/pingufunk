@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   EpisodeType,
   type ApiResultItem,
@@ -5,19 +6,13 @@ import {
   type TvdbEpisode,
   type MatchedEpisodeInfo,
 } from "@/types";
-import { selectRenditions, itemForRendition, renditionSelector } from "./rendition-quality";
+import { buildReleaseJobSpec, serializeJobSpec } from "@/lib/job-spec";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
-import { generateFakeNzb } from "./nzb-release";
-import { programmeRenditionVerified, releaseMediaExpectations } from "./release-media-expectations";
-import { formatTitle, generateTitle } from "./newznab";
-import { createHash } from "node:crypto";
-import { parseNzbContent } from "./nzb-release";
-import { serializeMediaExpectations } from "@/lib/media-expectations";
+import { selectRenditions, itemForRendition, renditionSelector } from "./rendition-quality";
+import { generateFakeNzb, parseNzbContent } from "./nzb-release";
+import { formatTitle, generateTitle } from "./release-title";
 
-/** Canonical enqueue payload, not NZB transport timestamps. A fresh search after
- * reload can acknowledge the same intent when the actual job payload is unchanged.
- * Hashing stays server-side so HTTP UI needs no SubtleCrypto or second parser.
- */
+/** Canonical enqueue payload, not NZB transport timestamps. */
 export function uiNzbFingerprints(downloads: UiNzbDownloads): UiNzbDownloads {
   return Object.fromEntries(
     Object.entries(downloads).map(([quality, body]) => {
@@ -33,7 +28,7 @@ export function uiNzbFingerprints(downloads: UiNzbDownloads): UiNzbDownloads {
               release.title,
               release.mediaExpectations === undefined
                 ? null
-                : serializeMediaExpectations(release.mediaExpectations),
+                : serializeJobSpec(release.mediaExpectations),
             ])
           )
           .digest("hex"),
@@ -42,40 +37,44 @@ export function uiNzbFingerprints(downloads: UiNzbDownloads): UiNzbDownloads {
   );
 }
 
-/** Opaque server-authored releases; the browser never invents an expectation or XML.
- * Only a verified episode owner supplies metadata runtime; generic browsing stays unknown.
- */
+/** Opaque server-authored releases emitting flat job_spec_v1. */
 export function createUiNzbDownloads(
   item: ApiResultItem,
   hlsEnabled: boolean,
   episode?: Pick<TvdbEpisode, "runtime">,
   match?: MatchedEpisodeInfo
 ): UiNzbDownloads {
-  // Unbound UI filenames retain their convention; explicit targets share the native title owner.
   const title = `${item.topic} - ${item.title}`.replace(/[<>:"/\\|?*]/g, "_");
   const downloads: UiNzbDownloads = {};
   for (const rendition of selectRenditions(item, "all", hlsEnabled)) {
     const { url } = rendition;
     const key = renditionSelector(rendition);
     if (downloads[key]) continue;
-    if (match?.mediathekProgramme && !programmeRenditionVerified(item, url)) continue;
     const selected = itemForRendition(item, rendition);
+    const identity = mediaSourceIdentity(
+      url,
+      "sourceRef" in rendition ? rendition.sourceRef : undefined
+    );
+    const metadataDurationSeconds = match?.pairedEpisodes
+      ? match.pairedEpisodes.reduce((sum, ep) => sum + (ep.runtime ?? 0) * 60, 0)
+      : episode?.runtime
+        ? episode.runtime * 60
+        : undefined;
     downloads[key] = generateFakeNzb({
       title: match?.mediathekProgramme
         ? formatTitle(generateTitle(match, rendition.quality, EpisodeType.Standard))
         : title,
       url,
-      mediaExpectations: releaseMediaExpectations(
-        // A proof for one rendition must not become an expectation for another.
-        selected.sourceAudioEvidence &&
-          selected.sourceAudioEvidence.mediaIdentity !==
-            mediaSourceIdentity(url, "sourceRef" in rendition ? rendition.sourceRef : undefined)
+      mediaExpectations: buildReleaseJobSpec(
+        selected.sourceAudioEvidence && selected.sourceAudioEvidence.mediaIdentity !== identity
           ? { ...selected, sourceAudioEvidence: undefined, audioLanguage: undefined }
           : selected,
-        episode?.runtime ?? null,
         url,
-        episode ? "series" : "unknown",
-        match
+        {
+          renditionIdentity: identity,
+          ...(match?.mediathekProgramme ? { programmeBinding: match.mediathekProgramme } : {}),
+          ...(metadataDurationSeconds ? { metadataDurationSeconds } : {}),
+        }
       ),
     });
   }

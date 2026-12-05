@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { parseSystemInformation } from "./system-information";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { describeError, logger, redactContext, redactText } from "./logger";
@@ -112,4 +113,54 @@ it("bounds the activity ring buffer to 100 redacted events and serves filtered /
     outcome: "partial",
     errorCode: "sonarr_unavailable",
   });
+});
+
+it("parseSystemInformation accepts parallel worker concurrency totals (e.g. 4+1+1=6) and rejects invalid bounds", () => {
+  const validPayload = {
+    version: { node: "v24.13.0", ffmpeg: "7.1", ffprobe: "7.1", ytdlp: "2026.01.01" },
+    capabilities: {
+      ffmpeg: { state: "ok", version: "7.1" },
+      ffprobe: { state: "ok", version: "7.1" },
+      ytdlp: { state: "ok", version: "2026.01.01" },
+    },
+    database: {
+      sizeBytes: 1024,
+      shows: 1,
+      episodes: 2,
+      configEntries: 5,
+      historicalMetadata: true,
+    },
+    downloads: { completed: 1, inQueue: 0, failed: 0 },
+    runtime: {
+      liveness: "alive",
+      schema: { ready: true, state: "compatible" },
+      writesEnabled: true,
+      worker: {
+        state: "idle",
+        configuredConcurrency: 6,
+        exclusiveOwnership: "held",
+      },
+    },
+    uptime: 42,
+  };
+
+  expect(parseSystemInformation(validPayload)?.runtime.worker.configuredConcurrency).toBe(6);
+  expect(
+    parseSystemInformation({
+      ...validPayload,
+      runtime: {
+        ...validPayload.runtime,
+        worker: { ...validPayload.runtime.worker, configuredConcurrency: 0 },
+      },
+    })
+  ).toBeNull();
+  expect(
+    parseSystemInformation({
+      ...validPayload,
+      runtime: {
+        ...validPayload.runtime,
+        worker: { ...validPayload.runtime.worker, configuredConcurrency: 49 },
+      },
+    })
+  ).toBeNull();
 });

@@ -14,7 +14,7 @@ import {
   getValidationRss,
   isMovieCategoryRequest,
   parseNewznabCategoryIds,
-} from "@/services/newznab";
+} from "@/services/newznab-xml";
 import type { TmdbMovieData, TvSearchContext } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { withIndexerUrl } from "@/lib/indexer-url";

@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { parseStringPromise } from "xml2js";
 import type { ApiResultItem, TvSearchContext } from "@/types";
-import { convertItemsToRss, generateGenericRssItems, generateRssItems } from "@/services/newznab";
+import {
+  convertItemsToRss,
+  generateGenericRssItems,
+  generateRssItems,
+} from "@/services/newznab-xml";
 import { parseNzbContent } from "@/services/download";
 import { GET as downloadNzb } from "./fake_nzb_download/route";
 import { GET as GETApiAlias } from "./api/route";
@@ -211,15 +215,9 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
     );
     const content = await nzbResponse.text();
     const mediaExpectations = {
-      version: 3,
-      mediaKind: "unknown",
-      durations: {
-        source: { seconds: 5400, provenance: "source_catalogue", tolerancePercent: 10 },
-        metadata: null,
-      },
-      sourceAudio: null,
-      audio: null,
-      resolution: null,
+      schema: "job_spec_v1",
+      transport: "mp4",
+      audioLanguage: null,
     };
     expect(parseNzbContent(content)).toEqual({
       title: release.title,
@@ -378,15 +376,9 @@ describe("Newznab indexer validation", () => {
     expect(nzbContent).toContain(`<!-- ${encodedTitle} -->`);
     expect(nzbContent).toContain(Buffer.from(source.url_video).toString("base64"));
     const mediaExpectations = {
-      version: 3,
-      mediaKind: "unknown",
-      durations: {
-        source: { seconds: 2700, provenance: "source_catalogue", tolerancePercent: 10 },
-        metadata: null,
-      },
-      sourceAudio: null,
-      audio: null,
-      resolution: null,
+      schema: "job_spec_v1",
+      transport: "mp4",
+      audioLanguage: null,
     };
     expect(parseNzbContent(nzbContent)).toEqual({
       title: release.title,
@@ -471,15 +463,9 @@ describe("Newznab indexer validation", () => {
       expect(encodedTitle).toBe(Buffer.from(title, "utf-8").toString("base64"));
       expect(downloadResponse.status).toBe(200);
       const mediaExpectations = {
-        version: 3,
-        mediaKind: "series",
-        durations: {
-          source: { seconds: 2700, provenance: "source_catalogue", tolerancePercent: 10 },
-          metadata: { seconds: 2700, provenance: "episode_metadata", tolerancePercent: 10 },
-        },
-        sourceAudio: null,
-        audio: null,
-        resolution: null,
+        schema: "job_spec_v1",
+        transport: "mp4",
+        audioLanguage: null,
       };
       expect(parsed).toEqual({ title, url: source.url_video, mediaExpectations });
       expect(queueResponse.status).toBe(200);

@@ -2,7 +2,7 @@
 
 import type { CatalogueMetadata } from "@/lib/catalogue-metadata";
 
-import { useState, useRef } from "react";
+import { useState, useEffect } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,22 +15,6 @@ import { SearchCoverageNotice } from "@/components/search-coverage-notice";
 import { enqueueUiNzb, UiEnqueueError, type UiEnqueueRequest } from "@/lib/ui-enqueue";
 import { UncertainEnqueue } from "@/components/uncertain-enqueue";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
-import {
-  AlertDialog,
-  AlertDialogContent,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogCancel,
-  AlertDialogAction,
-} from "@/components/ui/alert-dialog";
-import type {
-  TvReviewPreview,
-  TvReviewSummary,
-  TvReviewSelector,
-} from "@/services/tv-source-review";
-import { submitTvReview } from "@/lib/tv-review-client";
 
 interface SearchResult extends CatalogueMetadata {
   id: string;
@@ -47,7 +31,6 @@ interface SearchResult extends CatalogueMetadata {
   category?: "movie" | "tv" | "unknown";
   nzbDownloads: UiNzbDownloads;
   nzbFingerprints: UiNzbDownloads;
-  tvReview?: TvReviewSummary;
 }
 
 export default function SearchPage() {
@@ -66,13 +49,19 @@ export default function SearchPage() {
   const [uncertain, setUncertain] = useState<{ id: string; request: UiEnqueueRequest } | null>(
     null
   );
-  const [preview, setPreview] = useState<TvReviewPreview | null>(null);
-  const [confirming, setConfirming] = useState(false);
-  const [reviewError, setReviewError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
-  const [renditions, setRenditions] = useState<Record<string, TvReviewSelector["rendition"]>>({});
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const [renditions, setRenditions] = useState<Record<string, keyof UiNzbDownloads>>({});
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const initial = new URLSearchParams(window.location.search).get("q")?.trim();
+    if (initial && initial.length >= 2) {
+      setSearchQuery(initial);
+      void search(initial);
+    }
+    // Run only once on mount to support deep links from /shows.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSearch = async () => {
     setDownloadError(null);
@@ -82,43 +71,35 @@ export default function SearchPage() {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
-      handleSearch();
+      void handleSearch();
+    }
+  };
+
+  const submitDownload = async (id: string, request: UiEnqueueRequest, newIntent = false) => {
+    setDownloadError(null);
+    setConfirmation(null);
+    setDownloadingIds((prev) => new Set(prev).add(id));
+
+    try {
+      await enqueueUiNzb(request, newIntent);
+      setUncertain(null);
+      setConfirmation("Download wurde in die Warteschlange eingereiht.");
+    } catch (error) {
+      setUncertain({ id, request });
+      setDownloadError(
+        error instanceof UiEnqueueError ? error.message : "Auftrag nicht bestätigt. Queue prüfen."
+      );
+    } finally {
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
   const handleDownload = async (result: SearchResult) => {
-    if (result.tvReview?.runtimeConflict) {
-      setDownloadError(null);
-      setConfirmation(null);
-      setReviewError(null);
-      setDownloadingIds((prev) => new Set(prev).add(result.id));
-      try {
-        const selector = {
-          ...result.tvReview.selector,
-          rendition: renditions[result.id] ?? result.tvReview.selector.rendition,
-        };
-        const response = await fetch(
-          `/api/tv-source-review?selector=${encodeURIComponent(JSON.stringify(selector))}`,
-          { cache: "no-store", signal: AbortSignal.timeout(25_000) }
-        );
-        if (!response.ok) throw new Error("Quelle nicht verifiziert");
-        const next = (await response.json()) as TvReviewPreview;
-        if (!next.runtimeConflict) throw new Error("Konflikt inzwischen geändert");
-        setPreview(next);
-      } catch {
-        setDownloadError(
-          "Diese Fassung konnte nicht frisch verifiziert werden. Erneut suchen oder eine andere Rendition prüfen; keine Freigabe erteilt."
-        );
-      } finally {
-        setDownloadingIds((prev) => {
-          const next = new Set(prev);
-          next.delete(result.id);
-          return next;
-        });
-      }
-      return;
-    }
-    const keys = Object.keys(result.nzbDownloads) as TvReviewSelector["rendition"][];
+    const keys = Object.keys(result.nzbDownloads) as Array<keyof UiNzbDownloads>;
     const quality =
       renditions[result.id] && keys.includes(renditions[result.id])
         ? renditions[result.id]
@@ -134,282 +115,147 @@ export default function SearchPage() {
       category,
     });
   };
-  const submitDownload = async (id: string, request: UiEnqueueRequest, newIntent = false) => {
-    setDownloadError(null);
-    setDownloadingIds((prev) => new Set(prev).add(id));
-
-    try {
-      await enqueueUiNzb(request, newIntent);
-      setUncertain(null);
-    } catch (error) {
-      setUncertain({ id, request });
-      setDownloadError(
-        error instanceof UiEnqueueError ? error.message : "Auftrag nicht bestätigt. Queue prüfen."
-      );
-    } finally {
-      setDownloadingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(id);
-        return next;
-      });
-    }
-  };
-
-  const confirmSource = async (event: React.MouseEvent) => {
-    event.preventDefault();
-    if (!preview || confirming) return;
-    setConfirming(true);
-    setReviewError(null);
-    try {
-      const result = await submitTvReview(preview);
-      setConfirmation(
-        `Einzelauftrag bestätigt: ${result.id} (${result.status}). Dies ist noch kein Download- oder Importabschluss.`
-      );
-      setPreview(null);
-    } catch {
-      setReviewError(
-        "Nicht bestätigt oder Quelle geändert. Queue prüfen. Erneute Bestätigung verwendet dieselbe Entscheidung und erzeugt keinen zweiten Auftrag. Bei geändertem Beleg abbrechen und erneut suchen."
-      );
-    } finally {
-      setConfirming(false);
-    }
-  };
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      {/* Header */}
       <div>
         <h1 className="text-2xl font-bold">Suche</h1>
-        <p className="text-muted-foreground text-sm">Durchsuche die Mediatheken</p>
+        <p className="text-muted-foreground text-sm">
+          Suche direkt im lokalen Mediathek-Katalog und den aktivierten Quellen
+        </p>
       </div>
 
-      {/* Search Input */}
       <Card>
         <CardHeader>
-          <CardTitle>Mediathek durchsuchen</CardTitle>
+          <CardTitle className="text-lg">Mediathek durchsuchen</CardTitle>
         </CardHeader>
         <CardContent>
           <div className="flex gap-2">
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-                placeholder="Suchbegriff eingeben..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="pl-10"
-              />
-            </div>
-            <Button onClick={handleSearch} disabled={isSearching}>
+            <Input
+              placeholder="Titel, Thema oder Sendung eingeben..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className="flex-1"
+              aria-label="Suchbegriff"
+            />
+            <Button onClick={() => void handleSearch()} disabled={isSearching}>
+              <Search className="w-4 h-4 mr-2" />
               {isSearching ? "Suche..." : "Suchen"}
             </Button>
           </div>
+          {searchError && (
+            <p role="alert" className="text-sm text-destructive mt-2">
+              {searchError}
+            </p>
+          )}
+          {downloadError && (
+            <p role="alert" className="text-sm text-destructive mt-2">
+              {downloadError}
+            </p>
+          )}
+          {confirmation && (
+            <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">
+              {confirmation}
+            </p>
+          )}
+          {uncertain && (
+            <div className="mt-3">
+              <UncertainEnqueue
+                busy={downloadingIds.has(uncertain.id)}
+                retry={() => void submitDownload(uncertain.id, uncertain.request, false)}
+                startNew={() => void submitDownload(uncertain.id, uncertain.request, true)}
+              />
+            </div>
+          )}
         </CardContent>
       </Card>
 
-      {(searchError || downloadError) && (
-        <p role="alert" className="text-sm text-destructive">
-          {searchError || downloadError}
-        </p>
-      )}
-      {downloadError && uncertain && (
-        <UncertainEnqueue
-          busy={downloadingIds.has(uncertain.id)}
-          retry={() => submitDownload(uncertain.id, uncertain.request)}
-          startNew={() => submitDownload(uncertain.id, uncertain.request, true)}
-        />
-      )}
-      {confirmation && (
-        <p role="status" className="text-sm">
-          {confirmation}
-        </p>
-      )}
-      <AlertDialog
-        open={preview !== null}
-        onOpenChange={(open) => {
-          if (!open && !confirming) setPreview(null);
-        }}
-      >
-        <AlertDialogContent
-          onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            cancelRef.current?.focus();
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault();
-            returnFocus.current?.focus();
-          }}
-        >
-          <AlertDialogHeader>
-            <AlertDialogTitle>Geprüfte Einzelquelle freigeben</AlertDialogTitle>
-            <AlertDialogDescription>
-              Nur der Laufzeitkonflikt dieses konkreten Auftrags wird ausgenommen. Keine
-              automatische Ausnahme, keine Änderung der globalen Toleranz oder von Sonarr-Profilen.
-              Sprache, Auflösung, Quelllaufzeit und tatsächliche Datei werden weiterhin geprüft.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {preview && (
-            <div className="space-y-2 text-sm break-words">
-              <p className="font-medium">{preview.title}</p>
-              <p>
-                Quelle: {formatDuration(preview.sourceSeconds)} ({preview.sourceSeconds} s)
-              </p>
-              <p>
-                Episodenmetadaten: {formatDuration(preview.metadataSeconds)} (
-                {preview.metadataSeconds} s)
-              </p>
-              <p>Unveränderte Serientoleranz: ±{preview.tolerancePercent} %</p>
-              <p>
-                Geprüfte Rendition: {preview.width} × {preview.height}, Ton: {preview.language}
-              </p>
-              <p>
-                Der normale Sonarr-/Prowlarr-Grab bleibt gesperrt. Die Bestätigung reiht einen
-                Download in Kategorie sonarr ein; Sonarr entscheidet anschließend über den Import.
-              </p>
-            </div>
-          )}
-          {reviewError && (
-            <p role="alert" className="text-sm text-destructive">
-              {reviewError}
-            </p>
-          )}
-          <AlertDialogFooter>
-            <AlertDialogCancel ref={cancelRef} disabled={confirming}>
-              Abbrechen
-            </AlertDialogCancel>
-            <AlertDialogAction onClick={confirmSource} disabled={confirming}>
-              {confirming ? "Wird frisch geprüft…" : "Diese Quelle einmal freigeben"}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {coverage && <SearchCoverageNotice coverage={coverage} />}
 
-      {/* Search Results */}
-      <SearchCoverageNotice coverage={coverage} />
-      {submittedQuery && !isSearching && <DecisionDiagnosis report={diagnostics} />}
-      {searchResults.length > 0 && (
+      {diagnostics && <DecisionDiagnosis report={diagnostics} />}
+
+      {submittedQuery && !isSearching && searchResults.length === 0 && !searchError && (
         <Card>
-          <CardHeader>
-            <CardTitle>{searchResults.length} Ergebnisse</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {searchResults.map((result) => (
-              <Card key={result.id} className="p-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <Badge variant="outline" className="text-xs">
-                        {result.channel}
-                      </Badge>
-                      <span className="text-sm text-muted-foreground">{result.topic}</span>
-                      {result.category === "movie" && (
-                        <Badge className="text-xs bg-violet-600">Film</Badge>
-                      )}
-                      {result.category === "tv" && (
-                        <Badge className="text-xs bg-sky-600">Serie</Badge>
-                      )}
-                      {result.title.includes("Gebärdensprache") && (
-                        <Badge className="text-xs bg-purple-600">DGS</Badge>
-                      )}
-                      {(result.title.includes("Audiodeskription") ||
-                        result.title.includes("Hörfassung")) && (
-                        <Badge className="text-xs bg-blue-600">AD</Badge>
-                      )}
-                      {result.title.includes("Untertitel") && (
-                        <Badge className="text-xs bg-green-600">UT</Badge>
-                      )}
-                    </div>
-                    <h3 className="font-medium">{result.title}</h3>
-                    {result.description && (
-                      <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
-                        {result.description}
-                      </p>
-                    )}
-                    <p className="text-sm text-muted-foreground mt-2">
-                      {formatDate(result.timestamp)} &bull; {formatDuration(result.duration)} &bull;{" "}
-                      {formatSize(result.size)}
-                    </p>
-                    {result.tvReview?.runtimeConflict && (
-                      <p className="text-sm mt-2 text-amber-600 dark:text-amber-400">
-                        Laufzeitkonflikt: Quelle {formatDuration(result.tvReview.sourceSeconds)},
-                        Metadaten {formatDuration(result.tvReview.metadataSeconds)}, Toleranz ±
-                        {result.tvReview.tolerancePercent} %. Automatischer Download gesperrt.
-                      </p>
-                    )}
-                  </div>
-                  {(result.tvReview?.runtimeConflict ||
-                    Object.keys(result.nzbDownloads).length > 1) && (
-                    <select
-                      aria-label={`Rendition für ${result.title}`}
-                      className="border rounded bg-background text-sm p-1"
-                      value={
-                        renditions[result.id] ??
-                        (result.tvReview?.runtimeConflict
-                          ? result.tvReview.selector.rendition
-                          : Object.keys(result.nzbDownloads)[0])
-                      }
-                      onChange={(event) =>
-                        setRenditions((prev) => ({
-                          ...prev,
-                          [result.id]: event.target.value as TvReviewSelector["rendition"],
-                        }))
-                      }
-                    >
-                      {(result.tvReview?.runtimeConflict
-                        ? result.tvReview.availableRenditions
-                        : (Object.keys(result.nzbDownloads) as TvReviewSelector["rendition"][])
-                      ).map((key) => (
-                        <option key={key} value={key}>
-                          {result.tvReview?.renditionLabels?.[key] ??
-                            (["hd", "sd", "low"].includes(key) ? key.toUpperCase() : key)}
-                          {result.tvReview?.runtimeConflict ? "-Quelle prüfen" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <Button
-                    size="sm"
-                    onClick={(event) => {
-                      returnFocus.current = event.currentTarget;
-                      void handleDownload(result);
-                    }}
-                    disabled={
-                      downloadingIds.has(result.id) ||
-                      (result.tvReview?.runtimeConflict &&
-                        result.tvReview.availableRenditions.length === 0) ||
-                      (!result.tvReview?.runtimeConflict &&
-                        Object.keys(result.nzbDownloads).length === 0)
-                    }
-                  >
-                    <Download className="w-4 h-4 mr-1" />
-                    {downloadingIds.has(result.id)
-                      ? "Prüfe…"
-                      : result.tvReview?.runtimeConflict
-                        ? result.tvReview.availableRenditions.length
-                          ? "Quelle prüfen"
-                          : "Medienbeleg noch offen – erneut suchen"
-                        : "Download"}
-                  </Button>
-                </div>
-              </Card>
-            ))}
+          <CardContent className="p-8 text-center text-muted-foreground">
+            Keine Ergebnisse für &quot;{submittedQuery}&quot; gefunden.
           </CardContent>
         </Card>
       )}
 
-      {/* Empty State */}
-      {!isSearching &&
-        !searchError &&
-        coverage?.complete &&
-        coverage.sources.some((source) => source.state === "complete") &&
-        searchResults.length === 0 &&
-        submittedQuery && (
-          <Card>
-            <CardContent className="py-8 text-center text-muted-foreground">
-              Keine nutzbaren Ergebnisse im abgerufenen Suchfenster für &quot;{submittedQuery}&quot;
-            </CardContent>
-          </Card>
-        )}
+      {searchResults.length > 0 && (
+        <div className="space-y-3">
+          <div className="text-sm text-muted-foreground">
+            {searchResults.length} Ergebnis(se) für &quot;{submittedQuery}&quot;
+          </div>
+          {searchResults.map((result) => {
+            const renditionKeys = Object.keys(result.nzbDownloads) as Array<keyof UiNzbDownloads>;
+            const selectedKey =
+              renditions[result.id] && renditionKeys.includes(renditions[result.id])
+                ? renditions[result.id]
+                : renditionKeys[0];
+            const isDownloading = downloadingIds.has(result.id);
+
+            return (
+              <Card key={result.id}>
+                <CardContent className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                  <div className="space-y-1 flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline">{result.channel}</Badge>
+                      <span className="text-xs text-muted-foreground">{result.topic}</span>
+                      {result.category && result.category !== "unknown" && (
+                        <Badge variant="secondary">
+                          {result.category === "movie" ? "Film" : "Serie"}
+                        </Badge>
+                      )}
+                    </div>
+                    <h3 className="font-semibold text-base truncate">{result.title}</h3>
+                    {result.description && (
+                      <p className="text-xs text-muted-foreground line-clamp-2">
+                        {result.description}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-3 text-xs text-muted-foreground pt-1">
+                      <span>Dauer: {formatDuration(result.duration)}</span>
+                      {result.size > 0 && <span>Größe: {formatSize(result.size)}</span>}
+                      <span>Datum: {formatDate(result.timestamp)}</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {renditionKeys.length > 1 && (
+                      <select
+                        aria-label={`Qualität für ${result.title}`}
+                        className="h-9 rounded-md border border-input bg-background px-2 text-xs"
+                        value={selectedKey ?? ""}
+                        onChange={(e) =>
+                          setRenditions((prev) => ({
+                            ...prev,
+                            [result.id]: e.target.value as keyof UiNzbDownloads,
+                          }))
+                        }
+                      >
+                        {renditionKeys.map((key) => (
+                          <option key={key} value={key}>
+                            {key}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <Button
+                      size="sm"
+                      onClick={() => void handleDownload(result)}
+                      disabled={isDownloading || renditionKeys.length === 0}
+                    >
+                      <Download className="w-4 h-4 mr-1.5" />
+                      {isDownloading ? "Startet..." : "Herunterladen"}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

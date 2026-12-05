@@ -5,7 +5,7 @@ import {
   youtubeWatchUrl,
   type YoutubeSourceReference,
 } from "@/lib/youtube-source";
-import type { SourceAudioEvidence } from "@/lib/media-expectations";
+import type { SourceAudioEvidence } from "@/sources/types";
 export function youtubeMediaIdentity(source: YoutubeSourceReference): string {
   return createHash("sha256").update(youtubeRenditionIdentity(source)).digest("hex");
 }

@@ -268,7 +268,7 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
       `git branch` enthält nur `main` und ggf. aktive ungemergte Arbeitsbranches;
       kein ungemergter Commit ging verloren.
 
-- [ ] **A0.5 — `MediaValidation`-Altlasten aus Code, UI-Diagnose und Dokumentation entfernen.**
+- [x] **A0.5 — `MediaValidation`-Altlasten aus Code, UI-Diagnose und Dokumentation entfernen.**
       Voraussetzung: `A0.1`. Owner: `src/services/job-diagnostics.ts`,
       `src/lib/job-diagnostics.ts`, `src/lib/decision-diagnostics.ts`,
       `src/components/decision-diagnosis.tsx`, `src/components/job-diagnosis.tsx`,
@@ -371,7 +371,7 @@ nachvollziehbar — in den Logs und direkt in `/logs`.
       und Query-Tokens im Log-Output zuverlässig durch `[REDACTED]` ersetzt werden,
       während Fehlerursachen (Zod-Pfad, HTTP-Status, Timeout) sichtbar bleiben.
 
-- [ ] **A1.2 — Arr-/Newznab-/Worker-Diagnose-Ringpuffer in `/logs` und HTTP-200/503-Vertrag bereinigen.**
+- [x] **A1.2 — Arr-/Newznab-/Worker-Diagnose-Ringpuffer in `/logs` und HTTP-200/503-Vertrag bereinigen.**
       Voraussetzung: `A1.1`. Owner: neu `src/server/activity-log.ts`,
       neu `src/app/api/diagnostics/route.ts`, `src/app/logs/page.tsx`,
       `src/app/api/newznab/route.ts`, `src/services/sab-api.ts`,
@@ -464,7 +464,7 @@ Datenbank verankern.
       Metadaten-Reads ohne DB-Write-Fehler; `validatePostgresqlStructure`,
       `checkSqliteSchema` und `db-schema.test.ts` sind grün.
 
-- [ ] **A2.2 — Persistenten Read-Only-Bestands-Snapshot (`src/inventory/`) aus Sonarr & Radarr implementieren.**
+- [x] **A2.2 — Persistenten Read-Only-Bestands-Snapshot (`src/inventory/`) aus Sonarr & Radarr implementieren.**
       Voraussetzung: `A2.1`. Owner: neu `src/inventory/` (`sync.ts`, `store.ts`,
       `types.ts`), `src/services/sonarr-provider.ts`, `src/services/radarr-provider.ts`,
       `src/metadata/`, `src/lib/settings-schema.ts`, `src/instrumentation.ts`,
@@ -689,7 +689,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       `node:sqlite`), `validatePostgresqlStructure`, `checkSqliteSchema` und
       `/api/health?mode=ready` sind grün.
 
-- [ ] **A4.2 — Bewirtschaftungsjob für `Filmliste-akt.xz` und stündliches `Filmliste-diff.xz` implementieren.**
+- [x] **A4.2 — Bewirtschaftungsjob für `Filmliste-akt.xz` und stündliches `Filmliste-diff.xz` implementieren.**
       Voraussetzung: `A4.1`. Owner: neu `src/catalogue/filmliste-parser.ts`,
       neu `src/catalogue/sync.ts`, `src/instrumentation.ts`,
       `src/app/api/system/route.ts`, neu `src/app/api/catalogue/sync/route.ts`,
@@ -756,7 +756,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       vollständig ohne Netzwerkzugriff auf `mediathekviewweb.de` gegen
       `CatalogueStore` + `ArrInventory` + `SourceEnrichment` auf SQLite + PostgreSQL.
 
-- [ ] **A4.4 — Demand-Driven Enrichment-Worker (`ArrInventory` × `CatalogueStore`) & abgeleitete Bestands-Verfügbarkeitsansicht.**
+- [x] **A4.4 — Demand-Driven Enrichment-Worker (`ArrInventory` × `CatalogueStore`) & abgeleitete Bestands-Verfügbarkeitsansicht.**
       Voraussetzung: `A4.3`. Owner: neu `src/server/enrichment-worker.ts`,
       neu `src/inventory/availability.ts`, neu `src/app/api/inventory/route.ts`,
       `src/instrumentation.ts`, `src/app/api/system/route.ts`,
@@ -804,7 +804,7 @@ lineare Matching-Pipeline über die 4 Säulen, ein minimales `JobSpec` statt
 `MediaExpectations v1–v7` (inkl. Entfernung von `tv-source-review` / `v4`),
 saubere Modulgrößen unter `src/transports/` und eine aktuelle Produkt-README.
 
-- [ ] **A5.1 — 4 parallele Matching-Pfade zu einer linearen, sender-agnostischen Pipeline vereinheitlichen.**
+- [x] **A5.1 — 4 parallele Matching-Pfade zu einer linearen, sender-agnostischen Pipeline vereinheitlichen.**
       Voraussetzung: `A4.4`. Owner: neu `src/matching/` (`pipeline.ts`,
       `series.ts`, `movies.ts`, `title-normalize.ts`), Consumer:
       `src/services/mediathek.ts`, `src/services/sonarr-rss.ts`,
@@ -836,7 +836,7 @@ saubere Modulgrößen unter `src/transports/` und eine aktuelle Produkt-README.
       Wort *„Trailer“*, Film-Remakes ohne Fehlzuordnung); `tv-search-delivery.ts`
       und die 5 alten Einzel-Matcher sind vollständig entfernt.
 
-- [ ] **A5.2 — `MediaExpectations` (`v1`–`v7`) durch flaches `JobSpec` ersetzen, `tv-source-review` entfernen & Audio-Tagging entkoppeln.**
+- [x] **A5.2 — `MediaExpectations` (`v1`–`v7`) durch flaches `JobSpec` ersetzen, `tv-source-review` entfernen & Audio-Tagging entkoppeln.**
       Voraussetzung: `A3.3` + `A0.5` (kann parallel zu Phase 4 umgesetzt werden).
       Owner: neu `src/lib/job-spec.ts`, Consumer (gemeinsamer Cutover!):
       `src/services/nzb-release.ts`, `src/services/newznab.ts`,
@@ -880,7 +880,7 @@ saubere Modulgrößen unter `src/transports/` und eine aktuelle Produkt-README.
       `/search` und `/movies` (Suche + direkter Download-Button per Maus &
       Tastatur) ohne Konsolenfehler.
 
-- [ ] **A5.3 — Transport-Umzug nach `src/transports/` abschließen & Monolithen aufteilen (`ytdlp.ts`, `newznab.ts`, Settings/Setup-UI).**
+- [x] **A5.3 — Transport-Umzug nach `src/transports/` abschließen & Monolithen aufteilen (`ytdlp.ts`, `newznab.ts`, Settings/Setup-UI).**
       Voraussetzung: `A3.3` + `A5.2`. Owner: neu `src/transports/`
       (`dispatch.ts`, `mp4.ts`, `hls.ts`, `hls-downloader.ts`, `youtube.ts`),
       `src/server/ytdlp.ts` (1.052 LOC), `src/server/source-download.ts`,

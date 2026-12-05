@@ -1,12 +1,16 @@
 import { isRenditionAllowed } from "@/lib/stream-url";
 import { getSetting } from "@/lib/settings";
 import type { ApiResultItem, MatchedEpisodeInfo, NewznabItem, TmdbMovieData } from "@/types";
-import type { QualityPreference } from "./newznab";
-import { generateRssItems, generateGenericRssItems, generateMatchedMovieRssItems } from "./newznab";
+import type { QualityPreference } from "./newznab-xml";
+import {
+  generateRssItems,
+  generateGenericRssItems,
+  generateMatchedMovieRssItems,
+} from "./newznab-xml";
 import { getConfiguredLanguagePolicy } from "./content-search";
 import { enrichTvMatches, enrichSourceAudio } from "@/sources/registry";
 import { selectLanguageVariants } from "./language-editions";
-import type { MovieMatchResult } from "./movie-matcher";
+import type { MovieMatchResult } from "@/matching/pipeline";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 const VALID_QUALITIES: QualityPreference[] = ["all", "best", "1080p", "720p", "480p"];
 

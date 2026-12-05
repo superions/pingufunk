@@ -6,7 +6,7 @@ import { SourceDownloadError, transferFailureMessage } from "@/server/download-f
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { verifyProgrammeDownload } from "./programme";
 
-/** Direct HTTP transfers have an independent FIFO worker from streamed media. */
+/** Direct HTTP MP4 transport with an independent FIFO worker lane. */
 export const mediathekDownloadAdapter: SourceDownloadAdapter = {
   async transfer(source, context) {
     if (source.family !== "mediathek" || isStreamingUrl(source.url))

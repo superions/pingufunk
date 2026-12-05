@@ -1,0 +1,130 @@
+<p align="center">
+  <img src="public/logo.png" alt="Pingufunk Logo" width="128">
+</p>
+
+# Pingufunk
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-orange.svg)](LICENSE)
+
+*Diese README gibt es auch auf [Englisch (English)](README.md).*
+
+Öffentlich-rechtlicher Mediathek-Indexer und Downloader für **Sonarr**, **Radarr** und **Prowlarr**. Pingufunk indiziert deutschsprachige Mediatheken (ARD, ZDF, ARTE, 3sat, ORF, SRF, KiKA, Phoenix u. a.) sowie optionale YouTube-Quellen und stellt standardkonforme Newznab- und SABnzbd-Schnittstellen bereit.
+
+> Pingufunk ist historisch aus RundfunkArr hervorgegangen und wird als eigenständiges Produkt mit klarer **4-Säulen-Architektur** weiterentwickelt. **SQLite und PostgreSQL (18) werden gleichwertig unterstützt** — ohne PostgreSQL-Konfiguration kommt standardmäßig SQLite zum Einsatz.
+
+## Kernarchitektur (4 Säulen)
+
+Pingufunk folgt einer strikten Aufgabentrennung nach KISS: Pingufunk übernimmt **Suche, Metadaten-/Quellen-Anreicherung und Download**, während **Sonarr, Radarr und Prowlarr alleinige Source of Truth** für Bibliotheksbesitz, Qualitätsprofile, Filterung und Import bleiben.
+
+1. **Metadaten-Schicht (`src/metadata/`)** — Quellenunabhängige Fassade über TVDB, TMDB (inkl. persistentem DB-Cache), kuratierte Zuordnungen in `data/shows.json` und Read-Only-Arr-Metadaten. Alle Downloadquellen nutzen exakt dieselbe kanonische Metadaten-Schicht.
+2. **Read-Only Arr-Bestands-Snapshot (`src/inventory/`)** — Periodischer reiner Lese-Snapshot überwachter Sonarr-Serien/-Episoden und Radarr-Filme (`ArrSeries`, `ArrEpisode`, `ArrMovie`), kompatibel mit Sonarr v5+ und Radarr v7+ inkl. Per-Row-Fehlerisolation. Die Quellen-Verfügbarkeit wird dynamisch aus `ArrInventory × CatalogueStore × SourceEnrichment` abgeleitet.
+3. **Lokaler Mediathek-Katalog & isolierte Sendermodule (`src/catalogue/` + `src/sources/`)**:
+   - **Lokaler Mediathek-Katalog:** Streamt täglich `Filmliste-akt.xz` und stündlich `Filmliste-diff.xz` in einen backend-nativen Speicher (`catalogue.sqlite` mit WAL + FTS5 unter SQLite bzw. `CatalogueItem` mit deutschem GIN-Volltextindex unter PostgreSQL 18) und filtert kurze Clips unter konfigurierbarem Standard `120 s`. Suchen und RSS-Sync laufen lokal in Millisekunden ohne Live-Abhängigkeit von externen Such-APIs.
+   - **5 isolierte Sendermodule (`ard`, `arte`, `srf`, `youtube`, `generic`):** Laufen hinter einer gemeinsamen Fehler-Firewall mit begrenzter Parallelität und Einzel-Timeouts, sodass ein defekter Eintrag oder Teilausfall niemals eine gesamte Suche sprengt oder Prowlarr-Cooldowns auslöst.
+   - **Persistentes `SourceEnrichment` & Demand-Driven Worker:** Speichert bestätigte Audiosprache, Auflösungs-Buckets (inkl. Cinemascope und 4:3-HD) sowie Fassungs-Flags (`AD`, `OV`, Klare Sprache) und wärmt gezielt nur Kandidaten fehlender überwachter Arr-Titel vor.
+4. **Lineare Matching-Pipeline, flaches `JobSpec` & Protokoll-Transporte (`src/matching/`, `src/transports/`)**:
+   - **Lineares Matching:** Explizite Programm-/YouTube-Bindung → kanonischer Metadaten-Abgleich (inkl. Mehrteiler `(1/6)` über alle Sender) → Rulesets → neutrale Rohkandidaten. Keine versteckten Titelwort-Filter.
+   - **Flaches `JobSpec` (`job_spec_v1`) & parallele Worker:** Drei Protokoll-Transporte (`mp4`, `hls`, `youtube`) mit getrennt konfigurierbarer Parallelität (`download.parallel.mp4/hls/youtube`), atomarem Dateiabschluss und verlustfreier deutscher Audio-Sprachtag-Korrektur (`ffmpeg`-Stream-Copy bei nachgewiesenem deutschem Ton). Keine Post-Download-Medienprüfungs-Gates.
+
+## Funktionen im Überblick
+
+- **Newznab-kompatibler Indexer** — Funktioniert mit Prowlarr, Sonarr und Radarr (`tvsearch`, `movie`, `search`, `caps`).
+- **SABnzbd-kompatibler Downloader** — Parallele MP4-, HLS- und YouTube-Worker mit exklusivem DB-Worker-Lease.
+- **Verlustfreies deutsches Audio-Tagging & optionales MKV-Remux** — Setzt bei nachweislich deutschsprachigem Ton den Sprachtag verlustfrei auf `deu`; MKV-Konvertierung lässt sich deaktivieren, wenn nachgelagerte Tools (z. B. Tdarr) den Container übernehmen.
+- **Gleichwertige SQLite- & PostgreSQL-Unterstützung** — Bewusste Backend-Auswahl über `DATABASE_URL` oder `DATABASE_URL_FILE` mit append-only Migrationen pro Provider und ohne stilles Fallback.
+- **Observability & Diagnose** — Auto-redaktierender Logger (`src/lib/logger.ts`), 100-Ereignisse-Ringpuffer unter `/logs` (`/api/diagnostics`) sowie ehrliche Auftrags-/Import-Diagnose unter `/downloads`.
+- **Gesuchter Bestand (`/shows`)** — Übersicht aller überwachten fehlenden Sonarr-Serien und Radarr-Filme mit abgeleiteten Quellen-Badges (*ARD*, *ARTE*, *ZDF*, *SRF*, *YouTube* oder *nicht gefunden*).
+- **Optionales YouTube-Quellenregister** — Kanäle sowie Playlist-/Video-Zuordnungen per Web-UI pflegen inkl. kanonischem Zuordnungsbericht.
+
+## Einstieg
+
+### Lokale Entwicklung (Node.js ≥ 24)
+
+```bash
+npm ci
+npm run db:migrate
+npm run dev
+```
+
+Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch; Migrationen werden ausdrücklich über `npm run db:migrate` (bzw. das One-Shot-Target `migrator`) ausgeführt. Details zu SQLite, PostgreSQL, Secret-Files und Migrations-Runbooks stehen in [docs/database.md](docs/database.md).
+
+### Docker Compose
+
+- [docker-compose.yml](docker-compose.yml) baut Pingufunk direkt aus diesem Checkout (Standard: SQLite).
+- [docker-compose.postgresql.yml](docker-compose.postgresql.yml) ergänzt den optionalen PostgreSQL-Override mit gemounteten Secret-Dateien.
+- Vor dem Start gegen ein neues Datenbankziel stets zuerst das One-Shot-Target `migrator` ausführen.
+
+### Wichtige Umgebungsvariablen
+
+| Variable                             | Beschreibung                                                                  | Standard                          |
+| ------------------------------------ | ----------------------------------------------------------------------------- | --------------------------------- |
+| `PUID` / `PGID`                      | Benutzer-/Gruppen-ID für Dateiberechtigungen im Container                     | `1001`                            |
+| `DOWNLOAD_FOLDER_PATH`               | Verzeichnis für fertige Downloads                                             | `/downloads`                      |
+| `DOWNLOAD_TEMP_PATH`                 | Verzeichnis für laufende Transfers (incomplete)                               | `$DOWNLOAD_FOLDER_PATH/incomplete`|
+| `DATABASE_URL_FILE`                  | Absoluter Pfad zu gemounteter Secret-Datei mit DB-Verbindungs-URL             | nicht gesetzt                     |
+| `DATABASE_URL`                       | `file:...` (SQLite) oder `postgresql://...` (PostgreSQL)                      | lokale SQLite-Datei               |
+| `PINGUFUNK_WRITES_ENABLED`           | Expliziter Schreibschalter (`0` = strikter Lesemodus / Maintenance)           | SQLite `1`, PostgreSQL `0`        |
+| `PINGUFUNK_TVDB_KEY_FILE`            | Serverseitige Secret-Datei für TVDB API-Key (`PINGUFUNK_TVDB_PIN_FILE` opt.)  | nicht gesetzt                     |
+| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Serverseitige Secret-Datei für TMDB Read Access Token                         | nicht gesetzt                     |
+| `PINGUFUNK_SONARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Sonarr-Anbindung                     | nicht gesetzt                     |
+| `PINGUFUNK_RADARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Radarr-Anbindung                     | nicht gesetzt                     |
+| `PINGUFUNK_SRGSSR_*_FILE`            | Serverseitige Secret-Dateien für SRG-SSR Consumer Key & Secret (SRF)          | nicht gesetzt                     |
+| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optionaler Proxy für `yt-dlp`-HLS-/SRF-Streams (ohne eingebettete Passwörter) | nicht gesetzt                     |
+
+Alle Zugangsdaten verbleiben strikt serverseitig und werden in Logs, Diagnosen und UI-Antworten automatisch redaktiert.
+
+## Sonarr-, Radarr- & Prowlarr-Einrichtung
+
+1. **Indexer (Prowlarr, Sonarr oder Radarr):** *Generic Newznab*-Indexer mit URL `http://<pingufunk-host>:6767/api/newznab` anlegen (beliebiger nicht-leerer API-Key).
+2. **Download-Client (direkt in Sonarr und Radarr):** *SABnzbd*-Client mit Host `<pingufunk-host>`, Port `6767` und Kategorie `sonarr` bzw. `radarr` anlegen. Prowlarr synchronisiert ausschließlich den Indexer — der Download-Client muss direkt in Sonarr und Radarr konfiguriert werden.
+
+## API-Übersicht
+
+| Bereich         | Endpunkte                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------- |
+| **Newznab**     | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download`          |
+| **SABnzbd**     | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr`          |
+| **System/Ops**  | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                                   |
+| **Sync/UI**     | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`           |
+
+## Projektstruktur
+
+```text
+src/
+├── metadata/     # Säule 1: TVDB, TMDB, shows.json & Arr-Metadaten-Fassade
+├── inventory/    # Säule 2: Read-Only Arr-Snapshots & abgeleitete Verfügbarkeit
+├── catalogue/    # Säule 3a: Lokaler Filmlisten-Parser, Sync & SQLite/PG-Stores
+├── sources/      # Säule 3b: 5 isolierte Sendermodule (ard, arte, srf, youtube, generic) + SourceEnrichment
+├── matching/     # Säule 4a: Lineare Serien- & Film-Matching-Pipeline
+├── transports/   # Säule 4b: Protokoll-Transporte (mp4, hls, youtube)
+├── services/     # Newznab-XML, Release-Titel, SAB-API, Rulesets & Arr-Clients
+├── server/       # Download-Worker, Enrichment-Worker, Aktivitäts-Ringpuffer, ffmpeg & yt-dlp-Binary
+├── lib/          # DB-Client, flaches JobSpec, auto-redaktierender Logger, Settings & Sprachpolitik
+└── app/          # Next.js App Router UI & API-Routen
+```
+
+## Dokumentation & Mitwirkung
+
+- [Architektur-Übersicht](docs/architecture.md)
+- [Datenbank-Backends & Migrationen](docs/database.md)
+- [Quellen, Sendermodule & Arr-Integration](docs/providers.md)
+- [CI & Release-Richtlinie](docs/ci-release.md)
+- [Marke & Artwork](artwork/README.md)
+- [Mitwirken (Contributing)](CONTRIBUTING.md)
+
+### Prüf- und Testbefehle
+
+```bash
+npm run format:check
+npm run lint
+npm run typecheck
+npm test
+npm run test:pg   # Isolierte PostgreSQL-18-Integrationssuite (Docker)
+npm run build
+```
+
+## Ursprung & Credits
+
+- [RundfunkArr](https://github.com/rundfunkarr/rundfunkarr) — historischer Ursprung; Pingufunk wird eigenständig weiterentwickelt.
+- [PCJones/MediathekArr](https://github.com/PCJones/MediathekArr) — ursprüngliche .NET-Inspiration.
+- Veröffentlicht unter der [MIT-Lizenz](LICENSE).

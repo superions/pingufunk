@@ -254,7 +254,7 @@ export interface SourceDownloadContext {
   filename: string;
   /** Read once when needed: streams before transfer, direct files before postprocessing. */
   getContainer: () => Promise<"mkv" | "mp4">;
-  expectations: import("@/lib/media-expectations").MediaExpectations | null;
+  expectations: import("@/lib/job-spec").JobSpec | null;
   signal: AbortSignal;
   onProgress: (
     percent: number,

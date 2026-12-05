@@ -8,7 +8,7 @@ import {
   youtubeWatchUrl,
   type YoutubeSourceReference,
 } from "../../src/lib/youtube-source";
-import { unknownJobMediaExpectations } from "../../src/lib/media-expectations";
+import { createJobSpec } from "../../src/lib/job-spec";
 
 // Real database, queue and file owners; source network adapters are synthetic.
 const pgEnabled = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
@@ -54,9 +54,9 @@ for (const [provider, stop, mp4Limit] of [
       const { acquireWorkerLease, WORKER_LEASE_KEY } =
         await import("../../src/server/worker-lease");
       const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
-      const { youtubeDownloadAdapter } = await import("../../src/providers/youtube/download");
-      const { mediathekDownloadAdapter } = await import("../../src/providers/mediathek/download");
-      const { hlsDownloadAdapter } = await import("../../src/providers/hls/download");
+      const { youtubeDownloadAdapter } = await import("../../src/transports/youtube");
+      const { mediathekDownloadAdapter } = await import("../../src/transports/mp4");
+      const { hlsDownloadAdapter } = await import("../../src/transports/hls");
       const source: YoutubeSourceReference = {
         version: 1,
         family: "youtube",
@@ -75,25 +75,12 @@ for (const [provider, stop, mp4Limit] of [
           duration: 120,
         },
       };
-      const expectations = {
-        ...unknownJobMediaExpectations(),
-        version: 5,
-        mediaKind: "movie",
-        sourceRef: source,
-        durations: {
-          source: { seconds: 120, provenance: "source_catalogue", tolerancePercent: 10 },
-          metadata: null,
-        },
-        sourceAudio: {
-          provider: "youtube",
-          videoId: source.videoId,
-          channelId: source.channelId,
-          mediaIdentity: youtubeRenditionFingerprint(source),
-          language: "de",
-          selection: source.selection,
-        },
-        resolution: { width: 1920, height: 1080, provenance: "provider_dimensions" },
-      };
+      const expectations = createJobSpec({
+        url: youtubeWatchUrl(source),
+        transport: "youtube",
+        audioLanguage: "de",
+        youtubeRef: source,
+      });
       const begun = new Set<string>();
       const mp4Started = new Set<string>();
       const mp4Admissions: string[] = [];

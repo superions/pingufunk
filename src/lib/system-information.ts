@@ -17,7 +17,7 @@ export interface SystemInformation {
     writesEnabled: boolean;
     worker: {
       state: "disabled" | "idle" | "draining" | "paused";
-      configuredConcurrency: 1 | 2;
+      configuredConcurrency: number;
       exclusiveOwnership: "unverified" | "idle" | "waiting" | "held" | "lost";
     };
   };
@@ -50,7 +50,9 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
     typeof data.runtime.writesEnabled !== "boolean" ||
     !data.runtime.worker ||
     !["disabled", "idle", "draining", "paused"].includes(data.runtime.worker.state) ||
-    ![1, 2].includes(data.runtime.worker.configuredConcurrency) ||
+    !Number.isSafeInteger(data.runtime.worker.configuredConcurrency) ||
+    data.runtime.worker.configuredConcurrency < 1 ||
+    data.runtime.worker.configuredConcurrency > 48 ||
     !["unverified", "idle", "waiting", "held", "lost"].includes(
       data.runtime.worker.exclusiveOwnership
     ) ||

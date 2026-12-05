@@ -12,9 +12,19 @@ import {
 import { enrichTvCandidates } from "@/sources/registry";
 import { getBaseShowForSonarrRss, getShowInfoByTvdbId } from "./shows";
 import { getSonarrRssMatches } from "./sonarr-rss";
-import { matchSonarrEpisodes } from "./sonarr-matcher";
+import {
+  matchSonarrEpisodes,
+  matchMovieItems,
+  movieSourceTitle,
+  normalizeMovieTitle,
+  applyRulesetFilters,
+  getDesiredEpisodes,
+  hasEpisodeCoordinates,
+  applyDesiredEpisodeFilter,
+  matchesUnknownTvCandidate,
+  matchesGenericSearchContext,
+} from "@/matching/pipeline";
 import { SonarrUnavailableError, openSonarrSession } from "./sonarr-provider";
-import { registerTvSearchDelivery, getTvSearchDeliveryItems } from "./tv-search-delivery";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ensureRulesetsLoaded, getRulesetContext } from "./rulesets";
 import {
@@ -22,8 +32,7 @@ import {
   convertItemsToRss,
   serializeRss,
   getEmptyRssResult,
-} from "./newznab";
-import { matchMovieItems, movieSourceTitle, normalizeMovieTitle } from "./movie-matcher";
+} from "./newznab-xml";
 import { recordDecision } from "@/server/decision-diagnostics";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/server/activity-log";
@@ -40,15 +49,7 @@ import type {
   NewznabItem,
   TvSearchContext,
 } from "@/types";
-import { applyRulesetFilters } from "./ruleset-matcher";
 import { queryTvSearchCandidates, resolveArteCatalogueCandidates } from "./tv-search-candidates";
-import {
-  getDesiredEpisodes,
-  hasEpisodeCoordinates,
-  applyDesiredEpisodeFilter,
-  matchesUnknownTvCandidate,
-  matchesGenericSearchContext,
-} from "./tv-search-matcher";
 import {
   getQualityPreference,
   isHlsEnabled,
@@ -178,19 +179,14 @@ export async function fetchSearchResultsById(
     await getConfiguredLanguagePolicy(),
     hlsEnabled,
     true,
-    verifiedRuleTopics(tvdbData),
-    true
+    verifiedRuleTopics(tvdbData)
   );
   const matchedDesiredEpisodes = applyDesiredEpisodeFilter(
     [...matchedEpisodes, ...supplementalMatches],
-    desiredEpisodes,
+    tvdbData,
     context
   );
   console.log(`[Mediathek] Matched desired episodes: ${matchedDesiredEpisodes.length}`);
-
-  // Discovery must survive the HTTP response and precede asynchronous proof work.
-  // Only monitored, verified instance coordinates may enter the delivery journal.
-  await registerTvSearchDelivery(tvdbData, matchedDesiredEpisodes, requestBudget);
 
   const newznabItems = await assembleTvReleases(
     matchedDesiredEpisodes,
@@ -346,22 +342,10 @@ export async function fetchSearchResultsForRssSync(limit: number, offset: number
   // Ordinary RSS always reads fresh catalogue rows. Only deferred delivery
   // freezes one bounded consumer poll so background proofs cannot shift pages.
   let supplementalMatches: MatchedEpisodeInfo[] = [];
-  let deliveryItems: NewznabItem[] = [];
-  let sonarrUnavailable = false;
   try {
-    deliveryItems = await getTvSearchDeliveryItems(
-      getBaseShowForSonarrRss,
-      budget,
-      quality,
-      hlsEnabled
-    );
     supplementalMatches = await getSonarrRssMatches(getBaseShowForSonarrRss, budget);
   } catch (error) {
-    // Withhold every optional instance-dependent item on an incomplete lookup,
-    // while independently proven base releases retain their existing fallback.
-    deliveryItems = [];
     supplementalMatches = [];
-    sonarrUnavailable = true;
     logger.warn("Mediathek", "Optional Sonarr RSS enrichment failed; continuing with catalogue", {
       provider: "sonarr",
       ...describeError(error),
@@ -402,20 +386,11 @@ export async function fetchSearchResultsForRssSync(limit: number, offset: number
     hlsEnabled,
     false
   );
-  // Newly download-ready events precede the raw catalogue, with their original
-  // GUID/URL and an availability pubDate, not a fabricated episode air date.
-  const items = dedupeNewznabItems([...deliveryItems, ...newznabItems]).sort(
+  const items = dedupeNewznabItems(newznabItems).sort(
     (a, b) =>
       Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
   );
-  const response = convertItemsToRss(items, limit, offset);
-
-  // Freeze the combined feed, not individual offset responses: new background
-  // proofs must not move a release between pages during one consumer poll.
-  if (deliveryItems.length && !sonarrUnavailable)
-    tvRssPageSnapshot = { key: pageKey, expiresAt: Date.now() + 60_000, items };
-
-  return response;
+  return convertItemsToRss(items, limit, offset);
 }
 
 // ============== MOVIE SEARCH FUNCTIONS ==============

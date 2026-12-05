@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { decodeBase64Utf8, decodeMediaExpectations, generateFakeNzb } from "@/services/nzb-release";
-import { assertMediaRuntimeCompatible } from "@/lib/media-expectations";
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -23,17 +22,9 @@ export async function GET(request: NextRequest) {
     if (values.length > 1) throw new Error("Duplicate expectations");
     mediaExpectations = values.length === 0 ? undefined : decodeMediaExpectations(values[0]);
   } catch {
-    return NextResponse.json({ error: "Invalid media expectations" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid job specification" }, { status: 400 });
   }
-  try {
-    assertMediaRuntimeCompatible(mediaExpectations);
-  } catch {
-    return NextResponse.json(
-      { error: "Episode runtime conflict; review the source in Pingufunk" },
-      { status: 409 }
-    );
-  }
-  if (mediaExpectations?.version === 6 || mediaExpectations?.version === 7) {
+  if (mediaExpectations?.programmeBinding) {
     try {
       const { validateReleaseSource } = await import("@/services/source-enqueue");
       await validateReleaseSource(url, mediaExpectations);

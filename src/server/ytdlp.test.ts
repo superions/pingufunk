@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { downloadHlsStream, downloadVideo, ensureYtdlpExists, testProxy } from "./ytdlp";
+import { downloadHlsStream, downloadVideo } from "@/transports/hls-downloader";
+import { ensureYtdlpExists, testProxy } from "./ytdlp-binary";
 
 const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, getSetting } = vi.hoisted(() => ({
   spawn: vi.fn(),

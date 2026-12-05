@@ -7,7 +7,7 @@ import {
   youtubeSaveSchema,
   YoutubeCatalogueDataError,
 } from "@/lib/youtube-catalogue";
-import { YoutubeMetadataError } from "@/server/ytdlp";
+import { YoutubeMetadataError } from "@/sources/youtube/metadata";
 import {
   youtubeCatalogueSnapshot,
   youtubeCataloguePage,

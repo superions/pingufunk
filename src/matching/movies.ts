@@ -4,39 +4,9 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 import { recordDecision } from "@/server/decision-diagnostics";
+import { movieSourceTitle, normalizeMovieTitle } from "./title-normalize";
 
-export function movieSourceTitle(value: string): { title: string; year: number | null } {
-  let title = value.trim();
-  let year: number | null = null;
-  for (let pass = 0; pass < 3; pass++) {
-    const edition =
-      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Audiodeskription|Hörfassung|Englisch|Französisch|Deutsch|OV|OmU)\)\s*$/i;
-    if (edition.test(title)) {
-      title = title.replace(edition, "").trim();
-      continue;
-    }
-    const match = /\s+(?:\((19\d{2}|20\d{2})\)|(19\d{2}|20\d{2}))$/.exec(title);
-    if (match) {
-      const found = Number(match[1] ?? match[2]);
-      if (year !== null && year !== found) return { title: value, year: null };
-      year = found;
-      title = title.slice(0, match.index).trim();
-      continue;
-    }
-    break;
-  }
-  return { title, year };
-}
-
-export function normalizeMovieTitle(title: string): string {
-  return title
-    .normalize("NFC")
-    .toLocaleLowerCase("de-DE")
-    .replace(/[/:;,"'@#?$%^*+=!|<>()&]/g, "")
-    .replace(/[-–—]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+export { movieSourceTitle, normalizeMovieTitle };
 
 export interface MovieMatchResult {
   item: ApiResultItem;
@@ -47,7 +17,11 @@ export interface MovieMatchResult {
   identityVerified?: boolean;
 }
 
-/** Rank plausible source candidates; missing proof is not an invented match. */
+/**
+ * Rank plausible film candidates against canonical metadata from src/metadata/.
+ * Preserves remake year + runtime tolerances without hidden title-word blacklists
+ * (minimum duration and runtime tolerance suffice; Radarr owns final import filtering).
+ */
 export async function matchMovieItems(
   items: ApiResultItem[],
   movieData: TmdbMovieData,
@@ -78,6 +52,7 @@ export async function matchMovieItems(
   const expected =
     movieData.runtime !== null && movieData.runtime > 0 ? movieData.runtime * 60 : null;
   const results: MovieMatchResult[] = [];
+
   for (const item of items) {
     if (
       item.sourceRef &&
@@ -107,10 +82,10 @@ export async function matchMovieItems(
       names.includes(topic) ||
       names.some((name) => {
         const words = name.split(" ").filter((word) => word.length >= 3);
-        const source = new Set(title.split(" "));
+        const sourceWords = new Set(title.split(" "));
         return (
           words.length >= 2 &&
-          words.filter((word) => source.has(word)).length >= Math.ceil(words.length / 2)
+          words.filter((word) => sourceWords.has(word)).length >= Math.ceil(words.length / 2)
         );
       });
     if (!plausible) {
@@ -123,23 +98,18 @@ export async function matchMovieItems(
       year !== null &&
       source.year !== null &&
       Math.abs(source.year - year) <= yearTolerance &&
-      duration.expectedVerified &&
-      !/\b(?:trailer|teaser|clip|preview|outtakes)\b/i.test(item.title);
+      duration.expectedVerified;
     if (item.duration < minDurationSeconds && !qualifiedShortFilm) {
       recordDecision("runtime", "minimum_duration", "conflicting");
       continue;
     }
-    // Explicitly approved metadata-backed correlation, not a fuzzy score or
-    // a request stamp. Unknown runtime/year, conflicting years and clips remain
-    // source candidates, including on the exact-title retrieval path.
     const identityVerified =
       exact &&
       duration.expectedVerified &&
       year !== null &&
       Number.isSafeInteger(year) &&
       year >= 1800 &&
-      (source.year === null || Math.abs(source.year - year) <= yearTolerance) &&
-      !/\b(?:trailer|teaser|clip|preview|outtakes)\b/i.test(item.title);
+      (source.year === null || Math.abs(source.year - year) <= yearTolerance);
     recordDecision(
       "runtime",
       expected === null

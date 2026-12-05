@@ -1,6 +1,6 @@
 import type { ApiResultItem, TvdbData } from "@/types";
 import type { MediathekProgrammeBinding } from "../mediathek-programme";
-import { unknownJobMediaExpectations } from "../media-expectations";
+import { createJobSpec, type JobSpec } from "../job-spec";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 
 export const programmeBinding: MediathekProgrammeBinding = {
@@ -39,28 +39,19 @@ export const programmeShow: TvdbData = {
     },
   ],
 };
-export const programmeExpectations = {
-  ...unknownJobMediaExpectations(),
-  version: 6 as const,
-  mediaKind: "series" as const,
-  durations: {
-    source: {
-      seconds: 120,
-      provenance: "source_catalogue" as const,
-      tolerancePercent: 10 as const,
-    },
-    metadata: { seconds: 120, provenance: "episode_metadata" as const, tolerancePercent: 10 },
-  },
-  audio: { language: "de", provenance: "provider_audio" as const },
-  sourceAudio: null,
-  resolution: { width: 1280, height: 720, provenance: "provider_dimensions" as const },
-  sourceProgramme: {
+export const programmeExpectations: JobSpec = createJobSpec({
+  url: programmeItem.url_video,
+  audioLanguage: "de",
+  programmeBinding: {
     ...programmeBinding,
     tvdbId: 123,
     topic: "Synthetic Series",
     renditionIdentity: mediaSourceIdentity(programmeItem.url_video),
+    sourceDurationSeconds: 120,
+    metadataDurationSeconds: 120,
+    tolerancePercent: 10,
   },
-};
+});
 
 export const pairedProgrammeBindings: MediathekProgrammeBinding[] = [2, 3].map((episode) => ({
   website: "https://example.invalid/programmes/whole",
@@ -85,10 +76,10 @@ export const pairedProgrammeShow: TvdbData = {
     runtime: 1,
   })),
 };
-export const pairedProgrammeExpectations = {
-  ...programmeExpectations,
-  version: 7 as const,
-  sourceProgramme: {
+export const pairedProgrammeExpectations: JobSpec = createJobSpec({
+  url: pairedProgrammeItem.url_video,
+  audioLanguage: "de",
+  programmeBinding: {
     website: pairedProgrammeBindings[0].website,
     source: pairedProgrammeBindings[0].source,
     tvdbId: 123,
@@ -96,14 +87,10 @@ export const pairedProgrammeExpectations = {
     targets: [
       { season: 0, episode: 2 },
       { season: 0, episode: 3 },
-    ] as [{ season: number; episode: number }, { season: number; episode: number }],
+    ],
     renditionIdentity: mediaSourceIdentity(pairedProgrammeItem.url_video),
+    sourceDurationSeconds: 120,
+    metadataDurationSeconds: 120,
+    tolerancePercent: 10,
   },
-  episodeDurations: [
-    { seconds: 60, provenance: "episode_metadata" as const },
-    { seconds: 60, provenance: "episode_metadata" as const },
-  ] as [
-    { seconds: number; provenance: "episode_metadata" },
-    { seconds: number; provenance: "episode_metadata" },
-  ],
-};
+});

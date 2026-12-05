@@ -5,7 +5,7 @@ vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn().mockResolvedValue(null),
 }));
 
-import { matchMovieItems } from "./movie-matcher";
+import { matchMovieItems } from "@/matching/pipeline";
 import { getSetting } from "@/lib/settings";
 import { withDecisionDiagnostics } from "@/server/decision-diagnostics";
 

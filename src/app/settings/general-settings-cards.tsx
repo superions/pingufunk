@@ -1,0 +1,171 @@
+"use client";
+
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Loader2, Save } from "lucide-react";
+import type { useSettings } from "@/contexts/settings-context";
+import type { useSettingsForm } from "./use-settings-form";
+
+interface GeneralSettingsProps {
+  form: ReturnType<typeof useSettingsForm>;
+  settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
+}
+
+export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
+  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+
+  return (
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Allgemeine Einstellungen</CardTitle>
+          <CardDescription>Download-Pfad und Qualitätspräferenzen</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div>
+            <label className="text-sm font-medium">Download-Pfad</label>
+            <Input
+              value={getFieldValue("download.path")}
+              onChange={(e) => setFieldValue("download.path", e.target.value)}
+              placeholder="/downloads"
+              className="mt-1"
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              Verzeichnis für heruntergeladene Dateien
+            </p>
+          </div>
+          <div>
+            <label className="text-sm font-medium">Bevorzugte Qualität</label>
+            <select
+              value={getFieldValue("download.quality")}
+              onChange={(e) => setFieldValue("download.quality", e.target.value)}
+              className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            >
+              <option value="all">Alle Qualitäten</option>
+              <option value="best">Nur beste verfügbare</option>
+              <option value="1080p">Nur 1080p (Full HD)</option>
+              <option value="720p">Nur 720p (HD)</option>
+              <option value="480p">Nur 480p (SD)</option>
+            </select>
+            <p className="text-xs text-muted-foreground mt-1">
+              Welche Qualitäten sollen im Newznab-Feed angezeigt werden?
+            </p>
+          </div>
+          <label className="flex items-center justify-between gap-4 rounded-md border border-input p-3">
+            <span>
+              <span className="block text-sm font-medium">MP4 in MKV konvertieren</span>
+              <span className="block text-xs text-muted-foreground mt-1">
+                Deaktivieren, wenn ein externes Tool wie Tdarr die Medienverarbeitung übernimmt.
+                Heruntergeladene MP4-Dateien bleiben dann unverändert.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={getFieldValue("download.convertToMkv") !== "false"}
+              onChange={(e) => setFieldValue("download.convertToMkv", String(e.target.checked))}
+              className="h-4 w-4 shrink-0 accent-primary"
+            />
+          </label>
+
+          <div className="grid grid-cols-3 gap-4">
+            {(
+              [
+                ["download.parallel.mp4", "MP4"],
+                ["download.parallel.hls", "HLS"],
+                ["download.parallel.youtube", "YouTube"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="text-sm font-medium">
+                Parallele Downloads: {label}
+                <Input
+                  type="number"
+                  min={1}
+                  max={16}
+                  step={1}
+                  value={getFieldValue(key)}
+                  onChange={(event) => setFieldValue(key, event.target.value)}
+                  className="mt-1"
+                />
+              </label>
+            ))}
+          </div>
+          <Button
+            onClick={() =>
+              handleSave([
+                "download.path",
+                "download.quality",
+                "download.convertToMkv",
+                "download.parallel.mp4",
+                "download.parallel.hls",
+                "download.parallel.youtube",
+              ])
+            }
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
+          >
+            {isSaving ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4 mr-2" />
+            )}
+            Speichern
+          </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Streaming-Einstellungen</CardTitle>
+          <CardDescription>Streaming und Proxy-Konfiguration</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <label className="flex items-center justify-between gap-4 text-sm">
+            ORF-Suche aktivieren
+            <input
+              type="checkbox"
+              checked={getFieldValue("provider.orf.enabled") === "true"}
+              onChange={(e) => setFieldValue("provider.orf.enabled", String(e.target.checked))}
+              className="h-4 w-4 accent-primary"
+            />
+          </label>
+          <div>
+            <label className="text-sm font-medium">yt-dlp Pfad (optional)</label>
+            <Input
+              value={getFieldValue("download.ytdlpPath")}
+              onChange={(e) => setFieldValue("download.ytdlpPath", e.target.value)}
+              placeholder="Leer = automatischer Download"
+              className="mt-1"
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              Pfad zur yt-dlp-Binary. Leer lassen für automatischen Download.
+            </p>
+          </div>
+          <div>
+            <label className="text-sm font-medium">Streaming-Proxy (optional)</label>
+            <p className="text-xs text-muted-foreground mt-1">
+              Serverseitig über PINGUFUNK_STREAMING_PROXY_URL_FILE konfigurieren. Proxy-URLs mit
+              Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten führen würde.
+            </p>
+            <Badge variant="outline">
+              {settings["download.proxyUrl"] ? "Konfiguriert" : "Nicht konfiguriert"}
+            </Badge>
+          </div>
+          <Button
+            onClick={() => handleSave(["download.ytdlpPath", "provider.orf.enabled"])}
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
+          >
+            {isSaving ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4 mr-2" />
+            )}
+            Speichern
+          </Button>
+        </CardContent>
+      </Card>
+    </>
+  );
+}

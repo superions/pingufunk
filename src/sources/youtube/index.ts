@@ -1,6 +1,6 @@
 import { getSetting } from "@/lib/settings";
-import { verifyYoutubeAudio } from "@/providers/youtube/audio";
-import { resolveYoutubeMedia } from "@/providers/youtube/resolve";
+import { verifyYoutubeAudio } from "./audio";
+import { resolveYoutubeMedia } from "./resolve";
 import type { YoutubeSourceReference } from "@/lib/youtube-source";
 import type { ApiResultItem } from "@/types";
 import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";

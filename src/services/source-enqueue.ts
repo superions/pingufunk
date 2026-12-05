@@ -1,53 +1,40 @@
 import { SourceAdmissionError, type SourceAdmission } from "@/lib/source-admission";
-import type { MediaExpectations } from "@/lib/media-expectations";
-import { youtubeMediaIdentity } from "@/providers/youtube/audio";
+import type { JobSpec } from "@/lib/job-spec";
 import { rejectUntypedYoutubeUrl } from "@/lib/youtube-source";
 
-/** Current source policy is checked only for new admission; persisted jobs retain their frozen intent. */
+/** Current source policy is checked only for new admission; persisted jobs retain their frozen JobSpec. */
 async function prepareSourceAdmission(
   url: string,
-  expected?: MediaExpectations
+  spec?: JobSpec
 ): Promise<SourceAdmission | undefined> {
-  if (expected?.version === 6 || expected?.version === 7) {
-    const { validateMediathekProgrammeAdmission } = await import("./source-programme");
-    await validateMediathekProgrammeAdmission(url, expected);
+  if (spec?.programmeBinding) {
+    const { validateMediathekProgrammeAdmission } = await import("@/matching/pipeline");
+    await validateMediathekProgrammeAdmission(url, spec);
     return;
   }
-  if (!expected || !("sourceRef" in expected) || !expected.sourceRef) {
+  if (!spec?.youtubeRef) {
     rejectUntypedYoutubeUrl(url);
     return;
   }
-  const source = expected.sourceRef;
-  if (
-    expected.sourceAudio?.provider !== "youtube" ||
-    expected.sourceAudio.mediaIdentity !== youtubeMediaIdentity(source)
-  )
-    throw Error("Source evidence mismatch");
   const { validateYoutubeEnqueue } = await import("./youtube-bindings");
-  return validateYoutubeEnqueue(url, source);
+  return validateYoutubeEnqueue(url, spec.youtubeRef);
 }
 
-export async function validateReleaseSource(
-  url: string,
-  expected?: MediaExpectations
-): Promise<void> {
-  await prepareSourceAdmission(url, expected);
+export async function validateReleaseSource(url: string, spec?: JobSpec): Promise<void> {
+  await prepareSourceAdmission(url, spec);
 }
+
 export function releaseSourceAdmission(
   url: string,
-  expected?: MediaExpectations
+  spec?: JobSpec
 ): (() => Promise<SourceAdmission | undefined>) | undefined {
-  if (
-    expected?.version !== 6 &&
-    expected?.version !== 7 &&
-    (!expected || !("sourceRef" in expected) || !expected.sourceRef)
-  ) {
+  if (!spec?.programmeBinding && !spec?.youtubeRef) {
     rejectUntypedYoutubeUrl(url);
     return;
   }
   return async () => {
     try {
-      return await prepareSourceAdmission(url, expected);
+      return await prepareSourceAdmission(url, spec);
     } catch {
       throw new SourceAdmissionError();
     }

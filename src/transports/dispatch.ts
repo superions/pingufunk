@@ -1,21 +1,21 @@
 import path from "node:path";
 import * as fs from "node:fs/promises";
-import { mediathekDownloadAdapter } from "@/providers/mediathek/download";
-import { hlsDownloadAdapter } from "@/providers/hls/download";
 import { isStreamingUrl } from "@/lib/stream-url";
-import { youtubeDownloadAdapter } from "@/providers/youtube/download";
 import { youtubeWatchUrl, rejectUntypedYoutubeUrl } from "@/lib/youtube-source";
-import { readPersistedMediaExpectations, type MediaExpectations } from "@/lib/media-expectations";
+import { readPersistedJobSpec, type JobSpec } from "@/lib/job-spec";
 import { safeFileExtension } from "@/lib/download-paths";
-import { SourceDownloadError } from "./download-failure";
+import { SourceDownloadError } from "@/server/download-failure";
 import type {
   SourceDownloadAdapter,
   SourceDownloadArtifact,
   SourceDownloadContext,
   SourceDownloadReference,
 } from "@/types/provider";
+import { mediathekDownloadAdapter } from "./mp4";
+import { hlsDownloadAdapter } from "./hls";
+import { youtubeDownloadAdapter } from "./youtube";
 
-// Fixed composition, no runtime plugins or URL-based fallback to another source.
+// Fixed composition of protocol transports (MP4, HLS, YouTube).
 const adapters: ReadonlyMap<string, SourceDownloadAdapter> = new Map([
   ["mediathek", mediathekDownloadAdapter],
   ["hls", hlsDownloadAdapter],
@@ -25,32 +25,27 @@ const adapters: ReadonlyMap<string, SourceDownloadAdapter> = new Map([
 /** Each registered transport owns an independent FIFO lane with configurable capacity. */
 export const downloadSourceFamilies = [...adapters.keys()];
 
-/** Invalid persisted payloads still reach the normal closed failure path.
- * Never classify an untyped URL as a YouTube job or silently repair its identity.
- */
 export function downloadWorkerFamily(url: string, persisted: string | null): string {
   try {
-    return downloadSource(url, readPersistedMediaExpectations(persisted)).family;
+    return downloadSource(url, readPersistedJobSpec(persisted, url)).family;
   } catch {
     return "mediathek";
   }
 }
 
-/** Legacy URLs keep their identity and paths; their transport selects the direct/HLS lane. */
-export function downloadSource(
-  url: string,
-  expectations: MediaExpectations | null
-): SourceDownloadReference {
-  const source = expectations && "sourceRef" in expectations ? expectations.sourceRef : undefined;
+/** JobSpec transport selects the MP4/HLS/YouTube lane; legacy URLs retain URL-based dispatch. */
+export function downloadSource(url: string, spec: JobSpec | null): SourceDownloadReference {
+  const source = spec?.youtubeRef;
   if (!source) {
     rejectUntypedYoutubeUrl(url);
-    return { family: isStreamingUrl(url) ? "hls" : "mediathek", url };
+    const isHls = spec?.transport === "hls" || isStreamingUrl(url);
+    return { family: isHls ? "hls" : "mediathek", url };
   }
   if (url !== youtubeWatchUrl(source)) throw new SourceDownloadError("Source reference mismatch");
   return source;
 }
 
-/** Dispatch by explicit source family and verify the returned staging ownership before postprocessing. */
+/** Dispatch by explicit transport family and verify returned staging ownership before postprocessing. */
 export async function transferSource(
   source: SourceDownloadReference,
   context: SourceDownloadContext

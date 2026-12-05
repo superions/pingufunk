@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,19 +16,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import {
-  Settings,
-  Key,
-  Sliders,
-  Database,
-  Info,
-  Loader2,
-  Save,
-  RefreshCw,
-  Trash2,
-} from "lucide-react";
+import { Settings, Key, Sliders, Database, Info, Loader2, Save, Trash2 } from "lucide-react";
 import { useSettingsForm } from "./use-settings-form";
 import { YoutubeSettings } from "./youtube-settings";
+import { GeneralSettingsCards } from "./general-settings-cards";
+import { ApiKeysCards } from "./api-keys-card";
+import { SystemInfoCard } from "./system-info-card";
 import {
   CatalogueSyncCard,
   ToleranceSettingsCard,
@@ -38,27 +30,7 @@ import {
   InventorySyncCard,
   LanguageSettingsCard,
 } from "./matching-settings-cards";
-import packageJson from "../../../package.json";
 import { parseSystemInformation, type SystemInformation } from "@/lib/system-information";
-
-// Helper functions
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-}
-
-function formatUptime(seconds: number): string {
-  const days = Math.floor(seconds / 86400);
-  const hours = Math.floor((seconds % 86400) / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-
-  if (days > 0) return `${days}d ${hours}h`;
-  if (hours > 0) return `${hours}h ${minutes}m`;
-  return `${minutes}m`;
-}
 
 export default function SettingsPage() {
   const {
@@ -256,249 +228,12 @@ export default function SettingsPage() {
 
             {/* General Tab */}
             <TabsContent value="general" className="space-y-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>Allgemeine Einstellungen</CardTitle>
-                  <CardDescription>Download-Pfad und Qualitätspräferenzen</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div>
-                    <label className="text-sm font-medium">Download-Pfad</label>
-                    <Input
-                      value={getFieldValue("download.path")}
-                      onChange={(e) => setFieldValue("download.path", e.target.value)}
-                      placeholder="/downloads"
-                      className="mt-1"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Verzeichnis für heruntergeladene Dateien
-                    </p>
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium">Bevorzugte Qualität</label>
-                    <select
-                      value={getFieldValue("download.quality")}
-                      onChange={(e) => setFieldValue("download.quality", e.target.value)}
-                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-                    >
-                      <option value="all">Alle Qualitäten</option>
-                      <option value="best">Nur beste verfügbare</option>
-                      <option value="1080p">Nur 1080p (Full HD)</option>
-                      <option value="720p">Nur 720p (HD)</option>
-                      <option value="480p">Nur 480p (SD)</option>
-                    </select>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Welche Qualitäten sollen im Newznab-Feed angezeigt werden?
-                    </p>
-                  </div>
-                  <label className="flex items-center justify-between gap-4 rounded-md border border-input p-3">
-                    <span>
-                      <span className="block text-sm font-medium">MP4 in MKV konvertieren</span>
-                      <span className="block text-xs text-muted-foreground mt-1">
-                        Deaktivieren, wenn ein externes Tool wie Tdarr die Medienverarbeitung
-                        übernimmt. Heruntergeladene MP4-Dateien bleiben dann unverändert.
-                      </span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={getFieldValue("download.convertToMkv") !== "false"}
-                      onChange={(e) =>
-                        setFieldValue("download.convertToMkv", String(e.target.checked))
-                      }
-                      className="h-4 w-4 shrink-0 accent-primary"
-                    />
-                  </label>
-
-                  <div className="grid grid-cols-3 gap-4">
-                    {(
-                      [
-                        ["download.parallel.mp4", "MP4"],
-                        ["download.parallel.hls", "HLS"],
-                        ["download.parallel.youtube", "YouTube"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label key={key} className="text-sm font-medium">
-                        Parallele Downloads: {label}
-                        <Input
-                          type="number"
-                          min={1}
-                          max={16}
-                          step={1}
-                          value={getFieldValue(key)}
-                          onChange={(event) => setFieldValue(key, event.target.value)}
-                          className="mt-1"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                  <Button
-                    onClick={() =>
-                      handleSave([
-                        "download.path",
-                        "download.quality",
-                        "download.convertToMkv",
-                        "download.parallel.mp4",
-                        "download.parallel.hls",
-                        "download.parallel.youtube",
-                      ])
-                    }
-                    aria-disabled={isSaving}
-                    aria-busy={isSaving}
-                  >
-                    {isSaving ? (
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    ) : (
-                      <Save className="w-4 h-4 mr-2" />
-                    )}
-                    Speichern
-                  </Button>
-                </CardContent>
-              </Card>
-
-              {/* HLS/Streaming Settings Card */}
-              <Card>
-                <CardHeader>
-                  <CardTitle>Streaming-Einstellungen</CardTitle>
-                  <CardDescription>Streaming und Proxy-Konfiguration</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <label className="flex items-center justify-between gap-4 text-sm">
-                    ORF-Suche aktivieren
-                    <input
-                      type="checkbox"
-                      checked={getFieldValue("provider.orf.enabled") === "true"}
-                      onChange={(e) =>
-                        setFieldValue("provider.orf.enabled", String(e.target.checked))
-                      }
-                      className="h-4 w-4 accent-primary"
-                    />
-                  </label>
-                  <div>
-                    <label className="text-sm font-medium">yt-dlp Pfad (optional)</label>
-                    <Input
-                      value={getFieldValue("download.ytdlpPath")}
-                      onChange={(e) => setFieldValue("download.ytdlpPath", e.target.value)}
-                      placeholder="Leer = automatischer Download"
-                      className="mt-1"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Pfad zur yt-dlp-Binary. Leer lassen für automatischen Download.
-                    </p>
-                  </div>
-                  <div>
-                    <label className="text-sm font-medium">Streaming-Proxy (optional)</label>
-                    <p className="text-xs text-muted-foreground mt-1">
-                      Serverseitig über PINGUFUNK_STREAMING_PROXY_URL_FILE konfigurieren. Proxy-URLs
-                      mit Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten
-                      führen würde.
-                    </p>
-                    <Badge variant="outline">
-                      {settings?.["download.proxyUrl"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                    </Badge>
-                  </div>
-                  <Button
-                    onClick={() => handleSave(["download.ytdlpPath", "provider.orf.enabled"])}
-                    aria-disabled={isSaving}
-                    aria-busy={isSaving}
-                  >
-                    {isSaving ? (
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    ) : (
-                      <Save className="w-4 h-4 mr-2" />
-                    )}
-                    Speichern
-                  </Button>
-                </CardContent>
-              </Card>
+              <GeneralSettingsCards form={form} settings={settings} />
             </TabsContent>
 
             {/* API Keys Tab */}
             <TabsContent value="api" className="space-y-4">
-              <Card>
-                <CardHeader>
-                  <CardTitle>TVDB API</CardTitle>
-                  <CardDescription>
-                    TheTVDB.com API-Zugangsdaten für Show-Metadaten. Project API Keys funktionieren
-                    ohne PIN; Subscriber-Keys können weiterhin eine PIN verwenden.{" "}
-                    <a
-                      href="https://thetvdb.com/api-information"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline"
-                    >
-                      API-Key beantragen
-                    </a>
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <p className="text-sm">
-                    Zugang serverseitig über PINGUFUNK_TVDB_KEY_FILE konfigurieren; PIN optional
-                    über PINGUFUNK_TVDB_PIN_FILE.
-                  </p>
-                  <Badge variant="outline">
-                    {settings?.["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                  </Badge>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>TMDB API</CardTitle>
-                  <CardDescription>
-                    TheMovieDB.org API für Film-Metadaten.{" "}
-                    <a
-                      href="https://www.themoviedb.org/settings/api"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline"
-                    >
-                      API-Key beantragen
-                    </a>
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <p className="text-sm">
-                    TMDB Read Access Token serverseitig über PINGUFUNK_TMDB_READ_TOKEN_FILE
-                    konfigurieren. Ein alter v3-API-Key in der Datenbank wird nicht mehr für
-                    URL-Authentifizierung verwendet.
-                  </p>
-                  <Badge variant="outline">
-                    {settings?.["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                  </Badge>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>SRG-SSR API (SRF/RTS/RSI)</CardTitle>
-                  <CardDescription>
-                    Schweizer Sender API für SRF, RTS, RSI Inhalte.{" "}
-                    <a
-                      href="https://developer.srgssr.ch/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline"
-                    >
-                      API-Zugang beantragen
-                    </a>
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <p className="text-sm">
-                    Consumer Key und Secret serverseitig über PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE und
-                    PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE konfigurieren.
-                  </p>
-                  <Badge variant="outline">
-                    {settings?.["api.srgssr.consumerKey"] && settings?.["api.srgssr.consumerSecret"]
-                      ? "Konfiguriert"
-                      : "Nicht konfiguriert"}
-                  </Badge>
-                  <p className="text-xs text-muted-foreground">
-                    Hinweis: Inhalte von SRF sind oft geo-blockiert. Konfiguriere einen Schweizer
-                    Proxy in den Streaming-Einstellungen für Zugriff aus dem Ausland.
-                  </p>
-                </CardContent>
-              </Card>
+              <ApiKeysCards settings={settings} />
             </TabsContent>
 
             {/* Matching Tab */}
@@ -652,183 +387,12 @@ export default function SettingsPage() {
 
             {/* System Tab */}
             <TabsContent value="system" className="space-y-4">
-              <Card>
-                <CardHeader className="flex flex-row items-center justify-between">
-                  <CardTitle>System-Informationen</CardTitle>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={fetchSystemInfo}
-                    disabled={isReadingSystem}
-                    aria-label="Systeminformationen aktualisieren"
-                  >
-                    <RefreshCw className="w-4 h-4" />
-                  </Button>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                  {systemError && (
-                    <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                      {systemError}
-                    </p>
-                  )}
-                  {isReadingSystem && (
-                    <p role="status" className="text-sm text-muted-foreground">
-                      Systeminformationen werden geprüft…
-                    </p>
-                  )}
-                  {systemInfo && (
-                    <div className="space-y-1 text-sm" role="status">
-                      <p>
-                        Liveness: Prozess antwortet. DB/Schema:{" "}
-                        {systemInfo.runtime.schema.ready
-                          ? "kompatibel (kurz gecachte Leseprüfung)"
-                          : "unbestätigt"}
-                        .
-                      </p>
-                      <p>
-                        Schreibbetrieb:{" "}
-                        {systemInfo.runtime.writesEnabled
-                          ? "freigegeben"
-                          : "Maintenance / gesperrt"}
-                        . Prozesslokaler Worker:{" "}
-                        {systemInfo.runtime.worker.state === "disabled"
-                          ? "deaktiviert"
-                          : systemInfo.runtime.worker.state === "idle"
-                            ? "wartend"
-                            : systemInfo.runtime.worker.state === "paused"
-                              ? "pausiert"
-                              : "Verarbeitung aktiv"}
-                        .
-                      </p>
-                      <p className="text-muted-foreground">
-                        Dies ist kein prozessübergreifender Besitz- oder Arr-Importnachweis.
-                      </p>
-                    </div>
-                  )}
-                  {/* Version Info */}
-                  <div>
-                    <h4 className="text-sm font-medium mb-3">Versionen</h4>
-                    <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
-                      <div>
-                        <p className="text-xs text-muted-foreground">Pingufunk</p>
-                        <p className="font-medium">{packageJson.version}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Node.js</p>
-                        <p className="font-medium">{systemInfo?.version.node || "..."}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">FFmpeg</p>
-                        <p className="font-medium">
-                          {systemInfo?.version.ffmpeg ? (
-                            <span className="text-green-500">{systemInfo.version.ffmpeg}</span>
-                          ) : systemInfo ? (
-                            <span className="text-red-500">
-                              {systemInfo.capabilities.ffmpeg.state === "missing"
-                                ? "Nicht gefunden"
-                                : systemInfo.capabilities.ffmpeg.state === "timeout"
-                                  ? "Zeitlimit"
-                                  : "Unbestätigt"}
-                            </span>
-                          ) : (
-                            "..."
-                          )}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">ffprobe</p>
-                        <p className="font-medium">
-                          {systemInfo?.capabilities.ffprobe.version ||
-                            (systemInfo
-                              ? systemInfo.capabilities.ffprobe.state === "missing"
-                                ? "Nicht gefunden"
-                                : systemInfo.capabilities.ffprobe.state === "timeout"
-                                  ? "Zeitlimit"
-                                  : "Unbestätigt"
-                              : "...")}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">yt-dlp</p>
-                        <p className="font-medium">
-                          {systemInfo?.version.ytdlp ? (
-                            <span className="text-green-500">{systemInfo.version.ytdlp}</span>
-                          ) : systemInfo ? (
-                            <span className="text-red-500">
-                              {systemInfo.capabilities.ytdlp.state === "missing"
-                                ? "Nicht gefunden"
-                                : systemInfo.capabilities.ytdlp.state === "timeout"
-                                  ? "Zeitlimit"
-                                  : "Unbestätigt"}
-                            </span>
-                          ) : (
-                            "..."
-                          )}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Uptime</p>
-                        <p className="font-medium">
-                          {systemInfo ? formatUptime(systemInfo.uptime) : "..."}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Database Stats */}
-                  <div>
-                    <h4 className="text-sm font-medium mb-3">Datenbank</h4>
-                    <p className="text-xs text-muted-foreground mb-3">
-                      Historische TVDB-Zeilen sind kein aktiver Metadaten-Cache.
-                    </p>
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                      <div>
-                        <p className="text-xs text-muted-foreground">Größe</p>
-                        <p className="font-medium">
-                          {systemInfo ? formatBytes(systemInfo.database.sizeBytes) : "..."}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Historische Shows</p>
-                        <p className="font-medium">{systemInfo?.database.shows ?? "..."}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Historische Episoden</p>
-                        <p className="font-medium">{systemInfo?.database.episodes ?? "..."}</p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Einstellungen</p>
-                        <p className="font-medium">{systemInfo?.database.configEntries ?? "..."}</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Downloads Stats */}
-                  <div>
-                    <h4 className="text-sm font-medium mb-3">Downloads</h4>
-                    <div className="grid grid-cols-3 gap-4">
-                      <div>
-                        <p className="text-xs text-muted-foreground">Abgeschlossen</p>
-                        <p className="font-medium text-green-500">
-                          {systemInfo?.downloads.completed ?? "..."}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">In Warteschlange</p>
-                        <p className="font-medium text-blue-500">
-                          {systemInfo?.downloads.inQueue ?? "..."}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-xs text-muted-foreground">Fehlgeschlagen</p>
-                        <p className="font-medium text-red-500">
-                          {systemInfo?.downloads.failed ?? "..."}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
+              <SystemInfoCard
+                systemInfo={systemInfo}
+                systemError={systemError}
+                isReadingSystem={isReadingSystem}
+                onRefresh={fetchSystemInfo}
+              />
             </TabsContent>
           </Tabs>
         </CardContent>

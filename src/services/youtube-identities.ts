@@ -12,7 +12,7 @@ import { listArrMovieSnapshots, listArrSeriesSnapshots } from "@/inventory/store
 import { findProgrammeIdentity, ProgrammeIdentityConflictError } from "./tmdb";
 import { openSonarrSession } from "./sonarr-provider";
 import { getRadarrMonitoredMovies } from "./radarr-provider";
-import { movieSourceTitle } from "./movie-matcher";
+import { movieSourceTitle } from "@/matching/pipeline";
 
 const seed = youtubeRegistrySchema.parse(seedData);
 type Source = {

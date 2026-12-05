@@ -5,10 +5,9 @@ import { configuredSetting } from "@/lib/settings-schema";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { openSonarrSession, mergeSonarrShow, SonarrUnavailableError } from "./sonarr-provider";
 import { arrSeriesToSonarrShow, listArrSeriesSnapshots } from "@/inventory/store";
-import { matchSonarrEpisodes } from "./sonarr-matcher";
+import { matchSonarrEpisodes } from "@/matching/pipeline";
 import { tvSearchQueries, verifiedRuleTopics } from "./tv-search-terms";
 import { getRulesetContext } from "./rulesets";
-import { registerTvSearchDelivery } from "./tv-search-delivery";
 import {
   queryContent,
   searchCacheContext,
@@ -264,12 +263,10 @@ export async function getSonarrRssMatches(
       rulesContext !== getRulesetContext()
     )
       throw new SonarrUnavailableError();
-    // Register one owner atomically only after every source succeeded; failed
-    // batches retain their cursor and are retried by a later RSS poll.
     if (pendingHistorical.length) {
       const owner = (historicalOwners.get(key) ?? 0) % pendingHistorical.length;
       const selected = pendingHistorical[owner];
-      await registerTvSearchDelivery(selected.show, selected.batch, budget);
+      matches.push(...selected.batch);
       historicalCursors.set(selected.key, selected.next);
       historicalOwners.set(key, (owner + 1) % pendingHistorical.length);
     }

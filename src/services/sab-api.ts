@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/server/activity-log";
 import { SourceAdmissionError } from "@/lib/source-admission";
-import { MediaRuntimeConflictError } from "@/lib/media-expectations";
 import { InvalidDownloadInputError, UnsafeDownloadPathError } from "@/lib/download-paths";
-import { MediaExpectationsError } from "@/lib/media-expectations";
+import { JobSpecError } from "@/lib/job-spec";
 import { writesEnabled } from "@/lib/write-gate";
 import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
 import {
@@ -138,11 +137,7 @@ async function getResponse(request: NextRequest) {
           }
           return NextResponse.json({ status: false, error: "Item not found" }, { status: 404 });
         } catch (error) {
-          if (
-            error instanceof InvalidDownloadInputError ||
-            error instanceof MediaExpectationsError ||
-            error instanceof MediaRuntimeConflictError
-          ) {
+          if (error instanceof InvalidDownloadInputError || error instanceof JobSpecError) {
             return NextResponse.json({ status: false, error: error.message }, { status: 409 });
           }
           throw error;
@@ -215,9 +210,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     if (error instanceof EnqueueConflictError)
       return NextResponse.json({ error: error.message }, { status: 409 });
-    if (error instanceof MediaRuntimeConflictError) {
-      return NextResponse.json({ error: error.message }, { status: 409 });
-    }
     logger.error("SAB", "Error adding file to download queue", { category: cat, ...summary });
     recordActivity({
       category: "download",
@@ -226,7 +218,7 @@ export async function POST(request: NextRequest) {
       outcome: "error",
       errorCode: summary.code ?? summary.errorName,
     });
-    if (error instanceof InvalidDownloadInputError || error instanceof MediaExpectationsError) {
+    if (error instanceof InvalidDownloadInputError || error instanceof JobSpecError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
     return NextResponse.json({ error: "Failed to add file" }, { status: 500 });

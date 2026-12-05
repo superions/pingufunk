@@ -29,14 +29,16 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      der lokal `ArrInventory` × `CatalogueStore` (+ SRF/YouTube) abgleicht und
      gezielt nur relevante Treffer vorwärmt.
 4. **Säule 4 — Protokoll, Matching & Transport (`src/matching/`, Newznab/SAB, `src/transports/*`):**
-   - Eine lineare, sender-agnostische Matching-Pipeline ohne versteckte
-     Titelwort-Filter.
-   - Dünnes Newznab-/SAB-Interface (erhaltene Endpunkte, Kategorien, GUIDs,
+   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,movies,title-normalize}.ts`)
+     ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
+   - Dünnes Newznab-/SAB-Interface (`src/services/release-title.ts`,
+     `src/services/newznab-xml.ts`, erhaltene Endpunkte, Kategorien, GUIDs,
      Downloadpfade und gespeicherte Einstellungen) inkl. auto-redaktierendem
      Logger (`src/lib/logger.ts`) und Live-Diagnose-Ringpuffer (`/logs`).
-   - Flaches `JobSpec` (`schema: "job_spec_v1"`) mit Lese-Kompatibilität für
-     historische Queue-/History-Zeilen und 3 Transport-Workern (`mp4`, `hls`,
-     `youtube`).
+   - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
+     schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
+     3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube,programme}.ts`,
+     getrennt von `src/server/ytdlp-binary.ts` und `src/sources/youtube/metadata.ts`).
 
 ## Download-Abschluss, Audio-Tagging & Job-Diagnose
 

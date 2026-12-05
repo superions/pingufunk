@@ -60,7 +60,7 @@ for (const provider of ["sqlite", "postgresql"] as const)
       const policy = { key: "synthetic.source-policy", value: "enabled" };
       await prisma.config.upsert({ where: { key: policy.key }, create: policy, update: policy });
       const { createEnqueueIntent } = await import("../../src/services/enqueue-intent");
-      const { serializeMediaExpectations } = await import("../../src/lib/media-expectations");
+      const { serializeJobSpec } = await import("../../src/lib/job-spec");
       const data = {
         id: randomUUID(),
         title: "Synthetic source.S01E01",
@@ -68,7 +68,7 @@ for (const provider of ["sqlite", "postgresql"] as const)
         category: "sonarr",
         status: "queued" as const,
         progress: 0,
-        mediaExpectations: serializeMediaExpectations(syntheticYoutubeExpectations()),
+        mediaExpectations: serializeJobSpec(syntheticYoutubeExpectations()),
       };
       const key = () => `${randomUUID()}:${Date.now()}`,
         intent = key(),

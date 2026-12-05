@@ -1,4 +1,4 @@
-import { normalizeMovieTitle } from "./movie-matcher";
+import { normalizeMovieTitle } from "@/matching/pipeline";
 import { DEFAULT_PRODUCT_SETTINGS, normalizeSetting } from "@/lib/settings-schema";
 
 const DEFAULT_YEAR_TOLERANCE = Number(DEFAULT_PRODUCT_SETTINGS["matching.movie.yearTolerance"]);

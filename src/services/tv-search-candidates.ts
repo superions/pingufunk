@@ -2,7 +2,7 @@ import type { ApiResultItem, TvSearchContext, TvdbData } from "@/types";
 import { GERMAN_MONTHS } from "@/lib/german-date";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { titleSearchTerms } from "@/lib/title-search-terms";
-import { getDailyDateKey, parseNumericCoordinate } from "./tv-search-matcher";
+import { getDailyDateKey, parseNumericCoordinate } from "@/matching/pipeline";
 import { queryContent } from "./content-search";
 import { getRulesetsForTopic } from "./rulesets";
 import { getBaseShowForSonarrRss } from "./shows";

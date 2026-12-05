@@ -1,6 +1,6 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
-import type { SourceAudioEvidence } from "@/lib/media-expectations";
+import type { SourceAudioEvidence } from "./types";
 import { decisionFailure } from "@/server/decision-diagnostics";
 import { getSetting } from "@/lib/settings";
 import { isGermanLanguageCode, type LanguagePolicy } from "@/lib/language-policy";

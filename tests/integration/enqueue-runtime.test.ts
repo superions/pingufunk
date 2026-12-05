@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { ENQUEUE_KEY_HEADER, ENQUEUE_KEY_RETENTION_MS } from "@/lib/enqueue-request";
 import { generateFakeNzb } from "@/services/nzb-release";
-import { unknownJobMediaExpectations, unknownMediaExpectations } from "@/lib/media-expectations";
+import { createJobSpec } from "@/lib/job-spec";
 
 const { startDownloadProcessing } = vi.hoisted(() => ({
   startDownloadProcessing: vi.fn(async () => {}),
@@ -69,7 +69,10 @@ for (const provider of ["sqlite", "postgresql"] as const)
       const release = {
         title: "Synthetic Series S01E01",
         url: "https://example.invalid/never-fetch",
-        mediaExpectations: unknownJobMediaExpectations(),
+        mediaExpectations: createJobSpec({
+          url: "https://example.invalid/never-fetch",
+          audioLanguage: null,
+        }),
       };
       const nzb = generateFakeNzb(release);
       const post = (intent: string, body = nzb, cat = "tv", handler = POST) =>
@@ -85,40 +88,6 @@ for (const provider of ["sqlite", "postgresql"] as const)
         .mockRejectedValue(new Error("Network forbidden in enqueue fixture"));
       startDownloadProcessing.mockClear();
       try {
-        // A visible review candidate cannot write either a job or its receipt,
-        // through addfile on either endpoint or direct addToQueue.
-        const conflict = unknownJobMediaExpectations();
-        conflict.mediaKind = "series";
-        conflict.durations.source = {
-          seconds: 3540,
-          provenance: "source_catalogue",
-          tolerancePercent: 10,
-        };
-        conflict.durations.metadata = {
-          seconds: 3000,
-          provenance: "episode_metadata",
-          tolerancePercent: 15,
-        };
-        const conflictNzb = generateFakeNzb({ ...release, mediaExpectations: conflict });
-        for (const handler of [POST, rootPost]) {
-          expect((await post(key(), conflictNzb, "tv", handler)).status).toBe(409);
-          expect(
-            (
-              await handler(
-                new NextRequest("http://localhost/api/download?mode=addfile&cat=tv", {
-                  method: "POST",
-                  body: conflictNzb,
-                })
-              )
-            ).status
-          ).toBe(409);
-        }
-        await expect(addToQueue(release.url, release.title, "tv", conflict)).rejects.toThrow(
-          "Source duration conflicts"
-        );
-        expect(await prisma.download.count()).toBe(0);
-        expect(await prisma.enqueueIntent.count()).toBe(0);
-        expect(startDownloadProcessing).not.toHaveBeenCalled();
         const intent = key();
         const responses = await Promise.all(Array.from({ length: 8 }, () => post(intent)));
         expect(responses.map((r) => r.status)).toEqual(Array(8).fill(200));
@@ -150,7 +119,13 @@ for (const provider of ["sqlite", "postgresql"] as const)
           [generateFakeNzb({ ...release, title: "Changed title" }), "tv"],
           [generateFakeNzb({ ...release, url: "https://example.invalid/other" }), "tv"],
           [nzb, "movie"],
-          [generateFakeNzb({ ...release, mediaExpectations: unknownMediaExpectations() }), "tv"],
+          [
+            generateFakeNzb({
+              ...release,
+              mediaExpectations: createJobSpec({ url: release.url, audioLanguage: "de" }),
+            }),
+            "tv",
+          ],
         ])
           expect((await post(intent, body, cat, restartedPost)).status).toBe(409);
         expect(await restartedDb.download.count()).toBe(1);
@@ -161,20 +136,9 @@ for (const provider of ["sqlite", "postgresql"] as const)
         // remain separate deliberate jobs, including byte-equivalent repeats.
         const versions = [
           undefined,
-          unknownMediaExpectations(),
-          {
-            version: 2 as const,
-            duration: null,
-            audio: null,
-            resolution: null,
-            sourceAudio: {
-              provider: "arte_hbbtv" as const,
-              videoId: "123456-001-A",
-              mediaIdentity: "a".repeat(64),
-              language: "de",
-            },
-          },
-          unknownJobMediaExpectations(),
+          createJobSpec({ url: release.url, audioLanguage: null }),
+          createJobSpec({ url: release.url, audioLanguage: "de" }),
+          createJobSpec({ url: "https://example.invalid/stream.m3u8", audioLanguage: "de" }),
         ];
         for (const mediaExpectations of versions)
           for (let i = 0; i < 2; i++) {

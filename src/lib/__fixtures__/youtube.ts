@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { youtubeRenditionIdentity, type YoutubeSourceReference } from "../youtube-source";
+import { createJobSpec, type JobSpec } from "../job-spec";
+import { youtubeWatchUrl, type YoutubeSourceReference } from "../youtube-source";
+
 /** Synthetic stable selectors, never an actual YouTube response or media address. */
 export const syntheticYoutubeSource = (): YoutubeSourceReference => ({
   version: 1,
@@ -20,29 +21,13 @@ export const syntheticYoutubeSource = (): YoutubeSourceReference => ({
     duration: 120,
   },
 });
-export function syntheticYoutubeExpectations() {
+
+export function syntheticYoutubeExpectations(): JobSpec {
   const source = syntheticYoutubeSource();
-  return {
-    version: 5 as const,
-    mediaKind: "series" as const,
-    durations: {
-      source: {
-        seconds: 120,
-        provenance: "source_catalogue" as const,
-        tolerancePercent: 10 as const,
-      },
-      metadata: { seconds: 120, provenance: "episode_metadata" as const, tolerancePercent: 10 },
-    },
-    audio: null,
-    sourceAudio: {
-      provider: "youtube" as const,
-      videoId: source.videoId,
-      channelId: source.channelId,
-      language: "de" as const,
-      mediaIdentity: createHash("sha256").update(youtubeRenditionIdentity(source)).digest("hex"),
-      selection: source.selection,
-    },
-    resolution: { width: 1280, height: 720, provenance: "provider_dimensions" as const },
-    sourceRef: source,
-  };
+  return createJobSpec({
+    url: youtubeWatchUrl(source),
+    transport: "youtube",
+    audioLanguage: "de",
+    youtubeRef: source,
+  });
 }

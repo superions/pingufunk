@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { testProxy, testYtdlp } from "@/server/ytdlp";
+import { testProxy, testYtdlp } from "@/server/ytdlp-binary";
 import { writesEnabled } from "@/lib/write-gate";
 
 // POST /api/proxy-test - Test proxy connection

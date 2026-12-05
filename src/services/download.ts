@@ -20,11 +20,11 @@ import {
 } from "@/lib/download-paths";
 export { parseNzbContent } from "./nzb-release";
 import {
-  serializeMediaExpectations,
-  readPersistedMediaExpectations,
-  type MediaExpectations,
-  assertMediaRuntimeCompatible,
-} from "@/lib/media-expectations";
+  serializeJobSpec,
+  readPersistedJobSpec,
+  isPairedProgrammeJobSpec,
+  type JobSpec,
+} from "@/lib/job-spec";
 
 /**
  * Format seconds remaining as SABnzbd's strict "H:MM:SS" timeleft format.
@@ -84,13 +84,12 @@ export async function addToQueue(
   url: string,
   title: string,
   category: string,
-  mediaExpectations?: MediaExpectations,
+  mediaExpectations?: JobSpec,
   enqueueKey?: string
 ): Promise<{ id: string }> {
   assertWritesEnabled();
   validateCategory(category);
   validateReleaseTitle(title);
-  assertMediaRuntimeCompatible(mediaExpectations);
   const admit = releaseSourceAdmission(url, mediaExpectations);
   const data = {
     id: randomUUID(),
@@ -99,8 +98,7 @@ export async function addToQueue(
     category,
     status: "queued" as const,
     progress: 0,
-    mediaExpectations:
-      mediaExpectations === undefined ? null : serializeMediaExpectations(mediaExpectations),
+    mediaExpectations: mediaExpectations === undefined ? null : serializeJobSpec(mediaExpectations),
   };
   const download =
     enqueueKey !== undefined
@@ -115,7 +113,7 @@ export async function addToQueue(
             return prisma.$transaction((tx) => tx.download.create({ data }));
           }
           const admission = await admit();
-          const paired = mediaExpectations?.version === 7;
+          const paired = isPairedProgrammeJobSpec(mediaExpectations);
           if (paired && databaseProvider === "postgresql") await prisma.$prepareMutation();
           const persist = () =>
             prisma.$transaction(async (tx) => {
@@ -381,7 +379,7 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
   validateReleaseTitle(download.title);
 
   // Do not let a retry downgrade corrupt v1 data or inherit a prior probe result.
-  assertMediaRuntimeCompatible(readPersistedMediaExpectations(download.mediaExpectations));
+  readPersistedJobSpec(download.mediaExpectations, download.url);
 
   // A failed insertion must not discard the old history entry; a new ID owns
   // the retry so its temp and completed paths cannot collide with the old job.

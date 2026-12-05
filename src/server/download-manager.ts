@@ -5,14 +5,14 @@ import { productSettingsContext } from "@/lib/product-settings-context";
 import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "./worker-lease";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { isMkvConversionEnabled, getSetting } from "@/lib/settings";
-import { readPersistedMediaExpectations } from "@/lib/media-expectations";
+import { readPersistedJobSpec } from "@/lib/job-spec";
 import { recordDecision } from "./decision-diagnostics";
 import {
   transferSource,
   downloadSource,
   downloadSourceFamilies,
   downloadWorkerFamily,
-} from "./source-download";
+} from "@/transports/dispatch";
 import {
   assertNewOutputPath,
   categoryDirectory,
@@ -28,7 +28,6 @@ import * as path from "path";
 import { SourceDownloadError } from "./download-failure";
 import { completeDownload, moveIntoJobDir } from "./download-completion";
 import { correctAudioLanguage } from "./audio-language";
-import { prepareSonarrJobTitle } from "./sonarr-job-title";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "./activity-log";
 
@@ -237,10 +236,7 @@ async function processQueue(): Promise<void> {
           if (slots <= 0) continue;
           available.set(family, slots - 1);
           runtime.sourceWorkers.add(family);
-          const work = (async () => {
-            await prepareSonarrJobTitle(job, lease);
-            await processOwnedDownload(job.id, lease, family);
-          })();
+          const work = processOwnedDownload(job.id, lease, family);
           // Keep settled failures observed until every transfer has drained.
           // No lease release or startup recovery while any transfer is alive.
           active.set(job.id, { family, work });
@@ -401,16 +397,10 @@ async function processOwnedDownload(
     if (!download || download.status !== "queued") {
       return;
     }
-    const expectations = readPersistedMediaExpectations(download.mediaExpectations);
+    const expectations = readPersistedJobSpec(download.mediaExpectations, download.url);
     const source = downloadSource(download.url, expectations);
     if (family && source.family !== family)
       throw new SourceDownloadError("Queued source changed before transfer");
-    if (expectations?.version === 4) {
-      // Approval belongs to this durable job and exact source, including after
-      // restart. Revalidate before transferring any bytes, not just at UI time.
-      const { revalidateApprovedTvJob } = await import("@/services/tv-source-review");
-      await revalidateApprovedTvJob(download, expectations);
-    }
 
     console.log(`[Download] Starting: ${download.title}`);
 
