@@ -66,40 +66,129 @@ export interface DiskSpaceMetrics {
   diskspacetotal2: string;
 }
 
-async function statPathGb(targetPath: string): Promise<{ freeGb: string; totalGb: string }> {
-  const candidates = [targetPath, path.dirname(targetPath)];
-  for (const candidate of candidates) {
-    try {
-      const stats = await fs.statfs(candidate);
-      const blockSize = Number(stats.bsize);
-      const freeBytes = Number(stats.bavail) * blockSize;
-      const totalBytes = Number(stats.blocks) * blockSize;
-      if (Number.isFinite(freeBytes) && Number.isFinite(totalBytes) && totalBytes >= 0) {
-        return {
-          freeGb: (Math.max(0, freeBytes) / 1024 ** 3).toFixed(2),
-          totalGb: (Math.max(0, totalBytes) / 1024 ** 3).toFixed(2),
-        };
-      }
-    } catch {
-      // Try parent directory or fall through to safe zero fallback.
-    }
-  }
-  return { freeGb: "0.00", totalGb: "0.00" };
+const DISK_SPACE_CACHE_TTL_MS = 30_000;
+const STATFS_TIMEOUT_MS = 1_500;
+const ZERO_PATH_STATS = { freeGb: "0.00", totalGb: "0.00" } as const;
+
+type StatfsFn = typeof fs.statfs;
+
+interface DiskSpaceCacheEntry {
+  metrics: DiskSpaceMetrics;
+  updatedAt: number;
 }
 
-export async function getDiskSpaceMetrics(): Promise<DiskSpaceMetrics> {
-  const basePath = await getDownloadBasePath();
-  const tempPath = process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete");
-  const [completeStats, tempStats] = await Promise.all([
-    statPathGb(basePath),
-    statPathGb(tempPath),
-  ]);
-  return {
-    diskspace1: completeStats.freeGb,
-    diskspace2: tempStats.freeGb,
-    diskspacetotal1: completeStats.totalGb,
-    diskspacetotal2: tempStats.totalGb,
-  };
+const diskSpaceCache = new Map<string, DiskSpaceCacheEntry>();
+const diskSpaceInFlight = new Map<string, Promise<DiskSpaceMetrics>>();
+
+export function resetDiskSpaceCache(): void {
+  diskSpaceCache.clear();
+  diskSpaceInFlight.clear();
+}
+
+async function boundedStatfs(
+  candidate: string,
+  statfsFn: StatfsFn,
+  timeoutMs: number
+): Promise<Awaited<ReturnType<StatfsFn>> | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const statPromise = statfsFn(candidate).catch(() => null);
+    return await Promise.race([
+      statPromise,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function statPathGb(
+  targetPath: string,
+  statfsFn: StatfsFn,
+  timeoutMs: number
+): Promise<{ freeGb: string; totalGb: string } | null> {
+  const candidates = [targetPath, path.dirname(targetPath)];
+  for (const candidate of candidates) {
+    const stats = await boundedStatfs(candidate, statfsFn, timeoutMs);
+    if (!stats) continue;
+    const blockSize = Number(stats.bsize);
+    const freeBytes = Number(stats.bavail) * blockSize;
+    const totalBytes = Number(stats.blocks) * blockSize;
+    if (Number.isFinite(freeBytes) && Number.isFinite(totalBytes) && totalBytes >= 0) {
+      return {
+        freeGb: (Math.max(0, freeBytes) / 1024 ** 3).toFixed(2),
+        totalGb: (Math.max(0, totalBytes) / 1024 ** 3).toFixed(2),
+      };
+    }
+  }
+  return null;
+}
+
+export interface DiskSpaceOptions {
+  basePath?: string;
+  tempPath?: string;
+  statfs?: StatfsFn;
+  timeoutMs?: number;
+  ttlMs?: number;
+  now?: () => number;
+}
+
+/**
+ * Read disk space for SABnzbd status/queue headers with short TTL caching,
+ * in-flight deduplication, and bounded statfs timeouts so a busy CIFS/NFS
+ * share during remuxing or Sonarr imports never fails mode=queue with 500.
+ */
+export async function getDiskSpaceMetrics(options?: DiskSpaceOptions): Promise<DiskSpaceMetrics> {
+  const basePath = options?.basePath ?? (await getDownloadBasePath());
+  const tempPath =
+    options?.tempPath ?? (process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete"));
+  const statfsFn = options?.statfs ?? fs.statfs;
+  const timeoutMs = options?.timeoutMs ?? STATFS_TIMEOUT_MS;
+  const ttlMs = options?.ttlMs ?? DISK_SPACE_CACHE_TTL_MS;
+  const now = options?.now ?? Date.now;
+  const cacheKey = `${basePath}\0${tempPath}`;
+
+  const cached = diskSpaceCache.get(cacheKey);
+  if (cached && now() - cached.updatedAt < ttlMs) {
+    return cached.metrics;
+  }
+
+  const existingRefresh = diskSpaceInFlight.get(cacheKey);
+  if (existingRefresh) {
+    return existingRefresh;
+  }
+
+  const refresh = (async (): Promise<DiskSpaceMetrics> => {
+    const [completeStats, tempStats] = await Promise.all([
+      statPathGb(basePath, statfsFn, timeoutMs),
+      statPathGb(tempPath, statfsFn, timeoutMs),
+    ]);
+
+    if (!completeStats && !tempStats && cached) {
+      // Stale-while-error: preserve last known metrics during transient CIFS stalls.
+      return cached.metrics;
+    }
+
+    const metrics: DiskSpaceMetrics = {
+      diskspace1: completeStats?.freeGb ?? cached?.metrics.diskspace1 ?? ZERO_PATH_STATS.freeGb,
+      diskspace2: tempStats?.freeGb ?? cached?.metrics.diskspace2 ?? ZERO_PATH_STATS.freeGb,
+      diskspacetotal1:
+        completeStats?.totalGb ?? cached?.metrics.diskspacetotal1 ?? ZERO_PATH_STATS.totalGb,
+      diskspacetotal2:
+        tempStats?.totalGb ?? cached?.metrics.diskspacetotal2 ?? ZERO_PATH_STATS.totalGb,
+    };
+    if (completeStats || tempStats) {
+      diskSpaceCache.set(cacheKey, { metrics, updatedAt: now() });
+    }
+    return metrics;
+  })().finally(() => {
+    diskSpaceInFlight.delete(cacheKey);
+  });
+
+  diskSpaceInFlight.set(cacheKey, refresh);
+  return refresh;
 }
 
 export interface QueueItem {

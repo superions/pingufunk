@@ -143,7 +143,7 @@ async function boundedRead<T>(operation: () => Promise<T>): Promise<T> {
     return await Promise.race([
       operation(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Download read deadline exceeded")), 3000);
+        timer = setTimeout(() => reject(new Error("Download read deadline exceeded")), 8000);
       }),
     ]);
   } finally {
@@ -214,9 +214,9 @@ async function handleQueueMutation(
           target: ids === "all" ? "all" : ids.join(","),
           outcome: "ok",
         });
-        return NextResponse.json({ status: true });
       }
-      return sabError("Item not found", 404);
+      // SABnzbd delete is idempotent: return status:true if an item was already removed.
+      return NextResponse.json({ status: true });
     }
 
     case "pause": {
@@ -401,9 +401,9 @@ async function getResponse(request: NextRequest) {
               target: ids === "all" ? "all" : ids.join(","),
               outcome: "ok",
             });
-            return NextResponse.json({ status: true });
           }
-          return sabError("Item not found", 404);
+          // SABnzbd history delete is idempotent: Sonarr/Radarr treat 404 on duplicate cleanup as a client failure.
+          return NextResponse.json({ status: true });
         } catch (error) {
           if (
             error instanceof UnsafeDownloadPathError ||

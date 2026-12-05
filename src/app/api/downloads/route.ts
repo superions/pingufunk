@@ -85,7 +85,7 @@ async function boundedRead<T>(operation: () => Promise<T>): Promise<T> {
     return await Promise.race([
       operation(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Download read deadline exceeded")), 3000);
+        timer = setTimeout(() => reject(new Error("Download read deadline exceeded")), 8000);
       }),
     ]);
   } finally {

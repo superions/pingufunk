@@ -624,6 +624,32 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(existsSync(histFile)).toBe(false);
       expect(existsSync(jobDir)).toBe(false);
       expect(existsSync(catDir)).toBe(true); // Category root must remain intact!
+
+      // Idempotent SABnzbd delete: deleting an already-removed history or queue ID returns 200 { status: true }
+      // so Sonarr/Radarr duplicate cleanup calls never fail with 404 DownloadClientException.
+      const histDelRepeat = await sabGet(
+        new NextRequest(
+          `http://localhost/api?mode=history&name=delete&value=${histId}&del_files=1&archive=1`
+        )
+      );
+      expect(histDelRepeat.status).toBe(200);
+      expect(await histDelRepeat.json()).toEqual({ status: true });
+
+      const queueDelRepeat = await sabGet(
+        new NextRequest(`http://localhost/api?mode=queue&name=delete&value=${liveId}&del_files=1`)
+      );
+      expect(queueDelRepeat.status).toBe(200);
+      expect(await queueDelRepeat.json()).toEqual({ status: true });
+
+      // Malformed or empty ID lists still fail closed (409 InvalidDownloadInputError).
+      const histDelUnsafe = await sabGet(
+        new NextRequest("http://localhost/api?mode=history&name=delete&value=../bad")
+      );
+      expect(histDelUnsafe.status).toBe(409);
+      const histDelEmpty = await sabGet(
+        new NextRequest("http://localhost/api?mode=history&name=delete&value=,,,")
+      );
+      expect(histDelEmpty.status).toBe(409);
     }, 30_000);
 
     it(`preserves R1.1 addurl subpath+redaction and R1.2 full queue totals + persistent pause across restart on ${provider}`, async () => {

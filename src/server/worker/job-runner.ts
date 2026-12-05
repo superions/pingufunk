@@ -134,7 +134,6 @@ export async function processOwnedDownload(
       const filename = safeReleaseName(download.title);
       await ensureOwnedDirectory(downloadTempPath, tempJobDir);
       await ensureOwnedDirectory(downloadBasePath, categoryDir);
-      await ensureOwnedDirectory(categoryDir, completeJobDir);
 
       // Fail closed before starting the HTTP/HLS transfer if free disk space is insufficient.
       const expectedDiskBytes = Number(download.totalSize > 0 ? download.totalSize : download.size);
