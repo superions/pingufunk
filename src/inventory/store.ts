@@ -231,19 +231,25 @@ export async function listArrMovieSnapshots(options?: {
   }
 }
 
-/** Atomically replace the read-only Sonarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0. */
+/**
+ * Atomically replace the read-only Sonarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0.
+ * Optional `retainTvdbIds` keeps previously synced rows for series whose per-series fetch failed.
+ */
 export async function replaceSonarrSnapshot(
   items: Array<{ series: SonarrSeriesMetadata; episodes: SonarrEpisodeMetadata[] }>,
-  syncedAt = new Date()
+  syncedAt = new Date(),
+  options?: { retainTvdbIds?: number[] }
 ): Promise<void> {
   if (!writesEnabled()) return;
   await prisma.$transaction(async (tx) => {
-    const tvdbIds = items.map((item) => item.series.tvdbId);
-    if (tvdbIds.length === 0) {
+    const keepTvdbIds = [
+      ...new Set([...items.map((item) => item.series.tvdbId), ...(options?.retainTvdbIds ?? [])]),
+    ];
+    if (keepTvdbIds.length === 0) {
       await tx.arrSeries.deleteMany();
       return;
     }
-    await tx.arrSeries.deleteMany({ where: { tvdbId: { notIn: tvdbIds } } });
+    await tx.arrSeries.deleteMany({ where: { tvdbId: { notIn: keepTvdbIds } } });
     for (const { series, episodes } of items) {
       await tx.arrSeries.upsert({
         where: { tvdbId: series.tvdbId },

@@ -26,6 +26,7 @@ const globalState = globalThis as typeof globalThis & {
   __pingufunkInventorySync?: {
     inFlight: Promise<InventorySyncStatus> | null;
     timer: ReturnType<typeof setInterval> | null;
+    schedulerGeneration: number;
     sonarrLastError: string | null;
     radarrLastError: string | null;
     hooks: Set<SyncHook>;
@@ -37,6 +38,7 @@ function state() {
     globalState.__pingufunkInventorySync = {
       inFlight: null,
       timer: null,
+      schedulerGeneration: 0,
       sonarrLastError: null,
       radarrLastError: null,
       hooks: new Set(),
@@ -107,11 +109,13 @@ async function runSonarrSync(): Promise<boolean> {
     if (!session) return false;
     const seriesList = await session.inventory(new HttpRequestBudget(8, 15_000), true);
     const items = [];
+    const failedTvdbIds: number[] = [];
     for (const series of seriesList) {
       try {
         const show = await session.episodes(series, new HttpRequestBudget(4, 15_000), true);
         items.push(show);
       } catch (error) {
+        failedTvdbIds.push(series.tvdbId);
         logger.warn("Inventory", "Skipping Sonarr series episodes during sync", {
           provider: "sonarr",
           tvdbId: series.tvdbId,
@@ -119,7 +123,10 @@ async function runSonarrSync(): Promise<boolean> {
         });
       }
     }
-    await replaceSonarrSnapshot(items);
+    if (seriesList.length > 0 && items.length === 0) {
+      throw new Error("All Sonarr episode fetches failed; retaining previous snapshot");
+    }
+    await replaceSonarrSnapshot(items, new Date(), { retainTvdbIds: failedTvdbIds });
     state().sonarrLastError = null;
     recordActivity({
       category: "sync",
@@ -254,9 +261,10 @@ export function startInventorySync(): void {
   if (!writesEnabled()) return;
   const current = state();
   if (current.timer) return;
+  const generation = ++current.schedulerGeneration;
   void syncArrInventory().catch(() => {});
   void syncIntervalMinutes().then((minutes) => {
-    if (current.timer) return;
+    if (current.timer || current.schedulerGeneration !== generation) return;
     current.timer = setInterval(
       () => {
         if (!writesEnabled()) return;
@@ -270,6 +278,7 @@ export function startInventorySync(): void {
 
 export function stopInventorySync(): void {
   const current = state();
+  current.schedulerGeneration++;
   if (current.timer) {
     clearInterval(current.timer);
     current.timer = null;

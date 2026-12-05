@@ -88,6 +88,7 @@ export interface CatalogueStore {
     entries: AsyncIterable<CatalogueEntry> | Iterable<CatalogueEntry>,
     meta?: CatalogueSyncMeta
   ): Promise<CatalogueDiffResult>;
+  touchSyncTimestamp(mode: "full" | "diff", syncedAt?: Date): Promise<void>;
   recordSyncError(message: string): Promise<void>;
   search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]>;
   recent(options?: CatalogueRecentOptions): Promise<CatalogueEntry[]>;

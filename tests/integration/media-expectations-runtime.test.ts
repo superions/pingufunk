@@ -228,11 +228,23 @@ for (const provider of ["sqlite", "postgresql"] as const) {
         expect((await retryDownload(entry.id))?.id).toBeTruthy();
       }
 
-      // Malformed payload fails closed
+      // Malformed payload fails closed (including invalid adapted legacy bounds)
       expect(() => parseJobSpec('{"version":99}')).toThrow("Invalid job specification");
       expect(() => parseJobSpec('{"schema":"job_spec_v1","transport":"youtube"}')).toThrow(
         "Invalid job specification"
       );
+      expect(() =>
+        parseJobSpec(
+          JSON.stringify({
+            version: 6,
+            programme: {
+              url: mp4Url,
+              segments: [{ url: mp4Url, durationSeconds: -10 }],
+            },
+          }),
+          mp4Url
+        )
+      ).toThrow("Invalid job specification");
 
       await prisma.download.deleteMany();
     },

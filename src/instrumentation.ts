@@ -22,7 +22,7 @@ export async function register() {
         const { startEnrichmentWorker, stopEnrichmentWorker } =
           await import("@/server/enrichment-worker");
         installWorkerShutdownHandlers(async () => {
-          stopEnrichmentWorker();
+          await stopEnrichmentWorker();
           stopInventorySync();
           await stopCatalogueSync();
           await stopYoutubeCatalogueRefresh();

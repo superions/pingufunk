@@ -25,6 +25,7 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
       '  "X": ["","","Schmale-Schultern","02.12.2026","20:15:00","01:29:00","1500","Fortsetzung","https://cdn.ard.example/tatort/schultern-720.mp4","https://www.ardmediathek.de/video/tatort/2","","","31|schultern-480.mp4","","31|schultern-1080.mp4","","1796238900","","DE","false"],',
       '  "X": ["ARD","Tagesschau","Kurzmeldung","02.12.2026","20:00:00","00:00:45","12","Kurz","https://cdn.ard.example/news-45s.mp4","https://www.ardmediathek.de/video/news/1","","","","","","","1796238000","","DE","false"],',
       '  "X": ["BROKEN_ROW_TOO_SHORT"],',
+      '  "X": ["ARD","Tagesschau","OhneVideoUrl","02.12.2026","20:05:00","00:10:00","50","Kaputte Compact-URL","","https://www.ardmediathek.de/video/news/2","","","","","31|broken-hd.mp4","","1796238100","","DE","false"],',
       '  "X": ["ZDF","Wilsberg","Münster-Blues","03.12.2026","20:15:00","01:30:00","1600","Krimi","https://cdn.zdf.example/wilsberg.mp4","https://www.zdf.de/wilsberg","","","https://cdn.zdf.example/wilsberg-low.mp4","","https://cdn.zdf.example/wilsberg-hd.mp4","","1796325300","","DE","true"]',
       "}",
     ].join("\n");
@@ -51,10 +52,10 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     }
 
     expect(stats).toEqual({
-      totalRows: 5,
+      totalRows: 6,
       acceptedRows: 3,
       skippedShortRows: 1,
-      skippedMalformedRows: 1,
+      skippedMalformedRows: 2,
     });
     expect(entries).toHaveLength(3);
     expect(entries[0]).toMatchObject({
@@ -159,5 +160,40 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
         { fetchImpl: okFetch, lookupHost: publicLookup }
       )
     ).rejects.toThrow("Blocked loopback");
+
+    // Block hex-encoded IPv4-mapped IPv6, NAT64, site-local, ULA, link-local and reserved IPv4
+    const blockedIps = [
+      { address: "::ffff:7f00:1", family: 6 },
+      { address: "0:0:0:0:0:ffff:127.0.0.1", family: 6 },
+      { address: "0000::1", family: 6 },
+      { address: "64:ff9b::10.0.0.1", family: 6 },
+      { address: "fec0::1", family: 6 },
+      { address: "fc00::1", family: 6 },
+      { address: "fe80::1", family: 6 },
+      { address: "198.18.0.1", family: 4 },
+    ];
+    for (const addr of blockedIps) {
+      await expect(
+        fetchWithSafeRedirects(
+          "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+          {},
+          {
+            fetchImpl: vi.fn<typeof globalThis.fetch>(async () => new Response("ok")),
+            lookupHost: async () => [addr],
+          }
+        )
+      ).rejects.toThrow("Blocked private/loopback");
+    }
+
+    // Allow public IPv6 target
+    const ipv6Ok = await fetchWithSafeRedirects(
+      "https://verteiler.mediathekview.de/Filmliste-akt.xz",
+      {},
+      {
+        fetchImpl: vi.fn<typeof globalThis.fetch>(async () => new Response("ok", { status: 200 })),
+        lookupHost: async () => [{ address: "2606:2800:220:1:248:1893:25c8:1946", family: 6 }],
+      }
+    );
+    expect(ipv6Ok.status).toBe(200);
   });
 });

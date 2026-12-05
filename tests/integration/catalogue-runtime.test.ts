@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -311,7 +311,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
             "01:35:00",
             "1600",
             "Film",
-            "https://cdn.arte.example/123456-001-A_SQ_1_VA-STA_winterreise.mp4",
+            "https://cdn.arte.example/123456-001-A_SQ_1_VA-STA_05239876_MP4-2200_AMM.mp4",
             "https://www.arte.tv/de/videos/123456-001-A/winterreise/",
             "",
             "",
@@ -375,6 +375,8 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         expect(diffSync.mode).toBe("diff");
         expect(diffSync.itemCount).toBe(3);
 
+        const statusBefore304 = await store.status();
+        await new Promise((r) => setTimeout(r, 15));
         const notModifiedSync = await syncLocalCatalogue({
           mode: "diff",
           store,
@@ -383,6 +385,23 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
           minDurationSeconds: 120,
         });
         expect(notModifiedSync.mode).toBe("not_modified");
+        const statusAfter304 = await store.status();
+        expect(statusAfter304.lastDiffSyncAt).not.toBe(statusBefore304.lastDiffSyncAt);
+
+        // Guard: empty full sync from an upstream mirror must never wipe a populated catalogue
+        const emptyXz = compressXz('{"Filmliste":["05.12.2026, 14:00"]}');
+        await expect(
+          syncLocalCatalogue({
+            mode: "full",
+            store,
+            fetchImpl: vi.fn<typeof globalThis.fetch>(
+              async () => new Response(new Uint8Array(emptyXz), { status: 200 })
+            ),
+            lookupHost: publicLookup,
+            minDurationSeconds: 120,
+          })
+        ).rejects.toThrow("Refusing to replace populated catalogue");
+        expect((await store.status()).itemCount).toBe(3);
 
         // --- A4.3: Local search runs with ZERO calls to mediathekviewweb.de ---
         let ardApiCalls = 0;
@@ -509,16 +528,26 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         const winterMovie = availability.movies.find((m) => m.tmdbId === 8001);
         const missingMovie = availability.movies.find((m) => m.tmdbId === 8002);
         expect(winterMovie?.status).toBe("available");
-        expect(winterMovie?.sources[0]?.label).toContain("ARTE");
+        expect(winterMovie?.sources[0]?.label).toBe("ARTE DE");
         expect(missingMovie?.status).toBe("not_found");
         expect(missingMovie?.sources).toHaveLength(0);
 
-        // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes
+        // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
         const skippedWarm = await warmWantedInventoryEnrichment({ store });
         expect(skippedWarm).toEqual({ candidates: 0, enriched: 0 });
         const skippedSync = await syncLocalCatalogue({ mode: "diff", store });
         expect(skippedSync.mode).toBe("skipped");
+        await expect(store.touchSyncTimestamp("diff")).rejects.toThrow("writes are disabled");
+        if (backend === "sqlite") {
+          const { SqliteCatalogueStore } = await import("@/catalogue/store-sqlite");
+          const absentPath = path.join(tempDir, "never-created.sqlite");
+          const roStore = new SqliteCatalogueStore(absentPath);
+          const roStatus = await roStore.status();
+          expect(roStatus.itemCount).toBe(0);
+          expect(existsSync(absentPath)).toBe(false);
+          await roStore.close();
+        }
       },
       60_000
     );

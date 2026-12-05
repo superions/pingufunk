@@ -130,12 +130,13 @@ function adaptLegacyExpectations(
   if (version === 5) {
     const parsedRef = youtubeSourceReferenceSchema.safeParse(raw.sourceRef);
     if (!parsedRef.success) return null;
-    return {
+    const candidate = jobSpecSchema.safeParse({
       schema: "job_spec_v1",
       transport: "youtube",
       audioLanguage: audioLanguage ?? "de",
       youtubeRef: parsedRef.data,
-    };
+    });
+    return candidate.success ? candidate.data : null;
   }
 
   // v6 / v7: Curated Mediathek programme binding (single or paired episode)
@@ -148,11 +149,22 @@ function adaptLegacyExpectations(
         ? (raw.durations as Record<string, Record<string, unknown> | null>)
         : null;
     const srcSecs =
-      typeof durations?.source?.seconds === "number" ? durations.source.seconds : undefined;
+      typeof durations?.source?.seconds === "number" &&
+      Number.isFinite(durations.source.seconds) &&
+      durations.source.seconds > 0
+        ? durations.source.seconds
+        : undefined;
     const metaSecs =
-      typeof durations?.metadata?.seconds === "number" ? durations.metadata.seconds : undefined;
+      typeof durations?.metadata?.seconds === "number" &&
+      Number.isFinite(durations.metadata.seconds) &&
+      durations.metadata.seconds > 0
+        ? durations.metadata.seconds
+        : undefined;
     const tolPct =
-      typeof durations?.metadata?.tolerancePercent === "number"
+      typeof durations?.metadata?.tolerancePercent === "number" &&
+      Number.isInteger(durations.metadata.tolerancePercent) &&
+      durations.metadata.tolerancePercent >= 0 &&
+      durations.metadata.tolerancePercent <= 25
         ? durations.metadata.tolerancePercent
         : undefined;
     programmeBinding = {
@@ -164,12 +176,13 @@ function adaptLegacyExpectations(
   }
 
   const transport: JobTransport = fallbackUrl && isStreamingUrl(fallbackUrl) ? "hls" : "mp4";
-  return {
+  const candidate = jobSpecSchema.safeParse({
     schema: "job_spec_v1",
     transport,
     ...(audioLanguage !== null ? { audioLanguage } : {}),
     ...(programmeBinding ? { programmeBinding } : {}),
-  };
+  });
+  return candidate.success ? candidate.data : null;
 }
 
 /**

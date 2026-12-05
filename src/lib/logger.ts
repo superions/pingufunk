@@ -4,7 +4,7 @@ import { CREDENTIAL_ENV } from "./settings-redaction";
 const REDACTED = "[REDACTED]";
 
 const SENSITIVE_KEY_PATTERN =
-  /^(?:api[_-]?key|token|access[_-]?token|secret|password|passwd|authorization|x-api-key|credential|database_?url|proxy_?url)$/i;
+  /(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|read[_-]?token|token|secret|password|passwd|authorization|x-api-key|credential|database_?url|proxy_?url)/i;
 
 const QUERY_SECRET_PATTERN =
   /((?:[?&]|\b)(?:apikey|api_key|token|access_token|sig|signature|auth|key|secret|password|passwd)=)[^&\s"'<>]+/gi;
@@ -15,16 +15,30 @@ const HEADER_SECRET_PATTERN =
 const BEARER_PATTERN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 
 const URL_USERINFO_PATTERN =
-  /\b((?:https?|postgres(?:ql)?|socks5h?):\/\/)([^:@/\s]+):([^@/\s]+)@/gi;
+  /\b((?:https?|postgres(?:ql)?(?:\+[a-z0-9]+)?|socks5h?):\/\/)([^@/\s]+)@/gi;
+
+const MAX_REGISTERED_SECRETS = 64;
+const registeredSecrets = new Set<string>();
+
+/** Register a resolved server-side secret (e.g. loaded from *_FILE) for automatic log redaction. */
+export function registerRuntimeSecret(value: string): void {
+  const trimmed = value.trim();
+  if (trimmed.length < 4) return;
+  if (registeredSecrets.size >= MAX_REGISTERED_SECRETS && !registeredSecrets.has(trimmed)) {
+    const oldest = registeredSecrets.values().next().value;
+    if (oldest) registeredSecrets.delete(oldest);
+  }
+  registeredSecrets.add(trimmed);
+}
 
 function collectRuntimeSecrets(): string[] {
-  const secrets: string[] = [];
+  const secrets = new Set<string>(registeredSecrets);
   const names = [...Object.values(CREDENTIAL_ENV), "DATABASE_URL", "PINGUFUNK_STREAMING_PROXY_URL"];
   for (const name of names) {
     const value = process.env[name]?.trim();
-    if (value && value.length >= 4) secrets.push(value);
+    if (value && value.length >= 4) secrets.add(value);
   }
-  return secrets;
+  return [...secrets];
 }
 
 /** Redact configured env secrets, DB/proxy credentials, auth headers and sensitive query params. */

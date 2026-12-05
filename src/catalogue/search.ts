@@ -4,6 +4,7 @@ import {
   type MediathekQueryField,
   type MediathekQueryOptions,
 } from "@/lib/mediathek-client";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { getSetting } from "@/lib/settings";
 import { isSrfEnabled, searchSrfItems } from "@/sources/srf";
 import { resolveArteSeriesEditions } from "@/sources/arte";
@@ -184,7 +185,11 @@ async function searchWindow(
     }
 
     const editions = options.arteSeries
-      ? await resolveArteSeriesEditions(items, options.arteSeries, options.requestBudget!)
+      ? await resolveArteSeriesEditions(
+          items,
+          options.arteSeries,
+          options.requestBudget ?? new HttpRequestBudget()
+        )
       : items;
     const complete = sources.every((source) => source.state !== "failed") && editions !== null;
     for (const source of sources) {
@@ -224,8 +229,8 @@ export const mediathekSearchAdapter: ContentSearchAdapter = {
     "provider.mediathekview.enabled",
     "provider.orf.enabled",
     "provider.srf.enabled",
-    "api.srf.clientId",
-    "api.srf.clientSecret",
+    "api.srgssr.consumerKey",
+    "api.srgssr.consumerSecret",
   ],
   rssWindowAttempts: 6,
   providerForItem(item: ApiResultItem): SearchProviderId {

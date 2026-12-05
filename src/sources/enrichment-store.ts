@@ -107,17 +107,22 @@ export async function getStoredEnrichments(
   if (uniqueHashes.length === 0) return result;
   try {
     const now = new Date();
-    const rows = await prisma.sourceEnrichment.findMany({
-      where: {
-        urlHash: { in: uniqueHashes },
-        expiresAt: { gt: now },
-      },
-    });
-    for (const row of rows) {
-      result.set(row.urlHash, mapRow(row));
+    // Chunk IN queries to stay well below SQLite's bind-parameter limit on large Arr libraries.
+    const chunkSize = 500;
+    for (let i = 0; i < uniqueHashes.length; i += chunkSize) {
+      const slice = uniqueHashes.slice(i, i + chunkSize);
+      const rows = await prisma.sourceEnrichment.findMany({
+        where: {
+          urlHash: { in: slice },
+          expiresAt: { gt: now },
+        },
+      });
+      for (const row of rows) {
+        result.set(row.urlHash, mapRow(row));
+      }
     }
   } catch {
-    /* Return empty map when DB table is unavailable in isolated unit tests. */
+    /* Return partial/empty map when DB table is unavailable in isolated unit tests. */
   }
   return result;
 }

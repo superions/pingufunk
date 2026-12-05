@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseSystemInformation } from "./system-information";
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { describeError, logger, redactContext, redactText } from "./logger";
+import { describeError, logger, redactContext, redactText, registerRuntimeSecret } from "./logger";
 import {
   ACTIVITY_LOG_CAPACITY,
   clearActivities,
@@ -77,6 +77,27 @@ it("redacts env secrets, DATABASE_URL, query tokens and auth headers while keepi
   });
   expect(redactContext({ databaseUrl: "postgresql://a:b@h/d" })).toEqual({
     databaseUrl: "[REDACTED]",
+  });
+
+  // Cycle 1 regression: runtime-loaded *_FILE secrets, substring sensitive keys, and user-only URLs
+  registerRuntimeSecret("mounted-secret-file-token-9876");
+  expect(
+    redactText(
+      "Failed with mounted-secret-file-token-9876 on postgresql://pguser@db.internal:5432/pingufunk"
+    )
+  ).toBe("Failed with [REDACTED] on postgresql://[REDACTED]@db.internal:5432/pingufunk");
+  expect(
+    redactContext({
+      sonarrApiKey: "k1",
+      consumerSecret: "s1",
+      tmdbReadToken: "t1",
+      safeLabel: "ARD",
+    })
+  ).toEqual({
+    sonarrApiKey: "[REDACTED]",
+    consumerSecret: "[REDACTED]",
+    tmdbReadToken: "[REDACTED]",
+    safeLabel: "ARD",
   });
 });
 

@@ -231,6 +231,28 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
     return { upsertedCount, itemCount, durationMs: Date.now() - started };
   }
 
+  async touchSyncTimestamp(mode: "full" | "diff", syncedAt = new Date()): Promise<void> {
+    assertWritesEnabled();
+    const pg = pgClient();
+    const itemCount = await pg.catalogueItem.count();
+    await pg.catalogueSyncState.upsert({
+      where: { key: SYNC_KEY },
+      create: {
+        key: SYNC_KEY,
+        itemCount,
+        ...(mode === "full" ? { lastFullSyncAt: syncedAt } : { lastDiffSyncAt: syncedAt }),
+        lastError: null,
+        updatedAt: syncedAt,
+      },
+      update: {
+        itemCount,
+        ...(mode === "full" ? { lastFullSyncAt: syncedAt } : { lastDiffSyncAt: syncedAt }),
+        lastError: null,
+        updatedAt: syncedAt,
+      },
+    });
+  }
+
   async recordSyncError(message: string): Promise<void> {
     assertWritesEnabled();
     const pg = pgClient();

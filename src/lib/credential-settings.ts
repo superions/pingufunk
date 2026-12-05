@@ -2,6 +2,7 @@ import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { CREDENTIAL_ENV } from "./settings-redaction";
+import { registerRuntimeSecret } from "./logger";
 
 export class CredentialConfigurationError extends Error {
   constructor() {
@@ -38,10 +39,12 @@ export async function externalCredential(
         await handle.close();
       }
       if (!value) throw new CredentialConfigurationError();
+      registerRuntimeSecret(value);
       return { configured: true, value };
     }
     const value = direct!.trim();
     if (!value) throw new CredentialConfigurationError();
+    registerRuntimeSecret(value);
     return { configured: true, value };
   } catch {
     // Never include the secret, its path, or an underlying I/O error in logs.

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { logger } from "@/lib/logger";
+import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
   extractSearchTokens,
   matchesCatalogueQueries,
@@ -133,6 +134,7 @@ function buildFtsMatchExpression(queries: CatalogueSearchQuery["queries"]): stri
 export class SqliteCatalogueStore implements CatalogueStore {
   readonly backend = "sqlite" as const;
   private db: DatabaseSync | null = null;
+  private dbReadOnly = false;
   private readonly filePath: string;
 
   constructor(filePath: string) {
@@ -140,7 +142,17 @@ export class SqliteCatalogueStore implements CatalogueStore {
   }
 
   private ensureOpen(): DatabaseSync {
-    if (this.db) return this.db;
+    if (this.db && !this.dbReadOnly) return this.db;
+    assertWritesEnabled();
+    if (this.db && this.dbReadOnly) {
+      try {
+        this.db.close();
+      } catch {
+        /* Ignore close errors when upgrading from read-only handle. */
+      }
+      this.db = null;
+      this.dbReadOnly = false;
+    }
     mkdirSync(path.dirname(this.filePath), { recursive: true });
     try {
       const db = new DatabaseSync(this.filePath);
@@ -151,6 +163,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
       }
       initCatalogueSchema(db);
       this.db = db;
+      this.dbReadOnly = false;
       return db;
     } catch {
       logger.warn("Catalogue", "Recreating missing or corrupt local catalogue.sqlite");
@@ -158,8 +171,29 @@ export class SqliteCatalogueStore implements CatalogueStore {
       const db = new DatabaseSync(this.filePath);
       initCatalogueSchema(db);
       this.db = db;
+      this.dbReadOnly = false;
       return db;
     }
+  }
+
+  /**
+   * Open an existing catalogue.sqlite for read queries without ever creating or
+   * rewriting files on disk when PINGUFUNK_WRITES_ENABLED=0 or before the first sync.
+   */
+  private ensureOpenForRead(): DatabaseSync | null {
+    if (this.db) return this.db;
+    if (!existsSync(this.filePath)) return null;
+    if (!writesEnabled()) {
+      try {
+        const db = new DatabaseSync(this.filePath, { readOnly: true });
+        this.db = db;
+        this.dbReadOnly = true;
+        return db;
+      } catch {
+        return null;
+      }
+    }
+    return this.ensureOpen();
   }
 
   private async readCurrentSyncState(): Promise<{
@@ -214,6 +248,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
     entries: AsyncIterable<CatalogueEntry> | Iterable<CatalogueEntry>,
     meta?: CatalogueSyncMeta
   ): Promise<CatalogueReplaceResult> {
+    assertWritesEnabled();
     const started = Date.now();
     const prev = await this.readCurrentSyncState();
     mkdirSync(path.dirname(this.filePath), { recursive: true });
@@ -339,6 +374,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
     entries: AsyncIterable<CatalogueEntry> | Iterable<CatalogueEntry>,
     meta?: CatalogueSyncMeta
   ): Promise<CatalogueDiffResult> {
+    assertWritesEnabled();
     const started = Date.now();
     const db = this.ensureOpen();
     const prev = await this.readCurrentSyncState();
@@ -446,7 +482,34 @@ export class SqliteCatalogueStore implements CatalogueStore {
     return { upsertedCount, itemCount, durationMs: Date.now() - started };
   }
 
+  async touchSyncTimestamp(mode: "full" | "diff", syncedAt = new Date()): Promise<void> {
+    assertWritesEnabled();
+    const db = this.ensureOpen();
+    const prev = await this.readCurrentSyncState();
+    const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
+    const nowIso = syncedAt.toISOString();
+    db.prepare(
+      `INSERT OR REPLACE INTO sync_state (
+        key, item_count, last_full_sync_at, last_diff_sync_at,
+        full_etag, full_last_modified, diff_etag, diff_last_modified,
+        last_error, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      SYNC_KEY,
+      Number(countRow.count),
+      mode === "full" ? nowIso : prev.lastFullSyncAt,
+      mode === "diff" ? nowIso : prev.lastDiffSyncAt,
+      prev.fullEtag,
+      prev.fullLastModified,
+      prev.diffEtag,
+      prev.diffLastModified,
+      null,
+      nowIso
+    );
+  }
+
   async recordSyncError(message: string): Promise<void> {
+    assertWritesEnabled();
     const db = this.ensureOpen();
     const prev = await this.readCurrentSyncState();
     const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
@@ -472,7 +535,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
   }
 
   async search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]> {
-    const db = this.ensureOpen();
+    const db = this.ensureOpenForRead();
+    if (!db) return [];
     const limit = Math.max(1, Math.min(query.limit ?? 100, 10_000));
     const offset = Math.max(0, query.offset ?? 0);
     const sortCol =
@@ -542,7 +606,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
   }
 
   async recent(options: CatalogueRecentOptions = {}): Promise<CatalogueEntry[]> {
-    const db = this.ensureOpen();
+    const db = this.ensureOpenForRead();
+    if (!db) return [];
     const limit = Math.max(1, Math.min(options.limit ?? 500, 10_000));
     const offset = Math.max(0, options.offset ?? 0);
     const sortCol = options.sortBy === "broadcastAt" ? "broadcast_at" : "catalogue_updated_at";
@@ -578,7 +643,21 @@ export class SqliteCatalogueStore implements CatalogueStore {
   }
 
   async status(): Promise<CatalogueStatus> {
-    const db = this.ensureOpen();
+    const db = this.ensureOpenForRead();
+    if (!db) {
+      return {
+        backend: "sqlite",
+        itemCount: 0,
+        lastFullSyncAt: null,
+        lastDiffSyncAt: null,
+        fullEtag: null,
+        fullLastModified: null,
+        diffEtag: null,
+        diffLastModified: null,
+        lastError: null,
+        updatedAt: null,
+      };
+    }
     const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
     const state = db
       .prepare(
@@ -609,6 +688,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
         /* Ignore close errors on shutdown. */
       }
       this.db = null;
+      this.dbReadOnly = false;
     }
   }
 }

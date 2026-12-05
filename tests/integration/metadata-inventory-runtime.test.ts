@@ -126,7 +126,7 @@ for (const provider of ["sqlite", "postgresql"] as const) {
       const { clearSettingsCache } = await import("../../src/lib/settings");
       const { resolveMovie, resolveSeries } = await import("../../src/metadata");
       const { syncArrInventory } = await import("../../src/inventory/sync");
-      const { listWantedArrEpisodes, listArrMovieSnapshots } =
+      const { listWantedArrEpisodes, listArrMovieSnapshots, replaceSonarrSnapshot } =
         await import("../../src/inventory/store");
       const { HttpRequestBudget } = await import("../../src/lib/fetch-retry");
 
@@ -173,6 +173,11 @@ for (const provider of ["sqlite", "postgresql"] as const) {
         radarrMovies = [radarrMovies[0]];
         await syncArrInventory();
         expect(await listArrMovieSnapshots()).toHaveLength(1);
+
+        // 4b. Partial Sonarr sync retains series whose episode fetch failed instead of deleting them
+        await replaceSonarrSnapshot([], new Date(), { retainTvdbIds: [9001] });
+        expect(await prisma.arrSeries.count({ where: { tvdbId: 9001 } })).toBe(1);
+        expect(await prisma.arrEpisode.count()).toBe(1);
 
         // 5. Read-only mode (PINGUFUNK_WRITES_ENABLED=0): reads work without DB writes
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");

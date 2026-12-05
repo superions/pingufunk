@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import type { JobSpec } from "@/lib/job-spec";
+import { logger } from "@/lib/logger";
 import { readBoundedProcess } from "./bounded-process";
 import { getFfprobePath } from "./tool-paths";
 import type { WorkerLease } from "./worker-lease";
@@ -40,14 +41,14 @@ export async function correctAudioLanguage(
   );
   lease.checkTransfer();
   if (result.state !== "ok") {
-    console.warn("[Download] Audio language tag could not be read");
+    logger.warn("Download", "Audio language tag could not be read");
     return;
   }
   let streams: unknown;
   try {
     streams = JSON.parse(result.output).streams;
   } catch {
-    console.warn("[Download] Audio language tag could not be read");
+    logger.warn("Download", "Audio language tag could not be read");
     return;
   }
   if (!Array.isArray(streams) || streams.length !== 1) return;
@@ -71,11 +72,11 @@ export async function correctAudioLanguage(
     await fs.rename(output, file);
   } catch {
     lease.checkTransfer();
-    console.warn("[Download] Audio language tag could not be updated");
+    logger.warn("Download", "Audio language tag could not be updated");
   } finally {
     if (temporary)
       await fs.rm(temporary, { recursive: true, force: true }).catch(() => {
-        console.warn("[Download] Audio language temporary file could not be removed");
+        logger.warn("Download", "Audio language temporary file could not be removed");
       });
   }
 }

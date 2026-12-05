@@ -36,6 +36,7 @@ let workerController: AbortController | null = null;
 let unsubscribeCatalogue: (() => void) | null = null;
 let unsubscribeInventory: (() => void) | null = null;
 let warmInFlight: Promise<{ candidates: number; enriched: number }> | null = null;
+let drainInFlight: Promise<number> | null = null;
 let isRunning = false;
 
 let lastWarmRunAt: string | null = null;
@@ -78,33 +79,40 @@ export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
     demandQueue.clear();
     return 0;
   }
-  const batch = [...demandQueue.values()].slice(0, 32);
-  for (const item of batch) {
-    const url = primaryUrl(item);
-    if (url) demandQueue.delete(urlIdentityHash(url));
-  }
-  const urls = batch.map(primaryUrl).filter(Boolean);
-  const stored = await getStoredEnrichments(urls);
-  const pending = batch.filter((item) => {
-    const url = primaryUrl(item);
-    if (!url) return false;
-    const row = stored.get(urlIdentityHash(url));
-    return !row || row.status !== "ok";
+  if (drainInFlight) return drainInFlight;
+  const run = (async () => {
+    const batch = [...demandQueue.values()].slice(0, 32);
+    for (const item of batch) {
+      const url = primaryUrl(item);
+      if (url) demandQueue.delete(urlIdentityHash(url));
+    }
+    const urls = batch.map(primaryUrl).filter(Boolean);
+    const stored = await getStoredEnrichments(urls);
+    const pending = batch.filter((item) => {
+      const url = primaryUrl(item);
+      if (!url) return false;
+      const row = stored.get(urlIdentityHash(url));
+      return !row || row.status !== "ok";
+    });
+    if (pending.length === 0) return 0;
+    await enrichSourceAudio(pending, new HttpRequestBudget(24, 15_000), {
+      concurrency: 4,
+      timeoutMs: 4_000,
+      signal: signal ?? workerController?.signal,
+    });
+    if (demandQueue.size > 0 && workerController && !workerController.signal.aborted) {
+      demandTimer = setTimeout(() => {
+        demandTimer = null;
+        void drainDemandQueue();
+      }, DEMAND_FLUSH_DELAY_MS);
+      demandTimer.unref();
+    }
+    return pending.length;
+  })().finally(() => {
+    if (drainInFlight === run) drainInFlight = null;
   });
-  if (pending.length === 0) return 0;
-  await enrichSourceAudio(pending, new HttpRequestBudget(24, 15_000), {
-    concurrency: 4,
-    timeoutMs: 4_000,
-    signal: signal ?? workerController?.signal,
-  });
-  if (demandQueue.size > 0 && workerController && !workerController.signal.aborted) {
-    demandTimer = setTimeout(() => {
-      demandTimer = null;
-      void drainDemandQueue();
-    }, DEMAND_FLUSH_DELAY_MS);
-    demandTimer.unref();
-  }
-  return pending.length;
+  drainInFlight = run;
+  return run;
 }
 
 /**
@@ -221,12 +229,31 @@ export async function warmWantedInventoryEnrichment(options?: {
         for (let i = 0; i < unenriched.length; i += chunkSize) {
           if (effectiveSignal?.aborted) break;
           const chunk = unenriched.slice(i, i + chunkSize);
-          await enrichSourceAudio(chunk, new HttpRequestBudget(24, 15_000), {
+          const resultMap = await enrichSourceAudio(chunk, new HttpRequestBudget(24, 15_000), {
             concurrency: 4,
             timeoutMs: 4_000,
             signal: effectiveSignal,
           });
-          enriched += chunk.length;
+          // Count only items that actually received new enriched facts (not untouched fallbacks).
+          for (const item of chunk) {
+            const variants = resultMap.get(item);
+            if (
+              variants?.some(
+                (v) =>
+                  v !== item &&
+                  Boolean(
+                    v.audioLanguage ||
+                    v.sourceVideoDimensions?.length ||
+                    v.audioDescription ||
+                    v.originalVersion ||
+                    v.signLanguage ||
+                    v.clearSpeech
+                  )
+              )
+            ) {
+              enriched++;
+            }
+          }
         }
       }
 
@@ -292,7 +319,7 @@ export function startEnrichmentWorker(): void {
   periodicTimer.unref();
 }
 
-export function stopEnrichmentWorker(): void {
+export async function stopEnrichmentWorker(): Promise<void> {
   if (demandTimer) {
     clearTimeout(demandTimer);
     demandTimer = null;
@@ -308,4 +335,16 @@ export function stopEnrichmentWorker(): void {
   workerController?.abort();
   workerController = null;
   demandQueue.clear();
+  const active = [warmInFlight, drainInFlight].filter(Boolean) as Promise<unknown>[];
+  if (active.length > 0) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      Promise.allSettled(active),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, 2_000);
+        timer.unref();
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+  }
 }

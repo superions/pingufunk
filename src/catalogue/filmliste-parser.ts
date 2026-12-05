@@ -96,7 +96,9 @@ function parseFilmlisteRow(
 
   const title = fields[2].trim();
   const urlVideo = fields[8].trim();
-  if (!channel || !title || (!urlVideo && !fields[14]?.trim())) {
+  const urlVideoLow = resolveCompactFilmlisteUrl(urlVideo, fields[12] ?? "");
+  const urlVideoHd = resolveCompactFilmlisteUrl(urlVideo, fields[14] ?? "");
+  if (!channel || !title || (!urlVideo && !urlVideoHd && !urlVideoLow)) {
     stats.skippedMalformedRows++;
     return null;
   }
@@ -111,8 +113,6 @@ function parseFilmlisteRow(
   const size = sizeMb > 0 ? sizeMb * 1024 * 1024 : 0;
   const urlWebsite = (fields[9] ?? "").trim();
   const urlSubtitle = (fields[10] ?? "").trim();
-  const urlVideoLow = resolveCompactFilmlisteUrl(urlVideo, fields[12] ?? "");
-  const urlVideoHd = resolveCompactFilmlisteUrl(urlVideo, fields[14] ?? "");
   const broadcastAt = parseBroadcastDate(fields[16] ?? "", fields[3] ?? "", fields[4] ?? "");
   const isNew = (fields[19] ?? "").trim().toLowerCase() === "true";
 
@@ -373,19 +373,46 @@ export async function* parseFilmlisteXzStream(
     if (err.code !== "EPIPE") pipeError = err;
   });
 
+  const waitForDrainOrStop = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      if (controller.signal.aborted || child.stdin.destroyed || child.stdin.closed) {
+        resolve();
+        return;
+      }
+      const finish = () => {
+        child.stdin.off("drain", finish);
+        child.stdin.off("close", finish);
+        child.stdin.off("error", finish);
+        controller.signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      child.stdin.once("drain", finish);
+      child.stdin.once("close", finish);
+      child.stdin.once("error", finish);
+      controller.signal.addEventListener("abort", finish, { once: true });
+    });
+
   const feedPromise = (async () => {
     try {
       for await (const chunk of compressedInput) {
-        if (controller.signal.aborted) break;
+        if (controller.signal.aborted || child.stdin.destroyed) break;
         if (!child.stdin.write(chunk)) {
-          await new Promise<void>((resolve) => child.stdin.once("drain", resolve));
+          await waitForDrainOrStop();
         }
       }
-      child.stdin.end();
+      if (!child.stdin.destroyed) child.stdin.end();
     } catch (error) {
       pipeError = error;
       child.stdin.destroy();
       owned.terminate();
+    } finally {
+      if (
+        controller.signal.aborted &&
+        compressedInput instanceof Readable &&
+        !compressedInput.destroyed
+      ) {
+        compressedInput.destroy();
+      }
     }
   })();
 
