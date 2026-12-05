@@ -130,22 +130,19 @@ Ziel: Die blockierte Forgejo→GitHub-CI-Exportstrecke wieder funktionsfähig ma
 und alle akut im Produktivcode liegenden Ausfallrisiken (503-Kaskaden,
 `UNKNOWN`-Ablehnungen, Progress-Abbrüche, AD-Default) sofort beheben.
 
-- [ ] **A0.1 — Forgejo↔GitHub-Divergenz (`57e583c`) auflösen und Spiegelungs-Disziplin sichern.**
+- [x] **A0.1 — Forgejo↔GitHub-Divergenz (`57e583c`) auflösen und Spiegelungs-Disziplin sichern.**
       Voraussetzung: keine. Owner: Git-Remotes `origin` (`git.blume29.de:daniel/pingufunk`)
       und `github` (`superions/pingufunk`), `.forgejo/workflows/ci.yml`,
       `scripts/ci-public-git-push.sh`, `docs/ci-release.md`.
-      **Zwischenstand (2026-12-05):** `origin/main` und `github/main` wurden
-      erfolgreich synchronisiert; Dependabot-Sicherheitsupdates auf GitHub
-      (`superions/pingufunk`) sind deaktiviert (`status: disabled`, 0 offene
-      PRs) und `docs/ci-release.md` hält fest, dass Dependency-Updates
-      ausschließlich über Forgejo laufen. Auf `72b5550` bestand Forgejo-CI-Lauf
-      `#80` alle 5 Jobs (`checks`, `postgresql-integration`, `container`,
-      `export-public-source`, `publish-ghcr`) grün. **Offener Restpunkt vor
-      `[x]`:** Nach Abschluss von `todo/release-hardening.md` Phase 1 + Phase 2
-      auf `origin/main` den aktuellen `main`-CI-Lauf inkl. `export-public-source`,
-      `publish-ghcr` und `origin/main...github/main = 0 0` final prüfen (`R3.1`).
+      **Abschluss (2026-12-05):** `origin/main` und `github/main` stehen exakt
+      auf `dad04d03eef070759cda949d98a80441396cb7a5` (`0 0`), Dependabot-Updates
+      auf GitHub (`superions/pingufunk`) sind deaktiviert (`status: disabled`,
+      0 offene PRs) und `docs/ci-release.md` dokumentiert die ausschließliche
+      Forgejo-Pflege. Forgejo-CI-Lauf `#98` auf `dad04d0` bestand alle Jobs grün
+      (`scope` 4 s, `checks` 52 s, `postgresql-integration` 1m30s,
+      `container-and-release` 2m27s inkl. `export-public-source` & GHCR-Publish).
       **Restaufgaben bis Abnahme:** 1. [x] Dependabot-PRs / direktes Mergen auf dem GitHub-Mirror `superions/pingufunk`
-      deaktivieren, sodass GitHub ausschließlich schreibgeschützter Export ist. 2. [ ] Prüfen, dass der Forgejo-CI-Lauf auf `main` inkl. `export-public-source`
+      deaktivieren, sodass GitHub ausschließlich schreibgeschützter Export ist. 2. [x] Prüfen, dass der Forgejo-CI-Lauf auf `main` inkl. `export-public-source`
       und `publish-ghcr` grün durchläuft. 3. [x] In `docs/ci-release.md` festhalten, dass Dependency-Updates ausschließlich
       über Forgejo laufen.
       **Abnahme:** `git rev-list --left-right --count origin/main...github/main`
@@ -609,7 +606,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       Volltextsuche (`GIN (to_tsvector('german', ...))`) die strikte
       Expression-Index-Ablehnung in `scripts/check-postgresql-schema.mjs`
       (Zeilen 144 & 199–203) gezielt für deklarierte, valide (`indisvalid &&
-    indisready`) Katalog-Volltextindizes öffnen und `GRANT` in
+  indisready`) Katalog-Volltextindizes öffnen und `GRANT` in
       `scripts/ci-postgresql.sh` ergänzen.
       **Umsetzung:** 1. Einheitliches `CatalogueStore`-Interface: `replaceAll(stream)`,
       `applyDiff(stream)`, `search(query)`, `recent(options)`, `status()`,
@@ -701,7 +698,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       angestoßen über die Hooks `onCatalogueSynced` (`A4.2`) und
       `onInventorySynced` (`A2.2`) sowie periodisch; strikt rate-limitiert
       pro Sendermodul, unter `PINGUFUNK_BOOT_QUEUE === "1" &&
-       PINGUFUNK_WRITES_ENABLED === "1"` und `installWorkerShutdownHandlers`. - **Bestands- & Quellen-Verfügbarkeitsansicht:** `src/inventory/availability.ts`
+     PINGUFUNK_WRITES_ENABLED === "1"` und `installWorkerShutdownHandlers`. - **Bestands- & Quellen-Verfügbarkeitsansicht:** `src/inventory/availability.ts`
       leitet aus `ArrInventory` × `CatalogueStore` (+ YouTube/SRF) ×
       `SourceEnrichment` je überwachtem fehlendem Eintrag ab, in welchen
       Quellen er verfügbar ist (z. B. _ARD 1080p DE_, _ARTE 720p DE_, _YouTube_,
@@ -1140,18 +1137,18 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
       (Gzip-/Deflate-Limits, fail-closed Auth, Prioritäts-Mapping,
       Cancellation-Guard) sind knapp auf Englisch dokumentiert (`pingufunk-inline-doc`).
 
-- [ ] **A5.4 — Abschluss-Vertragstests (SQLite + PG 18) & neue Produkt-README (DE/EN, ehem. `P18.1`).**
+- [x] **A5.4 — Abschluss-Vertragstests (SQLite + PG 18) & neue Produkt-README (DE/EN, ehem. `P18.1`).**
       Voraussetzung: `A5.1`, `A5.2`, `A5.3`, `A5.5`, `A5.6`, `A5.7`, `A5.8`.
       Owner: `tests/`, `README.md`, `README.de.md`, `docs/architecture.md`.
-      **Zwischenstand (2026-12-05):** `A5.1`–`A5.3` sowie `A5.5`–`A5.8` sind
-      vollständig umgesetzt und lokal auf beiden Backends (SQLite + PostgreSQL 18,
-      inkl. historischer SQLite→PG-Migration, `lint`, `typecheck`, `format:check`,
-      `audit:dependencies` und `npm run build`) sowie nach zwei lokalen
-      Review-und-Fix-Zyklen grün verifiziert. **Offene Restpunkte vor `[x]`:**
-      Grüner Forgejo-Abschlusslauf von `ci.yml` auf diesem Stand sowie
-      ausdrückliche Dispatch-Freigabe bzw. Lauf von
-      `.forgejo/workflows/integration.yml` (`workflow_dispatch`, Extended
-      Integration).
+      **Abschluss (2026-12-05):** `A5.1`–`A5.3`, `A5.5`–`A5.8` sowie `R1.1`–`R2.2`
+      (inkl. zweisprachiger Produkt-README `README.md` / `README.de.md`,
+      Desktop-Visual-QA auf `/settings`, Per-Slot ARTE Player-v2-Anreicherung
+      und fail-closed Runtime-Conflict-Abnahme) sind vollständig umgesetzt und
+      auf `dad04d03eef070759cda949d98a80441396cb7a5` durch Forgejo `ci.yml`-Lauf
+      `#98` (alle Jobs grün inkl. GitHub-Mirror & GHCR-Publish) sowie den
+      parallelen Extended-Integration-Lauf `#99` (`run_id: 34212`, grün in
+      3m52s inkl. unverändertem Sonarr/Radarr `size=0`-HLS-Nachweis, Media-,
+      TLS-PostgreSQL-18- und SQLite-Container-Smokes) verifiziert.
       **Umsetzung:** 1. Komplette Vertrags-Testsuite über alle 4 Säulen prüfen (`src/metadata/` + `ArrInventory` → lokaler `CatalogueStore` + 5 Sendermodule +
       `SourceEnrichment` + Demand-Driven Worker → lineare Matching-Pipeline →
       vollständiges Newznab/RSS + Kategorie-/Sprachen-Taxonomie + vollständige

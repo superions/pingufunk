@@ -544,7 +544,12 @@ Plattform-Modernisierung und Release-Hardening) durch alle Forgejo-CI- und
 Extended-Integration-Gates bringen, `github/main` + GHCR synchronisieren und
 `A0.1` sowie `A5.4` sauber abschließen.
 
-- [ ] **R3.1 — Forgejo-CI (`ci.yml`) auf `main` vollständig grün durchlaufen lassen & `A0.1` abschließen.**
+- [x] **R3.1 — Forgejo-CI (`ci.yml`) auf `main` vollständig grün durchlaufen lassen & `A0.1` abschließen.**
+
+  - **Abschluss (`dad04d0`):** Forgejo-CI-Lauf `#98` auf `dad04d03eef070759cda949d98a80441396cb7a5`
+    vollständig grün (`scope` 4 s, `checks` 52 s, `postgresql-integration`
+    1m30s, `container-and-release` 2m27s inkl. `export-public-source` &
+    GHCR-Publish); `origin/main` = `github/main` (`0 0`), `A0.1` auf `[x]`.
 
   - **Voraussetzung:** Phase 1 + Phase 2 (`R1.1`–`R2.2`) auf `origin/main`
     gepusht.
@@ -574,7 +579,13 @@ Extended-Integration-Gates bringen, `github/main` + GHCR synchronisieren und
     aktuellen `main`-Commit grün, `origin/main` = `github/main` (`0 0`),
     GHCR-Publish ist erfolgreich und `A0.1` steht auf `[x]`.
 
-- [ ] **R3.2 — Erweiterten Integrations-Workflow (`.forgejo/workflows/integration.yml`) nach Freigabe ausführen & `A5.4` abschließen.**
+- [x] **R3.2 — Erweiterten Integrations-Workflow (`.forgejo/workflows/integration.yml`) nach Freigabe ausführen & `A5.4` abschließen.**
+
+  - **Abschluss (`dad04d0`):** Paralleler Extended-Integration-Lauf `#99`
+    (`run_id: 34212`, `workflow_dispatch`) auf `dad04d03eef070759cda949d98a80441396cb7a5`
+    vollständig grün in 3m52s (`232 s`) inkl. ARTE-Per-Slot-Player-v2-Fix
+    (`5a6e614`), fail-closed Runtime-Conflict (`f51ef85`) und `row.size = 0`-HLS-Beweis
+    gegen unverändertes Sonarr & Radarr; `A5.4` auf `[x]`.
 
   - **Voraussetzung:** `R3.1` **plus ausdrückliche Nutzerfreigabe für
     `workflow_dispatch`** von `.forgejo/workflows/integration.yml`.
@@ -612,6 +623,12 @@ bestehende `.codex/worktrees/*` + 1 prunbarer Eintrag unter `/private/tmp/...`,
 Freigabe die ~85 Alt-Branches auf `github` aufräumen.
 
 - [ ] **R4.1 — Mac-Checkout (`/Users/daniel/projects/rundfunkarr`) auf `origin/main` synchronisieren, Worktrees/Branches bereinigen & `A0.4` abschließen.**
+
+  - **Zwischenstand (2026-12-05, `superions/pingufunk`):** 80/80 nachweislich
+    vollständig in `main` enthaltene Alt-Branches auf `github` gelöscht.
+    Offen bleiben (a) 10 historische Pre-Overhaul-Branches auf `github` (Aug–Nov
+    2026, auf `origin` bereits entfernt, 0 offene PRs) zur finalen Lösch-Freigabe
+    sowie (b) die lokale Mac-Checkout-/Worktree-Bereinigung am Mac-Host.
 
   - **Voraussetzung:** lokal jederzeit startbar (für Schritt 4 explizites
     Remote-Lösch-Freigabegate).
