@@ -1,0 +1,290 @@
+/**
+ * Pure RFC-8216 HLS master playlist parser shared across broadcaster modules (ARTE, ZDF/3sat).
+ * Enforces strict byte/line budgets and HTTPS URL safety without CDN host allowlists.
+ */
+
+const DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;
+const DEFAULT_MAX_MANIFEST_LINES = 8_192;
+const MAX_DIMENSION_PX = 65_536;
+
+export interface HlsMediaTrack {
+  type: "AUDIO" | "SUBTITLES";
+  groupId: string;
+  name: string;
+  language: string | null;
+  uri: string | null;
+  isDefault: boolean;
+  autoSelect: boolean;
+  forced: boolean;
+  characteristics: string[];
+  /** True when CHARACTERISTICS declares `public.accessibility.describes-video` (AD). */
+  describesVideo: boolean;
+  /** True when CHARACTERISTICS declares `public.accessibility.enhances-speech-intelligibility`. */
+  enhancesSpeech: boolean;
+  /** True when CHARACTERISTICS declares `public.accessibility.transcribes-spoken-dialog`. */
+  transcribesSpokenDialog: boolean;
+  /** True when CHARACTERISTICS declares `public.accessibility.describes-music-and-sound`. */
+  describesMusicAndSound: boolean;
+}
+
+export interface HlsVideoVariant {
+  uri: string;
+  bandwidth: number | null;
+  averageBandwidth: number | null;
+  width: number | null;
+  height: number | null;
+  codecs: string | null;
+  audioGroupId: string | null;
+  subtitlesGroupId: string | null;
+}
+
+export interface HlsMasterManifest {
+  masterUrl: string;
+  audioTracks: HlsMediaTrack[];
+  subtitleTracks: HlsMediaTrack[];
+  variants: HlsVideoVariant[];
+}
+
+export interface HlsParseOptions {
+  maxBytes?: number;
+  maxLines?: number;
+  /** Require `.m3u8` extension on resolved rendition URIs (default: false for generic manifests). */
+  requireM3u8Renditions?: boolean;
+}
+
+/**
+ * Parse an RFC-8216 attribute list (`KEY=VALUE,KEY2="quoted, value"`).
+ * Preserves commas inside quoted strings and rejects malformed empty keys.
+ */
+export function parseHlsAttributes(attributeList: string): Record<string, string> {
+  const result: Record<string, string> = {};
+  const input = attributeList.trim();
+  let i = 0;
+
+  while (i < input.length) {
+    while (i < input.length && (input[i] === "," || input[i] === " " || input[i] === "\t")) {
+      i++;
+    }
+    if (i >= input.length) break;
+
+    const eqIndex = input.indexOf("=", i);
+    if (eqIndex < 0) break;
+
+    const key = input.slice(i, eqIndex).trim();
+    i = eqIndex + 1;
+    if (!/^[A-Z0-9-]+$/.test(key)) {
+      // Advance past invalid token to avoid infinite loop.
+      const nextComma = input.indexOf(",", i);
+      if (nextComma < 0) break;
+      i = nextComma + 1;
+      continue;
+    }
+
+    let value = "";
+    if (input[i] === '"') {
+      i++;
+      const start = i;
+      while (i < input.length && input[i] !== '"') {
+        i++;
+      }
+      value = input.slice(start, i);
+      if (input[i] === '"') i++;
+    } else {
+      const start = i;
+      while (i < input.length && input[i] !== ",") {
+        i++;
+      }
+      value = input.slice(start, i).trim();
+    }
+
+    result[key] = value;
+  }
+
+  return result;
+}
+
+function parsePositiveInt(value: string | undefined): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
+function parseResolution(value: string | undefined): { width: number; height: number } | null {
+  if (!value) return null;
+  const match = /^(\d+)x(\d+)$/i.exec(value.trim());
+  if (!match) return null;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    width > MAX_DIMENSION_PX ||
+    height > MAX_DIMENSION_PX
+  ) {
+    return null;
+  }
+  return { width, height };
+}
+
+/** Resolve a rendition URI against the master playlist URL while enforcing HTTPS-only safety. */
+export function resolveSafeHlsUrl(rawUri: string, masterUrl: string, requireM3u8 = false): string {
+  const trimmed = rawUri.trim();
+  if (!trimmed) throw new Error("Empty HLS rendition URI");
+  let resolved: URL;
+  try {
+    resolved = new URL(trimmed, masterUrl);
+  } catch {
+    throw new Error("Invalid HLS rendition URI");
+  }
+  if (
+    resolved.protocol !== "https:" ||
+    resolved.username ||
+    resolved.password ||
+    resolved.port ||
+    resolved.hash
+  ) {
+    throw new Error("Unsafe HLS rendition URI");
+  }
+  if (requireM3u8 && !/\.m3u8$/i.test(resolved.pathname)) {
+    throw new Error("HLS rendition URI must point to an .m3u8 playlist");
+  }
+  return resolved.toString();
+}
+
+function parseMediaTrack(
+  attrs: Record<string, string>,
+  masterUrl: string,
+  requireM3u8: boolean
+): HlsMediaTrack | null {
+  const type = attrs.TYPE;
+  if (type !== "AUDIO" && type !== "SUBTITLES") return null;
+
+  const groupId = attrs["GROUP-ID"]?.trim() ?? "";
+  const name = attrs.NAME?.trim() ?? "";
+  const rawLang = attrs.LANGUAGE?.trim();
+  const language = rawLang && rawLang.length > 0 ? rawLang : null;
+  const uri = attrs.URI
+    ? resolveSafeHlsUrl(attrs.URI, masterUrl, type === "AUDIO" && requireM3u8)
+    : null;
+
+  const characteristics = (attrs.CHARACTERISTICS ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const lowerCharacteristics = new Set(characteristics.map((entry) => entry.toLowerCase()));
+
+  return {
+    type,
+    groupId,
+    name,
+    language,
+    uri,
+    isDefault: attrs.DEFAULT === "YES",
+    autoSelect: attrs.AUTOSELECT === "YES",
+    forced: attrs.FORCED === "YES",
+    characteristics,
+    describesVideo: lowerCharacteristics.has("public.accessibility.describes-video"),
+    enhancesSpeech: lowerCharacteristics.has(
+      "public.accessibility.enhances-speech-intelligibility"
+    ),
+    transcribesSpokenDialog: lowerCharacteristics.has(
+      "public.accessibility.transcribes-spoken-dialog"
+    ),
+    describesMusicAndSound: lowerCharacteristics.has(
+      "public.accessibility.describes-music-and-sound"
+    ),
+  };
+}
+
+/**
+ * Parse an RFC-8216 HLS master playlist into structured audio tracks, subtitle tracks, and video variants.
+ * Throws on missing `#EXTM3U`, oversized manifests, or unsafe non-HTTPS/credentialed URIs.
+ */
+export function parseHlsMasterManifest(
+  text: string,
+  masterUrl: string,
+  options: HlsParseOptions = {}
+): HlsMasterManifest {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_MANIFEST_BYTES;
+  const maxLines = options.maxLines ?? DEFAULT_MAX_MANIFEST_LINES;
+  const requireM3u8 = options.requireM3u8Renditions ?? false;
+
+  // Validate master URL upfront so relative URL resolution always has an HTTPS base.
+  const safeMasterUrl = resolveSafeHlsUrl(masterUrl.split("#")[0], masterUrl.split("#")[0], false);
+
+  if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    throw new Error("HLS manifest exceeds maximum byte budget");
+  }
+  const normalizedText = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  if (!normalizedText.startsWith("#EXTM3U")) {
+    throw new Error("Invalid HLS manifest: missing #EXTM3U header");
+  }
+
+  const lines = normalizedText.split(/\r?\n/);
+  if (lines.length > maxLines) {
+    throw new Error("HLS manifest exceeds maximum line budget");
+  }
+
+  const audioTracks: HlsMediaTrack[] = [];
+  const subtitleTracks: HlsMediaTrack[] = [];
+  const variants: HlsVideoVariant[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+
+    if (line.startsWith("#EXT-X-MEDIA:")) {
+      const attrs = parseHlsAttributes(line.slice("#EXT-X-MEDIA:".length));
+      const track = parseMediaTrack(attrs, safeMasterUrl, requireM3u8);
+      if (!track) continue;
+      if (track.type === "AUDIO") {
+        audioTracks.push(track);
+      } else {
+        subtitleTracks.push(track);
+      }
+      continue;
+    }
+
+    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      const attrs = parseHlsAttributes(line.slice("#EXT-X-STREAM-INF:".length));
+      // Per RFC-8216 Section 4.3.4.2, the variant URI is the next non-blank, non-comment line.
+      let uriLine: string | null = null;
+      for (let j = i + 1; j < lines.length; j++) {
+        const candidate = lines[j].trim();
+        if (!candidate) continue;
+        if (candidate.startsWith("#")) {
+          // Stop if another tag starts before a URI line appears.
+          if (candidate.startsWith("#EXT-X-STREAM-INF:") || candidate.startsWith("#EXT-X-MEDIA:")) {
+            break;
+          }
+          continue;
+        }
+        uriLine = candidate;
+        i = j;
+        break;
+      }
+      if (!uriLine) continue;
+
+      const resolution = parseResolution(attrs.RESOLUTION);
+      variants.push({
+        uri: resolveSafeHlsUrl(uriLine, safeMasterUrl, requireM3u8),
+        bandwidth: parsePositiveInt(attrs.BANDWIDTH),
+        averageBandwidth: parsePositiveInt(attrs["AVERAGE-BANDWIDTH"]),
+        width: resolution?.width ?? null,
+        height: resolution?.height ?? null,
+        codecs: attrs.CODECS?.trim() || null,
+        audioGroupId: attrs.AUDIO?.trim() || null,
+        subtitlesGroupId: attrs.SUBTITLES?.trim() || null,
+      });
+    }
+  }
+
+  return {
+    masterUrl: safeMasterUrl,
+    audioTracks,
+    subtitleTracks,
+    variants,
+  };
+}

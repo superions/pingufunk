@@ -60,6 +60,8 @@ export interface ApiResultItem {
   audioLanguage?: string | null;
   subtitleLanguage?: string | null;
   subtitleLanguages?: string[];
+  sourceSubtitleTracks?: import("@/sources/types").SourceSubtitleTrack[];
+  sourceAudioTracks?: import("@/sources/types").SourceAudioTrack[];
   bandwidthBps?: number;
   originalVersion?: boolean;
   audioDescription?: boolean;

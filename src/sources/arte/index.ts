@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson, readBoundedProviderText } from "@/lib/bounded-provider-json";
+import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import { getStreamHeight } from "@/lib/stream-url";
 import { isGermanLanguageCode } from "@/lib/language-policy";
@@ -136,95 +137,87 @@ export function isArteHls(value: string, programmeId?: string): boolean {
   }
 }
 
-function parseHlsAttributes(line: string): Record<string, string> {
-  return Object.fromEntries(
-    [...line.matchAll(/([A-Z-]+)=(?:"([^"]*)"|([^,]*))/g)].map((match) => [
-      match[1],
-      match[2] ?? match[3],
-    ])
-  );
-}
-
 /**
- * Parse an ARTE HLS master manifest.
+ * Parse an ARTE HLS master manifest via the shared RFC-8216 parser.
  * - Accepts any valid HTTPS rendition host (no Akamai lock)
  * - Explicit LANGUAGE="de" wins over version codes
  * - Deterministic selection when multiple German audio tracks exist (Standard > Clear Speech, AD excluded)
  * - Video codecs are not restricted to avc1.*
  */
 export function parseArteHls(text: string, master: string, maximumHeight?: number) {
-  if (!isArteHls(master) || !text.startsWith("#EXTM3U")) throw Error("Invalid ARTE manifest");
-  const resolveUrl = (value: string) => {
-    const url = new URL(value, master);
-    if (
-      url.protocol !== "https:" ||
-      url.username ||
-      url.password ||
-      url.port ||
-      !/\.m3u8$/i.test(url.pathname)
-    )
-      throw Error("Invalid ARTE rendition");
-    return url.toString();
-  };
+  if (!isArteHls(master)) throw Error("Invalid ARTE manifest");
+  let manifest;
+  try {
+    manifest = parseHlsMasterManifest(text, master, { requireM3u8Renditions: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.includes("#EXTM3U")) throw Error("Invalid ARTE manifest");
+    throw Error("Invalid ARTE rendition");
+  }
 
-  const lines = text.split(/\r?\n/);
-  const germanAudio = lines
-    .filter((line) => line.startsWith("#EXT-X-MEDIA:"))
-    .map(parseHlsAttributes)
-    .filter((row) => {
-      if (row.TYPE !== "AUDIO" || !row.URI) return false;
-      const meta = arteHlsAudioMetadata(row.LANGUAGE, row.CHARACTERISTICS);
-      return (
-        isGermanLanguageCode(meta.audioLanguage) &&
-        !meta.audioDescription &&
-        !/describes-video|audiodeskription|hörfilm/i.test(`${row.CHARACTERISTICS},${row.NAME}`)
-      );
-    });
+  const germanAudio = manifest.audioTracks.filter((track) => {
+    if (!track.uri) return false;
+    const characteristics = track.characteristics.join(",");
+    const meta = arteHlsAudioMetadata(track.language ?? undefined, characteristics);
+    return (
+      isGermanLanguageCode(meta.audioLanguage) &&
+      !meta.audioDescription &&
+      !track.describesVideo &&
+      !/audiodeskription|hörfilm/i.test(`${characteristics},${track.name}`)
+    );
+  });
 
-  const isClearSpeech = (row: Record<string, string>) =>
-    /enhances-speech-intelligibility|klare\s+sprache/i.test(`${row.CHARACTERISTICS},${row.NAME}`);
+  const isClearSpeech = (track: HlsMediaTrack) =>
+    track.enhancesSpeech ||
+    /enhances-speech-intelligibility|klare\s+sprache/i.test(
+      `${track.characteristics.join(",")},${track.name}`
+    );
 
-  const standardAudio = germanAudio.filter((row) => !isClearSpeech(row));
+  const standardAudio = germanAudio.filter((track) => !isClearSpeech(track));
   const preferredPool = standardAudio.length ? standardAudio : germanAudio;
   if (!preferredPool.length) throw Error("German standard audio unavailable");
 
   // Deterministic choice across multiple German tracks (DEFAULT=YES first, then URI order).
   const rankedAudio = [...preferredPool].sort((a, b) => {
-    const defA = a.DEFAULT === "YES" ? 0 : 1;
-    const defB = b.DEFAULT === "YES" ? 0 : 1;
-    return defA - defB || (a.URI ?? "").localeCompare(b.URI ?? "");
+    const defA = a.isDefault ? 0 : 1;
+    const defB = b.isDefault ? 0 : 1;
+    return defA - defB || (a.uri ?? "").localeCompare(b.uri ?? "");
   });
   const chosenAudio = rankedAudio[0];
-  const audioUrl = resolveUrl(chosenAudio.URI);
+  const audioUrl = chosenAudio.uri!;
   const matchingGroups = new Set(
     preferredPool
-      .filter(
-        (row) => resolveUrl(row.URI) === audioUrl || row["GROUP-ID"] === chosenAudio["GROUP-ID"]
-      )
-      .map((row) => row["GROUP-ID"])
+      .filter((track) => track.uri === audioUrl || track.groupId === chosenAudio.groupId)
+      .map((track) => track.groupId)
+      .filter(Boolean)
   );
 
-  const videos = lines
-    .flatMap((line, i) => {
-      if (!line.startsWith("#EXT-X-STREAM-INF:")) return [];
-      const row = parseHlsAttributes(line);
-      const size = /^(\d+)x(\d+)$/.exec(row.RESOLUTION ?? "");
-      if (!size) return [];
-      if (row.AUDIO && matchingGroups.size > 0 && !matchingGroups.has(row.AUDIO)) return [];
-      const width = Number(size[1]);
-      const height = Number(size[2]);
-      if (width <= 0 || height <= 0 || width > 65_536 || height > (maximumHeight ?? 65_536))
-        return [];
-      const nextLine = lines[i + 1]?.trim();
-      if (!nextLine || nextLine.startsWith("#")) return [];
-      return [{ videoUrl: resolveUrl(nextLine), width, height }];
+  const videos = manifest.variants
+    .filter((variant) => {
+      if (variant.width === null || variant.height === null) return false;
+      if (
+        variant.audioGroupId &&
+        matchingGroups.size > 0 &&
+        !matchingGroups.has(variant.audioGroupId)
+      ) {
+        return false;
+      }
+      return variant.height <= (maximumHeight ?? 65_536);
     })
+    .map((variant) => ({
+      videoUrl: variant.uri,
+      width: variant.width!,
+      height: variant.height!,
+    }))
     .sort(
       (a, b) => b.height - a.height || b.width - a.width || a.videoUrl.localeCompare(b.videoUrl)
     );
 
   if (!videos.length) throw Error("ARTE video rendition unavailable");
-  const audioMeta = arteHlsAudioMetadata(chosenAudio.LANGUAGE, chosenAudio.CHARACTERISTICS);
+  const audioMeta = arteHlsAudioMetadata(
+    chosenAudio.language ?? undefined,
+    chosenAudio.characteristics.join(",")
+  );
   return {
     ...videos[0],
     audioUrl,

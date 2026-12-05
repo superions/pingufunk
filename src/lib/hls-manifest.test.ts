@@ -1,0 +1,123 @@
+import { describe, expect, it } from "vitest";
+import { parseHlsAttributes, parseHlsMasterManifest, resolveSafeHlsUrl } from "./hls-manifest";
+
+describe("RFC-8216 HLS master manifest parser", () => {
+  it("parses quoted attributes containing commas without splitting values", () => {
+    const attrs = parseHlsAttributes(
+      'TYPE=AUDIO,GROUP-ID="aud-1",LANGUAGE="de",NAME="Deutsch, Stereo",CHARACTERISTICS="public.accessibility.describes-video,tv.arte.audio.version.vaaud-deu",DEFAULT=YES,URI="audio/de.m3u8"'
+    );
+    expect(attrs).toEqual({
+      TYPE: "AUDIO",
+      "GROUP-ID": "aud-1",
+      LANGUAGE: "de",
+      NAME: "Deutsch, Stereo",
+      CHARACTERISTICS: "public.accessibility.describes-video,tv.arte.audio.version.vaaud-deu",
+      DEFAULT: "YES",
+      URI: "audio/de.m3u8",
+    });
+  });
+
+  it("parses audio tracks, subtitle tracks, accessibility flags, and video variants with relative URI resolution", () => {
+    const master = "https://cdn.example.invalid/hls/prog-42/master.m3u8?token=abc";
+    const manifest = `#EXTM3U
+#EXT-X-VERSION:6
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="deu",NAME="Deutsch",DEFAULT=YES,AUTOSELECT=YES,URI="audio/deu/index.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="deu",NAME="Audiodeskription",CHARACTERISTICS="public.accessibility.describes-video",URI="audio/ad/index.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="deu",NAME="Klare Sprache",CHARACTERISTICS="public.accessibility.enhances-speech-intelligibility",URI="audio/ks/index.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",LANGUAGE="eng",NAME="Originalton (Englisch)",AUTOSELECT=YES,URI="audio/eng/index.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="deu",NAME="Deutsch (HoH)",CHARACTERISTICS="public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound",URI="../subs/deu-hoh.m3u8"
+#EXT-X-SUBTITLE-COMMENT-IGNORED
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="deu",NAME="Deutsch Forced",FORCED=YES,URI="../subs/deu-forced.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4500000,AVERAGE-BANDWIDTH=4100000,RESOLUTION=1920x1080,CODECS="avc1.640028,mp4a.40.2",AUDIO="aac",SUBTITLES="subs"
+video/1080p.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2200000,RESOLUTION=1280x720,CODECS="hvc1.1.6.L120.90",AUDIO="aac",SUBTITLES="subs"
+video/720p.m3u8
+`;
+
+    const parsed = parseHlsMasterManifest(manifest, master);
+    expect(parsed.masterUrl).toBe(master);
+    expect(parsed.audioTracks).toHaveLength(4);
+    expect(parsed.audioTracks[0]).toMatchObject({
+      type: "AUDIO",
+      groupId: "aac",
+      language: "deu",
+      name: "Deutsch",
+      isDefault: true,
+      autoSelect: true,
+      describesVideo: false,
+      enhancesSpeech: false,
+      uri: "https://cdn.example.invalid/hls/prog-42/audio/deu/index.m3u8",
+    });
+    expect(parsed.audioTracks[1]).toMatchObject({
+      name: "Audiodeskription",
+      describesVideo: true,
+      enhancesSpeech: false,
+    });
+    expect(parsed.audioTracks[2]).toMatchObject({
+      name: "Klare Sprache",
+      describesVideo: false,
+      enhancesSpeech: true,
+    });
+    expect(parsed.audioTracks[3]).toMatchObject({
+      language: "eng",
+      name: "Originalton (Englisch)",
+    });
+
+    expect(parsed.subtitleTracks).toHaveLength(2);
+    expect(parsed.subtitleTracks[0]).toMatchObject({
+      type: "SUBTITLES",
+      language: "deu",
+      transcribesSpokenDialog: true,
+      describesMusicAndSound: true,
+      forced: false,
+      uri: "https://cdn.example.invalid/hls/subs/deu-hoh.m3u8",
+    });
+    expect(parsed.subtitleTracks[1]).toMatchObject({
+      forced: true,
+      uri: "https://cdn.example.invalid/hls/subs/deu-forced.m3u8",
+    });
+
+    expect(parsed.variants).toHaveLength(2);
+    expect(parsed.variants[0]).toEqual({
+      uri: "https://cdn.example.invalid/hls/prog-42/video/1080p.m3u8",
+      bandwidth: 4_500_000,
+      averageBandwidth: 4_100_000,
+      width: 1920,
+      height: 1080,
+      codecs: "avc1.640028,mp4a.40.2",
+      audioGroupId: "aac",
+      subtitlesGroupId: "subs",
+    });
+    expect(parsed.variants[1]).toMatchObject({
+      uri: "https://cdn.example.invalid/hls/prog-42/video/720p.m3u8",
+      width: 1280,
+      height: 720,
+    });
+  });
+
+  it("rejects missing #EXTM3U, unsafe schemes/credentials/ports, and oversized manifests fail-closed", () => {
+    const master = "https://cdn.example.invalid/master.m3u8";
+    expect(() => parseHlsMasterManifest("not a playlist", master)).toThrow(/#EXTM3U/);
+    expect(() =>
+      parseHlsMasterManifest(
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nhttp://insecure.invalid/v.m3u8",
+        master
+      )
+    ).toThrow(/Unsafe HLS/);
+    expect(() => resolveSafeHlsUrl("https://user:pass@cdn.example.invalid/a.m3u8", master)).toThrow(
+      /Unsafe HLS/
+    );
+    expect(() => resolveSafeHlsUrl("https://cdn.example.invalid:8443/a.m3u8", master)).toThrow(
+      /Unsafe HLS/
+    );
+    expect(() =>
+      resolveSafeHlsUrl("https://cdn.example.invalid/not-hls.mp4", master, true)
+    ).toThrow(/\.m3u8/);
+    expect(() =>
+      parseHlsMasterManifest("#EXTM3U\n" + "a".repeat(200), master, { maxBytes: 64 })
+    ).toThrow(/byte budget/);
+    expect(() =>
+      parseHlsMasterManifest("#EXTM3U\n" + "#c\n".repeat(20), master, { maxLines: 10 })
+    ).toThrow(/line budget/);
+  });
+});

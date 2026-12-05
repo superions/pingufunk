@@ -5,7 +5,7 @@ import type { ApiResultItem } from "@/types";
 
 export type SourceAudioEvidence =
   | {
-      provider: "ard_media" | "arte_hbbtv";
+      provider: "ard_media" | "arte_hbbtv" | "zdf_media";
       videoId: string;
       language: string;
       mediaIdentity: string;
@@ -19,7 +19,28 @@ export type SourceAudioEvidence =
       selection: YoutubeSelection;
     };
 
-export type SourceModuleId = "ard" | "arte" | "srf" | "youtube" | "generic";
+export type SourceModuleId = "ard" | "zdf" | "arte" | "srf" | "youtube" | "generic";
+
+export type SourceSubtitleFormat = "vtt" | "ttml" | "xml" | "srt" | "hls";
+
+export interface SourceSubtitleTrack {
+  url: string;
+  language: string;
+  format: SourceSubtitleFormat;
+  hearingImpaired?: boolean;
+  forced?: boolean;
+  label?: string;
+}
+
+export type SourceAudioKind =
+  "standard" | "clear-speech" | "audio-description" | "sign-language" | "original";
+
+export interface SourceAudioTrack {
+  language: string;
+  kind: SourceAudioKind;
+  label?: string;
+  url?: string;
+}
 
 export interface SourceDimension {
   url: string;
@@ -32,6 +53,8 @@ export interface SourceFacts {
   audioLanguage: string | null;
   subtitleLanguage?: string | null;
   subtitleLanguages?: string[];
+  subtitleTracks?: SourceSubtitleTrack[];
+  audioTracks?: SourceAudioTrack[];
   originalVersion: boolean;
   audioDescription: boolean;
   signLanguage: boolean;
@@ -61,6 +84,12 @@ export interface ResolvedStream {
   height?: number;
   originalVersion?: boolean;
   clearSpeech?: boolean;
+  secondaryAudio?: {
+    url: string;
+    language: string;
+    title?: string;
+  };
+  subtitleTracks?: SourceSubtitleTrack[];
 }
 
 export interface SourceProviderStatus {
