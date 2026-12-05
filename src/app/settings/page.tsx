@@ -39,6 +39,7 @@ export default function SettingsPage() {
     error,
     invalidKeys,
     arrCredentials,
+    pingufunkApiKeyStatus,
     updateSettings,
     refreshSettings,
   } = useSettings();
@@ -235,7 +236,7 @@ export default function SettingsPage() {
 
             {/* API Keys Tab */}
             <TabsContent value="api" className="space-y-4">
-              <ApiKeysCards settings={settings} />
+              <ApiKeysCards settings={settings} pingufunkApiKeyStatus={pingufunkApiKeyStatus} />
             </TabsContent>
 
             {/* Matching Tab */}

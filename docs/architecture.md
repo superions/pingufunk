@@ -95,7 +95,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
   Katalog- oder Bestands-Syncs blockieren die Container-Readiness nicht.
 - Alle Geheimnisse (API-Keys, Tokens, `DATABASE_URL`, Proxy-URLs) liegen
   ausschließlich serverseitig (`*_FILE` unterstützt) und werden im Logger und
-  in API-Antworten automatisch redaktiert.
+  in API-Antworten automatisch redaktiert. `/api/settings` liefert für
+  `api.pingufunk.key` lediglich den Status-Header `X-Pingufunk-Api-Key-Status`
+  (`present` / `missing` / `invalid`), den `/settings` als schreibgeschützte
+  Statuskarte anzeigt; benutzerdefinierte SAB-Kategorien (`download.categories`)
+  werden in `/settings` mit strenger Client- und Server-Validierung gepflegt.
 
 ## Laufzeit- & Plattform-Stack
 

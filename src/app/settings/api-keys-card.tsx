@@ -2,15 +2,56 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import type { useSettings } from "@/contexts/settings-context";
+import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 
 interface ApiKeysCardsProps {
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
+  pingufunkApiKeyStatus: PingufunkApiKeyStatus;
 }
 
-export function ApiKeysCards({ settings }: ApiKeysCardsProps) {
+const PINGUFUNK_API_KEY_BADGE: Record<
+  PingufunkApiKeyStatus,
+  { label: string; className?: string }
+> = {
+  present: { label: "Konfiguriert" },
+  missing: { label: "Offen (nicht konfiguriert)" },
+  invalid: { label: "Fehlkonfiguriert", className: "border-destructive text-destructive" },
+  unknown: { label: "Unbekannt" },
+};
+
+export function ApiKeysCards({ settings, pingufunkApiKeyStatus }: ApiKeysCardsProps) {
+  const apiKeyBadge = PINGUFUNK_API_KEY_BADGE[pingufunkApiKeyStatus];
+
   return (
     <>
+      <Card>
+        <CardHeader>
+          <CardTitle>Pingufunk API-Key (optional)</CardTitle>
+          <CardDescription>
+            Optionaler serverseitiger Zugriffsschutz für die Newznab- und SABnzbd-Schnittstellen
+            (Sonarr, Radarr, Prowlarr).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm">
+            API-Key ausschließlich serverseitig über <code>PINGUFUNK_API_KEY_FILE</code> (oder{" "}
+            <code>PINGUFUNK_API_KEY</code>) konfigurieren. Ohne Konfiguration bleiben Newznab und
+            SABnzbd im lokalen Netz offen erreichbar; bei konfiguriertem Key muss derselbe Wert in
+            Sonarr, Radarr und Prowlarr hinterlegt werden.
+          </p>
+          <Badge variant="outline" className={apiKeyBadge.className}>
+            {apiKeyBadge.label}
+          </Badge>
+          {pingufunkApiKeyStatus === "invalid" && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_API_KEY_FILE</code> oder <code>PINGUFUNK_API_KEY</code> ist nicht
+              lesbar, leer oder widersprüchlich konfiguriert. Newznab- und SABnzbd-Anfragen lehnen
+              den Zugriff fail-closed ab, bis die Server-Konfiguration korrigiert wurde.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>TVDB API</CardTitle>

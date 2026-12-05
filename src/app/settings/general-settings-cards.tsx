@@ -15,6 +15,7 @@ interface GeneralSettingsProps {
 
 export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const categoriesFormError = form.formError(["download.categories"]);
 
   return (
     <>
@@ -91,6 +92,30 @@ export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
               </label>
             ))}
           </div>
+          <div>
+            <label htmlFor="download-categories" className="text-sm font-medium">
+              Zusätzliche SABnzbd-Kategorien (optional)
+            </label>
+            <Input
+              id="download-categories"
+              value={getFieldValue("download.categories")}
+              onChange={(e) => setFieldValue("download.categories", e.target.value)}
+              placeholder="tv-mediathek, dokus"
+              aria-invalid={categoriesFormError}
+              className="mt-1"
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              Kommagetrennt (z. B. <code>tv-mediathek, dokus</code>). Standardkategorien (
+              <code>sonarr</code>, <code>tv</code>, <code>radarr</code>, <code>movies</code>)
+              bleiben immer verfügbar.
+            </p>
+            {categoriesFormError && (
+              <p role="alert" className="text-sm text-destructive mt-1">
+                Ungültige Kategorien: nur Buchstaben, Ziffern, „.“, „_“ und „-“ pro Eintrag (kein
+                „..“ oder „/“, keine leeren Einträge, maximal 32 Kategorien).
+              </p>
+            )}
+          </div>
           <Button
             onClick={() =>
               void handleSave([
@@ -100,9 +125,11 @@ export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
                 "download.parallel.mp4",
                 "download.parallel.hls",
                 "download.parallel.youtube",
+                "download.categories",
               ])
             }
-            aria-disabled={isSaving}
+            disabled={categoriesFormError}
+            aria-disabled={isSaving || categoriesFormError}
             aria-busy={isSaving}
           >
             {isSaving ? (

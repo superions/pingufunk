@@ -30,6 +30,8 @@ afterEach(async () => {
   await disconnect?.();
   disconnect = undefined;
   delete (globalThis as { prisma?: unknown }).prisma;
+  delete process.env.PINGUFUNK_API_KEY;
+  delete process.env.PINGUFUNK_API_KEY_FILE;
   vi.unstubAllEnvs();
   vi.resetModules();
   if (directory) rmSync(directory, { recursive: true, force: true });
@@ -148,6 +150,69 @@ for (const provider of backends) {
     expect(
       await prisma.config.findUniqueOrThrow({ where: { key: "legacy.retained" } })
     ).toMatchObject({ value: "keep" });
+
+    // --- R2.1: download.categories validation & X-Pingufunk-Api-Key-Status header (bulk + single) ---
+    const { POST: post2, GET: get2 } = await import("@/app/api/settings/route");
+    const { clearSettingsCache: clearCache2 } = await import("@/lib/settings");
+    const postAgain = (body: unknown) =>
+      post2(
+        new NextRequest("http://localhost/api/settings", {
+          method: "POST",
+          body: JSON.stringify(body),
+        })
+      );
+
+    const catSaved = await postAgain({
+      "download.categories": " tv-mediathek, dokus , tv-mediathek ",
+    });
+    expect(catSaved.status).toBe(200);
+    expect((await catSaved.json()).settings).toEqual({
+      "download.categories": "tv-mediathek,dokus",
+    });
+
+    const tooManyCategories = Array.from({ length: 33 }, (_, i) => `cat_${i}`).join(",");
+    for (const invalidCat of ["../escape", "ok,bad/slash", "..", "ok,", tooManyCategories]) {
+      expect((await postAgain({ "download.categories": invalidCat })).status).toBe(400);
+    }
+
+    // Status header: missing -> present (no secret leak) -> invalid (fail-closed status, no leak)
+    delete process.env.PINGUFUNK_API_KEY;
+    delete process.env.PINGUFUNK_API_KEY_FILE;
+    clearCache2();
+    const bulkMissing = await get2(new NextRequest("http://localhost/api/settings"));
+    const singleMissing = await get2(
+      new NextRequest("http://localhost/api/settings?key=api.pingufunk.key")
+    );
+    expect(bulkMissing.headers.get("X-Pingufunk-Api-Key-Status")).toBe("missing");
+    expect(singleMissing.headers.get("X-Pingufunk-Api-Key-Status")).toBe("missing");
+
+    const apiKeySecret = "r21-top-secret-api-key-7744";
+    process.env.PINGUFUNK_API_KEY = apiKeySecret;
+    clearCache2();
+    const bulkPresent = await get2(new NextRequest("http://localhost/api/settings"));
+    const singlePresent = await get2(
+      new NextRequest("http://localhost/api/settings?key=api.pingufunk.key")
+    );
+    expect(bulkPresent.headers.get("X-Pingufunk-Api-Key-Status")).toBe("present");
+    expect(singlePresent.headers.get("X-Pingufunk-Api-Key-Status")).toBe("present");
+    expect(await bulkPresent.text()).not.toContain(apiKeySecret);
+    expect(await singlePresent.text()).not.toContain(apiKeySecret);
+
+    delete process.env.PINGUFUNK_API_KEY;
+    process.env.PINGUFUNK_API_KEY_FILE = "/nonexistent/pingufunk-r21-key.secret";
+    clearCache2();
+    const bulkInvalid = await get2(new NextRequest("http://localhost/api/settings"));
+    const singleInvalid = await get2(
+      new NextRequest("http://localhost/api/settings?key=api.pingufunk.key")
+    );
+    expect(bulkInvalid.status).toBe(200);
+    expect(singleInvalid.status).toBe(200);
+    expect(bulkInvalid.headers.get("X-Pingufunk-Api-Key-Status")).toBe("invalid");
+    expect(singleInvalid.headers.get("X-Pingufunk-Api-Key-Status")).toBe("invalid");
+    expect(await bulkInvalid.text()).not.toContain("pingufunk-r21-key.secret");
+    expect(await singleInvalid.text()).not.toContain("pingufunk-r21-key.secret");
+    delete process.env.PINGUFUNK_API_KEY_FILE;
+
     await prisma.config.deleteMany();
   }, 45_000);
 }

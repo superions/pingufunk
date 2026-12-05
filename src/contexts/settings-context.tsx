@@ -21,6 +21,7 @@ interface Settings {
   "download.parallel.mp4": string;
   "download.parallel.hls": string;
   "download.parallel.youtube": string;
+  "download.categories": string;
 
   // API Keys
   "api.tvdb.key": string;
@@ -43,12 +44,15 @@ interface Settings {
   [key: string]: string;
 }
 
+export type PingufunkApiKeyStatus = "present" | "missing" | "invalid" | "unknown";
+
 interface SettingsContextType {
   settings: Settings | null;
   isLoading: boolean;
   error: string | null;
   invalidKeys: string[];
   arrCredentials: Record<"sonarr" | "radarr", "present" | "missing" | "invalid" | "unknown">;
+  pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   updateSetting: (key: string, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Settings>) => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -65,6 +69,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     sonarr: "unknown",
     radarr: "unknown",
   });
+  const [pingufunkApiKeyStatus, setPingufunkApiKeyStatus] =
+    useState<PingufunkApiKeyStatus>("unknown");
   const responseOrder = useRef(new SettingsResponseOrder());
 
   const fetchSettings = useCallback(async () => {
@@ -92,6 +98,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             ? (states[app] as "present" | "missing" | "invalid")
             : "unknown";
         setArrCredentials({ sonarr: state("sonarr"), radarr: state("radarr") });
+        const rawApiKeyStatus = res.headers.get("X-Pingufunk-Api-Key-Status") ?? "";
+        setPingufunkApiKeyStatus(
+          ["present", "missing", "invalid"].includes(rawApiKeyStatus)
+            ? (rawApiKeyStatus as "present" | "missing" | "invalid")
+            : "unknown"
+        );
       }
     } catch (err) {
       if (responseOrder.current.isCurrent(epoch))
@@ -148,6 +160,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         isLoading,
         error,
         arrCredentials,
+        pingufunkApiKeyStatus,
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),
         ],

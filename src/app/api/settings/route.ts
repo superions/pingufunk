@@ -104,6 +104,9 @@ export async function GET(request: NextRequest) {
             ...(credential && ["api.sonarr.key", "api.radarr.key"].includes(key)
               ? { "X-Pingufunk-Arr-Credentials": `${key.split(".")[1]}=${credential.status}` }
               : {}),
+            ...(credential && key === "api.pingufunk.key"
+              ? { "X-Pingufunk-Api-Key-Status": credential.status }
+              : {}),
           },
         }
       );
@@ -128,11 +131,13 @@ export async function GET(request: NextRequest) {
       settings[config.key] = config.value;
     }
     const arrCredentials: string[] = [];
+    let pingufunkApiKeyStatus = "missing";
     for (const key of Object.keys(CREDENTIAL_ENV)) {
       const credential = await credentialPresence(key);
       settings[key] = credential.value;
       if (["api.sonarr.key", "api.radarr.key"].includes(key))
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
+      if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
     return NextResponse.json(
       Object.fromEntries(
@@ -147,6 +152,7 @@ export async function GET(request: NextRequest) {
         headers: {
           ...settingsHeaders(settings),
           "X-Pingufunk-Arr-Credentials": arrCredentials.join(","),
+          "X-Pingufunk-Api-Key-Status": pingufunkApiKeyStatus,
         },
       }
     );
