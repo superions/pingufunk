@@ -584,18 +584,16 @@ Extended-Integration-Gates bringen, `github/main` + GHCR synchronisieren und
     ausdrücklicher Freigabe auf dem grünen `main`-Commit dispatchen (über
     Forgejo-UI oder `forgejo-temporary-token` mit verifiziertem Token-Cleanup).
   - **Umsetzung:**
-    1. Kompletten Lauf von `.forgejo/workflows/integration.yml` verifizieren:
-       `media-container-smoke.sh`, `tv-delivery-arr-smoke.mjs` (`republished`
-       und Cold-Search, jeweils `direct` + `forwarded`),
-       `programme-arr-smoke.mjs` (SQLite + PostgreSQL 18, `direct`, `forwarded`
-       und `pair-tba`), `youtube-arr-smoke.mjs` (Sonarr-/Radarr-/Prowlarr-
-       End-to-End-Smoke für Pingufunks eigenes eingebautes YouTube-Modul
-       `src/sources/youtube/**` + `src/transports/youtube.ts` — kein externes
-       Tool; SQLite + PostgreSQL 18, `direct` und `forwarded`),
-       `rendition-quality-arr-smoke.sh` (inkl. `row.size = 0`-HLS-Beweis aus
-       `R1.3` gegen unverändertes Sonarr & Radarr), Rollback-Checkpoints,
-       TLS-PostgreSQL-Migration (`postgresql-container-smoke.sh`, historisch +
-       `current`) und `sqlite-container-smoke.sh`.
+    1. Kompletten Lauf von `.forgejo/workflows/integration.yml` gegen das
+       aktuelle `HEAD`-Image verifizieren (Nutzerentscheidung 2026-12-05:
+       historische Node-24-Rollback-Image-Builds `3e13fd73`/`c2ae58d8`/
+       `e2e53b00`/`bfa93e21` entfernt): `media-container-smoke.sh`,
+       `tv-delivery-arr-smoke.mjs` (`republished` und Cold-Search, jeweils
+       `direct` + `forwarded`), `rendition-quality-arr-smoke.sh` (inkl.
+       `row.size = 0`-HLS-Beweis aus `R1.3` gegen unverändertes Sonarr &
+       Radarr), Runtime-Tooling-Prüfung, TLS-PostgreSQL-18-Migration
+       (`postgresql-container-smoke.sh`, `bootstrap` + `current`) und
+       `sqlite-container-smoke.sh`.
     2. Bei etwaigen Regressionen im Rollback-, Migrations- oder Arr-Pfad kausal
        fixen und `R3.1` + `R3.2` erneut grün durchlaufen lassen.
     3. `A5.4` in `todo/architecture-overhaul.md` mit faktischer Abschlussnotiz

@@ -6,22 +6,18 @@ on:
 jobs:
   container:
     runs-on: [self-hosted, linux, x64, ci-build]
-    timeout-minutes: 150
+    timeout-minutes: 45
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
       PINGUFUNK_SMOKE_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
       PINGUFUNK_ARR_QA_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
       PINGUFUNK_ARR_QA_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
-      PINGUFUNK_ARR_QA_RECEIVER_IMAGE: pingufunk-ci-receiver:${{ github.run_id }}
-      PINGUFUNK_ARR_QA_YOUTUBE_ROLLBACK_IMAGE: pingufunk-ci-youtube-rollback:${{ github.run_id }}
-      PINGUFUNK_SQLITE_ROLLBACK_IMAGE: pingufunk-ci-sqlite-rollback:${{ github.run_id }}
-      PINGUFUNK_PG_ROLLBACK_IMAGE: pingufunk-ci-pg-rollback:${{ github.run_id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
 
       # The host builder keeps its cache across jobs; image tags are run-owned.
       - name: Verify runner tools
@@ -51,7 +47,7 @@ jobs:
 
       # LinuxServer documents GHCR as the direct registry behind LSCR.
       # Keep the same versioned images without the additional redirector.
-      - name: Prepare pinned source-contract rollback and Arr fixtures
+      - name: Pull pinned Arr fixture images
         timeout-minutes: 10
         env:
           SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
@@ -69,7 +65,6 @@ jobs:
               sleep "$((attempt * 5))"
             done
           done
-          git archive c2ae58d8f1741b2657638ff4500f5eea19023e23 | docker buildx build --builder default --load --platform linux/amd64 --target runner -t "$PINGUFUNK_ARR_QA_YOUTUBE_ROLLBACK_IMAGE" -
 
       - name: Verify republished episodes through native Sonarr
         env:
@@ -79,61 +74,6 @@ jobs:
         run: |
           node scripts/tv-delivery-arr-smoke.mjs direct republished
           node scripts/tv-delivery-arr-smoke.mjs forwarded republished
-
-      - name: Build the compatible Mediathek programme receiver without publishing
-        run: |
-          set -euo pipefail
-          # The private Forgejo fixture tag keeps this public historical commit reachable.
-          test "$(git rev-parse refs/tags/ci/programme-receiver-3e13fd7)" = 3e13fd7363641e342f7cdc4498ab47d347baeee0
-          ctx="$(mktemp -d)"
-          trap 'rm -rf "$ctx"' EXIT
-          git archive 3e13fd7363641e342f7cdc4498ab47d347baeee0 | tar -x -C "$ctx"
-          # Alpine 3.24+ abuild-keygen writes keys to /root/.config/abuild instead of /root/.abuild.
-          # Adapt only the build-time key path; keep the pinned historical app code untouched.
-          node -e '
-            const fs = require("node:fs");
-            const file = process.argv[1];
-            const src = fs.readFileSync(file, "utf8");
-            const next = src
-              .replace(
-                "cp /root/.abuild/*.rsa.pub /etc/apk/keys/",
-                "(cp /root/.config/abuild/*.rsa.pub /etc/apk/keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /etc/apk/keys/)"
-              )
-              .replace(
-                "cp /root/.abuild/*.rsa.pub /media-package-keys/",
-                "(cp /root/.config/abuild/*.rsa.pub /media-package-keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /media-package-keys/)"
-              );
-            if (next === src) throw new Error("Expected abuild key path not found in 3e13fd73 Dockerfile");
-            fs.writeFileSync(file, next);
-          ' "$ctx/Dockerfile"
-          docker buildx build --builder default --load --platform linux/amd64 --target runner \
-            --label org.opencontainers.image.revision=3e13fd7363641e342f7cdc4498ab47d347baeee0 \
-            -t "$PINGUFUNK_ARR_QA_RECEIVER_IMAGE" "$ctx"
-
-      - name: Verify bound Mediathek programmes through native Arr on both backends
-        env:
-          PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
-          PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          for provider in sqlite postgresql; do
-            node scripts/programme-arr-smoke.mjs direct "$provider" pair
-            node scripts/programme-arr-smoke.mjs forwarded "$provider" pair
-            node scripts/programme-arr-smoke.mjs direct "$provider"
-            node scripts/programme-arr-smoke.mjs forwarded "$provider"
-          done
-          node scripts/programme-arr-smoke.mjs direct sqlite pair-tba
-
-      - name: Verify YouTube cold delivery and rollback through native Arr on both backends
-        env:
-          PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
-          PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          for provider in sqlite postgresql; do
-            node scripts/youtube-arr-smoke.mjs direct "$provider"
-            node scripts/youtube-arr-smoke.mjs forwarded "$provider"
-          done
 
       - name: Verify native rendition quality directly and through Prowlarr
         env:
@@ -151,11 +91,6 @@ jobs:
         run: |
           node scripts/tv-delivery-arr-smoke.mjs direct
           node scripts/tv-delivery-arr-smoke.mjs forwarded
-
-      - name: Build pinned rollback checkpoints without publishing
-        run: |
-          git archive e2e53b00746a57a96d2b361497f8dbdcaa490e95 | docker buildx build --builder default --load --platform linux/amd64 --target runner -t "$PINGUFUNK_SQLITE_ROLLBACK_IMAGE" -
-          git archive bfa93e219fd3ac2bacf05de4543dc569505fce1b | docker buildx build --builder default --load --platform linux/amd64 --target runner -t "$PINGUFUNK_PG_ROLLBACK_IMAGE" -
 
       - name: Verify runtime tooling without global package manager
         run: |
@@ -177,22 +112,19 @@ jobs:
           '
           docker run --rm --entrypoint node "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" /app/node_modules/prisma/build/index.js --version
 
-      - name: Rehearse disposable TLS migration and post-write rollback
+      - name: Verify disposable TLS PostgreSQL 18 migration
         run: |
-          export PINGUFUNK_SMOKE_ROLLBACK_IMAGE="$(docker image inspect "$PINGUFUNK_PG_ROLLBACK_IMAGE" --format '{{.Id}}')"
-          PINGUFUNK_SMOKE_SQLITE_ROLLBACK_IMAGE="$(docker image inspect "$PINGUFUNK_SQLITE_ROLLBACK_IMAGE" --format '{{.Id}}')" bash scripts/postgresql-container-smoke.sh
+          bash scripts/postgresql-container-smoke.sh
           PINGUFUNK_SMOKE_SOURCE_VARIANT=current bash scripts/postgresql-container-smoke.sh
 
       - name: Verify isolated SQLite runtime and persistence
         run: |
-          PINGUFUNK_SMOKE_ROLLBACK_IMAGE="$(docker image inspect "$PINGUFUNK_SQLITE_ROLLBACK_IMAGE" --format '{{.Id}}')" bash scripts/sqlite-container-smoke.sh
+          bash scripts/sqlite-container-smoke.sh
 
       - name: Remove only this run image tags
         if: always()
         run: |
           set -e
-          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" \
-            "$PINGUFUNK_ARR_QA_RECEIVER_IMAGE" "$PINGUFUNK_ARR_QA_YOUTUBE_ROLLBACK_IMAGE" \
-            "$PINGUFUNK_SQLITE_ROLLBACK_IMAGE" "$PINGUFUNK_PG_ROLLBACK_IMAGE"; do
+          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
             if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
           done

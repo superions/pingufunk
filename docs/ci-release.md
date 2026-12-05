@@ -35,13 +35,13 @@ Vorgänger-CI-Lauf (fail-open bei abgebrochenen oder ungeprüften Vorgängern);
 desselben Branches (inkl. `main`) werden per `cancel-in-progress: true` sofort
 abgebrochen, damit keine veralteten Commits die Runner-Queue blockieren.
 
-Die ausführlichen nativen Import-, Qualitäts-, Migrations- und Rollbackprüfungen
-bleiben als manuell startbarer Forgejo-Workflow `Pingufunk extended integration`
-erhalten. Sie laufen nicht bei jedem Push und blockieren den schnellen
-Veröffentlichungsweg nicht. Bei Änderungen an den jeweils betroffenen Verträgen
-müssen sie gezielt ausgeführt und ihre Ergebnisse geprüft werden. Der private
-Forgejo-Tag `ci/programme-receiver-3e13fd7` hält den bereits öffentlich
-vorhandenen historischen Teststand dafür erreichbar; er ist kein Produktrelease.
+Die ausführlichen nativen End-to-End-Import-, Qualitäts-, TLS-PostgreSQL-18-Migrations-
+und SQLite-Containerprüfungen laufen als manuell startbarer Forgejo-Workflow
+`Pingufunk extended integration` (`.forgejo/workflows/integration.yml`) direkt
+gegen das aktuelle `HEAD`-Image (`runner` + `migrator`, ohne historische
+Node-24-Rollback-Image-Builds). Sie laufen nicht bei jedem Push und blockieren
+den schnellen Veröffentlichungsweg nicht. Bei Änderungen an den jeweils
+betroffenen Verträgen werden sie gezielt ausgeführt und ihre Ergebnisse geprüft.
 
 Nach erfolgreichem Lauf eines aktuellen `main`-Commits führt die CI zwei Schritte
 aus:
