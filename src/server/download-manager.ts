@@ -3,6 +3,8 @@ import {
   cancelActiveDownload,
   getDownloadWorkerState,
   isQueuePaused,
+  isQueuePausedHydrated,
+  QUEUE_PAUSED_CONFIG_KEY,
   setQueuePaused,
 } from "./download-worker-state";
 export { cancelActiveDownload, isQueuePaused, setQueuePaused };
@@ -138,9 +140,28 @@ export async function recoverInterruptedDownloads(owned?: WorkerLease): Promise<
   }
 }
 
+/**
+ * Hydrate the process-local global queue pause flag from durable Config storage.
+ * Performs a pure read (zero writes) so read-only/maintenance deployments stay safe.
+ */
+export async function hydrateQueuePausedFromDb(): Promise<boolean> {
+  if (isQueuePausedHydrated()) return isQueuePaused();
+  const row = await prisma.config.findUnique({
+    where: { key: QUEUE_PAUSED_CONFIG_KEY },
+    select: { value: true },
+  });
+  const paused = row?.value === "true";
+  // Preserve a concurrent in-process toggle that arrived while the DB read was in flight.
+  if (!isQueuePausedHydrated()) {
+    setQueuePaused(paused);
+  }
+  return isQueuePaused();
+}
+
 export async function startDownloadProcessing(): Promise<void> {
   assertWritesEnabled();
   if (runtime.shuttingDown) throw new Error("Worker is shutting down");
+  await hydrateQueuePausedFromDb();
   // Admissions stay durable while an operator waits for existing transfers.
   // Only the new process after rollout may schedule those queued jobs again.
   if (runtime.drainRequested || runtime.queuePaused) return;

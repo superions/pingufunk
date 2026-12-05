@@ -907,4 +907,148 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       else process.env.PINGUFUNK_WRITES_ENABLED = prevWrites;
     }
   });
+
+  it("propagates query apikey to own enclosures on subpath origins without leaking to foreign/validation URLs or logs (R1.1)", async () => {
+    const secret = "enclosure-secret-key-5519";
+    const prevPublic = process.env.PINGUFUNK_PUBLIC_URL;
+    process.env.PINGUFUNK_API_KEY = secret;
+    process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
+    try {
+      const source: ApiResultItem = {
+        channel: "ARD",
+        topic: "Krimi",
+        title: "Staffel 1 (1/4)",
+        description: "Synthetic",
+        filmlisteTimestamp: 1_700_000_000,
+        duration: 2700,
+        size: 800_000_000,
+        audioLanguage: "deu",
+        sourceVideoDimensions: [
+          { url: "https://example.invalid/krimi.mp4?quality=720p", width: 1280, height: 720 },
+        ],
+        url_website: "https://example.invalid/krimi",
+        url_video: "https://example.invalid/krimi.mp4?quality=720p",
+        url_video_low: "",
+        url_video_hd: "",
+      };
+      const [release] = generateGenericRssItems(source, "720p", false, "tv");
+      mediathekMocks.fetchSearchResultsByString.mockImplementation(async () =>
+        convertItemsToRss([release], 100, 0)
+      );
+
+      // 1. Authenticated via ?apikey=... -> enclosure URL carries subpath + &apikey= and direct GET succeeds
+      const queryAuthResp = await GET(
+        new NextRequest(`http://localhost/api/newznab?t=search&q=Krimi&apikey=${secret}`)
+      );
+      expect(queryAuthResp.status).toBe(200);
+      const parsedQuery = await parseStringPromise(await queryAuthResp.text());
+      const enclosureUrl = parsedQuery.rss.channel[0].item[0].enclosure[0].$.url as string;
+      expect(enclosureUrl).toMatch(/^https:\/\/media\.example\.invalid\/pingufunk\/api\/newznab\?/);
+      expect(new URL(enclosureUrl).searchParams.get("apikey")).toBe(secret);
+
+      const nzbResp = await GET(
+        new NextRequest(`http://localhost/api/newznab${new URL(enclosureUrl).search}`)
+      );
+      expect(nzbResp.status).toBe(200);
+      expect(nzbResp.headers.get("content-type")).toContain("application/x-nzb");
+
+      // 2. t=details preserves positive sizeBytes, accurate category IDs and query apikey
+      const token = new URL(enclosureUrl).searchParams.get("id")!;
+      const detailsResp = await GET(
+        new NextRequest(
+          `http://localhost/api/newznab?t=details&id=${encodeURIComponent(token)}&apikey=${secret}`
+        )
+      );
+      expect(detailsResp.status).toBe(200);
+      const detailsXml = await detailsResp.text();
+      const parsedDetails = await parseStringPromise(detailsXml);
+      const detailsItem = parsedDetails.rss.channel[0].item[0];
+      expect(Number(detailsItem.enclosure[0].$.length)).toBe(800_000_000);
+      expect(new URL(detailsItem.enclosure[0].$.url).searchParams.get("apikey")).toBe(secret);
+      expect(detailsXml).toContain('name="size" value="800000000"');
+      expect(detailsXml).toContain('name="category" value="5040"');
+
+      // 3. Legacy token without `sz` and with `Movies > SD` maps to SD categories (2030) and length="0"
+      const { encodeReleaseToken } = await import("@/services/nzb-release");
+      const sdLegacyToken = encodeReleaseToken({
+        title: "Old.Film.576p.WEB-ARD",
+        url: "https://example.invalid/old-film.mp4",
+        category: "Movies > SD",
+      });
+      const sdDetailsResp = await GET(
+        new NextRequest(
+          `http://localhost/api/newznab?t=details&id=${encodeURIComponent(sdLegacyToken)}&apikey=${secret}`
+        )
+      );
+      const sdXml = await sdDetailsResp.text();
+      expect(sdXml).toContain('length="0"');
+      expect(sdXml).toContain('name="category" value="2030"');
+      expect(sdXml).not.toContain('name="category" value="2040"');
+
+      // 4. Authenticated via X-Api-Key header ONLY -> enclosure URL must NOT contain &apikey=
+      const headerAuthResp = await GET(
+        new NextRequest("http://localhost/api/newznab?t=search&q=Krimi", {
+          headers: { "X-Api-Key": secret },
+        })
+      );
+      expect(headerAuthResp.status).toBe(200);
+      const headerXml = await headerAuthResp.text();
+      expect(headerXml).not.toContain("apikey=");
+      expect(headerXml).not.toContain(secret);
+
+      // 5. Validation RSS (`example.invalid`) NEVER receives &apikey=
+      mediathekMocks.fetchSearchResultsForRssSync.mockResolvedValue(EMPTY_RSS);
+      const valResp = await GET(
+        new NextRequest(`http://localhost/api/newznab?t=search&cat=5000&apikey=${secret}`)
+      );
+      const valXml = await valResp.text();
+      expect(valXml).toContain("https://example.invalid/pingufunk-validation.nzb");
+      expect(valXml).not.toContain("apikey=");
+      expect(valXml).not.toContain(secret);
+
+      // 6. Diagnostics / activity ring buffer never leaks the API key
+      const diagJson = JSON.stringify(
+        await (await getDiagnostics(new NextRequest("http://localhost/api/diagnostics"))).json()
+      );
+      expect(diagJson).not.toContain(secret);
+    } finally {
+      delete process.env.PINGUFUNK_API_KEY;
+      if (prevPublic === undefined) delete process.env.PINGUFUNK_PUBLIC_URL;
+      else process.env.PINGUFUNK_PUBLIC_URL = prevPublic;
+    }
+  });
+
+  it("omits false h264/aac codec claims on YouTube items and returns honest empty XML for t=tvsearch&cat=2000 (R1.1)", async () => {
+    const ytSource: ApiResultItem = {
+      channel: "YouTube",
+      topic: "Show",
+      title: "Folge 1",
+      description: "Synthetic YouTube",
+      filmlisteTimestamp: 1_700_000_000,
+      duration: 2700,
+      size: 0,
+      sourceProviderId: "youtube",
+      sourceVideoDimensions: [
+        { url: "https://www.youtube.com/watch?v=abc12345678", width: 1920, height: 1080 },
+      ],
+      url_website: "https://www.youtube.com/watch?v=abc12345678",
+      url_video: "",
+      url_video_low: "",
+      url_video_hd: "https://www.youtube.com/watch?v=abc12345678",
+    };
+    const [ytItem] = generateGenericRssItems(ytSource, "1080p", true, "tv");
+    const attrNames = ytItem.attributes.map((a) => a.name);
+    expect(attrNames).toContain("resolution");
+    expect(attrNames).not.toContain("video");
+    expect(attrNames).not.toContain("audio");
+
+    const tvWithMovieCat = await GET(
+      new NextRequest("http://localhost/api/newznab?t=tvsearch&cat=2000&limit=100&offset=0")
+    );
+    expect(tvWithMovieCat.status).toBe(200);
+    const body = await tvWithMovieCat.text();
+    expect(body).toContain('total="0"');
+    expect(body).not.toContain("pingufunk-validation");
+    expect(mediathekMocks.fetchSearchResultsForRssSync).not.toHaveBeenCalled();
+  });
 });

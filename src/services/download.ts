@@ -10,6 +10,8 @@ import { assertWritesEnabled } from "@/lib/write-gate";
 import {
   cancelActiveDownload,
   isQueuePaused,
+  isQueuePausedHydrated,
+  QUEUE_PAUSED_CONFIG_KEY,
   setQueuePaused,
 } from "@/server/download-worker-state";
 import { isValidDownloadCategory, parseCategoryListSetting } from "@/lib/download-path-input";
@@ -305,6 +307,48 @@ export function triggerDownloadProcessing(): void {
     });
 }
 
+interface QueueSummaryRow {
+  status: string;
+  totalSize: bigint;
+  downloadedBytes: bigint;
+  speed: bigint;
+}
+
+/**
+ * Aggregate SABnzbd header metrics across the entire active queue (not just the requested page).
+ */
+function aggregateQueueTotals(rows: readonly QueueSummaryRow[]): {
+  totalBytesAll: number;
+  remainingBytesAll: number;
+  activeSpeedBytes: number;
+  hasActiveTransfer: boolean;
+} {
+  let totalBytesAll = 0;
+  let remainingBytesAll = 0;
+  let activeSpeedBytes = 0;
+  let hasActiveTransfer = false;
+
+  for (const row of rows) {
+    if (row.status === "downloading" || row.status === "converting") {
+      hasActiveTransfer = true;
+    }
+    const totalSizeNum = Number(row.totalSize);
+    const downloadedBytesNum = Number(row.downloadedBytes);
+    const speedNum = Number(row.speed);
+    const safeTotal = Number.isFinite(totalSizeNum) ? Math.max(0, totalSizeNum) : 0;
+    const safeDownloaded = Number.isFinite(downloadedBytesNum)
+      ? Math.max(0, downloadedBytesNum)
+      : 0;
+    totalBytesAll += safeTotal;
+    remainingBytesAll += Math.max(0, safeTotal - safeDownloaded);
+    if (row.status === "downloading" && Number.isFinite(speedNum) && speedNum > 0) {
+      activeSpeedBytes += speedNum;
+    }
+  }
+
+  return { totalBytesAll, remainingBytesAll, activeSpeedBytes, hasActiveTransfer };
+}
+
 async function readDownloads(kind: "queue" | "history", options: DownloadRead) {
   const status = {
     in: kind === "queue" ? [...ACTIVE_QUEUE_STATUSES] : ["completed", "failed"],
@@ -359,47 +403,93 @@ async function readDownloads(kind: "queue" | "history", options: DownloadRead) {
     !options.search &&
     !options.statuses.length
   ) {
+    if (kind === "queue") {
+      const [downloads, pausedRow] = await Promise.all([
+        prisma.download.findMany(args),
+        prisma.config.findUnique({
+          where: { key: QUEUE_PAUSED_CONFIG_KEY },
+          select: { value: true },
+        }),
+      ]);
+      return {
+        downloads,
+        summaryRows: downloads as QueueSummaryRow[],
+        queuePaused: pausedRow?.value === "true",
+        noofslots: downloads.length,
+        noofslots_total: downloads.length,
+        start: 0,
+        limit: 0,
+      };
+    }
     const downloads = await prisma.download.findMany(args);
     return {
       downloads,
+      summaryRows: [] as QueueSummaryRow[],
+      queuePaused: false,
       noofslots: downloads.length,
       noofslots_total: downloads.length,
       start: 0,
       limit: 0,
     };
   }
-  // Count and rows share a read snapshot. New completions appear on the next
-  // refresh, not as a contradictory count inside this single response.
+  // Count, summary totals, pause state and rows share one read snapshot so paginated
+  // SABnzbd responses never report contradictory totals or page-only header sums.
   return prisma.$transaction(
     async (tx) => {
       const noofslots = await tx.download.count({ where });
+      if (kind === "queue") {
+        const summaryRows = await tx.download.findMany({
+          where: { status },
+          select: { status: true, totalSize: true, downloadedBytes: true, speed: true },
+        });
+        const downloads = await tx.download.findMany(args);
+        const pausedRow = await tx.config.findUnique({
+          where: { key: QUEUE_PAUSED_CONFIG_KEY },
+          select: { value: true },
+        });
+        return {
+          downloads,
+          summaryRows,
+          queuePaused: pausedRow?.value === "true",
+          noofslots,
+          noofslots_total: summaryRows.length,
+          start: options.start,
+          limit: options.limit,
+        };
+      }
       const noofslots_total = await tx.download.count({ where: { status } });
       const downloads = await tx.download.findMany(args);
-      return { downloads, noofslots, noofslots_total, start: options.start, limit: options.limit };
+      return {
+        downloads,
+        summaryRows: [] as QueueSummaryRow[],
+        queuePaused: false,
+        noofslots,
+        noofslots_total,
+        start: options.start,
+        limit: options.limit,
+      };
     },
     { isolationLevel: "Serializable" }
   );
 }
 
 export async function getQueue(options: DownloadRead = allDownloads): Promise<SabnzbdQueue> {
-  const [{ downloads, ...page }, disk] = await Promise.all([
-    readDownloads("queue", options),
-    getDiskSpaceMetrics(),
-  ]);
+  const [{ downloads, summaryRows, queuePaused, noofslots, noofslots_total, start, limit }, disk] =
+    await Promise.all([readDownloads("queue", options), getDiskSpaceMetrics()]);
 
-  let totalBytesAll = 0;
-  let remainingBytesAll = 0;
-  let activeSpeedBytes = 0;
-  let hasActiveTransfer = false;
+  if (!isQueuePausedHydrated()) {
+    setQueuePaused(queuePaused);
+  }
+
+  const { totalBytesAll, remainingBytesAll, activeSpeedBytes, hasActiveTransfer } =
+    aggregateQueueTotals(summaryRows);
 
   const slots: QueueItem[] = downloads.map((d) => {
     let statusText = "Queued";
     if (d.status === "downloading") {
       statusText = "Downloading";
-      hasActiveTransfer = true;
     } else if (d.status === "converting") {
       statusText = "Extracting";
-      hasActiveTransfer = true;
     } else if (d.status === "paused") {
       statusText = "Paused";
     }
@@ -409,12 +499,6 @@ export async function getQueue(options: DownloadRead = allDownloads): Promise<Sa
     const speedNum = Number(d.speed);
 
     const remainingBytes = Math.max(0, totalSizeNum - downloadedBytesNum);
-    totalBytesAll += Math.max(0, totalSizeNum);
-    remainingBytesAll += remainingBytes;
-    if (d.status === "downloading" && Number.isFinite(speedNum) && speedNum > 0) {
-      activeSpeedBytes += speedNum;
-    }
-
     const totalMb = (Math.max(0, totalSizeNum) / 1024 / 1024).toFixed(1);
     const speedMbps = (Math.max(0, speedNum) / 1024 / 1024).toFixed(1);
 
@@ -437,7 +521,7 @@ export async function getQueue(options: DownloadRead = allDownloads): Promise<Sa
     };
   });
 
-  const paused = isQueuePaused();
+  const paused = queuePaused;
   const state: "Downloading" | "Paused" | "Idle" = hasActiveTransfer
     ? "Downloading"
     : paused
@@ -446,7 +530,10 @@ export async function getQueue(options: DownloadRead = allDownloads): Promise<Sa
 
   return {
     slots,
-    ...page,
+    noofslots,
+    noofslots_total,
+    start,
+    limit,
     status: state,
     paused,
     speed: formatSabSpeed(activeSpeedBytes),
@@ -479,7 +566,10 @@ export async function getFullStatus(): Promise<SabnzbdFullStatus> {
 
 export async function getHistory(options: DownloadRead = allDownloads): Promise<SabnzbdHistory> {
   const downloadBasePath = await getDownloadBasePath();
-  const { downloads, ...page } = await readDownloads("history", options);
+  const { downloads, noofslots, noofslots_total, start, limit } = await readDownloads(
+    "history",
+    options
+  );
 
   const slots: HistoryItem[] = downloads.map((d) => {
     // SABnzbd returns the folder path, not the file path
@@ -505,7 +595,7 @@ export async function getHistory(options: DownloadRead = allDownloads): Promise<
     };
   });
 
-  return { slots, ...page };
+  return { slots, noofslots, noofslots_total, start, limit };
 }
 
 /** Non-recursively remove a job's own empty directory strictly beneath its category root. */
@@ -624,6 +714,11 @@ export async function deleteQueueItems(
 export async function pauseQueueItems(ids: string[] | null): Promise<boolean> {
   assertWritesEnabled();
   if (ids === null) {
+    await prisma.config.upsert({
+      where: { key: QUEUE_PAUSED_CONFIG_KEY },
+      create: { key: QUEUE_PAUSED_CONFIG_KEY, value: "true" },
+      update: { value: "true" },
+    });
     setQueuePaused(true);
     return true;
   }
@@ -642,6 +737,11 @@ export async function pauseQueueItems(ids: string[] | null): Promise<boolean> {
 export async function resumeQueueItems(ids: string[] | null): Promise<boolean> {
   assertWritesEnabled();
   if (ids === null) {
+    await prisma.config.upsert({
+      where: { key: QUEUE_PAUSED_CONFIG_KEY },
+      create: { key: QUEUE_PAUSED_CONFIG_KEY, value: "false" },
+      update: { value: "false" },
+    });
     setQueuePaused(false);
     triggerDownloadProcessing();
     return true;
@@ -655,8 +755,23 @@ export async function resumeQueueItems(ids: string[] | null): Promise<boolean> {
     where: { id: { in: ids }, status: "paused" },
     data: { status: "queued" },
   });
-  if (updated.count > 0 && !isQueuePaused()) {
-    triggerDownloadProcessing();
+  if (updated.count > 0) {
+    let globalPaused = isQueuePaused();
+    if (!isQueuePausedHydrated()) {
+      const row = await prisma.config.findUnique({
+        where: { key: QUEUE_PAUSED_CONFIG_KEY },
+        select: { value: true },
+      });
+      globalPaused = row?.value === "true";
+      if (!isQueuePausedHydrated()) {
+        setQueuePaused(globalPaused);
+      } else {
+        globalPaused = isQueuePaused();
+      }
+    }
+    if (!globalPaused) {
+      triggerDownloadProcessing();
+    }
   }
   return true;
 }

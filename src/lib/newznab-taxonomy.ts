@@ -291,6 +291,39 @@ export function resolveMediaCategories(input: MediaCategoryInput): {
   };
 }
 
+/**
+ * Resolve a stored Newznab category label (e.g. `TV > SD`, `Movies > UHD`, `TV > Documentary`,
+ * or bare `Movies` / `TV`) back to its canonical Newznab category IDs without stamping HD by default.
+ */
+export function categoryIdsFromLabel(category: string): string[] {
+  const trimmed = category.trim();
+  const [rawParent, rawSub] = trimmed.split(">").map((part) => part.trim());
+  const lowerParent = (rawParent ?? "").toLowerCase();
+  const lowerSub = (rawSub ?? "").toLowerCase();
+
+  const group = NEWZNAB_CATEGORIES.find((entry) => entry.name.toLowerCase() === lowerParent);
+  if (!group) {
+    return lowerParent.startsWith("movie") ? ["2000"] : ["5000"];
+  }
+  if (!lowerSub) {
+    return [group.id];
+  }
+
+  const sub = group.subcats.find((entry) => entry.name.toLowerCase() === lowerSub);
+  if (!sub) {
+    return [group.id];
+  }
+
+  const ids = [group.id, sub.id];
+  // Resolution-qualified Movies/TV labels produced by resolveMediaCategories also carry WEB-DL.
+  if (group.id === "2000" && (sub.id === "2030" || sub.id === "2040" || sub.id === "2045")) {
+    ids.push("2080");
+  } else if (group.id === "5000" && (sub.id === "5030" || sub.id === "5040" || sub.id === "5045")) {
+    ids.push("5010");
+  }
+  return ids;
+}
+
 const CAPS_XML_BUILDER = new Builder({
   xmldec: { version: "1.0", encoding: "UTF-8" },
   renderOpts: { pretty: false },

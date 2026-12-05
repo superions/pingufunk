@@ -2,11 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 
 const {
   initCacheTTL,
+  hydrateQueuePausedFromDb,
   recoverInterruptedDownloads,
   startDownloadProcessing,
   installWorkerShutdownHandlers,
 } = vi.hoisted(() => ({
   initCacheTTL: vi.fn().mockResolvedValue(undefined),
+  hydrateQueuePausedFromDb: vi.fn().mockResolvedValue(false),
   recoverInterruptedDownloads: vi.fn().mockResolvedValue(0),
   startDownloadProcessing: vi.fn().mockResolvedValue(undefined),
   installWorkerShutdownHandlers: vi.fn(),
@@ -33,6 +35,7 @@ const enrichment = vi.hoisted(() => ({
 }));
 vi.mock("@/server/enrichment-worker", () => enrichment);
 vi.mock("@/server/download-manager", () => ({
+  hydrateQueuePausedFromDb,
   recoverInterruptedDownloads,
   startDownloadProcessing,
   installWorkerShutdownHandlers,
@@ -64,7 +67,11 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   await register();
   await register();
   expect(recoverInterruptedDownloads).not.toHaveBeenCalled();
+  expect(hydrateQueuePausedFromDb).toHaveBeenCalledTimes(1);
   expect(startDownloadProcessing).toHaveBeenCalledTimes(1);
+  expect(hydrateQueuePausedFromDb.mock.invocationCallOrder[0]).toBeLessThan(
+    startDownloadProcessing.mock.invocationCallOrder[0]
+  );
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
   expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();

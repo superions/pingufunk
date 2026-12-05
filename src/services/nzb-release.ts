@@ -13,6 +13,8 @@ export interface NzbRelease {
   category?: string;
   /** Optional NZB 1.1 metadata (`<meta type="language">`). */
   language?: string;
+  /** Optional positive release byte size preserved in compact `t=get`/`t=details` tokens. */
+  sizeBytes?: number;
 }
 
 const EXPECTATIONS_META_TYPE = "pingufunk-media-expectations";
@@ -139,6 +141,13 @@ export function encodeReleaseToken(release: NzbRelease): string {
   }
   if (release.category) payload.c = release.category;
   if (release.language) payload.l = release.language;
+  if (
+    typeof release.sizeBytes === "number" &&
+    Number.isSafeInteger(release.sizeBytes) &&
+    release.sizeBytes > 0
+  ) {
+    payload.sz = release.sizeBytes;
+  }
   const compressed = deflateRawSync(Buffer.from(JSON.stringify(payload), "utf8"), { level: 9 });
   return compressed.toString("base64url");
 }
@@ -202,6 +211,10 @@ export function decodeReleaseToken(token: string): NzbRelease | null {
     typeof record.l === "string" && record.l.trim() && isCleanControlFree(record.l)
       ? record.l.trim()
       : undefined;
+  const sizeBytes =
+    typeof record.sz === "number" && Number.isSafeInteger(record.sz) && record.sz > 0
+      ? record.sz
+      : undefined;
 
   return {
     title,
@@ -209,6 +222,7 @@ export function decodeReleaseToken(token: string): NzbRelease | null {
     ...(mediaExpectations !== undefined ? { mediaExpectations } : {}),
     ...(category ? { category } : {}),
     ...(language ? { language } : {}),
+    ...(sizeBytes !== undefined ? { sizeBytes } : {}),
   };
 }
 

@@ -82,30 +82,50 @@ function resolveInternalAddUrl(rawUrl: string, request: NextRequest) {
     throw new InvalidDownloadInputError("Unsupported addurl target");
   }
 
-  const allowedOrigins = new Set<string>([new URL(request.url).origin]);
+  const allowedBases: Array<{ origin: string; basePath: string }> = [
+    { origin: new URL(request.url).origin, basePath: "/" },
+  ];
   const publicUrl = process.env.PINGUFUNK_PUBLIC_URL?.trim();
   if (publicUrl) {
     try {
-      allowedOrigins.add(new URL(publicUrl).origin);
+      const parsedPublic = new URL(publicUrl);
+      const basePath = parsedPublic.pathname.replace(/\/+$/, "") + "/";
+      allowedBases.push({ origin: parsedPublic.origin, basePath });
     } catch {
       // Ignore invalid env value; only valid configured origins are admitted.
     }
   }
 
-  if (!allowedOrigins.has(target.origin)) {
+  if (!allowedBases.some((allowed) => target.origin === allowed.origin)) {
     throw new InvalidDownloadInputError("Only Pingufunk NZB URLs are permitted for addurl");
   }
 
-  const pathname = target.pathname.replace(/\/+$/, "");
+  let matchedRelativePath: string | null = null;
+  for (const allowed of allowedBases) {
+    if (target.origin !== allowed.origin || !target.pathname.startsWith(allowed.basePath)) {
+      continue;
+    }
+    const candidate = target.pathname.slice(allowed.basePath.length).replace(/\/+$/, "");
+    if (
+      candidate === "api/newznab" ||
+      candidate === "api/newznab/api" ||
+      candidate === "api/newznab/fake_nzb_download"
+    ) {
+      matchedRelativePath = candidate;
+      break;
+    }
+  }
+
   const isNewznabGet =
-    (pathname === "/api/newznab" || pathname === "/api/newznab/api") &&
+    (matchedRelativePath === "api/newznab" || matchedRelativePath === "api/newznab/api") &&
     target.searchParams.get("t") === "get";
-  const isLegacyDownload = pathname === "/api/newznab/fake_nzb_download";
+  const isLegacyDownload = matchedRelativePath === "api/newznab/fake_nzb_download";
 
   if (!isNewznabGet && !isLegacyDownload) {
     throw new InvalidDownloadInputError("Unsupported Pingufunk NZB path for addurl");
   }
 
+  // Decode in-process; extra query params such as `&apikey=...` are ignored and never logged.
   const decoded = decodeReleaseFromSearchParams(target.searchParams);
   if (!decoded.ok) {
     throw new InvalidDownloadInputError("Invalid or malformed Pingufunk NZB URL");

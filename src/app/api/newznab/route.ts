@@ -28,7 +28,7 @@ import { classifyCategoryScope } from "@/lib/newznab-taxonomy";
 import { verifyApiKey } from "@/lib/api-key-auth";
 import type { TmdbMovieData, TvSearchContext } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { withIndexerUrl } from "@/lib/indexer-url";
+import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 import { getSetting, withSettingsSnapshot } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { recordDecision, withDecisionDiagnostics } from "@/server/decision-diagnostics";
@@ -239,7 +239,8 @@ async function handleGet(request: NextRequest) {
     const { release } = decoded;
     if (t === "details") {
       const id = searchParams.get("id")?.trim() || searchParams.get("token")?.trim() || "details";
-      return new NextResponse(buildDetailsRss(release, id), {
+      const xml = withIndexerApiKey(auth.queryApiKey, () => buildDetailsRss(release, id));
+      return new NextResponse(xml, {
         status: 200,
         headers: {
           "Content-Type": "application/xml; charset=utf-8",
@@ -280,7 +281,9 @@ async function handleGet(request: NextRequest) {
   }
 
   const categoryIds = parseNewznabCategoryIds(searchParams.get("cat"));
-  return withSettingsSnapshot(() => handleSearch(request, limit, offset, categoryIds));
+  return withIndexerApiKey(auth.queryApiKey, () =>
+    withSettingsSnapshot(() => handleSearch(request, limit, offset, categoryIds))
+  );
 }
 
 async function handleSearch(
@@ -293,8 +296,12 @@ async function handleSearch(
   const t = searchParams.get("t");
   const scope = classifyCategoryScope(categoryIds);
 
-  // Unpopulated domains (e.g. Audio 3000, Books 7000) return honest empty XML without TV/Movie leaks.
-  if (scope.hasOther && !scope.hasMovie && !scope.hasTv) {
+  // Unpopulated domains (e.g. Audio 3000, Books 7000) or TV searches restricted to non-TV
+  // categories (e.g. `t=tvsearch&cat=2000`) return honest empty XML without validation leaks.
+  if (
+    (scope.hasOther && !scope.hasMovie && !scope.hasTv) ||
+    (t === "tvsearch" && categoryIds.length > 0 && !scope.hasTv)
+  ) {
     return new NextResponse(serializeRss(getEmptyRssResult(offset)), {
       status: 200,
       headers: { "Content-Type": "application/xml; charset=utf-8" },
@@ -543,7 +550,7 @@ async function handleSearch(
         outcome: "ok",
       });
 
-      if (offset === 0 && total === 0) {
+      if (offset === 0 && total === 0 && (categoryIds.length === 0 || scope.hasTv)) {
         return new NextResponse(getValidationRss(categoryIds), {
           status: 200,
           headers: { "Content-Type": "application/xml; charset=utf-8" },

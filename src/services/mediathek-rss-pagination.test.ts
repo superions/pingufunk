@@ -61,6 +61,7 @@ import {
   fetchMixedSearchForRssSync,
   fetchSearchResultsForRssSync,
 } from "./mediathek";
+import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 
 function makeEpisode(num: number): MatchedEpisodeInfo {
   const item: ApiResultItem = {
@@ -130,5 +131,40 @@ describe("A5.6 RSS snapshot pagination", () => {
     const second = await fetchMixedSearchForRssSync(2, 2, ["2000", "5000"]);
     expect(second).toContain('offset="2" total="3"');
     expect(mocks.queryContent.mock.calls.length).toBe(callsAfterFirst);
+  });
+
+  it("applies request-local apikey per serialization without freezing secrets in rssPageSnapshots (R1.1)", async () => {
+    const secret = "snapshot-secret-key-7744";
+    const prevPublic = process.env.PINGUFUNK_PUBLIC_URL;
+    process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
+    try {
+      // Request 1 (offset=0, query apikey) populates snapshot and emits &apikey= on subpath origin
+      const page1QueryAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
+        withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 0))
+      );
+      expect(page1QueryAuth).toContain("https://media.example.invalid/pingufunk/api/newznab?t=get");
+      expect(page1QueryAuth).toContain(`apikey=${secret}`);
+
+      // Request 2 (offset=2, X-Api-Key header -> undefined query key) hits snapshot and emits NO apikey
+      const page2HeaderAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
+        withIndexerApiKey(undefined, () => fetchSearchResultsForRssSync(2, 2))
+      );
+      expect(page2HeaderAuth).toContain(
+        "https://media.example.invalid/pingufunk/api/newznab?t=get"
+      );
+      expect(page2HeaderAuth).not.toContain("apikey=");
+      expect(page2HeaderAuth).not.toContain(secret);
+      expect(mocks.queryContent).toHaveBeenCalledTimes(1);
+
+      // Request 3 (offset=2, query apikey) hits same snapshot and emits &apikey= again
+      const page2QueryAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
+        withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 2))
+      );
+      expect(page2QueryAuth).toContain(`apikey=${secret}`);
+      expect(mocks.queryContent).toHaveBeenCalledTimes(1);
+    } finally {
+      if (prevPublic === undefined) delete process.env.PINGUFUNK_PUBLIC_URL;
+      else process.env.PINGUFUNK_PUBLIC_URL = prevPublic;
+    }
   });
 });

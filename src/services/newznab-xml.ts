@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { matchedEpisodeScope } from "@/lib/episode-scope";
+import { appendIndexerApiKey, indexerDownloadUrl } from "@/lib/indexer-url";
 import { buildReleaseJobSpec } from "@/lib/job-spec";
 import { languageNewznabName } from "@/lib/languages";
 import {
   KNOWN_NEWZNAB_CATEGORY_IDS,
   MOVIE_CATEGORY_IDS,
   TV_CATEGORY_IDS,
+  categoryIdsFromLabel,
   isMovieCategoryRequest,
   matchesRequestedCategories,
   parseNewznabCategoryIds,
@@ -27,7 +29,7 @@ import type {
   TmdbMovieData,
   ApiResultItem,
 } from "@/types";
-import { createFakeNzbDownloadUrl, type NzbRelease } from "./nzb-release";
+import { encodeReleaseToken, type NzbRelease } from "./nzb-release";
 export { generateFakeNzb } from "./nzb-release";
 import {
   applyLanguageEdition,
@@ -117,10 +119,13 @@ export function estimateReleaseSizeBytes(
 }
 
 function createLazyEnclosure(release: NzbRelease, length: number): NewznabItem["enclosure"] {
-  let cachedUrl: string | undefined;
+  let cachedRelativePath: string | undefined;
   return {
     get url() {
-      return (cachedUrl ??= createFakeNzbDownloadUrl(release));
+      // Cache only the origin- and apikey-free token path so RSS page snapshots remain
+      // safe across changing request origins and authentication channels.
+      cachedRelativePath ??= `/api/newznab?t=get&id=${encodeReleaseToken(release)}`;
+      return indexerDownloadUrl(cachedRelativePath);
     },
     length,
     type: "application/x-nzb",
@@ -172,8 +177,12 @@ function buildCommonAttributes(options: {
   attrs.push({ name: "usenetdate", value: options.pubDate });
   if (options.quality !== "UNKNOWN") {
     attrs.push({ name: "resolution", value: options.quality });
-    attrs.push({ name: "video", value: "h264" });
-    attrs.push({ name: "audio", value: "aac" });
+    const isYoutube =
+      options.item.sourceProviderId === "youtube" || options.item.sourceRef !== undefined;
+    if (!isYoutube) {
+      attrs.push({ name: "video", value: "h264" });
+      attrs.push({ name: "audio", value: "aac" });
+    }
   }
   const language = languageNewznabName(options.item.audioLanguage);
   if (language) attrs.push({ name: "language", value: language });
@@ -256,7 +265,7 @@ export function serializeRss(rss: NewznabRss): string {
           description: item.description,
           enclosure: {
             $: {
-              url: item.enclosure.url,
+              url: appendIndexerApiKey(item.enclosure.url),
               length: item.enclosure.length,
               type: item.enclosure.type,
             },
@@ -313,13 +322,19 @@ export function convertItemsToRss(
 
 /** Build a single-item Newznab RSS document for `t=details&id=<token>`. */
 export function buildDetailsRss(release: NzbRelease, token: string, now = new Date()): string {
-  const category = release.category || "TV > HD";
-  const isMovie = category.toLowerCase().startsWith("movies");
-  const categoryIds = isMovie ? ["2000", "2040", "2080"] : ["5000", "5040", "5010"];
+  const category = release.category || "TV";
+  const categoryIds = categoryIdsFromLabel(category);
+  const sizeBytes =
+    typeof release.sizeBytes === "number" &&
+    Number.isSafeInteger(release.sizeBytes) &&
+    release.sizeBytes > 0
+      ? release.sizeBytes
+      : 0;
   const pubDate = now.toUTCString();
   const guid = `pingufunk:details:${token.slice(0, 32)}`;
   const attributes: NewznabAttribute[] = [
     ...categoryIds.map((value) => ({ name: "category", value })),
+    ...(sizeBytes > 0 ? [{ name: "size", value: String(sizeBytes) }] : []),
     { name: "guid", value: guid },
     { name: "files", value: "1" },
     { name: "poster", value: PRODUCT_NAME },
@@ -334,7 +349,7 @@ export function buildDetailsRss(release: NzbRelease, token: string, now = new Da
     pubDate,
     category,
     description: release.title,
-    enclosure: createLazyEnclosure(release, 0),
+    enclosure: createLazyEnclosure(release, sizeBytes),
     attributes,
   };
   return serializeRss({
@@ -358,21 +373,16 @@ export function getValidationRss(requestedCategoryIds: string[], now: Date = new
   if (hasTvCategory && !categoryIds.includes("5000")) categoryIds.push("5000");
   if (categoryIds.length === 0) categoryIds.push("2000", "5000");
 
-  const movieOnly = hasMovieCategory && !hasTvCategory;
-  const title = movieOnly
-    ? "Pingufunk.Validation.2024.1080p.WEB.h264-TEST"
-    : "Pingufunk.Validation.S01E01.1080p.WEB.h264-TEST";
-
   const validationItem: NewznabItem = {
-    title,
+    title: "Pingufunk.Validation.S01E01.1080p.WEB.h264-TEST",
     guid: {
       isPermaLink: false,
-      value: `pingufunk-validation-${movieOnly ? "movie" : "tv"}`,
+      value: "pingufunk-validation-tv",
     },
     link: "https://example.invalid/pingufunk-validation",
     comments: "https://example.invalid/pingufunk-validation",
     pubDate: now.toUTCString(),
-    category: movieOnly ? "Movies > HD" : "TV > HD",
+    category: "TV > HD",
     description: "Synthetic result used to validate Pingufunk category support.",
     enclosure: {
       url: "https://example.invalid/pingufunk-validation.nzb",
@@ -465,6 +475,7 @@ function createRssItem(
         mediaExpectations: expectations,
         category,
         ...(languageName ? { language: languageName } : {}),
+        ...(adjustedSize > 0 ? { sizeBytes: adjustedSize } : {}),
       },
       adjustedSize
     ),
@@ -600,6 +611,7 @@ function createMovieRssItem(
         mediaExpectations: expectations,
         category,
         ...(languageName ? { language: languageName } : {}),
+        ...(adjustedSize > 0 ? { sizeBytes: adjustedSize } : {}),
       },
       adjustedSize
     ),
@@ -750,6 +762,7 @@ function createGenericRssItem(
         mediaExpectations: expectations,
         category,
         ...(languageName ? { language: languageName } : {}),
+        ...(adjustedSize > 0 ? { sizeBytes: adjustedSize } : {}),
       },
       adjustedSize
     ),

@@ -55,6 +55,7 @@ interface DownloadWorkerState {
   activeWork: Map<string, Promise<void>>;
   cancelledJobs: Set<string>;
   queuePaused: boolean;
+  queuePausedHydrated: boolean;
   sourceWorkers: Set<string>;
   workerLimits: Record<string, number>;
   shutdownHandlersInstalled: boolean;
@@ -83,19 +84,29 @@ export function getDownloadWorkerState(): DownloadWorkerState {
     activeWork: new Map(),
     cancelledJobs: new Set(),
     queuePaused: false,
+    queuePausedHydrated: false,
     sourceWorkers: new Set(),
     workerLimits: defaultWorkerLimits(),
     shutdownHandlersInstalled: false,
   });
 }
 
+/** Durable Config key storing the global SABnzbd queue pause state (`"true"` / `"false"`). */
+export const QUEUE_PAUSED_CONFIG_KEY = "internal.queue.paused";
+
 /** Global queue pause state (SABnzbd `mode=pause` / `mode=resume`). */
 export function isQueuePaused(): boolean {
   return getDownloadWorkerState().queuePaused;
 }
 
+export function isQueuePausedHydrated(): boolean {
+  return getDownloadWorkerState().queuePausedHydrated;
+}
+
 export function setQueuePaused(paused: boolean): void {
-  getDownloadWorkerState().queuePaused = paused;
+  const runtime = getDownloadWorkerState();
+  runtime.queuePaused = paused;
+  runtime.queuePausedHydrated = true;
 }
 
 /**

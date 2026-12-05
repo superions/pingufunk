@@ -13,7 +13,7 @@ export async function register() {
     ) {
       bootQueueStarted = true;
       try {
-        const { startDownloadProcessing, installWorkerShutdownHandlers } =
+        const { hydrateQueuePausedFromDb, startDownloadProcessing, installWorkerShutdownHandlers } =
           await import("@/server/download-manager");
         const { startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh } =
           await import("@/services/youtube-catalogue");
@@ -31,6 +31,7 @@ export async function register() {
         startInventorySync();
         startCatalogueSync();
         startEnrichmentWorker();
+        await hydrateQueuePausedFromDb();
         // Recovery happens inside the exclusive lease, never before acquisition.
         void startDownloadProcessing().catch(() => {
           console.error("[Download] Queue startup failed; a later enqueue can retry it");

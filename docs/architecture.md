@@ -38,18 +38,25 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        (`src/lib/languages.ts`).
      - Vollständige Newznab-Suche (`tvsearch` inkl. `imdbid`/`tmdbid`/`tvmazeid`/`rid`,
        `movie` inkl. `genre`, gemischtes `cat=2000,5000`, realistische HLS-Größenschätzung,
-       Daily-Shows via `ArrSeries.seriesType`, 60-s-RSS-Seiten-Snapshots,
-       standardkonforme XML-Fehler `<error code="100|200|201|202|203|300|900"/>`,
-       kompaktes zustandsloses `t=get`/`t=details` mit Deflate-Bomben-Limit und
-       abwärtskompatiblem `/api/newznab/fake_nzb_download`).
+       Daily-Shows via `ArrSeries.seriesType`, 60-s-RSS-Seiten-Snapshots ohne
+       Secret-/Origin-Kontamination, standardkonforme XML-Fehler
+       `<error code="100|200|201|202|203|300|900"/>`, kompaktes zustandsloses
+       `t=get`/`t=details` inkl. Release-Größe (`sz`) und vollständiger
+       Kategorie-Taxonomie mit Deflate-Bomben-Limit, optionaler Query-`apikey`-Weitergabe
+       ausschließlich auf eigenen NZB-Download-URLs sowie abwärtskompatiblem
+       `/api/newznab/fake_nzb_download`).
      - Vollständige SABnzbd-API (`src/services/sab-api.ts`, `src/services/download.ts`,
        `src/lib/enqueue-request.ts`): persistente Prioritäten (`Download.priority`,
        `-100 → 0`, `-2` Pause), Live-Abbruch laufender Transfers via
-       `AbortSignal.any`, `queue`-/Globale `pause`/`resume`/`priority`/`change_cat`/
-       `delete`, reale `fullstatus`/`status`/`qstatus`- & `statfs`-Diskspace-Metriken,
-       strukturiertes `multipart/form-data`, `application/x-www-form-urlencoded`,
-       begrenztes Streaming-`gzip`, SSRF-freies In-Process-`addurl`, `get_cats` +
-       dynamische Kategorien (`download.categories`), NZB-1.1-`<head><meta>`,
+       `AbortSignal.any`, `queue`-/globale `pause`/`resume` (persistent über Neustarts
+       in `Config["internal.queue.paused"]`, nicht über `/api/settings` exponiert),
+       `priority`/`change_cat`/`delete`, vollständige Queue-Kopfzeilensummen
+       (`mb`, `mbleft`, `speed`, `kbpersec`, `status`) über alle aktiven Slots auch
+       bei paginiertem `mode=queue`, reale `fullstatus`/`status`/`qstatus`- &
+       `statfs`-Diskspace-Metriken, strukturiertes `multipart/form-data`,
+       `application/x-www-form-urlencoded`, begrenztes Streaming-`gzip`, SSRF-freies
+       In-Process-`addurl` (inkl. Subpath-`PINGUFUNK_PUBLIC_URL` und Secret-Redaktion),
+       `get_cats` + dynamische Kategorien (`download.categories`), NZB-1.1-`<head><meta>`,
        optionaler fail-closed API-Key (`PINGUFUNK_API_KEY` / `PINGUFUNK_API_KEY_FILE`
        in `src/lib/api-key-auth.ts`) und einheitliche `{ status: false, error }`-Fehler.
      - Auto-redaktierender Logger (`src/lib/logger.ts`) und Live-Diagnose-Ringpuffer (`/logs`).

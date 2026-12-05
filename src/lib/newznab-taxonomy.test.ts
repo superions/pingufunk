@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   NEWZNAB_CATEGORIES,
+  categoryIdsFromLabel,
   classifyCategoryScope,
   expandCategoryIds,
   getParentCategoryId,
@@ -113,6 +114,21 @@ describe("A5.5 Newznab category taxonomy & single <caps> renderer", () => {
     expect(caps).toContain('id="1000"');
     expect(caps).toContain('id="5045"');
     expect(caps).toContain('id="8020"');
+  });
+
+  it("maps category labels back to canonical Newznab IDs without falsely stamping HD (R1.1)", () => {
+    expect(categoryIdsFromLabel("TV > SD")).toEqual(["5000", "5030", "5010"]);
+    expect(categoryIdsFromLabel("TV > HD")).toEqual(["5000", "5040", "5010"]);
+    expect(categoryIdsFromLabel("TV > UHD")).toEqual(["5000", "5045", "5010"]);
+    expect(categoryIdsFromLabel("Movies > SD")).toEqual(["2000", "2030", "2080"]);
+    expect(categoryIdsFromLabel("Movies > HD")).toEqual(["2000", "2040", "2080"]);
+    expect(categoryIdsFromLabel("Movies > UHD")).toEqual(["2000", "2045", "2080"]);
+    expect(categoryIdsFromLabel("TV > Documentary")).toEqual(["5000", "5080"]);
+    expect(categoryIdsFromLabel("Movies > Foreign")).toEqual(["2000", "2010"]);
+    expect(categoryIdsFromLabel("TV")).toEqual(["5000"]);
+    expect(categoryIdsFromLabel("Movies")).toEqual(["2000"]);
+    expect(categoryIdsFromLabel("Movies > UnknownSub")).toEqual(["2000"]);
+    expect(categoryIdsFromLabel("Unknown")).toEqual(["5000"]);
   });
 });
 

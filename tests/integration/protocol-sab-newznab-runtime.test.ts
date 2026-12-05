@@ -37,9 +37,24 @@ afterEach(async () => {
     await new Promise<void>((resolve) => httpServer!.close(() => resolve()));
     httpServer = undefined;
   }
+  const workerState = (
+    globalThis as Record<
+      symbol,
+      { processingPromise?: Promise<void> | null; recoveryTimer?: ReturnType<typeof setTimeout> }
+    >
+  )[Symbol.for("pingufunk.download-worker.v2")];
+  if (workerState?.recoveryTimer) clearTimeout(workerState.recoveryTimer);
+  if (workerState?.processingPromise) {
+    await workerState.processingPromise.catch(() => {});
+  }
+  const { resetCatalogueStore } = await import("@/catalogue/store").catch(() => ({
+    resetCatalogueStore: async () => {},
+  }));
+  await resetCatalogueStore();
   await disconnect?.();
   disconnect = undefined;
   delete (globalThis as { prisma?: unknown }).prisma;
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.download-worker.v2")];
   delete process.env.PINGUFUNK_API_KEY;
   delete process.env.PINGUFUNK_API_KEY_FILE;
   delete process.env.PINGUFUNK_PUBLIC_URL;
@@ -609,6 +624,398 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(existsSync(histFile)).toBe(false);
       expect(existsSync(jobDir)).toBe(false);
       expect(existsSync(catDir)).toBe(true); // Category root must remain intact!
+    }, 30_000);
+
+    it(`preserves R1.1 addurl subpath+redaction and R1.2 full queue totals + persistent pause across restart on ${provider}`, async () => {
+      const { prisma } = await setupRuntime(provider);
+      const { GET: sabGet, POST: sabPost } = await import("@/services/sab-api");
+
+      // --- R1.2: Paginated mode=queue preserves full-queue header totals matching mode=fullstatus ---
+      const baseTime = new Date("2026-10-08T10:00:00Z");
+      const mb = 1024 * 1024;
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "r12-job-0",
+            title: "Active.Downloading.Item",
+            url: "https://example.invalid/job-0.mp4",
+            category: "sonarr",
+            status: "downloading",
+            priority: 2,
+            progress: 25,
+            totalSize: BigInt(100 * mb),
+            downloadedBytes: BigInt(25 * mb),
+            speed: BigInt(4 * mb),
+            createdAt: new Date(baseTime.getTime() + 0),
+          },
+          {
+            id: "r12-job-1",
+            title: "Queued.Item.1",
+            url: "https://example.invalid/job-1.mp4",
+            category: "sonarr",
+            status: "queued",
+            priority: 1,
+            totalSize: BigInt(50 * mb),
+            downloadedBytes: BigInt(0),
+            speed: BigInt(0),
+            createdAt: new Date(baseTime.getTime() + 1000),
+          },
+          {
+            id: "r12-job-2",
+            title: "Queued.Item.2",
+            url: "https://example.invalid/job-2.mp4",
+            category: "sonarr",
+            status: "queued",
+            priority: 0,
+            totalSize: BigInt(40 * mb),
+            downloadedBytes: BigInt(0),
+            speed: BigInt(0),
+            createdAt: new Date(baseTime.getTime() + 2000),
+          },
+          {
+            id: "r12-job-3",
+            title: "Queued.Item.3",
+            url: "https://example.invalid/job-3.mp4",
+            category: "sonarr",
+            status: "queued",
+            priority: 0,
+            totalSize: BigInt(30 * mb),
+            downloadedBytes: BigInt(0),
+            speed: BigInt(0),
+            createdAt: new Date(baseTime.getTime() + 3000),
+          },
+          {
+            id: "r12-job-4",
+            title: "Queued.Item.4",
+            url: "https://example.invalid/job-4.mp4",
+            category: "sonarr",
+            status: "queued",
+            priority: -1,
+            totalSize: BigInt(20 * mb),
+            downloadedBytes: BigInt(0),
+            speed: BigInt(0),
+            createdAt: new Date(baseTime.getTime() + 4000),
+          },
+        ],
+      });
+
+      const pageResp = await sabGet(
+        new NextRequest("http://localhost/api?mode=queue&start=2&limit=2")
+      );
+      expect(pageResp.status).toBe(200);
+      const pagedQueue = (await pageResp.json()).queue;
+      const fullStatusResp = await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"));
+      expect(fullStatusResp.status).toBe(200);
+      const fullStatus = (await fullStatusResp.json()).status;
+
+      // Only 2 slots in the requested window, but top-level totals span all 5 active jobs (240 MB total, 215 MB left, 4 MB/s)
+      expect(pagedQueue.slots).toHaveLength(2);
+      expect(pagedQueue.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
+        "r12-job-2",
+        "r12-job-3",
+      ]);
+      expect(pagedQueue.noofslots).toBe(5);
+      expect(pagedQueue.noofslots_total).toBe(5);
+      expect(pagedQueue.status).toBe("Downloading");
+      expect(pagedQueue.mb).toBe("240.00");
+      expect(pagedQueue.mbleft).toBe("215.00");
+      expect(pagedQueue.speed).toBe("4.0 MB/s");
+      expect(pagedQueue.kbpersec).toBe("4096.0");
+      expect(fullStatus).toMatchObject({
+        state: pagedQueue.status,
+        mb: pagedQueue.mb,
+        mbleft: pagedQueue.mbleft,
+        speed: pagedQueue.speed,
+        kbpersec: pagedQueue.kbpersec,
+        noofslots: 5,
+      });
+
+      // --- R1.1: mode=addurl accepts own subpath PINGUFUNK_PUBLIC_URL with &apikey=... (0 outbound fetches) ---
+      // Pause queue first so enqueued synthetic example.invalid job stays queued without starting a worker transfer.
+      await prisma.download.deleteMany();
+      expect((await sabGet(new NextRequest("http://localhost/api?mode=pause"))).status).toBe(200);
+
+      const secret = "r11-super-secret-token-9911";
+      process.env.PINGUFUNK_API_KEY = secret;
+      process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const ownGetPath = createFakeNzbDownloadUrl({
+        title: "Subpath.Release.S01E01.1080p.WEB.h264-ARD",
+        url: "https://example.invalid/subpath.mp4",
+        mediaExpectations: createJobSpec({
+          url: "https://example.invalid/subpath.mp4",
+          audioLanguage: "deu",
+        }),
+      });
+      const subpathEnclosureUrl = `https://media.example.invalid/pingufunk${ownGetPath}&apikey=${encodeURIComponent(secret)}`;
+      const addUrlSubpathResp = await sabPost(
+        // Use the SAME origin as PINGUFUNK_PUBLIC_URL to verify root-path "/" does not shadow "/pingufunk/"
+        new NextRequest("https://media.example.invalid/pingufunk/api", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            mode: "addurl",
+            name: subpathEnclosureUrl,
+            cat: "sonarr",
+            apikey: secret,
+          }).toString(),
+        })
+      );
+      expect(addUrlSubpathResp.status).toBe(200);
+      const subpathJson = await addUrlSubpathResp.json();
+      expect(subpathJson.status).toBe(true);
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      // Invalid foreign URL carrying &apikey=SECRET must fail closed without leaking the secret anywhere
+      const { listActivities } = await import("@/server/activity-log");
+      const badAddUrlResp = await sabGet(
+        new NextRequest(
+          `http://localhost/api?mode=addurl&name=${encodeURIComponent(`https://evil.example${ownGetPath}&apikey=${secret}`)}&cat=sonarr&apikey=${encodeURIComponent(secret)}`
+        )
+      );
+      expect(badAddUrlResp.status).toBe(400);
+      const badAddUrlText = await badAddUrlResp.text();
+      expect(badAddUrlText).not.toContain(secret);
+      expect(JSON.stringify(listActivities())).not.toContain(secret);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
+
+      delete process.env.PINGUFUNK_API_KEY;
+      delete process.env.PINGUFUNK_PUBLIC_URL;
+      await prisma.download.deleteMany();
+
+      // --- R1.2: Global pause persists across simulated server restart and hides internal Config key ---
+      await prisma.download.create({
+        data: {
+          id: "r12-paused-job",
+          title: "Paused.Single.Job",
+          url: "https://example.invalid/never-start.mp4",
+          category: "sonarr",
+          status: "paused",
+        },
+      });
+      // Queue is already globally paused (persisted in Config["internal.queue.paused"] = "true")
+      expect(
+        (await prisma.config.findUnique({ where: { key: "internal.queue.paused" } }))?.value
+      ).toBe("true");
+
+      // Simulate a fresh server process restart (wipe process-local worker state + module cache)
+      await disconnect?.();
+      disconnect = undefined;
+      delete (globalThis as { prisma?: unknown }).prisma;
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.download-worker.v2")];
+      vi.resetModules();
+
+      // Re-open in read-only mode (PINGUFUNK_WRITES_ENABLED=0, no worker boot): pause state still visible
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      const { prisma: prismaAfterRestart } = await import("@/lib/db");
+      disconnect = () => prismaAfterRestart.$disconnect();
+      const { GET: sabGetRo } = await import("@/services/sab-api");
+
+      const roQueue = (
+        await (await sabGetRo(new NextRequest("http://localhost/api?mode=queue"))).json()
+      ).queue;
+      const roFull = (
+        await (await sabGetRo(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
+      ).status;
+      expect(roQueue.paused).toBe(true);
+      expect(roQueue.status).toBe("Paused");
+      expect(roFull.paused).toBe(true);
+      expect(roFull.state).toBe("Paused");
+
+      // Write-gate still returns 503 on pause/resume when PINGUFUNK_WRITES_ENABLED=0
+      expect((await sabGetRo(new NextRequest("http://localhost/api?mode=pause"))).status).toBe(503);
+      expect((await sabGetRo(new NextRequest("http://localhost/api?mode=resume"))).status).toBe(
+        503
+      );
+
+      // Re-enable writes with a fresh unhydrated worker state: neither startDownloadProcessing()
+      // nor per-item resume may start the queued job while globally paused
+      delete (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.download-worker.v2")];
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      vi.resetModules();
+      const { prisma: prismaRestarted } = await import("@/lib/db");
+      disconnect = () => prismaRestarted.$disconnect();
+      const { GET: sabGetRestarted } = await import("@/services/sab-api");
+      const { GET: settingsGet } = await import("@/app/api/settings/route");
+      const { startDownloadProcessing } = await import("@/server/download-manager");
+
+      // internal.queue.paused must never leak through GET /api/settings
+      const settingsResp = await settingsGet(new NextRequest("http://localhost/api/settings"));
+      expect(settingsResp.status).toBe(200);
+      const settingsBody = (await settingsResp.json()) as Record<string, unknown>;
+      expect(settingsBody).not.toHaveProperty("internal.queue.paused");
+
+      // Per-item resume moves row to "queued", but does NOT trigger download while globally paused
+      const itemResumeResp = await sabGetRestarted(
+        new NextRequest("http://localhost/api?mode=queue&name=resume&value=r12-paused-job")
+      );
+      expect(itemResumeResp.status).toBe(200);
+      await startDownloadProcessing();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const rowStillQueued = await prismaRestarted.download.findUnique({
+        where: { id: "r12-paused-job" },
+      });
+      expect(rowStillQueued?.status).toBe("queued");
+
+      // Remove synthetic unreachable job before global resume so no background transfer races with cleanup
+      await prismaRestarted.download.delete({ where: { id: "r12-paused-job" } });
+
+      // Global resume persists "false" and clears paused status
+      const resumeAllResp = await sabGetRestarted(
+        new NextRequest("http://localhost/api?mode=resume")
+      );
+      expect(resumeAllResp.status).toBe(200);
+      const configRow = await prismaRestarted.config.findUnique({
+        where: { key: "internal.queue.paused" },
+      });
+      expect(configRow?.value).toBe("false");
+      const resumedQueue = (
+        await (await sabGetRestarted(new NextRequest("http://localhost/api?mode=queue"))).json()
+      ).queue;
+      expect(resumedQueue.paused).toBe(false);
+      expect(resumedQueue.status).toBe("Idle");
+      // Wait for any triggered empty-queue drain to settle before disconnecting Prisma in afterEach
+      const { getDownloadWorkerState } = await import("@/server/download-worker-state");
+      await getDownloadWorkerState().processingPromise;
+    }, 30_000);
+
+    it(`estimates realistic HLS size=0 bytes within unmodified Sonarr/Radarr quality bounds via /api/newznab on ${provider}`, async () => {
+      const { prisma } = await setupRuntime(provider);
+      await prisma.config.upsert({
+        where: { key: "download.enableHLS" },
+        create: { key: "download.enableHLS", value: "true" },
+        update: { value: "true" },
+      });
+      await prisma.config.upsert({
+        where: { key: "matching.minDuration" },
+        create: { key: "matching.minDuration", value: "0" },
+        update: { value: "0" },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.quality" },
+        create: { key: "download.quality", value: "best" },
+        update: { value: "best" },
+      });
+
+      const { getCatalogueStore, resetCatalogueStore } = await import("@/catalogue/store");
+      const { catalogueEntryId } = await import("@/catalogue/types");
+      const { saveStoredEnrichment, clearEnrichmentMemoryState } =
+        await import("@/sources/enrichment-store");
+      clearEnrichmentMemoryState();
+
+      // Unmodified Sonarr/Radarr default Quality Definition MB/min bounds
+      const qualityBounds = [
+        {
+          label: "WEBDL-1080p",
+          token: "1080p",
+          width: 1920,
+          height: 1080,
+          minMbPerMin: 12.5,
+          maxMbPerMin: 137.3,
+        },
+        {
+          label: "WEBDL-720p",
+          token: "720p",
+          width: 1280,
+          height: 720,
+          minMbPerMin: 10.0,
+          maxMbPerMin: 67.3,
+        },
+        {
+          label: "WEBDL-480p",
+          token: "480p",
+          width: 854,
+          height: 480,
+          minMbPerMin: 2.0,
+          maxMbPerMin: 100.0,
+        },
+      ] as const;
+
+      const durations = [600, 2700] as const; // 10 min and 45 min HLS episodes
+      const entries = [];
+      for (const duration of durations) {
+        for (const q of qualityBounds) {
+          const url = `https://cdn.example.invalid/hls/contract-${duration}-${q.token}/master.m3u8`;
+          const topic = "HlsSizeContract";
+          const title = `HlsSizeContract ${duration}s ${q.token}`;
+          entries.push({
+            id: catalogueEntryId({
+              channel: "ZDF",
+              topic,
+              title,
+              urlVideo: url,
+              urlVideoHd: url,
+            }),
+            channel: "ZDF",
+            topic,
+            title,
+            description: "Synthetic HLS size=0 quality contract fixture",
+            duration,
+            size: 0, // Real Filmliste HLS rows report 0 bytes
+            broadcastAt: 1_760_000_000,
+            catalogueUpdatedAt: 1_760_000_000,
+            urlWebsite: `https://example.invalid/hls/${duration}/${q.token}`,
+            urlVideo: url,
+            urlVideoHd: url,
+            urlVideoLow: "",
+            urlSubtitle: "",
+            isNew: true,
+          });
+          await saveStoredEnrichment(url, {
+            sourceModule: "generic",
+            audioLanguage: "deu",
+            originalVersion: false,
+            audioDescription: false,
+            signLanguage: false,
+            clearSpeech: false,
+            width: q.width,
+            height: q.height,
+            status: "ok",
+          });
+        }
+      }
+
+      const store = getCatalogueStore();
+      await store.replaceAll(entries, { syncedAt: new Date("2026-10-08T10:00:00Z") });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const { GET: newznabGet } = await import("@/app/api/newznab/route");
+      const resp = await newznabGet(
+        new NextRequest("http://localhost/api/newznab?t=tvsearch&q=HlsSizeContract&cat=5000")
+      );
+      expect(resp.status).toBe(200);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fetchSpy.mockRestore();
+
+      const xml = await resp.text();
+      const itemBlocks = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => m[1]);
+      expect(itemBlocks).toHaveLength(durations.length * qualityBounds.length);
+
+      for (const duration of durations) {
+        for (const q of qualityBounds) {
+          const itemXml = itemBlocks.find(
+            (block) =>
+              block.includes(`${duration}s`) &&
+              block.includes(`.${q.token}.`) &&
+              block.includes(`.${q.token}.WEB.`)
+          );
+          expect(itemXml, `Expected ${q.label} item for ${duration}s HLS episode`).toBeDefined();
+
+          const encLength = Number(itemXml!.match(/<enclosure[^>]*length="(\d+)"/)?.[1] ?? "0");
+          const attrSize = Number(
+            itemXml!.match(/<newznab:attr\s+name="size"\s+value="(\d+)"/)?.[1] ?? "0"
+          );
+          expect(encLength).toBeGreaterThan(0);
+          expect(attrSize).toBe(encLength);
+
+          const mbPerMin = encLength / (1024 * 1024) / (duration / 60);
+          expect(mbPerMin).toBeGreaterThanOrEqual(q.minMbPerMin);
+          expect(mbPerMin).toBeLessThanOrEqual(q.maxMbPerMin);
+        }
+      }
+
+      await resetCatalogueStore();
     }, 30_000);
   }
 });

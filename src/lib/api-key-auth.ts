@@ -5,7 +5,8 @@ import { registerRuntimeSecret } from "./logger";
 import { getSetting } from "./settings";
 
 export type ApiKeyCheckResult =
-  { ok: true } | { ok: false; reason: "unauthorized" | "misconfigured" };
+  | { ok: true; configured: boolean; queryApiKey?: string }
+  | { ok: false; reason: "unauthorized" | "misconfigured" };
 
 function constantTimeEquals(left: string, right: string): boolean {
   const leftDigest = createHash("sha256").update(left, "utf8").digest();
@@ -42,7 +43,7 @@ export async function verifyApiKey(
 
   const trimmedExpected = expected?.trim() ?? "";
   if (!trimmedExpected) {
-    return { ok: true };
+    return { ok: true, configured: false };
   }
   registerRuntimeSecret(trimmedExpected);
 
@@ -51,9 +52,10 @@ export async function verifyApiKey(
     return { ok: false, reason: "unauthorized" };
   }
 
+  const queryKey = queryKeys[0]?.trim() || null;
   const candidates = [
     request.headers.get("x-api-key")?.trim() || null,
-    queryKeys[0]?.trim() || null,
+    queryKey,
     options?.formApiKey?.trim() || null,
   ].filter((value): value is string => value !== null && value.length > 0);
 
@@ -63,7 +65,9 @@ export async function verifyApiKey(
 
   // Every supplied credential channel must agree with the configured key (fail-closed on conflict).
   if (candidates.every((candidate) => constantTimeEquals(candidate, trimmedExpected))) {
-    return { ok: true };
+    return queryKey
+      ? { ok: true, configured: true, queryApiKey: queryKey }
+      : { ok: true, configured: true };
   }
   return { ok: false, reason: "unauthorized" };
 }
