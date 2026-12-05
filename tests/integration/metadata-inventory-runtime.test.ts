@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { NextRequest } from "next/server";
 import { selectedTestBackends } from "./backend-selection";
 
 const pgUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
@@ -185,6 +186,153 @@ for (const provider of selectedTestBackends()) {
       const roMovie = await resolveMovie({ tmdbId: 777 }, new HttpRequestBudget());
       expect(roMovie?.germanTitle).toBe("Persistenter Film");
 
+      // 5b. Expiry Radar: earliestAvailableUntil, expiringSoonCount & expiringWithinDays filter
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      const now = new Date("2026-12-05T12:00:00.000Z");
+      const inTwoDays = new Date(now.getTime() + 2 * 86_400_000);
+      const inTwentyDays = new Date(now.getTime() + 20 * 86_400_000);
+      const expiredYesterday = new Date(now.getTime() - 86_400_000);
+      const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
+      const { computeInventoryAvailability } = await import("../../src/inventory/availability");
+      const { GET: getInventoryRoute } = await import("../../src/app/api/inventory/route");
+      const fakeStore = {
+        backend: provider,
+        status: async () => ({
+          backend: provider,
+          itemCount: 3,
+          lastFullSyncAt: now.toISOString(),
+          lastDiffSyncAt: null,
+          fullEtag: null,
+          fullLastModified: null,
+          diffEtag: null,
+          diffLastModified: null,
+          lastError: null,
+          updatedAt: now.toISOString(),
+        }),
+        search: async ({ queries }: { queries: Array<{ query: string }> }) => {
+          const q = queries[0]?.query ?? "";
+          if (q.includes("Snapshot Serie")) {
+            return [
+              {
+                id: "cat-ser-1",
+                channel: "ZDF",
+                topic: "Snapshot Serie",
+                title: "Folge 1 (läuft bald ab)",
+                description: "",
+                duration: 2700,
+                size: 500_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/zdf/snapshot-serie-ep1.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "https://cdn.example/zdf/snapshot-serie-ep1-hd.mp4",
+                urlSubtitle: "",
+                urlWebsite: "https://www.zdf.de/video/snapshot-serie-ep1",
+                isNew: false,
+              },
+              {
+                id: "cat-ser-expired",
+                channel: "ARD",
+                topic: "Snapshot Serie",
+                title: "Folge alt (abgelaufen)",
+                description: "",
+                duration: 2700,
+                size: 500_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/ard/snapshot-serie-expired.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.ardmediathek.de/video/expired",
+                isNew: false,
+              },
+            ];
+          }
+          if (q.includes("Snapshot Film")) {
+            return [
+              {
+                id: "cat-mov-1",
+                channel: "ARTE",
+                topic: "Snapshot Film",
+                title: "Snapshot Film",
+                description: "",
+                duration: 5400,
+                size: 1_500_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/arte/snapshot-film.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.arte.tv/de/videos/snapshot-film/",
+                isNew: false,
+              },
+            ];
+          }
+          return [];
+        },
+        recent: async () => [],
+        findSubtitleUrlByVideoUrl: async () => null,
+        replaceAll: async () => ({ itemCount: 0, durationMs: 0 }),
+        applyDiff: async () => ({ upsertedCount: 0, itemCount: 0, durationMs: 0 }),
+        touchSyncTimestamp: async () => {},
+        recordSyncError: async () => {},
+        close: async () => {},
+      };
+
+      await saveStoredEnrichment("https://cdn.example/zdf/snapshot-serie-ep1-hd.mp4", {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        width: 1920,
+        height: 1080,
+        availableUntil: inTwoDays,
+      });
+      await saveStoredEnrichment("https://cdn.example/ard/snapshot-serie-expired.mp4", {
+        sourceModule: "ard",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        availableUntil: expiredYesterday,
+      });
+      await saveStoredEnrichment("https://cdn.example/arte/snapshot-film.mp4", {
+        sourceModule: "arte",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        availableUntil: inTwentyDays,
+      });
+
+      const allAvail = await computeInventoryAvailability({ store: fakeStore, now });
+      expect(allAvail.summary.expiringSoonCount).toBe(1);
+      expect(allAvail.series[0]?.earliestAvailableUntil).toBe(inTwoDays.toISOString());
+      expect(allAvail.movies[0]?.earliestAvailableUntil).toBe(inTwentyDays.toISOString());
+      expect(allAvail.movies[0]?.searchHref).toBe("/search?type=movies&q=Snapshot%20Film");
+
+      const expiring7 = await computeInventoryAvailability({
+        store: fakeStore,
+        expiringWithinDays: 7,
+        now,
+      });
+      expect(expiring7.series).toHaveLength(1);
+      expect(expiring7.movies).toHaveLength(0);
+
+      const badParam = await getInventoryRoute(
+        new NextRequest("http://localhost/api/inventory?expiringWithinDays=99")
+      );
+      expect(badParam.status).toBe(400);
+
       // 6. Disabling Radarr clears stale snapshot
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       await prisma.config.update({
@@ -196,6 +344,7 @@ for (const provider of selectedTestBackends()) {
       expect(await prisma.arrMovie.count()).toBe(0);
     } finally {
       if (pg) {
+        await prisma.sourceEnrichment.deleteMany();
         await prisma.arrEpisode.deleteMany();
         await prisma.arrSeries.deleteMany();
         await prisma.arrMovie.deleteMany();

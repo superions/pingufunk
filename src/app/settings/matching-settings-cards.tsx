@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Save, Loader2, RefreshCw } from "lucide-react";
+import { ConnectionTestButton } from "@/components/shared/connection-test-button";
 import type { InventorySyncStatus } from "@/inventory/types";
 import type { CatalogueStatus } from "@/catalogue/types";
 import {
@@ -217,25 +218,28 @@ export function SonarrMetadataCard({ form, arrCredentials }: MatchingCardProps) 
           </p>
         </div>
 
-        <Button
-          onClick={() =>
-            void handleSave([
-              "integration.sonarr.enabled",
-              "integration.sonarr.url",
-              "integration.sonarr.windowDays",
-            ])
-          }
-          disabled={sonarrFormError !== null}
-          aria-disabled={isSaving}
-          aria-busy={isSaving}
-        >
-          {isSaving ? (
-            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-          ) : (
-            <Save className="w-4 h-4 mr-2" />
-          )}
-          Sonarr-Einstellungen speichern
-        </Button>
+        <div className="flex flex-wrap items-start gap-3">
+          <Button
+            onClick={() =>
+              void handleSave([
+                "integration.sonarr.enabled",
+                "integration.sonarr.url",
+                "integration.sonarr.windowDays",
+              ])
+            }
+            disabled={sonarrFormError !== null}
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
+          >
+            {isSaving ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Save className="w-4 h-4 mr-2" />
+            )}
+            Sonarr-Einstellungen speichern
+          </Button>
+          <ConnectionTestButton target="sonarr" />
+        </div>
         {sonarrFormError && (
           <p role="alert" className="text-sm text-destructive">
             {sonarrFormError}
@@ -317,21 +321,24 @@ export function RadarrMetadataCard({ form, arrCredentials }: MatchingCardProps) 
             Filmen.
           </p>
         </div>
-        <Button
-          onClick={() =>
-            void handleSave([
-              "integration.radarr.enabled",
-              "integration.radarr.url",
-              "integration.radarr.inventoryMaxMiB",
-            ])
-          }
-          disabled={radarrFormError !== null}
-          aria-disabled={isSaving}
-          aria-busy={isSaving}
-        >
-          <Save className="w-4 h-4 mr-2" />
-          Radarr-Einstellungen speichern
-        </Button>
+        <div className="flex flex-wrap items-start gap-3">
+          <Button
+            onClick={() =>
+              void handleSave([
+                "integration.radarr.enabled",
+                "integration.radarr.url",
+                "integration.radarr.inventoryMaxMiB",
+              ])
+            }
+            disabled={radarrFormError !== null}
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
+          >
+            <Save className="w-4 h-4 mr-2" />
+            Radarr-Einstellungen speichern
+          </Button>
+          <ConnectionTestButton target="radarr" />
+        </div>
         {radarrFormError && (
           <p role="alert" className="text-sm text-destructive">
             {radarrFormError}

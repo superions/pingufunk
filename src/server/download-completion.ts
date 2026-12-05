@@ -1,4 +1,5 @@
 import { ensureOwnedDirectory } from "@/lib/download-paths";
+import { emitQueueUpdated } from "@/lib/live-events";
 import type { WorkerLease } from "./worker-lease";
 import * as fs from "fs/promises";
 import { constants } from "fs";
@@ -32,6 +33,7 @@ export async function completeDownload(
       },
     });
   });
+  emitQueueUpdated("completed");
   return stats.size;
 }
 

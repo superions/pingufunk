@@ -32,8 +32,8 @@ Pingufunk follows a strict separation of concerns: Pingufunk handles **search, m
 - **SABnzbd-compatible Downloader** — Parallel MP4, HLS, and YouTube workers with exclusive DB worker lease, queue controls (`pause`, `resume`, `priority`, `change_cat`, `delete`), `fullstatus`, `get_cats`, custom categories, and zero-network `addurl`.
 - **Lossless Audio Tagging, Subtitles, Optional Dual-Audio & Resilient Transfers** — Tags confirmed German audio tracks as `deu` via `ffmpeg` stream-copy; downloads and converts TTML/WebVTT subtitles to UTF-8 SRT (lossless MKV muxing or MP4 sidecar `.srt`); optionally keeps verified original audio as a second MKV track on multi-audio ARTE & ZDF/3sat HLS streams; guards disk space before transfer and performs bounded CDN retries with validated `Range`/`If-Range` MP4 resume.
 - **Equal SQLite & PostgreSQL Support** — Deliberate backend selection via `DATABASE_URL` or `DATABASE_URL_FILE` with append-only provider-specific migrations and zero silent fallback.
-- **Observability & Diagnostics** — Auto-redacting structured logger (`src/lib/logger.ts`), 100-event in-memory activity ring buffer at `/logs` (`/api/diagnostics`), and honest job/Arr-import diagnostics on `/downloads`.
-- **Wanted Inventory View (`/shows`)** — Shows monitored missing Sonarr series and Radarr movies with derived source availability badges (_ARD_, _ARTE_, _ZDF_, _SRF_, _YouTube_, or _not found_).
+- **Observability, Match-Debugger & Live UI** — Auto-redacting structured logger (`src/lib/logger.ts`), 100-event activity ring buffer + zero-write dry-run Match-Debugger (`POST /api/diagnostics/match-explain`) at `/logs`, dedicated UI download API (`/api/downloads`, independent of `PINGUFUNK_API_KEY`) with full queue controls and SSE live updates (`/api/events`), on-demand connection tests (`POST /api/settings/test-connection`), and secret-free JSON configuration backup (`GET /api/settings/export`, `POST /api/settings/import` with `?dryRun=1`).
+- **Wanted Inventory & Expiry Radar (`/shows` & `/`)** — Shows monitored missing Sonarr series and Radarr movies with derived source availability badges (_ARD_, _ARTE_, _ZDF_, _SRF_, _YouTube_, or _not found_), `availableUntil` expiry radar (`≤ 7 days` filter & dashboard top-5 card), and consolidated search (`/movies` redirects cleanly to `/search?type=movies`).
 - **Optional YouTube Registry** — Manage channels and playlist/video mappings via the web UI with canonical episode coverage reports.
 
 ## Getting Started
@@ -82,12 +82,12 @@ All secrets are stored strictly server-side and automatically redacted from logs
 
 ## API Overview
 
-| Area           | Endpoints                                                                                                                                    |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/fake_nzb_download` (optional `apikey` or `X-Api-Key` header) |
-| **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`           |
-| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                                                                      |
-| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`                                              |
+| Area           | Endpoints                                                                                                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/fake_nzb_download` (optional `apikey` or `X-Api-Key` header)                                           |
+| **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`                                                     |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`, `POST /api/diagnostics/match-explain`, `GET /api/events` (SSE)                                                |
+| **Sync/UI**    | `GET/POST /api/downloads`, `GET /api/inventory?expiringWithinDays=7`, `POST /api/settings/test-connection`, `GET /api/settings/export`, `POST /api/settings/import`, `GET /api/search` |
 
 ## Project Structure
 

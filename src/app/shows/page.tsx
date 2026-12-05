@@ -14,9 +14,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RefreshCw, Search, Tv, Film, ExternalLink } from "lucide-react";
+import { RefreshCw, Search, Tv, Film, ExternalLink, Clock, ArrowUpDown } from "lucide-react";
 import Link from "next/link";
 import type { InventoryAvailabilityResponse } from "@/inventory/availability";
+import { formatExpiryBadge } from "@/lib/expiry-format";
 
 interface Show {
   id: number;
@@ -32,8 +33,24 @@ interface Show {
   };
 }
 
-type AvailabilityFilter = "all" | "available" | "not_found";
+type AvailabilityFilter = "all" | "available" | "not_found" | "expiring";
 type MediaKindFilter = "all" | "series" | "movies";
+
+function sortByEarliestExpiry<T extends { earliestAvailableUntil: string | null; title: string }>(
+  items: T[],
+  enabled: boolean
+): T[] {
+  if (!enabled) return items;
+  return [...items].sort((a, b) => {
+    const ta = a.earliestAvailableUntil
+      ? Date.parse(a.earliestAvailableUntil)
+      : Number.MAX_SAFE_INTEGER;
+    const tb = b.earliestAvailableUntil
+      ? Date.parse(b.earliestAvailableUntil)
+      : Number.MAX_SAFE_INTEGER;
+    return ta !== tb ? ta - tb : a.title.localeCompare(b.title, "de");
+  });
+}
 
 export default function ShowsPage() {
   const [shows, setShows] = useState<Show[]>([]);
@@ -45,8 +62,15 @@ export default function ShowsPage() {
   const [inventory, setInventory] = useState<InventoryAvailabilityResponse | null>(null);
   const [isLoadingInventory, setIsLoadingInventory] = useState(true);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
-  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>("all");
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>(() => {
+    if (typeof window !== "undefined") {
+      const expiring = new URLSearchParams(window.location.search).get("expiring");
+      if (expiring) return "expiring";
+    }
+    return "all";
+  });
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>("all");
+  const [sortByExpiry, setSortByExpiry] = useState(false);
 
   const fetchShows = useCallback(async () => {
     setIsLoadingShows(true);
@@ -71,7 +95,13 @@ export default function ShowsPage() {
       setIsLoadingInventory(true);
       setInventoryError(null);
       try {
-        const params = new URLSearchParams({ type: kind, availability: avail });
+        const params = new URLSearchParams({
+          type: kind,
+          availability: avail === "expiring" ? "available" : avail,
+        });
+        if (avail === "expiring") {
+          params.set("expiringWithinDays", "7");
+        }
         const res = await fetch(`/api/inventory?${params.toString()}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as InventoryAvailabilityResponse;
@@ -117,10 +147,9 @@ export default function ShowsPage() {
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Bestand &amp; Shows</h1>
+          <h1 className="text-2xl font-bold">Bestand (Sonarr &amp; Radarr)</h1>
           <p className="text-muted-foreground text-sm">
-            Abgeleitete Quellen-Verfügbarkeit für überwachte Sonarr-/Radarr-Titel sowie gespeicherte
-            TVDB-Serien
+            Abgeleitete Quellen-Verfügbarkeit, Ablauf-Radar und gespeicherte TVDB-Serien
           </p>
         </div>
         <Button
@@ -158,6 +187,7 @@ export default function ShowsPage() {
                   [
                     ["all", "Alle"],
                     ["available", "Verfügbar"],
+                    ["expiring", "Bald ablaufend (≤ 7 Tage)"],
                     ["not_found", "Nicht gefunden"],
                   ] as const
                 ).map(([value, label]) => (
@@ -167,31 +197,46 @@ export default function ShowsPage() {
                     variant={availabilityFilter === value ? "default" : "outline"}
                     onClick={() => setAvailabilityFilter(value)}
                   >
+                    {value === "expiring" && <Clock className="w-3.5 h-3.5 mr-1" />}
                     {label}
+                    {value === "expiring" && inventory && inventory.summary.expiringSoonCount > 0
+                      ? ` (${inventory.summary.expiringSoonCount})`
+                      : ""}
                   </Button>
                 ))}
               </div>
-              <div
-                className="flex flex-wrap items-center gap-2"
-                role="group"
-                aria-label="Medientyp filtern"
-              >
-                {(
-                  [
-                    ["all", "Serien & Filme"],
-                    ["series", "Nur Serien"],
-                    ["movies", "Nur Filme"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Button
-                    key={value}
-                    size="sm"
-                    variant={kindFilter === value ? "secondary" : "outline"}
-                    onClick={() => setKindFilter(value)}
-                  >
-                    {label}
-                  </Button>
-                ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  variant={sortByExpiry ? "secondary" : "outline"}
+                  aria-pressed={sortByExpiry}
+                  onClick={() => setSortByExpiry((prev) => !prev)}
+                >
+                  <ArrowUpDown className="w-3.5 h-3.5 mr-1" />
+                  Nach Ablaufdatum
+                </Button>
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  role="group"
+                  aria-label="Medientyp filtern"
+                >
+                  {(
+                    [
+                      ["all", "Serien & Filme"],
+                      ["series", "Nur Serien"],
+                      ["movies", "Nur Filme"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Button
+                      key={value}
+                      size="sm"
+                      variant={kindFilter === value ? "secondary" : "outline"}
+                      onClick={() => setKindFilter(value)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
               </div>
             </CardContent>
           </Card>
@@ -250,45 +295,57 @@ export default function ShowsPage() {
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {inventory.series.map((series) => (
-                          <TableRow key={series.tvdbId}>
-                            <TableCell className="font-medium">
-                              <div>{series.title}</div>
-                              <div className="text-xs text-muted-foreground">
-                                TVDB {series.tvdbId}
-                              </div>
-                            </TableCell>
-                            <TableCell>
-                              <Badge variant="outline">
-                                {series.missingEpisodeCount} Episode(n)
-                              </Badge>
-                            </TableCell>
-                            <TableCell>
-                              <div className="flex flex-wrap gap-1.5">
-                                {series.sources.length > 0 ? (
-                                  series.sources.map((badge) => (
-                                    <Badge
-                                      key={`${badge.source}-${badge.label}`}
-                                      variant={badge.adOrOvOnly ? "secondary" : "default"}
-                                    >
-                                      {badge.label}
+                        {sortByEarliestExpiry(
+                          inventory.series,
+                          sortByExpiry || availabilityFilter === "expiring"
+                        ).map((series) => {
+                          const expiry = formatExpiryBadge(series.earliestAvailableUntil);
+                          return (
+                            <TableRow key={series.tvdbId}>
+                              <TableCell className="font-medium">
+                                <div>{series.title}</div>
+                                <div className="text-xs text-muted-foreground">
+                                  TVDB {series.tvdbId}
+                                </div>
+                              </TableCell>
+                              <TableCell>
+                                <Badge variant="outline">
+                                  {series.missingEpisodeCount} Episode(n)
+                                </Badge>
+                              </TableCell>
+                              <TableCell>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {expiry && (
+                                    <Badge variant={expiry.urgent ? "destructive" : "outline"}>
+                                      <Clock className="w-3 h-3 mr-1" />
+                                      {expiry.label}
                                     </Badge>
-                                  ))
-                                ) : (
-                                  <Badge variant="outline">nicht gefunden</Badge>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <Link href={series.searchHref}>
-                                <Button size="sm" variant="outline">
-                                  <Search className="w-3.5 h-3.5 mr-1.5" />
-                                  Suchen
-                                </Button>
-                              </Link>
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                                  )}
+                                  {series.sources.length > 0 ? (
+                                    series.sources.map((badge) => (
+                                      <Badge
+                                        key={`${badge.source}-${badge.label}`}
+                                        variant={badge.adOrOvOnly ? "secondary" : "default"}
+                                      >
+                                        {badge.label}
+                                      </Badge>
+                                    ))
+                                  ) : (
+                                    <Badge variant="outline">nicht gefunden</Badge>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Link href={series.searchHref}>
+                                  <Button size="sm" variant="outline">
+                                    <Search className="w-3.5 h-3.5 mr-1.5" />
+                                    Suchen
+                                  </Button>
+                                </Link>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </CardContent>
@@ -314,41 +371,53 @@ export default function ShowsPage() {
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {inventory.movies.map((movie) => (
-                          <TableRow key={movie.tmdbId}>
-                            <TableCell className="font-medium">
-                              <div>{movie.title}</div>
-                              <div className="text-xs text-muted-foreground">
-                                TMDB {movie.tmdbId}
-                              </div>
-                            </TableCell>
-                            <TableCell>{movie.year ?? "—"}</TableCell>
-                            <TableCell>
-                              <div className="flex flex-wrap gap-1.5">
-                                {movie.sources.length > 0 ? (
-                                  movie.sources.map((badge) => (
-                                    <Badge
-                                      key={`${badge.source}-${badge.label}`}
-                                      variant={badge.adOrOvOnly ? "secondary" : "default"}
-                                    >
-                                      {badge.label}
+                        {sortByEarliestExpiry(
+                          inventory.movies,
+                          sortByExpiry || availabilityFilter === "expiring"
+                        ).map((movie) => {
+                          const expiry = formatExpiryBadge(movie.earliestAvailableUntil);
+                          return (
+                            <TableRow key={movie.tmdbId}>
+                              <TableCell className="font-medium">
+                                <div>{movie.title}</div>
+                                <div className="text-xs text-muted-foreground">
+                                  TMDB {movie.tmdbId}
+                                </div>
+                              </TableCell>
+                              <TableCell>{movie.year ?? "—"}</TableCell>
+                              <TableCell>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {expiry && (
+                                    <Badge variant={expiry.urgent ? "destructive" : "outline"}>
+                                      <Clock className="w-3 h-3 mr-1" />
+                                      {expiry.label}
                                     </Badge>
-                                  ))
-                                ) : (
-                                  <Badge variant="outline">nicht gefunden</Badge>
-                                )}
-                              </div>
-                            </TableCell>
-                            <TableCell className="text-right">
-                              <Link href={movie.searchHref}>
-                                <Button size="sm" variant="outline">
-                                  <Search className="w-3.5 h-3.5 mr-1.5" />
-                                  Suchen
-                                </Button>
-                              </Link>
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                                  )}
+                                  {movie.sources.length > 0 ? (
+                                    movie.sources.map((badge) => (
+                                      <Badge
+                                        key={`${badge.source}-${badge.label}`}
+                                        variant={badge.adOrOvOnly ? "secondary" : "default"}
+                                      >
+                                        {badge.label}
+                                      </Badge>
+                                    ))
+                                  ) : (
+                                    <Badge variant="outline">nicht gefunden</Badge>
+                                  )}
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-right">
+                                <Link href={movie.searchHref}>
+                                  <Button size="sm" variant="outline">
+                                    <Search className="w-3.5 h-3.5 mr-1.5" />
+                                    Suchen
+                                  </Button>
+                                </Link>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </CardContent>

@@ -440,7 +440,7 @@ Ziel: Alle im Backend vorhandenen Fähigkeiten ehrlich und intuitiv in der
 Desktop-Web-UI nutzbar machen, Rätselraten beim Matching beseitigen und
 Konfigurations-Backups schmerzfrei ermöglichen.
 
-- [ ] **E3.1 — Dedizierte UI-Download-API (`/api/downloads`), vollständige Queue-Steuerung in `/downloads` & SSE-Live-Updates (`/api/events`).**
+- [x] **E3.1 — Dedizierte UI-Download-API (`/api/downloads`), vollständige Queue-Steuerung in `/downloads` & SSE-Live-Updates (`/api/events`).**
 
   - **Voraussetzung:** keine (baut direkt auf dem abgeschlossenen `A5.7`/`R1.2`-Backend auf).
   - **Owner:** `src/app/api/downloads/route.ts` (neu),
@@ -501,7 +501,7 @@ Konfigurations-Backups schmerzfrei ermöglichen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **E3.2 — „Läuft bald ab“-Radar (`availableUntil`) in `/shows` & Dashboard + konsolidierte Navigation.**
+- [x] **E3.2 — „Läuft bald ab“-Radar (`availableUntil`) in `/shows` & Dashboard + konsolidierte Navigation.**
 
   - **Voraussetzung:** `E1.2` (damit neben ARD & ARTE auch ZDF/3sat echte Ablaufdaten liefern).
   - **Owner:** `src/inventory/availability.ts`, `src/app/api/inventory/route.ts`,
@@ -544,7 +544,7 @@ Konfigurations-Backups schmerzfrei ermöglichen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **E3.3 — Interaktiver Match-Debugger (Dry-Run), Verbindungs-Tests & ehrliches `/setup`.**
+- [x] **E3.3 — Interaktiver Match-Debugger (Dry-Run), Verbindungs-Tests & ehrliches `/setup`.**
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/matching/explain.ts` (neu),
@@ -592,7 +592,7 @@ Konfigurations-Backups schmerzfrei ermöglichen.
     `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **E3.4 — Konfigurations-Backup: JSON Export & atomarer Import (strikt ohne Secrets).**
+- [x] **E3.4 — Konfigurations-Backup: JSON Export & atomarer Import (strikt ohne Secrets).**
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/lib/config-backup.ts` (neu),

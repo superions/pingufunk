@@ -33,8 +33,17 @@ interface SearchResult extends CatalogueMetadata {
   nzbFingerprints: UiNzbDownloads;
 }
 
+type SearchMediaType = "all" | "series" | "movie";
+
+function parseInitialMediaType(raw: string | null): SearchMediaType {
+  if (raw === "movies" || raw === "movie") return "movie";
+  if (raw === "series" || raw === "tv") return "series";
+  return "all";
+}
+
 export default function SearchPage() {
   const [searchQuery, setSearchQuery] = useState("");
+  const [mediaType, setMediaType] = useState<SearchMediaType>("all");
   const {
     results: searchResults,
     isSearching,
@@ -43,7 +52,7 @@ export default function SearchPage() {
     coverage,
     diagnostics,
     search,
-  } = useContentSearch<SearchResult>();
+  } = useContentSearch<SearchResult>(mediaType);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
   const [uncertain, setUncertain] = useState<{ id: string; request: UiEnqueueRequest } | null>(
@@ -56,17 +65,34 @@ export default function SearchPage() {
   useEffect(() => {
     if (initializedFromUrl.current || typeof window === "undefined") return;
     initializedFromUrl.current = true;
-    const initial = new URLSearchParams(window.location.search).get("q")?.trim();
+    const params = new URLSearchParams(window.location.search);
+    const initialType = parseInitialMediaType(params.get("type"));
+    setMediaType(initialType);
+    const initial = params.get("q")?.trim();
     if (initial && initial.length >= 2) {
       setSearchQuery(initial);
-      void search(initial);
+      void search(initial, initialType);
     }
   }, [search, setSearchQuery]);
+
+  const selectMediaType = (nextType: SearchMediaType) => {
+    setMediaType(nextType);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (nextType === "movie") url.searchParams.set("type", "movies");
+      else if (nextType === "series") url.searchParams.set("type", "series");
+      else url.searchParams.delete("type");
+      window.history.replaceState({}, "", `${url.pathname}${url.search}`);
+    }
+    if (searchQuery.trim().length >= 2) {
+      void search(searchQuery, nextType);
+    }
+  };
 
   const handleSearch = async () => {
     setDownloadError(null);
     setConfirmation(null);
-    await search(searchQuery);
+    await search(searchQuery, mediaType);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -108,7 +134,15 @@ export default function SearchPage() {
     const nzb = result.nzbDownloads[quality];
     if (!nzb) return;
     const category =
-      result.category === "movie" ? "movie" : result.category === "tv" ? "tv" : "default";
+      mediaType === "movie"
+        ? "movie"
+        : mediaType === "series"
+          ? "tv"
+          : result.category === "movie"
+            ? "movie"
+            : result.category === "tv"
+              ? "tv"
+              : "default";
     await submitDownload(result.id, {
       nzb,
       fingerprint: result.nzbFingerprints?.[quality] ?? "",
@@ -129,7 +163,32 @@ export default function SearchPage() {
         <CardHeader>
           <CardTitle className="text-lg">Mediathek durchsuchen</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Medientyp">
+            {(
+              [
+                ["all", "Alle"],
+                ["series", "Serien"],
+                ["movie", "Filme"],
+              ] as const
+            ).map(([value, label]) => (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={mediaType === value ? "default" : "outline"}
+                aria-pressed={mediaType === value}
+                onClick={() => selectMediaType(value)}
+              >
+                {label}
+              </Button>
+            ))}
+            {mediaType === "movie" && (
+              <span className="text-xs text-muted-foreground">
+                Filtert auf Mindestlaufzeit für Filme
+              </span>
+            )}
+          </div>
           <div className="flex gap-2">
             <Input
               placeholder="Titel, Thema oder Sendung eingeben..."

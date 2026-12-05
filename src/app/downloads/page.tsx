@@ -19,9 +19,25 @@ import { Input } from "@/components/ui/input";
 import { downloadPollDelay } from "@/lib/download-read";
 import { parseQueuePage, parseHistoryPage, type DownloadPageMeta } from "@/lib/download-page";
 import { JobDiagnosis } from "@/components/job-diagnosis";
+import { useLiveEvents } from "@/hooks/use-live-events";
+import {
+  QueueStatusHeader,
+  QueueTable,
+  type UiQueueSlot,
+  type UiQueueSummary,
+} from "./queue-controls";
 
 const pageSize = 50;
 const emptyMeta: DownloadPageMeta = { noofslots: 0, noofslots_total: 0, start: 0, limit: pageSize };
+const defaultSummary: UiQueueSummary = {
+  status: "Idle",
+  paused: false,
+  speed: "0 B/s",
+  mb: "0.00",
+  mbleft: "0.00",
+  diskspace1: "0.00",
+  diskspacetotal1: "0.00",
+};
 
 function PageControls({
   meta,
@@ -60,18 +76,6 @@ function PageControls({
   );
 }
 
-interface QueueSlot {
-  nzo_id: string;
-  filename: string;
-  status: string;
-  percentage: string;
-  timeleft: string;
-  cat: string;
-  mb: string;
-  mbleft: string;
-  speed: string;
-}
-
 interface HistorySlot {
   nzo_id: string;
   name: string;
@@ -84,13 +88,17 @@ interface HistorySlot {
 }
 
 export default function DownloadsPage() {
-  const [queue, setQueue] = useState<QueueSlot[]>([]);
+  const [queue, setQueue] = useState<UiQueueSlot[]>([]);
   const [history, setHistory] = useState<HistorySlot[]>([]);
+  const [categories, setCategories] = useState<string[]>([]);
+  const [queueSummary, setQueueSummary] = useState<UiQueueSummary>(defaultSummary);
+  const [writesEnabled, setWritesEnabled] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
   const [lastRefresh, setLastRefresh] = useState<Date>(() => new Date());
   const [readError, setReadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
+  const [busyGlobal, setBusyGlobal] = useState(false);
   const [queueStart, setQueueStart] = useState(0);
   const [historyStart, setHistoryStart] = useState(0);
   const [queueMeta, setQueueMeta] = useState(emptyMeta);
@@ -124,30 +132,37 @@ export default function DownloadsPage() {
     }
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-      const parameters = (mode: "queue" | "history", start: number) => {
-        const params = new URLSearchParams({ mode, start: String(start), limit: String(pageSize) });
-        if (filter.search) params.set("search", filter.search);
-        if (filter.category) params.set("category", filter.category);
-        if (mode === "history" && filter.status) params.set("status", filter.status);
-        return params;
-      };
-      const [queueRes, historyRes] = await Promise.all([
-        fetch(`/api/download?${parameters("queue", queueStart)}`, { signal, cache: "no-store" }),
-        fetch(`/api/download?${parameters("history", historyStart)}`, {
-          signal,
-          cache: "no-store",
-        }),
-      ]);
-      if (!queueRes.ok || !historyRes.ok) throw new Error("Download API unavailable");
-      const queueData = await queueRes.json();
-      const historyData = await historyRes.json();
-      const nextQueue = parseQueuePage(queueData.queue, queueStart, pageSize);
-      const nextHistory = parseHistoryPage(historyData.history, historyStart, pageSize);
+      const params = new URLSearchParams({
+        queueStart: String(queueStart),
+        queueLimit: String(pageSize),
+        historyStart: String(historyStart),
+        historyLimit: String(pageSize),
+      });
+      if (filter.search) params.set("search", filter.search);
+      if (filter.category) params.set("category", filter.category);
+      if (filter.status) params.set("status", filter.status);
+
+      const response = await fetch(`/api/downloads?${params}`, { signal, cache: "no-store" });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      const nextQueue = parseQueuePage(data.queue, queueStart, pageSize);
+      const nextHistory = parseHistoryPage(data.history, historyStart, pageSize);
       if (current !== generation.current) return;
       setQueue(nextQueue.slots);
       setQueueMeta(nextQueue.meta);
       setHistory(nextHistory.slots);
       setHistoryMeta(nextHistory.meta);
+      setCategories(Array.isArray(data.categories) ? data.categories : []);
+      setWritesEnabled(data.writesEnabled !== false);
+      setQueueSummary({
+        status: data.queue?.status ?? "Idle",
+        paused: Boolean(data.queue?.paused),
+        speed: String(data.queue?.speed ?? "0 B/s"),
+        mb: String(data.queue?.mb ?? "0.00"),
+        mbleft: String(data.queue?.mbleft ?? "0.00"),
+        diskspace1: String(data.queue?.diskspace1 ?? "0.00"),
+        diskspacetotal1: String(data.queue?.diskspacetotal1 ?? "0.00"),
+      });
       dataKey.current = requestKey;
       setLoadedKey(requestKey);
       setReadError(null);
@@ -181,74 +196,82 @@ export default function DownloadsPage() {
     return () => document.removeEventListener("visibilitychange", update);
   }, [fetchData]);
 
+  const sseConnected = useLiveEvents({
+    enabled: visible,
+    onQueueUpdated: () => {
+      void fetchData();
+    },
+  });
+
   useEffect(() => {
-    const delay = downloadPollDelay(visible, queueMeta.noofslots_total, readError !== null);
+    // When SSE is active and reads are healthy, fall back to a light 30s safety refresh only.
+    const delay =
+      sseConnected && !readError
+        ? visible
+          ? 30_000
+          : null
+        : downloadPollDelay(visible, queueMeta.noofslots_total, readError !== null);
     if (delay === null || isLoading) return;
     const timer = setTimeout(() => {
       void fetchData();
     }, delay);
     return () => clearTimeout(timer);
-  }, [visible, queueMeta.noofslots_total, readError, isLoading, lastRefresh, fetchData]);
+  }, [
+    visible,
+    sseConnected,
+    queueMeta.noofslots_total,
+    readError,
+    isLoading,
+    lastRefresh,
+    fetchData,
+  ]);
 
-  const handleDelete = async (nzoId: string, delFiles: boolean = false) => {
-    setActionError(null);
-    setPendingIds((prev) => new Set(prev).add(nzoId));
-    try {
-      const res = await fetch(
-        `/api/download?mode=history&name=delete&value=${encodeURIComponent(nzoId)}&del_files=${delFiles ? 1 : 0}`
-      );
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+  const runAction = useCallback(
+    async (body: Record<string, unknown>, lockId?: string, errorMessage?: string) => {
+      setActionError(null);
+      if (lockId) {
+        setPendingIds((prev) => new Set(prev).add(lockId));
+      } else {
+        setBusyGlobal(true);
       }
-      const data = await res.json();
-      if (!data.status) throw new Error("Removal rejected");
-      await fetchData();
-    } catch {
-      setActionError(
-        "Löschen wurde nicht bestätigt. Bestand prüfen, bevor du es erneut versuchst."
-      );
-    } finally {
-      setPendingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(nzoId);
-        return next;
-      });
-    }
-  };
-
-  const handleRetry = async (nzoId: string) => {
-    setActionError(null);
-    setPendingIds((prev) => new Set(prev).add(nzoId));
-    try {
-      const res = await fetch(
-        `/api/download?mode=history&name=retry&value=${encodeURIComponent(nzoId)}`
-      );
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      try {
+        const res = await fetch("/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = (await res.json().catch(() => ({}))) as { status?: boolean; error?: string };
+        if (!res.ok || !data.status) {
+          throw new Error(data.error || errorMessage || `HTTP ${res.status}`);
+        }
+        await fetchData();
+      } catch (error) {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : errorMessage || "Aktion wurde nicht bestätigt. Bestand prüfen.";
+        setActionError(message);
+      } finally {
+        if (lockId) {
+          setPendingIds((prev) => {
+            const next = new Set(prev);
+            next.delete(lockId);
+            return next;
+          });
+        } else {
+          setBusyGlobal(false);
+        }
       }
-      const data = await res.json();
-      if (!data.status) throw new Error("Retry rejected");
-      await fetchData();
-    } catch {
-      setActionError(
-        "Erneuter Download wurde nicht bestätigt. Queue prüfen, bevor du erneut einreihst."
-      );
-    } finally {
-      setPendingIds((prev) => {
-        const next = new Set(prev);
-        next.delete(nzoId);
-        return next;
-      });
-    }
-  };
+    },
+    [fetchData]
+  );
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold">Downloads</h1>
-          <p className="text-muted-foreground text-sm">Verwalte deine Downloads</p>
+          <p className="text-muted-foreground text-sm">Verwalte Queue, Prioritäten und History</p>
         </div>
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground" suppressHydrationWarning>
@@ -260,6 +283,20 @@ export default function DownloadsPage() {
           </Button>
         </div>
       </div>
+
+      <QueueStatusHeader
+        summary={queueSummary}
+        writesEnabled={writesEnabled}
+        busyGlobal={busyGlobal}
+        sseConnected={sseConnected}
+        onToggleGlobalPause={(pause) =>
+          void runAction(
+            { action: pause ? "pause" : "resume", ids: "all" },
+            undefined,
+            pause ? "Queue konnte nicht pausiert werden." : "Queue konnte nicht fortgesetzt werden."
+          )
+        }
+      />
 
       {(readError || actionError) && (
         <p role="alert" className="text-sm text-destructive">
@@ -332,12 +369,11 @@ export default function DownloadsPage() {
         </Button>
       </form>
       <p className="text-xs text-muted-foreground">
-        Sichtbarer Tab: aktive Jobs alle 5 Sekunden, sonst alle 30 Sekunden. Ausgeblendet kein
-        Polling. Seiten sind aktuelle Lesestände; neue Abschlüsse können die Reihenfolge ändern. Ein
-        Downloadabschluss ist kein bestätigter Sonarr-/Radarr-Import.
+        Live-Updates über Server-Sent Events (mit automatischem Polling-Fallback bei
+        Verbindungsabbruch). Ausgeblendet kein Polling. Ein Downloadabschluss ist kein bestätigter
+        Sonarr-/Radarr-Import.
       </p>
 
-      {/* Tabs */}
       <Card>
         <CardHeader>
           <CardTitle>Download-Verwaltung</CardTitle>
@@ -356,47 +392,43 @@ export default function DownloadsPage() {
               ) : !readError && queue.length === 0 ? (
                 <p className="text-muted-foreground text-center py-8">Keine aktiven Downloads</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Fortschritt</TableHead>
-                        <TableHead>Größe</TableHead>
-                        <TableHead>Geschw.</TableHead>
-                        <TableHead>Verbleibend</TableHead>
-                        <TableHead className="w-20">Aktionen</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {queue.map((item) => (
-                        <TableRow key={item.nzo_id}>
-                          <TableCell className="font-medium max-w-xs">
-                            <span className="truncate block">{item.filename}</span>
-                            <JobDiagnosis id={item.nzo_id} />
-                          </TableCell>
-                          <TableCell>{getStatusBadge(item.status)}</TableCell>
-                          <TableCell>{item.percentage}%</TableCell>
-                          <TableCell>{item.mb} MB</TableCell>
-                          <TableCell>{item.speed}</TableCell>
-                          <TableCell>{item.timeleft}</TableCell>
-                          <TableCell>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              disabled
-                              title="Aktive Downloads können hier nicht abgebrochen werden"
-                              aria-label="Aktive Downloads können hier nicht abgebrochen werden"
-                            >
-                              <X className="w-4 h-4" />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                <QueueTable
+                  queue={queue}
+                  categories={categories}
+                  writesEnabled={writesEnabled}
+                  pendingIds={pendingIds}
+                  onPauseItem={(id) =>
+                    void runAction({ action: "pause", ids: [id] }, id, "Pausieren fehlgeschlagen.")
+                  }
+                  onResumeItem={(id) =>
+                    void runAction(
+                      { action: "resume", ids: [id] },
+                      id,
+                      "Fortsetzen fehlgeschlagen."
+                    )
+                  }
+                  onChangePriority={(id, priority) =>
+                    void runAction(
+                      { action: "priority", ids: [id], priority },
+                      id,
+                      "Priorität konnte nicht geändert werden."
+                    )
+                  }
+                  onChangeCategory={(id, category) =>
+                    void runAction(
+                      { action: "change_cat", ids: [id], category },
+                      id,
+                      "Kategorie konnte nicht geändert werden."
+                    )
+                  }
+                  onDeleteItem={(id, delFiles) =>
+                    void runAction(
+                      { action: "delete", target: "queue", ids: [id], delFiles },
+                      id,
+                      "Download konnte nicht entfernt werden."
+                    )
+                  }
+                />
               )}
             </TabsContent>
 
@@ -449,9 +481,15 @@ export default function DownloadsPage() {
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  onClick={() => void handleRetry(item.nzo_id)}
+                                  onClick={() =>
+                                    void runAction(
+                                      { action: "retry", id: item.nzo_id },
+                                      item.nzo_id,
+                                      "Erneuter Download wurde nicht bestätigt."
+                                    )
+                                  }
                                   title="Erneut versuchen"
-                                  disabled={pendingIds.has(item.nzo_id)}
+                                  disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
                                 >
                                   <RotateCcw className="w-4 h-4" />
                                 </Button>
@@ -459,9 +497,20 @@ export default function DownloadsPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => void handleDelete(item.nzo_id, true)}
+                                onClick={() =>
+                                  void runAction(
+                                    {
+                                      action: "delete",
+                                      target: "history",
+                                      ids: [item.nzo_id],
+                                      delFiles: true,
+                                    },
+                                    item.nzo_id,
+                                    "Löschen wurde nicht bestätigt."
+                                  )
+                                }
                                 title="Löschen"
-                                disabled={pendingIds.has(item.nzo_id)}
+                                disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
                               >
                                 <X className="w-4 h-4" />
                               </Button>

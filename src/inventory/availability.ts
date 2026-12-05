@@ -16,6 +16,7 @@ export interface SourceAvailabilityBadge {
   resolution: string | null;
   audioLanguage: string | null;
   adOrOvOnly: boolean;
+  availableUntil: string | null;
   label: string;
   url: string;
 }
@@ -32,6 +33,7 @@ export interface WantedSeriesAvailability {
     airDate: string | null;
   }>;
   status: "available" | "ad_or_ov_only" | "not_found";
+  earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
   syncedAt: string;
@@ -44,6 +46,7 @@ export interface WantedMovieAvailability {
   title: string;
   year: number | null;
   status: "available" | "ad_or_ov_only" | "not_found";
+  earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
   syncedAt: string;
@@ -58,6 +61,7 @@ export interface InventoryAvailabilityResponse {
     wantedMovieCount: number;
     availableSeriesCount: number;
     availableMovieCount: number;
+    expiringSoonCount: number;
     catalogueItemCount: number;
   };
 }
@@ -70,19 +74,48 @@ function sourceDisplayName(channel: string, sourceModule?: string): string {
   if (sourceModule === "youtube") return "YouTube";
   if (sourceModule === "arte" || /^arte/i.test(channel)) return "ARTE";
   if (sourceModule === "srf" || /^srf/i.test(channel)) return "SRF";
+  if (sourceModule === "zdf") return channel || "ZDF";
   if (sourceModule === "ard") return channel || "ARD";
   return channel || "Mediathek";
 }
 
+const EXPIRING_SOON_DAYS = 7;
+const MS_PER_DAY = 86_400_000;
+
+function futureIsoOrNull(date: Date | null | undefined, nowMs: number): string | null {
+  if (!date) return null;
+  const time = date.getTime();
+  if (!Number.isFinite(time) || time <= nowMs) return null;
+  return date.toISOString();
+}
+
+function earliestIso(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a) <= Date.parse(b) ? a : b;
+}
+
+function isWithinDays(iso: string | null, nowMs: number, days: number): boolean {
+  if (!iso) return false;
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) && ts > nowMs && ts <= nowMs + days * MS_PER_DAY;
+}
+
 function buildSourceBadges(
   items: ApiResultItem[],
-  enrichmentMap: Awaited<ReturnType<typeof getStoredEnrichments>>
-): { status: "available" | "ad_or_ov_only" | "not_found"; badges: SourceAvailabilityBadge[] } {
+  enrichmentMap: Awaited<ReturnType<typeof getStoredEnrichments>>,
+  nowMs: number
+): {
+  status: "available" | "ad_or_ov_only" | "not_found";
+  badges: SourceAvailabilityBadge[];
+  earliestAvailableUntil: string | null;
+} {
   if (items.length === 0) {
-    return { status: "not_found", badges: [] };
+    return { status: "not_found", badges: [], earliestAvailableUntil: null };
   }
   const bySource = new Map<string, SourceAvailabilityBadge>();
   let hasStandardAvailable = false;
+  let earliestAvailableUntil: string | null = null;
 
   for (const item of items) {
     const url = primaryUrl(item);
@@ -103,6 +136,8 @@ function buildSourceBadges(
         enriched.signLanguage ||
         (enriched.originalVersion && audioLanguage !== "de"))
     );
+    const availableUntil = futureIsoOrNull(enriched?.availableUntil, nowMs);
+    earliestAvailableUntil = earliestIso(earliestAvailableUntil, availableUntil);
     if (!isAdOrOvOnly) hasStandardAvailable = true;
 
     const parts = [source];
@@ -117,7 +152,7 @@ function buildSourceBadges(
     const label = parts.join(" ");
     const key = `${source}:${isAdOrOvOnly ? "alt" : "std"}`;
     const existing = bySource.get(key);
-    // Prefer higher resolution or enriched entries for the same broadcaster.
+    // Prefer higher resolution or enriched entries for the same broadcaster, retaining earliest expiry.
     if (!existing || (!existing.resolution && resLabel)) {
       bySource.set(key, {
         source,
@@ -125,9 +160,12 @@ function buildSourceBadges(
         resolution: resLabel,
         audioLanguage,
         adOrOvOnly: isAdOrOvOnly,
+        availableUntil: earliestIso(existing?.availableUntil ?? null, availableUntil),
         label,
         url,
       });
+    } else if (availableUntil) {
+      existing.availableUntil = earliestIso(existing.availableUntil, availableUntil);
     }
   }
 
@@ -135,6 +173,7 @@ function buildSourceBadges(
   return {
     status: hasStandardAvailable ? "available" : "ad_or_ov_only",
     badges,
+    earliestAvailableUntil,
   };
 }
 
@@ -146,10 +185,20 @@ export async function computeInventoryAvailability(options?: {
   store?: CatalogueStore;
   type?: "all" | "series" | "movies";
   availability?: "all" | "available" | "not_found";
+  expiringWithinDays?: number;
+  now?: Date;
 }): Promise<InventoryAvailabilityResponse> {
   const store = options?.store ?? getCatalogueStore();
   const typeFilter = options?.type ?? "all";
   const availFilter = options?.availability ?? "all";
+  const expiringWithinDays =
+    typeof options?.expiringWithinDays === "number" &&
+    Number.isInteger(options.expiringWithinDays) &&
+    options.expiringWithinDays >= 1 &&
+    options.expiringWithinDays <= 90
+      ? options.expiringWithinDays
+      : undefined;
+  const nowMs = (options?.now ?? new Date()).getTime();
 
   const [catalogueStatus, wantedEpisodes, wantedMovies, youtubeItems] = await Promise.all([
     store.status().catch(() => ({ itemCount: 0 })),
@@ -275,7 +324,11 @@ export async function computeInventoryAvailability(options?: {
 
   const allSeriesResults: WantedSeriesAvailability[] = [];
   for (const [tvdbId, group] of seriesGroups) {
-    const { status, badges } = buildSourceBadges(seriesCandidates.get(tvdbId) ?? [], enrichmentMap);
+    const { status, badges, earliestAvailableUntil } = buildSourceBadges(
+      seriesCandidates.get(tvdbId) ?? [],
+      enrichmentMap,
+      nowMs
+    );
     allSeriesResults.push({
       kind: "series",
       tvdbId,
@@ -283,6 +336,7 @@ export async function computeInventoryAvailability(options?: {
       missingEpisodeCount: group.episodes.length,
       sampleEpisodes: group.episodes.slice(0, 5),
       status,
+      earliestAvailableUntil,
       sources: badges,
       searchHref: `/search?q=${encodeURIComponent(group.title)}`,
       syncedAt: group.syncedAt.toISOString(),
@@ -291,9 +345,10 @@ export async function computeInventoryAvailability(options?: {
 
   const allMovieResults: WantedMovieAvailability[] = [];
   for (const movie of wantedMovies) {
-    const { status, badges } = buildSourceBadges(
+    const { status, badges, earliestAvailableUntil } = buildSourceBadges(
       movieCandidates.get(movie.tmdbId) ?? [],
-      enrichmentMap
+      enrichmentMap,
+      nowMs
     );
     allMovieResults.push({
       kind: "movie",
@@ -302,27 +357,61 @@ export async function computeInventoryAvailability(options?: {
       title: movie.title,
       year: movie.year,
       status,
+      earliestAvailableUntil,
       sources: badges,
-      searchHref: `/movies?q=${encodeURIComponent(movie.title)}`,
+      searchHref: `/search?type=movies&q=${encodeURIComponent(movie.title)}`,
       syncedAt: movie.syncedAt.toISOString(),
     });
   }
 
-  const matchesFilter = (status: "available" | "ad_or_ov_only" | "not_found") => {
+  const matchesFilter = (
+    status: "available" | "ad_or_ov_only" | "not_found",
+    earliest: string | null
+  ) => {
+    if (expiringWithinDays !== undefined && !isWithinDays(earliest, nowMs, expiringWithinDays)) {
+      return false;
+    }
     if (availFilter === "all") return true;
     if (availFilter === "available") return status === "available" || status === "ad_or_ov_only";
     return status === "not_found";
   };
 
+  const sortByExpiryAsc = <T extends { earliestAvailableUntil: string | null; title: string }>(
+    list: T[]
+  ): T[] => {
+    if (expiringWithinDays === undefined) return list;
+    return [...list].sort((a, b) => {
+      const ta = a.earliestAvailableUntil
+        ? Date.parse(a.earliestAvailableUntil)
+        : Number.MAX_SAFE_INTEGER;
+      const tb = b.earliestAvailableUntil
+        ? Date.parse(b.earliestAvailableUntil)
+        : Number.MAX_SAFE_INTEGER;
+      return ta !== tb ? ta - tb : a.title.localeCompare(b.title, "de");
+    });
+  };
+
+  const expiringSoonCount =
+    allSeriesResults.filter((s) =>
+      isWithinDays(s.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
+    ).length +
+    allMovieResults.filter((m) => isWithinDays(m.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS))
+      .length;
+
   return {
-    series: allSeriesResults.filter((item) => matchesFilter(item.status)),
-    movies: allMovieResults.filter((item) => matchesFilter(item.status)),
+    series: sortByExpiryAsc(
+      allSeriesResults.filter((item) => matchesFilter(item.status, item.earliestAvailableUntil))
+    ),
+    movies: sortByExpiryAsc(
+      allMovieResults.filter((item) => matchesFilter(item.status, item.earliestAvailableUntil))
+    ),
     summary: {
       wantedSeriesCount: allSeriesResults.length,
       wantedEpisodeCount: wantedEpisodes.length,
       wantedMovieCount: allMovieResults.length,
       availableSeriesCount: allSeriesResults.filter((s) => s.status === "available").length,
       availableMovieCount: allMovieResults.filter((m) => m.status === "available").length,
+      expiringSoonCount,
       catalogueItemCount: catalogueStatus.itemCount,
     },
   };

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { redactText } from "@/lib/logger";
+import { emitActivityRecorded } from "@/lib/live-events";
 
 export const ACTIVITY_LOG_CAPACITY = 100;
 
@@ -72,6 +73,7 @@ export function recordActivity(input: ActivityEventInput): ActivityEvent {
   if (ring.length > ACTIVITY_LOG_CAPACITY) {
     ring.length = ACTIVITY_LOG_CAPACITY;
   }
+  emitActivityRecorded(event);
   return event;
 }
 

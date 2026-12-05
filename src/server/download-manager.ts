@@ -39,6 +39,7 @@ import { SourceDownloadError } from "./download-failure";
 import { completeDownload, moveIntoJobDir } from "./download-completion";
 import { correctAudioLanguage } from "./audio-language";
 import { describeError, logger } from "@/lib/logger";
+import { emitQueueUpdated } from "@/lib/live-events";
 import { recordActivity } from "./activity-log";
 
 async function getDownloadTempPath(): Promise<string> {
@@ -474,6 +475,7 @@ async function processOwnedDownload(
         })
       );
       if (claimed.count === 0 || isCancelled()) return;
+      emitQueueUpdated("downloading");
 
       // A job owns both staging and completed output, even if another job has
       // the same public release title or a consumer removes an imported folder.
@@ -518,6 +520,7 @@ async function processOwnedDownload(
                 data,
               })
             );
+            emitQueueUpdated("progress");
           } catch (error) {
             // Never abort an active transfer for a transient progress DB write failure.
             const now = Date.now();
@@ -568,6 +571,7 @@ async function processOwnedDownload(
           await cleanupCancelledStagingDir(tempJobDir);
           return;
         }
+        emitQueueUpdated("converting");
         const { convertMp4ToMkv } = await import("./ffmpeg");
         let conversion = await convertMp4ToMkv(
           stagedPath,
@@ -767,6 +771,7 @@ async function markAsFailed(downloadId: string, error: string, lease: WorkerLeas
     })
   );
   runtime.pendingFailures.delete(downloadId);
+  emitQueueUpdated("failed");
 }
 
 // Export for use in API routes

@@ -163,4 +163,141 @@ for (const provider of backends) {
       await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
     }
   }, 30000);
+
+  it(`serves UI /api/downloads even with PINGUFUNK_API_KEY while /api/download stays 401 on real ${provider}`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-e31-ui-downloads-"));
+    let url = `file:${path.join(directory, "database.sqlite")}`;
+    if (provider === "postgresql") {
+      const target = new URL(pgUrl!);
+      target.searchParams.set("schema", "p15_reads");
+      url = target.href;
+    }
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("PINGUFUNK_API_KEY", "test-secret-arr-key");
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+    vi.resetModules();
+    const { prisma } = await import("@/lib/db");
+    disconnect = () => prisma.$disconnect();
+    const prefix = `e31-${randomUUID()}`;
+    const jobId = `${prefix}-job-1`;
+    try {
+      await prisma.config.upsert({
+        where: { key: "download.path" },
+        create: { key: "download.path", value: directory },
+        update: { value: directory },
+      });
+      await prisma.download.create({
+        data: {
+          id: jobId,
+          title: "Synthetic Queue Item",
+          url: "https://example.invalid/never-download.mp4",
+          category: "sonarr",
+          status: "queued",
+          priority: 0,
+        },
+      });
+
+      const sabRoute = await import("@/app/api/download/route");
+      const uiRoute = await import("@/app/api/downloads/route");
+
+      // External SAB endpoint strictly rejects unauthenticated requests when PINGUFUNK_API_KEY is set.
+      const sabUnauth = await sabRoute.GET(
+        new NextRequest("http://localhost/api/download?mode=queue")
+      );
+      expect(sabUnauth.status).toBe(401);
+
+      // Internal UI endpoint works without PINGUFUNK_API_KEY.
+      const uiGet = await uiRoute.GET(new NextRequest("http://localhost/api/downloads"));
+      expect(uiGet.status).toBe(200);
+      const initial = await uiGet.json();
+      expect(initial.writesEnabled).toBe(true);
+      expect(initial.categories).toContain("sonarr");
+      expect(initial.queue.slots).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            nzo_id: jobId,
+            status: "Queued",
+            priority: "Normal",
+            cat: "sonarr",
+          }),
+        ])
+      );
+
+      // Global pause -> per-item priority & category -> item pause/resume -> delete.
+      const pauseAll = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "pause", ids: "all" }),
+        })
+      );
+      expect(pauseAll.status).toBe(200);
+      const afterPauseAll = await (
+        await uiRoute.GET(new NextRequest("http://localhost/api/downloads"))
+      ).json();
+      expect(afterPauseAll.queue.paused).toBe(true);
+
+      const changePriority = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "priority", ids: [jobId], priority: 2 }),
+        })
+      );
+      expect(changePriority.status).toBe(200);
+
+      const changeCat = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "change_cat", ids: [jobId], category: "radarr" }),
+        })
+      );
+      expect(changeCat.status).toBe(200);
+
+      const afterUpdates = await (
+        await uiRoute.GET(new NextRequest("http://localhost/api/downloads"))
+      ).json();
+      expect(afterUpdates.queue.slots).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ nzo_id: jobId, priority: "Force", cat: "radarr" }),
+        ])
+      );
+
+      // Maintenance mode returns 503 for mutations.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      const maintenanceRes = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "resume", ids: "all" }),
+        })
+      );
+      expect(maintenanceRes.status).toBe(503);
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+      // Resume global & delete queue item cleanly.
+      const delRes = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", target: "queue", ids: [jobId], delFiles: true }),
+        })
+      );
+      expect(delRes.status).toBe(200);
+      expect(await prisma.download.findUnique({ where: { id: jobId } })).toBeNull();
+    } finally {
+      await prisma.config.deleteMany({ where: { key: "internal.queue.paused" } });
+      await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
+    }
+  }, 30000);
 }

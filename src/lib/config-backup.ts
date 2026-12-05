@@ -1,0 +1,271 @@
+import { z } from "zod";
+import {
+  DEFAULT_PRODUCT_SETTINGS,
+  isWritableSettingKey,
+  normalizeSetting,
+  type WritableSettingKey,
+} from "./settings-schema";
+import { isCredentialSettingKey } from "./settings-redaction";
+import {
+  YOUTUBE_REGISTRY_KEY,
+  youtubeRegistrySchema,
+  type YoutubeRegistry,
+} from "./youtube-catalogue";
+
+export const CONFIG_BACKUP_SCHEMA = "pingufunk_config_v1" as const;
+export const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
+
+const FORBIDDEN_SECRET_KEY_PATTERN =
+  /(?:^internal\.|database_url|secret|password|token|api_?key|proxyurl)/i;
+
+const rulesetJsonArrayString = z
+  .string()
+  .max(64 * 1024)
+  .refine((raw) => {
+    try {
+      return Array.isArray(JSON.parse(raw));
+    } catch {
+      return false;
+    }
+  }, "Ruleset-Feld muss ein gültiges JSON-Array sein.");
+
+export const configBackupRulesetSchema = z
+  .object({
+    topic: z.string().trim().min(1).max(300),
+    tvdbId: z.number().int().positive(),
+    showName: z.string().trim().min(1).max(300),
+    germanName: z.string().max(300).nullable(),
+    matchingStrategy: z.enum([
+      "SeasonAndEpisodeNumber",
+      "ItemTitleExact",
+      "ItemTitleIncludes",
+      "ByAirDate",
+    ]),
+    filters: rulesetJsonArrayString,
+    episodeRegex: z.string().max(512),
+    seasonRegex: z.string().max(512),
+    titleRegexRules: rulesetJsonArrayString,
+  })
+  .strict();
+
+export type ConfigBackupRuleset = z.infer<typeof configBackupRulesetSchema>;
+
+const configBackupEnvelopeSchema = z
+  .object({
+    schema: z.literal(CONFIG_BACKUP_SCHEMA),
+    exportedAt: z.string().datetime(),
+    settings: z.record(z.string(), z.string()),
+    rulesets: z.array(configBackupRulesetSchema).max(1000),
+    youtube: youtubeRegistrySchema.nullable(),
+  })
+  .strict();
+
+export interface ConfigBackupV1 {
+  schema: typeof CONFIG_BACKUP_SCHEMA;
+  exportedAt: string;
+  settings: Partial<Record<WritableSettingKey, string>>;
+  rulesets: ConfigBackupRuleset[];
+  youtube: YoutubeRegistry | null;
+}
+
+export interface ConfigBackupDiff {
+  settingsChanged: Array<{ key: string; before: string | null; after: string }>;
+  settingsUnchanged: number;
+  rulesetsAdded: number;
+  rulesetsUpdated: number;
+  rulesetsUnchanged: number;
+  youtubeChanged: boolean;
+  youtubeChannels: number;
+  youtubeMappings: number;
+}
+
+export function isExportableSettingKey(key: string): key is WritableSettingKey {
+  if (key.startsWith("internal.")) return false;
+  if (isCredentialSettingKey(key)) return false;
+  if (FORBIDDEN_SECRET_KEY_PATTERN.test(key)) return false;
+  return isWritableSettingKey(key);
+}
+
+/**
+ * Strictly validate an imported `pingufunk_config_v1` backup payload.
+ * Rejects any unknown, internal, secret, or out-of-range setting value fail-closed.
+ */
+export function parseConfigBackup(
+  raw: unknown
+): { ok: true; data: ConfigBackupV1 } | { ok: false; error: string } {
+  const envelope = configBackupEnvelopeSchema.safeParse(raw);
+  if (!envelope.success) {
+    const issue = envelope.error.issues[0];
+    return {
+      ok: false,
+      error: issue
+        ? `Ungültiges Backup-Format (${issue.path.join(".") || "root"}): ${issue.message}`
+        : "Ungültiges Backup-Format.",
+    };
+  }
+
+  const normalizedSettings: Partial<Record<WritableSettingKey, string>> = {};
+  for (const [key, value] of Object.entries(envelope.data.settings)) {
+    if (
+      key.startsWith("internal.") ||
+      isCredentialSettingKey(key) ||
+      FORBIDDEN_SECRET_KEY_PATTERN.test(key)
+    ) {
+      return {
+        ok: false,
+        error: `Geheimer oder interner Schlüssel ist im Import nicht erlaubt: ${key}`,
+      };
+    }
+    if (!isWritableSettingKey(key)) {
+      return {
+        ok: false,
+        error: `Unbekannter Einstellungsschlüssel im Backup: ${key}`,
+      };
+    }
+    const normalized = normalizeSetting(key, value);
+    if (normalized === null) {
+      return {
+        ok: false,
+        error: `Ungültiger Wert für Einstellung "${key}".`,
+      };
+    }
+    normalizedSettings[key] = normalized;
+  }
+
+  const seenRulesets = new Set<string>();
+  for (const ruleset of envelope.data.rulesets) {
+    const pairKey = `${ruleset.tvdbId}\u0000${ruleset.topic}`;
+    if (seenRulesets.has(pairKey)) {
+      return {
+        ok: false,
+        error: `Doppeltes Ruleset im Backup für TVDB ${ruleset.tvdbId} / "${ruleset.topic}".`,
+      };
+    }
+    seenRulesets.add(pairKey);
+  }
+
+  return {
+    ok: true,
+    data: {
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: envelope.data.exportedAt,
+      settings: normalizedSettings,
+      rulesets: envelope.data.rulesets,
+      youtube: envelope.data.youtube,
+    },
+  };
+}
+
+/**
+ * Build a sanitized `pingufunk_config_v1` export strictly omitting all credentials,
+ * `internal.*` state keys, and database URLs.
+ */
+export function buildConfigBackupExport(input: {
+  configRows: Array<{ key: string; value: string }>;
+  rulesets: ConfigBackupRuleset[];
+  now?: Date;
+}): ConfigBackupV1 {
+  const settings: Partial<Record<WritableSettingKey, string>> = {};
+  let youtube: YoutubeRegistry | null = null;
+
+  for (const row of [...input.configRows].sort((a, b) => a.key.localeCompare(b.key))) {
+    if (row.key === YOUTUBE_REGISTRY_KEY) {
+      try {
+        const parsed = youtubeRegistrySchema.safeParse(JSON.parse(row.value));
+        if (parsed.success) youtube = parsed.data;
+      } catch {
+        /* Ignore malformed legacy YouTube registry during export. */
+      }
+      continue;
+    }
+    if (!isExportableSettingKey(row.key)) continue;
+    const normalized = normalizeSetting(row.key, row.value);
+    if (normalized !== null) {
+      settings[row.key] = normalized;
+    }
+  }
+
+  const rulesets = [...input.rulesets].sort((a, b) =>
+    a.tvdbId !== b.tvdbId ? a.tvdbId - b.tvdbId : a.topic.localeCompare(b.topic)
+  );
+
+  return {
+    schema: CONFIG_BACKUP_SCHEMA,
+    exportedAt: (input.now ?? new Date()).toISOString(),
+    settings,
+    rulesets,
+    youtube,
+  };
+}
+
+function rulesetFingerprint(r: ConfigBackupRuleset): string {
+  return JSON.stringify([
+    r.showName,
+    r.germanName ?? null,
+    r.matchingStrategy,
+    r.filters,
+    r.episodeRegex,
+    r.seasonRegex,
+    r.titleRegexRules,
+  ]);
+}
+
+/** Compute a human-readable dry-run diff between current DB state and an incoming backup. */
+export function computeConfigBackupDiff(
+  current: {
+    configRows: Array<{ key: string; value: string }>;
+    rulesets: ConfigBackupRuleset[];
+  },
+  incoming: ConfigBackupV1
+): ConfigBackupDiff {
+  const currentMap = new Map(current.configRows.map((row) => [row.key, row.value]));
+  const settingsChanged: Array<{ key: string; before: string | null; after: string }> = [];
+  let settingsUnchanged = 0;
+
+  for (const [key, after] of Object.entries(incoming.settings)) {
+    if (after === undefined) continue;
+    const rawCurrent = currentMap.get(key) ?? null;
+    const effectiveCurrent =
+      rawCurrent ?? (isWritableSettingKey(key) ? DEFAULT_PRODUCT_SETTINGS[key] : null);
+    if (effectiveCurrent === after && rawCurrent !== null) {
+      settingsUnchanged++;
+    } else if (rawCurrent === after) {
+      settingsUnchanged++;
+    } else {
+      settingsChanged.push({ key, before: rawCurrent, after });
+    }
+  }
+
+  const currentRulesetMap = new Map(
+    current.rulesets.map((r) => [`${r.tvdbId}\u0000${r.topic}`, rulesetFingerprint(r)])
+  );
+  let rulesetsAdded = 0;
+  let rulesetsUpdated = 0;
+  let rulesetsUnchanged = 0;
+  for (const incomingRule of incoming.rulesets) {
+    const key = `${incomingRule.tvdbId}\u0000${incomingRule.topic}`;
+    const existingFp = currentRulesetMap.get(key);
+    if (existingFp === undefined) {
+      rulesetsAdded++;
+    } else if (existingFp === rulesetFingerprint(incomingRule)) {
+      rulesetsUnchanged++;
+    } else {
+      rulesetsUpdated++;
+    }
+  }
+
+  const currentYoutubeRaw = currentMap.get(YOUTUBE_REGISTRY_KEY) ?? null;
+  const incomingYoutubeRaw = incoming.youtube ? JSON.stringify(incoming.youtube) : null;
+  const youtubeChanged = incoming.youtube !== null && currentYoutubeRaw !== incomingYoutubeRaw;
+
+  return {
+    settingsChanged,
+    settingsUnchanged,
+    rulesetsAdded,
+    rulesetsUpdated,
+    rulesetsUnchanged,
+    youtubeChanged,
+    youtubeChannels: incoming.youtube?.channels.length ?? 0,
+    youtubeMappings: incoming.youtube?.programMappings.length ?? 0,
+  };
+}

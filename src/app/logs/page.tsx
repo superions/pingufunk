@@ -4,11 +4,14 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
+import { useLiveEvents } from "@/hooks/use-live-events";
+import { MatchDebugger } from "./match-debugger";
 
 type FilterKey = "all" | "search" | "download" | "error";
 
@@ -57,6 +60,7 @@ export default function LogsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DecisionReport | null>(null);
+  const [visible, setVisible] = useState(true);
 
   const loadEvents = useCallback(async (selectedFilter: FilterKey) => {
     setLoading(true);
@@ -80,6 +84,41 @@ export default function LogsPage() {
     void loadEvents(filter);
   }, [filter, loadEvents]);
 
+  useEffect(() => {
+    const onVisibility = () => {
+      const next = document.visibilityState === "visible";
+      setVisible(next);
+      if (next) void loadEvents(filter);
+    };
+    setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [filter, loadEvents]);
+
+  const sseConnected = useLiveEvents({
+    enabled: visible,
+    onActivityRecorded: (incoming) => {
+      const matchesFilter =
+        filter === "all" ||
+        (filter === "error"
+          ? incoming.category === "error" || incoming.outcome !== "ok"
+          : incoming.category === filter);
+      if (!matchesFilter) return;
+      setEvents((prev) => {
+        if (prev.some((entry) => entry.id === incoming.id)) return prev;
+        return [incoming, ...prev].slice(0, 100);
+      });
+    },
+  });
+
+  useEffect(() => {
+    if (!visible || sseConnected) return;
+    const timer = setInterval(() => {
+      void loadEvents(filter);
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [visible, sseConnected, filter, loadEvents]);
+
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -89,148 +128,170 @@ export default function LogsPage() {
             Redaktierter Ringpuffer der letzten 100 Newznab-, SAB- und Worker-Ereignisse
           </p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void loadEvents(filter)}
-          disabled={loading}
-        >
-          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />
-          Aktualisieren
-        </Button>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className="text-xs font-normal">
+            {sseConnected ? "Live (SSE)" : "Polling"}
+          </Badge>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void loadEvents(filter)}
+            disabled={loading}
+          >
+            <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />
+            Aktualisieren
+          </Button>
+        </div>
       </div>
 
-      <Card>
-        <CardHeader className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle>Live-Ereignisse</CardTitle>
-              <CardDescription>
-                API-Keys, Tokens und Zugangsdaten werden automatisch durch [REDACTED] ersetzt.
-              </CardDescription>
-            </div>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Ereignisfilter">
-              {FILTERS.map((entry) => (
-                <Button
-                  key={entry.key}
-                  size="sm"
-                  variant={filter === entry.key ? "default" : "outline"}
-                  aria-pressed={filter === entry.key}
-                  onClick={() => setFilter(entry.key)}
-                >
-                  {entry.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-          {!error && !loading && events.length === 0 && (
-            <p className="text-sm text-muted-foreground py-6 text-center">
-              Keine passenden Ereignisse im Ringpuffer vorhanden.
-            </p>
-          )}
-          {!error && events.length > 0 && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">Zeit</th>
-                    <th className="py-2 pr-3 font-medium">Typ</th>
-                    <th className="py-2 pr-3 font-medium">Ziel</th>
-                    <th className="py-2 pr-3 font-medium">Dauer</th>
-                    <th className="py-2 pr-3 font-medium">Treffer</th>
-                    <th className="py-2 pr-3 font-medium">Status</th>
-                    <th className="py-2 font-medium">Hinweis</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {events.map((event) => {
-                    const badge = OUTCOME_BADGE[event.outcome];
-                    return (
-                      <tr key={event.id} className="align-top">
-                        <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs text-muted-foreground">
-                          {formatTime(event.timestamp)}
-                        </td>
-                        <td className="py-2 pr-3 whitespace-nowrap font-medium">{event.type}</td>
-                        <td className="py-2 pr-3 max-w-xs truncate" title={event.target}>
-                          {event.target}
-                        </td>
-                        <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
-                          {event.durationMs !== undefined ? `${event.durationMs} ms` : "–"}
-                        </td>
-                        <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
-                          {event.resultCount !== undefined ? event.resultCount : "–"}
-                        </td>
-                        <td className="py-2 pr-3 whitespace-nowrap">
-                          <Badge variant={badge.variant}>{badge.label}</Badge>
-                        </td>
-                        <td className="py-2 text-xs text-muted-foreground">
-                          {[event.enrichmentStatus, event.errorCode].filter(Boolean).join(" · ") ||
-                            "–"}
-                        </td>
+      <Tabs defaultValue="live" className="space-y-4">
+        <TabsList>
+          <TabsTrigger value="live">Live-Aktivität</TabsTrigger>
+          <TabsTrigger value="match">Match-Diagnose</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="live" className="space-y-6">
+          <Card>
+            <CardHeader className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <CardTitle>Live-Ereignisse</CardTitle>
+                  <CardDescription>
+                    API-Keys, Tokens und Zugangsdaten werden automatisch durch [REDACTED] ersetzt.
+                  </CardDescription>
+                </div>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Ereignisfilter">
+                  {FILTERS.map((entry) => (
+                    <Button
+                      key={entry.key}
+                      size="sm"
+                      variant={filter === entry.key ? "default" : "outline"}
+                      aria-pressed={filter === entry.key}
+                      onClick={() => setFilter(entry.key)}
+                    >
+                      {entry.label}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              {!error && !loading && events.length === 0 && (
+                <p className="text-sm text-muted-foreground py-6 text-center">
+                  Keine passenden Ereignisse im Ringpuffer vorhanden.
+                </p>
+              )}
+              {!error && events.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b text-left text-xs text-muted-foreground">
+                        <th className="py-2 pr-3 font-medium">Zeit</th>
+                        <th className="py-2 pr-3 font-medium">Typ</th>
+                        <th className="py-2 pr-3 font-medium">Ziel</th>
+                        <th className="py-2 pr-3 font-medium">Dauer</th>
+                        <th className="py-2 pr-3 font-medium">Treffer</th>
+                        <th className="py-2 pr-3 font-medium">Status</th>
+                        <th className="py-2 font-medium">Hinweis</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                    </thead>
+                    <tbody className="divide-y">
+                      {events.map((event) => {
+                        const badge = OUTCOME_BADGE[event.outcome];
+                        return (
+                          <tr key={event.id} className="align-top">
+                            <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs text-muted-foreground">
+                              {formatTime(event.timestamp)}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap font-medium">
+                              {event.type}
+                            </td>
+                            <td className="py-2 pr-3 max-w-xs truncate" title={event.target}>
+                              {event.target}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
+                              {event.durationMs !== undefined ? `${event.durationMs} ms` : "–"}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
+                              {event.resultCount !== undefined ? event.resultCount : "–"}
+                            </td>
+                            <td className="py-2 pr-3 whitespace-nowrap">
+                              <Badge variant={badge.variant}>{badge.label}</Badge>
+                            </td>
+                            <td className="py-2 text-xs text-muted-foreground">
+                              {[event.enrichmentStatus, event.errorCode]
+                                .filter(Boolean)
+                                .join(" · ") || "–"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Letzte Suchdiagnose dieses Browser-Tabs</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">
-            Gespeichert höchstens fünf Minuten verfügbar; die Anzeige ist eine Momentaufnahme bis
-            zum erneuten Lesen. Keine Suchtexte, Medien-URLs, Bibliotheksdaten, Tokens oder freien
-            Exceptiontexte gespeichert. Ein neuer Suchversuch ersetzt den vorherigen Bericht.
-          </p>
-          <Button variant="outline" onClick={() => setReport(readUiDiagnosis())}>
-            Gespeicherten Bericht lesen
-          </Button>
-          <DecisionDiagnosis report={report} />
-        </CardContent>
-      </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Letzte Suchdiagnose dieses Browser-Tabs</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Gespeichert höchstens fünf Minuten verfügbar; die Anzeige ist eine Momentaufnahme
+                bis zum erneuten Lesen. Keine Suchtexte, Medien-URLs, Bibliotheksdaten, Tokens oder
+                freien Exceptiontexte gespeichert. Ein neuer Suchversuch ersetzt den vorherigen
+                Bericht.
+              </p>
+              <Button variant="outline" onClick={() => setReport(readUiDiagnosis())}>
+                Gespeicherten Bericht lesen
+              </Button>
+              <DecisionDiagnosis report={report} />
+            </CardContent>
+          </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Die Zustände getrennt prüfen</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          <p>
-            <Link href="/search" className="underline">
-              Suche
-            </Link>{" "}
-            /{" "}
-            <Link href="/movies" className="underline">
-              Filme
-            </Link>
-            : Katalog, Fassung und Beleggrenzen der jeweiligen Anfrage.
-          </p>
-          <p>
-            <Link href="/downloads" className="underline">
-              Downloads
-            </Link>
-            : Auftrag, lokaler Dateizustand und optional zugeordneter Arr-Import. Completed allein
-            bestätigt keinen Import.
-          </p>
-          <p>
-            <Link href="/settings" className="underline">
-              Settings
-            </Link>
-            : aktuelle Runtime-/Tool-/Backendbereitschaft.
-          </p>
-        </CardContent>
-      </Card>
+          <Card>
+            <CardHeader>
+              <CardTitle>Die Zustände getrennt prüfen</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              <p>
+                <Link href="/search" className="underline">
+                  Suche
+                </Link>{" "}
+                /{" "}
+                <Link href="/search?type=movies" className="underline">
+                  Filme
+                </Link>
+                : Katalog, Fassung und Beleggrenzen der jeweiligen Anfrage.
+              </p>
+              <p>
+                <Link href="/downloads" className="underline">
+                  Downloads
+                </Link>
+                : Auftrag, lokaler Dateizustand und optional zugeordneter Arr-Import. Completed
+                allein bestätigt keinen Import.
+              </p>
+              <p>
+                <Link href="/settings" className="underline">
+                  Settings
+                </Link>
+                : aktuelle Runtime-/Tool-/Backendbereitschaft.
+              </p>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="match">
+          <MatchDebugger />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

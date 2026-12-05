@@ -6,9 +6,12 @@ import packageJson from "../../package.json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Download, Search, ArrowRight, RefreshCw } from "lucide-react";
+import { Download, Search, ArrowRight, RefreshCw, Clock } from "lucide-react";
 import { formatSize, formatDateShort } from "@/lib/formatters";
 import { getStatusBadge } from "@/components/shared/status-badge";
+import { useLiveEvents } from "@/hooks/use-live-events";
+import { formatExpiryBadge } from "@/lib/expiry-format";
+import type { InventoryAvailabilityResponse } from "@/inventory/availability";
 
 interface QueueSlot {
   nzo_id: string;
@@ -29,21 +32,67 @@ interface HistorySlot {
   bytes: number;
 }
 
+interface ExpiringPreviewItem {
+  id: string;
+  kind: "Serie" | "Film";
+  title: string;
+  earliestAvailableUntil: string;
+  searchHref: string;
+}
+
 export default function Dashboard() {
   const [queue, setQueue] = useState<QueueSlot[]>([]);
   const [history, setHistory] = useState<HistorySlot[]>([]);
+  const [expiringItems, setExpiringItems] = useState<ExpiringPreviewItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [visible, setVisible] = useState(true);
+
+  const fetchExpiring = useCallback(async () => {
+    try {
+      const response = await fetch("/api/inventory?expiringWithinDays=7", { cache: "no-store" });
+      if (!response.ok) return;
+      const data = (await response.json()) as InventoryAvailabilityResponse;
+      const merged: ExpiringPreviewItem[] = [
+        ...(data.series ?? [])
+          .filter((item): item is typeof item & { earliestAvailableUntil: string } =>
+            Boolean(item.earliestAvailableUntil)
+          )
+          .map((item) => ({
+            id: `series-${item.tvdbId}`,
+            kind: "Serie" as const,
+            title: item.title,
+            earliestAvailableUntil: item.earliestAvailableUntil,
+            searchHref: item.searchHref,
+          })),
+        ...(data.movies ?? [])
+          .filter((item): item is typeof item & { earliestAvailableUntil: string } =>
+            Boolean(item.earliestAvailableUntil)
+          )
+          .map((item) => ({
+            id: `movie-${item.tmdbId}`,
+            kind: "Film" as const,
+            title: item.title,
+            earliestAvailableUntil: item.earliestAvailableUntil,
+            searchHref: item.searchHref,
+          })),
+      ]
+        .sort((a, b) => Date.parse(a.earliestAvailableUntil) - Date.parse(b.earliestAvailableUntil))
+        .slice(0, 5);
+      setExpiringItems(merged);
+    } catch {
+      /* Expiring preview is best-effort and never blocks dashboard rendering. */
+    }
+  }, []);
 
   const fetchData = useCallback(async () => {
     try {
-      const [queueRes, historyRes] = await Promise.all([
-        fetch("/api/download?mode=queue"),
-        fetch("/api/download?mode=history"),
-      ]);
-      const queueData = await queueRes.json();
-      const historyData = await historyRes.json();
-      setQueue(queueData.queue?.slots || []);
-      setHistory((historyData.history?.slots || []).slice(0, 5));
+      const response = await fetch("/api/downloads?queueLimit=10&historyLimit=5", {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      setQueue(data.queue?.slots || []);
+      setHistory((data.history?.slots || []).slice(0, 5));
     } catch (error) {
       console.error("Failed to fetch data:", error);
     } finally {
@@ -53,11 +102,34 @@ export default function Dashboard() {
 
   useEffect(() => {
     void fetchData();
-    const interval = setInterval(() => {
+    void fetchExpiring();
+    const onVisibility = () => {
+      const next = document.visibilityState === "visible";
+      setVisible(next);
+      if (next) void fetchData();
+    };
+    setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [fetchData, fetchExpiring]);
+
+  const sseConnected = useLiveEvents({
+    enabled: visible,
+    onQueueUpdated: () => {
       void fetchData();
-    }, 5000);
+    },
+  });
+
+  useEffect(() => {
+    if (!visible) return;
+    const interval = setInterval(
+      () => {
+        void fetchData();
+      },
+      sseConnected ? 30_000 : 5_000
+    );
     return () => clearInterval(interval);
-  }, [fetchData]);
+  }, [visible, sseConnected, fetchData]);
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
@@ -105,6 +177,56 @@ export default function Dashboard() {
           </Card>
         </Link>
       </div>
+
+      {/* Expiring Soon Radar */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-lg flex items-center gap-2">
+              <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              Läuft bald ab (≤ 7 Tage)
+            </CardTitle>
+            <Link href="/shows?expiring=7">
+              <Button variant="ghost" size="sm">
+                Bestand öffnen
+                <ArrowRight className="w-4 h-4 ml-1" />
+              </Button>
+            </Link>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {expiringItems.length === 0 ? (
+            <p className="text-muted-foreground text-center py-4 text-sm">
+              Keine fehlenden Sonarr-/Radarr-Titel laufen in den nächsten 7 Tagen ab.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {expiringItems.map((item) => {
+                const expiry = formatExpiryBadge(item.earliestAvailableUntil);
+                return (
+                  <Link
+                    key={item.id}
+                    href={item.searchHref}
+                    className="flex items-center justify-between gap-3 p-2 hover:bg-muted/50 rounded-lg transition-colors"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Badge variant="outline" className="text-xs shrink-0">
+                        {item.kind}
+                      </Badge>
+                      <span className="truncate font-medium text-sm">{item.title}</span>
+                    </div>
+                    {expiry && (
+                      <Badge variant="destructive" className="shrink-0 text-xs">
+                        {expiry.label}
+                      </Badge>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Active Downloads */}
       <Card>

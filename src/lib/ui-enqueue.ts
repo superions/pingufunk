@@ -78,17 +78,26 @@ export async function enqueueUiNzb(
     }
     registry[identity] = key;
     storage.setItem(STORAGE_KEY, JSON.stringify(registry));
-    const response = await fetch(`/api/download?mode=addfile&cat=${request.category}`, {
+    const response = await fetch("/api/downloads", {
       method: "POST",
-      headers: { [ENQUEUE_KEY_HEADER]: key },
-      body: request.nzb,
+      headers: {
+        "Content-Type": "application/json",
+        [ENQUEUE_KEY_HEADER]: key,
+      },
+      body: JSON.stringify({
+        action: "enqueue",
+        category: request.category,
+        nzb: request.nzb,
+      }),
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok)
       throw new UiEnqueueError(
         response.status === 409
           ? "Auftragsschlüssel-Konflikt. Queue prüfen; nicht automatisch neu einreihen."
-          : "Der Download wurde nicht bestätigt. Bewusstes Wiederholen verwendet denselben Auftragsschlüssel. Queue prüfen."
+          : response.status === 503
+            ? "Wartungsmodus aktiv: Schreibvorgänge sind derzeit deaktiviert."
+            : "Der Download wurde nicht bestätigt. Bewusstes Wiederholen verwendet denselben Auftragsschlüssel. Queue prüfen."
       );
     const data: unknown = await response.json();
     if (!data || typeof data !== "object" || Reflect.get(data, "status") !== true)

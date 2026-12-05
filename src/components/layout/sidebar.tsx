@@ -8,7 +8,6 @@ import {
   Search,
   Download,
   Tv,
-  Film,
   Settings2,
   Settings,
   Wand2,
@@ -33,8 +32,7 @@ const navGroups: { items: NavItem[] }[] = [
   },
   {
     items: [
-      { href: "/shows", label: "Shows", icon: Tv },
-      { href: "/movies", label: "Filme", icon: Film },
+      { href: "/shows", label: "Bestand", icon: Tv },
       { href: "/rulesets", label: "Rulesets", icon: Settings2 },
     ],
   },

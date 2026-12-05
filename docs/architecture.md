@@ -60,7 +60,17 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        `get_cats` + dynamische Kategorien (`download.categories`), NZB-1.1-`<head><meta>`,
        optionaler fail-closed API-Key (`PINGUFUNK_API_KEY` / `PINGUFUNK_API_KEY_FILE`
        in `src/lib/api-key-auth.ts`) und einheitliche `{ status: false, error }`-Fehler.
-     - Auto-redaktierender Logger (`src/lib/logger.ts`) und Live-Diagnose-Ringpuffer (`/logs`).
+     - Dedizierte interne Web-UI-Download-API (`/api/downloads`, entkoppelt von
+       `PINGUFUNK_API_KEY`) sowie Live-Event-Stream (`/api/events`, SSE via
+       `src/lib/live-events.ts` mit 1-s-Drosselung, 20-s-Heartbeat und 32-Client-Cap)
+       für Queue-Steuerung, Diskspace-Anzeige und Echtzeit-Updates in `/`,
+       `/downloads` und `/logs`.
+     - Auto-redaktierender Logger (`src/lib/logger.ts`), Live-Diagnose-Ringpuffer
+       und streng schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
+       `POST /api/diagnostics/match-explain`, Tab _Match-Diagnose_ auf `/logs`).
+     - Ablauf-Radar (`availableUntil`, `earliestAvailableUntil`, `expiringSoonCount`,
+       `GET /api/inventory?expiringWithinDays=1..90`) in `/shows` und `/` sowie
+       konsolidierte Navigation (`/movies` leitet schlank auf `/search?type=movies` um).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube,programme}.ts`,
@@ -118,6 +128,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
   (`present` / `missing` / `invalid`), den `/settings` als schreibgeschützte
   Statuskarte anzeigt; benutzerdefinierte SAB-Kategorien (`download.categories`)
   werden in `/settings` mit strenger Client- und Server-Validierung gepflegt.
+  `POST /api/settings/test-connection` prüft serverseitig konfigurierte
+  Integrationen (`sonarr`, `radarr`, `tvdb`, `tmdb`, `srgssr`) mit 5-s-Timeout
+  und redaktierter Antwort; `GET /api/settings/export` &
+  `POST /api/settings/import` (`pingufunk_config_v1` in `src/lib/config-backup.ts`,
+  inkl. `?dryRun=1` und atomarer Prisma-Transaktion) sichern nicht-geheime
+  Settings, Rulesets und YouTube-Zuordnungen strikt ohne Secrets.
 
 ## Laufzeit- & Plattform-Stack
 

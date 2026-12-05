@@ -7,7 +7,7 @@ import { type DecisionReport } from "@/lib/decision-diagnostics";
 import { rememberUiDiagnosis } from "@/lib/ui-diagnostics";
 
 /** UI transport only: matching and release authorship remain on the server. */
-export function useContentSearch<T>(type?: "movie") {
+export function useContentSearch<T>(type?: "all" | "movie" | "series") {
   const [results, setResults] = useState<T[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [submittedQuery, setSubmittedQuery] = useState("");
@@ -18,7 +18,7 @@ export function useContentSearch<T>(type?: "movie") {
 
   useEffect(() => () => active.current?.abort(), []);
 
-  const search = async (query: string) => {
+  const search = async (query: string, overrideType?: "all" | "movie" | "series") => {
     // Keyboard submissions must obey the same in-flight guard as the button.
     if (!query.trim() || active.current) return;
     if (query.trim().length < 2) {
@@ -37,8 +37,9 @@ export function useContentSearch<T>(type?: "movie") {
     setDiagnostics(rememberUiDiagnosis(null));
     setIsSearching(true);
     try {
+      const effectiveType = overrideType ?? type;
       const params = new URLSearchParams({ q: query, limit: "50" });
-      if (type) params.set("type", type);
+      if (effectiveType && effectiveType !== "all") params.set("type", effectiveType);
       const response = await fetch(`/api/search?${params}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });

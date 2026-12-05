@@ -3,6 +3,7 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Copy } from "lucide-react";
+import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
 
 interface ArrTabConfig {
   id: "sonarr" | "radarr" | "prowlarr";
@@ -51,14 +52,22 @@ export function ArrSetupTabs({
   baseUrl,
   hostname,
   port,
+  pingufunkApiKeyStatus = "missing",
   onCopy,
 }: {
   baseUrl: string;
   hostname: string;
   port: string;
+  pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
   onCopy: (text: string) => void;
 }) {
   const newznabUrl = `${baseUrl}/api/newznab`;
+  const apiKeyDisplay =
+    pingufunkApiKeyStatus === "present"
+      ? "Dein serverseitig konfigurierter PINGUFUNK_API_KEY"
+      : pingufunkApiKeyStatus === "invalid"
+        ? "PINGUFUNK_API_KEY fehlkonfiguriert (Server-Umgebung prüfen)"
+        : "pingufunk";
 
   return (
     <Tabs defaultValue="sonarr">
@@ -94,9 +103,9 @@ export function ArrSetupTabs({
                   </Button>
                 </div>
               </div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-sm">API Key:</span>
-                <code className="bg-background px-2 py-1 rounded text-sm">pingufunk</code>
+                <code className="bg-background px-2 py-1 rounded text-sm">{apiKeyDisplay}</code>
               </div>
             </div>
 
@@ -129,9 +138,9 @@ export function ArrSetupTabs({
                 <span className="text-sm">Port:</span>
                 <code className="bg-background px-2 py-1 rounded text-sm">{port}</code>
               </div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-sm">API Key:</span>
-                <code className="bg-background px-2 py-1 rounded text-sm">pingufunk</code>
+                <code className="bg-background px-2 py-1 rounded text-sm">{apiKeyDisplay}</code>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm">{tab.categoryLabel}</span>

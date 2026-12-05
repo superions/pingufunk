@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSettings } from "@/contexts/settings-context";
 import { isDownloadPathInput } from "@/lib/download-path-input";
@@ -33,8 +33,27 @@ const STEPS = [
 
 export default function SetupPage() {
   const router = useRouter();
-  const { settings, isLoading, updateSettings, refreshSettings } = useSettings();
+  const { settings, pingufunkApiKeyStatus, isLoading, updateSettings, refreshSettings } =
+    useSettings();
   const [currentStep, setCurrentStep] = useState(0);
+  const [publicUrl, setPublicUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/system", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { publicUrl?: unknown } | null) => {
+        if (active && typeof data?.publicUrl === "string" && data.publicUrl.trim()) {
+          setPublicUrl(data.publicUrl.trim());
+        }
+      })
+      .catch(() => {
+        /* Fallback to window.location.origin when /api/system is unavailable. */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   const [isValidating, setIsValidating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -115,10 +134,26 @@ export default function SetupPage() {
   };
 
   const getBaseUrl = () => {
+    if (publicUrl) return publicUrl;
     if (typeof window !== "undefined") {
       return window.location.origin;
     }
     return "http://localhost:3000";
+  };
+
+  const getHostAndPort = () => {
+    try {
+      const parsed = new URL(getBaseUrl());
+      return {
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === "https:" ? "443" : "80"),
+      };
+    } catch {
+      return {
+        hostname: typeof window !== "undefined" ? window.location.hostname : "localhost",
+        port: typeof window !== "undefined" ? window.location.port || "3000" : "3000",
+      };
+    }
   };
 
   if (isLoading) return <p className="p-8">Einstellungen werden geladen...</p>;
@@ -425,8 +460,9 @@ export default function SetupPage() {
 
               <ArrSetupTabs
                 baseUrl={getBaseUrl()}
-                hostname={typeof window !== "undefined" ? window.location.hostname : "localhost"}
-                port={typeof window !== "undefined" ? window.location.port || "3000" : "3000"}
+                hostname={getHostAndPort().hostname}
+                port={getHostAndPort().port}
+                pingufunkApiKeyStatus={pingufunkApiKeyStatus}
                 onCopy={copyToClipboard}
               />
 

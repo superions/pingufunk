@@ -213,6 +213,305 @@ for (const provider of backends) {
     expect(await singleInvalid.text()).not.toContain("pingufunk-r21-key.secret");
     delete process.env.PINGUFUNK_API_KEY_FILE;
 
+    // --- E3.4: Config Backup Export -> Reset -> Dry-Run -> Atomic Import (0 secrets!) ---
+    await prisma.config.createMany({
+      data: [
+        { key: "api.tvdb.key", value: "legacy-db-tvdb-secret-999" },
+        { key: "internal.queue.paused", value: "true" },
+        {
+          key: "internal.youtube.registry.v1",
+          value: JSON.stringify({
+            version: 1,
+            channels: [{ id: "UC1234567890123456789012", name: "Backup Channel", enabled: true }],
+            programMappings: [
+              {
+                kind: "movie",
+                channelId: "UC1234567890123456789012",
+                sourceId: "dQw4w9WgXcQ",
+                name: "Backup Film",
+                targetId: 550,
+                enabled: true,
+              },
+            ],
+          }),
+        },
+      ],
+    });
+    await prisma.generatedRuleset.create({
+      data: {
+        topic: "Backup Topic",
+        tvdbId: 424242,
+        showName: "Backup Show",
+        germanName: "Backup Show DE",
+        matchingStrategy: "SeasonAndEpisodeNumber",
+        filters: "[]",
+        episodeRegex: "(\\d+)",
+        seasonRegex: "(\\d+)",
+        titleRegexRules: "[]",
+      },
+    });
+
+    const { GET: exportConfig } = await import("../../src/app/api/settings/export/route");
+    const { POST: importConfig } = await import("../../src/app/api/settings/import/route");
+
+    const exportRes = await exportConfig();
+    expect(exportRes.status).toBe(200);
+    const exportedText = await exportRes.text();
+    expect(exportedText).not.toContain("legacy-db-tvdb-secret-999");
+    expect(exportedText).not.toContain("internal.queue.paused");
+    expect(exportedText).not.toContain(apiKeySecret);
+    const exportedJson = JSON.parse(exportedText);
+    expect(exportedJson.schema).toBe("pingufunk_config_v1");
+    expect(exportedJson.settings["download.categories"]).toBe("tv-mediathek,dokus");
+    expect(exportedJson.rulesets).toHaveLength(1);
+    expect(exportedJson.youtube?.channels).toHaveLength(1);
+
+    // Reset settings, rulesets & youtube, then run dryRun (0 DB writes) and real atomic import.
+    await prisma.generatedRuleset.deleteMany();
+    await prisma.config.deleteMany();
+    clearCache2();
+
+    const dryRunRes = await importConfig(
+      new NextRequest("http://localhost/api/settings/import?dryRun=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: exportedText,
+      })
+    );
+    expect(dryRunRes.status).toBe(200);
+    const dryRunData = await dryRunRes.json();
+    expect(dryRunData.dryRun).toBe(true);
+    expect(dryRunData.diff.rulesetsAdded).toBe(1);
+    expect(dryRunData.diff.youtubeChanged).toBe(true);
+    expect(await prisma.config.count()).toBe(0);
+    expect(await prisma.generatedRuleset.count()).toBe(0);
+
+    // Invalid payload (one bad setting mixed with valid ones) is rejected with 0 writes.
+    const badBackup = structuredClone(exportedJson);
+    badBackup.settings["matching.movie.tolerancePercent"] = "999";
+    const badImportRes = await importConfig(
+      new NextRequest("http://localhost/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(badBackup),
+      })
+    );
+    expect(badImportRes.status).toBe(400);
+    expect(await prisma.config.count()).toBe(0);
+    expect(await prisma.generatedRuleset.count()).toBe(0);
+
+    // Maintenance mode returns 503 on real import (while dryRun stays 200).
+    process.env.PINGUFUNK_WRITES_ENABLED = "0";
+    const maintImport = await importConfig(
+      new NextRequest("http://localhost/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: exportedText,
+      })
+    );
+    expect(maintImport.status).toBe(503);
+    process.env.PINGUFUNK_WRITES_ENABLED = "1";
+
+    // Real atomic import restores settings, rulesets, and YouTube registry.
+    const realImport = await importConfig(
+      new NextRequest("http://localhost/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: exportedText,
+      })
+    );
+    expect(realImport.status).toBe(200);
+    expect((await prisma.config.findUnique({ where: { key: "download.categories" } }))?.value).toBe(
+      "tv-mediathek,dokus"
+    );
+    expect(await prisma.generatedRuleset.count({ where: { tvdbId: 424242 } })).toBe(1);
+    expect(
+      (await prisma.config.findUnique({ where: { key: "internal.youtube.registry.v1" } }))?.value
+    ).toContain("Backup Channel");
+
+    // --- E3.3: Match-Explainer (strict 0-write dry-run under PINGUFUNK_WRITES_ENABLED=0) ---
+    await prisma.arrMovie.create({
+      data: {
+        tmdbId: 888999,
+        radarrId: 12,
+        title: "Diagnose Film",
+        originalTitle: "Diagnose Film",
+        aliasesJson: "[]",
+        year: 2024,
+        runtimeMinutes: 90,
+        monitored: true,
+        hasFile: false,
+      },
+    });
+    const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
+    await saveStoredEnrichment("https://cdn.example/diagnose-ok-hd.mp4", {
+      sourceModule: "ard",
+      audioLanguage: "de",
+      originalVersion: false,
+      audioDescription: false,
+      signLanguage: false,
+      clearSpeech: false,
+      status: "ok",
+      width: 1920,
+      height: 1080,
+    });
+    await saveStoredEnrichment("https://cdn.example/diagnose-ad.mp4", {
+      sourceModule: "ard",
+      audioLanguage: "de",
+      originalVersion: false,
+      audioDescription: true,
+      signLanguage: false,
+      clearSpeech: false,
+      status: "ok",
+    });
+    const { explainMatch } = await import("../../src/matching/explain");
+    process.env.PINGUFUNK_WRITES_ENABLED = "0";
+    const explained = await explainMatch(
+      { kind: "movie", tmdbId: 888999 },
+      {
+        store: {
+          backend: provider,
+          status: async () => ({
+            backend: provider,
+            itemCount: 3,
+            lastFullSyncAt: null,
+            lastDiffSyncAt: null,
+            fullEtag: null,
+            fullLastModified: null,
+            diffEtag: null,
+            diffLastModified: null,
+            lastError: null,
+            updatedAt: null,
+          }),
+          search: async () => [
+            {
+              id: "cand-ok",
+              channel: "ARD",
+              topic: "Film",
+              title: "Diagnose Film (2024)",
+              description: "",
+              duration: 5400,
+              size: 1_000_000_000,
+              broadcastAt: 1_700_000_000,
+              catalogueUpdatedAt: 1_700_000_000,
+              urlVideo: "https://cdn.example/diagnose-ok.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "https://cdn.example/diagnose-ok-hd.mp4",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/diagnose-ok",
+              isNew: false,
+            },
+            {
+              id: "cand-short",
+              channel: "ARD",
+              topic: "Film",
+              title: "Diagnose Film (2024)",
+              description: "",
+              duration: 1800,
+              size: 300_000_000,
+              broadcastAt: 1_700_000_000,
+              catalogueUpdatedAt: 1_700_000_000,
+              urlVideo: "https://cdn.example/diagnose-short.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/diagnose-short",
+              isNew: false,
+            },
+            {
+              id: "cand-ad",
+              channel: "ARD",
+              topic: "Film",
+              title: "Diagnose Film (Audiodeskription) (2024)",
+              description: "",
+              duration: 5400,
+              size: 1_000_000_000,
+              broadcastAt: 1_700_000_000,
+              catalogueUpdatedAt: 1_700_000_000,
+              urlVideo: "https://cdn.example/diagnose-ad.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/diagnose-ad",
+              isNew: false,
+            },
+          ],
+          recent: async () => [],
+          findSubtitleUrlByVideoUrl: async () => null,
+          replaceAll: async () => ({ itemCount: 0, durationMs: 0 }),
+          applyDiff: async () => ({ upsertedCount: 0, itemCount: 0, durationMs: 0 }),
+          touchSyncTimestamp: async () => {},
+          recordSyncError: async () => {},
+          close: async () => {},
+        },
+      }
+    );
+    expect(explained.target.found).toBe(true);
+    expect(explained.matchedCount).toBe(1);
+    expect(explained.rejectedCount).toBe(2);
+    expect(explained.candidates.find((c) => c.durationSeconds === 1800)?.rejectionStage).toBe(
+      "matching"
+    );
+    expect(
+      explained.candidates.find((c) => c.title.includes("Audiodeskription"))?.rejectionStage
+    ).toBe("language_policy");
+    process.env.PINGUFUNK_WRITES_ENABLED = "1";
+
+    // --- E3.3: Connection test route (reachable, 401 auth error, CredentialConfigurationError) ---
+    const { POST: testConn } = await import("../../src/app/api/settings/test-connection/route");
+    const originalFetch = globalThis.fetch;
+    try {
+      process.env.PINGUFUNK_TMDB_READ_TOKEN = "secret-tmdb-token-xyz";
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ images: {} }), { status: 200 })) as typeof fetch;
+      const okConn = await testConn(
+        new NextRequest("http://localhost/api/settings/test-connection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target: "tmdb" }),
+        })
+      );
+      const okConnData = await okConn.json();
+      expect(okConn.status).toBe(200);
+      expect(okConnData.ok).toBe(true);
+      expect(JSON.stringify(okConnData)).not.toContain("secret-tmdb-token-xyz");
+
+      globalThis.fetch = (async () =>
+        new Response("Unauthorized", { status: 401 })) as typeof fetch;
+      const authErr = await (
+        await testConn(
+          new NextRequest("http://localhost/api/settings/test-connection", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ target: "tmdb" }),
+          })
+        )
+      ).json();
+      expect(authErr.ok).toBe(false);
+      expect(authErr.detail).toContain("401");
+
+      // Conflicting direct + _FILE -> CredentialConfigurationError fail-closed without secret leak.
+      process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE = "/nonexistent/tmdb.secret";
+      const badCredRes = await testConn(
+        new NextRequest("http://localhost/api/settings/test-connection", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target: "tmdb" }),
+        })
+      );
+      const badCredText = await badCredRes.text();
+      expect(JSON.parse(badCredText).ok).toBe(false);
+      expect(badCredText).not.toContain("tmdb.secret");
+      expect(badCredText).not.toContain("secret-tmdb-token-xyz");
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete process.env.PINGUFUNK_TMDB_READ_TOKEN;
+      delete process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE;
+    }
+
+    await prisma.sourceEnrichment.deleteMany();
+    await prisma.arrMovie.deleteMany();
+    await prisma.generatedRuleset.deleteMany();
     await prisma.config.deleteMany();
   }, 45_000);
 }

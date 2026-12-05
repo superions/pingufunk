@@ -2,6 +2,7 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { ConnectionTestButton } from "@/components/shared/connection-test-button";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 
 interface ApiKeysCardsProps {
@@ -76,6 +77,7 @@ export function ApiKeysCards({ settings, pingufunkApiKeyStatus }: ApiKeysCardsPr
           <Badge variant="outline">
             {settings["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
           </Badge>
+          <ConnectionTestButton target="tvdb" />
         </CardContent>
       </Card>
 
@@ -103,6 +105,7 @@ export function ApiKeysCards({ settings, pingufunkApiKeyStatus }: ApiKeysCardsPr
           <Badge variant="outline">
             {settings["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
           </Badge>
+          <ConnectionTestButton target="tmdb" />
         </CardContent>
       </Card>
 
@@ -131,6 +134,7 @@ export function ApiKeysCards({ settings, pingufunkApiKeyStatus }: ApiKeysCardsPr
               ? "Konfiguriert"
               : "Nicht konfiguriert"}
           </Badge>
+          <ConnectionTestButton target="srgssr" />
           <p className="text-xs text-muted-foreground">
             Hinweis: Inhalte von SRF sind oft geo-blockiert. Konfiguriere einen Schweizer Proxy in
             den Streaming-Einstellungen für Zugriff aus dem Ausland.

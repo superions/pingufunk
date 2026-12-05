@@ -15,6 +15,7 @@ import {
   setQueuePaused,
 } from "@/server/download-worker-state";
 import { isValidDownloadCategory, parseCategoryListSetting } from "@/lib/download-path-input";
+import { emitQueueUpdated } from "@/lib/live-events";
 import { configuredSetting } from "@/lib/settings-schema";
 import * as fs from "node:fs/promises";
 import path from "node:path";
@@ -291,6 +292,7 @@ export async function addToQueue(
   if (initialStatus === "queued" && (!("created" in download) || download.created)) {
     triggerDownloadProcessing();
   }
+  emitQueueUpdated("enqueued");
 
   return { id: download.id };
 }
@@ -708,6 +710,7 @@ export async function deleteQueueItems(
     await prisma.download.deleteMany({ where: { id: download.id } });
     deleted++;
   }
+  if (deleted > 0) emitQueueUpdated("queue.deleted");
   return deleted;
 }
 
@@ -720,6 +723,7 @@ export async function pauseQueueItems(ids: string[] | null): Promise<boolean> {
       update: { value: "true" },
     });
     setQueuePaused(true);
+    emitQueueUpdated("queue.paused");
     return true;
   }
   const existing = await prisma.download.findMany({
@@ -731,6 +735,7 @@ export async function pauseQueueItems(ids: string[] | null): Promise<boolean> {
     where: { id: { in: ids }, status: "queued" },
     data: { status: "paused" },
   });
+  emitQueueUpdated("item.paused");
   return true;
 }
 
@@ -744,6 +749,7 @@ export async function resumeQueueItems(ids: string[] | null): Promise<boolean> {
     });
     setQueuePaused(false);
     triggerDownloadProcessing();
+    emitQueueUpdated("queue.resumed");
     return true;
   }
   const existing = await prisma.download.findMany({
@@ -773,6 +779,7 @@ export async function resumeQueueItems(ids: string[] | null): Promise<boolean> {
       triggerDownloadProcessing();
     }
   }
+  emitQueueUpdated("item.resumed");
   return true;
 }
 
@@ -794,6 +801,7 @@ export async function setQueuePriority(ids: string[], rawPriority: string): Prom
       data: { status: "paused" },
     });
   }
+  emitQueueUpdated("priority");
   return true;
 }
 
@@ -804,6 +812,7 @@ export async function changeQueueCategory(ids: string[], category: string): Prom
     where: { id: { in: ids }, status: { in: [...ACTIVE_QUEUE_STATUSES] } },
     data: { category },
   });
+  if (updated.count > 0) emitQueueUpdated("category");
   return updated.count > 0;
 }
 
@@ -855,6 +864,7 @@ export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promi
   await prisma.download.delete({
     where: { id: nzoId },
   });
+  emitQueueUpdated("history.deleted");
 
   return true;
 }
@@ -917,6 +927,7 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
     await tx.download.delete({ where: { id: nzoId } });
   });
   triggerDownloadProcessing();
+  emitQueueUpdated("retried");
   return { id: newId };
 }
 
