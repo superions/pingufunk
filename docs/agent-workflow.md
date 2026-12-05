@@ -19,7 +19,7 @@ Myoxus' SQLx-Migrationssystem oder Runtime-Stack ist dafür keine Vorlage.
 Technische Referenz: [Datenbank-Architektur](database.md). Die ausführbaren
 Phasenverträge liegen unter `todo/`:
 [todo/architecture-overhaul.md](../todo/architecture-overhaul.md) und
-[todo/platform-modernization.md](../todo/platform-modernization.md).
+[todo/release-hardening.md](../todo/release-hardening.md).
 Die lebende Fachdokumentation umfasst fünf Dateien unter `docs/`:
 [architecture.md](architecture.md), [database.md](database.md),
 [ci-release.md](ci-release.md), [providers.md](providers.md) und

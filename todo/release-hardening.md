@@ -418,7 +418,7 @@ bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
 Ziel: Die neuen Protokoll-Optionen aus `A5.6`/`A5.8` ehrlich in `/settings` und
 beiden READMEs sichtbar machen und den TODO-/Doku-Widerspruch bereinigen.
 
-- [ ] **R2.1 — `/settings`-UI um schreibgeschützte `PINGUFUNK_API_KEY`-Statuskarte & validiertes `download.categories`-Eingabefeld erweitern.**
+- [x] **R2.1 — `/settings`-UI um schreibgeschützte `PINGUFUNK_API_KEY`-Statuskarte & validiertes `download.categories`-Eingabefeld erweitern.**
 
   - **Voraussetzung:** `R1.1`.
   - **Owner:** `src/app/api/settings/route.ts`,
@@ -482,7 +482,7 @@ beiden READMEs sichtbar machen und den TODO-/Doku-Widerspruch bereinigen.
     deaktiviertem Save-Button), Sichtprüfung der `PINGUFUNK_API_KEY`-Statuskarte
     im Tab _API-Keys_, Matched-Screenshots, 0 Konsolen- und 0 Netzwerkfehler.
 
-- [ ] **R2.2 — `README.md`, `README.de.md`, `AGENTS.md` und TODO-Dokumente konsolidieren.**
+- [x] **R2.2 — `README.md`, `README.de.md`, `AGENTS.md` und TODO-Dokumente konsolidieren.**
 
   - **Voraussetzung:** `R1.1`, `R1.3`, `R2.1`.
   - **Owner:** `README.md`, `README.de.md`, `AGENTS.md`,

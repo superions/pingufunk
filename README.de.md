@@ -28,8 +28,8 @@ Pingufunk folgt einer strikten Aufgabentrennung nach KISS: Pingufunk übernimmt 
 
 ## Funktionen im Überblick
 
-- **Newznab-kompatibler Indexer** — Funktioniert mit Prowlarr, Sonarr und Radarr (`tvsearch`, `movie`, `search`, `caps`).
-- **SABnzbd-kompatibler Downloader** — Parallele MP4-, HLS- und YouTube-Worker mit exklusivem DB-Worker-Lease.
+- **Newznab-kompatibler Indexer** — Funktioniert mit Prowlarr, Sonarr und Radarr (`caps`, `tvsearch`, `movie`, `search`, `t=get`, `t=details`, optionaler `X-Api-Key`- / `apikey`-Schutz).
+- **SABnzbd-kompatibler Downloader** — Parallele MP4-, HLS- und YouTube-Worker mit exklusivem DB-Worker-Lease, Queue-Steuerung (`pause`, `resume`, `priority`, `change_cat`, `delete`), `fullstatus`, `get_cats`, eigenen Kategorien und SSRF-freiem `addurl`.
 - **Verlustfreies deutsches Audio-Tagging & optionales MKV-Remux** — Setzt bei nachweislich deutschsprachigem Ton den Sprachtag verlustfrei auf `deu`; MKV-Konvertierung lässt sich deaktivieren, wenn nachgelagerte Tools (z. B. Tdarr) den Container übernehmen.
 - **Gleichwertige SQLite- & PostgreSQL-Unterstützung** — Bewusste Backend-Auswahl über `DATABASE_URL` oder `DATABASE_URL_FILE` mit append-only Migrationen pro Provider und ohne stilles Fallback.
 - **Observability & Diagnose** — Auto-redaktierender Logger (`src/lib/logger.ts`), 100-Ereignisse-Ringpuffer unter `/logs` (`/api/diagnostics`) sowie ehrliche Auftrags-/Import-Diagnose unter `/downloads`.
@@ -65,6 +65,7 @@ Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch; Mi
 | `DATABASE_URL_FILE`                  | Absoluter Pfad zu gemounteter Secret-Datei mit DB-Verbindungs-URL             | nicht gesetzt                      |
 | `DATABASE_URL`                       | `file:...` (SQLite) oder `postgresql://...` (PostgreSQL)                      | lokale SQLite-Datei                |
 | `PINGUFUNK_WRITES_ENABLED`           | Expliziter Schreibschalter (`0` = strikter Lesemodus / Maintenance)           | SQLite `1`, PostgreSQL `0`         |
+| `PINGUFUNK_API_KEY_FILE`             | Optionale Secret-Datei (`PINGUFUNK_API_KEY`) für Newznab & SABnzbd            | nicht gesetzt (im LAN offen)       |
 | `PINGUFUNK_TVDB_KEY_FILE`            | Serverseitige Secret-Datei für TVDB API-Key (`PINGUFUNK_TVDB_PIN_FILE` opt.)  | nicht gesetzt                      |
 | `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Serverseitige Secret-Datei für TMDB Read Access Token                         | nicht gesetzt                      |
 | `PINGUFUNK_SONARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Sonarr-Anbindung                     | nicht gesetzt                      |
@@ -76,17 +77,17 @@ Alle Zugangsdaten verbleiben strikt serverseitig und werden in Logs, Diagnosen u
 
 ## Sonarr-, Radarr- & Prowlarr-Einrichtung
 
-1. **Indexer (Prowlarr, Sonarr oder Radarr):** _Generic Newznab_-Indexer mit URL `http://<pingufunk-host>:6767/api/newznab` anlegen (beliebiger nicht-leerer API-Key).
-2. **Download-Client (direkt in Sonarr und Radarr):** _SABnzbd_-Client mit Host `<pingufunk-host>`, Port `6767` und Kategorie `sonarr` bzw. `radarr` anlegen. Prowlarr synchronisiert ausschließlich den Indexer — der Download-Client muss direkt in Sonarr und Radarr konfiguriert werden.
+1. **Indexer (Prowlarr, Sonarr oder Radarr):** _Generic Newznab_-Indexer mit URL `http://<pingufunk-host>:6767/api/newznab` anlegen. Ohne konfiguriertes `PINGUFUNK_API_KEY_FILE` / `PINGUFUNK_API_KEY` genügt ein beliebiger nicht-leerer API-Key; bei gesetztem Key muss exakt derselbe Wert hier und im SABnzbd-Download-Client hinterlegt werden.
+2. **Download-Client (direkt in Sonarr und Radarr):** _SABnzbd_-Client mit Host `<pingufunk-host>`, Port `6767` und Kategorie `sonarr` bzw. `radarr` (sowie optionalen eigenen Kategorien aus `/settings`) anlegen. Bei konfiguriertem `PINGUFUNK_API_KEY_FILE` / `PINGUFUNK_API_KEY` denselben API-Key hier eintragen. Prowlarr synchronisiert ausschließlich den Indexer — der Download-Client muss direkt in Sonarr und Radarr konfiguriert werden.
 
 ## API-Übersicht
 
-| Bereich        | Endpunkte                                                                                        |
-| -------------- | ------------------------------------------------------------------------------------------------ |
-| **Newznab**    | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download` |
-| **SABnzbd**    | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr` |
-| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                          |
-| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`  |
+| Bereich        | Endpunkte                                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/fake_nzb_download` (optional `apikey` oder `X-Api-Key`-Header) |
+| **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`             |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                                                                        |
+| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`                                                |
 
 ## Projektstruktur
 

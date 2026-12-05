@@ -32,7 +32,8 @@ assert.equal(matrix.domainManifests.length, 8, "Expected exactly 8 domain manife
 for (const docFile of [
   "docs/architecture.md",
   "docs/database.md",
-  "todo/platform-modernization.md",
+  "todo/architecture-overhaul.md",
+  "todo/release-hardening.md",
   "README.md",
   "README.de.md",
   "CONTRIBUTING.md",

@@ -134,16 +134,16 @@ und alle akut im Produktivcode liegenden Ausfallrisiken (503-Kaskaden,
       Voraussetzung: keine. Owner: Git-Remotes `origin` (`git.blume29.de:daniel/pingufunk`)
       und `github` (`superions/pingufunk`), `.forgejo/workflows/ci.yml`,
       `scripts/ci-public-git-push.sh`, `docs/ci-release.md`.
-      **Zwischenstand (2026-12-05):** Fast-Forward von `origin/main` und lokalem
-      `main` auf `57e583c` (Dependabot PR #32, `next` `16.4.3 → 16.4.5`) ist
-      ausgeführt (`origin/main` = `github/main` = `main`, Abweichung `0 0`).
-      Dependabot-Sicherheitsupdates auf GitHub (`superions/pingufunk`) sind
-      deaktiviert (`status: disabled`, 0 offene PRs) und `docs/ci-release.md`
-      hält fest, dass Dependency-Updates ausschließlich über Forgejo laufen.
-      **Offener Blocker auf `main`:** Forgejo-CI-Lauf `#43` (`run_id: 33751`)
-      für `57e583c` hat `postgresql-integration` bestanden, aber `checks` und
-      `container` sind fehlgeschlagen, weshalb `export-public-source` und
-      `publish-ghcr` übersprungen wurden (erst nach `main`-Merge/Fix abhakbar).
+      **Zwischenstand (2026-12-05):** `origin/main` und `github/main` wurden
+      erfolgreich synchronisiert; Dependabot-Sicherheitsupdates auf GitHub
+      (`superions/pingufunk`) sind deaktiviert (`status: disabled`, 0 offene
+      PRs) und `docs/ci-release.md` hält fest, dass Dependency-Updates
+      ausschließlich über Forgejo laufen. Auf `72b5550` bestand Forgejo-CI-Lauf
+      `#80` alle 5 Jobs (`checks`, `postgresql-integration`, `container`,
+      `export-public-source`, `publish-ghcr`) grün. **Offener Restpunkt vor
+      `[x]`:** Nach Abschluss von `todo/release-hardening.md` Phase 1 + Phase 2
+      auf `origin/main` den aktuellen `main`-CI-Lauf inkl. `export-public-source`,
+      `publish-ghcr` und `origin/main...github/main = 0 0` final prüfen (`R3.1`).
       **Restaufgaben bis Abnahme:** 1. [x] Dependabot-PRs / direktes Mergen auf dem GitHub-Mirror `superions/pingufunk`
       deaktivieren, sodass GitHub ausschließlich schreibgeschützter Export ist. 2. [ ] Prüfen, dass der Forgejo-CI-Lauf auf `main` inkl. `export-public-source`
       und `publish-ghcr` grün durchläuft. 3. [x] In `docs/ci-release.md` festhalten, dass Dependency-Updates ausschließlich
@@ -239,8 +239,8 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
 - [ ] **A0.4 — Git-, Branch- und Worktree-Hygiene herstellen.**
       Voraussetzung: `A0.1`. Owner: lokales Repository `/Users/daniel/projects/rundfunkarr`,
       `.codex/worktrees/*`, Remotes `origin` und `github`.
-      **Zwischenstand (2026-12-05, Linux-Checkout `dev-02`):** `git worktree prune`
-      ausgeführt; auf `dev-02` existiert nur noch das aktive Arbeitsverzeichnis
+      **Zwischenstand (2026-12-05, Linux-Checkout `dev-01`):** `git worktree prune`
+      ausgeführt; auf `dev-01` existiert nur noch das aktive Arbeitsverzeichnis
       (`/home/roekvar/dev/pingufunk`) und lokal ausschließlich `main`. Alle
       überholten Remote-Branches auf `origin` (`codex/arte-hls-german`,
       `codex/forgejo-ci`, `codex/production-year-matching`,
@@ -248,7 +248,7 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
       `codex/arte-audio-language` nach Übernahme von `0c415db` auf `main`) sind
       bereinigt; auf `origin` existiert nur noch `origin/main`. **Offener
       Restpunkt vor `[x]`:** Verwaiste historische Mac-Worktrees unter
-      `/Users/daniel/projects/rundfunkarr/.codex/worktrees/*` liegen auf dem
+      `/Users/daniel/.codex/worktrees/*` liegen auf dem
       Mac-Host und müssen bei Bedarf dort lokal entfernt werden.
       **Befunde:** 8 verwaiste Worktrees unter `.codex/worktrees/*` (plus
       prunable Eintrag unter `/private/tmp/pingufunk-import-problem-structure`)
@@ -609,7 +609,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       Volltextsuche (`GIN (to_tsvector('german', ...))`) die strikte
       Expression-Index-Ablehnung in `scripts/check-postgresql-schema.mjs`
       (Zeilen 144 & 199–203) gezielt für deklarierte, valide (`indisvalid &&
-      indisready`) Katalog-Volltextindizes öffnen und `GRANT` in
+    indisready`) Katalog-Volltextindizes öffnen und `GRANT` in
       `scripts/ci-postgresql.sh` ergänzen.
       **Umsetzung:** 1. Einheitliches `CatalogueStore`-Interface: `replaceAll(stream)`,
       `applyDiff(stream)`, `search(query)`, `recent(options)`, `status()`,
@@ -701,7 +701,7 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       angestoßen über die Hooks `onCatalogueSynced` (`A4.2`) und
       `onInventorySynced` (`A2.2`) sowie periodisch; strikt rate-limitiert
       pro Sendermodul, unter `PINGUFUNK_BOOT_QUEUE === "1" &&
-         PINGUFUNK_WRITES_ENABLED === "1"` und `installWorkerShutdownHandlers`. - **Bestands- & Quellen-Verfügbarkeitsansicht:** `src/inventory/availability.ts`
+       PINGUFUNK_WRITES_ENABLED === "1"` und `installWorkerShutdownHandlers`. - **Bestands- & Quellen-Verfügbarkeitsansicht:** `src/inventory/availability.ts`
       leitet aus `ArrInventory` × `CatalogueStore` (+ YouTube/SRF) ×
       `SourceEnrichment` je überwachtem fehlendem Eintrag ab, in welchen
       Quellen er verfügbar ist (z. B. _ARD 1080p DE_, _ARTE 720p DE_, _YouTube_,

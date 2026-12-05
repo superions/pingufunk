@@ -28,8 +28,8 @@ Pingufunk follows a strict separation of concerns: Pingufunk handles **search, m
 
 ## Key Features
 
-- **Newznab-compatible Indexer** — Works with Prowlarr, Sonarr, and Radarr (`tvsearch`, `movie`, `search`, `caps`).
-- **SABnzbd-compatible Downloader** — Parallel MP4, HLS, and YouTube workers with exclusive DB worker lease.
+- **Newznab-compatible Indexer** — Works with Prowlarr, Sonarr, and Radarr (`caps`, `tvsearch`, `movie`, `search`, `t=get`, `t=details`, optional `X-Api-Key` / `apikey` auth).
+- **SABnzbd-compatible Downloader** — Parallel MP4, HLS, and YouTube workers with exclusive DB worker lease, queue controls (`pause`, `resume`, `priority`, `change_cat`, `delete`), `fullstatus`, `get_cats`, custom categories, and zero-network `addurl`.
 - **Lossless German Audio Tagging & Optional MKV Remux** — Tags confirmed German audio tracks as `deu` via `ffmpeg` stream-copy; MKV conversion can be toggled off when downstream tools (e.g., Tdarr) manage containers.
 - **Equal SQLite & PostgreSQL Support** — Deliberate backend selection via `DATABASE_URL` or `DATABASE_URL_FILE` with append-only provider-specific migrations and zero silent fallback.
 - **Observability & Diagnostics** — Auto-redacting structured logger (`src/lib/logger.ts`), 100-event in-memory activity ring buffer at `/logs` (`/api/diagnostics`), and honest job/Arr-import diagnostics on `/downloads`.
@@ -65,6 +65,7 @@ Normal application startups never initialize or migrate databases automatically;
 | `DATABASE_URL_FILE`                  | Absolute path to mounted secret file containing the DB connection URL         | unset                              |
 | `DATABASE_URL`                       | `file:...` (SQLite) or `postgresql://...` (PostgreSQL)                        | local SQLite file                  |
 | `PINGUFUNK_WRITES_ENABLED`           | Explicit write gate (`0` = strict read-only maintenance mode)                 | SQLite `1`, PostgreSQL `0`         |
+| `PINGUFUNK_API_KEY_FILE`             | Optional server-side secret file (`PINGUFUNK_API_KEY` env) for Newznab & SAB  | unset (open on LAN)                |
 | `PINGUFUNK_TVDB_KEY_FILE`            | Server-side secret file for TVDB API key (`PINGUFUNK_TVDB_PIN_FILE` optional) | unset                              |
 | `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Server-side secret file for TMDB Read Access Token                            | unset                              |
 | `PINGUFUNK_SONARR_API_KEY_FILE`      | Server-side secret file for read-only Sonarr integration                      | unset                              |
@@ -76,17 +77,17 @@ All secrets are stored strictly server-side and automatically redacted from logs
 
 ## Sonarr, Radarr & Prowlarr Setup
 
-1. **Indexer (Prowlarr, Sonarr, or Radarr):** Add a _Generic Newznab_ indexer pointing to `http://<pingufunk-host>:6767/api/newznab` (any non-empty API key value).
-2. **Download Client (directly in Sonarr and Radarr):** Add a _SABnzbd_ client pointing to `<pingufunk-host>`, port `6767`, category `sonarr` or `radarr`. Prowlarr syncs indexers only—configure the SABnzbd download client directly in Sonarr and Radarr.
+1. **Indexer (Prowlarr, Sonarr, or Radarr):** Add a _Generic Newznab_ indexer pointing to `http://<pingufunk-host>:6767/api/newznab`. Without `PINGUFUNK_API_KEY_FILE` / `PINGUFUNK_API_KEY`, any non-empty API key value works; when configured, enter the exact same key here and in the SABnzbd download client.
+2. **Download Client (directly in Sonarr and Radarr):** Add a _SABnzbd_ client pointing to `<pingufunk-host>`, port `6767`, category `sonarr` or `radarr` (plus any custom categories configured in `/settings`). When `PINGUFUNK_API_KEY_FILE` / `PINGUFUNK_API_KEY` is configured, enter that same API key here. Prowlarr syncs indexers only—configure the SABnzbd download client directly in Sonarr and Radarr.
 
 ## API Overview
 
-| Area           | Endpoints                                                                                        |
-| -------------- | ------------------------------------------------------------------------------------------------ |
-| **Newznab**    | `GET /api/newznab?t=caps`, `t=tvsearch`, `t=movie`, `t=search`, `/api/newznab/fake_nzb_download` |
-| **SABnzbd**    | `GET /api?mode=version\|get_config\|queue\|history`, `POST /api?mode=addfile&cat=sonarr\|radarr` |
-| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                          |
-| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`  |
+| Area           | Endpoints                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/fake_nzb_download` (optional `apikey` or `X-Api-Key` header) |
+| **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`           |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`                                                                      |
+| **Sync/UI**    | `GET /api/inventory`, `POST /api/inventory/sync`, `POST /api/catalogue/sync`, `GET /api/search`                                              |
 
 ## Project Structure
 

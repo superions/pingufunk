@@ -9,7 +9,8 @@ selectively review useful changes without requiring upstream compatibility.
 The active architecture overhaul and KISS realignment use Pingufunk's own
 tested contracts. **SQLite and PostgreSQL are equally supported; without
 PostgreSQL configuration use SQLite. Neither is a preferred product backend.**
-Read `todo/architecture-overhaul.md` (the sole executable phased contract) and
+Read the executable phased contracts under `todo/`
+(`todo/architecture-overhaul.md` and `todo/release-hardening.md`) and
 the five core reference documents under `docs/` (`docs/architecture.md`,
 `docs/database.md`, `docs/ci-release.md`, `docs/providers.md`,
 `docs/agent-workflow.md`) before changing the relevant behavior. When comparing
@@ -156,7 +157,7 @@ request determines scope; a plan or skill never supplies deployment permission.
   remove stale rationale rather than narrating obvious code or inventing history.
 - Put maintained references and runbooks in the five core documents under
   `docs/`. Executable phased contracts live under `todo/`
-  (`todo/architecture-overhaul.md` and `todo/platform-modernization.md`).
+  (`todo/architecture-overhaul.md` and `todo/release-hardening.md`).
   Do not add duplicate TODO indexes, ledgers or done archives without a need.
 
 ## Repository skills
