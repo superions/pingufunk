@@ -34,19 +34,25 @@ if (youtube || programme) {
       if (tokenParam) {
         try {
           const decoded = JSON.parse(
-            inflateRawSync(Buffer.from(tokenParam, "base64url"), { maxOutputLength: 8192 }).toString("utf8")
+            inflateRawSync(Buffer.from(tokenParam, "base64url"), {
+              maxOutputLength: 8192,
+            }).toString("utf8")
           );
           const expected = decoded?.s;
           if (expected?.schema === "job_spec_v1" && expected.programmeBinding?.kind === "series") {
             const title = String(decoded.t ?? "");
-            if (!title.startsWith("Synthetic.Series.")) throw Error("Owned canonical release required");
+            if (!title.startsWith("Synthetic.Series."))
+              throw Error("Owned canonical release required");
             decoded.t = title.replace(/^Synthetic\.Series\./, "Deutsche.Testserie.");
-            const reencoded = deflateRawSync(Buffer.from(JSON.stringify(decoded), "utf8")).toString("base64url");
+            const reencoded = deflateRawSync(Buffer.from(JSON.stringify(decoded), "utf8")).toString(
+              "base64url"
+            );
             url.searchParams.set(url.pathname === "/api/newznab" ? "id" : "token", reencoded);
             request.url = url.pathname + url.search;
             appendFileSync(
               "/qa/youtube-legacy-names.jsonl",
-              JSON.stringify({ id: expected.youtubeRef?.videoId ?? expected.programmeBinding.id }) + "\n"
+              JSON.stringify({ id: expected.youtubeRef?.videoId ?? expected.programmeBinding.id }) +
+                "\n"
             );
           }
         } catch {
@@ -59,7 +65,8 @@ if (youtube || programme) {
           const title = Buffer.from(url.searchParams.get("encodedTitle") ?? "", "base64").toString(
             "utf8"
           );
-          if (!title.startsWith("Synthetic.Series.")) throw Error("Owned canonical release required");
+          if (!title.startsWith("Synthetic.Series."))
+            throw Error("Owned canonical release required");
           // Emulate an NZB saved before the release-name correction. The frozen
           // binding and native download ID must survive its pre-transfer transition.
           url.searchParams.set(

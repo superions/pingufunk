@@ -5,8 +5,7 @@ import { registerRuntimeSecret } from "./logger";
 import { getSetting } from "./settings";
 
 export type ApiKeyCheckResult =
-  | { ok: true }
-  | { ok: false; reason: "unauthorized" | "misconfigured" };
+  { ok: true } | { ok: false; reason: "unauthorized" | "misconfigured" };
 
 function constantTimeEquals(left: string, right: string): boolean {
   const leftDigest = createHash("sha256").update(left, "utf8").digest();

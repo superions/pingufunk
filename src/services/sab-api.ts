@@ -352,12 +352,12 @@ async function getResponse(request: NextRequest) {
       const nzbName = searchParams.get("nzbname");
       const priority = searchParams.get("priority");
       const key = parseEnqueueKey(request.headers.get(ENQUEUE_KEY_HEADER));
-      return await handleAddUrl(request, name, cat, nzbName, priority, key);
+      return handleAddUrl(request, name, cat, nzbName, priority, key);
     }
 
     case "queue": {
       if (name) {
-        return await handleQueueMutation(name, value, value2, delFiles);
+        return handleQueueMutation(name, value, value2, delFiles);
       }
       const options = parseDownloadRead(searchParams, "queue");
       const queue = await boundedRead(() => getQueue(options));
