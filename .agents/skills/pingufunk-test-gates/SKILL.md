@@ -13,11 +13,11 @@ Next 16.5) — keine Myoxus-Cargo-Wrapper oder fremden Hosts.
 
 ## Testansatz und Bereinigung
 
-Nutzerentscheidung vom 2026-11-06: Trivialtests entfernen, nicht aus Gewohnheit
-behalten. Bei ausdrücklich beauftragter Bereinigung im Zweifel entfernen;
-für diese Bereinigung verbindlich 90 % ± 5 % des gesamten aktuellen Testbestands
-entfernen. Keine Empfehlung; anhand der tatsächlich entdeckten Fälle nachweisen.
-Testanzahl und Coverage sind kein Qualitäts- oder Freigabenachweis.
+Trivialtests bei beauftragter Bereinigung entfernen, nicht aus Gewohnheit
+behalten. Das Löschziel von 90 % ± 5 % gehörte zum konkreten Auftrag vom
+2026-11-06; es gilt nicht erneut für spätere Bereinigungen. Deren Umfang und
+Ziel folgen dem jeweils gewählten Auftrag. Testanzahl und Coverage sind kein
+Qualitäts- oder Freigabenachweis.
 
 - Wenige aussagekräftige Abläufe über die tatsächlichen Owner-Grenzen prüfen.
   Beispiel: HLS-Fortschrittsausgabe → Parser → Scheduler → echte disposable

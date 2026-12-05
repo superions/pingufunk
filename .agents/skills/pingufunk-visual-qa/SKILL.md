@@ -17,7 +17,8 @@ oder erfolgreiche Unit-Tests sind keine visuelle Evidenz.
    isolierten Instanz nutzen. Nie einen realen Grab/Download oder produktiven
    Settingswechsel durch UI-QA auslösen. Fehlende sichere Umgebung melden,
    nicht durch ein Mockbild einen Live-Fix behaupten.
-3. Betroffene Flows per Tastatur/Pointer bedienen: Loading, Leer-/Fehlerzustand,
+3. Betroffene Flows mit der Maus bedienen, Tastatur nur für Texteingaben:
+   Loading, Leer-/Fehlerzustand,
    Validierung, Speichern/Readback und Dialoge soweit geändert. Desktop-only;
    keine mobilen/kompakten Viewports, Geräte, Simulatoren oder Screenshots.
 4. Matched Screenshots selbst ansehen; Console-/Pagefehler, Fokus, Labels,
@@ -25,7 +26,9 @@ oder erfolgreiche Unit-Tests sind keine visuelle Evidenz.
    wiederverwenden, keine Mantine-/Facade-Migration voraussetzen.
 5. Light/dark/system nur in den tatsächlich vorhandenen und betroffenen
    Themeverträgen prüfen. Private URLs, Mediennamen und Secrets nicht in
-   öffentliche Screenshots übernehmen; Bildmaterial lokal/ignoriert halten.
+   öffentliche Screenshots übernehmen. Prüfmaterial nur während der aktiven
+   Prüfung verwenden, danach samt eigenen temporären Helfern entfernen;
+   Aufbewahrung oder Übergabe nur auf ausdrücklichen Nutzerwunsch.
 6. Bei schlechterem/unklarem Nachher weiter korrigieren. Betroffene Keys neu
    aufnehmen, unveränderte grüne Evidenz wiederverwenden. Keine Capture-Schleife
    ohne geänderte UI-/Runtimeinputs.

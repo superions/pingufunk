@@ -60,8 +60,8 @@ Source-Strings. Wertvolle Tests erhalten; keine blanket skips. Produktgates bei
 reinem TODO-Authoring nicht ausführen. Grüne Evidenz ohne relevante Änderung
 wiederverwenden; Pingufunks eigene Befehle (`./scripts/pf`, `test-matrix/`,
 `yarn`) verwenden und keine Myoxus-Cargo- oder Fremdhost-Kommandos erfinden.
-UI-TODOs benennen reale Pingufunk-Routen, Zustände und Pointer-/Keyboard-
-Interaktionen; Desktop-only, keine Mobil-/Geräte-/Simulatorchecks.
+UI-TODOs benennen reale Pingufunk-Routen, Zustände und Mausinteraktionen;
+Tastatur nur für Texteingaben. Desktop-only, keine Mobil-/Geräte-/Simulatorchecks.
 Dokumentationsowner in die Checkbox des geänderten Vertrags integrieren.
 
 ## Status und Abschluss
