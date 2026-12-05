@@ -60,7 +60,37 @@ cleanup() {
   done
 }
 trap cleanup EXIT
-printf '%s' "$PUBLIC_GHCR_TOKEN" | docker login ghcr.io --username superions --password-stdin >/dev/null
+# Bound transient registry DNS/network blips during login and layer push.
+login_with_retry() {
+  local attempt=1
+  local max_attempts=3
+  until printf '%s' "$PUBLIC_GHCR_TOKEN" | docker login ghcr.io --username superions --password-stdin >/dev/null; do
+    if (( attempt >= max_attempts )); then
+      echo "GHCR login failed after ${max_attempts} attempts" >&2
+      return 1
+    fi
+    echo "GHCR login failed (attempt ${attempt}/${max_attempts}); retrying in 3s..." >&2
+    sleep 3
+    attempt=$((attempt + 1))
+  done
+}
+
+push_with_retry() {
+  local ref="$1"
+  local attempt=1
+  local max_attempts=3
+  until docker push "$ref"; do
+    if (( attempt >= max_attempts )); then
+      echo "docker push ${ref} failed after ${max_attempts} attempts" >&2
+      return 1
+    fi
+    echo "docker push ${ref} failed (attempt ${attempt}/${max_attempts}); retrying in 3s..." >&2
+    sleep 3
+    attempt=$((attempt + 1))
+  done
+}
+
+login_with_retry
 
 if [[ -n "$loaded_tag" ]]; then
   docker load --input release-artifact/runner-amd64.tar
@@ -76,7 +106,7 @@ node scripts/ci-ghcr-manifest.mjs "$sha_tag" "$image_id" || status=$?
 if [[ "$status" == 3 ]]; then
   docker tag "$image_id" "$sha_ref"
   tagged_sha=1
-  docker push "$sha_ref"
+  push_with_retry "$sha_ref"
   node scripts/ci-ghcr-manifest.mjs "$sha_tag" "$image_id"
 elif [[ "$status" != 0 ]]; then
   exit "$status"
@@ -90,6 +120,6 @@ if (!response.ok || (await response.json()).sha !== process.env.GITHUB_SHA) thro
 NODE
 docker tag "$image_id" "$main_ref"
 tagged_main=1
-docker push "$main_ref"
+push_with_retry "$main_ref"
 echo 'Verified GHCR manifest:'
 node scripts/ci-ghcr-manifest.mjs main "$image_id"
