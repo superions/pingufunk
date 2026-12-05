@@ -11,6 +11,7 @@ export const FORBIDDEN_FILES = [
   "eslint.config.mjs",
   "tools/minimatch-compat",
   ".npmrc",
+  "tailwind.config.ts",
 ];
 
 export const FORBIDDEN_DEPENDENCIES = [
@@ -19,6 +20,7 @@ export const FORBIDDEN_DEPENDENCIES = [
   "eslint-config-prettier",
   "minimatch",
   "tsx",
+  "autoprefixer",
 ];
 
 export const PROTECTED_RUNTIME_SCRIPTS = [

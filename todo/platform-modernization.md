@@ -367,7 +367,7 @@ Compiler, React `19.3.1`, Tailwind `4.3.5` und aktuelles gepinntes `yt-dlp`.
       läuft in **< 0,5 s** fehlerfrei. - `./scripts/pf test --tier fast --tier contract --strict` und
       `./scripts/pf build` sind grün; `tsx` hat keine verbleibenden Consumer.
 
-- [ ] **M3.3 — Next.js `16.5.0` + React Compiler (`reactCompiler: true`), React `19.3.1`, Tailwind CSS `4.3.5`, UI-Deps & `yt-dlp`-Pin aktualisieren.**
+- [x] **M3.3 — Next.js `16.5.0` + React Compiler (`reactCompiler: true`), React `19.3.1`, Tailwind CSS `4.3.5`, UI-Deps & `yt-dlp`-Pin aktualisieren.**
       Voraussetzung: `M3.2`.
       Owner: `package.json`, `yarn.lock`, `next.config.ts`, `postcss.config.mjs`,
       `src/app/globals.css`, `src/app/**/*.tsx`, `src/components/**/*.tsx`,

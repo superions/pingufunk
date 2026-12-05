@@ -50,7 +50,8 @@ COPY . .
 
 # Build the application
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN node node_modules/next/dist/bin/next build
+RUN --mount=type=cache,id=pingufunk-next-cache,target=/app/.next/cache,sharing=locked \
+    node node_modules/next/dist/bin/next build
 
 # Move standalone files to fixed location
 # Handle both cases: files directly in standalone/ OR in a subdirectory
