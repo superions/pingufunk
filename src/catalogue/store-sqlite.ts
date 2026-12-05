@@ -418,8 +418,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
       try {
         for (const entry of batch) {
           const existing = findRowidStmt.get(entry.id) as
-            | { rowid: number; title: string; topic: string; channel: string }
-            | undefined;
+            { rowid: number; title: string; topic: string; channel: string } | undefined;
           if (existing) {
             deleteFtsStmt.run(existing.rowid, existing.title, existing.topic, existing.channel);
           }

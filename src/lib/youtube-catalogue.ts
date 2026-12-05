@@ -278,11 +278,7 @@ export type YoutubeIndexRow = z.infer<typeof youtubeIndexRowSchema>;
 export class YoutubeCatalogueDataError extends Error {
   constructor(
     readonly reason:
-      | "missing_id"
-      | "foreign_uploader"
-      | "invalid_row"
-      | "duplicate_id"
-      | "detail_limit"
+      "missing_id" | "foreign_uploader" | "invalid_row" | "duplicate_id" | "detail_limit"
   ) {
     super(
       {

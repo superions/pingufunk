@@ -46,7 +46,7 @@ function box(data: Buffer, offset: number) {
 
 function children(data: Buffer): Array<{ type: string; payload: Buffer }> {
   const result = [];
-  for (let offset = 0; offset < data.length; ) {
+  for (let offset = 0; offset < data.length;) {
     const current = box(data, offset);
     if (!current || current.size > data.length - offset || result.length >= 4096)
       throw new Error("Invalid MP4 metadata");
@@ -388,7 +388,7 @@ async function readMp4MediaFacts(
       }
       proofs.delete(key);
     }
-    for (let offset = 0; offset < total!; ) {
+    for (let offset = 0; offset < total!;) {
       const current = await headerAt(offset, total!);
       offset = current.end;
       if (current.type !== "moov") continue;

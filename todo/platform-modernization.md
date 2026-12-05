@@ -120,7 +120,7 @@ via Corepack) zwischen Mac, `Dockerfile` und Forgejo-Runner herstellen, sodass
 alle folgenden Wrapper-, Matrix- und Stack-Upgrades direkt auf dieser Basis
 entstehen.
 
-- [ ] **M1.1 — Node 26 LTS und Yarn `4.19.0` (`nodeLinker: node-modules`, Corepack) durchgängig einführen.**
+- [x] **M1.1 — Node 26 LTS und Yarn `4.19.0` (`nodeLinker: node-modules`, Corepack) durchgängig einführen.**
       Voraussetzung: keine (direkte Arbeit auf `main`).
       Owner: `package.json`, neu `.node-version`, neu `.yarnrc.yml`, neu `yarn.lock`,
       neu `scripts/tooling/verify-toolchain.sh`, `Dockerfile`, `.dockerignore`,

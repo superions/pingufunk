@@ -26,11 +26,11 @@ jobs:
       # The host builder keeps its cache across jobs; image tags are run-owned.
       - name: Verify runner tools
         run: |
-          node -e 'if (Number(process.versions.node.split(".")[0]) < 24) process.exit(1)'
+          bash scripts/tooling/verify-toolchain.sh
           docker buildx inspect default
 
       - name: Install locked harness dependencies
-        run: npm ci
+        run: yarn install --immutable
 
       - name: Build application image without publishing
         run: |
@@ -138,8 +138,12 @@ jobs:
           for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
             docker run --rm --entrypoint sh "$image" -ec '
               test ! -e /usr/local/lib/node_modules/npm
+              test ! -e /usr/local/lib/node_modules/corepack
+              test ! -e /app/.yarn
               ! command -v npm
               ! command -v npx
+              ! command -v yarn
+              ! command -v corepack
               node --version
             '
           done

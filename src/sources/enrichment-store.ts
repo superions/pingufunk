@@ -81,9 +81,7 @@ function mapRow(row: {
       ? row.sourceModule
       : "generic") as SourceModuleId,
     status: (["ok", "unavailable", "error"].includes(row.status) ? row.status : "ok") as
-      | "ok"
-      | "unavailable"
-      | "error",
+      "ok" | "unavailable" | "error",
   };
 }
 

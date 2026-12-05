@@ -13,11 +13,12 @@
     "format": "prettier --write \"src/**/*.{ts,tsx,json,css}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,json,css}\"",
     "typecheck": "tsc --noEmit",
-    "audit:dependencies": "npm audit --include=dev --audit-level=low",
+    "audit:dependencies": "yarn npm audit --all --recursive --severity low --no-deprecations",
     "test": "vitest run",
     "test:pg": "bash scripts/ci-postgresql.sh",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "preinstall": "node -e \"const major=Number(process.versions.node.split('.')[0]); if (!process.env.PINGUFUNK_IGNORE_NODE_VERSION && major !== 26) { console.error('Pingufunk requires Node >=26.0.0 <27.0.0; current ' + process.version + '. Install Node 26 LTS or set PINGUFUNK_IGNORE_NODE_VERSION=1 only for emergency lockfile maintenance.'); process.exit(1); }\"",
     "postinstall": "node scripts/generate-database-clients.mjs",
     "db:migrate": "node scripts/database-migrate.mjs",
     "validate": "tsx scripts/validate-data.ts",
@@ -53,12 +54,11 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.18",
-    "@types/node": "^24.13.3",
+    "@types/node": "^26.6.7",
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.2",
     "@types/xml2js": "^0.4.14",
     "@vitest/coverage-v8": "4.1.12",
-    "prisma": "6.19.3",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "autoprefixer": "^10.4.23",
@@ -70,24 +70,24 @@
     "minimatch": "file:tools/minimatch-compat",
     "postcss": "^8.5.28",
     "prettier": "^3.8.0",
+    "prisma": "6.19.3",
     "tailwindcss": "^4.1.18",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
     "vitest": "4.1.12"
   },
-  "overrides": {
-    "minimatch": "$minimatch",
+  "packageManager": "yarn@4.19.0",
+  "resolutions": {
+    "minimatch": "file:tools/minimatch-compat",
     "minimatch-engine": "npm:minimatch@11.0.10",
     "cross-spawn": "7.1.2",
-    "@next/eslint-plugin-next@16.3.8": {
-      "fast-glob": "npm:tinyglobby@0.2.17"
-    },
-    "@prisma/config": {
-      "deepmerge-ts": "8.0.2",
-      "effect": "3.22.6"
-    }
+    "eslint-plugin-react-hooks": "7.0.1",
+    "node-gyp/tar": "npm:8.0.4",
+    "@next/eslint-plugin-next@16.3.8/fast-glob": "npm:tinyglobby@0.2.17",
+    "@prisma/config/deepmerge-ts": "8.0.2",
+    "@prisma/config/effect": "3.22.6"
   },
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.0.0 <27.0.0"
   }
 }

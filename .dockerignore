@@ -3,6 +3,10 @@ node_modules
 generated
 .pnp
 .pnp.js
+.yarn/cache
+.yarn/unplugged
+.yarn/install-state.gz
+.yarn/build-state.yml
 
 # Build outputs
 .next

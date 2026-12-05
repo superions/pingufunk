@@ -1,11 +1,5 @@
 export type TransferPhase =
-  | "request"
-  | "response"
-  | "file_open"
-  | "body_read"
-  | "file_write"
-  | "progress"
-  | "file_finish";
+  "request" | "response" | "file_open" | "body_read" | "file_write" | "progress" | "file_finish";
 
 export interface TransferFailure {
   version: 1;

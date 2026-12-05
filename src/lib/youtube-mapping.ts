@@ -39,11 +39,7 @@ export interface YoutubeMappingExtra {
   title: string | null;
   state: "unavailable" | "unmatched" | "ambiguous";
   reason:
-    | "unavailable"
-    | "title_missing"
-    | "title_ambiguous"
-    | "number_conflict"
-    | "metadata_conflict";
+    "unavailable" | "title_missing" | "title_ambiguous" | "number_conflict" | "metadata_conflict";
 }
 
 function concreteTitle(value: string): boolean {

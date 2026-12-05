@@ -21,11 +21,7 @@ export type SourceAvailability =
     };
 
 export type AvailabilityState =
-  | "unknown"
-  | "rights_current"
-  | "not_yet"
-  | "expired"
-  | "conflicting";
+  "unknown" | "rights_current" | "not_yet" | "expired" | "conflicting";
 
 /** Epoch seconds from a provider contract; zero is an absent-date sentinel. */
 export function sourceEpoch(value: unknown): number | undefined {

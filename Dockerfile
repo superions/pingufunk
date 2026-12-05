@@ -1,20 +1,23 @@
 # Stage 1: Dependencies
-FROM node:24-alpine AS deps
+FROM node:26-alpine AS deps
 WORKDIR /app
 
 # Install dependencies needed for native modules
 RUN apk add --no-cache libc6-compat
 
-# Copy package files and prisma schema (needed for postinstall)
-COPY package.json package-lock.json .npmrc ./
+# Copy package files, pinned Yarn release and prisma schema (needed for postinstall)
+COPY package.json yarn.lock .yarnrc.yml ./
+COPY .yarn/releases ./.yarn/releases
 COPY tools/minimatch-compat ./tools/minimatch-compat
 COPY prisma ./prisma
 COPY scripts/generate-database-clients.mjs ./scripts/
-RUN npm ci
+RUN --mount=type=cache,id=pingufunk-yarn-cache,target=/usr/local/share/.cache/yarn,sharing=locked \
+    YARN_CACHE_FOLDER=/usr/local/share/.cache/yarn \
+    node .yarn/releases/yarn-4.19.0.cjs install --immutable
 
 # Build only the media CLI's required external libraries. Keep an actual APK
 # receipt for vulnerability/package coverage; the build key never leaves here.
-FROM node:24-alpine AS media-tools
+FROM node:26-alpine AS media-tools
 RUN apk add --no-cache alpine-sdk openssl-dev x264-dev dav1d-dev zlib-dev nasm
 COPY docker/media-tools/APKBUILD /build/media-tools/APKBUILD
 WORKDIR /build/media-tools
@@ -31,14 +34,14 @@ FROM deps AS migrator
 COPY scripts/postgresql-transport.mjs ./scripts/
 COPY scripts/resolve-database-url.mjs scripts/database-config.mjs scripts/database-migrate.mjs scripts/load-database-environment.mjs scripts/sqlite-schema.mjs scripts/check-sqlite-schema.mjs scripts/check-postgresql-schema.mjs scripts/sqlite-baseline.mjs scripts/migrate-entrypoint.sh scripts/postgresql-preflight.mjs scripts/postgresql-snapshot.mjs scripts/postgresql-row-transform.mjs scripts/postgresql-import.mjs scripts/postgresql-prepare.mjs scripts/postgresql-verify.mjs scripts/postgresql-run-manifest.mjs scripts/postgresql-migration-cli.mjs ./scripts/
 RUN apk add --no-cache su-exec && chmod +x ./scripts/migrate-entrypoint.sh \
-    && rm -rf /usr/local/lib/node_modules/npm \
-    && rm -f /usr/local/bin/npm /usr/local/bin/npx
-# The one-shot migrator invokes the locked Prisma CLI through node, not global npm.
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* /app/.yarn \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack
+# The one-shot migrator invokes the locked Prisma CLI through node, not global npm/yarn.
 ENTRYPOINT ["/app/scripts/migrate-entrypoint.sh"]
 CMD ["node", "/app/scripts/database-migrate.mjs"]
 
 # Stage 2: Builder
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 # Copy dependencies
@@ -48,7 +51,7 @@ COPY . .
 
 # Build the application
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm run build
+RUN node .yarn/releases/yarn-4.19.0.cjs build
 
 # Move standalone files to fixed location
 # Handle both cases: files directly in standalone/ OR in a subdirectory
@@ -63,13 +66,13 @@ RUN mkdir -p /app/standalone-out && \
     ls -la /app/standalone-out/
 
 # Stage 3: Runner
-FROM node:24-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 
-# Installation belongs to the build stages; the server never invokes npm/npx.
+# Installation belongs to the build stages; the server never invokes package managers.
 # Exclude the base image's independent package-manager dependency tree at runtime.
-RUN rm -rf /usr/local/lib/node_modules/npm \
-    && rm -f /usr/local/bin/npm /usr/local/bin/npx
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* \
+    && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack
 
 # Install the build-owned media package and runtime user management.
 # Note: yt-dlp standalone binary includes bundled Python, no separate install needed

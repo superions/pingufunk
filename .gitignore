@@ -3,6 +3,15 @@
 /generated/
 /.pnp
 .pnp.js
+/.yarn/*
+!/.yarn/releases
+!/.yarn/patches
+!/.yarn/plugins
+!/.yarn/sdks
+!/.yarn/versions
+/.yarn/cache
+/.yarn/unplugged
+/.yarn/install-state.gz
 
 # Testing
 /coverage

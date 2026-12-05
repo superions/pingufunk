@@ -4,7 +4,7 @@ Das eigene Forgejo-Repository ist die Entwicklungsquelle; GitHub (`superions/pin
 ist ausschließlich ein schreibgeschützter Fast-Forward-Export des öffentlichen
 Quellcodes. Dependency-Updates (inkl. Sicherheitsupdates) laufen ausschließlich
 über Forgejo; Dependabot-PRs und direkte Merges auf GitHub sind deaktiviert.
-Themenzweige laufen durch die Forgejo-CI, ohne GitHub oder GHCR zu verändern. Der Runner verwendet einen Build-Cache und ausschließlich
+Themenzweige laufen durch die Forgejo-CI, ohne GitHub oder GHCR zu verändern. Der Runner verwendet einen Build-Cache, Node 26 LTS mit Yarn `4.19.0` (`scripts/tooling/verify-toolchain.sh`, `yarn install --immutable`) sowie ausschließlich
 eigene Testcontainer, synthetische Dateien und temporäre Datenbanken. Die
 Codeprüfung, PostgreSQL-Tests und der Image-Build laufen parallel. Der Image-Build
 enthält den Produktbuild; ein zweiter Build außerhalb des Containers entfällt.

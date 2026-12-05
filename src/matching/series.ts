@@ -383,15 +383,13 @@ export function matchSonarrEpisodes(
     }
 
     // Topic ownership check (exact/alias topic or verified ARTE shared-topic evidence)
-    if (
-      !(
-        names.includes(normalizeMatchText(candidate.topic)) ||
-        (isSharedSeriesTopic(candidate.topic) &&
-          candidate.arteVerifiedVideoId &&
-          candidate.arteVerifiedVideoId === arteVideoId(candidate.url_website) &&
-          hasSharedTopicSeriesEvidence(candidate, show))
-      )
-    ) {
+    if (!(
+      names.includes(normalizeMatchText(candidate.topic)) ||
+      (isSharedSeriesTopic(candidate.topic) &&
+        candidate.arteVerifiedVideoId &&
+        candidate.arteVerifiedVideoId === arteVideoId(candidate.url_website) &&
+        hasSharedTopicSeriesEvidence(candidate, show))
+    )) {
       recordDecision("identity", "alias_conflict", "conflicting");
       continue;
     }
@@ -809,8 +807,7 @@ export async function applyRulesetFilters(
   await ensureRulesetsLoaded(budget);
   const minDuration = await getMinDurationSeconds();
   const strategy = configuredSetting("matching.strategy", await getSetting("matching.strategy")) as
-    | "fuzzy"
-    | "strict";
+    "fuzzy" | "strict";
   const threshold = Number(
     configuredSetting("matching.threshold", await getSetting("matching.threshold"))
   );

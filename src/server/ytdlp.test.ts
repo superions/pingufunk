@@ -19,9 +19,8 @@ const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, getSetting } = v
   access: vi.fn(async () => {}),
   mkdir: vi.fn(async () => {}),
   readdir: vi.fn(async (): Promise<string[]> => []),
-  getSetting: vi.fn(
-    async (key: string): Promise<string | null> =>
-      key === "download.ytdlpPath" ? "/fixture/yt-dlp" : null
+  getSetting: vi.fn(async (key: string): Promise<string | null> =>
+    key === "download.ytdlpPath" ? "/fixture/yt-dlp" : null
   ),
 }));
 vi.mock("child_process", () => ({ spawn }));
