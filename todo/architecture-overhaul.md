@@ -915,6 +915,15 @@ saubere Modulgrößen unter `src/transports/` und eine aktuelle Produkt-README.
 - [ ] **A5.4 — Abschluss-Vertragstests (SQLite + PG 18) & neue Produkt-README (DE/EN, ehem. `P18.1`).**
       Voraussetzung: `A5.1`, `A5.2`, `A5.3`. Owner: `tests/`, `README.md`,
       `README.de.md`, `docs/architecture.md`.
+      **Zwischenstand (2026-12-05):** Dual-Backend-Vertragstests (SQLite +
+      PostgreSQL 18), Desktop-Visual-QA über alle 7 geänderten Routen, neue
+      zweisprachige Produkt-README (`README.md` EN + `README.de.md` DE),
+      aktualisierte `docs/architecture.md` sowie Forgejo-CI (`ci.yml` Lauf `#54`
+      auf `29eca4d`: `checks`, `postgresql-integration` und `container` inkl.
+      SQLite-/PG-18-Media-Smoke & Sonarr direct/forwarded 80-Episoden-Import)
+      sind vollständig grün. **Offener Restpunkt vor `[x]`:** Ausdrückliche
+      Dispatch-Freigabe bzw. Lauf von `.forgejo/workflows/integration.yml`
+      (`workflow_dispatch`, Extended Integration).
       **Umsetzung:**
       1. Komplette Vertrags-Testsuite über alle 4 Säulen prüfen (`src/metadata/`
          + `ArrInventory` → lokaler `CatalogueStore` + 5 Sendermodule +
