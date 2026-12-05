@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma, databaseSizeBytes } from "@/lib/db";
 import { getToolCapabilities, unavailableToolCapabilities } from "@/server/tool-capabilities";
 import { boundedRuntimeRead, getSchemaReadiness, runtimeState } from "@/server/runtime-readiness";
+import { getInventorySyncStatus } from "@/inventory/sync";
 
 // GET /api/system - Get system information
 export async function GET() {
@@ -9,23 +10,34 @@ export async function GET() {
   const toolsPromise = boundedRuntimeRead(getToolCapabilities()).catch(unavailableToolCapabilities);
   const schemaPromise = getSchemaReadiness();
   try {
-    const [shows, episodes, completed, inQueue, failed, configEntries, sizeBytes, tools, schema] =
-      await boundedRuntimeRead(
-        Promise.all([
-          prisma.tvdbSeries.count(),
-          prisma.tvdbEpisode.count(),
-          prisma.download.count({ where: { status: "completed" } }),
-          // Include the current mux state and the retained legacy processing state.
-          prisma.download.count({
-            where: { status: { in: ["queued", "downloading", "converting", "processing"] } },
-          }),
-          prisma.download.count({ where: { status: "failed" } }),
-          prisma.config.count(),
-          databaseSizeBytes(),
-          toolsPromise,
-          schemaPromise,
-        ])
-      );
+    const [
+      shows,
+      episodes,
+      completed,
+      inQueue,
+      failed,
+      configEntries,
+      sizeBytes,
+      tools,
+      schema,
+      inventory,
+    ] = await boundedRuntimeRead(
+      Promise.all([
+        prisma.tvdbSeries.count(),
+        prisma.tvdbEpisode.count(),
+        prisma.download.count({ where: { status: "completed" } }),
+        // Include the current mux state and the retained legacy processing state.
+        prisma.download.count({
+          where: { status: { in: ["queued", "downloading", "converting", "processing"] } },
+        }),
+        prisma.download.count({ where: { status: "failed" } }),
+        prisma.config.count(),
+        databaseSizeBytes(),
+        toolsPromise,
+        schemaPromise,
+        getInventorySyncStatus().catch(() => undefined),
+      ])
+    );
     if (!schema.ready) throw new Error("Runtime schema unavailable");
 
     return NextResponse.json(
@@ -46,6 +58,7 @@ export async function GET() {
           historicalMetadata: true,
         },
         downloads: { completed, inQueue, failed },
+        ...(inventory ? { inventory } : {}),
         uptime: process.uptime(),
       },
       { headers }

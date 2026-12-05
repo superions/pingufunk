@@ -1,9 +1,12 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Save, Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Save, Loader2, RefreshCw } from "lucide-react";
+import type { InventorySyncStatus } from "@/inventory/types";
 import {
   SETTING_DEFINITIONS,
   DEFAULT_PRODUCT_SETTINGS,
@@ -331,6 +334,157 @@ export function RadarrMetadataCard({ form, arrCredentials }: MatchingCardProps) 
         {radarrFormError && (
           <p role="alert" className="text-sm text-destructive">
             {radarrFormError}
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function InventorySyncCard({ form }: MatchingCardProps) {
+  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const [status, setStatus] = useState<InventorySyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const response = await fetch("/api/inventory/sync", { cache: "no-store" });
+      if (!response.ok) return;
+      setStatus((await response.json()) as InventorySyncStatus);
+    } catch {
+      /* Status refresh is optional. */
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  const triggerSync = async () => {
+    setSyncing(true);
+    setSyncError(null);
+    try {
+      const response = await fetch("/api/inventory/sync", { method: "POST" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error || `HTTP ${response.status}`);
+      }
+      setStatus((await response.json()) as InventorySyncStatus);
+    } catch (error) {
+      setSyncError(
+        error instanceof Error ? error.message : "Arr-Bestand konnte nicht synchronisiert werden."
+      );
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const intervalValue = getFieldValue("inventory.syncIntervalMinutes") || "15";
+  const intervalInvalid = normalizeSetting("inventory.syncIntervalMinutes", intervalValue) === null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Arr-Bestands-Snapshot (Read-Only)</CardTitle>
+        <CardDescription>
+          Spiegelt periodisch den überwachten Bestand aus Sonarr und Radarr lokal, damit Suchen und
+          RSS auch bei kurzen Arr-Neustarts unterbrechungsfrei weiterlaufen. Sonarr und Radarr
+          bleiben alleinige Quelle für Besitz und Überwachung.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {status && (
+          <div className="grid gap-3 md:grid-cols-2 text-sm">
+            <div className="rounded-md border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">Sonarr-Bestand</span>
+                <Badge variant={status.sonarr.stale ? "destructive" : "secondary"}>
+                  {!status.sonarr.enabled
+                    ? "Deaktiviert"
+                    : status.sonarr.stale
+                      ? "Veraltet"
+                      : "Aktuell"}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {status.sonarr.count} Serien · {status.sonarr.episodeCount ?? 0} Episoden ·{" "}
+                {status.sonarr.missingCount} fehlend überwacht
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Letzter Sync:{" "}
+                {status.sonarr.lastSyncedAt
+                  ? new Date(status.sonarr.lastSyncedAt).toLocaleString("de-DE")
+                  : "noch nie"}
+                {status.sonarr.lastError ? ` · Fehler: ${status.sonarr.lastError}` : ""}
+              </p>
+            </div>
+            <div className="rounded-md border p-3 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-medium">Radarr-Bestand</span>
+                <Badge variant={status.radarr.stale ? "destructive" : "secondary"}>
+                  {!status.radarr.enabled
+                    ? "Deaktiviert"
+                    : status.radarr.stale
+                      ? "Veraltet"
+                      : "Aktuell"}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {status.radarr.count} Filme · {status.radarr.missingCount} fehlend überwacht
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Letzter Sync:{" "}
+                {status.radarr.lastSyncedAt
+                  ? new Date(status.radarr.lastSyncedAt).toLocaleString("de-DE")
+                  : "noch nie"}
+                {status.radarr.lastError ? ` · Fehler: ${status.radarr.lastError}` : ""}
+              </p>
+            </div>
+          </div>
+        )}
+        <div>
+          <label htmlFor="inventory-sync-interval" className="text-sm font-medium">
+            Sync-Intervall (Minuten)
+          </label>
+          <Input
+            id="inventory-sync-interval"
+            type="number"
+            min="1"
+            max="1440"
+            step="1"
+            value={intervalValue}
+            aria-invalid={intervalInvalid}
+            onChange={(event) => setFieldValue("inventory.syncIntervalMinutes", event.target.value)}
+            className="mt-1"
+          />
+          <p className="text-xs text-muted-foreground mt-1">
+            1–1440 Minuten; Produktdefault 15 Minuten.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => handleSave(["inventory.syncIntervalMinutes"])}
+            disabled={intervalInvalid}
+            aria-disabled={isSaving}
+            aria-busy={isSaving}
+          >
+            <Save className="w-4 h-4 mr-2" />
+            Intervall speichern
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() => void triggerSync()}
+            disabled={syncing}
+            aria-busy={syncing}
+          >
+            <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
+            Arr-Bestand jetzt synchronisieren
+          </Button>
+        </div>
+        {syncError && (
+          <p role="alert" className="text-sm text-destructive">
+            {syncError}
           </p>
         )}
       </CardContent>

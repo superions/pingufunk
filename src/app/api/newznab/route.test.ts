@@ -31,6 +31,14 @@ vi.mock("@/lib/settings", () => ({
 
 vi.mock("@/services/mediathek", () => mediathekMocks);
 vi.mock("@/services/shows", () => showMocks);
+vi.mock("@/metadata", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/metadata")>();
+  return {
+    ...actual,
+    resolveSeries: (input: { tvdbId: number }, budget?: unknown) =>
+      showMocks.getShowInfoByTvdbId(input.tvdbId, budget),
+  };
+});
 vi.mock("@/services/tmdb", () => tmdbMocks);
 vi.mock("@/services/radarr-provider", () => radarrMocks);
 vi.mock("@/services/download", async (importOriginal) => {

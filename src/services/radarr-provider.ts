@@ -58,6 +58,90 @@ export function parseRadarrMovie(payload: unknown): TmdbMovieData {
 const cache = new LRUCache<string, { value: TmdbMovieData; expiresAt: number }>({ max: 256 });
 const inventories = new LRUCache<string, { value: TmdbMovieData[]; expiresAt: number }>({ max: 4 });
 
+export interface RadarrLibraryMovie {
+  radarrId: number;
+  tmdbId: number;
+  imdbId: string | null;
+  title: string;
+  originalTitle: string;
+  aliases: string[];
+  year: number | null;
+  runtimeMinutes: number | null;
+  monitored: boolean;
+  hasFile: boolean;
+}
+
+const libraryRowSchema = z.object({
+  id: id,
+  monitored: z.boolean(),
+  hasFile: z.boolean().optional(),
+});
+
+/** Read the full Radarr library (monitored + hasFile) with per-row isolation for ArrInventory sync. */
+export async function getRadarrLibrarySnapshot(
+  budget: HttpRequestBudget
+): Promise<RadarrLibraryMovie[]> {
+  if ((await getSetting("integration.radarr.enabled")) !== "true") return [];
+  try {
+    const epoch = cacheContextEpoch();
+    const url = await getSetting("integration.radarr.url");
+    const limitKey = "integration.radarr.inventoryMaxMiB";
+    const limit = validateRadarrSetting(
+      limitKey,
+      (await getSetting(limitKey)) ?? RADARR_DEFAULT_SETTINGS[limitKey]
+    );
+    if (!limit) throw new RadarrUnavailableError();
+    const maximumBytes = Number(limit) * 1024 * 1024;
+    const credential = await externalCredential("PINGUFUNK_RADARR_API_KEY");
+    if (!url || !credential.configured || !credential.value) throw new RadarrUnavailableError();
+    if (epoch !== cacheContextEpoch() || Date.now() >= budget.deadlineAt)
+      throw new RadarrUnavailableError();
+    const client = createReadOnlyArrJsonClient(url, credential.value);
+    const rawPayload = await client(
+      "api/v3/movie",
+      undefined,
+      { requestBudget: budget },
+      maximumBytes
+    );
+    if (!Array.isArray(rawPayload)) throw new RadarrUnavailableError();
+    const seen = new Set<number>();
+    const result: RadarrLibraryMovie[] = [];
+    for (const row of rawPayload) {
+      const meta = libraryRowSchema.safeParse(row);
+      if (!meta.success) continue;
+      let movie: TmdbMovieData;
+      try {
+        movie = parseRadarrMovie(row);
+      } catch {
+        continue;
+      }
+      if (seen.has(movie.tmdbId)) continue;
+      seen.add(movie.tmdbId);
+      result.push({
+        radarrId: meta.data.id,
+        tmdbId: movie.tmdbId,
+        imdbId: movie.imdbId,
+        title: movie.germanTitle,
+        originalTitle: movie.title,
+        aliases: movie.aliases ?? [],
+        year: movie.productionYear ?? null,
+        runtimeMinutes: movie.runtime,
+        monitored: meta.data.monitored,
+        hasFile: meta.data.hasFile === true,
+      });
+    }
+    if (epoch !== cacheContextEpoch() || Date.now() >= budget.deadlineAt)
+      throw new RadarrUnavailableError();
+    return result;
+  } catch (error) {
+    logger.warn("Radarr", "Library snapshot sync failed", {
+      provider: "radarr",
+      ...describeError(error),
+    });
+    throw new RadarrUnavailableError();
+  }
+}
+
 /** A bounded monitored library supplies RSS goals, not identities for source videos. */
 export async function getRadarrMonitoredMovies(
   budget: HttpRequestBudget

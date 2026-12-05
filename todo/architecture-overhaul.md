@@ -405,7 +405,7 @@ Mediathek auf exakt dieselben Serien-/Film-Metadaten zugreifen — und den
 überwachten Sonarr-/Radarr-Bestand als persistenten Read-Only-Snapshot in der
 Datenbank verankern.
 
-- [ ] **A2.1 — Quellenunabhängige Metadaten-Schicht (`src/metadata/`) & persistenten TVDB-/TMDB-Cache aufbauen.**
+- [x] **A2.1 — Quellenunabhängige Metadaten-Schicht (`src/metadata/`) & persistenten TVDB-/TMDB-Cache aufbauen.**
       Voraussetzung: Phase 0B + Phase 1. Owner: neu `src/metadata/` (`index.ts`,
       `types.ts`, `series.ts`, `movies.ts`, `shows-catalogue.ts`, `category.ts`),
       `src/services/tvdb.ts`, `src/services/tmdb.ts`, `src/services/shows.ts`,

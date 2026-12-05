@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
@@ -29,7 +29,7 @@ it("keeps generated domain contracts equal across both clients", () => {
   expect(domain(SqlitePrisma.dmmf.datamodel.models)).toEqual(
     domain(PgPrisma.dmmf.datamodel.models)
   );
-  expect(SqlitePrisma.dmmf.datamodel.models).toHaveLength(7);
+  expect(SqlitePrisma.dmmf.datamodel.models).toHaveLength(11);
 });
 
 function modelNames(schema: string): string[] {
@@ -40,15 +40,13 @@ describe("PostgreSQL schema lineage", () => {
   it("keeps shared models and a PostgreSQL-only checkpoint in native migrations", () => {
     const root = process.cwd();
     const schema = readFileSync(path.join(root, "prisma", "schema.prisma"), "utf-8");
-    const migration = readFileSync(
-      path.join(root, "prisma/migrations/20260930000000_postgresql_baseline/migration.sql"),
-      "utf8"
-    );
-    const checkpointMigration = readFileSync(
-      path.join(root, "prisma/migrations/20260930001000_write_boundary/migration.sql"),
-      "utf8"
-    );
-    const lock = readFileSync(path.join(root, "prisma/migrations/migration_lock.toml"), "utf8");
+    const migrationDir = path.join(root, "prisma/migrations");
+    const allMigrationsSql = readdirSync(migrationDir)
+      .filter((entry) => /^\d{14}_/.test(entry))
+      .sort()
+      .map((entry) => readFileSync(path.join(migrationDir, entry, "migration.sql"), "utf8"))
+      .join("\n");
+    const lock = readFileSync(path.join(migrationDir, "migration_lock.toml"), "utf8");
     const legacy = readFileSync(
       path.join(root, "prisma/legacy/sqlite/migrations/migration_lock.toml"),
       "utf8"
@@ -57,17 +55,11 @@ describe("PostgreSQL schema lineage", () => {
     expect(schema).toContain('provider = "postgresql"');
     expect(lock).toContain('provider = "postgresql"');
     expect(legacy).toContain('provider = "sqlite"');
-    const enqueueMigration = readFileSync(
-      path.join(root, "prisma/migrations/20261008000000_enqueue_intent/migration.sql"),
-      "utf8"
-    );
-    expect(modelNames(schema)).toHaveLength(8);
+    expect(modelNames(schema)).toHaveLength(12);
     for (const model of modelNames(schema)) {
-      expect(migration + checkpointMigration + enqueueMigration).toContain(
-        `CREATE TABLE "${model}"`
-      );
+      expect(allMigrationsSql).toContain(`CREATE TABLE "${model}"`);
     }
-    expect(migration).not.toContain("sqlite_sequence");
+    expect(allMigrationsSql).not.toContain("sqlite_sequence");
   });
 });
 
@@ -114,6 +106,10 @@ it.skipIf(!required)("checks the applied PostgreSQL catalog, types and relations
         "Config",
         "GeneratedRuleset",
         "TopicCategory",
+        "TmdbMovie",
+        "ArrSeries",
+        "ArrEpisode",
+        "ArrMovie",
         "_prisma_migrations",
         "MigrationCheckpoint",
       ])

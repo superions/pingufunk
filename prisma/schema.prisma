@@ -97,6 +97,68 @@ model TopicCategory {
   @@index([topic])
 }
 
+// Reconstructible movie metadata cache (TMDB); rebuilt automatically on miss.
+model TmdbMovie {
+  tmdbId         Int      @id
+  imdbId         String?
+  title          String
+  germanTitle    String
+  aliasesJson    String   @default("[]")
+  productionYear Int?
+  runtimeMinutes Int?
+  cachedAt       DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt      DateTime @db.Timestamptz(3)
+
+  @@index([imdbId])
+}
+
+// Read-only snapshots of monitored Sonarr/Radarr inventory; Arr remains sole source of truth.
+model ArrSeries {
+  tvdbId      Int          @id
+  sonarrId    Int
+  title       String
+  aliasesJson String       @default("[]")
+  monitored   Boolean      @default(true)
+  syncedAt    DateTime     @default(now()) @db.Timestamptz(3)
+  episodes    ArrEpisode[]
+
+  @@index([monitored])
+}
+
+model ArrEpisode {
+  sonarrEpisodeId Int       @id
+  seriesTvdbId    Int
+  seasonNumber    Int
+  episodeNumber   Int
+  title           String    @default("")
+  airDate         String?
+  airDateUtc      DateTime? @db.Timestamptz(3)
+  runtimeMinutes  Int?
+  monitored       Boolean   @default(false)
+  hasFile         Boolean   @default(false)
+  syncedAt        DateTime  @default(now()) @db.Timestamptz(3)
+  series          ArrSeries @relation(fields: [seriesTvdbId], references: [tvdbId], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([seriesTvdbId, monitored, hasFile])
+}
+
+model ArrMovie {
+  tmdbId         Int      @id
+  radarrId       Int
+  imdbId         String?
+  title          String
+  originalTitle  String
+  aliasesJson    String   @default("[]")
+  year           Int?
+  runtimeMinutes Int?
+  monitored      Boolean  @default(true)
+  hasFile        Boolean  @default(false)
+  syncedAt       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([monitored, hasFile])
+  @@index([imdbId])
+}
+
 // PostgreSQL-only operational state; never imported from the legacy SQLite source.
 model MigrationCheckpoint {
   key       String   @id

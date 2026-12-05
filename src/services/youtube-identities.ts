@@ -7,14 +7,11 @@ import {
   type YoutubeIdentity,
   type YoutubeRegistry,
 } from "@/lib/youtube-catalogue";
-import { getCatalogueShowIdentities, getShowInfoByTvdbId } from "./shows";
-import {
-  findProgrammeIdentity,
-  getMovieInfoByTmdbId,
-  ProgrammeIdentityConflictError,
-} from "./tmdb";
+import { getCatalogueShowIdentities, resolveMovie, resolveSeries } from "@/metadata";
+import { listArrMovieSnapshots, listArrSeriesSnapshots } from "@/inventory/store";
+import { findProgrammeIdentity, ProgrammeIdentityConflictError } from "./tmdb";
 import { openSonarrSession } from "./sonarr-provider";
-import { getRadarrMonitoredMovies, getRadarrMovie } from "./radarr-provider";
+import { getRadarrMonitoredMovies } from "./radarr-provider";
 import { movieSourceTitle } from "./movie-matcher";
 
 const seed = youtubeRegistrySchema.parse(seedData);
@@ -110,6 +107,24 @@ export async function suggestYoutubeIdentity(
     })(),
     (async () => {
       if (source.kind === "series") {
+        // Prefer persistent read-only ArrInventory snapshot; fall back to live Sonarr if cold.
+        const snapshot = await listArrSeriesSnapshots({ includeEpisodes: true });
+        if (snapshot.length > 0) {
+          available = true;
+          const matching = snapshot.filter((series) => matches([series.title, ...series.aliases]));
+          if (matching.length > 20) {
+            ambiguous = true;
+            return;
+          }
+          for (const series of matching) {
+            add({
+              targetId: series.tvdbId,
+              name: series.title,
+              year: yearFromEpisodes(series.episodes.map((ep) => ({ aired: ep.airDateUtc }))),
+            });
+          }
+          return;
+        }
         const session = await openSonarrSession();
         if (!session) return;
         const inventory = await session.inventory(budget);
@@ -131,7 +146,18 @@ export async function suggestYoutubeIdentity(
           });
         }
       } else {
-        const movies = await getRadarrMonitoredMovies(budget);
+        const snapshot = await listArrMovieSnapshots({ monitoredOnly: true });
+        const movies =
+          snapshot.length > 0
+            ? snapshot.map((m) => ({
+                tmdbId: m.tmdbId,
+                imdbId: m.imdbId,
+                title: m.originalTitle,
+                germanTitle: m.title,
+                aliases: m.aliases,
+                productionYear: m.year,
+              }))
+            : await getRadarrMonitoredMovies(budget);
         // Disabled integrations return an empty list without secret or network I/O.
         for (const movie of movies)
           if (matches([movie.title, movie.germanTitle, ...(movie.aliases ?? [])])) {
@@ -158,8 +184,8 @@ export async function suggestYoutubeIdentity(
       if (lookup.targetId !== null) {
         const metadata =
           source.kind === "series"
-            ? await getShowInfoByTvdbId(lookup.targetId, budget)
-            : await getMovieInfoByTmdbId(lookup.targetId, budget);
+            ? await resolveSeries({ tvdbId: lookup.targetId }, budget)
+            : await resolveMovie({ tmdbId: lookup.targetId }, budget);
         if (!metadata) throw Error("Unconfirmed canonical metadata");
         if ("episodes" in metadata) {
           if (
@@ -208,16 +234,10 @@ export async function suggestYoutubeIdentity(
     // Final metadata read verifies the selected namespace, not only a matching library label.
     try {
       const chosen = values[0];
-      let verified;
-      if (source.kind === "series") verified = await getShowInfoByTvdbId(chosen.targetId, budget);
-      else {
-        try {
-          verified = await getRadarrMovie(chosen.targetId, chosen.crossId ?? null, budget);
-        } catch {
-          budget.assertAvailable();
-        }
-        verified ??= await getMovieInfoByTmdbId(chosen.targetId, budget);
-      }
+      const verified =
+        source.kind === "series"
+          ? await resolveSeries({ tvdbId: chosen.targetId }, budget)
+          : await resolveMovie({ tmdbId: chosen.targetId, imdbId: chosen.crossId ?? null }, budget);
       if (
         !verified ||
         ("episodes" in verified

@@ -86,6 +86,7 @@ export async function validatePostgresqlStructure(pg) {
     Int: "integer",
     BigInt: "bigint",
     String: "text",
+    Boolean: "boolean",
     DateTime: "timestamp(3) with time zone",
   };
   for (const model of models) {
@@ -105,6 +106,7 @@ export async function validatePostgresqlStructure(pg) {
       let expected = null;
       if (typeof value === "string") expected = value;
       else if (typeof value === "number") expected = String(value);
+      else if (typeof value === "boolean") expected = value ? "true" : "false";
       else if (value?.name === "now") expected = "CURRENT_TIMESTAMP";
       else if (value?.name === "autoincrement") {
         if (!column.owned_default || !column.default_value?.startsWith("nextval("))

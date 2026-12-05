@@ -1,0 +1,277 @@
+import { createHash } from "node:crypto";
+import { prisma } from "@/lib/db";
+import { getSetting } from "@/lib/settings";
+import { configuredSetting } from "@/lib/settings-schema";
+import { writesEnabled } from "@/lib/write-gate";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/server/activity-log";
+import { openSonarrSession } from "@/services/sonarr-provider";
+import { getRadarrLibrarySnapshot } from "@/services/radarr-provider";
+import {
+  clearRadarrSnapshot,
+  clearSonarrSnapshot,
+  getInventoryCounts,
+  replaceRadarrSnapshot,
+  replaceSonarrSnapshot,
+} from "./store";
+import type { InventorySyncStatus } from "./types";
+
+const SONARR_URL_HASH_KEY = "internal.inventory.sonarrUrlHash";
+const RADARR_URL_HASH_KEY = "internal.inventory.radarrUrlHash";
+
+type SyncHook = () => void | Promise<void>;
+
+const globalState = globalThis as typeof globalThis & {
+  __pingufunkInventorySync?: {
+    inFlight: Promise<InventorySyncStatus> | null;
+    timer: ReturnType<typeof setInterval> | null;
+    sonarrLastError: string | null;
+    radarrLastError: string | null;
+    hooks: Set<SyncHook>;
+  };
+};
+
+function state() {
+  if (!globalState.__pingufunkInventorySync) {
+    globalState.__pingufunkInventorySync = {
+      inFlight: null,
+      timer: null,
+      sonarrLastError: null,
+      radarrLastError: null,
+      hooks: new Set(),
+    };
+  }
+  return globalState.__pingufunkInventorySync;
+}
+
+/** Register a post-sync listener (e.g. demand-driven enrichment worker). */
+export function onInventorySynced(hook: SyncHook): () => void {
+  state().hooks.add(hook);
+  return () => state().hooks.delete(hook);
+}
+
+function hashUrl(url: string): string {
+  return createHash("sha256").update(url.trim()).digest("hex");
+}
+
+async function syncIntervalMinutes(): Promise<number> {
+  try {
+    return Number(
+      configuredSetting(
+        "inventory.syncIntervalMinutes",
+        await getSetting("inventory.syncIntervalMinutes")
+      )
+    );
+  } catch {
+    return 15;
+  }
+}
+
+async function reconcileUrlIdentity(
+  configKey: string,
+  enabled: boolean,
+  url: string | null,
+  clearSnapshot: () => Promise<void>
+): Promise<void> {
+  if (!writesEnabled()) return;
+  const previous = await prisma.config.findUnique({ where: { key: configKey } });
+  if (!enabled || !url?.trim()) {
+    await clearSnapshot();
+    if (previous) await prisma.config.delete({ where: { key: configKey } }).catch(() => {});
+    return;
+  }
+  const currentHash = hashUrl(url);
+  if (previous && previous.value !== currentHash) {
+    // Instance URL changed: drop the stale snapshot before importing the new instance.
+    await clearSnapshot();
+  }
+  await prisma.config.upsert({
+    where: { key: configKey },
+    create: { key: configKey, value: currentHash },
+    update: { value: currentHash },
+  });
+}
+
+async function runSonarrSync(): Promise<boolean> {
+  const enabled = (await getSetting("integration.sonarr.enabled")) === "true";
+  const url = await getSetting("integration.sonarr.url");
+  await reconcileUrlIdentity(SONARR_URL_HASH_KEY, enabled, url, clearSonarrSnapshot);
+  if (!enabled) {
+    state().sonarrLastError = null;
+    return false;
+  }
+  const startedAt = Date.now();
+  try {
+    const session = await openSonarrSession();
+    if (!session) return false;
+    const seriesList = await session.inventory(new HttpRequestBudget(8, 15_000), true);
+    const items = [];
+    for (const series of seriesList) {
+      try {
+        const show = await session.episodes(series, new HttpRequestBudget(4, 15_000), true);
+        items.push(show);
+      } catch (error) {
+        logger.warn("Inventory", "Skipping Sonarr series episodes during sync", {
+          provider: "sonarr",
+          tvdbId: series.tvdbId,
+          ...describeError(error),
+        });
+      }
+    }
+    await replaceSonarrSnapshot(items);
+    state().sonarrLastError = null;
+    recordActivity({
+      category: "sync",
+      type: "inventory.sonarr",
+      target: `${items.length} Serien`,
+      durationMs: Date.now() - startedAt,
+      resultCount: items.reduce((sum, entry) => sum + entry.episodes.length, 0),
+      outcome: "ok",
+    });
+    return true;
+  } catch (error) {
+    const summary = describeError(error);
+    state().sonarrLastError = summary.code ?? summary.errorName;
+    logger.warn("Inventory", "Sonarr inventory sync failed; retaining previous snapshot", {
+      provider: "sonarr",
+      ...summary,
+    });
+    recordActivity({
+      category: "sync",
+      type: "inventory.sonarr",
+      target: "Sonarr",
+      durationMs: Date.now() - startedAt,
+      outcome: "error",
+      errorCode: state().sonarrLastError ?? undefined,
+    });
+    return false;
+  }
+}
+
+async function runRadarrSync(): Promise<boolean> {
+  const enabled = (await getSetting("integration.radarr.enabled")) === "true";
+  const url = await getSetting("integration.radarr.url");
+  await reconcileUrlIdentity(RADARR_URL_HASH_KEY, enabled, url, clearRadarrSnapshot);
+  if (!enabled) {
+    state().radarrLastError = null;
+    return false;
+  }
+  const startedAt = Date.now();
+  try {
+    const budget = new HttpRequestBudget(4, 15_000);
+    const movies = await getRadarrLibrarySnapshot(budget);
+    await replaceRadarrSnapshot(movies);
+    state().radarrLastError = null;
+    recordActivity({
+      category: "sync",
+      type: "inventory.radarr",
+      target: `${movies.length} Filme`,
+      durationMs: Date.now() - startedAt,
+      resultCount: movies.length,
+      outcome: "ok",
+    });
+    return true;
+  } catch (error) {
+    const summary = describeError(error);
+    state().radarrLastError = summary.code ?? summary.errorName;
+    logger.warn("Inventory", "Radarr inventory sync failed; retaining previous snapshot", {
+      provider: "radarr",
+      ...summary,
+    });
+    recordActivity({
+      category: "sync",
+      type: "inventory.radarr",
+      target: "Radarr",
+      durationMs: Date.now() - startedAt,
+      outcome: "error",
+      errorCode: state().radarrLastError ?? undefined,
+    });
+    return false;
+  }
+}
+
+/** Synchronize both Arr read-only snapshots. No-op when PINGUFUNK_WRITES_ENABLED=0. */
+export async function syncArrInventory(): Promise<InventorySyncStatus> {
+  if (!writesEnabled()) return getInventorySyncStatus();
+  const current = state();
+  if (current.inFlight) return current.inFlight;
+  const run = (async () => {
+    try {
+      const [sonarrOk, radarrOk] = await Promise.all([runSonarrSync(), runRadarrSync()]);
+      if (sonarrOk || radarrOk) {
+        for (const hook of current.hooks) {
+          void Promise.resolve(hook()).catch((error) => {
+            logger.warn("Inventory", "Post-sync hook failed", { ...describeError(error) });
+          });
+        }
+      }
+      return await getInventorySyncStatus();
+    } finally {
+      current.inFlight = null;
+    }
+  })();
+  current.inFlight = run;
+  return run;
+}
+
+export async function getInventorySyncStatus(): Promise<InventorySyncStatus> {
+  const [sonarrEnabled, radarrEnabled, intervalMinutes, counts] = await Promise.all([
+    getSetting("integration.sonarr.enabled").then((v) => v === "true"),
+    getSetting("integration.radarr.enabled").then((v) => v === "true"),
+    syncIntervalMinutes(),
+    getInventoryCounts(),
+  ]);
+  const staleThresholdMs = Math.max(intervalMinutes * 2, 30) * 60_000;
+  const now = Date.now();
+  const isStale = (enabled: boolean, syncedAt: Date | null) =>
+    enabled && (!syncedAt || now - syncedAt.getTime() > staleThresholdMs);
+
+  return {
+    syncing: state().inFlight !== null,
+    intervalMinutes,
+    sonarr: {
+      enabled: sonarrEnabled,
+      count: counts.seriesCount,
+      episodeCount: counts.episodeCount,
+      missingCount: counts.missingEpisodeCount,
+      lastSyncedAt: counts.sonarrLastSyncedAt?.toISOString() ?? null,
+      stale: isStale(sonarrEnabled, counts.sonarrLastSyncedAt),
+      lastError: state().sonarrLastError,
+    },
+    radarr: {
+      enabled: radarrEnabled,
+      count: counts.movieCount,
+      missingCount: counts.missingMovieCount,
+      lastSyncedAt: counts.radarrLastSyncedAt?.toISOString() ?? null,
+      stale: isStale(radarrEnabled, counts.radarrLastSyncedAt),
+      lastError: state().radarrLastError,
+    },
+  };
+}
+
+export function startInventorySync(): void {
+  if (!writesEnabled()) return;
+  const current = state();
+  if (current.timer) return;
+  void syncArrInventory().catch(() => {});
+  void syncIntervalMinutes().then((minutes) => {
+    if (current.timer) return;
+    current.timer = setInterval(
+      () => {
+        if (!writesEnabled()) return;
+        void syncArrInventory().catch(() => {});
+      },
+      Math.max(1, minutes) * 60_000
+    );
+    current.timer.unref();
+  });
+}
+
+export function stopInventorySync(): void {
+  const current = state();
+  if (current.timer) {
+    clearInterval(current.timer);
+    current.timer = null;
+  }
+}

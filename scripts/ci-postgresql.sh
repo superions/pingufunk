@@ -98,10 +98,11 @@ docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_
   -c 'CREATE SCHEMA p15_reconnect AUTHORIZATION pingufunk_qa_runtime' \
   -c 'CREATE SCHEMA p17_source_workers AUTHORIZATION pingufunk_qa_runtime' \
   -c 'CREATE SCHEMA hls_progress AUTHORIZATION pingufunk_qa_runtime' \
+  -c 'CREATE SCHEMA p2_metadata AUTHORIZATION pingufunk_qa_runtime' \
   -c 'GRANT CONNECT ON DATABASE pingufunk_qa TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE ON SCHEMA public TO pingufunk_qa_runtime' \
   -c 'GRANT SELECT ON TABLE "_prisma_migrations" TO pingufunk_qa_runtime' \
-  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "MigrationCheckpoint" TO pingufunk_qa_runtime' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "MigrationCheckpoint" TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO pingufunk_qa_runtime' \
   >/dev/null
 docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_qa \
@@ -129,7 +130,7 @@ PINGUFUNK_REQUIRE_PG_TESTS=1 \
 PINGUFUNK_REQUIRE_PG_TESTS=1 \
   PINGUFUNK_TEST_DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
   DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
-  npx vitest run tests/integration/download-read-runtime.test.ts tests/integration/enqueue-runtime.test.ts tests/integration/worker-lease-runtime.test.ts tests/integration/source-workers-runtime.test.ts tests/integration/hls-progress-runtime.test.ts
+  npx vitest run tests/integration/download-read-runtime.test.ts tests/integration/enqueue-runtime.test.ts tests/integration/worker-lease-runtime.test.ts tests/integration/source-workers-runtime.test.ts tests/integration/hls-progress-runtime.test.ts tests/integration/metadata-inventory-runtime.test.ts
 
 # Pause only this harness-owned container, after the parallel CRUD suites finish.
 DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa?schema=p15_reconnect" \

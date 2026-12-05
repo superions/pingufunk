@@ -10,7 +10,7 @@ import {
 type Definition = {
   defaultValue: string;
   kind: "boolean" | "integer" | "decimal" | "enum" | "path" | "arr-url" | "language-policy";
-  unit?: "percent" | "years" | "days" | "seconds" | "MiB";
+  unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB";
   min?: number;
   max?: number;
   choices?: readonly string[];
@@ -67,6 +67,7 @@ export const SETTING_DEFINITIONS = {
     MAX_PROVIDER_RESPONSE_BYTES / (1024 * 1024),
     "MiB"
   ),
+  "inventory.syncIntervalMinutes": integer(15, 1, 1440, "minutes"),
   "cache.ttl.search": integer(3600, 0, 86400, "seconds"),
   "cache.ttl.metadata": integer(86400, 0, 604800, "seconds"),
   "system.setupComplete": bool(false),

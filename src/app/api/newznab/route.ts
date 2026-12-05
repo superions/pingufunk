@@ -7,8 +7,7 @@ import {
   fetchMovieSearchByQuery,
   fetchMovieSearchForRssSync,
 } from "@/services/mediathek";
-import { getShowInfoByTvdbId } from "@/services/shows";
-import { getMovieInfoByTmdbId, getMovieInfoByImdbId } from "@/services/tmdb";
+import { resolveMovie, resolveSeries } from "@/metadata";
 import {
   serializeRss,
   getEmptyRssResult,
@@ -18,7 +17,6 @@ import {
 } from "@/services/newznab";
 import type { TmdbMovieData, TvSearchContext } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { getRadarrMovie } from "@/services/radarr-provider";
 import { withIndexerUrl } from "@/lib/indexer-url";
 import { getSetting, withSettingsSnapshot } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
@@ -208,11 +206,7 @@ async function handleSearch(
       let metadataPartial = false;
       try {
         if (context.tmdbId !== null || context.imdbId !== null)
-          movie = await getRadarrMovie(context.tmdbId, context.imdbId, budget);
-        if (!movie && context.tmdbId !== null)
-          movie = await getMovieInfoByTmdbId(context.tmdbId, budget);
-        if (!movie && context.imdbId !== null)
-          movie = await getMovieInfoByImdbId(context.imdbId, budget);
+          movie = await resolveMovie({ tmdbId: context.tmdbId, imdbId: context.imdbId }, budget);
       } catch (error) {
         logger.warn("Newznab", "Optional movie metadata lookup failed", {
           provider: "movie-metadata",
@@ -285,7 +279,7 @@ async function handleSearch(
       // Search by TVDB ID
       if (context.tvdbId !== null) {
         const requestBudget = new HttpRequestBudget(32);
-        const tvdbData = await getShowInfoByTvdbId(context.tvdbId, requestBudget);
+        const tvdbData = await resolveSeries({ tvdbId: context.tvdbId }, requestBudget);
         if (!tvdbData) recordDecision("identity", "identity_missing", "missing");
 
         if (!tvdbData) {

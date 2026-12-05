@@ -34,6 +34,7 @@ import {
   ToleranceSettingsCard,
   SonarrMetadataCard,
   RadarrMetadataCard,
+  InventorySyncCard,
   LanguageSettingsCard,
 } from "./matching-settings-cards";
 import packageJson from "../../../package.json";
@@ -578,6 +579,8 @@ export default function SettingsPage() {
               <SonarrMetadataCard form={form} settings={settings} arrCredentials={arrCredentials} />
 
               <RadarrMetadataCard form={form} settings={settings} arrCredentials={arrCredentials} />
+
+              <InventorySyncCard form={form} settings={settings} arrCredentials={arrCredentials} />
 
               <LanguageSettingsCard
                 form={form}

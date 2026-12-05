@@ -1,0 +1,54 @@
+export interface InventoryEpisodeSnapshot {
+  sonarrEpisodeId: number;
+  seriesTvdbId: number;
+  seasonNumber: number;
+  episodeNumber: number;
+  title: string;
+  airDate: string | null;
+  airDateUtc: Date | null;
+  runtimeMinutes: number | null;
+  monitored: boolean;
+  hasFile: boolean;
+  syncedAt: Date;
+}
+
+export interface InventorySeriesSnapshot {
+  tvdbId: number;
+  sonarrId: number;
+  title: string;
+  aliases: string[];
+  monitored: boolean;
+  syncedAt: Date;
+  episodes: InventoryEpisodeSnapshot[];
+}
+
+export interface InventoryMovieSnapshot {
+  tmdbId: number;
+  radarrId: number;
+  imdbId: string | null;
+  title: string;
+  originalTitle: string;
+  aliases: string[];
+  year: number | null;
+  runtimeMinutes: number | null;
+  monitored: boolean;
+  hasFile: boolean;
+  syncedAt: Date;
+}
+
+export interface InventoryAppStatus {
+  enabled: boolean;
+  count: number;
+  missingCount: number;
+  episodeCount?: number;
+  lastSyncedAt: string | null;
+  stale: boolean;
+  lastError: string | null;
+}
+
+export interface InventorySyncStatus {
+  syncing: boolean;
+  intervalMinutes: number;
+  sonarr: InventoryAppStatus;
+  radarr: InventoryAppStatus;
+}
