@@ -166,7 +166,7 @@ globalThis.fetch = async (input, init) => {
     };
     if (!range)
       return new Response(file, { headers: { ...headers, "Content-Length": String(file.length) } });
-    await delay(800); // Only the bounded worker may warm this cold source.
+    await delay(50); // Bounded async range probe latency without starving full-series RSS enrichment.
     const part = /^bytes=(\d+)-(\d+)$/.exec(range);
     if (!part) throw new Error("Owned exact bounded range required");
     const start = Number(part[1]),

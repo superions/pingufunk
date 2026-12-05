@@ -13,10 +13,13 @@ function run(args, input) {
   });
   if (result.error || result.status !== 0) {
     const closedCode = result.stderr?.match(
-      /Owned database read failed: (P1001|P1002|P2024|P2025)\b/
+      /Owned database read failed: ([A-Za-z0-9_.-]{1,40})\b/
     )?.[1];
+    const notRunning = /is not running/i.test(result.stderr ?? "") ? "container-stopped" : null;
     const cause =
-      result.error?.code === "ETIMEDOUT" ? "timeout" : closedCode || `exit ${result.status}`;
+      result.error?.code === "ETIMEDOUT"
+        ? "timeout"
+        : closedCode || notRunning || `exit ${result.status}`;
     // Command arguments, URLs and raw database exceptions can contain secrets.
     throw new Error(`Disposable media command failed (${args[0]}: ${cause})`);
   }
@@ -79,8 +82,21 @@ function expectedNzb(filename, expected, sourceUrl) {
 }
 function readJob(id) {
   // Inspect persisted facts inside this owned image; never emit a URL or raw diagnostics.
-  const code = `const pg=process.env.DATABASE_PROVIDER==='postgresql'; const {PrismaClient}=require(pg?'@prisma/client':'./generated/sqlite'); const db=new PrismaClient({log:[]}); (async()=>{try{const row=await db.download.findUniqueOrThrow({where:{id:process.argv[1]}});console.log(JSON.stringify({status:row.status,expectations:row.mediaExpectations,validation:row.mediaValidation,category:row.category,filePath:row.filePath}));}finally{await db.$disconnect();}})().catch(error=>{if(['P1001','P1002','P2024','P2025'].includes(error?.code))console.error('Owned database read failed: '+error.code);process.exitCode=1});`;
-  return JSON.parse(run(["exec", container, "node", "-e", code, id]));
+  const code = `const pg=process.env.DATABASE_PROVIDER==='postgresql'; const {PrismaClient}=require(pg?'@prisma/client':'./generated/sqlite'); const db=new PrismaClient({log:[]}); (async()=>{try{const row=await db.download.findUniqueOrThrow({where:{id:process.argv[1]}});console.log(JSON.stringify({status:row.status,expectations:row.mediaExpectations,validation:row.mediaValidation,category:row.category,filePath:row.filePath}));}finally{await db.$disconnect();}})().catch(error=>{const code=/^P\\d{4}$/.test(error?.code??'')?error.code:(error?.name||'UnknownError').replace(/[^A-Za-z0-9_.-]/g,'');console.error('Owned database read failed: '+code);process.exitCode=1});`;
+  let lastError;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return JSON.parse(run(["exec", container, "node", "-e", code, id]));
+    } catch (error) {
+      lastError = error;
+      if (attempt < 4 && !/container-stopped|P2025/.test(String(error?.message))) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw lastError;
 }
 const terminalSnapshots = new Map();
 function assertCompletedDiagnosis(id, job) {

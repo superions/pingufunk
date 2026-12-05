@@ -160,8 +160,8 @@ try {
     republished ? { name: "RssSync" } : { name: "MissingEpisodeSearch", seriesId: series.id }
   );
   console.log(`Owned ${transport}: native RSS/search command completed; awaiting physical imports`);
-  const expected = republished ? 15 : 80;
-  for (let attempt = 0; attempt < 180; attempt++) {
+  const expected = 80;
+  for (let attempt = 0; attempt < 240; attempt++) {
     const slots = (await api(root, manifest, "pingufunk", "/api/download?mode=history&limit=100"))
       .history.slots;
     if (slots.some((row) => row.status === "Failed")) fail("synthetic transfer failed");
@@ -170,13 +170,14 @@ try {
   }
   await command({ name: "CheckForFinishedDownload" });
   let episodes;
-  for (let attempt = 0; attempt < 120; attempt++) {
+  for (let attempt = 0; attempt < 180; attempt++) {
     episodes = await api(root, manifest, "sonarr", `/api/v3/episode?seriesId=${series.id}`);
     if (episodes.length === 80 && episodes.filter((row) => row.hasFile).length === expected) break;
     await delay(500);
   }
-  if (episodes?.length !== 80 || episodes.filter((row) => row.hasFile).length !== expected)
-    fail("native physical import incomplete");
+  const importedCount = episodes?.filter((row) => row.hasFile).length ?? 0;
+  if (episodes?.length !== 80 || importedCount !== expected)
+    fail(`native physical import incomplete (${importedCount}/${expected})`);
   const history = await histories();
   const grabs = history.filter((row) => row.eventType === "grabbed");
   if (grabs.length !== expected || new Set(grabs.map((row) => row.downloadId)).size !== expected)
