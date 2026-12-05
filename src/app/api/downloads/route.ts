@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { prisma } from "@/lib/db";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
@@ -176,6 +177,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
+
   if (!writesEnabled()) {
     return NextResponse.json(
       {

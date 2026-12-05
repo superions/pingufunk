@@ -1,9 +1,12 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { clearAllRuntimeCaches } from "@/orchestration/cache";
 
 // DELETE /api/cache - Clear all caches
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   try {
     // Clear in-memory caches
     clearAllRuntimeCaches();

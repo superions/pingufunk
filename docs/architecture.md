@@ -118,6 +118,38 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
   und erscheinen redaktiert im Diagnose-Ringpuffer (`/logs`). `HTTP 503` erfolgt
   nur bei Totalausfall (DB nicht bereit oder alle aktiven Primärquellen ausgefallen).
 
+## Web-UI-Sicherheit & optionale Benachrichtigungs-Webhooks
+
+- **Standardmäßig aktiver CSRF-Origin-Guard (`src/lib/csrf-guard.ts`):** Alle
+  mutierenden Web-UI-API-Routen (`POST`/`PUT`/`PATCH`/`DELETE`) prüfen
+  `Sec-Fetch-Site`, `Origin` und `Referer` gegen Request-Host,
+  `X-Forwarded-Host` und optional `PINGUFUNK_PUBLIC_URL`. Cross-Site-Anfragen
+  werden mit `HTTP 403` abgelehnt; direkte CLI-/Server-Aufrufe ohne
+  Browser-Origin bleiben funktionsfähig. Externe Arr-Endpunkte (`/api/newznab*`,
+  `/api`, `/api/download`) bleiben davon unberührt.
+- **Optionale Web-UI-Authentifizierung (`src/lib/ui-auth.ts`, `src/proxy.ts`):**
+  Serverseitig über `PINGUFUNK_UI_PASSWORD_FILE` (oder `PINGUFUNK_UI_PASSWORD`)
+  aktivierbar; ohne Konfiguration bleibt die UI offen (volle Kompatibilität mit
+  internen LAN- und Reverse-Proxy-Forward-Auth-Setups wie Authelia, Authentik
+  oder Traefik). Bei aktivierter Auth schützt die Next-16-Node.js-Proxy-Schicht
+  (`src/proxy.ts`) alle UI-Seiten (`/login`-Redirect) und UI-APIs inkl.
+  `/api/downloads` und `/api/events` (`HTTP 401`) per HMAC-SHA256-signiertem
+  `HttpOnly`/`SameSite=Lax`-Session-Cookie (inkl. Login-Rate-Limit). Bei
+  Fehlkonfiguration schlägt der Zugriff fail-closed (`HTTP 503`) fehl.
+  `/api/newznab*`, `/api`, `/api/download`, `/api/health`, `/login` und
+  `/api/auth/*` bleiben von der UI-Auth ausgenommen; außerhalb eines
+  vertrauenswürdigen LANs stets **beide** Secrets (`PINGUFUNK_API_KEY_FILE` und
+  `PINGUFUNK_UI_PASSWORD_FILE`) konfigurieren.
+- **Optionale SSRF-geschützte Benachrichtigungs-Webhooks (`src/lib/notifications.ts`):**
+  Ziel-URL und optionales Token ausschließlich serverseitig über
+  `PINGUFUNK_WEBHOOK_URL_FILE` (oder `PINGUFUNK_WEBHOOK_URL`) und
+  `PINGUFUNK_WEBHOOK_TOKEN_FILE`. Unterstützt `generic` (JSON), `ntfy` und
+  `gotify` mit striktem 5-s-Timeout, `redirect: "error"` (keine 3xx-Weiterleitungen)
+  und automatischer Secret-Redaktion. Feuert optional und rauschfrei bei
+  dauerhaft fehlgeschlagenen Downloads sowie (dedupliziert über
+  `Config["internal.notifications.sent"]`) bei bald ablaufenden überwachten
+  Titeln, inkl. manuellem Test über `POST /api/notifications/test`.
+
 ## Worker-Ownership, Readiness & Einstellungen
 
 - Ein aktiver Prozess hält einen exklusiven DB-Lease (`worker-lease.ts`), sodass

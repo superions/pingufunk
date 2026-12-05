@@ -1,9 +1,12 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { testProxy, testYtdlp } from "@/server/ytdlp-binary";
 import { writesEnabled } from "@/lib/write-gate";
 
 // POST /api/proxy-test - Test proxy connection
-export async function POST() {
+export async function POST(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   if (!writesEnabled()) {
     return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
   }

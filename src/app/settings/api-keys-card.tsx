@@ -8,20 +8,33 @@ import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-con
 interface ApiKeysCardsProps {
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
+  uiAuthStatus: PingufunkApiKeyStatus;
+  webhookStatus: PingufunkApiKeyStatus;
 }
 
-const PINGUFUNK_API_KEY_BADGE: Record<
-  PingufunkApiKeyStatus,
-  { label: string; className?: string }
-> = {
+const SECRET_STATUS_BADGE: Record<PingufunkApiKeyStatus, { label: string; className?: string }> = {
   present: { label: "Konfiguriert" },
   missing: { label: "Offen (nicht konfiguriert)" },
   invalid: { label: "Fehlkonfiguriert", className: "border-destructive text-destructive" },
   unknown: { label: "Unbekannt" },
 };
 
-export function ApiKeysCards({ settings, pingufunkApiKeyStatus }: ApiKeysCardsProps) {
-  const apiKeyBadge = PINGUFUNK_API_KEY_BADGE[pingufunkApiKeyStatus];
+const WEBHOOK_STATUS_BADGE: Record<PingufunkApiKeyStatus, { label: string; className?: string }> = {
+  present: { label: "Konfiguriert" },
+  missing: { label: "Nicht konfiguriert" },
+  invalid: { label: "Fehlkonfiguriert", className: "border-destructive text-destructive" },
+  unknown: { label: "Unbekannt" },
+};
+
+export function ApiKeysCards({
+  settings,
+  pingufunkApiKeyStatus,
+  uiAuthStatus,
+  webhookStatus,
+}: ApiKeysCardsProps) {
+  const apiKeyBadge = SECRET_STATUS_BADGE[pingufunkApiKeyStatus];
+  const uiAuthBadge = SECRET_STATUS_BADGE[uiAuthStatus];
+  const webhookBadge = WEBHOOK_STATUS_BADGE[webhookStatus];
 
   return (
     <>
@@ -48,6 +61,63 @@ export function ApiKeysCards({ settings, pingufunkApiKeyStatus }: ApiKeysCardsPr
               <code>PINGUFUNK_API_KEY_FILE</code> oder <code>PINGUFUNK_API_KEY</code> ist nicht
               lesbar, leer oder widersprüchlich konfiguriert. Newznab- und SABnzbd-Anfragen lehnen
               den Zugriff fail-closed ab, bis die Server-Konfiguration korrigiert wurde.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Web-UI-Schutz (optional)</CardTitle>
+          <CardDescription>
+            Optionaler serverseitiger Passwortschutz für die Pingufunk-Oberfläche und UI-APIs.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm">
+            Serverseitig über <code>PINGUFUNK_UI_PASSWORD_FILE</code> (oder{" "}
+            <code>PINGUFUNK_UI_PASSWORD</code>) konfigurieren. Ohne Konfiguration bleibt die Web-UI
+            für interne LAN- oder Forward-Auth-Setups (Authelia, Authentik, Traefik) direkt
+            erreichbar. Externe Arr-Endpunkte (<code>/api/newznab*</code>, <code>/api</code>,{" "}
+            <code>/api/download</code>) und <code>/api/health</code> bleiben über{" "}
+            <code>PINGUFUNK_API_KEY_FILE</code> eigenständig geschützt. Außerhalb eines
+            vertrauenswürdigen LANs stets beide Secrets setzen.
+          </p>
+          <Badge variant="outline" className={uiAuthBadge.className}>
+            {uiAuthBadge.label}
+          </Badge>
+          {uiAuthStatus === "invalid" && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_UI_PASSWORD_FILE</code> oder <code>PINGUFUNK_UI_PASSWORD</code> ist
+              nicht lesbar, leer oder widersprüchlich konfiguriert. Die Web-UI blockiert den Zugriff
+              fail-closed (HTTP 503), bis die Konfiguration korrigiert wurde.
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Benachrichtigungs-Webhook (optional)</CardTitle>
+          <CardDescription>
+            Serverseitige Ziel-URL und optionales Token für Ntfy-, Gotify- oder JSON-Webhooks.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm">
+            Ausschließlich serverseitig über <code>PINGUFUNK_WEBHOOK_URL_FILE</code> (oder{" "}
+            <code>PINGUFUNK_WEBHOOK_URL</code>) sowie optional{" "}
+            <code>PINGUFUNK_WEBHOOK_TOKEN_FILE</code> konfigurieren. Die Ziel-URL wird niemals im
+            Browser angezeigt und Weiterleitungen (3xx) werden fail-closed blockiert.
+          </p>
+          <Badge variant="outline" className={webhookBadge.className}>
+            {webhookBadge.label}
+          </Badge>
+          {webhookStatus === "invalid" && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_WEBHOOK_URL_FILE</code> oder <code>PINGUFUNK_WEBHOOK_TOKEN_FILE</code>{" "}
+              ist ungültig, nicht lesbar oder widersprüchlich konfiguriert (keine eingebetteten
+              Zugangsdaten in der URL erlaubt).
             </p>
           )}
         </CardContent>

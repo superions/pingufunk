@@ -81,6 +81,14 @@ export const SETTING_DEFINITIONS = {
   "inventory.syncIntervalMinutes": integer(15, 1, 1440, "minutes"),
   "catalogue.minDurationSeconds": integer(120, 0, 7200, "seconds"),
   "cache.ttl.metadata": integer(86400, 0, 604800, "seconds"),
+  "notifications.format": {
+    kind: "enum",
+    defaultValue: "generic",
+    choices: ["generic", "ntfy", "gotify"],
+  },
+  "notifications.onDownloadFailed": bool(false),
+  "notifications.onExpiringSoon": bool(false),
+  "notifications.expiringDays": integer(3, 1, 14, "days"),
   "system.setupComplete": bool(false),
 } satisfies Record<string, Definition>;
 export type WritableSettingKey = keyof typeof SETTING_DEFINITIONS;

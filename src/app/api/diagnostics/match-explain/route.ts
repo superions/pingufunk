@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { explainMatch } from "@/matching/explain";
 import { describeError, logger } from "@/lib/logger";
 
@@ -23,6 +24,9 @@ const matchExplainSchema = z.discriminatedUnion("kind", [
  * Intentionally works even when `PINGUFUNK_WRITES_ENABLED=0`.
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
+
   let body: unknown;
   try {
     body = await request.json();

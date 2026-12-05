@@ -1,11 +1,18 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
+import {
+  getWebhookConfig,
+  notifyExpiringSoonItems,
+  type ExpiringNotificationItem,
+} from "@/lib/notifications";
+import { getSetting } from "@/lib/settings";
 import { writesEnabled } from "@/lib/write-gate";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
 import { onInventorySynced } from "@/inventory/sync";
 import { getCatalogueStore } from "@/catalogue/store";
 import { catalogueEntryToApiItem, type CatalogueStore } from "@/catalogue/types";
 import { onCatalogueSynced } from "@/catalogue/sync";
+import { computeInventoryAvailability } from "@/orchestration/availability";
 import {
   getStoredEnrichments,
   isInNegativeCooldown,
@@ -271,6 +278,8 @@ export async function warmWantedInventoryEnrichment(options?: {
         outcome: "ok",
       });
 
+      await dispatchExpiringSoonNotifications(store);
+
       return { candidates: candidates.length, enriched };
     } catch (error) {
       const details = describeError(error);
@@ -285,6 +294,66 @@ export async function warmWantedInventoryEnrichment(options?: {
 
   if (!options?.store) warmInFlight = run;
   return run;
+}
+
+async function dispatchExpiringSoonNotifications(store: CatalogueStore): Promise<void> {
+  try {
+    if (!writesEnabled()) return;
+    const enabled = (await getSetting("notifications.onExpiringSoon")) === "true";
+    if (!enabled) return;
+    const webhook = await getWebhookConfig();
+    if (webhook.state !== "enabled") return;
+
+    const rawDays = Number((await getSetting("notifications.expiringDays")) ?? "3");
+    const expiringWithinDays =
+      Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 14 ? rawDays : 3;
+    const now = new Date();
+    const nowMs = now.getTime();
+    const availability = await computeInventoryAvailability({
+      store,
+      availability: "available",
+      expiringWithinDays,
+      now,
+    });
+
+    const items: ExpiringNotificationItem[] = [];
+    for (const series of availability.series) {
+      if (!series.earliestAvailableUntil) continue;
+      const remainingDays = Math.max(
+        1,
+        Math.ceil((Date.parse(series.earliestAvailableUntil) - nowMs) / 86_400_000)
+      );
+      items.push({
+        dedupKey: `series:${series.tvdbId}`,
+        title: series.title,
+        mediaType: "series",
+        availableUntil: series.earliestAvailableUntil,
+        remainingDays,
+      });
+    }
+    for (const movie of availability.movies) {
+      if (!movie.earliestAvailableUntil) continue;
+      const remainingDays = Math.max(
+        1,
+        Math.ceil((Date.parse(movie.earliestAvailableUntil) - nowMs) / 86_400_000)
+      );
+      items.push({
+        dedupKey: `movie:${movie.tmdbId}`,
+        title: movie.title,
+        mediaType: "movie",
+        availableUntil: movie.earliestAvailableUntil,
+        remainingDays,
+      });
+    }
+
+    if (items.length > 0) {
+      await notifyExpiringSoonItems(items, { nowMs });
+    }
+  } catch (error) {
+    logger.warn("EnrichmentWorker", "Expiry notification dispatch failed", {
+      ...describeError(error),
+    });
+  }
 }
 
 export function getEnrichmentWorkerStatus(): EnrichmentWorkerStatus {

@@ -5,6 +5,7 @@ import { assertWritesEnabled } from "@/lib/write-gate";
 import { getDownloadBasePath } from "@/lib/download-paths";
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
+import { notifyDownloadFailed } from "@/lib/notifications";
 import { downloadSourceFamilies } from "@/transports/dispatch";
 import {
   getDownloadWorkerState,
@@ -162,4 +163,9 @@ export async function markAsFailed(
   );
   runtime.pendingFailures.delete(downloadId);
   emitQueueUpdated("failed");
+  void notifyDownloadFailed({
+    title: row.title,
+    category: row.category,
+    error,
+  });
 }

@@ -9,6 +9,7 @@ import {
   useRef,
   ReactNode,
 } from "react";
+import { usePathname } from "next/navigation";
 import { confirmedSettings } from "@/lib/settings-confirmation";
 import { invalidSettingKeys, isWritableSettingKey } from "@/lib/settings-schema";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
@@ -40,6 +41,12 @@ interface Settings {
   "catalogue.minDurationSeconds": string;
   "cache.ttl.metadata": string;
 
+  // Notifications
+  "notifications.format": string;
+  "notifications.onDownloadFailed": string;
+  "notifications.onExpiringSoon": string;
+  "notifications.expiringDays": string;
+
   // System
   "system.setupComplete": string;
 
@@ -55,6 +62,8 @@ interface SettingsContextType {
   invalidKeys: string[];
   arrCredentials: Record<"sonarr" | "radarr", "present" | "missing" | "invalid" | "unknown">;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
+  uiAuthStatus: PingufunkApiKeyStatus;
+  webhookStatus: PingufunkApiKeyStatus;
   updateSetting: (key: string, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Settings>) => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -63,6 +72,7 @@ interface SettingsContextType {
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +83,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   });
   const [pingufunkApiKeyStatus, setPingufunkApiKeyStatus] =
     useState<PingufunkApiKeyStatus>("unknown");
+  const [uiAuthStatus, setUiAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
+  const [webhookStatus, setWebhookStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const responseOrder = useRef(new SettingsResponseOrder());
 
   const fetchSettings = useCallback(async () => {
@@ -100,12 +112,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
             ? (states[app] as "present" | "missing" | "invalid")
             : "unknown";
         setArrCredentials({ sonarr: state("sonarr"), radarr: state("radarr") });
-        const rawApiKeyStatus = res.headers.get("X-Pingufunk-Api-Key-Status") ?? "";
-        setPingufunkApiKeyStatus(
-          ["present", "missing", "invalid"].includes(rawApiKeyStatus)
-            ? (rawApiKeyStatus as "present" | "missing" | "invalid")
-            : "unknown"
-        );
+        const parseSecretStatus = (raw: string | null): PingufunkApiKeyStatus =>
+          raw && ["present", "missing", "invalid"].includes(raw)
+            ? (raw as "present" | "missing" | "invalid")
+            : "unknown";
+        setPingufunkApiKeyStatus(parseSecretStatus(res.headers.get("X-Pingufunk-Api-Key-Status")));
+        setUiAuthStatus(parseSecretStatus(res.headers.get("X-Pingufunk-Ui-Auth-Status")));
+        setWebhookStatus(parseSecretStatus(res.headers.get("X-Pingufunk-Webhook-Status")));
       }
     } catch (err) {
       if (responseOrder.current.isCurrent(epoch))
@@ -116,8 +129,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (pathname === "/login") {
+      setIsLoading(false);
+      return;
+    }
     void fetchSettings();
-  }, [fetchSettings]);
+  }, [fetchSettings, pathname]);
 
   const updateSettings = useCallback((updates: Partial<Settings>): Promise<void> => {
     // Preserve response order, including successive writes of the same key.
@@ -163,6 +180,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         error,
         arrCredentials,
         pingufunkApiKeyStatus,
+        uiAuthStatus,
+        webhookStatus,
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),
         ],

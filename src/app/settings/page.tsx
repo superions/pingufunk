@@ -40,6 +40,8 @@ export default function SettingsPage() {
     invalidKeys,
     arrCredentials,
     pingufunkApiKeyStatus,
+    uiAuthStatus,
+    webhookStatus,
     updateSettings,
     refreshSettings,
   } = useSettings();
@@ -231,12 +233,17 @@ export default function SettingsPage() {
 
             {/* General Tab */}
             <TabsContent value="general" className="space-y-4">
-              <GeneralSettingsCards form={form} settings={settings} />
+              <GeneralSettingsCards form={form} settings={settings} webhookStatus={webhookStatus} />
             </TabsContent>
 
             {/* API Keys Tab */}
             <TabsContent value="api" className="space-y-4">
-              <ApiKeysCards settings={settings} pingufunkApiKeyStatus={pingufunkApiKeyStatus} />
+              <ApiKeysCards
+                settings={settings}
+                pingufunkApiKeyStatus={pingufunkApiKeyStatus}
+                uiAuthStatus={uiAuthStatus}
+                webhookStatus={webhookStatus}
+              />
             </TabsContent>
 
             {/* Matching Tab */}

@@ -2,6 +2,9 @@ import { clearTokenCache as clearSrfTokenCache } from "@/sources/srf/client";
 import { clearRssPageSnapshots } from "@/matching/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { getUiAuthStatus } from "@/lib/ui-auth";
+import { getWebhookStatus } from "@/lib/notifications";
 import { writesEnabled } from "@/lib/write-gate";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import {
@@ -139,6 +142,10 @@ export async function GET(request: NextRequest) {
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
+    const [uiAuthStatus, webhookStatus] = await Promise.all([
+      getUiAuthStatus(),
+      getWebhookStatus(),
+    ]);
     return NextResponse.json(
       Object.fromEntries(
         Object.entries(settings).map(([key, value]) => [
@@ -153,6 +160,8 @@ export async function GET(request: NextRequest) {
           ...settingsHeaders(settings),
           "X-Pingufunk-Arr-Credentials": arrCredentials.join(","),
           "X-Pingufunk-Api-Key-Status": pingufunkApiKeyStatus,
+          "X-Pingufunk-Ui-Auth-Status": uiAuthStatus,
+          "X-Pingufunk-Webhook-Status": webhookStatus,
         },
       }
     );
@@ -164,6 +173,8 @@ export async function GET(request: NextRequest) {
 
 // POST /api/settings - Update settings
 export async function POST(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   if (!writesEnabled()) {
     return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
   }
@@ -260,6 +271,8 @@ export async function POST(request: NextRequest) {
 
 // DELETE /api/settings - Delete a setting (reset to default)
 export async function DELETE(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   if (!writesEnabled()) {
     return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
   }

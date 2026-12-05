@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { writesEnabled } from "@/lib/write-gate";
 import {
   YOUTUBE_REGISTRY_BYTES,
@@ -73,14 +74,11 @@ export async function POST(request: NextRequest) {
       { error: "Schreibzugriff ist deaktiviert." },
       { status: 503, headers }
     );
-  const host = request.headers.get("host") ?? request.nextUrl.host;
-  const protocol =
-    request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.slice(0, -1);
-  const origin = request.headers.get("origin");
+  const csrfBlocked = checkCsrfOrigin(request);
   if (
+    csrfBlocked ||
     request.headers.get("X-Pingufunk-Catalogue") !== "1" ||
-    (origin && origin !== `${protocol}://${host}`) ||
-    ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "")
+    request.headers.get("sec-fetch-site") === "same-site"
   )
     return NextResponse.json(
       { error: "Katalogänderungen nur aus Pingufunk." },

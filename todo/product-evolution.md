@@ -817,7 +817,7 @@ Ziel: LAN-/Browser-Sicherheit der Web-UI sauber abrunden und optionale,
 SSRF-geschützte Benachrichtigungen ergänzen — strikt KISS und unter Wahrung
 der expliziten Nutzer-Ausschlüsse (kein Prometheus/Metrics, kein ARM64-Build).
 
-- [ ] **E5.1 — Origin/Host-CSRF-Guard für mutierende UI-APIs & optionale Web-UI-Authentifizierung.**
+- [x] **E5.1 — Origin/Host-CSRF-Guard für mutierende UI-APIs & optionale Web-UI-Authentifizierung.**
 
   - **Voraussetzung:** `E3.1` (damit `/api/downloads` sauber von `/api/download`
     getrennt ist; nach `E3.3`/`E3.4` alle neuen mutierenden Routen direkt mit
@@ -883,7 +883,7 @@ der expliziten Nutzer-Ausschlüsse (kein Prometheus/Metrics, kein ARM64-Build).
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **E5.2 — Optionale, SSRF-geschützte Benachrichtigungs-Webhooks (Ntfy / Gotify / Generic JSON).**
+- [x] **E5.2 — Optionale, SSRF-geschützte Benachrichtigungs-Webhooks (Ntfy / Gotify / Generic JSON).**
 
   - **Voraussetzung:** `E2.3`, `E3.2`, `E5.1`.
   - **Owner:** `src/lib/notifications.ts` (neu), `src/lib/notifications.test.ts`

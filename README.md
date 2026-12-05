@@ -66,6 +66,9 @@ Normal application startups never initialize or migrate databases automatically;
 | `DATABASE_URL`                       | `file:...` (SQLite) or `postgresql://...` (PostgreSQL)                        | local SQLite file                  |
 | `PINGUFUNK_WRITES_ENABLED`           | Explicit write gate (`0` = strict read-only maintenance mode)                 | SQLite `1`, PostgreSQL `0`         |
 | `PINGUFUNK_API_KEY_FILE`             | Optional server-side secret file (`PINGUFUNK_API_KEY` env) for Newznab & SAB  | unset (open on LAN)                |
+| `PINGUFUNK_UI_PASSWORD_FILE`         | Optional server-side password (`PINGUFUNK_UI_PASSWORD` env) for Web UI login  | unset (open / Forward-Auth)        |
+| `PINGUFUNK_WEBHOOK_URL_FILE`         | Optional webhook target URL (`generic`/`ntfy`/`gotify`, no 3xx redirects)     | unset                              |
+| `PINGUFUNK_WEBHOOK_TOKEN_FILE`       | Optional Bearer / `X-Gotify-Key` token for webhook delivery                   | unset                              |
 | `PINGUFUNK_TVDB_KEY_FILE`            | Server-side secret file for TVDB API key (`PINGUFUNK_TVDB_PIN_FILE` optional) | unset                              |
 | `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Server-side secret file for TMDB Read Access Token                            | unset                              |
 | `PINGUFUNK_SONARR_API_KEY_FILE`      | Server-side secret file for read-only Sonarr integration                      | unset                              |
@@ -73,7 +76,7 @@ Normal application startups never initialize or migrate databases automatically;
 | `PINGUFUNK_SRGSSR_*_FILE`            | Server-side secret files for SRG-SSR Consumer Key & Secret (SRF)              | unset                              |
 | `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optional proxy URL for `yt-dlp` HLS/SRF streams (no embedded credentials)     | unset                              |
 
-All secrets are stored strictly server-side and automatically redacted from logs, diagnostics, and UI responses.
+All secrets are stored strictly server-side and automatically redacted from logs, diagnostics, and UI responses. Mutating Web-UI APIs enforce an Origin/Host CSRF guard by default. For Reverse-Proxy Forward-Auth (Authelia, Authentik, Traefik), leave `PINGUFUNK_UI_PASSWORD_FILE` unset; outside a trusted LAN without Forward-Auth, always configure **both** `PINGUFUNK_API_KEY_FILE` and `PINGUFUNK_UI_PASSWORD_FILE`.
 
 ## Sonarr, Radarr & Prowlarr Setup
 
@@ -82,12 +85,12 @@ All secrets are stored strictly server-side and automatically redacted from logs
 
 ## API Overview
 
-| Area           | Endpoints                                                                                                                                                                              |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/fake_nzb_download` (optional `apikey` or `X-Api-Key` header)                                           |
-| **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`                                                     |
-| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`, `POST /api/diagnostics/match-explain`, `GET /api/events` (SSE)                                                |
-| **Sync/UI**    | `GET/POST /api/downloads`, `GET /api/inventory?expiringWithinDays=7`, `POST /api/settings/test-connection`, `GET /api/settings/export`, `POST /api/settings/import`, `GET /api/search` |
+| Area           | Endpoints                                                                                                                                                                                                                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/fake_nzb_download` (optional `apikey` or `X-Api-Key` header)                                                                                            |
+| **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`                                                                                                      |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET /api/diagnostics`, `POST /api/diagnostics/match-explain`, `GET /api/events` (SSE)                                                                                                 |
+| **Sync/UI**    | `GET/POST /api/downloads`, `GET /api/inventory?expiringWithinDays=7`, `POST /api/settings/test-connection`, `GET /api/settings/export`, `POST /api/settings/import`, `POST /api/notifications/test`, `/api/auth/{login,logout,session}` |
 
 ## Project Structure
 

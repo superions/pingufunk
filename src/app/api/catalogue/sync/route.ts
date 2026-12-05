@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCatalogueSyncStatus, syncLocalCatalogue } from "@/catalogue/sync";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { writesEnabled } from "@/lib/write-gate";
 import { describeError, logger } from "@/lib/logger";
 
@@ -14,6 +15,8 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   if (!writesEnabled()) {
     return NextResponse.json(
       { error: "Schreibzugriffe sind im Wartungsmodus deaktiviert" },

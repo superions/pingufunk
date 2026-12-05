@@ -1,0 +1,144 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import {
+  checkLoginRateLimit,
+  clearLoginFailures,
+  createUiSessionToken,
+  getUiAuthConfig,
+  recordLoginFailure,
+  resetLoginRateLimitsForTest,
+  sanitizeNextPath,
+  UI_SESSION_COOKIE_NAME,
+  UI_SESSION_TTL_SECONDS,
+  verifyUiPassword,
+  verifyUiSessionToken,
+} from "./ui-auth";
+import { proxy } from "@/proxy";
+
+describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    delete process.env.PINGUFUNK_UI_PASSWORD;
+    delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
+    resetLoginRateLimitsForTest();
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop()!;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stays disabled by default and passes all UI & API traffic through", async () => {
+    expect(await getUiAuthConfig()).toEqual({ state: "disabled" });
+    const homeRes = await proxy(new NextRequest("http://localhost:3000/"));
+    expect(homeRes.status).toBe(200);
+    const apiRes = await proxy(new NextRequest("http://localhost:3000/api/settings"));
+    expect(apiRes.status).toBe(200);
+  });
+
+  it("signs, validates, and rejects tampered/expired/wrong-secret session tokens", () => {
+    const now = 1_800_000_000_000;
+    const token = createUiSessionToken("correct-horse-battery", now);
+    expect(verifyUiSessionToken(token, "correct-horse-battery", now + 1000)).toBe(true);
+    expect(verifyUiSessionToken(token, "wrong-password", now + 1000)).toBe(false);
+    expect(verifyUiSessionToken(`${token}tampered`, "correct-horse-battery", now + 1000)).toBe(
+      false
+    );
+    expect(
+      verifyUiSessionToken(
+        token,
+        "correct-horse-battery",
+        now + (UI_SESSION_TTL_SECONDS + 10) * 1000
+      )
+    ).toBe(false);
+    expect(verifyUiPassword("correct-horse-battery", "correct-horse-battery")).toBe(true);
+    expect(verifyUiPassword("wrong", "correct-horse-battery")).toBe(false);
+  });
+
+  it("protects UI pages and UI APIs when PINGUFUNK_UI_PASSWORD_FILE is set while keeping Arr/health exempt", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "pf-ui-auth-"));
+    tempDirs.push(dir);
+    const secretFile = path.join(dir, "ui-pass.secret");
+    await fs.writeFile(secretFile, "super-secret-ui-pass\n", "utf8");
+    process.env.PINGUFUNK_UI_PASSWORD_FILE = secretFile;
+
+    // Unauthenticated UI page redirects to /login with safe next query.
+    const showsRes = await proxy(new NextRequest("http://localhost:3000/shows?type=movies"));
+    expect(showsRes.status).toBe(307);
+    expect(showsRes.headers.get("location")).toBe(
+      "http://localhost:3000/login?next=%2Fshows%3Ftype%3Dmovies"
+    );
+
+    // Unauthenticated UI APIs return 401.
+    for (const apiPath of ["/api/settings", "/api/downloads", "/api/events"]) {
+      const res = await proxy(new NextRequest(`http://localhost:3000${apiPath}`));
+      expect(res.status).toBe(401);
+    }
+
+    // Valid session cookie unlocks both pages and UI APIs.
+    const token = createUiSessionToken("super-secret-ui-pass");
+    const authedApi = await proxy(
+      new NextRequest("http://localhost:3000/api/settings", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token}` },
+      })
+    );
+    expect(authedApi.status).toBe(200);
+
+    // Arr & health contracts stay completely unaffected by UI auth.
+    for (const exempt of [
+      "/api/newznab?t=caps",
+      "/api/newznab/api?t=caps",
+      "/api?mode=version",
+      "/api/download?mode=queue",
+      "/api/health",
+      "/login",
+      "/api/auth/session",
+    ]) {
+      const res = await proxy(new NextRequest(`http://localhost:3000${exempt}`));
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it("fails closed with 503 when PINGUFUNK_UI_PASSWORD configuration is invalid or conflicting", async () => {
+    process.env.PINGUFUNK_UI_PASSWORD = "direct-pass";
+    process.env.PINGUFUNK_UI_PASSWORD_FILE = "/nonexistent/ui-pass.secret";
+    expect(await getUiAuthConfig()).toEqual({ state: "misconfigured" });
+
+    const pageRes = await proxy(new NextRequest("http://localhost:3000/"));
+    expect(pageRes.status).toBe(503);
+    const apiRes = await proxy(new NextRequest("http://localhost:3000/api/settings"));
+    expect(apiRes.status).toBe(503);
+
+    // Health and Arr endpoints remain reachable even when UI auth is misconfigured.
+    const healthRes = await proxy(new NextRequest("http://localhost:3000/api/health"));
+    expect(healthRes.status).toBe(200);
+    const newznabRes = await proxy(new NextRequest("http://localhost:3000/api/newznab?t=caps"));
+    expect(newznabRes.status).toBe(200);
+  });
+
+  it("throttles repeated login failures and clears the window after success", () => {
+    const now = 1_800_000_000_000;
+    for (let i = 0; i < 10; i++) {
+      expect(checkLoginRateLimit("10.0.0.5", now).allowed).toBe(true);
+      recordLoginFailure("10.0.0.5", now);
+    }
+    const blocked = checkLoginRateLimit("10.0.0.5", now + 1000);
+    expect(blocked.allowed).toBe(false);
+    if (!blocked.allowed) expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
+
+    clearLoginFailures("10.0.0.5");
+    expect(checkLoginRateLimit("10.0.0.5", now + 1000).allowed).toBe(true);
+  });
+
+  it("sanitizes post-login redirect paths against open redirects", () => {
+    expect(sanitizeNextPath("/downloads?tab=history")).toBe("/downloads?tab=history");
+    expect(sanitizeNextPath("//evil.example/phish")).toBe("/");
+    expect(sanitizeNextPath("/\\evil.example")).toBe("/");
+    expect(sanitizeNextPath("https://evil.example")).toBe("/");
+    expect(sanitizeNextPath("/login?next=/")).toBe("/");
+    expect(sanitizeNextPath("/api/settings")).toBe("/");
+  });
+});

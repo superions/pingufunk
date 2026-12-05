@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { writesEnabled } from "@/lib/write-gate";
 import { loadGeneratedRulesets } from "@/matching/rulesets";
 
@@ -19,6 +20,8 @@ export async function GET() {
 
 // POST /api/rulesets - Update a ruleset
 export async function POST(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   if (!writesEnabled()) {
     return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
   }
@@ -51,6 +54,8 @@ export async function POST(request: NextRequest) {
 
 // DELETE /api/rulesets - Delete a ruleset
 export async function DELETE(request: NextRequest) {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
   if (!writesEnabled()) {
     return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
   }

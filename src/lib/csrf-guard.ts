@@ -1,0 +1,114 @@
+import { NextRequest, NextResponse } from "next/server";
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function firstHeaderValue(value: string | null): string | null {
+  if (!value) return null;
+  const first = value.split(",")[0]?.trim() ?? "";
+  return first.length > 0 ? first : null;
+}
+
+function parseHttpOrigin(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function buildAllowedOrigins(request: NextRequest): Set<string> {
+  const allowed = new Set<string>();
+
+  const nextOrigin = parseHttpOrigin(request.nextUrl.origin);
+  if (nextOrigin) allowed.add(nextOrigin);
+
+  const forwardedProto = firstHeaderValue(request.headers.get("x-forwarded-proto"))?.toLowerCase();
+  const protos = new Set<string>();
+  if (forwardedProto === "http" || forwardedProto === "https") {
+    protos.add(`${forwardedProto}:`);
+  }
+  if (request.nextUrl.protocol === "http:" || request.nextUrl.protocol === "https:") {
+    protos.add(request.nextUrl.protocol);
+  }
+  if (protos.size === 0) {
+    protos.add("http:");
+    protos.add("https:");
+  }
+
+  const hosts = [
+    firstHeaderValue(request.headers.get("host")),
+    firstHeaderValue(request.headers.get("x-forwarded-host")),
+    request.nextUrl.host || null,
+  ].filter((host): host is string => Boolean(host));
+
+  for (const host of hosts) {
+    for (const proto of protos) {
+      const origin = parseHttpOrigin(`${proto}//${host}`);
+      if (origin) allowed.add(origin);
+    }
+  }
+
+  const publicUrl = process.env.PINGUFUNK_PUBLIC_URL?.trim();
+  if (publicUrl) {
+    const publicOrigin = parseHttpOrigin(publicUrl);
+    if (publicOrigin) allowed.add(publicOrigin);
+  }
+
+  return allowed;
+}
+
+/**
+ * Determine whether a browser-supplied Origin/Referer URL matches the active request host
+ * or the explicitly configured PINGUFUNK_PUBLIC_URL.
+ */
+export function isAllowedOrigin(candidateUrl: string, request: NextRequest): boolean {
+  const candidateOrigin = parseHttpOrigin(candidateUrl);
+  if (!candidateOrigin) return false;
+  return buildAllowedOrigins(request).has(candidateOrigin);
+}
+
+/**
+ * Default-active CSRF origin guard for mutating Web-UI API routes.
+ * - Rejects `Sec-Fetch-Site: cross-site` immediately with 403.
+ * - When `Origin` or `Referer` is present, requires an exact origin match against
+ *   the request Host / X-Forwarded-Host / PINGUFUNK_PUBLIC_URL.
+ * - Direct server/CLI calls without browser origin headers remain permitted.
+ */
+export function checkCsrfOrigin(request: NextRequest): NextResponse | null {
+  if (!MUTATING_METHODS.has(request.method.toUpperCase())) {
+    return null;
+  }
+
+  const fetchSite = request.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (fetchSite === "cross-site") {
+    return NextResponse.json(
+      { error: "Cross-site request blocked" },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const origin = request.headers.get("origin")?.trim();
+  if (origin) {
+    if (!isAllowedOrigin(origin, request)) {
+      return NextResponse.json(
+        { error: "Cross-origin request blocked" },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    return null;
+  }
+
+  const referer = request.headers.get("referer")?.trim();
+  if (referer) {
+    if (!isAllowedOrigin(referer, request)) {
+      return NextResponse.json(
+        { error: "Cross-origin referer blocked" },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+  }
+
+  return null;
+}

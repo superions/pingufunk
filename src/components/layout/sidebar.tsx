@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { Brand } from "@/components/brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -12,6 +13,7 @@ import {
   Settings,
   Wand2,
   FileSearch,
+  LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +52,42 @@ interface SidebarProps {
 
 export function Sidebar({ className }: SidebarProps) {
   const pathname = usePathname();
+  const [canLogout, setCanLogout] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  useEffect(() => {
+    if (pathname === "/login") return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/auth/session", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { enabled?: boolean; authenticated?: boolean };
+        if (!cancelled) {
+          setCanLogout(Boolean(data.enabled && data.authenticated));
+        }
+      } catch {
+        // Ignore transient session lookup failures; proxy enforces auth server-side.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
+
+  if (pathname === "/login") {
+    return null;
+  }
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      window.location.assign("/login");
+    }
+  };
 
   return (
     <aside
@@ -94,6 +132,25 @@ export function Sidebar({ className }: SidebarProps) {
           </div>
         ))}
       </nav>
+
+      {canLogout && (
+        <div className="p-2 border-t border-border">
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            disabled={loggingOut}
+            className={cn(
+              "w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-left text-sm",
+              "text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+            )}
+          >
+            <LogOut className="w-5 h-5 flex-shrink-0" />
+            <span className="whitespace-nowrap opacity-0 group-hover:opacity-100 lg:opacity-100 transition-opacity">
+              Abmelden
+            </span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

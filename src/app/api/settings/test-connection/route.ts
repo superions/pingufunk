@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import {
   CredentialConfigurationError,
   credentialOverride,
@@ -139,6 +140,9 @@ async function testSrgSsr(signal: AbortSignal): Promise<{ ok: boolean; detail: s
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (csrfBlocked) return csrfBlocked;
+
   let rawBody: unknown;
   try {
     rawBody = await request.json();

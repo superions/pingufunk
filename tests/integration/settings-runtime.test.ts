@@ -509,6 +509,202 @@ for (const provider of backends) {
       delete process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE;
     }
 
+    // --- E5.1: CSRF origin guard on mutating routes + optional Web-UI auth flow ---
+    const { DELETE: clearCache } = await import("../../src/app/api/cache/route");
+    const crossSiteSettings = await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "https://evil.example",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ key: "matching.strategy", value: "strict" }),
+      })
+    );
+    expect(crossSiteSettings.status).toBe(403);
+
+    const crossSiteCache = await clearCache(
+      new NextRequest("http://localhost:3000/api/cache", {
+        method: "DELETE",
+        headers: {
+          Host: "localhost:3000",
+          "Sec-Fetch-Site": "cross-site",
+        },
+      })
+    );
+    expect(crossSiteCache.status).toBe(403);
+
+    const sameOriginCache = await clearCache(
+      new NextRequest("http://localhost:3000/api/cache", {
+        method: "DELETE",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Sec-Fetch-Site": "same-origin",
+        },
+      })
+    );
+    expect(sameOriginCache.status).toBe(200);
+
+    const { POST: authLogin } = await import("../../src/app/api/auth/login/route");
+    const { POST: authLogout } = await import("../../src/app/api/auth/logout/route");
+    const { GET: authSession } = await import("../../src/app/api/auth/session/route");
+    const { resetLoginRateLimitsForTest, UI_SESSION_COOKIE_NAME } =
+      await import("../../src/lib/ui-auth");
+    const { writeFile, mkdtemp, rm } = await import("node:fs/promises");
+    const authDir = await mkdtemp(path.join(tmpdir(), "pf-e51-auth-"));
+    try {
+      const passFile = path.join(authDir, "ui-pass.secret");
+      await writeFile(passFile, "e51-integration-secret", "utf8");
+      process.env.PINGUFUNK_UI_PASSWORD_FILE = passFile;
+
+      const settingsWithAuthHeader = await GET(
+        new NextRequest("http://localhost:3000/api/settings")
+      );
+      expect(settingsWithAuthHeader.headers.get("X-Pingufunk-Ui-Auth-Status")).toBe("present");
+
+      const badLogin = await authLogin(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          method: "POST",
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ password: "wrong-password" }),
+        })
+      );
+      expect(badLogin.status).toBe(401);
+
+      const goodLogin = await authLogin(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          method: "POST",
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ password: "e51-integration-secret" }),
+        })
+      );
+      expect(goodLogin.status).toBe(200);
+      const setCookie = goodLogin.headers.get("set-cookie") ?? "";
+      expect(setCookie).toContain(`${UI_SESSION_COOKIE_NAME}=`);
+      expect(setCookie.toLowerCase()).toContain("httponly");
+      const cookiePair = setCookie.split(";")[0];
+
+      const authedSession = await authSession(
+        new NextRequest("http://localhost:3000/api/auth/session", {
+          headers: { Cookie: cookiePair },
+        })
+      );
+      expect(await authedSession.json()).toMatchObject({
+        enabled: true,
+        authenticated: true,
+        status: "present",
+      });
+
+      const logoutRes = await authLogout(
+        new NextRequest("http://localhost:3000/api/auth/logout", {
+          method: "POST",
+          headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+        })
+      );
+      expect(logoutRes.status).toBe(200);
+      expect(logoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
+    } finally {
+      delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
+      delete process.env.PINGUFUNK_UI_PASSWORD;
+      resetLoginRateLimitsForTest();
+      await rm(authDir, { recursive: true, force: true });
+    }
+
+    // --- E5.2: Notification settings, deduplicated expiry alerts & non-blocking failure webhooks ---
+    const { notifyDownloadFailed, notifyExpiringSoonItems } =
+      await import("../../src/lib/notifications");
+    const { POST: testNotificationRoute } =
+      await import("../../src/app/api/notifications/test/route");
+    const httpMod = await import("node:http");
+    const receivedWebhooks: Array<{
+      headers: Record<string, string | string[] | undefined>;
+      body: string;
+    }> = [];
+    const webhookServer = httpMod.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => {
+        receivedWebhooks.push({
+          headers: req.headers,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => webhookServer.listen(0, "127.0.0.1", resolve));
+    const webhookAddr = webhookServer.address();
+    const webhookPort = typeof webhookAddr === "object" && webhookAddr ? webhookAddr.port : 0;
+    try {
+      process.env.PINGUFUNK_WEBHOOK_URL = `http://127.0.0.1:${webhookPort}/notify`;
+      process.env.PINGUFUNK_WEBHOOK_TOKEN = "e52-token-secret";
+
+      const saveNotifSettings = await POST(
+        new NextRequest("http://localhost:3000/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            "notifications.format": "gotify",
+            "notifications.onDownloadFailed": "true",
+            "notifications.onExpiringSoon": "true",
+            "notifications.expiringDays": "5",
+          }),
+        })
+      );
+      expect(saveNotifSettings.status).toBe(200);
+
+      const testWebhookRes = await testNotificationRoute(
+        new NextRequest("http://localhost:3000/api/notifications/test", {
+          method: "POST",
+          headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+        })
+      );
+      expect(testWebhookRes.status).toBe(200);
+      expect(receivedWebhooks).toHaveLength(1);
+      expect(receivedWebhooks[0].headers["x-gotify-key"]).toBe("e52-token-secret");
+
+      // Expiry deduplication across two runs persisted in Config["internal.notifications.sent"].
+      const expiringItem = {
+        dedupKey: "movie:888999",
+        title: "Diagnose Film",
+        mediaType: "movie" as const,
+        availableUntil: "2026-12-10T12:00:00.000Z",
+        remainingDays: 2,
+      };
+      const firstRun = await notifyExpiringSoonItems([expiringItem]);
+      const secondRun = await notifyExpiringSoonItems([expiringItem]);
+      expect(firstRun).toEqual({ sentCount: 1, skippedDuplicates: 0 });
+      expect(secondRun).toEqual({ sentCount: 0, skippedDuplicates: 1 });
+      expect(receivedWebhooks).toHaveLength(2);
+
+      // Deduplication state must stay hidden from /api/settings.
+      const settingsPayload = await (
+        await GET(new NextRequest("http://localhost:3000/api/settings"))
+      ).json();
+      expect(settingsPayload["internal.notifications.sent"]).toBeUndefined();
+
+      // Failed webhook delivery must never throw or disrupt download worker persistence.
+      const failedDelivery = await notifyDownloadFailed(
+        { title: "Fehlgeschlagene Folge", category: "sonarr", error: "HTTP 503" },
+        async () => new Response("Unavailable", { status: 503 })
+      );
+      expect(failedDelivery).toBe(false);
+    } finally {
+      delete process.env.PINGUFUNK_WEBHOOK_URL;
+      delete process.env.PINGUFUNK_WEBHOOK_TOKEN;
+      await new Promise<void>((resolve) => webhookServer.close(() => resolve()));
+    }
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();
