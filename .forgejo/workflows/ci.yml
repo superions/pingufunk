@@ -87,7 +87,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # Container smoke scripts run with pure Node built-ins (xml2js falls back to the built
+      # Container smoke scripts run with pure Node built-ins (fast-xml-parser falls back to the built
       # migrator image), avoiding a redundant host yarn install and avoiding a 275 MB tar
       # save/upload/download/load roundtrip between build and GHCR publish.
       - name: Verify runner tools

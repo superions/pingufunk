@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseStringPromise } from "xml2js";
+import { parseNewznabXml } from "@/lib/xml";
 import { NextRequest } from "next/server";
 import type { ApiResultItem, TvdbData, Ruleset } from "@/types";
 import { MatchingStrategy } from "@/types";
@@ -125,19 +125,15 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
     vi.stubGlobal("fetch", fetch);
     const xml = await fetchSearchResultsForRssSync(50, 0);
     expect(xml).toContain('total="2"');
-    const parsed = await parseStringPromise(xml);
-    const rssItems = parsed.rss.channel[0].item;
-    const north = rssItems.find((item: { title: string[] }) =>
-      item.title[0].startsWith("Nordfall.")
-    );
-    const south = rssItems.find((item: { title: string[] }) =>
-      item.title[0].startsWith("Suedfall.")
-    );
-    expect(north.title[0]).toContain("GERMAN");
-    expect(north["newznab:attr"]).toContainEqual({ $: { name: "tvdbid", value: "42" } });
-    expect(south["newznab:attr"]).toContainEqual({ $: { name: "tvdbid", value: "43" } });
+    const parsed = parseNewznabXml(xml);
+    const rssItems = parsed.rss.channel.item ?? [];
+    const north = rssItems.find((item) => item.title.startsWith("Nordfall."))!;
+    const south = rssItems.find((item) => item.title.startsWith("Suedfall."))!;
+    expect(north.title).toContain("GERMAN");
+    expect(north["newznab:attr"]).toContainEqual({ "@_name": "tvdbid", "@_value": "42" });
+    expect(south["newznab:attr"]).toContainEqual({ "@_name": "tvdbid", "@_value": "43" });
     const nzb = await getNzb(
-      new NextRequest(new URL(north.enclosure[0].$.url, "http://localhost"))
+      new NextRequest(new URL(north.enclosure["@_url"], "http://localhost"))
     );
     expect(nzb.status).toBe(200);
     expect(parseNzbContent(await nzb.text())?.url).toBe(

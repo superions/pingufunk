@@ -56,25 +56,21 @@ export function Sidebar({ className }: SidebarProps) {
   return (
     <aside
       className={cn(
-        "flex flex-col bg-card border-r border-border h-full",
-        // Desktop: full sidebar
-        "lg:w-60",
-        // Tablet: icons only, expand on hover
-        "md:w-16 md:hover:w-60 md:transition-all md:duration-300 md:overflow-hidden",
-        // Mobile: hidden (handled by mobile-nav)
-        "hidden md:flex",
+        "group flex flex-col bg-card border-r border-border h-full shrink-0",
+        // Compact desktop width: icons only, expand on hover; wide desktop: full sidebar
+        "w-16 hover:w-60 transition-all duration-300 overflow-hidden lg:w-60",
         className
       )}
     >
       {/* Logo */}
       <div className="p-4 border-b border-border">
         <Link href="/" className="flex items-center gap-3">
-          <Brand wordmarkClassName="md:opacity-0 md:group-hover:opacity-100 lg:opacity-100 transition-opacity" />
+          <Brand wordmarkClassName="opacity-0 group-hover:opacity-100 lg:opacity-100 transition-opacity" />
         </Link>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-2 space-y-4 overflow-y-auto group">
+      <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
         {navGroups.map((group, groupIndex) => (
           <div key={groupIndex} className="space-y-1">
             {groupIndex > 0 && <div className="h-px bg-border mx-2 my-2" />}
@@ -91,7 +87,7 @@ export function Sidebar({ className }: SidebarProps) {
                   )}
                 >
                   <item.icon className="w-5 h-5 flex-shrink-0" />
-                  <span className="whitespace-nowrap md:opacity-0 md:group-hover:opacity-100 lg:opacity-100 transition-opacity">
+                  <span className="whitespace-nowrap opacity-0 group-hover:opacity-100 lg:opacity-100 transition-opacity">
                     {item.label}
                   </span>
                 </Link>
@@ -103,6 +99,3 @@ export function Sidebar({ className }: SidebarProps) {
     </aside>
   );
 }
-
-export { navGroups };
-export type { NavItem };

@@ -86,12 +86,23 @@ async function waitReady(timeoutMs = 30_000) {
 
 async function parseXml(xml) {
   try {
-    const { parseStringPromise } = await import("xml2js");
-    return await parseStringPromise(xml);
+    const { XMLParser } = await import("fast-xml-parser");
+    return new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: "@_",
+      textNodeName: "#text",
+      parseTagValue: false,
+      parseAttributeValue: false,
+      isArray: (_tagName, jpath) =>
+        jpath === "rss.channel.item" ||
+        jpath === "rss.channel.item.newznab:attr" ||
+        jpath === "caps.categories.category" ||
+        jpath === "caps.categories.category.subcat",
+    }).parse(xml);
   } catch (error) {
     if (error?.code !== "ERR_MODULE_NOT_FOUND" || !migratorImage) throw error;
     const code =
-      'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",(c)=>{s+=c;});process.stdin.on("end",async()=>{const {parseStringPromise}=await import("xml2js");console.log(JSON.stringify(await parseStringPromise(s)));});';
+      'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",(c)=>{s+=c;});process.stdin.on("end",async()=>{const {XMLParser}=await import("fast-xml-parser");const p=new XMLParser({ignoreAttributes:false,attributeNamePrefix:"@_",textNodeName:"#text",parseTagValue:false,parseAttributeValue:false,isArray:(_,j)=>["rss.channel.item","rss.channel.item.newznab:attr","caps.categories.category","caps.categories.category.subcat"].includes(j)});console.log(JSON.stringify(p.parse(s)));});';
     return JSON.parse(
       run(
         ["run", "--rm", "-i", "--network", "none", "--entrypoint", "node", migratorImage, "--input-type=module", "-e", code],
@@ -109,7 +120,7 @@ if (!health || health.liveness !== "alive" || health.schema?.ready !== true || h
 
 // 2. Newznab caps & search -> NZB
 const caps = await parseXml(curl("http://localhost:6767/api/newznab?t=caps"));
-const categoryIds = (caps.caps?.categories?.[0]?.category ?? []).map((c) => c.$?.id);
+const categoryIds = (caps.caps?.categories?.category ?? []).map((c) => c["@_id"]);
 if (!categoryIds.includes("2000") || !categoryIds.includes("5000")) {
   throw new Error("Fast smoke Newznab caps missing 2000/5000");
 }
@@ -119,8 +130,8 @@ curl(
   JSON.stringify({ "matching.minDuration": "0", "download.quality": "all", "download.convertToMkv": "false" })
 );
 const rss = await parseXml(curl("http://localhost:6767/api/newznab?t=search&q=Synthetic&limit=1"));
-const item = rss.rss?.channel?.[0]?.item?.[0];
-const nzbUrl = item?.enclosure?.[0]?.$?.url;
+const item = rss.rss?.channel?.item?.[0];
+const nzbUrl = item?.enclosure?.["@_url"];
 if (!nzbUrl) throw new Error("Fast smoke Newznab search missing enclosure");
 const nzbBody = curl(nzbUrl);
 

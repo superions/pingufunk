@@ -16,7 +16,16 @@ services:
       - "6767:6767"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:6767/api/health?mode=ready"]
+      test:
+        [
+          "CMD",
+          "curl",
+          "--fail",
+          "--silent",
+          "--max-time",
+          "8",
+          "http://localhost:6767/api/health?mode=ready",
+        ]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -24,7 +33,7 @@ services:
 
   # Radarr for testing movie integration
   radarr:
-    image: lscr.io/linuxserver/radarr:latest
+    image: ghcr.io/linuxserver/radarr:latest
     container_name: radarr
     environment:
       - PUID=1000
@@ -40,7 +49,7 @@ services:
 
   # Sonarr for testing TV show integration
   sonarr:
-    image: lscr.io/linuxserver/sonarr:latest
+    image: ghcr.io/linuxserver/sonarr:latest
     container_name: sonarr
     environment:
       - PUID=1000
@@ -56,7 +65,7 @@ services:
 
   # Prowlarr indexer manager
   prowlarr:
-    image: lscr.io/linuxserver/prowlarr:latest
+    image: ghcr.io/linuxserver/prowlarr:latest
     container_name: prowlarr
     environment:
       - PUID=1000

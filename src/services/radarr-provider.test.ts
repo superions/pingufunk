@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { parseStringPromise } from "xml2js";
+import { parseNewznabXml } from "@/lib/xml";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { mp4RangeResponse, syntheticMp4 } from "@/lib/__fixtures__/mp4";
 
@@ -97,12 +97,12 @@ it("carries Radarr 7 API-v3 goals through real movie RSS enrichment and NZB with
   const result = await getRss(request());
   expect(result.status).toBe(200);
   const xml = await result.text();
-  const rss = await parseStringPromise(xml);
-  const items = rss.rss.channel[0].item;
+  const rss = parseNewznabXml(xml);
+  const items = rss.rss.channel.item ?? [];
   expect(items).toHaveLength(1);
-  expect(items[0].title[0]).toContain("Beispielfilm.2001.GERMAN.720p");
-  expect(items[0]["newznab:attr"]).toContainEqual({ $: { name: "tmdbid", value: "42" } });
-  const response = await getNzb(new NextRequest(items[0].enclosure[0].$.url));
+  expect(items[0].title).toContain("Beispielfilm.2001.GERMAN.720p");
+  expect(items[0]["newznab:attr"]).toContainEqual({ "@_name": "tmdbid", "@_value": "42" });
+  const response = await getNzb(new NextRequest(items[0].enclosure["@_url"]));
   expect(parseNzbContent(await response.text())?.url).toBe(media);
   expect(await getRadarrMovie(42, null, new HttpRequestBudget())).toMatchObject({
     tmdbId: 42,

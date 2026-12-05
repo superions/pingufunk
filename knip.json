@@ -1,0 +1,14 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "prisma/legacy/sqlite/prisma.config.ts",
+    "scripts/**/*.{mjs,ts}",
+    "tests/fixtures/**/*.{mjs,ts}"
+  ],
+  "project": ["src/**/*.{ts,tsx,css}", "scripts/**/*.{mjs,ts}", "tests/**/*.{mjs,ts}"],
+  "prisma": false,
+  "ignoreDependencies": ["@prisma/client", "lint-staged", "oxlint", "oxlint-tsgolint"],
+  "ignoreBinaries": ["xz"],
+  "ignoreUnresolved": ["^/qa/"],
+  "exclude": ["exports", "types", "enumMembers"]
+}

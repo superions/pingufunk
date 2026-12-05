@@ -1,44 +1,83 @@
 #!/usr/bin/env node
 /**
  * Data Validation Script
- * Validates shows.json and rulesets.json against their JSON schemas
- * and checks regex pattern validity
+ * Validates youtube-sources.json, shows.json, and rulesets.json against strict Zod schemas
+ * and checks duplicate IDs and regex pattern validity.
  */
 
-import Ajv, { type AnySchema } from "ajv";
-import addFormats from "ajv-formats";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { youtubeRegistrySchema } from "../src/lib/youtube-catalogue.ts";
+import { z } from "zod";
 import { mediathekProgrammeBindingSchema } from "../src/lib/mediathek-programme.ts";
+import { youtubeRegistrySchema } from "../src/lib/youtube-catalogue.ts";
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 const DATA_DIR = path.join(ROOT_DIR, "data");
-const SCHEMAS_DIR = path.join(ROOT_DIR, ".github", "schemas");
 
 interface ValidationResult {
   valid: boolean;
   errors: string[];
 }
 
-interface Ruleset {
-  id: number;
-  mediaId: number;
-  topic: string;
-  filters: string;
-  titleRegexRules: string;
-  episodeRegex: string | null;
-  seasonRegex: string | null;
-  media: {
-    media_tvdbId: number;
-  };
-}
+const episodeSchema = z
+  .object({
+    name: z.string(),
+    seasonNumber: z.number().int().min(0),
+    episodeNumber: z.number().int().min(0),
+    aired: z.iso.date().nullable(),
+    runtime: z.number().min(0).nullable().optional(),
+  })
+  .strict();
 
-interface Show {
-  tvdbId: number;
-  name: string;
-  mediathekProgrammes?: unknown;
-}
+const showSchema = z
+  .object({
+    tvdbId: z.number().int().min(1),
+    name: z.string().min(1),
+    germanName: z.string().nullable(),
+    aliases: z.array(z.string()),
+    mediathekProgrammes: mediathekProgrammeBindingSchema.array().max(100).optional(),
+    episodes: z.array(episodeSchema),
+  })
+  .strict();
+
+const showsFileSchema = z.array(showSchema);
+
+const rulesetMediaSchema = z
+  .object({
+    media_id: z.number().int().min(1),
+    media_name: z.string().min(1),
+    media_type: z.enum(["show", "movie"]),
+    media_tvdbId: z.number().int().min(1).nullable(),
+    media_tmdbId: z.number().int().nullable().optional(),
+    media_imdbId: z.string().nullable().optional(),
+  })
+  .strict();
+
+const rulesetSchema = z
+  .object({
+    id: z.number().int().min(1),
+    mediaId: z.number().int().min(1),
+    topic: z.string().min(1),
+    priority: z.number().int().min(0),
+    filters: z.string(),
+    titleRegexRules: z.string(),
+    episodeRegex: z.string().nullable(),
+    seasonRegex: z.string().nullable(),
+    matchingStrategy: z.enum([
+      "SeasonAndEpisodeNumber",
+      "ItemTitleIncludes",
+      "ItemTitleExact",
+      "ItemTitleEqualsAirdate",
+      "ByAbsoluteEpisodeNumber",
+    ]),
+    media: rulesetMediaSchema,
+  })
+  .strict();
+
+const rulesetsFileSchema = z.array(rulesetSchema);
+
+type Show = z.infer<typeof showSchema>;
+type Ruleset = z.infer<typeof rulesetSchema>;
 
 interface Filter {
   type: string;
@@ -50,29 +89,29 @@ interface TitleRegexRule {
   pattern?: string;
 }
 
-// Initialize AJV with formats
-const ajv = new Ajv({ allErrors: true, strict: false });
-addFormats(ajv);
-
-function loadJson<T>(filePath: string): T {
+function loadJson(filePath: string): unknown {
   const content = fs.readFileSync(filePath, "utf-8");
-  return JSON.parse(content) as T;
+  return JSON.parse(content);
 }
 
-function validateJsonSchema(data: unknown, schemaPath: string, dataName: string): ValidationResult {
-  const schema = loadJson<AnySchema>(schemaPath);
-  const validate = ajv.compile(schema);
-  const valid = validate(data);
+function formatZodPath(issuePath: readonly PropertyKey[]): string {
+  if (issuePath.length === 0) return "(root)";
+  return "/" + issuePath.map((segment) => String(segment)).join("/");
+}
 
-  if (!valid && validate.errors) {
-    const errors = validate.errors.map((err) => {
-      const path = err.instancePath || "(root)";
-      return `${dataName}${path}: ${err.message}`;
-    });
+function validateWithZod<T>(
+  data: unknown,
+  schema: z.ZodType<T>,
+  dataName: string
+): ValidationResult & { data?: T } {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    const errors = result.error.issues.map(
+      (issue) => `${dataName}${formatZodPath(issue.path)}: ${issue.message}`
+    );
     return { valid: false, errors };
   }
-
-  return { valid: true, errors: [] };
+  return { valid: true, errors: [], data: result.data };
 }
 
 function validateRegexPattern(pattern: string, context: string): string | null {
@@ -202,32 +241,20 @@ async function main(): Promise<void> {
   // Validate shows.json
   console.log("Validating shows.json...");
   const showsPath = path.join(DATA_DIR, "shows.json");
-  const showsSchemaPath = path.join(SCHEMAS_DIR, "shows.schema.json");
 
   if (fs.existsSync(showsPath)) {
-    const shows = loadJson<Show[]>(showsPath);
-    for (const show of shows) {
-      if (
-        !mediathekProgrammeBindingSchema
-          .array()
-          .max(100)
-          .optional()
-          .safeParse(show.mediathekProgrammes).success
-      ) {
-        hasErrors = true;
-        allErrors.push(`shows.json: invalid programme binding for TVDB ${show.tvdbId}`);
-      }
-    }
+    const rawShows = loadJson(showsPath);
 
-    // Schema validation
-    const showsSchemaResult = validateJsonSchema(shows, showsSchemaPath, "shows.json");
+    // Schema validation (includes strict mediathekProgrammes validation)
+    const showsSchemaResult = validateWithZod(rawShows, showsFileSchema, "shows.json");
     if (!showsSchemaResult.valid) {
       allErrors.push(...showsSchemaResult.errors);
       hasErrors = true;
     }
 
     // Duplicate check
-    const showsDuplicateResult = checkDuplicateShowIds(shows);
+    const showsForDuplicates = Array.isArray(rawShows) ? (rawShows as Show[]) : [];
+    const showsDuplicateResult = checkDuplicateShowIds(showsForDuplicates);
     if (!showsDuplicateResult.valid) {
       allErrors.push(...showsDuplicateResult.errors);
       hasErrors = true;
@@ -242,27 +269,28 @@ async function main(): Promise<void> {
   // Validate rulesets.json
   console.log("\nValidating rulesets.json...");
   const rulesetsPath = path.join(DATA_DIR, "rulesets.json");
-  const rulesetsSchemaPath = path.join(SCHEMAS_DIR, "rulesets.schema.json");
 
   if (fs.existsSync(rulesetsPath)) {
-    const rulesets = loadJson<Ruleset[]>(rulesetsPath);
+    const rawRulesets = loadJson(rulesetsPath);
 
     // Schema validation
-    const rulesetsSchemaResult = validateJsonSchema(rulesets, rulesetsSchemaPath, "rulesets.json");
+    const rulesetsSchemaResult = validateWithZod(rawRulesets, rulesetsFileSchema, "rulesets.json");
     if (!rulesetsSchemaResult.valid) {
       allErrors.push(...rulesetsSchemaResult.errors);
       hasErrors = true;
     }
 
+    const rulesetsForChecks = Array.isArray(rawRulesets) ? (rawRulesets as Ruleset[]) : [];
+
     // Duplicate check
-    const rulesetsDuplicateResult = checkDuplicateIds(rulesets);
+    const rulesetsDuplicateResult = checkDuplicateIds(rulesetsForChecks);
     if (!rulesetsDuplicateResult.valid) {
       allErrors.push(...rulesetsDuplicateResult.errors);
       hasErrors = true;
     }
 
     // Regex validation
-    const regexResult = validateRulesetRegexPatterns(rulesets);
+    const regexResult = validateRulesetRegexPatterns(rulesetsForChecks);
     if (!regexResult.valid) {
       allErrors.push(...regexResult.errors);
       hasErrors = true;

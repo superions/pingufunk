@@ -37,7 +37,7 @@ jobs:
           fetch-depth: 1
 
       # The host builder keeps its cache across jobs; image tags are run-owned.
-      # Smoke scripts run with pure Node built-ins (xml2js falls back to migrator image),
+      # Smoke scripts run with pure Node built-ins (fast-xml-parser falls back to migrator image),
       # avoiding a redundant host yarn install in this container-only workflow.
       - name: Verify runner tools
         run: |

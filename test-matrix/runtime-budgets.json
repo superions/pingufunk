@@ -38,11 +38,19 @@
       "decision": "light-parallel wave 1"
     },
     {
+      "suite_id": "code.dead-code",
+      "baseline_ms": 1100,
+      "warn_budget_ms": 6000,
+      "strict_budget_ms": 12000,
+      "cost_center": "knip-6-dead-code",
+      "decision": "light-parallel wave 1"
+    },
+    {
       "suite_id": "data.validate",
       "baseline_ms": 220,
       "warn_budget_ms": 2500,
       "strict_budget_ms": 5000,
-      "cost_center": "ajv-zod-node26",
+      "cost_center": "zod-node26",
       "decision": "light-parallel wave 1"
     },
     {

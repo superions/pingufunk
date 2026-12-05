@@ -4,7 +4,18 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseStringPromise } from "xml2js";
+import { XMLParser } from "fast-xml-parser";
+
+const xmlParser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: "@_",
+  textNodeName: "#text",
+  parseTagValue: false,
+  parseAttributeValue: false,
+  isArray: (_tagName, jpath) =>
+    jpath === "rss.channel.item" || jpath === "rss.channel.item.newznab:attr",
+});
+const parseRssItems = (xml) => xmlParser.parse(xml)?.rss?.channel?.item ?? [];
 import {
   up,
   load,
@@ -181,7 +192,7 @@ async function releases(episode = numbers[0]) {
     `/api/newznab?t=tvsearch&tvdbid=2147483002&season=${season}&ep=${episode}`
   );
   assert.equal(response.status, 200);
-  return (await parseStringPromise(response.text)).rss.channel[0].item ?? [];
+  return parseRssItems(response.text);
 }
 function assertPreserved(before, after, legacyId) {
   assert.equal(after.settingsHash, before.settingsHash);
@@ -359,9 +370,9 @@ try {
     "/api/newznab?t=search&q=" + encodeURIComponent(paired ? "Whole Programme" : "Source Solstice")
   );
   assert.equal(neutralResponse.status, 200);
-  const neutralItems = (await parseStringPromise(neutralResponse.text)).rss.channel[0].item ?? [];
+  const neutralItems = parseRssItems(neutralResponse.text);
   assert(neutralItems.length > 0);
-  const neutralGuids = neutralItems.map((row) => row.guid[0]._);
+  const neutralGuids = neutralItems.map((row) => row.guid?.["#text"] ?? row.guid);
   await command({ name: "EpisodeSearch", episodeIds: targetIds });
   assert.equal((await history()).filter((row) => row.eventType === "grabbed").length, 0);
   assert.equal(jobs().jobs.length, 1);
@@ -527,7 +538,7 @@ try {
   if (paired) {
     // Native member searches may submit the same whole-programme NZB again.
     // The shared SAB owner must acknowledge its existing active job.
-    const enclosure = new URL(canonical[0].enclosure[0].$.url);
+    const enclosure = new URL(canonical[0].enclosure["@_url"]);
     const nzb = request(enclosure.pathname + enclosure.search);
     assert.equal(nzb.status, 200);
     const repeated = request("/api?mode=addfile&cat=sonarr", nzb.text);
@@ -535,13 +546,13 @@ try {
     assert.equal(JSON.parse(repeated.text).nzo_ids[0], pending.id);
     assert.equal(jobs().jobs.length, 2);
   }
-  assert(!neutralGuids.includes(canonical[0].guid[0]._));
+  assert(!neutralGuids.includes(canonical[0].guid?.["#text"] ?? canonical[0].guid));
   if (paired) {
     const second = await releases(3);
     assert.equal(second.length, 1);
     assert.deepEqual(second[0].guid, canonical[0].guid);
-    assert.equal(second[0].title[0], canonical[0].title[0]);
-    assert.equal(second[0].enclosure[0].$.url, canonical[0].enclosure[0].$.url);
+    assert.equal(second[0].title, canonical[0].title);
+    assert.equal(second[0].enclosure["@_url"], canonical[0].enclosure["@_url"]);
   }
   // The canonical positive proves warm media facts, so empty publisher results
   // cannot pass merely because a cold rendition is still awaiting its proof.
@@ -552,7 +563,7 @@ try {
   );
   assert.equal(publisherSearch.status, 200);
   assert.deepEqual(
-    (await parseStringPromise(publisherSearch.text)).rss.channel[0].item ?? [],
+    parseRssItems(publisherSearch.text),
     [],
     "publisher coordinates must not re-admit a rejected canonical scope"
   );

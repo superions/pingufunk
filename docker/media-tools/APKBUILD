@@ -1,6 +1,6 @@
 # Build a tracked APK so image scanners retain FFmpeg version/package coverage.
 pkgname=ffmpeg
-pkgver=9.0.2
+pkgver=9.1
 pkgrel=0
 pkgdesc="FFmpeg media tools for Pingufunk (no capture devices or RTSP)"
 url="https://ffmpeg.org/"
@@ -8,7 +8,7 @@ arch="x86_64 aarch64"
 license="GPL-3.0-or-later"
 makedepends="build-base pkgconf nasm openssl-dev x264-dev dav1d-dev zlib-dev"
 checkdepends="aom"
-_revision=946fcce07b6dcd0331c8cc609192aeff5e1924f8
+_revision=74e4393595cf2b5857f0da925c4e0dd74ea306e5
 source="ffmpeg-$pkgver.tar.gz::https://github.com/FFmpeg/FFmpeg/archive/$_revision.tar.gz"
 builddir="$srcdir/FFmpeg-$_revision"
 
@@ -74,5 +74,5 @@ package() {
 }
 
 sha512sums="
-48c07902a673a19ef5aa30096a3e48ce2f2a6e461cf5d206e370419af79fdf6397cb785a87eaed13c109e2ff7abbd1100f90cd82c7d3086f2a7517ed6bdef1da  ffmpeg-9.0.2.tar.gz
+3da7ef3bc60a9b981b2553466bf5eaeb0d30181a88cb3d08c9b6db758ba87fd970891f15ffc7737cd0bb6c4d0c67f09e0e43e7b9524c2d9ec99df077ee020b1f  ffmpeg-9.1.tar.gz
 "

@@ -17,7 +17,7 @@ import {
 } from "@/lib/newznab-taxonomy";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import type { MovieMatchResult } from "@/matching/pipeline";
-import { Builder } from "xml2js";
+import { buildXmlDocument } from "@/lib/xml";
 import { selectRenditions, itemForRendition, type QualityPreference } from "./rendition-quality";
 export type { QualityPreference } from "./rendition-quality";
 import type {
@@ -43,11 +43,6 @@ import {
   renditionSuffix,
   withoutSourceResolution,
 } from "./release-title";
-
-const XML_BUILDER = new Builder({
-  xmldec: { version: "1.0", encoding: "UTF-8" },
-  renderOpts: { pretty: false },
-});
 
 export { parseNewznabCategoryIds, isMovieCategoryRequest };
 
@@ -239,46 +234,49 @@ export function getEmptyRssResult(offset: number = 0): NewznabRss {
 export function serializeRss(rss: NewznabRss): string {
   const xmlObj = {
     rss: {
-      $: {
-        version: "2.0",
-        "xmlns:newznab": "http://www.newznab.com/DTD/2010/feeds/attributes/",
-      },
+      "@_version": "2.0",
+      "@_xmlns:newznab": "http://www.newznab.com/DTD/2010/feeds/attributes/",
       channel: {
         title: rss.channel.title,
         description: rss.channel.description,
         "newznab:response": {
-          $: {
-            offset: rss.channel.response.offset,
-            total: rss.channel.response.total,
-          },
+          "@_offset": rss.channel.response.offset,
+          "@_total": rss.channel.response.total,
         },
-        item: rss.channel.items.map((item) => ({
-          title: item.title,
-          guid: {
-            $: { isPermaLink: item.guid.isPermaLink },
-            _: item.guid.value,
-          },
-          link: item.link,
-          comments: item.comments,
-          pubDate: item.pubDate,
-          category: item.category,
-          description: item.description,
-          enclosure: {
-            $: {
-              url: appendIndexerApiKey(item.enclosure.url),
-              length: item.enclosure.length,
-              type: item.enclosure.type,
-            },
-          },
-          "newznab:attr": item.attributes.map((attr) => ({
-            $: { name: attr.name, value: attr.value },
-          })),
-        })),
+        ...(rss.channel.items.length > 0
+          ? {
+              item: rss.channel.items.map((item) => ({
+                title: item.title,
+                guid: {
+                  "@_isPermaLink": item.guid.isPermaLink,
+                  "#text": item.guid.value,
+                },
+                link: item.link,
+                comments: item.comments,
+                pubDate: item.pubDate,
+                category: item.category,
+                description: item.description,
+                enclosure: {
+                  "@_url": appendIndexerApiKey(item.enclosure.url),
+                  "@_length": item.enclosure.length,
+                  "@_type": item.enclosure.type,
+                },
+                ...(item.attributes.length > 0
+                  ? {
+                      "newznab:attr": item.attributes.map((attr) => ({
+                        "@_name": attr.name,
+                        "@_value": attr.value,
+                      })),
+                    }
+                  : {}),
+              })),
+            }
+          : {}),
       },
     },
   };
 
-  return XML_BUILDER.buildObject(xmlObj);
+  return buildXmlDocument(xmlObj);
 }
 
 /** Filter Newznab items against requested `cat=` IDs using exact parent↔child taxonomy rules. */

@@ -24,7 +24,7 @@ RUN abuild-keygen -a -n \
     && mkdir -p /media-package-keys \
     && (cp /root/.config/abuild/*.rsa.pub /etc/apk/keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /etc/apk/keys/) \
     && REPODEST=/packages abuild -F -r \
-    && cp /packages/build/$(apk --print-arch)/ffmpeg-9.0.2-r0.apk /ffmpeg.apk \
+    && cp /packages/build/$(apk --print-arch)/ffmpeg-9.1-r0.apk /ffmpeg.apk \
     && (cp /root/.config/abuild/*.rsa.pub /media-package-keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /media-package-keys/)
 
 # Explicit one-shot migration runner, built from the same schema and pinned CLI.

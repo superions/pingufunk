@@ -73,6 +73,20 @@
       "cleanup_isolation_rule": "Read-only --noEmit typecheck."
     },
     {
+      "id": "code.dead-code",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node node_modules/knip/bin/knip.js",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Detects orphaned source files, unused dependencies, unlisted packages, and broken imports via Knip.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only static module graph inspection."
+    },
+    {
       "id": "data.validate",
       "tier": "fast",
       "owner_domain": "quality",
@@ -162,7 +176,13 @@
       "id": "quality.code-change",
       "reason": "TypeScript/TSX source changes require static lint, format check, and typecheck.",
       "paths": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"],
-      "select_suites": ["lint.oxlint", "lint.type-aware", "lint.format", "typecheck"]
+      "select_suites": [
+        "lint.oxlint",
+        "lint.type-aware",
+        "lint.format",
+        "typecheck",
+        "code.dead-code"
+      ]
     },
     {
       "id": "quality.test-files",
@@ -181,14 +201,16 @@
         "scripts/tooling/oxlint-type-aware.json",
         "tsconfig.json",
         "vitest.config.mts",
-        "next.config.ts"
+        "next.config.ts",
+        "knip.json"
       ],
       "select_suites": [
         "tooling.guard",
         "audit.dependencies",
         "typecheck",
         "unit.all",
-        "sqlite.all"
+        "sqlite.all",
+        "code.dead-code"
       ]
     }
   ]

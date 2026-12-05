@@ -1,4 +1,4 @@
-import { Builder } from "xml2js";
+import { buildXmlDocument } from "./xml";
 import { PRODUCT_NAME } from "./brand";
 
 export interface NewznabSubcategory {
@@ -324,57 +324,52 @@ export function categoryIdsFromLabel(category: string): string[] {
   return ids;
 }
 
-const CAPS_XML_BUILDER = new Builder({
-  xmldec: { version: "1.0", encoding: "UTF-8" },
-  renderOpts: { pretty: false },
-});
-
 /** Single canonical `<caps>` renderer shared by `/api/newznab?t=caps` and `/api/newznab/api?t=caps`. */
 export function renderCapabilitiesXml(options?: {
   title?: string;
   url?: string;
   strapline?: string;
 }): string {
-  const caps = {
+  return buildXmlDocument({
     caps: {
       server: {
-        $: {
-          version: "1.0",
-          title: options?.title ?? PRODUCT_NAME,
-          strapline: options?.strapline ?? "German Public Mediathek Indexer",
-          email: "",
-          url: options?.url ?? "",
-        },
+        "@_version": "1.0",
+        "@_title": options?.title ?? PRODUCT_NAME,
+        "@_strapline": options?.strapline ?? "German Public Mediathek Indexer",
+        "@_email": "",
+        "@_url": options?.url ?? "",
       },
       limits: {
-        $: { max: "5000", default: "100" },
+        "@_max": "5000",
+        "@_default": "100",
       },
       registration: {
-        $: { available: "no", open: "no" },
+        "@_available": "no",
+        "@_open": "no",
       },
       searching: {
-        search: { $: { available: "yes", supportedParams: "q" } },
+        search: { "@_available": "yes", "@_supportedParams": "q" },
         "tv-search": {
-          $: {
-            available: "yes",
-            supportedParams: "q,tvdbid,imdbid,tmdbid,tvmazeid,rid,season,ep",
-          },
+          "@_available": "yes",
+          "@_supportedParams": "q,tvdbid,imdbid,tmdbid,tvmazeid,rid,season,ep",
         },
         "movie-search": {
-          $: { available: "yes", supportedParams: "q,imdbid,tmdbid,year,genre" },
+          "@_available": "yes",
+          "@_supportedParams": "q,imdbid,tmdbid,year,genre",
         },
-        "audio-search": { $: { available: "no", supportedParams: "" } },
-        "book-search": { $: { available: "no", supportedParams: "" } },
+        "audio-search": { "@_available": "no", "@_supportedParams": "" },
+        "book-search": { "@_available": "no", "@_supportedParams": "" },
       },
       categories: {
         category: NEWZNAB_CATEGORIES.map((group) => ({
-          $: { id: group.id, name: group.name },
+          "@_id": group.id,
+          "@_name": group.name,
           subcat: group.subcats.map((sub) => ({
-            $: { id: sub.id, name: sub.name },
+            "@_id": sub.id,
+            "@_name": sub.name,
           })),
         })),
       },
     },
-  };
-  return CAPS_XML_BUILDER.buildObject(caps);
+  });
 }

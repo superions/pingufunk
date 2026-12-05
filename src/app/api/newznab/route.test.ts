@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { parseStringPromise } from "xml2js";
+import { parseNewznabXml } from "@/lib/xml";
 import type { ApiResultItem, TvSearchContext } from "@/types";
 import {
   convertItemsToRss,
@@ -241,8 +241,8 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
     expect(release.title).not.toMatch(/1998|2023|GERMAN/);
     expect(release.attributes.map((attribute) => attribute.name)).not.toContain("tmdbid");
     expect(release.attributes.map((attribute) => attribute.name)).not.toContain("imdbid");
-    const parsed = await parseStringPromise(rss);
-    const enclosureUrl = parsed.rss.channel[0].item[0].enclosure[0].$.url as string;
+    const parsed = parseNewznabXml(rss);
+    const enclosureUrl = parsed.rss.channel.item![0].enclosure["@_url"];
     expect(enclosureUrl).toContain("/api/newznab?t=get&id=");
     expect(enclosureUrl.length).toBeLessThan(2000);
     const nzbResponse = await GET(new NextRequest(new URL(enclosureUrl, "http://localhost")));
@@ -404,9 +404,9 @@ describe("Newznab indexer validation", () => {
       new NextRequest("http://localhost/api/newznab/api?t=search&q=Example")
     );
     const searchXml = await searchResponse.text();
-    const parsedRss = await parseStringPromise(searchXml);
-    const rssItem = parsedRss.rss.channel[0].item[0];
-    const enclosureUrl = rssItem.enclosure[0].$.url as string;
+    const parsedRss = parseNewznabXml(searchXml);
+    const rssItem = parsedRss.rss.channel.item![0];
+    const enclosureUrl = rssItem.enclosure["@_url"];
     const downloadResponse = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
     const nzbContent = await downloadResponse.text();
     const queueResponse = await addToQueue(
@@ -417,11 +417,11 @@ describe("Newznab indexer validation", () => {
     );
 
     expect(searchResponse.status).toBe(200);
-    expect(rssItem.title[0]).toBe(release.title);
+    expect(rssItem.title).toBe(release.title);
     expect(release.title).toContain("Example.Show.S02E02");
     expect(enclosureUrl).toContain("/api/newznab?t=get&id=");
     expect(enclosureUrl.length).toBeLessThan(2000);
-    expect(rssItem.link[0]).toBe(source.url_video);
+    expect(rssItem.link).toBe(source.url_video);
     expect(downloadResponse.status).toBe(200);
     expect(downloadResponse.headers.get("content-disposition")).toContain("pingufunk-");
     expect(nzbContent).toContain(`<!-- ${Buffer.from(release.title).toString("base64")} -->`);
@@ -487,14 +487,14 @@ describe("Newznab indexer validation", () => {
     const searchResponse = await GET(
       new NextRequest("http://localhost/api/newznab/api?t=tvsearch&tvdbid=12345&season=2026&ep=12")
     );
-    const rss = await parseStringPromise(await searchResponse.text());
-    const rssItems = rss.rss.channel[0].item;
+    const rss = parseNewznabXml(await searchResponse.text());
+    const rssItems = rss.rss.channel.item ?? [];
 
     expect(searchResponse.status).toBe(200);
     expect(rssItems).toHaveLength(2);
     for (const [index, rssItem] of rssItems.entries()) {
-      const title = rssItem.title[0] as string;
-      const enclosureUrl = rssItem.enclosure[0].$.url as string;
+      const title = rssItem.title;
+      const enclosureUrl = rssItem.enclosure["@_url"];
       const downloadResponse = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
       const nzbContent = await downloadResponse.text();
       const parsed = parseNzbContent(nzbContent);
@@ -522,8 +522,8 @@ describe("Newznab indexer validation", () => {
         mediaExpectations
       );
     }
-    expect(rssItems[0].title[0]).toContain("S2026E12");
-    expect(rssItems[1].title[0]).toContain("2026-03-31");
+    expect(rssItems[0].title).toContain("S2026E12");
+    expect(rssItems[1].title).toContain("2026-03-31");
   });
 
   it("returns an HTTP 503 Newznab XML error when the search owner rejects", async () => {
@@ -941,8 +941,8 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
         new NextRequest(`http://localhost/api/newznab?t=search&q=Krimi&apikey=${secret}`)
       );
       expect(queryAuthResp.status).toBe(200);
-      const parsedQuery = await parseStringPromise(await queryAuthResp.text());
-      const enclosureUrl = parsedQuery.rss.channel[0].item[0].enclosure[0].$.url as string;
+      const parsedQuery = parseNewznabXml(await queryAuthResp.text());
+      const enclosureUrl = parsedQuery.rss.channel.item![0].enclosure["@_url"];
       expect(enclosureUrl).toMatch(/^https:\/\/media\.example\.invalid\/pingufunk\/api\/newznab\?/);
       expect(new URL(enclosureUrl).searchParams.get("apikey")).toBe(secret);
 
@@ -961,10 +961,10 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       );
       expect(detailsResp.status).toBe(200);
       const detailsXml = await detailsResp.text();
-      const parsedDetails = await parseStringPromise(detailsXml);
-      const detailsItem = parsedDetails.rss.channel[0].item[0];
-      expect(Number(detailsItem.enclosure[0].$.length)).toBe(800_000_000);
-      expect(new URL(detailsItem.enclosure[0].$.url).searchParams.get("apikey")).toBe(secret);
+      const parsedDetails = parseNewznabXml(detailsXml);
+      const detailsItem = parsedDetails.rss.channel.item![0];
+      expect(Number(detailsItem.enclosure["@_length"])).toBe(800_000_000);
+      expect(new URL(detailsItem.enclosure["@_url"]).searchParams.get("apikey")).toBe(secret);
       expect(detailsXml).toContain('name="size" value="800000000"');
       expect(detailsXml).toContain('name="category" value="5040"');
 

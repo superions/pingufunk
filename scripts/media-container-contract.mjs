@@ -64,14 +64,25 @@ async function parseXml(xml) {
   // prefer local node_modules when present, otherwise use the tested migrator image
   // so CI container jobs do not need a duplicate host yarn install.
   try {
-    const { parseStringPromise } = await import("xml2js");
-    return await parseStringPromise(xml);
+    const { XMLParser } = await import("fast-xml-parser");
+    return new XMLParser({
+      ignoreAttributes: false,
+      attributeNamePrefix: "@_",
+      textNodeName: "#text",
+      parseTagValue: false,
+      parseAttributeValue: false,
+      isArray: (_tagName, jpath) =>
+        jpath === "rss.channel.item" ||
+        jpath === "rss.channel.item.newznab:attr" ||
+        jpath === "caps.categories.category" ||
+        jpath === "caps.categories.category.subcat",
+    }).parse(xml);
   } catch (error) {
     if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
     const migratorImage = process.env.PINGUFUNK_SMOKE_MIGRATOR_IMAGE;
     if (!migratorImage) throw error;
     const code =
-      'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",(c)=>{s+=c;});process.stdin.on("end",async()=>{const {parseStringPromise}=await import("xml2js");console.log(JSON.stringify(await parseStringPromise(s)));});';
+      'let s="";process.stdin.setEncoding("utf8");process.stdin.on("data",(c)=>{s+=c;});process.stdin.on("end",async()=>{const {XMLParser}=await import("fast-xml-parser");const p=new XMLParser({ignoreAttributes:false,attributeNamePrefix:"@_",textNodeName:"#text",parseTagValue:false,parseAttributeValue:false,isArray:(_,j)=>["rss.channel.item","rss.channel.item.newznab:attr","caps.categories.category","caps.categories.category.subcat"].includes(j)});console.log(JSON.stringify(p.parse(s)));});';
     return JSON.parse(
       run(
         [
@@ -208,15 +219,15 @@ let keyedReceipt;
 for (const endpoint of ["api/newznab", "api/newznab/api"]) {
   const rss = rawRequest(`http://localhost:6767/${endpoint}?t=search&q=Synthetic&limit=1`);
   const parsed = await parseXml(rss);
-  const channel = parsed.rss.channel[0];
-  if (channel.item?.length !== 1 || channel["newznab:response"][0].$.total !== "1")
+  const channel = parsed.rss.channel;
+  if (channel.item?.length !== 1 || channel["newznab:response"]?.["@_total"] !== "1")
     throw new Error("Source RSS count mismatch");
   const item = channel.item[0];
-  const guid = item.guid[0]._;
+  const guid = item.guid?.["#text"] ?? item.guid;
   if (previousGuid !== undefined && guid !== previousGuid)
     throw new Error("Newznab aliases changed source GUID");
   previousGuid = guid;
-  const nzbUrl = new URL(item.enclosure[0].$.url);
+  const nzbUrl = new URL(item.enclosure["@_url"]);
   const isStatelessGet =
     nzbUrl.pathname === "/api/newznab" &&
     nzbUrl.searchParams.get("t") === "get" &&
