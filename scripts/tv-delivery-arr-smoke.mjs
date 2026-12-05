@@ -182,15 +182,18 @@ try {
   const grabs = history.filter((row) => row.eventType === "grabbed");
   if (grabs.length !== expected || new Set(grabs.map((row) => row.downloadId)).size !== expected)
     fail("duplicate/missing native grabs");
+  // Batch episode-file lookup and physical stat verification (2 calls instead of 320 sequential docker execs).
+  const episodeFiles = new Map(
+    (await api(root, manifest, "sonarr", `/api/v3/episodefile?seriesId=${series.id}`)).map(
+      (file) => [file.id, file]
+    )
+  );
+  const pathsToVerify = [];
   for (const episode of episodes.filter((row) => row.hasFile)) {
-    const file = await api(
-      root,
-      manifest,
-      "sonarr",
-      `/api/v3/episodefile/${episode.episodeFileId}`
-    );
+    const file = episodeFiles.get(episode.episodeFileId);
     const grab = grabs.find((row) => row.episodeId === episode.id);
     if (
+      !file ||
       file.seriesId !== series.id ||
       !file.path.startsWith("/config/synthetic-library/") ||
       !(file.size > 0) ||
@@ -203,13 +206,22 @@ try {
       )
     )
       fail("native file/quality/history binding mismatch");
-    if (
-      Number(docker(["exec", manifest.apps.sonarr.name, "stat", "-c", "%s", file.path])) !==
-      file.size
-    )
-      fail("physical size mismatch");
-    docker(["exec", manifest.apps.sonarr.name, "test", "-f", file.path]);
-    docker(["exec", manifest.apps.sonarr.name, "test", "!", "-L", file.path]);
+    pathsToVerify.push({ path: file.path, size: file.size });
+  }
+  const verifiedSizes = docker([
+    "exec",
+    manifest.apps.sonarr.name,
+    "sh",
+    "-ec",
+    'for f in "$@"; do test -f "$f"; test ! -L "$f"; stat -c "%s" "$f"; done',
+    "_",
+    ...pathsToVerify.map((entry) => entry.path),
+  ])
+    .split(/\r?\n/)
+    .filter(Boolean);
+  if (verifiedSizes.length !== pathsToVerify.length) fail("physical verification count mismatch");
+  for (let i = 0; i < pathsToVerify.length; i++) {
+    if (Number(verifiedSizes[i]) !== pathsToVerify[i].size) fail("physical size mismatch");
   }
   await command({ name: "RssSync" });
   if ((await histories()).filter((row) => row.eventType === "grabbed").length !== expected)

@@ -149,12 +149,21 @@ PINGUFUNK_REQUIRE_PG_RECONNECT_TESTS=1 \
   DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa?schema=p15_reconnect" \
   node scripts/test/run-vitest.mjs -- --run --project integration-postgresql tests/integration/postgresql-reconnect.test.ts
 
+# Write-boundary (pingufunk_qa / denied role) and fresh-import (pingufunk_qa_fresh / import role)
+# target completely separate databases and roles; run them concurrently.
 PINGUFUNK_REQUIRE_PG_TESTS=1 \
   PINGUFUNK_TEST_DENIED_URL="postgresql://pingufunk_qa_denied:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
   DATABASE_URL="postgresql://pingufunk_qa_denied:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
-  node scripts/test/run-vitest.mjs -- --run --project integration-postgresql tests/integration/postgresql-write-boundary.test.ts
+  node scripts/test/run-vitest.mjs -- --run --project integration-postgresql tests/integration/postgresql-write-boundary.test.ts &
+denied_pid=$!
 
 PINGUFUNK_REQUIRE_PG_IMPORT_TESTS=1 \
   PINGUFUNK_TEST_IMPORT_URL="postgresql://pingufunk_qa_import:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa_fresh" \
   DATABASE_URL="postgresql://pingufunk_qa_import:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa_fresh" \
-  node scripts/test/run-vitest.mjs -- --run --project integration-postgresql tests/integration/postgresql-import.test.ts
+  node scripts/test/run-vitest.mjs -- --run --project integration-postgresql tests/integration/postgresql-import.test.ts &
+import_pid=$!
+
+pg_tail_status=0
+wait "$denied_pid" || pg_tail_status=1
+wait "$import_pid" || pg_tail_status=1
+exit "$pg_tail_status"

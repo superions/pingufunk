@@ -4,10 +4,11 @@ on:
   push:
     branches: ["**"]
 
-# Runs for the same branch finish in order; each uses its own image tags.
+# Cancel superseded runs immediately on the same branch (including main: older main commits
+# are rejected by export-public-source anyway and must never stall newer commits in the queue).
 concurrency:
   group: pingufunk-ci-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   checks:
@@ -115,7 +116,11 @@ jobs:
           set -euo pipefail
           pull_log="$(mktemp)"
           trap 'rm -f "$pull_log"' EXIT
-          for fixture in "$SONARR_IMAGE" "$RADARR_IMAGE" "$PROWLARR_IMAGE"; do
+          for fixture in "$SONARR_IMAGE" "$RADARR_IMAGE" "$PROWLARR_IMAGE" "postgres:18-alpine"; do
+            if docker image inspect "$fixture" >/dev/null 2>&1; then
+              echo "Cached locally: $fixture"
+              continue
+            fi
             for attempt in 1 2 3; do
               if docker pull "$fixture" >"$pull_log" 2>&1; then cat "$pull_log"; break; fi
               cat "$pull_log" >&2
@@ -131,13 +136,16 @@ jobs:
           PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
         run: |
           set -euo pipefail
-          docker pull postgres:18-alpine
+          # Run all three isolated container smokes concurrently (each owns disjoint network,
+          # containers, ports and mktemp directories).
           bash scripts/media-container-smoke.sh & media_pid=$!
-          trap 'kill -TERM "$media_pid" 2>/dev/null || true; wait || true; exit 143' TERM INT
+          node scripts/tv-delivery-arr-smoke.mjs direct republished & direct_pid=$!
+          node scripts/tv-delivery-arr-smoke.mjs forwarded republished & forwarded_pid=$!
+          trap 'kill -TERM "$media_pid" "$direct_pid" "$forwarded_pid" 2>/dev/null || true; wait || true; exit 143' TERM INT
           status=0
-          node scripts/tv-delivery-arr-smoke.mjs direct republished || status=1
-          node scripts/tv-delivery-arr-smoke.mjs forwarded republished || status=1
           wait "$media_pid" || status=1
+          wait "$direct_pid" || status=1
+          wait "$forwarded_pid" || status=1
           trap - TERM INT
           exit "$status"
 

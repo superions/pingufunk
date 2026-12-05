@@ -20,7 +20,11 @@ Prisma-7-Clients (`generated/`), die Laufzeit-Adapter (`@prisma/adapter-pg`,
 (`/app/scripts/...`) aus. Der Image-Build enthält den Produktbuild; ein zweiter
 Build außerhalb des Containers entfällt.
 Vor einer Veröffentlichung prüfen isolierte Tests SQLite und PostgreSQL sowie
-die Wiederentdeckung alter Folgen direkt und über Prowlarr.
+die Wiederentdeckung alter Folgen direkt und über Prowlarr **3-fach parallel**
+(`media-container-smoke.sh`, `direct`, `forwarded`, mit lokalem Image-Cache-Check
+und gebündelter Dateiprüfung). Überholte Läufe desselben Branches (inkl. `main`)
+werden per `cancel-in-progress: true` sofort abgebrochen, damit keine veralteten
+Commits die Runner-Queue blockieren.
 
 Die ausführlichen nativen Import-, Qualitäts-, Migrations- und Rollbackprüfungen
 bleiben als manuell startbarer Forgejo-Workflow `Pingufunk extended integration`
