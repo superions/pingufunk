@@ -62,6 +62,14 @@
       "decision": "light-parallel wave 1"
     },
     {
+      "suite_id": "architecture.guard",
+      "baseline_ms": 60,
+      "warn_budget_ms": 1500,
+      "strict_budget_ms": 3000,
+      "cost_center": "architecture-boundary-guard",
+      "decision": "light-parallel wave 1"
+    },
+    {
       "suite_id": "test.quality-ratchet",
       "baseline_ms": 40,
       "warn_budget_ms": 1500,

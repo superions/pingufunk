@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { NextRequest } from "next/server";
-import { createFakeNzbDownloadUrl, generateFakeNzb, parseNzbContent } from "@/services/nzb-release";
+import { createFakeNzbDownloadUrl, generateFakeNzb, parseNzbContent } from "@/protocol/nzb-release";
 import { createJobSpec } from "@/lib/job-spec";
 import { normalizeSetting } from "@/lib/settings-schema";
 import { MAX_NZB_BYTES } from "@/lib/enqueue-request";
@@ -143,7 +143,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
   for (const provider of backends) {
     it(`enforces queue controls, live abort, multipart/gzip/addurl ingress, dynamic categories, API key & schema metadata on ${provider}`, async () => {
       const { prisma, downloadDir, tempDir } = await setupRuntime(provider);
-      const { GET: sabGet, POST: sabPost } = await import("@/services/sab-api");
+      const { GET: sabGet, POST: sabPost } = await import("@/protocol/sab-api");
       const { replaceSonarrSnapshot, findArrSeriesByExternalId } =
         await import("@/inventory/store");
       const { saveStoredEnrichment, getStoredEnrichment } =
@@ -628,7 +628,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
 
     it(`preserves R1.1 addurl subpath+redaction and R1.2 full queue totals + persistent pause across restart on ${provider}`, async () => {
       const { prisma } = await setupRuntime(provider);
-      const { GET: sabGet, POST: sabPost } = await import("@/services/sab-api");
+      const { GET: sabGet, POST: sabPost } = await import("@/protocol/sab-api");
 
       // --- R1.2: Paginated mode=queue preserves full-queue header totals matching mode=fullstatus ---
       const baseTime = new Date("2026-10-08T10:00:00Z");
@@ -767,7 +767,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(fetchSpy).not.toHaveBeenCalled();
 
       // Invalid foreign URL carrying &apikey=SECRET must fail closed without leaking the secret anywhere
-      const { listActivities } = await import("@/server/activity-log");
+      const { listActivities } = await import("@/lib/activity-log");
       const badAddUrlResp = await sabGet(
         new NextRequest(
           `http://localhost/api?mode=addurl&name=${encodeURIComponent(`https://evil.example${ownGetPath}&apikey=${secret}`)}&cat=sonarr&apikey=${encodeURIComponent(secret)}`
@@ -810,7 +810,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       const { prisma: prismaAfterRestart } = await import("@/lib/db");
       disconnect = () => prismaAfterRestart.$disconnect();
-      const { GET: sabGetRo } = await import("@/services/sab-api");
+      const { GET: sabGetRo } = await import("@/protocol/sab-api");
 
       const roQueue = (
         await (await sabGetRo(new NextRequest("http://localhost/api?mode=queue"))).json()
@@ -836,7 +836,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       vi.resetModules();
       const { prisma: prismaRestarted } = await import("@/lib/db");
       disconnect = () => prismaRestarted.$disconnect();
-      const { GET: sabGetRestarted } = await import("@/services/sab-api");
+      const { GET: sabGetRestarted } = await import("@/protocol/sab-api");
       const { GET: settingsGet } = await import("@/app/api/settings/route");
       const { startDownloadProcessing } = await import("@/server/download-manager");
 

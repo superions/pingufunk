@@ -24,23 +24,25 @@ request determines scope; a plan or skill never supplies deployment permission.
 
 ## Architecture and persisted contracts
 
-- Four-pillar architecture:
+- Four-pillar architecture (enforced by `scripts/tooling/verify-architecture-boundaries.mjs` and Knip 6; `src/services/` is permanently dissolved):
   - Pillar 1 (`src/metadata/`): source-agnostic metadata facade (TVDB, TMDB,
-    `data/shows.json`, Arr metadata).
+    `data/shows.json`, Arr metadata). Never imports Pillar 2.
   - Pillar 2 (`src/inventory/`): persistent read-only snapshot of monitored
     Sonarr/Radarr inventory (`ArrSeries`, `ArrEpisode`, `ArrMovie`). Sonarr and
     Radarr remain the sole source of truth for ownership and monitoring.
   - Pillar 3 (`src/catalogue/` + `src/sources/*`): backend-native local
-    Mediathek catalogue (`Filmliste-akt.xz` / `Filmliste-diff.xz`), 5 isolated
-    source modules (`ard`, `arte`, `srf`, `youtube`, `generic`) behind a shared
-    error firewall, persistent `SourceEnrichment`, and demand-driven enrichment.
-  - Pillar 4 (`src/matching/`, `src/app/api/`, `src/transports/*`): linear
+    Mediathek catalogue (`Filmliste-akt.xz` / `Filmliste-diff.xz`), 6 isolated
+    source modules (`ard`, `zdf`, `arte`, `srf`, `youtube`, `generic`) behind a
+    shared error firewall, persistent `SourceEnrichment`, and demand-driven enrichment.
+  - Pillar 4 (`src/matching/`, `src/protocol/`, `src/downloads/`,
+    `src/orchestration/`, `src/app/api/`, `src/transports/*`): linear
     matching pipeline, Newznab/SAB endpoints, flat `JobSpec`, and protocol
     transports (`mp4`, `hls`, `youtube`).
-- `src/server/`: download workers, activity log and media processing.
-  `src/lib/`: shared infrastructure (including auto-redacting logger).
-  `prisma/`: schema and append-only migrations. Check the actual owner before
-  introducing a new abstraction.
+- `src/server/`: download workers (`worker/{supervisor,job-runner,recovery}.ts`)
+  and media processing. `src/lib/`: pure shared infrastructure (auto-redacting
+  logger, activity ring buffer, diagnostics runtime, live SSE hub, HLS parser,
+  subtitle conversion, config backup). `prisma/`: schema and append-only
+  migrations. Check the actual owner before introducing a new abstraction.
 - Keep authoritative identity, language, matching, secrets and persistence
   decisions server-side. Prefer an existing structured owner over a second
   parser, XML-rewrite layer or independent client-side business model.

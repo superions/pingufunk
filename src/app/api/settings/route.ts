@@ -1,5 +1,5 @@
-import { clearTokenCache as clearSrfTokenCache } from "@/services/srgssr-api";
-import { clearRssPageSnapshots } from "@/services/mediathek";
+import { clearTokenCache as clearSrfTokenCache } from "@/sources/srf/client";
+import { clearRssPageSnapshots } from "@/matching/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";

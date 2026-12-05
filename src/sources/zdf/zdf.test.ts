@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
-import { selectLanguageVariants } from "@/services/language-editions";
+import { selectLanguageVariants } from "@/lib/language-editions";
 import type { ApiResultItem } from "@/types";
 import {
   extractZdfPageDocument,

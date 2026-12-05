@@ -4,7 +4,13 @@ import { createHash } from "node:crypto";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
 import type { TvdbData, TmdbMovieData, Ruleset } from "@/types";
-import { clearEnrichmentMemoryState } from "@/sources/enrichment-store";
+
+const extraClearHooks = new Set<() => void>();
+
+/** Allow upper layers (e.g. Pillar 3 source enrichment) to clear their memory cache without reverse imports in `src/lib/`. */
+export function registerCacheClearHook(hook: () => void): void {
+  extraClearHooks.add(hook);
+}
 
 // Default TTL values (in seconds)
 const DEFAULT_METADATA_TTL = Number(SETTING_DEFINITIONS["cache.ttl.metadata"].defaultValue);
@@ -170,7 +176,9 @@ export function coalesceMetadata<T>(key: string, load: () => Promise<T>): Promis
 
 export function clearMetadataCaches(): void {
   cacheEpoch++;
-  clearEnrichmentMemoryState();
+  for (const hook of extraClearHooks) {
+    hook();
+  }
   tvdbCache.clear();
   metadataMissCache.clear();
   // Keep old in-flight entries counted until they settle; their epoch-bound

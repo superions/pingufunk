@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getJobDiagnosis } from "@/services/job-diagnostics";
+import { getJobDiagnosis } from "@/downloads/job-diagnostics";
 
 /** Same read boundary as existing history, not authentication by UUID or route name. */
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {

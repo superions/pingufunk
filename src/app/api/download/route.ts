@@ -1,1 +1,1 @@
-export { GET, POST } from "@/services/sab-api";
+export { GET, POST } from "@/protocol/sab-api";

@@ -10,7 +10,7 @@ import {
   programmeShow,
   pairedProgrammeItem,
   pairedProgrammeShow,
-} from "@/lib/__fixtures__/mediathek-programme";
+} from "../../tests/fixtures/mediathek-programme";
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
   return {

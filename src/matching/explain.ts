@@ -1,11 +1,11 @@
 import { prisma } from "@/lib/db";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
-import { getConfiguredLanguagePolicy } from "@/services/content-search";
+import { getConfiguredLanguagePolicy } from "@/orchestration/content-search";
 import { getCatalogueStore } from "@/catalogue/store";
 import { catalogueEntryToApiItem, type CatalogueStore } from "@/catalogue/types";
 import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
-import { classifyLanguageEdition, isLanguageEditionVisible } from "@/services/language-editions";
+import { classifyLanguageEdition, isLanguageEditionVisible } from "@/lib/language-editions";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { isRenditionAllowed } from "@/lib/stream-url";
 import { matchMovieItems } from "./movies";

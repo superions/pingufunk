@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { NextRequest } from "next/server";
-import { generateFakeNzb, parseNzbContent } from "@/services/nzb-release";
+import { generateFakeNzb, parseNzbContent } from "@/protocol/nzb-release";
 import {
   buildReleaseJobSpec,
   createJobSpec,
@@ -13,8 +13,8 @@ import {
   serializeJobSpec,
 } from "@/lib/job-spec";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
-import { syntheticYoutubeSource } from "@/lib/__fixtures__/youtube";
-import { programmeBinding, pairedProgrammeBindings } from "@/lib/__fixtures__/mediathek-programme";
+import { syntheticYoutubeSource } from "../fixtures/youtube";
+import { programmeBinding, pairedProgrammeBindings } from "../fixtures/mediathek-programme";
 import { selectedTestBackends } from "./backend-selection";
 
 vi.mock("@/server/download-manager", () => ({ startDownloadProcessing: vi.fn(async () => {}) }));
@@ -219,7 +219,7 @@ for (const provider of backends) {
     vi.resetModules();
     ({ prisma } = await import("@/lib/db"));
     disconnect = () => prisma.$disconnect();
-    const { retryDownload } = await import("@/services/download");
+    const { retryDownload } = await import("@/downloads/download");
 
     for (const entry of legacyPayloads) {
       const row = await prisma.download.findUnique({ where: { id: entry.id } });

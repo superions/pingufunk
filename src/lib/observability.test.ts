@@ -8,7 +8,7 @@ import {
   clearActivities,
   listActivities,
   recordActivity,
-} from "@/server/activity-log";
+} from "@/lib/activity-log";
 import { GET as getDiagnostics } from "@/app/api/diagnostics/route";
 
 beforeEach(() => {

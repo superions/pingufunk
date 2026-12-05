@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { ENQUEUE_KEY_HEADER, ENQUEUE_KEY_RETENTION_MS } from "@/lib/enqueue-request";
-import { generateFakeNzb } from "@/services/nzb-release";
+import { generateFakeNzb } from "@/protocol/nzb-release";
 import { createJobSpec } from "@/lib/job-spec";
 import { selectedTestBackends } from "./backend-selection";
 
@@ -64,7 +64,7 @@ for (const provider of backends)
     vi.resetModules();
     const { prisma } = await import("@/lib/db");
     disconnect = () => prisma.$disconnect();
-    const { addToQueue, retryDownload, deleteHistoryItem } = await import("@/services/download");
+    const { addToQueue, retryDownload, deleteHistoryItem } = await import("@/downloads/download");
     const { POST } = await import("@/app/api/download/route");
     const { POST: rootPost } = await import("@/app/api/route");
     const key = () => `${randomUUID()}:${Date.now()}`;
@@ -158,7 +158,7 @@ for (const provider of backends)
         }
       expect(await restartedDb.download.count()).toBe(10);
       expect(await restartedDb.enqueueIntent.count()).toBe(2);
-      const { createEnqueueIntent } = await import("@/services/enqueue-intent");
+      const { createEnqueueIntent } = await import("@/downloads/enqueue-intent");
       // Receipt must roll back with a failed job insert; no orphan can claim
       // an unrelated historical ID as acknowledgement.
       await expect(
@@ -186,7 +186,7 @@ for (const provider of backends)
       expect(await restartedDb.download.count()).toBe(10);
       // A deliberate retry/removal changes history but not the prior receipt.
       await restartedDb.download.update({ where: { id: ids[0] }, data: { status: "failed" } });
-      const restartedDownload = await import("@/services/download");
+      const restartedDownload = await import("@/downloads/download");
       const retried = await restartedDownload.retryDownload(ids[0]);
       expect(retried?.id).not.toBe(ids[0]);
       expect((await (await post(intent, nzb, "tv", restartedPost)).json()).nzo_ids).toEqual([

@@ -1,0 +1,243 @@
+import { prisma } from "@/lib/db";
+import { productSettingsContext } from "@/lib/product-settings-context";
+import { configuredSetting, DOWNLOAD_WORKER_SETTINGS } from "@/lib/settings-schema";
+import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
+import { getSetting } from "@/lib/settings";
+import { describeError, logger } from "@/lib/logger";
+import { downloadSourceFamilies, downloadWorkerFamily } from "@/transports/dispatch";
+import { acquireWorkerLease, type WorkerLease } from "../worker-lease";
+import {
+  hydrateQueuePausedFromDb,
+  markAsFailed,
+  recoverInterruptedDownloads,
+  runtime,
+} from "./recovery";
+import { processOwnedDownload } from "./job-runner";
+
+/** One delayed wakeup reconciles durable outcomes; it never re-enqueues a job. */
+export function scheduleQueueRecovery(): void {
+  if (runtime.shuttingDown || runtime.drainRequested || !writesEnabled() || runtime.recoveryTimer)
+    return;
+  runtime.recoveryTimer = setTimeout(() => {
+    runtime.recoveryTimer = undefined;
+    if (runtime.shuttingDown || runtime.drainRequested || !writesEnabled()) return;
+    void startDownloadProcessing().catch((error) => {
+      logger.error("Download", "Queue recovery deferred; will reconcile again", {
+        ...describeError(error),
+      });
+    });
+  }, 30_000);
+  runtime.recoveryTimer.unref();
+}
+
+export async function startDownloadProcessing(): Promise<void> {
+  assertWritesEnabled();
+  if (runtime.shuttingDown) throw new Error("Worker is shutting down");
+  await hydrateQueuePausedFromDb();
+  // Admissions stay durable while an operator waits for existing transfers.
+  // Only the new process after rollout may schedule those queued jobs again.
+  if (runtime.drainRequested || runtime.queuePaused) return;
+  if (runtime.processingPromise) {
+    // A new queue row can arrive just after the last empty poll. Run one
+    // additional pass after the current drain rather than losing that wakeup.
+    runtime.rerunRequested = true;
+    return runtime.processingPromise;
+  }
+  clearTimeout(runtime.recoveryTimer);
+  runtime.recoveryTimer = undefined;
+
+  runtime.processingPromise = (async () => {
+    try {
+      do {
+        runtime.rerunRequested = false;
+        await processQueue();
+      } while (runtime.rerunRequested && !runtime.drainRequested && !runtime.shuttingDown);
+    } catch (error) {
+      // Wake the same fenced drain after a transient failure, not the failed
+      // transfer. It rereads terminal outcomes before advancing existing queued
+      // jobs. No enqueue or automatic retransmission is performed here.
+      scheduleQueueRecovery();
+      throw error;
+    } finally {
+      runtime.processingPromise = null;
+    }
+  })();
+  return runtime.processingPromise;
+}
+
+async function processQueue(): Promise<void> {
+  let lease: WorkerLease | null = null;
+  while (!runtime.shuttingDown && !runtime.drainRequested && !lease) {
+    lease = await acquireWorkerLease();
+    if (!lease) {
+      runtime.ownershipState = "waiting";
+      if (!(await prisma.download.findFirst({ where: { status: "queued" }, select: { id: true } })))
+        return;
+      // Waiting follows only a proved busy lease, never an ambiguous DB mutation.
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  if (!lease) return;
+  runtime.activeLease = lease;
+  runtime.ownershipState = "held";
+  const active = new Map<string, { family: string; work: Promise<void> }>();
+  const finished: Array<{ id: string; family: string; failed: boolean; error?: unknown }> = [];
+  let wake: (() => void) | undefined;
+  try {
+    for (const [id, error] of runtime.pendingFailures) {
+      const row = await prisma.download.findUnique({ where: { id } });
+      if (row && ["queued", "downloading", "converting"].includes(row.status))
+        await markAsFailed(id, error, lease);
+      else runtime.pendingFailures.delete(id);
+    }
+    await recoverInterruptedDownloads(lease);
+    while (!runtime.shuttingDown) {
+      lease.checkTransfer();
+      // Scan past a busy source's backlog: a slow YouTube transfer must never
+      // occupy the Mediathek worker. FIFO remains stable within each source.
+      let cursor: string | undefined;
+      runtime.workerLimits = Object.fromEntries(
+        await productSettingsContext.exit(() =>
+          Promise.all(
+            Object.entries(DOWNLOAD_WORKER_SETTINGS).map(async ([family, key]) => [
+              family,
+              Number(configuredSetting(key, await getSetting(key))),
+            ])
+          )
+        )
+      );
+      const available = new Map(
+        downloadSourceFamilies.map((family) => [
+          family,
+          Math.max(
+            0,
+            runtime.workerLimits[family] -
+              [...active.values()].filter((entry) => entry.family === family).length
+          ),
+        ])
+      );
+      while (
+        [...available.values()].some((slots) => slots > 0) &&
+        !runtime.shuttingDown &&
+        !runtime.drainRequested &&
+        !runtime.queuePaused
+      ) {
+        const queued = await prisma.download.findMany({
+          where: { status: "queued" },
+          orderBy: [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }],
+          take: 100,
+          ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        });
+        for (const job of queued) {
+          if (runtime.drainRequested || runtime.shuttingDown || runtime.queuePaused) break;
+          // Admission precedes the asynchronous status write. A subsequent scan
+          // must not start the same still-queued row a second time.
+          if (active.has(job.id) || runtime.cancelledJobs.has(job.id)) continue;
+          const family = downloadWorkerFamily(job.url, job.mediaExpectations);
+          const slots = available.get(family) ?? 0;
+          if (slots <= 0) continue;
+          available.set(family, slots - 1);
+          runtime.sourceWorkers.add(family);
+          const work = processOwnedDownload(job.id, lease, family);
+          // Keep settled failures observed until every transfer has drained.
+          // No lease release or startup recovery while any transfer is alive.
+          active.set(job.id, { family, work });
+          void work.then(
+            () => {
+              finished.push({ id: job.id, family, failed: false });
+              wake?.();
+            },
+            (error: unknown) => {
+              finished.push({ id: job.id, family, failed: true, error });
+              wake?.();
+            }
+          );
+        }
+        if (queued.length < 100) break;
+        cursor = queued.at(-1)!.id;
+      }
+      if (!active.size) break;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (!finished.length)
+          await new Promise<void>((resolve) => {
+            // One completion handler per transfer; repeated polls must not attach
+            // unbounded Promise.race listeners to a long-running source download.
+            wake = resolve;
+            timer = setTimeout(resolve, 1000);
+          });
+        for (const result of finished.splice(0)) {
+          if (result.failed) throw result.error;
+          active.delete(result.id);
+          if (![...active.values()].some((entry) => entry.family === result.family))
+            runtime.sourceWorkers.delete(result.family);
+        }
+      } finally {
+        wake = undefined;
+        clearTimeout(timer);
+      }
+    }
+  } finally {
+    if (active.size) lease.abort();
+    await Promise.allSettled([...active.values()].map((entry) => entry.work));
+    runtime.sourceWorkers.clear();
+    // Transfers/children have settled before ownership can pass to another process.
+    try {
+      await lease.release();
+    } finally {
+      runtime.activeLease = null;
+      runtime.ownershipState = "idle";
+    }
+  }
+}
+
+/** Stop scheduling, finish both owned transfers and release their fence.
+ * Unlike shutdown, this leaves partial files, media children and the HTTP app
+ * alive. No automatic resume: the operator must observe idle before rollout.
+ */
+export async function drainDownloadProcessing(): Promise<void> {
+  runtime.drainRequested = true;
+  clearTimeout(runtime.recoveryTimer);
+  runtime.recoveryTimer = undefined;
+  await runtime.processingPromise;
+  await Promise.all(runtime.directWork);
+}
+
+/** Stop scheduling and abort only this process's transfers; do not re-grab. */
+export async function shutdownDownloadProcessing(): Promise<void> {
+  runtime.shuttingDown = true;
+  clearTimeout(runtime.recoveryTimer);
+  runtime.recoveryTimer = undefined;
+  runtime.activeLease?.abort();
+  await runtime.processingPromise;
+  await Promise.all(runtime.directWork);
+}
+
+/** The app composes background cleanup; the queue never needs source-specific shutdown branches. */
+export function installWorkerShutdownHandlers(stopBackground?: () => Promise<void>): void {
+  if (runtime.shutdownHandlersInstalled) return;
+  runtime.shutdownHandlersInstalled = true;
+  // SIGTERM retains bounded cancellation. A planned update first requests this
+  // non-aborting drain and waits for idle; it must not sacrifice active bytes.
+  process.on("SIGUSR2", () => {
+    void drainDownloadProcessing().catch(() => {
+      console.error("[Download] Planned drain failed; inspect durable state before rollout");
+    });
+  });
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => {
+      // This exact process owns the worker and tools. If persistence is unavailable,
+      // leave expiry/recovery to the next owner instead of pretending a release.
+      const limit = setTimeout(() => process.exit(1), 12_000);
+      void Promise.all([shutdownDownloadProcessing(), stopBackground?.()])
+        .then(async () => {
+          await prisma.$disconnect();
+          clearTimeout(limit);
+          process.exit(signal === "SIGINT" ? 130 : 143);
+        })
+        .catch(() => {
+          clearTimeout(limit);
+          process.exit(1);
+        });
+    });
+}

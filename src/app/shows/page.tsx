@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RefreshCw, Search, Tv, Film, ExternalLink, Clock, ArrowUpDown } from "lucide-react";
 import Link from "next/link";
-import type { InventoryAvailabilityResponse } from "@/inventory/availability";
+import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 import { formatExpiryBadge } from "@/lib/expiry-format";
 
 interface Show {

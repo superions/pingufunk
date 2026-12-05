@@ -9,7 +9,7 @@ import {
   checkApiStatus,
   clearTokenCache,
   type SrgssrMediaItem,
-} from "@/services/srgssr-api";
+} from "@/sources/srf/client";
 import type { ApiResultItem } from "@/types";
 import type { ProviderSearchQuery } from "@/types/provider";
 import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";

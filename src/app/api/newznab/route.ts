@@ -8,8 +8,9 @@ import {
   fetchMovieSearchForRssSync,
   fetchMixedSearchForRssSync,
   fetchMixedSearchByQuery,
-} from "@/services/mediathek";
+} from "@/matching/mediathek";
 import { resolveMovie, resolveSeries } from "@/metadata";
+import "@/inventory/arr-metadata-bridge";
 import {
   buildDetailsRss,
   getCapabilitiesXml,
@@ -18,12 +19,12 @@ import {
   newznabErrorResponse,
   parseNewznabCategoryIds,
   serializeRss,
-} from "@/services/newznab-xml";
+} from "@/protocol/newznab";
 import {
   decodeReleaseFromSearchParams,
   generateFakeNzb,
   nzbAttachmentFilename,
-} from "@/services/nzb-release";
+} from "@/protocol/nzb-release";
 import { classifyCategoryScope } from "@/lib/newznab-taxonomy";
 import { verifyApiKey } from "@/lib/api-key-auth";
 import type { TmdbMovieData, TvSearchContext } from "@/types";
@@ -31,14 +32,14 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 import { getSetting, withSettingsSnapshot } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
-import { recordDecision, withDecisionDiagnostics } from "@/server/decision-diagnostics";
+import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
 import { describeError, logger } from "@/lib/logger";
-import { recordActivity } from "@/server/activity-log";
+import { recordActivity } from "@/lib/activity-log";
 import {
   parseMovieSearchContext,
   assertMovieSearchGoal,
   MovieSearchContextError,
-} from "@/services/movie-search-context";
+} from "@/matching/movie-search-context";
 
 function normalizeEpisodeParameter(value: string | null): string | null {
   const trimmed = value?.trim() || null;
@@ -250,7 +251,7 @@ async function handleGet(request: NextRequest) {
     }
     if (release.mediaExpectations?.programmeBinding) {
       try {
-        const { validateReleaseSource } = await import("@/services/source-enqueue");
+        const { validateReleaseSource } = await import("@/downloads/source-enqueue");
         await validateReleaseSource(release.url, release.mediaExpectations);
       } catch {
         return newznabErrorResponse(

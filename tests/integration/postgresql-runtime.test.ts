@@ -117,7 +117,7 @@ it("reads in maintenance and blocks model/transaction writes before PG mutation"
     ];
     for (const mutate of mutations)
       await expect(mutate()).rejects.toThrow("Application writes are disabled");
-    const { addToQueue, retryDownload, deleteHistoryItem } = await import("@/services/download");
+    const { addToQueue, retryDownload, deleteHistoryItem } = await import("@/downloads/download");
     const { startDownloadProcessing, recoverInterruptedDownloads } =
       await import("@/server/download-manager");
     for (const action of [
@@ -243,8 +243,8 @@ it("serves queue, history, rulesets and category cache from disposable PostgreSQ
       new NextRequest(`http://localhost/api/settings?key=${legacyKey}`)
     );
     expect((await legacyReadback.json()).value).toBe("synthetic-setting");
-    const { getQueue, getHistory } = await import("@/services/download");
-    const { getCategoryForTopic } = await import("@/services/category");
+    const { getQueue, getHistory } = await import("@/downloads/download");
+    const { getCategoryForTopic } = await import("@/metadata/category");
     const { GET: rulesetsGet } = await import("@/app/api/rulesets/route");
     expect((await getQueue()).slots.find((item) => item.nzo_id === id)?.cat).toBe("sonarr");
     expect(await getCategoryForTopic(topic)).toBe("tv");

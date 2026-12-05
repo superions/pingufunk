@@ -17,7 +17,7 @@ import { formatSize } from "@/lib/formatters";
 import { getStatusBadge } from "@/components/shared/status-badge";
 import { Input } from "@/components/ui/input";
 import { downloadPollDelay } from "@/lib/download-read";
-import { parseQueuePage, parseHistoryPage, type DownloadPageMeta } from "@/lib/download-page";
+import { parseQueuePage, parseHistoryPage, type DownloadPageMeta } from "@/downloads/download-page";
 import { JobDiagnosis } from "@/components/job-diagnosis";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import {

@@ -16,7 +16,7 @@ import {
   inspectYoutubeSource,
   cancelYoutubeCatalogue,
   YoutubeCatalogueError,
-} from "@/services/youtube-catalogue";
+} from "@/orchestration/youtube/registry-store";
 
 export const runtime = "nodejs";
 const headers = { "Cache-Control": "no-store" };
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Ungültige Inventarseite." }, { status: 400, headers });
   try {
     if (mapping !== null) {
-      const { youtubeMappingReport } = await import("@/services/youtube-report");
+      const { youtubeMappingReport } = await import("@/orchestration/youtube/report");
       return NextResponse.json(await youtubeMappingReport(mapping, Number(page ?? 0)), { headers });
     }
     return NextResponse.json(

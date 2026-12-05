@@ -1,0 +1,249 @@
+import { LRUCache } from "lru-cache";
+import { cacheContextEpoch } from "@/lib/cache";
+import { onCatalogueSynced } from "@/catalogue/sync";
+import { onInventorySynced } from "@/inventory/sync";
+import { getMinDurationSeconds } from "@/lib/settings";
+import { queryContent, RSS_SYNC_CANDIDATE_LIMIT } from "@/orchestration/content-search";
+import { getBaseSeriesForRss } from "@/metadata";
+import { getSonarrRssMatches } from "@/matching/sonarr-rss";
+import {
+  matchMovieItems,
+  movieSourceTitle,
+  normalizeMovieTitle,
+  applyRulesetFilters,
+} from "@/matching/pipeline";
+import { resolveArteCatalogueCandidates } from "@/matching/tv-search-candidates";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { ensureRulesetsLoaded } from "@/matching/rulesets";
+import { convertItemsToRss, serializeRss, getEmptyRssResult } from "@/protocol/newznab";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/lib/activity-log";
+import { getRadarrMonitoredMovies } from "@/inventory/radarr-provider";
+import { arrMovieToTmdbData, listArrMovieSnapshots } from "@/inventory/store";
+import type { ApiResultItem, MatchedEpisodeInfo, NewznabItem, TmdbMovieData } from "@/types";
+import {
+  getQualityPreference,
+  isHlsEnabled,
+  dedupeNewznabItems,
+  assembleTvReleases,
+  assembleRecentMovieReleases,
+} from "@/matching/mediathek-release";
+
+const RSS_SNAPSHOT_TTL_MS = 60_000;
+const RSS_SNAPSHOT_MAX_ENTRIES = 16;
+
+interface RssPageSnapshot {
+  epoch: number;
+  items: NewznabItem[];
+  expiresAt: number;
+}
+
+const rssPageSnapshots = new LRUCache<string, RssPageSnapshot>({ max: RSS_SNAPSHOT_MAX_ENTRIES });
+
+/** Invalidate short-lived RSS pagination snapshots (called on settings, catalogue or inventory changes). */
+export function clearRssPageSnapshots(): void {
+  rssPageSnapshots.clear();
+}
+
+onCatalogueSynced(() => clearRssPageSnapshots());
+onInventorySynced(() => clearRssPageSnapshots());
+
+function getRssSnapshot(mode: "tv" | "movie" | "mixed", offset: number): NewznabItem[] | null {
+  // Always compute fresh items on page 0 so each new RSS poll reflects current state;
+  // serve offset > 0 from the 60 s snapshot for page-stable pagination without recomputation.
+  if (offset <= 0) return null;
+  const epoch = cacheContextEpoch();
+  const entry = rssPageSnapshots.get(`${epoch}:${mode}`);
+  if (!entry || entry.epoch !== epoch || Date.now() >= entry.expiresAt) {
+    rssPageSnapshots.delete(`${epoch}:${mode}`);
+    return null;
+  }
+  return entry.items;
+}
+
+function storeRssSnapshot(mode: "tv" | "movie" | "mixed", items: NewznabItem[]): void {
+  const epoch = cacheContextEpoch();
+  rssPageSnapshots.set(`${epoch}:${mode}`, {
+    epoch,
+    items,
+    expiresAt: Date.now() + RSS_SNAPSHOT_TTL_MS,
+  });
+}
+
+async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
+  await ensureRulesetsLoaded(budget);
+  const quality = await getQualityPreference();
+  const hlsEnabled = await isHlsEnabled();
+  // Ordinary RSS always reads fresh catalogue rows.
+  let supplementalMatches: MatchedEpisodeInfo[] = [];
+  try {
+    supplementalMatches = await getSonarrRssMatches(getBaseSeriesForRss, budget);
+  } catch (error) {
+    supplementalMatches = [];
+    logger.warn("Mediathek", "Optional Sonarr RSS enrichment failed; continuing with catalogue", {
+      provider: "sonarr",
+      ...describeError(error),
+    });
+    recordActivity({
+      category: "search",
+      type: "rss.partial",
+      target: "sonarr",
+      outcome: "partial",
+      errorCode: "sonarr_unavailable",
+    });
+    recordDecision("catalogue", "source_failed", "unavailable");
+  }
+
+  // total below counts verified matches in this bounded source window only.
+  let results = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
+    requestBudget: budget,
+    deferLanguageSelection: true,
+  });
+  if (results === null) {
+    throw new Error("Search provider unavailable");
+  }
+
+  results = await resolveArteCatalogueCandidates(results, budget);
+  if (results === null) throw new Error("Search provider unavailable");
+  const { matchedEpisodes } = await applyRulesetFilters(
+    results,
+    undefined,
+    hlsEnabled,
+    null,
+    budget
+  );
+  // Partial optional Sonarr outage never converts a healthy catalogue RSS into HTTP 503.
+  const newznabItems = await assembleTvReleases(
+    [...matchedEpisodes, ...supplementalMatches],
+    budget,
+    quality,
+    hlsEnabled,
+    false
+  );
+  return dedupeNewznabItems(newznabItems).sort(
+    (a, b) =>
+      Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
+  );
+}
+
+export async function fetchSearchResultsForRssSync(
+  limit: number,
+  offset: number,
+  categoryIds?: readonly string[]
+): Promise<string> {
+  const cached = getRssSnapshot("tv", offset);
+  if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
+  const items = await computeTvRssItems(new HttpRequestBudget());
+  storeRssSnapshot("tv", items);
+  return convertItemsToRss(items, limit, offset, categoryIds);
+}
+
+// ============== MOVIE SEARCH FUNCTIONS ==============
+
+async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
+  const epoch = cacheContextEpoch();
+  // Prefer persistent read-only ArrMovie snapshot when populated (zero live Radarr API calls).
+  const allSnapshotMovies = await listArrMovieSnapshots();
+  const movies =
+    allSnapshotMovies.length > 0
+      ? allSnapshotMovies
+          .filter((movie) => movie.monitored && !movie.hasFile)
+          .map(arrMovieToTmdbData)
+      : await getRadarrMonitoredMovies(budget);
+  if (movies.length === 0) return [];
+  const quality = await getQualityPreference();
+  const minimum = await getMinDurationSeconds();
+  const hlsEnabled = await isHlsEnabled();
+  const fetched = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
+    requestBudget: budget,
+    deferLanguageSelection: true,
+  });
+  if (fetched === null) throw new Error("Search provider unavailable");
+  const eligible = fetched;
+  // Recent publishes exact source-title/alias candidates only. Index them once
+  // instead of parsing every source again for every film in a large library.
+  const byTitle = new Map<string, ApiResultItem[]>();
+  for (const item of eligible) {
+    const title = normalizeMovieTitle(movieSourceTitle(item.title).title);
+    const bucket = byTitle.get(title);
+    if (bucket) bucket.push(item);
+    else byTitle.set(title, [item]);
+  }
+  const matches: {
+    match: Awaited<ReturnType<typeof matchMovieItems>>[number];
+    movie: TmdbMovieData;
+  }[] = [];
+  for (const movie of movies) {
+    if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
+      throw new Error("Search provider unavailable");
+    const candidates = new Set(
+      [movie.title, movie.germanTitle, ...(movie.aliases ?? [])].flatMap(
+        (title) => byTitle.get(normalizeMovieTitle(title)) ?? []
+      )
+    );
+    if (candidates.size === 0) continue;
+    // RSS has no search target available to the consumer. Do not turn broad
+    // partial-title ranking into automatic recent-release announcements.
+    matches.push(
+      ...(await matchMovieItems([...candidates], movie, minimum, hlsEnabled))
+        .filter(({ titleMatch }) => titleMatch === "exact")
+        .map((match) => ({ match, movie }))
+    );
+  }
+  const items = await assembleRecentMovieReleases(matches, budget, quality, hlsEnabled);
+  if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
+    throw new Error("Search provider unavailable");
+  return items;
+}
+
+/**
+ * Recent film candidates need actual film goals. Without optional Radarr context
+ * an empty feed is honest; broadcasting all unrelated long videos is not.
+ */
+export async function fetchMovieSearchForRssSync(
+  limit: number,
+  offset: number,
+  budget = new HttpRequestBudget(),
+  categoryIds?: readonly string[]
+): Promise<string> {
+  const cached = getRssSnapshot("movie", offset);
+  if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
+  const items = await computeMovieRssItems(budget);
+  storeRssSnapshot("movie", items);
+  return items.length === 0
+    ? serializeRss(getEmptyRssResult(offset))
+    : convertItemsToRss(items, limit, offset, categoryIds);
+}
+
+/**
+ * Combined Movie + TV RSS sync for mixed-category requests (e.g. Prowlarr `cat=2000,5000`).
+ */
+export async function fetchMixedSearchForRssSync(
+  limit: number,
+  offset: number,
+  categoryIds?: readonly string[]
+): Promise<string> {
+  const cached = getRssSnapshot("mixed", offset);
+  if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
+  const budget = new HttpRequestBudget();
+  const [tvResult, movieResult] = await Promise.allSettled([
+    computeTvRssItems(budget),
+    computeMovieRssItems(budget),
+  ]);
+  if (tvResult.status === "rejected" && movieResult.status === "rejected") {
+    throw tvResult.reason;
+  }
+  const tvItems = tvResult.status === "fulfilled" ? tvResult.value : [];
+  const movieItems = movieResult.status === "fulfilled" ? movieResult.value : [];
+  const combined = dedupeNewznabItems([...tvItems, ...movieItems]).sort(
+    (a, b) =>
+      Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
+  );
+  storeRssSnapshot("mixed", combined);
+  return convertItemsToRss(combined, limit, offset, categoryIds);
+}
+
+/**
+ * Combined Movie + TV text search for mixed-category queries (e.g. Prowlarr `t=search&cat=2000,5000&q=...`).
+ */

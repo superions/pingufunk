@@ -112,6 +112,8 @@ switch (command) {
     for (const [label, script, args, nodeFlags] of [
       ["preflight", "scripts/tooling/preflight.mjs", [], []],
       ["guard", "scripts/tooling/forbid-legacy-tooling.mjs", [], []],
+      ["architecture", "scripts/tooling/verify-architecture-boundaries.mjs", [], []],
+      ["dead-code", "node_modules/knip/bin/knip.js", [], []],
       ["lint", "scripts/tooling/lint.mjs", restArgs, []],
       ["typecheck", "scripts/tooling/typecheck.mjs", [], []],
       [

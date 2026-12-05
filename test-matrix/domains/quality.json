@@ -17,6 +17,20 @@
       "cleanup_isolation_rule": "Read-only filesystem inspection; no artifacts mutated."
     },
     {
+      "id": "architecture.guard",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/verify-architecture-boundaries.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Enforces 4-pillar directed import boundaries across src/ and permanently forbids reintroduction of src/services/.",
+      "required_services": [],
+      "timeout_seconds": 30,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only static import scan across src/."
+    },
+    {
       "id": "lint.format",
       "tier": "fast",
       "owner_domain": "quality",

@@ -5,7 +5,7 @@ import { logger, describeError } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { writesEnabled } from "@/lib/write-gate";
-import { recordActivity } from "@/server/activity-log";
+import { recordActivity } from "@/lib/activity-log";
 import { getCatalogueStore } from "./store";
 import { parseFilmlisteXzStream, type FilmlisteParseStats } from "./filmliste-parser";
 import type { CatalogueStatus, CatalogueStore } from "./types";

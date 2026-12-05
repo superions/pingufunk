@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { registerCacheClearHook } from "@/lib/cache";
 import { writesEnabled } from "@/lib/write-gate";
 import { logger } from "@/lib/logger";
-import { stableUrlIdentity } from "@/services/language-editions";
+import { stableUrlIdentity } from "@/lib/language-editions";
 import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/youtube-source";
 import type { SourceFacts, SourceModuleId } from "./types";
 
@@ -14,6 +15,8 @@ const negativeCooldowns = new Map<string, number>();
 export function clearEnrichmentMemoryState(): void {
   negativeCooldowns.clear();
 }
+
+registerCacheClearHook(clearEnrichmentMemoryState);
 
 export function isInNegativeCooldown(urlHash: string): boolean {
   const until = negativeCooldowns.get(urlHash);

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { syntheticYoutubeExpectations } from "../../src/lib/__fixtures__/youtube";
+import { syntheticYoutubeExpectations } from "../fixtures/youtube";
 import { selectedTestBackends } from "./backend-selection";
 const state = vi.hoisted(() => ({ worker: vi.fn(async () => {}) }));
 vi.mock("@/server/download-manager", () => ({ startDownloadProcessing: state.worker }));
@@ -61,7 +61,7 @@ for (const provider of backends)
     };
     const policy = { key: "synthetic.source-policy", value: "enabled" };
     await prisma.config.upsert({ where: { key: policy.key }, create: policy, update: policy });
-    const { createEnqueueIntent } = await import("../../src/services/enqueue-intent");
+    const { createEnqueueIntent } = await import("@/downloads/enqueue-intent");
     const { serializeJobSpec } = await import("../../src/lib/job-spec");
     const data = {
       id: randomUUID(),
@@ -104,7 +104,7 @@ for (const provider of backends)
     delete (globalThis as { prisma?: unknown }).prisma;
     vi.resetModules();
     ({ prisma } = await import("../../src/lib/db"));
-    const restarted = await import("../../src/services/enqueue-intent");
+    const restarted = await import("@/downloads/enqueue-intent");
     expect(
       await restarted.createEnqueueIntent({ ...data, id: randomUUID() }, intent, async () => {
         throw Error("Must not re-admit accepted intent");
@@ -113,7 +113,7 @@ for (const provider of backends)
     const before = await prisma.download.findUniqueOrThrow({ where: { id: data.id } });
     expect(before.mediaExpectations).toBe(data.mediaExpectations);
     await prisma.download.update({ where: { id: data.id }, data: { status: "failed" } });
-    const { retryDownload } = await import("../../src/services/download");
+    const { retryDownload } = await import("@/downloads/download");
     const retry = await retryDownload(data.id);
     expect(retry?.id).not.toBe(data.id);
     const retried = await prisma.download.findUniqueOrThrow({ where: { id: retry!.id } });

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { computeInventoryAvailability } from "@/inventory/availability";
+import { computeInventoryAvailability } from "@/orchestration/availability";
 import { describeError, logger } from "@/lib/logger";
 
 export async function GET(request: NextRequest) {

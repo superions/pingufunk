@@ -121,7 +121,7 @@ for (const coreOnly of [
   "src/app/api/download/route.ts",
   "src/transports/mp4.ts",
   "src/matching/series.ts",
-  "src/services/mediathek.ts",
+  "src/matching/mediathek.ts",
   "docker/media-tools/APKBUILD",
   "entrypoint.sh",
   "scripts/tv-delivery-arr-smoke.mjs",

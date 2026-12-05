@@ -4,6 +4,7 @@ export async function register() {
   // Only run on server
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { initCacheTTL } = await import("@/lib/cache");
+    await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
     console.log("Cache TTL initialized from database");
     if (
@@ -16,7 +17,7 @@ export async function register() {
         const { hydrateQueuePausedFromDb, startDownloadProcessing, installWorkerShutdownHandlers } =
           await import("@/server/download-manager");
         const { startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh } =
-          await import("@/services/youtube-catalogue");
+          await import("@/orchestration/youtube/registry-store");
         const { startInventorySync, stopInventorySync } = await import("@/inventory/sync");
         const { startCatalogueSync, stopCatalogueSync } = await import("@/catalogue/sync");
         const { startEnrichmentWorker, stopEnrichmentWorker } =

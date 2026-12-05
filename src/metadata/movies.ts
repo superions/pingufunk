@@ -3,9 +3,8 @@ import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL } from "@/lib/cache";
 import { logger } from "@/lib/logger";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
-import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/services/tmdb";
-import { getRadarrMovie } from "@/services/radarr-provider";
-import { arrMovieToTmdbData, getArrMovieSnapshot } from "@/inventory/store";
+import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/metadata/tmdb";
+import { getLiveArrMetadataFallback, readArrMovieSnapshotForMetadata } from "./arr-bridge";
 import type { TmdbMovieData } from "@/types";
 import type { ArrMetadataSource, MovieLookupInput } from "./types";
 
@@ -95,8 +94,8 @@ async function defaultGetArrMovie(
   budget?: HttpRequestBudget
 ): Promise<TmdbMovieData | null> {
   // Prefer persistent read-only ArrInventory snapshot before live Radarr API calls.
-  const snapshot = await getArrMovieSnapshot(tmdbId, imdbId);
-  if (snapshot) return arrMovieToTmdbData(snapshot);
+  const snapshot = await readArrMovieSnapshotForMetadata(tmdbId, imdbId);
+  if (snapshot) return snapshot;
   // Once a persistent Radarr snapshot is populated, a miss means the movie is not
   // in Radarr — fall through to TmdbMovie cache / TMDB without live Arr roundtrips.
   try {
@@ -105,7 +104,8 @@ async function defaultGetArrMovie(
     /* Fall back to live Radarr when DB table is unavailable in isolated unit tests. */
   }
   if (!budget) return null;
-  return getRadarrMovie(tmdbId, imdbId, budget);
+  const live = getLiveArrMetadataFallback();
+  return live ? live.getLiveMovie(tmdbId, imdbId, budget) : null;
 }
 
 /**

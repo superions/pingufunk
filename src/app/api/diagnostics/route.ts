@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ACTIVITY_LOG_CAPACITY, listActivities } from "@/server/activity-log";
+import { ACTIVITY_LOG_CAPACITY, listActivities } from "@/lib/activity-log";
 
 const ALLOWED_FILTERS = new Set(["all", "search", "download", "sync", "error"]);
 

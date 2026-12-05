@@ -90,7 +90,7 @@ for (const provider of backends) {
           createdAt: time,
         })),
       });
-      const { getHistory, getQueue } = await import("@/services/download");
+      const { getHistory, getQueue } = await import("@/downloads/download");
       const { GET } = await import("@/app/api/download/route");
       const options = (text: string) => parseDownloadRead(new URLSearchParams(text), "history");
       const page = await getHistory(options("start=50&limit=50"));

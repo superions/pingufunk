@@ -12,7 +12,7 @@ import {
   urlIdentityHash,
 } from "@/sources/enrichment-store";
 import { enrichSourceAudio } from "@/sources/registry";
-import { recordActivity } from "@/server/activity-log";
+import { recordActivity } from "@/lib/activity-log";
 import type { ApiResultItem } from "@/types";
 
 const MAX_DEMAND_QUEUE = 256;

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { describeError, logger } from "@/lib/logger";
-import { recordActivity } from "@/server/activity-log";
+import { recordActivity } from "@/lib/activity-log";
 import { writesEnabled } from "@/lib/write-gate";
 import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
 import {
@@ -31,7 +31,7 @@ import {
   resumeQueueItems,
   retryDownload,
   setQueuePriority,
-} from "@/services/download";
+} from "@/downloads/download";
 
 export const dynamic = "force-dynamic";
 
@@ -325,7 +325,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         }
         validateReleaseTitle(release.title);
         if (release.mediaExpectations?.programmeBinding) {
-          const { validateReleaseSource } = await import("@/services/source-enqueue");
+          const { validateReleaseSource } = await import("@/downloads/source-enqueue");
           await validateReleaseSource(release.url, release.mediaExpectations);
         }
         const queueItem = await addToQueue(

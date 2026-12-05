@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCategoriesForTopics, type CategoryType } from "@/services/category";
+import { getCategoriesForTopics, type CategoryType } from "@/metadata/category";
 import { getMinDurationSeconds, withSettingsSnapshot } from "@/lib/settings";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import {
@@ -8,14 +8,14 @@ import {
   contentProviderForItem,
   SEARCH_PROVIDER_IDS,
   type SearchProviderId,
-} from "@/services/content-search";
-import { selectLanguageVariants } from "@/services/language-editions";
+} from "@/orchestration/content-search";
+import { selectLanguageVariants } from "@/lib/language-editions";
 import { enrichSourceAudio } from "@/sources/registry";
 import { arteVideoId } from "@/sources/arte";
-import { eligibleRenditionItem, selectRenditions } from "@/services/rendition-quality";
-import { createUiNzbDownloads, uiNzbFingerprints } from "@/services/ui-nzb";
+import { eligibleRenditionItem, selectRenditions } from "@/lib/rendition-quality";
+import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
 import type { ApiResultItem, UiNzbDownloads, UiSearchCoverage } from "@/types";
-import { recordDecision, withDecisionDiagnostics } from "@/server/decision-diagnostics";
+import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
 import { catalogueMetadata, type CatalogueMetadata } from "@/lib/catalogue-metadata";
 
 export interface SearchResult extends CatalogueMetadata {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
-import { loadGeneratedRulesets } from "@/services/rulesets";
+import { loadGeneratedRulesets } from "@/matching/rulesets";
 
 // GET /api/rulesets - Fetch all rulesets
 export async function GET() {

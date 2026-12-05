@@ -1,4 +1,4 @@
-import { recordDecision } from "@/server/decision-diagnostics";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 
 /** Bounded retries for provider HTTP requests; response bodies need their own limit. */
 export interface RetryOptions {

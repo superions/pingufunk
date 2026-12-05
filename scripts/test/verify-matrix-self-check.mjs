@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -58,7 +58,7 @@ assert.ok(!matchingIds.has("database.postgresql"), "matching change must not pul
 for (const protocolFile of [
   "src/lib/api-key-auth.ts",
   "src/lib/newznab-taxonomy.ts",
-  "src/services/mediathek.ts",
+  "src/matching/mediathek.ts",
   "src/app/api/route.ts",
 ]) {
   const ids = new Set(selectSuites(matrix, { files: [protocolFile] }).selected.map((s) => s.id));
@@ -220,6 +220,60 @@ assert.equal(
   `tooling-self-test.test.mjs failed:\n${toolingSelfTest.stdout}\n${toolingSelfTest.stderr}`
 );
 
+// 10. Negative self-tests for architecture boundary guard (metadata->inventory & src/services)
+const archGuardScript = path.join(repoRoot, "scripts/tooling/verify-architecture-boundaries.mjs");
+const archTmp = mkdtempSync(path.join(tmpdir(), "pf-arch-guard-selfcheck-"));
+try {
+  // Case A: valid inventory -> metadata import passes
+  const validRoot = path.join(archTmp, "valid");
+  mkdirSync(path.join(validRoot, "src/inventory"), { recursive: true });
+  writeFileSync(
+    path.join(validRoot, "src/inventory/ok.ts"),
+    'import type { SeriesLookupInput } from "@/metadata/types";\nexport const x: SeriesLookupInput = {};\n'
+  );
+  const validRes = spawnSync(process.execPath, [archGuardScript, "--root", validRoot], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(validRes.status, 0, `Valid architecture fixture must pass: ${validRes.stderr}`);
+
+  // Case B: illegal metadata -> inventory import is rejected
+  const illegalImportRoot = path.join(archTmp, "illegal-import");
+  mkdirSync(path.join(illegalImportRoot, "src/metadata"), { recursive: true });
+  writeFileSync(
+    path.join(illegalImportRoot, "src/metadata/bad.ts"),
+    'import { getArrSeriesSnapshot } from "@/inventory/store";\nexport const ref = getArrSeriesSnapshot;\n'
+  );
+  const illegalImportRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", illegalImportRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.notEqual(
+    illegalImportRes.status,
+    0,
+    "Illegal metadata -> inventory import must fail architecture boundary guard"
+  );
+  assert.match(illegalImportRes.stderr, /illegally imports inventory/);
+
+  // Case C: reintroduced src/services/ file is rejected
+  const legacyDirRoot = path.join(archTmp, "legacy-services");
+  mkdirSync(path.join(legacyDirRoot, "src/services"), { recursive: true });
+  writeFileSync(path.join(legacyDirRoot, "src/services/legacy.ts"), "export const dead = 1;\n");
+  const legacyRes = spawnSync(process.execPath, [archGuardScript, "--root", legacyDirRoot], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.notEqual(
+    legacyRes.status,
+    0,
+    "Reintroduced src/services/ file must fail architecture boundary guard"
+  );
+  assert.match(legacyRes.stderr, /Forbidden legacy directory src\/services\//);
+} finally {
+  rmSync(archTmp, { recursive: true, force: true });
+}
+
 console.log(
-  `Matrix self-check passed (${matrix.suites.length} suites, ${matrix.pathRules.length} path rules, 8 domains, scope-guard, tooling self-tests & process-group kill verified).`
+  `Matrix self-check passed (${matrix.suites.length} suites, ${matrix.pathRules.length} path rules, 8 domains, scope-guard, architecture-guard, tooling self-tests & process-group kill verified).`
 );

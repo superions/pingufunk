@@ -6,7 +6,6 @@ import { SourceDownloadError } from "@/server/download-failure";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream } from "./hls-downloader";
-import { verifyProgrammeDownload } from "./programme";
 
 const streamErrors = new Set([
   "Stream download interrupted",
@@ -35,7 +34,6 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     if (source.family !== "hls" || !isStreamingUrl(source.url))
       throw new SourceDownloadError("Wrong download source");
     context.signal.throwIfAborted();
-    await verifyProgrammeDownload(source.url, context);
     const urn = srfUrnFromUrl(source.url);
     const maxHeight = getStreamHeight(source.url);
     const streamUrl = urn

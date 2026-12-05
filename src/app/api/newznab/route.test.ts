@@ -2,12 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { parseNewznabXml } from "@/lib/xml";
 import type { ApiResultItem, TvSearchContext } from "@/types";
-import {
-  convertItemsToRss,
-  generateGenericRssItems,
-  generateRssItems,
-} from "@/services/newznab-xml";
-import { parseNzbContent } from "@/services/download";
+import { convertItemsToRss, generateGenericRssItems, generateRssItems } from "@/protocol/newznab";
+import { parseNzbContent } from "@/downloads/download";
 import { GET as downloadNzb } from "./fake_nzb_download/route";
 import { GET as GETApiAlias } from "./api/route";
 
@@ -36,8 +32,7 @@ vi.mock("@/lib/settings", () => ({
   withSettingsSnapshot: vi.fn(async (operation: () => Promise<unknown>) => operation()),
 }));
 
-vi.mock("@/services/mediathek", () => mediathekMocks);
-vi.mock("@/services/shows", () => showMocks);
+vi.mock("@/matching/mediathek", () => mediathekMocks);
 vi.mock("@/metadata", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/metadata")>();
   return {
@@ -59,17 +54,17 @@ vi.mock("@/metadata", async (importOriginal) => {
     },
   };
 });
-vi.mock("@/services/tmdb", () => tmdbMocks);
-vi.mock("@/services/radarr-provider", () => radarrMocks);
-vi.mock("@/services/download", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/services/download")>();
+vi.mock("@/metadata/tmdb", () => tmdbMocks);
+vi.mock("@/inventory/radarr-provider", () => radarrMocks);
+vi.mock("@/downloads/download", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/downloads/download")>();
   return { ...actual, addToQueue: downloadMocks.addToQueue };
 });
 
 import { GET } from "./route";
 import { POST as addToQueue } from "../route";
 import { GET as getDiagnostics } from "../diagnostics/route";
-import { clearActivities } from "@/server/activity-log";
+import { clearActivities } from "@/lib/activity-log";
 
 const EMPTY_RSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
@@ -969,7 +964,7 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       expect(detailsXml).toContain('name="category" value="5040"');
 
       // 3. Legacy token without `sz` and with `Movies > SD` maps to SD categories (2030) and length="0"
-      const { encodeReleaseToken } = await import("@/services/nzb-release");
+      const { encodeReleaseToken } = await import("@/protocol/nzb-release");
       const sdLegacyToken = encodeReleaseToken({
         title: "Old.Film.576p.WEB-ARD",
         url: "https://example.invalid/old-film.mp4",

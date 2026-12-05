@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
-import { searchMulti } from "@/services/tmdb";
+import { searchMulti } from "@/metadata/tmdb";
 
 export type CategoryType = "movie" | "tv" | "unknown";
 

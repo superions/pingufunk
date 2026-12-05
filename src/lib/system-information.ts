@@ -1,4 +1,4 @@
-import type { ToolCapabilities } from "@/server/tool-capabilities";
+import type { ToolCapabilities } from "./tool-capabilities-types";
 
 export interface SystemInformation {
   version: { node: string; ffmpeg: string | null; ffprobe: string | null; ytdlp: string | null };

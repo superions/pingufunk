@@ -29,9 +29,13 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
    - **Persistentes `SourceEnrichment`** + **Demand-Driven Enrichment-Worker**,
      der lokal `ArrInventory` × `CatalogueStore` (+ SRF/YouTube) abgleicht und
      gezielt nur relevante Treffer vorwärmt.
-4. **Säule 4 — Protokoll, Matching & Transport (`src/matching/`, Newznab/SAB, `src/transports/*`):**
-   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,movies,title-normalize}.ts`)
+4. **Säule 4 — Protokoll, Matching, Downloads, Orchestrierung & Transport (`src/matching/`, `src/protocol/`, `src/downloads/`, `src/orchestration/`, `src/transports/*`):**
+   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain}.ts`)
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
+   - Die historische Schatten-Schicht `src/services/` ist vollständig aufgelöst;
+     `scripts/tooling/verify-architecture-boundaries.mjs` (`architecture.guard` in
+     `./scripts/pf check` und CI) erzwingt die gerichteten Schicht- und Säulengrenzen
+     zusammen mit Knip 6 (`code.dead-code`).
    - Vollständiges Newznab-/RSS- & SABnzbd-Interface:
      - Kanonische Newznab-Kategorie-Taxonomie (`1000`–`8000` in
        `src/lib/newznab-taxonomy.ts`) als alleinige `<caps>`- und
@@ -46,7 +50,7 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        Kategorie-Taxonomie mit Deflate-Bomben-Limit, optionaler Query-`apikey`-Weitergabe
        ausschließlich auf eigenen NZB-Download-URLs sowie abwärtskompatiblem
        `/api/newznab/fake_nzb_download`).
-     - Vollständige SABnzbd-API (`src/services/sab-api.ts`, `src/services/download.ts`,
+     - Vollständige SABnzbd-API (`src/protocol/sab-api.ts`, `src/downloads/{download,sab-status,queue-read,queue-mutations,history,categories}.ts`,
        `src/lib/enqueue-request.ts`): persistente Prioritäten (`Download.priority`,
        `-100 → 0`, `-2` Pause), Live-Abbruch laufender Transfers via
        `AbortSignal.any`, `queue`-/globale `pause`/`resume` (persistent über Neustarts
@@ -73,8 +77,9 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        konsolidierte Navigation (`/movies` leitet schlank auf `/search?type=movies` um).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
-     3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube,programme}.ts`,
-     getrennt von `src/server/ytdlp-binary.ts` und `src/sources/youtube/metadata.ts`).
+     3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube}.ts`,
+     getrennt von `src/server/worker/{supervisor,job-runner,recovery}.ts`,
+     `src/server/ytdlp-binary.ts` und `src/sources/youtube/metadata.ts`).
 
 ## Download-Abschluss, Audio-Tagging & Job-Diagnose
 

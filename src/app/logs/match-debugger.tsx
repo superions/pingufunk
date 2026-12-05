@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import type { MatchExplainResult } from "@/matching/explain";
-import type { InventoryAvailabilityResponse } from "@/inventory/availability";
+import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 
 interface InventoryQuickOption {
   value: string;

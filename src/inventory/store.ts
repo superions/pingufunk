@@ -1,8 +1,8 @@
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
-import type { SonarrShow } from "@/services/sonarr-provider";
-import type { SonarrEpisodeMetadata, SonarrSeriesMetadata } from "@/services/sonarr-metadata";
-import type { RadarrLibraryMovie } from "@/services/radarr-provider";
+import type { SonarrShow } from "@/inventory/sonarr-provider";
+import type { SonarrEpisodeMetadata, SonarrSeriesMetadata } from "@/metadata/sonarr-metadata";
+import type { RadarrLibraryMovie } from "@/inventory/radarr-provider";
 import type { TmdbMovieData } from "@/types";
 import type {
   InventoryEpisodeSnapshot,

@@ -11,7 +11,7 @@ import { formatSize, formatDateShort } from "@/lib/formatters";
 import { getStatusBadge } from "@/components/shared/status-badge";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import { formatExpiryBadge } from "@/lib/expiry-format";
-import type { InventoryAvailabilityResponse } from "@/inventory/availability";
+import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 
 interface QueueSlot {
   nzo_id: string;

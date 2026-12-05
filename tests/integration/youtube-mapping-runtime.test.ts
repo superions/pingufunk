@@ -9,17 +9,18 @@ import { youtubeMappingKey, type YoutubeSave } from "../../src/lib/youtube-catal
 import type { TvdbData } from "../../src/types";
 import { selectedTestBackends } from "./backend-selection";
 const fixture = vi.hoisted(() => ({ show: null as TvdbData | null }));
-vi.mock("../../src/services/shows", () => ({
-  getShowInfoByTvdbId: async () => fixture.show,
+vi.mock("@/metadata", () => ({
+  resolveSeries: async () => fixture.show,
+  resolveMovie: async () => null,
   getCatalogueShowIdentities: async () => [],
 }));
-vi.mock("../../src/services/tmdb", () => ({
+vi.mock("@/metadata/tmdb", () => ({
   getMovieInfoByTmdbId: async () => null,
   findProgrammeIdentity: async () => ({ available: false, ambiguous: false, targetId: null }),
   ProgrammeIdentityConflictError: class extends Error {},
 }));
-vi.mock("../../src/services/sonarr-provider", () => ({ openSonarrSession: async () => null }));
-vi.mock("../../src/services/radarr-provider", () => ({
+vi.mock("@/inventory/sonarr-provider", () => ({ openSonarrSession: async () => null }));
+vi.mock("@/inventory/radarr-provider", () => ({
   getRadarrMovie: async () => null,
   getRadarrMonitoredMovies: async () => [],
 }));
@@ -76,7 +77,7 @@ for (const provider of backends)
     expect(migrate.status).toBe(0);
     vi.resetModules();
     let { prisma } = await import("../../src/lib/db");
-    let service = await import("../../src/services/youtube-catalogue");
+    let service = await import("@/orchestration/youtube/registry-store");
     cleanup = async () => {
       await service.stopYoutubeCatalogueRefresh();
       if (provider === "postgresql")
@@ -201,7 +202,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     delete (globalThis as { youtubeCatalogueRuntime?: unknown }).youtubeCatalogueRuntime;
     vi.resetModules();
     ({ prisma } = await import("../../src/lib/db"));
-    service = await import("../../src/services/youtube-catalogue");
+    service = await import("@/orchestration/youtube/registry-store");
     api = await import("../../src/app/api/youtube/catalogue/route");
     expect(await (await api.GET(request())).json()).toEqual(report);
     expect(await prisma.download.findMany()).toEqual([existing]);

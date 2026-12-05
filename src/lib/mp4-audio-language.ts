@@ -1,8 +1,7 @@
-import { isArteProgressiveUrl } from "@/sources/arte";
 import { readBoundedProviderBytes } from "./bounded-provider-json";
 import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
-import { recordDecision } from "@/server/decision-diagnostics";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { LRUCache } from "lru-cache";
 
 const MAX_BYTES = 1024 * 1024;
@@ -11,6 +10,10 @@ const hosts = new Set([
   "nrodlzdf-a.akamaihd.net",
   "ctv-videos.daserste.de",
 ]);
+
+function isArteProgressiveMp4Path(url: URL): boolean {
+  return !url.hash && /\/\d{6}-\d{3}-[A-Z]_/.test(url.pathname);
+}
 
 /** Only known public progressive CDNs; no arbitrary URL, redirect or credentials. */
 export function isProbeableMp4(raw: string): boolean {
@@ -21,7 +24,7 @@ export function isProbeableMp4(raw: string): boolean {
       !url.port &&
       !url.username &&
       !url.password &&
-      (hosts.has(url.hostname) || isArteProgressiveUrl(raw)) &&
+      (hosts.has(url.hostname) || isArteProgressiveMp4Path(url)) &&
       /\.mp4$/i.test(url.pathname)
     );
   } catch {

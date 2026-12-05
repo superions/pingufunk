@@ -192,10 +192,10 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       const { prisma } = await import("@/lib/db");
       const { getCatalogueStore, resetCatalogueStore } = await import("@/catalogue/store");
       const { syncLocalCatalogue } = await import("@/catalogue/sync");
-      const { queryContent } = await import("@/services/content-search");
+      const { queryContent } = await import("@/orchestration/content-search");
       const { replaceSonarrSnapshot, replaceRadarrSnapshot } = await import("@/inventory/store");
       const { warmWantedInventoryEnrichment } = await import("@/server/enrichment-worker");
-      const { computeInventoryAvailability } = await import("@/inventory/availability");
+      const { computeInventoryAvailability } = await import("@/orchestration/availability");
 
       cleanupFns.push(async () => {
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
@@ -590,7 +590,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       // Cycle 2 regression: getSonarrRssMatches in snapshot mode queries aliases via OR (not AND)
       // AND matches against the complete episode list so duplicate titles across owned+missing
       // episodes remain ambiguous instead of mislabeling an already-owned episode.
-      const { getSonarrRssMatches } = await import("@/services/sonarr-rss");
+      const { getSonarrRssMatches } = await import("@/matching/sonarr-rss");
       await replaceSonarrSnapshot([
         {
           series: {

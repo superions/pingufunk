@@ -641,7 +641,7 @@ Schatten-Schicht `src/services/` vollständig auflösen, alle verbliebenen
 Schwergewichte modular schneiden und die sauberen 4-Säulen-Grenzen maschinell
 in `./scripts/pf check` und CI erzwingen.
 
-- [ ] **E4.1 — Schatten-Schicht `src/services/` vollständig auflösen & Quer-Imports zwischen den 4 Säulen beseitigen.**
+- [x] **E4.1 — Schatten-Schicht `src/services/` vollständig auflösen & Quer-Imports zwischen den 4 Säulen beseitigen.**
 
   - **Voraussetzung:** Phase 1 + Phase 2 + Phase 3 abgeschlossen (alternativ
     bei vorgezogener Ausführung neue Module aus Phase 1–3 sofort direkt in die
@@ -716,7 +716,7 @@ in `./scripts/pf check` und CI erzwingen.
     `./scripts/pf test --suite database.postgresql --strict`,
     `./scripts/pf build` grün.
 
-- [ ] **E4.2 — Verbliebene Monolithen modular schneiden (saubere Einzelverantwortung).**
+- [x] **E4.2 — Verbliebene Monolithen modular schneiden (saubere Einzelverantwortung).**
 
   - **Voraussetzung:** `E4.1`.
   - **Owner:** `src/matching/series.ts` (~1.087 LOC),
@@ -745,7 +745,7 @@ in `./scripts/pf check` und CI erzwingen.
     (`./scripts/pf check`, `--tier fast --tier contract --strict`,
     `database.postgresql`, `build`) grün.
 
-- [ ] **E4.3 — Automatisierter Architektur-Boundary-Guard, Knip-Schärfung & Doku-Abschluss.**
+- [x] **E4.3 — Automatisierter Architektur-Boundary-Guard, Knip-Schärfung & Doku-Abschluss.**
 
   - **Voraussetzung:** `E4.1`, `E4.2`.
   - **Owner:** `scripts/tooling/verify-architecture-boundaries.mjs` (neu),

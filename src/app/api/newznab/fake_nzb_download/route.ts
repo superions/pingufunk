@@ -4,8 +4,8 @@ import {
   decodeReleaseFromSearchParams,
   generateFakeNzb,
   nzbAttachmentFilename,
-} from "@/services/nzb-release";
-import { newznabErrorResponse } from "@/services/newznab-xml";
+} from "@/protocol/nzb-release";
+import { newznabErrorResponse } from "@/protocol/newznab";
 
 /**
  * Backward-compatible NZB download endpoint supporting both compact `?token=` / `?id=`
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   const { release } = decoded;
   if (release.mediaExpectations?.programmeBinding) {
     try {
-      const { validateReleaseSource } = await import("@/services/source-enqueue");
+      const { validateReleaseSource } = await import("@/downloads/source-enqueue");
       await validateReleaseSource(release.url, release.mediaExpectations);
     } catch {
       return newznabErrorResponse(

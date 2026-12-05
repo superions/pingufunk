@@ -304,7 +304,7 @@ it("never emits empty status='ok' enrichments from SRF or generic MP4 probes wit
 });
 
 it("splits ARTE Player v2 DE/FR rendition slots, drops conflicting dimensions, and preserves per-slot cache fidelity", async () => {
-  const { selectLanguageVariants } = await import("@/services/language-editions");
+  const { selectLanguageVariants } = await import("@/lib/language-editions");
   const { DEFAULT_LANGUAGE_POLICY } = await import("@/lib/language-policy");
   const germanUrl = "https://fixture.akamaized.net/german.mp4";
   const frenchUrl = "https://fixture.akamaized.net/french.mp4";

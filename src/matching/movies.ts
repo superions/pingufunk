@@ -3,7 +3,7 @@ import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
-import { recordDecision } from "@/server/decision-diagnostics";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { movieSourceTitle, normalizeMovieTitle } from "./title-normalize";
 
 export { movieSourceTitle, normalizeMovieTitle };

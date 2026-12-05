@@ -1,6 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "src/proxy.ts",
     "prisma/legacy/sqlite/prisma.config.ts",
     "scripts/**/*.{mjs,ts}",
     "tests/fixtures/**/*.{mjs,ts}"

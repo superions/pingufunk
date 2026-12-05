@@ -117,7 +117,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     });
     vi.stubGlobal("fetch", fetch);
     let api = await import("../../src/app/api/youtube/catalogue/route");
-    let service = await import("../../src/services/youtube-catalogue");
+    let service = await import("@/orchestration/youtube/registry-store");
     stop = () => service.stopYoutubeCatalogueRefresh();
     const post = (
       body: unknown,
@@ -653,7 +653,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     ({ prisma } = await import("../../src/lib/db"));
     disconnect = () => prisma.$disconnect();
     api = await import("../../src/app/api/youtube/catalogue/route");
-    service = await import("../../src/services/youtube-catalogue");
+    service = await import("@/orchestration/youtube/registry-store");
     stop = () => service.stopYoutubeCatalogueRefresh();
     expect((await snapshot()).enabled).toBe(false);
     expect((await page(0)).items).toEqual(first.items);

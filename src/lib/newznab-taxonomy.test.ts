@@ -20,7 +20,7 @@ import {
   normalizeLanguageIso639_1,
   normalizeLanguageIso639_2,
 } from "./languages";
-import { applyLanguageEdition } from "@/services/release-title";
+import { applyLanguageEdition } from "@/matching/release-title";
 import type { ApiResultItem } from "@/types";
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {

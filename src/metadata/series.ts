@@ -6,19 +6,14 @@ import { getSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { logger } from "@/lib/logger";
-import { getShowInfoByTvdbId as getTvdbShow } from "@/services/tvdb";
-import { getShowInfoByTvdbId as getTmdbShow } from "@/services/tmdb";
+import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
+import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
+import { mergeSonarrShow, SonarrUnavailableError, type SonarrShow } from "./sonarr-metadata";
 import {
-  mergeSonarrShow,
-  openSonarrSession,
-  SonarrUnavailableError,
-  type SonarrShow,
-} from "@/services/sonarr-provider";
-import {
-  arrSeriesToSonarrShow,
-  findArrSeriesByExternalId,
-  getArrSeriesSnapshot,
-} from "@/inventory/store";
+  findArrSeriesTvdbIdByExternalId,
+  getLiveArrMetadataFallback,
+  readArrSeriesSnapshotForMetadata,
+} from "./arr-bridge";
 import type { TvdbAlias, TvdbData } from "@/types";
 import {
   getLocalShow,
@@ -170,17 +165,16 @@ async function defaultGetArrSeries(
   budget?: HttpRequestBudget
 ): Promise<SonarrShow | null> {
   // Prefer persistent read-only ArrInventory snapshot so searches survive Sonarr restarts.
-  const snapshot = await getArrSeriesSnapshot(tvdbId);
-  if (snapshot) return arrSeriesToSonarrShow(snapshot);
+  const snapshot = await readArrSeriesSnapshotForMetadata(tvdbId);
+  if (snapshot) return snapshot;
   try {
     if ((await prisma.arrSeries.count()) > 0) return null;
   } catch {
     /* Fall back to live Sonarr when DB table is unavailable in isolated unit tests. */
   }
 
-  const session = await openSonarrSession();
-  if (!session) return null;
-  return session.show(tvdbId, budget);
+  const live = getLiveArrMetadataFallback();
+  return live ? live.getLiveSeries(tvdbId, budget) : null;
 }
 
 async function resolveTvdbIdFromExternalIds(
@@ -193,37 +187,16 @@ async function resolveTvdbIdFromExternalIds(
   const hasExternal = Boolean(input.imdbId || input.tmdbId || input.tvMazeId || input.tvRageId);
   if (!hasExternal) return null;
 
-  const snapshot = await findArrSeriesByExternalId({
-    imdbId: input.imdbId,
-    tmdbId: input.tmdbId,
-    tvMazeId: input.tvMazeId,
-    tvRageId: input.tvRageId,
-  });
-  if (snapshot) return snapshot.tvdbId;
+  const snapshotTvdbId = await findArrSeriesTvdbIdByExternalId(input);
+  if (snapshotTvdbId !== null) return snapshotTvdbId;
 
   try {
     if ((await prisma.arrSeries.count()) > 0) return null;
   } catch {
     /* Fall back to live Sonarr inventory when DB is unavailable in isolated unit tests. */
   }
-  const session = await openSonarrSession();
-  if (!session || !budget) return null;
-  const inventory = await session.inventory(budget);
-  const normalizedImdb = input.imdbId?.trim().toLowerCase();
-  const canonicalImdb =
-    normalizedImdb && /^tt\d+$/.test(normalizedImdb)
-      ? normalizedImdb
-      : normalizedImdb && /^\d+$/.test(normalizedImdb)
-        ? `tt${normalizedImdb}`
-        : null;
-  const matched = inventory.find(
-    (s) =>
-      (canonicalImdb && s.imdbId === canonicalImdb) ||
-      (input.tmdbId && s.tmdbId === input.tmdbId) ||
-      (input.tvMazeId && s.tvMazeId === input.tvMazeId) ||
-      (input.tvRageId && s.tvRageId === input.tvRageId)
-  );
-  return matched?.tvdbId ?? null;
+  const live = getLiveArrMetadataFallback();
+  return live ? live.findLiveSeriesTvdbId(input, budget) : null;
 }
 
 /**

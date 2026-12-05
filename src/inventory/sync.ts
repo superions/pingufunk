@@ -5,9 +5,10 @@ import { configuredSetting } from "@/lib/settings-schema";
 import { writesEnabled } from "@/lib/write-gate";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
-import { recordActivity } from "@/server/activity-log";
-import { openSonarrSession } from "@/services/sonarr-provider";
-import { getRadarrLibrarySnapshot } from "@/services/radarr-provider";
+import { recordActivity } from "@/lib/activity-log";
+import { openSonarrSession } from "@/inventory/sonarr-provider";
+import { getRadarrLibrarySnapshot } from "@/inventory/radarr-provider";
+import "./arr-metadata-bridge";
 import {
   clearRadarrSnapshot,
   clearSonarrSnapshot,

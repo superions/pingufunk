@@ -3,13 +3,10 @@ import path from "node:path";
 import { getFfmpegPath } from "./ffmpeg";
 import { getFfprobePath } from "./tool-paths";
 import { getConfiguredYtdlpPath } from "./ytdlp-binary";
-import { readBoundedProcess, type ProcessReadState } from "./bounded-process";
+import { readBoundedProcess } from "./bounded-process";
+import type { ToolCapabilities, ToolCapability } from "@/lib/tool-capabilities-types";
 
-export interface ToolCapability {
-  state: ProcessReadState;
-  version: string | null;
-}
-export type ToolCapabilities = Record<"ffmpeg" | "ffprobe" | "ytdlp", ToolCapability>;
+export type { ToolCapabilities, ToolCapability };
 const unavailable: ToolCapability = { state: "failed", version: null };
 let cache: { key: string; expires: number; value: ToolCapabilities } | null = null;
 let pending: { key: string; promise: Promise<ToolCapabilities> } | null = null;

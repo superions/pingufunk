@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
+import { clearAllRuntimeCaches } from "@/orchestration/cache";
 
 // DELETE /api/cache - Clear all caches
 export async function DELETE() {
   try {
     // Clear in-memory caches
-    clearMetadataCaches();
-    rulesetsCache.clear();
+    clearAllRuntimeCaches();
 
     return NextResponse.json({
       success: true,

@@ -1,5 +1,5 @@
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
-import type { SonarrShow } from "@/services/sonarr-provider";
+import type { SonarrShow } from "./sonarr-metadata";
 import type { TmdbMovieData } from "@/types";
 
 export interface SeriesLookupInput {

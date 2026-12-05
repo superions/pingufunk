@@ -2,8 +2,8 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
-import { recordDecision } from "@/server/decision-diagnostics";
-import { stableUrlIdentity } from "@/services/language-editions";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { stableUrlIdentity } from "@/lib/language-editions";
 import type { ApiResultItem } from "@/types";
 import { getStoredEnrichment, mediaSourceIdentity } from "../enrichment-store";
 import type {

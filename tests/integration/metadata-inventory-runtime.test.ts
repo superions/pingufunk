@@ -193,7 +193,7 @@ for (const provider of selectedTestBackends()) {
       const inTwentyDays = new Date(now.getTime() + 20 * 86_400_000);
       const expiredYesterday = new Date(now.getTime() - 86_400_000);
       const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
-      const { computeInventoryAvailability } = await import("../../src/inventory/availability");
+      const { computeInventoryAvailability } = await import("@/orchestration/availability");
       const { GET: getInventoryRoute } = await import("../../src/app/api/inventory/route");
       const fakeStore = {
         backend: provider,
