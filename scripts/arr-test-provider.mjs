@@ -345,6 +345,11 @@ globalThis.fetch = async (input, init) => {
         row.url_video = frenchUrl;
         row.url_video_hd = germanUrl;
         row.url_video_low = "";
+        if (["720p", "ard-1080p"].includes(renditionQuality)) {
+          // Mirror real ARD/ARTE HLS Filmliste rows where upstream reports size=0 so
+          // Pingufunk's duration+bitrate size estimator is proven against unmodified Arr defaults.
+          row.size = 0;
+        }
         // One indexed rendition keeps native Unknown classification observable;
         // absence of a release would not prove the consumer's language/quality.
         if (["arte-missing", "arte-empty"].includes(renditionQuality)) row.url_video = "";

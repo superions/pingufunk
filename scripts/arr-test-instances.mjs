@@ -1035,6 +1035,23 @@ async function movieSearch(root, manifest, app = "radarr") {
         );
       if (!candidates[0].guid || !candidates[0].downloadUrl)
         throw new Error("Owned Radarr candidate transport identity missing");
+      if (
+        app === "sonarr" &&
+        ["720p", "ard-1080p"].includes(manifest.renditionQuality) &&
+        !manifest.runtimeConflict
+      ) {
+        const release = candidates[0];
+        if (
+          !(Number(release.size) > 0) ||
+          (release.rejections ?? []).some((reason) =>
+            /size|too small|too large|minimum|maximum/i.test(reason)
+          )
+        ) {
+          throw new Error(
+            `Owned sonarr ${transport} ${manifest.renditionQuality} HLS size-0 release rejected by unmodified quality definitions`
+          );
+        }
+      }
       if (app === "sonarr" && (manifest.placeholderEpisode || manifest.localizedEpisode)) {
         const release = candidates[0];
         if (
@@ -1168,6 +1185,18 @@ async function movieSearch(root, manifest, app = "radarr") {
         );
         if (parsed.parsedEpisodeInfo?.quality?.quality?.name !== expected)
           throw new Error("Owned Sonarr native resolution classification mismatch");
+        if (
+          ["720p", "ard-1080p"].includes(manifest.renditionQuality) &&
+          !manifest.runtimeConflict &&
+          (!(Number(candidates[0].size) > 0) ||
+            (candidates[0].rejections ?? []).some((reason) =>
+              /size|too small|too large|minimum|maximum/i.test(reason)
+            ))
+        ) {
+          throw new Error(
+            `Owned radarr ${transport} ${manifest.renditionQuality} HLS size-0 release rejected by unmodified quality definitions`
+          );
+        }
         console.log(
           `quality: ${transport} Radarr release and Sonarr parser=${expected}; original HD slot, no grab`
         );

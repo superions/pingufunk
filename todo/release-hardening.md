@@ -85,7 +85,7 @@ Ziel: Die bei der kritischen Code-Prüfung auf `origin/main` (`72b5550`)
 gefundenen echten Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen,
 bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
 
-- [ ] **R1.1 — Snapshot- & origin-sichere `apikey`-Durchreichung in `<enclosure url>`, `t=details`-Größe/Kategorien & Newznab-XML-Bereinigung.**
+- [x] **R1.1 — Snapshot- & origin-sichere `apikey`-Durchreichung in `<enclosure url>`, `t=details`-Größe/Kategorien & Newznab-XML-Bereinigung.**
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/lib/api-key-auth.ts`, `src/lib/indexer-url.ts`,
@@ -221,7 +221,7 @@ bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
     `./scripts/pf test --suite protocol.unit --suite protocol.sqlite --strict`
     und `./scripts/pf test --suite database.postgresql --strict` grün.
 
-- [ ] **R1.2 — Vollständige SAB-Queue-Header-Summen bei `limit > 0` & persistentes globales `mode=pause`/`mode=resume` (inkl. Read-Only-Modus).**
+- [x] **R1.2 — Vollständige SAB-Queue-Header-Summen bei `limit > 0` & persistentes globales `mode=pause`/`mode=resume` (inkl. Read-Only-Modus).**
 
   - **Voraussetzung:** keine (sofort parallel zu `R1.1` startbar).
   - **Owner:** `src/services/download.ts`, `src/server/download-worker-state.ts`,
@@ -298,7 +298,7 @@ bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
     `./scripts/pf test --suite protocol.sqlite --suite workers.sqlite --strict`
     und `./scripts/pf test --suite database.postgresql --strict` grün.
 
-- [ ] **R1.3 — `test-matrix/`-Abdeckung über alle Säulen schließen & HLS-Standard-Quality-Definition real beweisen.**
+- [x] **R1.3 — `test-matrix/`-Abdeckung über alle Säulen schließen & HLS-Standard-Quality-Definition real beweisen.**
 
   - **Voraussetzung:** keine (sofort parallel zu `R1.1`/`R1.2` startbar).
   - **Owner:** `test-matrix/domains/matching-protocol.json`,

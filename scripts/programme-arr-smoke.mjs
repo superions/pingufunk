@@ -274,6 +274,7 @@ try {
     manifest,
     "sonarr",
     "/api/v3/qualitydefinition/update",
+    // Only required because the synthetic 60s black-frame MP4 test fixture is ~400 KB (not for 0-byte HLS releases).
     definitions.map((row) => ({ ...row, minSize: 0 })),
     "PUT"
   );

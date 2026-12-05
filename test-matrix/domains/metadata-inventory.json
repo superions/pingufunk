@@ -42,13 +42,21 @@
       "paths": [
         "src/metadata/**",
         "src/inventory/**",
+        "src/app/api/inventory/**",
+        "src/app/api/shows/**",
         "data/**",
         "src/services/radarr-provider.ts",
         "src/services/sonarr-provider.ts",
+        "src/services/sonarr-metadata.ts",
+        "src/services/arr-import-diagnostics.ts",
         "src/services/tvdb.ts",
         "src/services/tmdb.ts",
         "src/services/shows.ts",
-        "src/lib/read-only-arr-client.ts"
+        "src/lib/read-only-arr-client.ts",
+        "src/lib/arr-base-url.ts",
+        "src/lib/sonarr-settings.ts",
+        "src/lib/radarr-settings.ts",
+        "src/lib/tvdb-auth.ts"
       ],
       "select_suites": ["data.validate", "metadata.unit", "inventory.sqlite"]
     }

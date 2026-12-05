@@ -42,10 +42,13 @@
       "paths": [
         "src/catalogue/**",
         "src/sources/**",
+        "src/app/api/catalogue/**",
+        "src/app/api/youtube/**",
         "src/services/ard*",
         "src/services/arte*",
         "src/services/srgssr*",
         "src/services/youtube*",
+        "src/lib/source-admission.ts",
         "src/lib/youtube*",
         "src/lib/mediathek*"
       ],

@@ -53,6 +53,39 @@ assert.ok(matchingIds.has("protocol.sqlite"), "matching change must select proto
 assert.ok(matchingIds.has("typecheck"), "source change must select typecheck");
 assert.ok(!matchingIds.has("database.postgresql"), "matching change must not pull heavy PG suite");
 
+// Verify expanded path rules across matching-protocol, catalogue-sources & metadata-inventory
+for (const protocolFile of [
+  "src/lib/api-key-auth.ts",
+  "src/lib/newznab-taxonomy.ts",
+  "src/services/mediathek.ts",
+  "src/app/api/route.ts",
+]) {
+  const ids = new Set(selectSuites(matrix, { files: [protocolFile] }).selected.map((s) => s.id));
+  assert.ok(ids.has("protocol.unit"), `${protocolFile} must select protocol.unit`);
+  assert.ok(ids.has("protocol.sqlite"), `${protocolFile} must select protocol.sqlite`);
+}
+for (const sourceFile of [
+  "src/app/api/youtube/catalogue/route.ts",
+  "src/lib/source-admission.ts",
+]) {
+  const ids = new Set(selectSuites(matrix, { files: [sourceFile] }).selected.map((s) => s.id));
+  assert.ok(ids.has("sources.unit"), `${sourceFile} must select sources.unit`);
+  assert.ok(ids.has("catalogue.sqlite"), `${sourceFile} must select catalogue.sqlite`);
+}
+{
+  const invIds = new Set(
+    selectSuites(matrix, { files: ["src/app/api/inventory/route.ts"] }).selected.map((s) => s.id)
+  );
+  assert.ok(
+    invIds.has("metadata.unit"),
+    "src/app/api/inventory/route.ts must select metadata.unit"
+  );
+  assert.ok(
+    invIds.has("inventory.sqlite"),
+    "src/app/api/inventory/route.ts must select inventory.sqlite"
+  );
+}
+
 // Broad tier selection must deduplicate subsumed pillar suites
 const ciSelection = selectSuites(matrix, { tiers: ["fast", "contract"] });
 const ciIds = new Set(ciSelection.selected.map((suite) => suite.id));
