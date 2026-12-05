@@ -1,12 +1,12 @@
 # Pingufunk: Produktausbau, ZDF-/Medien-Upgrade & Architektur-Vollendung (Phasen-TODOs)
 
-Stand: 2026-12-05 (Basis: `origin/main` `90ab243`).
+Gültig gegen den jeweils aktuellen Stand von `origin/main` (bewusst ohne
+festgeschriebene Commit-SHAs).
 
 Dieses Dokument bildet den codeverankerten Folgeplan **nach** dem
-Architektur-Umbau (`A0.2`–`A5.8`), der Plattform-Modernisierung (`M1.1`–`M5.1`)
-und dem Release-Hardening-Code (`R1.1`–`R2.2`). Die bereits laufenden
-Abschluss- und Betriebs-Gates (`R3.1`–`R5.1` bzw. `A0.1`, `A0.4`, `A5.4`,
-`A6.1`) verbleiben unverändert in
+Architektur-Umbau (`A0.1`–`A5.8`), der Plattform-Modernisierung (`M1.1`–`M5.1`)
+und dem Release-Hardening (`R1.1`–`R3.2`). Die noch offenen Hygiene- und
+Betriebs-Gates (`R4.1` / `A0.4` sowie `R5.1` / `A6.1`) verbleiben unverändert in
 [`todo/release-hardening.md`](release-hardening.md) und
 [`todo/architecture-overhaul.md`](architecture-overhaul.md) und werden hier
 nicht dupliziert.
@@ -34,14 +34,17 @@ nicht dupliziert.
   nachziehen.
 - **Code-Qualität & Inline-Verträge:**
   - Streng typisiertes TypeScript 7 (`tsgo`, kein `any` oder ungesichertes
-    Casting), Oxlint + `oxlint-tsgolint` + Prettier 3.10 fehlerfrei,
-    `test.quality-ratchet` ohne Verschlechterung (0 Skips, 0 leere `catch`, 0
-    Source-String-Assertions).
+    Casting), Oxlint + `oxlint-tsgolint` + Prettier 3.10 + **Knip 6**
+    (`code.dead-code`-Suite / `knip.json`) fehlerfrei, `test.quality-ratchet`
+    ohne Verschlechterung (0 Skips, 0 leere `catch`, 0 Source-String-Assertions).
   - Prägnante englische Inline-Verträge gemäß `pingufunk-inline-doc` für
     nicht-triviale Invarianten (Einheiten, Abbruch/Timeouts, Persistenz,
     Cache-Invalidierung, Sicherheit).
   - Keine Datei über ~450 LOC ohne zwingenden Datentabellen-Grund (z. B.
     ISO-639-Tabelle `src/lib/languages.ts`).
+  - Keine konkreten Commit-SHAs als „Basis“ oder „Stand“ in TODOs oder
+    Start-Prompts festschreiben; Verträge verankern sich an Dateipfaden,
+    Symbolnamen und testbarem Verhalten auf dem jeweils aktuellen `origin/main`.
 - **Dual-Backend-Parität (SQLite & PostgreSQL 18 gleichwertig):**
   - Keine neue Prisma-Schema-Migration ohne zwingenden Grund; vorhandene
     Erweiterungspunkte (`SourceEnrichment.extraJson`, `JobSpec` `job_spec_v1`,
@@ -147,10 +150,11 @@ und ohne CDN-Host-Allowlists).
          `AUDIO`, `SUBTITLES`, `CODECS`) inklusive relativer URL-Auflösung gegen
          die Manifest-URL und Byte-/Zeilen-Begrenzung in ein reines,
          seiteneffektfreies Modul.
-       - `src/sources/arte/index.ts` (Zeilen 172 & 209) unmittelbar im selben
-         Cutover auf `src/lib/hls-manifest.ts` umstellen, sodass kein doppelter
-         M3U8-Parser entsteht (alle bestehenden `arte-consumer.test.ts` und
-         `sources.test.ts` bleiben unverändert grün).
+       - `src/sources/arte/index.ts` (`#EXT-X-MEDIA:`- & `#EXT-X-STREAM-INF:`-
+         Parsing) unmittelbar im selben Cutover auf `src/lib/hls-manifest.ts`
+         umstellen, sodass kein doppelter M3U8-Parser entsteht (alle bestehenden
+         `arte-consumer.test.ts` und `sources.test.ts` inkl. Per-Slot-Player-v2-
+         `enrichRenditions` bleiben unverändert grün).
     2. **Strikte ZDF-/3sat-URL-Normalisierung (`src/sources/zdf/urls.ts`):**
        - Erkennt und normalisiert alle realen ZDF- und 3sat-Website-Formate:
          moderne ZDF-Pfade (`https://www.zdf.de/video/...`,
@@ -162,7 +166,7 @@ und ohne CDN-Host-Allowlists).
          `www.3sat.de`, `api.zdf.de` und `api.3sat.de`.
        - **Keine** CDN-Host-Allowlists für Medien- oder Untertitel-URLs
          (ausschließlich sichere `https:`-Syntaxprüfung analog
-         `isArdProgressiveMp4` in `src/sources/ard/index.ts:15-29`).
+         `isArdProgressiveMp4` in `src/sources/ard/index.ts`).
     3. **Mehrstufiger, fehlertoleranter ZDF-/3sat-Dokument- & PTMD-Resolver (`src/sources/zdf/types.ts`, `src/sources/zdf/document.ts`):**
        - Streng begrenzte HTTP-Abrufe über `fetchWithRetry`, `HttpRequestBudget`,
          `AbortSignal` und Byte-Limit (`readBoundedProviderJson` für JSON,
@@ -241,20 +245,24 @@ und ohne CDN-Host-Allowlists).
          nötig!) um optionale strukturierte `subtitleTracks` (`url`, `language`,
          `format`, `hearingImpaired`, `forced`) und `audioTracks` (`language`,
          `kind`, `label`) erweitern, die sowohl im Einzel-`enrich`-Pfad als auch
-         im `enrichRenditions`-Loop (`src/sources/registry.ts:254-279`, inkl.
-         `subtitleLanguage`, `subtitleLanguages` und `extraJson`) sauber
-         persistiert und beim Readback (`applyStoredFacts`) wieder auf
-         `ApiResultItem` hydriert werden.
+         im `enrichRenditions`-Loop von `enrichSourceAudio`
+         (`src/sources/registry.ts`, inkl. `subtitleLanguage`, `subtitleLanguages`
+         und `extraJson`) sauber persistiert und beim Readback
+         (`applyStoredFacts`) wieder auf `ApiResultItem` hydriert werden. Dabei
+         die bestehende **Multi-Slot-Cache-Trennung** (`distinctSlotUrls.size > 1`
+         in `src/sources/registry.ts`) zwingend erhalten, damit mehrsprachige
+         Slot-Zeilen bei warmem DB-Cache niemals kollabieren oder fremdsprachige
+         Slots als Deutsch umetikettieren.
        - `zdfSource` in `sourceModules` vor `genericSource` registrieren (wird
          über `getProvidersOverview()` automatisch von `src/app/api/providers/route.ts`
          ausgeliefert); `genericSource`-Beschreibung ehrlich auf verbleibende
          generische Sender (KiKA, Phoenix, ORF usw.) anpassen.
     2. **Generischer `resolveStream`-Dispatch im HLS-Transport (`src/transports/hls.ts`):**
-       - Den harten `isArteHls`-Sonderfall (`src/transports/hls.ts:49-51`) durch
-         einen sauberen generischen Dispatch über das passende `SourceModule`
-         mit `resolveStream` (`arteSource`, `zdfSource`) ersetzen, sodass
-         `src/transports/hls.ts` keine sender-spezifischen Sonderzweige mehr
-         hart einkodiert.
+       - Den harten `isArteHls`-Sonderfall in `hlsDownloadAdapter.transfer`
+         (`src/transports/hls.ts`) durch einen sauberen generischen Dispatch
+         über das passende `SourceModule` mit `resolveStream` (`arteSource`,
+         `zdfSource`) ersetzen, sodass `src/transports/hls.ts` keine
+         sender-spezifischen Sonderzweige mehr hart einkodiert.
     3. **Test-Matrix & Dokumentation:**
        - `src/lib/hls-manifest.test.ts` und `src/sources/zdf/zdf.test.ts` in
          `test-matrix/domains/catalogue-sources.json` (`sources.unit`) und
@@ -299,10 +307,12 @@ hochwertigere, verlässlichere Downloads nutzen.
   - **Umsetzung:**
     1. **Pure Untertitel-Konvertierung (`src/lib/subtitle-convert.ts`):**
        - Konvertiert öffentliche Mediathek-Untertitel (`TTML`/`EBU-TT-D` XML
-         wie von ARD/ZDF/3sat sowie `WebVTT`) seiteneffektfrei, strikt
-         byte-begrenzt (`<= 10 MiB`) und XXE-/Entity-sicher in sauberes UTF-8-SRT
-         (inkl. korrekter Zeitstempel, Zeilenumbrüche, Bereinigung von
-         XML-Tags). Kein unzuverlässiger FFmpeg-TTML-Decoder nötig.
+         wie von ARD/ZDF/3sat über Pingufunks vorhandenes `fast-xml-parser`
+         analog `src/lib/xml.ts` mit `processEntities: false` — keine neue
+         XML-Dependency — sowie `WebVTT`) seiteneffektfrei, strikt
+         byte-begrenzt (`<= 10 MiB`) und XXE-sicher in sauberes UTF-8-SRT
+         (inkl. korrekter Zeitstempel, Zeilenumbrüche und Tag-Bereinigung).
+         Kein unzuverlässiger FFmpeg-TTML-Decoder nötig.
     2. **Setting & token-freie Untertitel-Auflösung (`src/lib/settings-schema.ts`, `src/server/download-manager.ts`):**
        - Neues Setting `download.includeSubtitles` (`boolean`, Default `true`)
          samt Toggle in `GeneralSettingsCards` (_„Untertitel herunterladen und
@@ -441,7 +451,7 @@ Konfigurations-Backups schmerzfrei ermöglichen.
     `tests/integration/download-read-runtime.test.ts`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`,
     `docs/architecture.md`.
-  - **Befund auf `90ab243`:** `src/app/downloads/page.tsx` und
+  - **Aktueller Befund:** `src/app/downloads/page.tsx` und
     `src/app/page.tsx` rufen direkt `/api/download` (den externen SAB-Adapter)
     ohne API-Key auf — sobald `PINGUFUNK_API_KEY` für Sonarr/Radarr gesetzt ist,
     scheitern Dashboard und Downloads-UI mit HTTP 401! Gleichzeitig bietet die
@@ -521,9 +531,9 @@ Konfigurations-Backups schmerzfrei ermöglichen.
          Query-Param `?type=movies`) ergänzen.
        - Redundante 300-LOC-Doppelseite `src/app/movies/page.tsx` durch einen
          schlanken serverseitigen `redirect("/search?type=movies")` ersetzen
-         (Bookmarks bleiben gültig, 0 doppelter Suchcode!); Navigations-Eintrag
-         in `src/components/layout/sidebar.tsx:37` entfernen und Link in
-         `src/app/logs/page.tsx:214` auf `/search?type=movies` umstellen.
+         (Bookmarks bleiben gültig, 0 doppelter Suchcode!); `/movies`-Eintrag
+         in `src/components/layout/sidebar.tsx` entfernen und den `/movies`-Link
+         in `src/app/logs/page.tsx` auf `/search?type=movies` umstellen.
   - **Abnahme:** Tests auf disposable SQLite + PostgreSQL 18 belegen korrekte
     Berechnung und Filterung von `earliestAvailableUntil` und
     `expiringSoonCount` (inkl. Ausschluss bereits abgelaufener oder fehlender
@@ -568,9 +578,9 @@ Konfigurations-Backups schmerzfrei ermöglichen.
        - Verwendet `pingufunkApiKeyStatus` aus `useSettings()` und ggf.
          konfigurierte `PINGUFUNK_PUBLIC_URL` (aus `/api/system`, ohne
          Credentials): Bei gesetztem `PINGUFUNK_API_KEY` zeigt `ArrSetupTabs`
-         (Zeilen 99 & 134) nicht mehr hart `pingufunk`, sondern den klaren
-         Hinweis _„Dein serverseitig konfigurierter `PINGUFUNK_API_KEY`“_ (im
-         offenen Betrieb weiterhin `pingufunk`).
+         (`src/app/setup/arr-setup-tabs.tsx`) nicht mehr hart `pingufunk`,
+         sondern den klaren Hinweis _„Dein serverseitig konfigurierter
+         `PINGUFUNK_API_KEY`“_ (im offenen Betrieb weiterhin `pingufunk`).
   - **Abnahme:** Kausale Tests auf disposable SQLite + PostgreSQL 18 belegen:
     (a) `match-explain` erklärt sowohl einen positiven Match als auch einen
     Laufzeit-/Jahr-/Sprach-Ablehnungsgrund ohne DB-Writes oder Grabs;
@@ -648,9 +658,9 @@ in `./scripts/pf check` und CI erzwingen.
        `src/services/shows.ts` entfernen (Consumer direkt auf `@/metadata` bzw.
        `@/lib/title-search-terms` umstellen); Test-Fixtures unter
        `src/lib/__fixtures__/*` sauber nach `tests/fixtures/` umziehen; toten
-       `download.enableHLS`-Cache-Key-Zweig in
-       `src/services/content-search.ts:38` entfernen (historische DB-Keys
-       bleiben über `settings-schema.ts` lesetolerant).
+       `download.enableHLS`-Cache-Key-Eintrag in `searchCacheContext`
+       (`src/services/content-search.ts`) entfernen (historische DB-Keys bleiben
+       über `settings-schema.ts` lesetolerant).
     2. **`src/lib/`-Rückwärts-Imports sauber auflösen:**
        - `src/lib/download-page.ts` → `src/downloads/download-page.ts`.
        - Reine In-Memory-Observability-Infrastruktur
@@ -709,10 +719,11 @@ in `./scripts/pf check` und CI erzwingen.
 - [ ] **E4.2 — Verbliebene Monolithen modular schneiden (saubere Einzelverantwortung).**
 
   - **Voraussetzung:** `E4.1`.
-  - **Owner:** `src/matching/series.ts` (1.087 LOC),
-    `src/downloads/download.ts` (992 LOC), `src/protocol/newznab-xml.ts`
-    (805 LOC), `src/matching/mediathek.ts` (798 LOC),
-    `src/server/download-manager.ts` (702 LOC), zugehörige Unit- &
+  - **Owner:** `src/matching/series.ts` (~1.087 LOC),
+    `src/downloads/download.ts` (~992 LOC), `src/protocol/newznab-xml.ts`
+    (~803 LOC), `src/matching/mediathek.ts` (~798 LOC),
+    `src/sources/arte/index.ts` (~734 LOC), `src/server/download-manager.ts`
+    (~702 LOC), `src/sources/registry.ts` (~515 LOC), zugehörige Unit- &
     Integrationstests, `test-matrix/domains/*.json`.
   - **Umsetzung:**
     1. `src/matching/series.ts` → `series-candidates.ts`,
@@ -722,26 +733,29 @@ in `./scripts/pf check` und CI erzwingen.
        `history.ts`, `categories.ts`, `sab-status.ts`, `index.ts`.
     3. `src/protocol/newznab-xml.ts` → `src/protocol/newznab/{serializer,item-builder,details,validation,index}.ts`.
     4. `src/matching/mediathek.ts` → `rss-sync.ts`, `search-orchestrator.ts`.
-    5. `src/server/download-manager.ts` → `src/server/worker/{supervisor,job-runner,recovery,index}.ts`.
-    6. Keine Verhaltens- oder Vertragsänderung; jeder neue Teil-Owner hat klare
+    5. `src/sources/arte/index.ts` (sofern nach `E1.1` noch >450 LOC) →
+       `src/sources/arte/{player,hls,index}.ts`; `src/sources/registry.ts` →
+       `registry.ts` + `batch-enrichment.ts`.
+    6. `src/server/download-manager.ts` → `src/server/worker/{supervisor,job-runner,recovery,index}.ts`.
+    7. Keine Verhaltens- oder Vertragsänderung; jeder neue Teil-Owner hat klare
        englische Inline-Verträge und überschreitet ~450 LOC nicht.
   - **Abnahme:** Keine der aufgeteilten Produktdateien überschreitet 450 LOC;
     alle Exports und bestehenden Verträge (Newznab, SAB, Worker-Lease,
-    Matching) bleiben vollständig erhalten; alle Gates (`./scripts/pf check`,
-    `--tier fast --tier contract --strict`, `database.postgresql`, `build`)
-    grün.
+    Matching, ARTE-Multi-Slot-Cache) bleiben vollständig erhalten; alle Gates
+    (`./scripts/pf check`, `--tier fast --tier contract --strict`,
+    `database.postgresql`, `build`) grün.
 
-- [ ] **E4.3 — Automatisierter Architektur-Boundary- & Leichen-Guard + Doku-Abschluss.**
+- [ ] **E4.3 — Automatisierter Architektur-Boundary-Guard, Knip-Schärfung & Doku-Abschluss.**
 
   - **Voraussetzung:** `E4.1`, `E4.2`.
   - **Owner:** `scripts/tooling/verify-architecture-boundaries.mjs` (neu),
-    `scripts/pf.mjs`, `test-matrix/domains/quality.json`,
+    `knip.json`, `scripts/pf.mjs`, `test-matrix/domains/quality.json`,
     `test-matrix/runtime-budgets.json`,
     `scripts/test/verify-matrix-self-check.mjs`, `docs/architecture.md`,
     `docs/providers.md`, `docs/agent-workflow.md`, `AGENTS.md`, `README.md`,
     `README.de.md`.
   - **Umsetzung:**
-    1. **Boundary- & Dead-File-Guard (`scripts/tooling/verify-architecture-boundaries.mjs`):**
+    1. **Boundary-Guard (`scripts/tooling/verify-architecture-boundaries.mjs`):**
        - Verbietet die Wiedereinführung von `src/services/`.
        - Erzwingt maschinell die gerichteten Schicht-/Säulengrenzen über
          Import-Analyse aller `src/**/*.{ts,tsx}`-Dateien:
@@ -765,26 +779,32 @@ in `./scripts/pf check` und CI erzwingen.
          - `matching`, `protocol`, `downloads`, `orchestration`, `server` →
            dürfen Säulen und `lib`/`types` nutzen, aber **niemals** `app`
            (und bleiben untereinander zyklenfrei; nur `app` sitzt ganz oben).
-       - Erkennt verwaiste Produkt-TS/TSX-Dateien unter `src/` (0 interne
-         Importer, außer Next-App-Router-Dateien `page.tsx`, `layout.tsx`,
-         `route.ts`, `loading.tsx`, `error.tsx`, `not-found.tsx`, `proxy.ts`,
-         `instrumentation.ts` und Tests) und bricht bei Fund hart mit Exit 1 ab.
-    2. **Integration in `./scripts/pf check` & `test-matrix/`:**
-       - Als neuen Schritt in `scripts/pf.mjs` (`check`) sowie als
-         `light-parallel`-Suite `architecture.guard` in
-         `test-matrix/domains/quality.json` (+ Selbsttest in
-         `verify-matrix-self-check.mjs`) verankern.
-    3. **Vollständige Doku-Synchronisation:**
+    2. **Knip 6 (`code.dead-code`) statt doppeltem Dead-File-Skript schärfen (`knip.json`):**
+       - Kein zweiter handgeschriebener Dead-File-Scanner neben dem bereits
+         vorhandenen Knip-Gate (`code.dead-code` in
+         `test-matrix/domains/quality.json`)!
+       - Stattdessen nach `E4.1`+`E4.2` `knip.json` schärfen: obsolete Einträge
+         entfernen, unbenutzte Exports/Typen bereinigen, prüfen ob `exports` /
+         `types` aus `exclude` entfernt werden können, und sicherstellen, dass
+         Next-16-Einstiegspunkte (inkl. `src/proxy.ts`) von Knip sauber erkannt
+         werden.
+    3. **Integration in `./scripts/pf check` & `test-matrix/`:**
+       - `verify-architecture-boundaries.mjs` und den bestehenden Knip-Check
+         (`knip.json`) in `scripts/pf.mjs` (`check`) sowie `architecture.guard`
+         als `light-parallel`-Suite in `test-matrix/domains/quality.json`
+         (+ Selbsttest in `verify-matrix-self-check.mjs`) verankern.
+    4. **Vollständige Doku-Synchronisation:**
        - Projektstruktur-Baum und Säulen-Eigentümer in `docs/architecture.md`,
          `docs/providers.md`, `AGENTS.md`, `README.md` und `README.de.md`
          exakt auf den bereinigten Stand aktualisieren.
   - **Abnahme:** (a) `node scripts/tooling/verify-architecture-boundaries.mjs`
-    läuft in <1 s mit 0 Verstößen und 0 verwaisten Dateien; (b) dedizierter
+    läuft in <1 s mit 0 Verstößen und verbietet `src/services/`; (b) dedizierter
     Negativ-Selbsttest in `verify-matrix-self-check.mjs` beweist, dass ein
     synthetischer illegaler Import (`metadata -> inventory`) sowie eine
-    verwaiste Datei hart abgelehnt werden; (c) alle Dokumentations-Links in
-    `AGENTS.md`, `README.md`, `README.de.md`, `docs/` und `todo/` sind gültig;
-    (d) `./scripts/pf check`,
+    synthetische Datei unter `src/services/` hart abgelehnt werden; (c) Knip
+    (`code.dead-code`) besteht mit 0 verwaisten Dateien/Dependencies; (d) alle
+    Dokumentations-Links in `AGENTS.md`, `README.md`, `README.de.md`, `docs/`
+    und `todo/` sind gültig; (e) `./scripts/pf check`,
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict` und
     `./scripts/pf build` grün.

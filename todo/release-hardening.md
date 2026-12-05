@@ -1,6 +1,7 @@
 # Pingufunk: Release-Hardening, Rest-Fixes & Abschluss-Gates (Phasen-TODOs)
 
-Stand: 2026-12-05 (Basis: `origin/main` = `github/main` `72b5550`).
+Gültig gegen den jeweils aktuellen Stand von `origin/main` (bewusst ohne
+festgeschriebene Basis-Commit-SHAs).
 
 Dieses Dokument sammelt alle nach Abschluss von Architektur-Umbau (`A0.2`–`A5.8`)
 und Plattform-Modernisierung (`M1.1`–`M5.1`) noch offenen Code-, Protokoll-, UI-,
@@ -81,7 +82,7 @@ separaten Operations-Freigabegate.
 
 ## Phase 1 — Protokoll-, SAB- & Test-Matrix-Hardening
 
-Ziel: Die bei der kritischen Code-Prüfung auf `origin/main` (`72b5550`)
+Ziel: Die bei der kritischen Code-Prüfung auf `origin/main`
 gefundenen echten Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen,
 bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
 
@@ -96,7 +97,7 @@ bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
     `src/services/mediathek-rss-pagination.test.ts`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`,
     `docs/architecture.md`.
-  - **Befunde auf `72b5550`:**
+  - **Ursprüngliche Befunde:**
     - Ist `PINGUFUNK_API_KEY` konfiguriert, prüft `t=get` in
       `src/app/api/newznab/route.ts:220` zwingend `verifyApiKey(request)`,
       `createFakeNzbDownloadUrl` (`src/services/nzb-release.ts:271-274`) hängt
@@ -229,7 +230,7 @@ bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
     `tests/integration/download-read-runtime.test.ts`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`,
     `docs/architecture.md`.
-  - **Befunde auf `72b5550`:**
+  - **Ursprüngliche Befunde:**
     - `getQueue(options)` (`src/services/download.ts:384-458`) summiert `mb`,
       `mbleft`, `speed`, `kbpersec` und `hasActiveTransfer` ausschließlich über
       die zurückgelieferte Seite `downloads`. Bei `mode=queue&limit=10` (oder
@@ -311,7 +312,7 @@ bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
     `scripts/tv-delivery-arr-smoke.mjs`, `scripts/programme-arr-smoke.mjs`,
     `scripts/youtube-arr-smoke.mjs`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`.
-  - **Befunde auf `72b5550`:**
+  - **Ursprüngliche Befunde:**
     - `test-matrix/domains/matching-protocol.json` lässt die 3 neuen Tests aus
       `A5.5`–`A5.8` (`src/lib/newznab-taxonomy.test.ts`,
       `src/services/mediathek-rss-pagination.test.ts`,
@@ -489,7 +490,7 @@ beiden READMEs sichtbar machen und den TODO-/Doku-Widerspruch bereinigen.
     `docs/agent-workflow.md`, `todo/architecture-overhaul.md`,
     `todo/platform-modernization.md` (entfernen),
     `scripts/test/verify-matrix-self-check.mjs`.
-  - **Befunde auf `72b5550`:**
+  - **Ursprüngliche Befunde:**
     - `README.md` & `README.de.md` dokumentieren `PINGUFUNK_API_KEY_FILE` /
       `PINGUFUNK_API_KEY` noch nicht in der Env-Tabelle, nennen beim Arr-Setup
       (Zeile 79) pauschal _„any non-empty API key value“_ / _„beliebiger
@@ -617,7 +618,7 @@ Extended-Integration-Gates bringen, `github/main` + GHCR synchronisieren und
 
 ## Phase 4 — Lokale Mac- & GitHub-Branch-Hygiene
 
-Ziel: Den lokalen Mac-Checkout aus seinem historischen Stand (`106a29f`, 7
+Ziel: Den lokalen Mac-Checkout aus seinem historischen Branch-Stand (7
 bestehende `.codex/worktrees/*` + 1 prunbarer Eintrag unter `/private/tmp/...`,
 ~92 lokale Branches) sauber auf `origin/main` überführen und nach ausdrücklicher
 Freigabe die ~85 Alt-Branches auf `github` aufräumen.
@@ -639,7 +640,7 @@ Freigabe die ~85 Alt-Branches auf `github` aufräumen.
     1. Vollständige Bestandsaufnahme via `git worktree list --porcelain`,
        `git status` und `git log origin/main..HEAD` je Worktree und Branch
        erstellen. Nichts Ungesichertes verwerfen.
-    2. Nach Verifikation, dass alle Inhalte des lokalen Standes (`106a29f` inkl.
+    2. Nach Verifikation, dass alle Inhalte des lokalen Branch-Standes (inkl.
        `todo/platform-modernization.md` und lokal geänderter Dateien)
        vollständig in `origin/main` abgedeckt sind, im Mac-Checkout auf `main`
        wechseln und `git pull --ff-only origin main` ausführen;
