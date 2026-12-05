@@ -205,6 +205,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
             await prisma.arrSeries.deleteMany();
             await prisma.arrMovie.deleteMany();
             await prisma.download.deleteMany();
+            await prisma.config.deleteMany();
           }
           await prisma.$disconnect();
         });
@@ -657,6 +658,83 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         ]);
         const rssMatchesAmbiguous = await getSonarrRssMatches(async () => null);
         expect(rssMatchesAmbiguous).toHaveLength(0);
+
+        // Cycle 3 regression: partial SRF outage keeps local MediathekView queryContent() available
+        await prisma.config.createMany({
+          data: [
+            { key: "provider.srf.enabled", value: "true" },
+            { key: "api.srgssr.consumerKey", value: "synthetic-key" },
+            { key: "api.srgssr.consumerSecret", value: "synthetic-secret" },
+          ],
+        });
+        const { clearSettingsCache } = await import("@/lib/settings");
+        clearSettingsCache();
+        const partialSrfHits = await queryContent(
+          [{ fields: ["topic", "title"], query: "Nordkrimi" }],
+          50
+        );
+        expect(partialSrfHits).not.toBeNull();
+        expect(partialSrfHits).toHaveLength(1);
+        await prisma.config.deleteMany({
+          where: {
+            key: {
+              in: ["provider.srf.enabled", "api.srgssr.consumerKey", "api.srgssr.consumerSecret"],
+            },
+          },
+        });
+        clearSettingsCache();
+
+        // Cycle 3 regression: aborted mid-stream replaceAll never leaves orphaned rows on retry (SQLite + PG 18)
+        const orphanBase = {
+          channel: "ARD",
+          topic: "AbortedTopic",
+          title: "Orphaned Entry",
+          description: "",
+          duration: 600,
+          size: 100,
+          broadcastAt: 1760099999,
+          catalogueUpdatedAt: 1760099999,
+          urlWebsite: "https://example.invalid/orphan",
+          urlVideo: "https://cdn.example.invalid/orphan.mp4",
+          urlVideoHd: "",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: false,
+        };
+        const survivorBase = {
+          ...orphanBase,
+          topic: "SurvivorTopic",
+          title: "Clean Survivor",
+          urlVideo: "https://cdn.example.invalid/survivor.mp4",
+        };
+        async function* failingBatchStream(): AsyncIterable<CatalogueEntry> {
+          // Emit >1500 entries so PG flushes at least one batch before aborting.
+          yield { ...orphanBase, id: catalogueEntryId(orphanBase) };
+          for (let i = 0; i < 1_505; i++) {
+            const filler = {
+              ...orphanBase,
+              title: `Aborted Filler ${i}`,
+              urlVideo: `https://cdn.example.invalid/aborted-${i}.mp4`,
+            };
+            yield { ...filler, id: catalogueEntryId(filler) };
+          }
+          throw new Error("Simulated mid-stream mirror disconnect");
+        }
+        await expect(store.replaceAll(failingBatchStream())).rejects.toThrow(
+          "Simulated mid-stream"
+        );
+        const recovered = await store.replaceAll([
+          { ...survivorBase, id: catalogueEntryId(survivorBase) },
+        ]);
+        expect(recovered.itemCount).toBe(1);
+        expect(
+          await store.search({ queries: [{ fields: ["topic"], query: "AbortedTopic" }] })
+        ).toEqual([]);
+        expect(
+          (await store.search({ queries: [{ fields: ["topic"], query: "SurvivorTopic" }] })).map(
+            (e) => e.title
+          )
+        ).toEqual(["Clean Survivor"]);
 
         // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");

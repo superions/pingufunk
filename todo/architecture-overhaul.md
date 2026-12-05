@@ -7,7 +7,7 @@ zu **5 isolierten Sendermodulen** und zum **lokalen Mediathek-Katalog**.
 
 Diese Datei ist der **neue aktive ausführbare Arbeitsvertrag** für den
 Architektur-Umbau von Pingufunk. Das historische Vorgängerdokument
-[`todo/proxy-retirement.md`](proxy-retirement.md) wird in **Phase 0B (`A0.6`)**
+`todo/proxy-retirement.md` wird in **Phase 0B (`A0.6`)**
 sauber abgelöst, sodass dauerhaft genau ein aktiver TODO-Vertrag unter `todo/`
 existiert.
 
