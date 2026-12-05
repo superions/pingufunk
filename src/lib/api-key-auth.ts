@@ -36,7 +36,9 @@ export async function verifyApiKey(
     if (error instanceof CredentialConfigurationError) {
       return { ok: false, reason: "misconfigured" };
     }
-    return { ok: false, reason: "misconfigured" };
+    // Propagate transient DB/runtime failures so callers fail closed with their native outage contract
+    // (HTTP 500 on SAB queue reads, HTTP 503 <error code="900"/> on Newznab).
+    throw error;
   }
 
   const trimmedExpected = expected?.trim() ?? "";

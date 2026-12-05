@@ -279,6 +279,11 @@ export async function parseSabPostBody(request: Request): Promise<ParsedSabPostB
   }
 
   if (lowerType.startsWith("application/x-www-form-urlencoded")) {
+    // CLI/HTTP clients such as `curl --data-binary` default to form-urlencoded even when posting raw NZB XML.
+    const trimmed = rawBody.trimStart();
+    if (trimmed.startsWith("<?xml") || trimmed.startsWith("<nzb")) {
+      return { fields: {}, nzbContent: rawBody };
+    }
     const params = new URLSearchParams(rawBody);
     const fields: Record<string, string> = {};
     for (const [key, value] of params.entries()) {

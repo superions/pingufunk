@@ -313,8 +313,8 @@ async function getResponse(request: NextRequest) {
     return NextResponse.json({ version: "4.3.3" });
   }
 
-  // Optional secret API-key guard; misconfigured credentials fail closed with HTTP 503.
-  const auth = await verifyApiKey(request);
+  // Optional secret API-key guard; bounded against frozen DB sockets and fail-closed on misconfiguration.
+  const auth = await boundedRead(() => verifyApiKey(request));
   if (!auth.ok) {
     return auth.reason === "misconfigured"
       ? sabError("API key configuration unavailable", 503)
@@ -447,7 +447,7 @@ export async function POST(request: NextRequest) {
     const mergedApiKey = resolveSabParameter(searchParams, fields, "apikey");
 
     // Optional secret API-key guard accepting query `apikey`, form `apikey`, or `X-Api-Key`.
-    const auth = await verifyApiKey(request, { formApiKey: mergedApiKey });
+    const auth = await boundedRead(() => verifyApiKey(request, { formApiKey: mergedApiKey }));
     if (!auth.ok) {
       return auth.reason === "misconfigured"
         ? sabError("API key configuration unavailable", 503)

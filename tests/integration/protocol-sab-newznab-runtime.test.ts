@@ -276,6 +276,18 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
           error: expect.any(String),
         });
 
+        // Raw NZB XML posted with default curl Content-Type (application/x-www-form-urlencoded) must enqueue cleanly
+        const rawFormTypeResp = await sabPost(
+          new NextRequest("http://localhost/api/download?mode=addfile&cat=sonarr", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: nzb11,
+          })
+        );
+        expect(rawFormTypeResp.status).toBe(200);
+        const rawFormId = (await rawFormTypeResp.json()).nzo_ids[0] as string;
+        await prisma.download.delete({ where: { id: rawFormId } });
+
         // Content-Encoding: gzip valid NZB succeeds + gzip bomb (> MAX_NZB_BYTES) fails with 413
         const gzippedNzb = gzipSync(Buffer.from(nzb11, "utf8"));
         const gzOk = await sabPost(
