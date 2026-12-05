@@ -9,11 +9,15 @@ import {
   type YoutubeSourceReference,
 } from "../../src/lib/youtube-source";
 import { createJobSpec } from "../../src/lib/job-spec";
+import { selectedTestBackends } from "./backend-selection";
 
 // Real database, queue and file owners; source network adapters are synthetic.
-const pgEnabled = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
+const backends = selectedTestBackends();
 const pgUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
-if (pgEnabled) {
+if (backends.includes("postgresql")) {
+  if (process.env.PINGUFUNK_REQUIRE_PG_TESTS !== "1") {
+    throw Error("PostgreSQL integration project requires PINGUFUNK_REQUIRE_PG_TESTS=1");
+  }
   const url = new URL(pgUrl ?? "");
   if (
     !["postgres:", "postgresql:"].includes(url.protocol) ||
@@ -23,15 +27,12 @@ if (pgEnabled) {
     throw Error("Disposable loopback PostgreSQL required");
 }
 
-for (const [provider, stop, mp4Limit] of [
-  ["sqlite", "abort", 4],
-  ["sqlite", "drain", 2],
-  ["postgresql", "abort", 4],
-  ["postgresql", "drain", 2],
-] as const)
-  it.skipIf(provider === "postgresql" && !pgEnabled)(
-    `${stop}s three source workers with ${mp4Limit} MP4 slots under one real ${provider} fence`,
-    async () => {
+for (const provider of backends)
+  for (const [stop, mp4Limit] of [
+    ["abort", 4],
+    ["drain", 2],
+  ] as const)
+    it(`${stop}s three source workers with ${mp4Limit} MP4 slots under one real ${provider} fence`, async () => {
       const root = await mkdtemp(path.join(tmpdir(), "pingufunk-source-workers-"));
       const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
       pg?.searchParams.set("schema", "p17_source_workers");
@@ -318,6 +319,4 @@ for (const [provider, stop, mp4Limit] of [
         vi.resetModules();
         await rm(root, { recursive: true, force: true });
       }
-    },
-    30000
-  );
+    }, 30000);

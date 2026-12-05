@@ -141,15 +141,19 @@ switch (command) {
     if (existsSync(matrixRunner)) {
       process.exit(await runNodeScript("scripts/test/run.mjs", restArgs, 1_800_000));
     }
-    const vitestBin = resolvePackageBin("vitest", "vitest");
-    const invocation = buildBinInvocation(vitestBin, ["run", ...restArgs]);
-    const result = await runWithProcessTreeTimeout(invocation.command, invocation.args, {
-      cwd: REPO_ROOT,
-      env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
-      stdio: "inherit",
-      timeoutMs: 300_000,
-    });
-    process.exit(result.status ?? 1);
+    const defaultArgs =
+      restArgs.length > 0
+        ? ["run", ...restArgs]
+        : [
+            "run",
+            "--project",
+            "unit-shared",
+            "--project",
+            "unit-isolated",
+            "--project",
+            "integration-sqlite",
+          ];
+    process.exit(await runNodeScript("scripts/test/run-vitest.mjs", defaultArgs, 360_000));
   }
 
   default:

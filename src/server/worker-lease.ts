@@ -4,8 +4,51 @@ import { databaseProvider, prisma } from "@/lib/db";
 import { assertWritesEnabled } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
-const TTL_MS = 30_000;
-const MARGIN_MS = 5000;
+const DEFAULT_TTL_MS = 30_000;
+const DEFAULT_MARGIN_MS = 5000;
+const DEFAULT_HEARTBEAT_MS = 5000;
+const MIN_TEST_TTL_MS = 400;
+const MIN_TEST_MARGIN_MS = 100;
+const MIN_TEST_HEARTBEAT_MS = 100;
+
+function resolveLeaseTimings(): { ttlMs: number; marginMs: number; heartbeatMs: number } {
+  // Production runtimes always keep the fixed 30s TTL / 5s margin / 5s heartbeat.
+  // Test harnesses may shorten the lease window through explicit bounded test env vars.
+  const testRuntime = process.env.NODE_ENV === "test" || process.env.VITEST === "true";
+  const rawTtl = process.env.PINGUFUNK_WORKER_LEASE_TTL_MS;
+  if (!testRuntime || !rawTtl) {
+    return {
+      ttlMs: DEFAULT_TTL_MS,
+      marginMs: DEFAULT_MARGIN_MS,
+      heartbeatMs: DEFAULT_HEARTBEAT_MS,
+    };
+  }
+  const ttlMs = Number(rawTtl);
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < MIN_TEST_TTL_MS || ttlMs > DEFAULT_TTL_MS) {
+    throw new WorkerOwnershipError();
+  }
+  const rawMargin = process.env.PINGUFUNK_WORKER_LEASE_MARGIN_MS;
+  const marginMs = rawMargin
+    ? Number(rawMargin)
+    : Math.max(MIN_TEST_MARGIN_MS, Math.floor(ttlMs / 5));
+  if (!Number.isSafeInteger(marginMs) || marginMs < MIN_TEST_MARGIN_MS || marginMs * 2 >= ttlMs) {
+    throw new WorkerOwnershipError();
+  }
+  const rawHeartbeat = process.env.PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS;
+  const heartbeatMs = rawHeartbeat
+    ? Number(rawHeartbeat)
+    : Math.max(MIN_TEST_HEARTBEAT_MS, Math.floor(ttlMs / 5));
+  if (
+    !Number.isSafeInteger(heartbeatMs) ||
+    heartbeatMs < MIN_TEST_HEARTBEAT_MS ||
+    heartbeatMs * 2 > ttlMs
+  ) {
+    throw new WorkerOwnershipError();
+  }
+  return { ttlMs, marginMs, heartbeatMs };
+}
+
+const { ttlMs: TTL_MS, marginMs: MARGIN_MS, heartbeatMs: HEARTBEAT_MS } = resolveLeaseTimings();
 type Transaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type RawDatabase = Pick<Transaction, "$queryRaw" | "$executeRaw">;
 type LeaseRecord = { version: 1; owner: string; fence: string; expiresAt: number };
@@ -111,11 +154,12 @@ export class WorkerLease {
   private released = false;
   private lost = false;
 
-  constructor(
-    private record: LeaseRecord,
-    private value: string,
-    elapsedMs: number
-  ) {
+  private record: LeaseRecord;
+  private value: string;
+
+  constructor(record: LeaseRecord, value: string, elapsedMs: number) {
+    this.record = record;
+    this.value = value;
     this.armWatchdog(elapsedMs);
     this.heartbeat = setInterval(() => {
       void this.serial(async () => {
@@ -130,7 +174,7 @@ export class WorkerLease {
         this.value = value;
         this.armWatchdog(performance.now() - started);
       }).catch(() => this.lose());
-    }, 5000);
+    }, HEARTBEAT_MS);
     this.heartbeat.unref();
   }
 

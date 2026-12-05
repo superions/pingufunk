@@ -1,4 +1,4 @@
-import seedData from "../../data/youtube-sources.json";
+import seedData from "../../data/youtube-sources.json" with { type: "json" };
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { youtubeTitleKey } from "@/lib/youtube-mapping";
 import {

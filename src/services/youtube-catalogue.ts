@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import seedData from "../../data/youtube-sources.json";
+import seedData from "../../data/youtube-sources.json" with { type: "json" };
 import { prisma } from "@/lib/db";
 import { clearSettingsCache } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
@@ -65,11 +65,11 @@ const idle = (): YoutubeScanState => ({
 });
 
 export class YoutubeCatalogueError extends Error {
-  constructor(
-    readonly status: number,
-    message: string
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 const conflict = () =>

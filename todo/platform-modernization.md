@@ -222,7 +222,7 @@ Basis von Vitest `5.1.2` + Vite `8.4.1`.
         beendet; (b) `preflight` bricht mit klarer Diagnose bei künstlicher
         Lockfile-/Client-Drift ab.
 
-- [ ] **M2.2 — Auf Vitest `5.1.2` + Vite `8.4.1` upgraden, 4 Vitest-Projects einrichten, `worker-lease`-TTL entkoppeln & PG-18-Harness konsolidieren.**
+- [x] **M2.2 — Auf Vitest `5.1.2` + Vite `8.4.1` upgraden, 4 Vitest-Projects einrichten, `worker-lease`-TTL entkoppeln & PG-18-Harness konsolidieren.**
       Voraussetzung: `M2.1`.
       Owner: `package.json`, `vitest.config.ts` (obsolet → `vitest.config.mts`),
       neu `scripts/test/run-vitest.mjs`, neu `scripts/test/vitest-diagnostic-contract.mjs`,

@@ -2,7 +2,7 @@ import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { createHash } from "crypto";
-import release from "./ytdlp-release.json";
+import release from "./ytdlp-release.json" with { type: "json" };
 import { getSetting } from "@/lib/settings";
 import { writesEnabled } from "@/lib/write-gate";
 

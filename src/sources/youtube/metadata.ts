@@ -5,9 +5,9 @@ import { getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary"
 import { youtubeInput, type YoutubeInput } from "@/lib/youtube-catalogue";
 
 export class YoutubeMetadataError extends Error {
-  constructor(
-    readonly reason: "runtime" | "timeout" | "overflow" | "process" | "invalid" | "cancelled"
-  ) {
+  readonly reason: "runtime" | "timeout" | "overflow" | "process" | "invalid" | "cancelled";
+
+  constructor(reason: "runtime" | "timeout" | "overflow" | "process" | "invalid" | "cancelled") {
     super(
       {
         runtime: "yt-dlp ist nicht vorhanden oder der konfigurierte Pfad ist nicht erreichbar.",
@@ -18,6 +18,7 @@ export class YoutubeMetadataError extends Error {
         cancelled: "YouTube-Metadatenabruf abgebrochen.",
       }[reason]
     );
+    this.reason = reason;
   }
 }
 

@@ -3,8 +3,11 @@ import { youtubeMappingKey, type YoutubeIndexRow, type YoutubeMapping } from "./
 import type { TvdbData } from "@/types";
 
 export class YoutubeMappingError extends Error {
-  constructor(readonly reason: "metadata" | "mapping" | "source") {
+  readonly reason: "metadata" | "mapping" | "source";
+
+  constructor(reason: "metadata" | "mapping" | "source") {
     super("Unconfirmed YouTube mapping data");
+    this.reason = reason;
   }
 }
 

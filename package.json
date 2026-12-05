@@ -18,9 +18,9 @@
     "audit:dependencies": "node scripts/pf.mjs audit",
     "guard:tooling": "node scripts/pf.mjs guard",
     "test": "node scripts/pf.mjs test",
-    "test:pg": "bash scripts/ci-postgresql.sh",
+    "test:pg": "bash scripts/test/run-postgresql-suite.sh",
     "test:watch": "node scripts/pf.mjs vitest",
-    "test:coverage": "node scripts/pf.mjs vitest run --coverage",
+    "test:coverage": "node scripts/pf.mjs vitest run --project unit-shared --project unit-isolated --project integration-sqlite --coverage",
     "vitest": "node scripts/pf.mjs vitest",
     "preinstall": "node -e \"const major=Number(process.versions.node.split('.')[0]); if (!process.env.PINGUFUNK_IGNORE_NODE_VERSION && major !== 26) { console.error('Pingufunk requires Node >=26.0.0 <27.0.0; current ' + process.version + '. Install Node 26 LTS or set PINGUFUNK_IGNORE_NODE_VERSION=1 only for emergency lockfile maintenance.'); process.exit(1); }\"",
     "postinstall": "node scripts/generate-database-clients.mjs",
@@ -63,7 +63,7 @@
     "@types/react": "^19.0.3",
     "@types/react-dom": "^19.0.2",
     "@types/xml2js": "^0.4.14",
-    "@vitest/coverage-v8": "4.1.12",
+    "@vitest/coverage-v8": "5.1.2",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "autoprefixer": "^10.4.23",
@@ -79,7 +79,8 @@
     "tailwindcss": "^4.1.18",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "vitest": "4.1.12"
+    "vite": "8.4.1",
+    "vitest": "5.1.2"
   },
   "packageManager": "yarn@4.19.0",
   "resolutions": {

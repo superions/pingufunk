@@ -24,11 +24,11 @@ export interface TransferFailure {
 
 /** Only closed source errors cross into the worker's durable failure path. */
 export class SourceDownloadError extends Error {
-  constructor(
-    message: string,
-    readonly transferFailure?: TransferFailure
-  ) {
+  readonly transferFailure?: TransferFailure;
+
+  constructor(message: string, transferFailure?: TransferFailure) {
     super(message);
+    this.transferFailure = transferFailure;
   }
 }
 

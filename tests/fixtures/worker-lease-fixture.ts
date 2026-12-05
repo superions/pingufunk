@@ -1,10 +1,9 @@
-import { prisma } from "../src/lib/db";
-import { acquireWorkerLease, type WorkerLease } from "../src/server/worker-lease";
+import { acquireWorkerLease, type WorkerLease } from "../../src/server/worker-lease";
 import {
   recoverInterruptedDownloads,
   startDownloadProcessing,
   shutdownDownloadProcessing,
-} from "../src/server/download-manager";
+} from "../../src/server/download-manager";
 
 // Parent harness owns an isolated database. Only closed test messages leave IPC.
 let lease: WorkerLease | null = null;

@@ -5,167 +5,162 @@ import { validatePostgresqlStructure } from "../../scripts/check-postgresql-sche
 
 const required = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
 const configured = process.env.PINGUFUNK_TEST_DATABASE_URL;
-let url: URL | undefined;
-if (required) {
-  url = new URL(configured ?? "");
-  if (
-    !["postgres:", "postgresql:"].includes(url.protocol) ||
-    !["127.0.0.1", "localhost"].includes(url.hostname) ||
-    url.pathname !== "/pingufunk_qa"
-  )
-    throw new Error("Disposable loopback database required");
-  url.searchParams.set("schema", "p07_identity");
+if (!required) {
+  throw new Error("PostgreSQL rule identity test requires PINGUFUNK_REQUIRE_PG_TESTS=1");
 }
-it.skipIf(!required)(
-  "migrates populated PostgreSQL rules without changing IDs or payloads",
-  async () => {
-    // The harness owns this isolated schema, never public or an existing installation.
-    const pg = new PrismaClient({ datasourceUrl: url!.href, log: [] });
-    try {
-      for (const name of ["20260930000000_postgresql_baseline", "20260930001000_write_boundary"]) {
-        for (const statement of readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")
-          .replace(/^--.*$/gm, "")
-          .split(";")
-          .filter((sql) => sql.trim()))
-          await pg.$executeRawUnsafe(statement);
-      }
-      const original = await pg.generatedRuleset.create({
-        data: {
-          id: "original-p07-rule",
-          topic: "Shared catalogue",
-          tvdbId: 7,
-          showName: "Series one",
-          filters: '[{"regex":"\\\\d+"}]',
-          episodeRegex: "original-regex",
-          createdAt: new Date("2026-09-30T12:00:00.123Z"),
-        },
-      });
-      await expect(
-        pg.generatedRuleset.create({
-          data: { topic: original.topic, tvdbId: 8, showName: "Series two" },
-        })
-      ).rejects.toThrow();
-      for (const statement of readFileSync(
-        "prisma/migrations/20260930002000_series_topic_identity/migration.sql",
-        "utf8"
-      )
+const url = new URL(configured ?? "");
+if (
+  !["postgres:", "postgresql:"].includes(url.protocol) ||
+  !["127.0.0.1", "localhost"].includes(url.hostname) ||
+  url.pathname !== "/pingufunk_qa"
+)
+  throw new Error("Disposable loopback database required");
+url.searchParams.set("schema", "p07_identity");
+it("migrates populated PostgreSQL rules without changing IDs or payloads", async () => {
+  // The harness owns this isolated schema, never public or an existing installation.
+  const pg = new PrismaClient({ datasourceUrl: url!.href, log: [] });
+  try {
+    for (const name of ["20260930000000_postgresql_baseline", "20260930001000_write_boundary"]) {
+      for (const statement of readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")
         .replace(/^--.*$/gm, "")
         .split(";")
         .filter((sql) => sql.trim()))
         await pg.$executeRawUnsafe(statement);
-      expect(await pg.generatedRuleset.findUnique({ where: { id: original.id } })).toEqual(
-        original
-      );
-      const second = await pg.generatedRuleset.create({
+    }
+    const original = await pg.generatedRuleset.create({
+      data: {
+        id: "original-p07-rule",
+        topic: "Shared catalogue",
+        tvdbId: 7,
+        showName: "Series one",
+        filters: '[{"regex":"\\\\d+"}]',
+        episodeRegex: "original-regex",
+        createdAt: new Date("2026-09-30T12:00:00.123Z"),
+      },
+    });
+    await expect(
+      pg.generatedRuleset.create({
         data: { topic: original.topic, tvdbId: 8, showName: "Series two" },
-      });
-      expect(
-        (
-          await pg.generatedRuleset.findUnique({
-            where: { tvdbId_topic: { tvdbId: 7, topic: original.topic } },
-          })
-        )?.id
-      ).toBe(original.id);
-      expect(
-        (
-          await pg.generatedRuleset.findUnique({
-            where: { tvdbId_topic: { tvdbId: 8, topic: original.topic } },
-          })
-        )?.id
-      ).toBe(second.id);
-      await expect(
-        pg.generatedRuleset.create({
-          data: { topic: original.topic, tvdbId: 7, showName: "Duplicate" },
+      })
+    ).rejects.toThrow();
+    for (const statement of readFileSync(
+      "prisma/migrations/20260930002000_series_topic_identity/migration.sql",
+      "utf8"
+    )
+      .replace(/^--.*$/gm, "")
+      .split(";")
+      .filter((sql) => sql.trim()))
+      await pg.$executeRawUnsafe(statement);
+    expect(await pg.generatedRuleset.findUnique({ where: { id: original.id } })).toEqual(original);
+    const second = await pg.generatedRuleset.create({
+      data: { topic: original.topic, tvdbId: 8, showName: "Series two" },
+    });
+    expect(
+      (
+        await pg.generatedRuleset.findUnique({
+          where: { tvdbId_topic: { tvdbId: 7, topic: original.topic } },
         })
-      ).rejects.toThrow();
-      await pg.topicCategory.create({ data: { topic: original.topic, category: "tv" } });
-      await expect(
-        pg.topicCategory.create({ data: { topic: original.topic, category: "movie" } })
-      ).rejects.toThrow();
-      // Preserve the historical identity transition, then apply all actual
-      // later additive migrations before checking the current generated client.
-      const laterMigrations = readdirSync("prisma/migrations")
-        .filter((entry) => /^\d{14}_/.test(entry) && entry > "20260930002000_series_topic_identity")
-        .sort();
-      for (const name of laterMigrations)
-        for (const statement of readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")
-          .replace(/^--.*$/gm, "")
-          .split(";")
-          .filter((sql) => sql.trim()))
-          await pg.$executeRawUnsafe(statement);
-      const [{ version }] = await pg.$queryRaw<{ version: number }[]>`
+      )?.id
+    ).toBe(original.id);
+    expect(
+      (
+        await pg.generatedRuleset.findUnique({
+          where: { tvdbId_topic: { tvdbId: 8, topic: original.topic } },
+        })
+      )?.id
+    ).toBe(second.id);
+    await expect(
+      pg.generatedRuleset.create({
+        data: { topic: original.topic, tvdbId: 7, showName: "Duplicate" },
+      })
+    ).rejects.toThrow();
+    await pg.topicCategory.create({ data: { topic: original.topic, category: "tv" } });
+    await expect(
+      pg.topicCategory.create({ data: { topic: original.topic, category: "movie" } })
+    ).rejects.toThrow();
+    // Preserve the historical identity transition, then apply all actual
+    // later additive migrations before checking the current generated client.
+    const laterMigrations = readdirSync("prisma/migrations")
+      .filter((entry) => /^\d{14}_/.test(entry) && entry > "20260930002000_series_topic_identity")
+      .sort();
+    for (const name of laterMigrations)
+      for (const statement of readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")
+        .replace(/^--.*$/gm, "")
+        .split(";")
+        .filter((sql) => sql.trim()))
+        await pg.$executeRawUnsafe(statement);
+    const [{ version }] = await pg.$queryRaw<{ version: number }[]>`
         SELECT current_setting('server_version_num')::integer AS version
       `;
-      if (version >= 180000) {
-        const [{ count }] = await pg.$queryRaw<{ count: bigint }[]>`
+    if (version >= 180000) {
+      const [{ count }] = await pg.$queryRaw<{ count: bigint }[]>`
           SELECT count(*) FROM pg_constraint con
           JOIN pg_class c ON c.oid=con.conrelid
           JOIN pg_namespace n ON n.oid=c.relnamespace
           WHERE n.nspname=current_schema() AND con.contype='n' AND con.convalidated
         `;
-        expect(count).toBeGreaterThan(BigInt(0));
-        // Reproduce the former query against the real PG18 catalog: omitting
-        // only this exclusion must turn the same valid schema into a rejection.
-        const formerCatalogQuery = {
-          $queryRaw: (query: TemplateStringsArray, ...parameters: unknown[]) => {
-            expect(parameters).toEqual([]);
-            return pg.$queryRawUnsafe(
-              query.join("").replace("AND NOT (con.contype='n' AND con.convalidated)", "")
-            );
-          },
-        };
-        await expect(validatePostgresqlStructure(formerCatalogQuery)).rejects.toThrow(
-          "PostgreSQL relation constraint drift"
-        );
+      expect(count).toBeGreaterThan(BigInt(0));
+      // Reproduce the former query against the real PG18 catalog: omitting
+      // only this exclusion must turn the same valid schema into a rejection.
+      const formerCatalogQuery = {
+        $queryRaw: (query: TemplateStringsArray, ...parameters: unknown[]) => {
+          expect(parameters).toEqual([]);
+          return pg.$queryRawUnsafe(
+            query.join("").replace("AND NOT (con.contype='n' AND con.convalidated)", "")
+          );
+        },
+      };
+      await expect(validatePostgresqlStructure(formerCatalogQuery)).rejects.toThrow(
+        "PostgreSQL relation constraint drift"
+      );
+    }
+    await validatePostgresqlStructure(pg);
+    const driftCases = [
+      [
+        'ALTER TABLE "Config" ADD CONSTRAINT synthetic_check CHECK (length(value) >= 0)',
+        'ALTER TABLE "Config" DROP CONSTRAINT synthetic_check',
+      ],
+      ["CREATE SEQUENCE synthetic_orphan_sequence", "DROP SEQUENCE synthetic_orphan_sequence"],
+      [
+        'ALTER TABLE "Config" ALTER COLUMN "value" TYPE VARCHAR(255)',
+        'ALTER TABLE "Config" ALTER COLUMN "value" TYPE TEXT',
+      ],
+      [
+        'ALTER TABLE "Config" ADD COLUMN synthetic_extra TEXT',
+        'ALTER TABLE "Config" DROP COLUMN synthetic_extra',
+      ],
+      [
+        'ALTER TABLE "Config" ENABLE ROW LEVEL SECURITY',
+        'ALTER TABLE "Config" DISABLE ROW LEVEL SECURITY',
+      ],
+      [
+        'ALTER TABLE "Download" ALTER COLUMN "size" SET DEFAULT 99',
+        'ALTER TABLE "Download" ALTER COLUMN "size" SET DEFAULT 0',
+      ],
+      [
+        'ALTER TABLE "Config" ALTER COLUMN "value" DROP NOT NULL',
+        'ALTER TABLE "Config" ALTER COLUMN "value" SET NOT NULL',
+      ],
+      [
+        'CREATE INDEX synthetic_extra_index ON "Config" (value)',
+        "DROP INDEX synthetic_extra_index",
+      ],
+      [
+        'ALTER TABLE "TvdbEpisode" DROP CONSTRAINT "TvdbEpisode_seriesId_fkey"',
+        'ALTER TABLE "TvdbEpisode" ADD CONSTRAINT "TvdbEpisode_seriesId_fkey" FOREIGN KEY ("seriesId") REFERENCES "TvdbSeries"(id) ON DELETE CASCADE ON UPDATE CASCADE',
+      ],
+      ["CREATE TABLE synthetic_foreign_table (id INTEGER)", "DROP TABLE synthetic_foreign_table"],
+    ];
+    for (const [inject, restore] of driftCases) {
+      await pg.$executeRawUnsafe(inject);
+      try {
+        await expect(validatePostgresqlStructure(pg)).rejects.toThrow("drift");
+      } finally {
+        await pg.$executeRawUnsafe(restore);
       }
       await validatePostgresqlStructure(pg);
-      const driftCases = [
-        [
-          'ALTER TABLE "Config" ADD CONSTRAINT synthetic_check CHECK (length(value) >= 0)',
-          'ALTER TABLE "Config" DROP CONSTRAINT synthetic_check',
-        ],
-        ["CREATE SEQUENCE synthetic_orphan_sequence", "DROP SEQUENCE synthetic_orphan_sequence"],
-        [
-          'ALTER TABLE "Config" ALTER COLUMN "value" TYPE VARCHAR(255)',
-          'ALTER TABLE "Config" ALTER COLUMN "value" TYPE TEXT',
-        ],
-        [
-          'ALTER TABLE "Config" ADD COLUMN synthetic_extra TEXT',
-          'ALTER TABLE "Config" DROP COLUMN synthetic_extra',
-        ],
-        [
-          'ALTER TABLE "Config" ENABLE ROW LEVEL SECURITY',
-          'ALTER TABLE "Config" DISABLE ROW LEVEL SECURITY',
-        ],
-        [
-          'ALTER TABLE "Download" ALTER COLUMN "size" SET DEFAULT 99',
-          'ALTER TABLE "Download" ALTER COLUMN "size" SET DEFAULT 0',
-        ],
-        [
-          'ALTER TABLE "Config" ALTER COLUMN "value" DROP NOT NULL',
-          'ALTER TABLE "Config" ALTER COLUMN "value" SET NOT NULL',
-        ],
-        [
-          'CREATE INDEX synthetic_extra_index ON "Config" (value)',
-          "DROP INDEX synthetic_extra_index",
-        ],
-        [
-          'ALTER TABLE "TvdbEpisode" DROP CONSTRAINT "TvdbEpisode_seriesId_fkey"',
-          'ALTER TABLE "TvdbEpisode" ADD CONSTRAINT "TvdbEpisode_seriesId_fkey" FOREIGN KEY ("seriesId") REFERENCES "TvdbSeries"(id) ON DELETE CASCADE ON UPDATE CASCADE',
-        ],
-        ["CREATE TABLE synthetic_foreign_table (id INTEGER)", "DROP TABLE synthetic_foreign_table"],
-      ];
-      for (const [inject, restore] of driftCases) {
-        await pg.$executeRawUnsafe(inject);
-        try {
-          await expect(validatePostgresqlStructure(pg)).rejects.toThrow("drift");
-        } finally {
-          await pg.$executeRawUnsafe(restore);
-        }
-        await validatePostgresqlStructure(pg);
-      }
-    } finally {
-      await pg.$disconnect();
     }
+  } finally {
+    await pg.$disconnect();
   }
-);
+});

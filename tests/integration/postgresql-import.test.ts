@@ -12,26 +12,27 @@ import { spawnSync } from "node:child_process";
 
 const enabled = process.env.PINGUFUNK_REQUIRE_PG_IMPORT_TESTS === "1";
 const configuredUrl = process.env.PINGUFUNK_TEST_IMPORT_URL;
+if (!enabled) {
+  throw new Error("PostgreSQL import test requires PINGUFUNK_REQUIRE_PG_IMPORT_TESTS=1");
+}
 const url = configuredUrl
   ? `${configuredUrl}${configuredUrl.includes("?") ? "&" : "?"}sslmode=disable`
   : undefined;
-if (enabled) {
-  let safe = false;
-  try {
-    const parsed = new URL(url ?? "");
-    safe =
-      ["postgresql:", "postgres:"].includes(parsed.protocol) &&
-      ["127.0.0.1", "localhost"].includes(parsed.hostname) &&
-      parsed.pathname === "/pingufunk_qa_fresh" &&
-      parsed.username === "pingufunk_qa_import";
-  } catch {
-    /* Invalid or missing disposable URL. */
-  }
-  if (!safe) throw new Error("A loopback disposable import database and scoped role are required");
+let safe = false;
+try {
+  const parsed = new URL(url ?? "");
+  safe =
+    ["postgresql:", "postgres:"].includes(parsed.protocol) &&
+    ["127.0.0.1", "localhost"].includes(parsed.hostname) &&
+    parsed.pathname === "/pingufunk_qa_fresh" &&
+    parsed.username === "pingufunk_qa_import";
+} catch {
+  /* Invalid or missing disposable URL. */
 }
+if (!safe) throw new Error("A loopback disposable import database and scoped role are required");
 
 for (const sourceVariant of ["bootstrap", "current"] as const) {
-  it.skipIf(!enabled)(
+  it(
     `imports all supported models from ${sourceVariant} atomically and refuses a nonempty repeat`,
     async () => {
       process.env.DATABASE_URL = url;
@@ -261,7 +262,7 @@ for (const sourceVariant of ["bootstrap", "current"] as const) {
   );
 }
 
-it.skipIf(!enabled)("resets an empty owned sequence to its actual start value", async () => {
+it("resets an empty owned sequence to its actual start value", async () => {
   process.env.DATABASE_URL = url;
   const pg = new PrismaClient({ log: [] });
   try {
@@ -282,7 +283,7 @@ it.skipIf(!enabled)("resets an empty owned sequence to its actual start value", 
   }
 });
 
-it.skipIf(!enabled)("does not reuse deleted SQLite IDs after a PostgreSQL cutover", async () => {
+it("does not reuse deleted SQLite IDs after a PostgreSQL cutover", async () => {
   process.env.DATABASE_URL = url;
   const sqlite = new DatabaseSync(":memory:", { readBigInts: true });
   const pg = new PrismaClient({ log: [] });

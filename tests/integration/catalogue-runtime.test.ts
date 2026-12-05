@@ -4,10 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { catalogueEntryId, type CatalogueEntry } from "@/catalogue/types";
+import { selectedTestBackends } from "./backend-selection";
 
-const pgRequired = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
+const backends = selectedTestBackends();
 const pgUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
-if (pgRequired) {
+if (backends.includes("postgresql")) {
+  if (process.env.PINGUFUNK_REQUIRE_PG_TESTS !== "1") {
+    throw new Error("PostgreSQL integration project requires PINGUFUNK_REQUIRE_PG_TESTS=1");
+  }
   const parsed = new URL(pgUrl ?? "");
   if (
     !["postgresql:", "postgres:"].includes(parsed.protocol) ||
@@ -156,604 +160,598 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
     }
   });
 
-  for (const backend of ["sqlite", "postgresql"] as const) {
-    it.skipIf(backend === "postgresql" && !pgRequired)(
-      `25k CatalogueStore parity (<100ms), real xz sync, local search, demand enrichment & availability on ${backend}`,
-      async () => {
-        tempDir = mkdtempSync(path.join(tmpdir(), `pingufunk-p4-${backend}-`));
-        const sqliteMainPath = path.join(tempDir, "main.sqlite");
-        const sqliteCataloguePath = path.join(tempDir, "catalogue.sqlite");
+  for (const backend of backends) {
+    it(`25k CatalogueStore parity (<100ms), real xz sync, local search, demand enrichment & availability on ${backend}`, async () => {
+      tempDir = mkdtempSync(path.join(tmpdir(), `pingufunk-p4-${backend}-`));
+      const sqliteMainPath = path.join(tempDir, "main.sqlite");
+      const sqliteCataloguePath = path.join(tempDir, "catalogue.sqlite");
 
-        if (backend === "postgresql") {
-          const target = new URL(pgUrl!);
-          target.searchParams.set("schema", "p4_catalogue");
-          vi.stubEnv("DATABASE_URL", target.href);
-          vi.stubEnv("DATABASE_PROVIDER", "postgresql");
-        } else {
-          vi.stubEnv("DATABASE_URL", `file:${sqliteMainPath}`);
-          vi.stubEnv("DATABASE_PROVIDER", "sqlite");
-          vi.stubEnv("PINGUFUNK_CATALOGUE_SQLITE_PATH", sqliteCataloguePath);
-        }
-        vi.stubEnv("DATABASE_URL_FILE", undefined);
+      if (backend === "postgresql") {
+        const target = new URL(pgUrl!);
+        target.searchParams.set("schema", "p4_catalogue");
+        vi.stubEnv("DATABASE_URL", target.href);
+        vi.stubEnv("DATABASE_PROVIDER", "postgresql");
+      } else {
+        vi.stubEnv("DATABASE_URL", `file:${sqliteMainPath}`);
+        vi.stubEnv("DATABASE_PROVIDER", "sqlite");
+        vi.stubEnv("PINGUFUNK_CATALOGUE_SQLITE_PATH", sqliteCataloguePath);
+      }
+      vi.stubEnv("DATABASE_URL_FILE", undefined);
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+      const migration = spawnSync(
+        process.execPath,
+        [path.resolve("scripts/database-migrate.mjs")],
+        { env: process.env, encoding: "utf8", timeout: 30_000 }
+      );
+      expect(migration.status).toBe(0);
+
+      vi.resetModules();
+      delete (globalThis as { prisma?: unknown }).prisma;
+
+      const { prisma } = await import("@/lib/db");
+      const { getCatalogueStore, resetCatalogueStore } = await import("@/catalogue/store");
+      const { syncLocalCatalogue } = await import("@/catalogue/sync");
+      const { queryContent } = await import("@/services/content-search");
+      const { replaceSonarrSnapshot, replaceRadarrSnapshot } = await import("@/inventory/store");
+      const { warmWantedInventoryEnrichment } = await import("@/server/enrichment-worker");
+      const { computeInventoryAvailability } = await import("@/inventory/availability");
+
+      cleanupFns.push(async () => {
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+        await resetCatalogueStore();
+        if (backend === "postgresql") {
+          await prisma.$executeRawUnsafe('TRUNCATE TABLE "CatalogueItem", "CatalogueSyncState"');
+          await prisma.sourceEnrichment.deleteMany();
+          await prisma.arrEpisode.deleteMany();
+          await prisma.arrSeries.deleteMany();
+          await prisma.arrMovie.deleteMany();
+          await prisma.download.deleteMany();
+          await prisma.config.deleteMany();
+        }
+        await prisma.$disconnect();
+      });
 
-        const migration = spawnSync(
-          process.execPath,
-          [path.resolve("scripts/database-migrate.mjs")],
-          { env: process.env, encoding: "utf8", timeout: 30_000 }
-        );
-        expect(migration.status).toBe(0);
+      const store = getCatalogueStore();
 
-        vi.resetModules();
-        delete (globalThis as { prisma?: unknown }).prisma;
-
-        const { prisma } = await import("@/lib/db");
-        const { getCatalogueStore, resetCatalogueStore } = await import("@/catalogue/store");
-        const { syncLocalCatalogue } = await import("@/catalogue/sync");
-        const { queryContent } = await import("@/services/content-search");
-        const { replaceSonarrSnapshot, replaceRadarrSnapshot } = await import("@/inventory/store");
-        const { warmWantedInventoryEnrichment } = await import("@/server/enrichment-worker");
-        const { computeInventoryAvailability } = await import("@/inventory/availability");
-
-        cleanupFns.push(async () => {
-          vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-          await resetCatalogueStore();
-          if (backend === "postgresql") {
-            await prisma.$executeRawUnsafe('TRUNCATE TABLE "CatalogueItem", "CatalogueSyncState"');
-            await prisma.sourceEnrichment.deleteMany();
-            await prisma.arrEpisode.deleteMany();
-            await prisma.arrSeries.deleteMany();
-            await prisma.arrMovie.deleteMany();
-            await prisma.download.deleteMany();
-            await prisma.config.deleteMany();
-          }
-          await prisma.$disconnect();
+      // --- A4.1: 25,000-row import, concurrent SQLite main-DB write, diff, and <100ms parity search ---
+      const rows = makeSynthetic25kCatalogue();
+      const replacePromise = store.replaceAll(rows, { etag: '"v1"' });
+      if (backend === "sqlite") {
+        // Concurrent write on main DB must never block on catalogue.sqlite import.
+        await prisma.download.create({
+          data: {
+            id: "concurrent-check",
+            title: "Concurrent Write Check",
+            url: "https://cdn.example/test.mp4",
+            status: "queued",
+            category: "tv",
+          },
         });
+      }
+      const replaced = await replacePromise;
+      expect(replaced.itemCount).toBe(25_000);
 
-        const store = getCatalogueStore();
+      // Apply diff adding a brand-new umlaut entry
+      const diffEntryBase = {
+        channel: "ARD",
+        topic: "Tatort",
+        title: "Münster-Nacht",
+        description: "Neuer Krimi",
+        duration: 5300,
+        size: 1450 * 1024 * 1024,
+        broadcastAt: 1760070000,
+        catalogueUpdatedAt: 1760070000,
+        urlWebsite: "https://www.ardmediathek.de/video/tatort/muenster-nacht",
+        urlVideo: "https://cdn.ard.example/tatort-muenster-nacht.mp4",
+        urlVideoHd: "https://cdn.ard.example/tatort-muenster-nacht-hd.mp4",
+        urlVideoLow: "",
+        urlSubtitle: "",
+        isNew: true,
+      };
+      const diffRes = await store.applyDiff(
+        [{ ...diffEntryBase, id: catalogueEntryId(diffEntryBase) }],
+        {
+          etag: '"d1"',
+        }
+      );
+      expect(diffRes.upsertedCount).toBe(1);
+      expect(diffRes.itemCount).toBe(25_001);
 
-        // --- A4.1: 25,000-row import, concurrent SQLite main-DB write, diff, and <100ms parity search ---
-        const rows = makeSynthetic25kCatalogue();
-        const replacePromise = store.replaceAll(rows, { etag: '"v1"' });
-        if (backend === "sqlite") {
-          // Concurrent write on main DB must never block on catalogue.sqlite import.
-          await prisma.download.create({
-            data: {
-              id: "concurrent-check",
-              title: "Concurrent Write Check",
-              url: "https://cdn.example/test.mp4",
-              status: "queued",
-              category: "tv",
-            },
+      // Umlaut query (<100ms)
+      const t1 = performance.now();
+      const umlautHits = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Münster" }],
+        sortBy: "broadcastAt",
+        sortOrder: "desc",
+        limit: 20,
+      });
+      const umlautMs = performance.now() - t1;
+      expect(umlautMs).toBeLessThan(100);
+      expect(umlautHits.map((e) => e.title)).toEqual(["Münster-Nacht", "Münster-Komplott"]);
+
+      // Hyphen-normalized query (<100ms)
+      const t2 = performance.now();
+      const hyphenHits = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Schmale Schultern" }],
+        sortBy: "broadcastAt",
+        sortOrder: "desc",
+        limit: 20,
+      });
+      const hyphenMs = performance.now() - t2;
+      expect(hyphenMs).toBeLessThan(100);
+      expect(hyphenHits.map((e) => e.title)).toEqual(["Schmale-Schultern"]);
+
+      // Topic-only query sorted by broadcastAt desc
+      const topicHits = await store.search({
+        queries: [{ fields: ["topic"], query: "Tatort" }],
+        sortBy: "broadcastAt",
+        sortOrder: "desc",
+        limit: 10,
+      });
+      expect(topicHits.map((e) => e.title)).toEqual([
+        "Münster-Nacht",
+        "Grauroter Morgen",
+        "Schmale-Schultern",
+      ]);
+
+      // Cycle 2 regression: German stopword-containing titles must match on BOTH SQLite and PG 18
+      // and PG 18 must use the CatalogueItem_fts_idx GIN index rather than a Seq Scan.
+      const stopwordHit1 = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Der Kriminalist" }],
+        limit: 10,
+      });
+      expect(stopwordHit1.map((e) => e.title)).toEqual(["Schottys Kampf"]);
+      const stopwordHit2 = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Die Sendung mit der Maus" }],
+        limit: 10,
+      });
+      expect(stopwordHit2.map((e) => e.title)).toEqual(["Lach- und Sachgeschichten"]);
+      if (backend === "postgresql") {
+        const planRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
+          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', 'der:* & kriminalist:*')`
+        );
+        const planText = planRows.map((row) => row["QUERY PLAN"]).join("\n");
+        expect(planText).toContain("CatalogueItem_fts_idx");
+      }
+
+      // SQLite corrupt-file recovery must not affect main DB
+      if (backend === "sqlite") {
+        await store.close();
+        writeFileSync(sqliteCataloguePath, "NOT A VALID SQLITE FILE");
+        const recoveredStatus = await store.status();
+        expect(recoveredStatus.itemCount).toBe(0);
+        expect(await prisma.download.count({ where: { id: "concurrent-check" } })).toBe(1);
+      }
+
+      // --- A4.2: Real xz full + diff sync with HTTPS 302 redirect & 304 Not Modified ---
+      const ardId = Buffer.from("crid://example.invalid/p4/wanted-ep").toString("base64url");
+      const fullJson = JSON.stringify({
+        Filmliste: ["05.12.2026, 12:00", "05.12.2026, 10:00", "3", "MSearch", "id"],
+        X: [
+          "ARD",
+          "Nordkrimi",
+          "Folge 1: Grauroter Morgen",
+          "01.12.2019",
+          "20:15:00",
+          "01:28:00",
+          "1400",
+          "Alte wiederveröffentlichte Folge",
+          "https://cdn-storage.br.de/p4/nordkrimi-720.mp4",
+          `https://www.ardmediathek.de/video/nordkrimi/${ardId}`,
+          "",
+          "",
+          "29|nordkrimi-480.mp4",
+          "",
+          "29|nordkrimi-1080.mp4",
+          "",
+          "1575231300",
+          "",
+          "DE",
+          "true",
+        ],
+      }).replace(
+        '"X":[',
+        '"X":["ARD","Unueberwachte Sendung","Irgendeine Folge","05.12.2026","18:00:00","00:45:00","500","Unmonitored","https://cdn-storage.br.de/p4/unmonitored.mp4","https://www.ardmediathek.de/video/other/ignored","","","","","","","1796490000","","DE","false"],"X":['
+      );
+      const fullXz = compressXz(fullJson);
+      const diffJson = JSON.stringify({
+        Filmliste: ["05.12.2026, 13:00", "05.12.2026, 11:00", "3", "MSearch", "id"],
+        X: [
+          "ARTE.DE",
+          "Spielfilm",
+          "Winterreise (2022)",
+          "05.12.2026",
+          "20:15:00",
+          "01:35:00",
+          "1600",
+          "Film",
+          "https://cdn.arte.example/123456-001-A_SQ_1_VA-STA_05239876_MP4-2200_AMM.mp4",
+          "https://www.arte.tv/de/videos/123456-001-A/winterreise/",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          "1796498100",
+          "",
+          "DE",
+          "true",
+        ],
+      });
+      const diffXz = compressXz(diffJson);
+
+      const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+      const syncFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const url = String(input);
+        const headers = new Headers(init?.headers);
+        if (url === "https://verteiler.mediathekview.de/Filmliste-akt.xz") {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://mirror.mediathekview.de/Filmliste-akt.xz" },
           });
         }
-        const replaced = await replacePromise;
-        expect(replaced.itemCount).toBe(25_000);
-
-        // Apply diff adding a brand-new umlaut entry
-        const diffEntryBase = {
-          channel: "ARD",
-          topic: "Tatort",
-          title: "Münster-Nacht",
-          description: "Neuer Krimi",
-          duration: 5300,
-          size: 1450 * 1024 * 1024,
-          broadcastAt: 1760070000,
-          catalogueUpdatedAt: 1760070000,
-          urlWebsite: "https://www.ardmediathek.de/video/tatort/muenster-nacht",
-          urlVideo: "https://cdn.ard.example/tatort-muenster-nacht.mp4",
-          urlVideoHd: "https://cdn.ard.example/tatort-muenster-nacht-hd.mp4",
-          urlVideoLow: "",
-          urlSubtitle: "",
-          isNew: true,
-        };
-        const diffRes = await store.applyDiff(
-          [{ ...diffEntryBase, id: catalogueEntryId(diffEntryBase) }],
-          {
-            etag: '"d1"',
-          }
-        );
-        expect(diffRes.upsertedCount).toBe(1);
-        expect(diffRes.itemCount).toBe(25_001);
-
-        // Umlaut query (<100ms)
-        const t1 = performance.now();
-        const umlautHits = await store.search({
-          queries: [{ fields: ["topic", "title"], query: "Münster" }],
-          sortBy: "broadcastAt",
-          sortOrder: "desc",
-          limit: 20,
-        });
-        const umlautMs = performance.now() - t1;
-        expect(umlautMs).toBeLessThan(100);
-        expect(umlautHits.map((e) => e.title)).toEqual(["Münster-Nacht", "Münster-Komplott"]);
-
-        // Hyphen-normalized query (<100ms)
-        const t2 = performance.now();
-        const hyphenHits = await store.search({
-          queries: [{ fields: ["topic", "title"], query: "Schmale Schultern" }],
-          sortBy: "broadcastAt",
-          sortOrder: "desc",
-          limit: 20,
-        });
-        const hyphenMs = performance.now() - t2;
-        expect(hyphenMs).toBeLessThan(100);
-        expect(hyphenHits.map((e) => e.title)).toEqual(["Schmale-Schultern"]);
-
-        // Topic-only query sorted by broadcastAt desc
-        const topicHits = await store.search({
-          queries: [{ fields: ["topic"], query: "Tatort" }],
-          sortBy: "broadcastAt",
-          sortOrder: "desc",
-          limit: 10,
-        });
-        expect(topicHits.map((e) => e.title)).toEqual([
-          "Münster-Nacht",
-          "Grauroter Morgen",
-          "Schmale-Schultern",
-        ]);
-
-        // Cycle 2 regression: German stopword-containing titles must match on BOTH SQLite and PG 18
-        // and PG 18 must use the CatalogueItem_fts_idx GIN index rather than a Seq Scan.
-        const stopwordHit1 = await store.search({
-          queries: [{ fields: ["topic", "title"], query: "Der Kriminalist" }],
-          limit: 10,
-        });
-        expect(stopwordHit1.map((e) => e.title)).toEqual(["Schottys Kampf"]);
-        const stopwordHit2 = await store.search({
-          queries: [{ fields: ["topic", "title"], query: "Die Sendung mit der Maus" }],
-          limit: 10,
-        });
-        expect(stopwordHit2.map((e) => e.title)).toEqual(["Lach- und Sachgeschichten"]);
-        if (backend === "postgresql") {
-          const planRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
-            `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', 'der:* & kriminalist:*')`
-          );
-          const planText = planRows.map((row) => row["QUERY PLAN"]).join("\n");
-          expect(planText).toContain("CatalogueItem_fts_idx");
+        if (url === "https://mirror.mediathekview.de/Filmliste-akt.xz") {
+          return new Response(new Uint8Array(fullXz), {
+            status: 200,
+            headers: { etag: '"full-etag-1"' },
+          });
         }
-
-        // SQLite corrupt-file recovery must not affect main DB
-        if (backend === "sqlite") {
-          await store.close();
-          writeFileSync(sqliteCataloguePath, "NOT A VALID SQLITE FILE");
-          const recoveredStatus = await store.status();
-          expect(recoveredStatus.itemCount).toBe(0);
-          expect(await prisma.download.count({ where: { id: "concurrent-check" } })).toBe(1);
+        if (url === "https://verteiler.mediathekview.de/Filmliste-diff.xz") {
+          if (headers.get("if-none-match") === '"diff-etag-1"') {
+            return new Response(null, { status: 304 });
+          }
+          return new Response(new Uint8Array(diffXz), {
+            status: 200,
+            headers: { etag: '"diff-etag-1"' },
+          });
         }
+        throw new Error(`Unexpected sync fetch: ${url}`);
+      });
 
-        // --- A4.2: Real xz full + diff sync with HTTPS 302 redirect & 304 Not Modified ---
-        const ardId = Buffer.from("crid://example.invalid/p4/wanted-ep").toString("base64url");
-        const fullJson = JSON.stringify({
-          Filmliste: ["05.12.2026, 12:00", "05.12.2026, 10:00", "3", "MSearch", "id"],
-          X: [
-            "ARD",
-            "Nordkrimi",
-            "Folge 1: Grauroter Morgen",
-            "01.12.2019",
-            "20:15:00",
-            "01:28:00",
-            "1400",
-            "Alte wiederveröffentlichte Folge",
-            "https://cdn-storage.br.de/p4/nordkrimi-720.mp4",
-            `https://www.ardmediathek.de/video/nordkrimi/${ardId}`,
-            "",
-            "",
-            "29|nordkrimi-480.mp4",
-            "",
-            "29|nordkrimi-1080.mp4",
-            "",
-            "1575231300",
-            "",
-            "DE",
-            "true",
-          ],
-        }).replace(
-          '"X":[',
-          '"X":["ARD","Unueberwachte Sendung","Irgendeine Folge","05.12.2026","18:00:00","00:45:00","500","Unmonitored","https://cdn-storage.br.de/p4/unmonitored.mp4","https://www.ardmediathek.de/video/other/ignored","","","","","","","1796490000","","DE","false"],"X":['
-        );
-        const fullXz = compressXz(fullJson);
-        const diffJson = JSON.stringify({
-          Filmliste: ["05.12.2026, 13:00", "05.12.2026, 11:00", "3", "MSearch", "id"],
-          X: [
-            "ARTE.DE",
-            "Spielfilm",
-            "Winterreise (2022)",
-            "05.12.2026",
-            "20:15:00",
-            "01:35:00",
-            "1600",
-            "Film",
-            "https://cdn.arte.example/123456-001-A_SQ_1_VA-STA_05239876_MP4-2200_AMM.mp4",
-            "https://www.arte.tv/de/videos/123456-001-A/winterreise/",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "1796498100",
-            "",
-            "DE",
-            "true",
-          ],
-        });
-        const diffXz = compressXz(diffJson);
+      const fullSync = await syncLocalCatalogue({
+        mode: "full",
+        store,
+        fetchImpl: syncFetch,
+        lookupHost: publicLookup,
+        minDurationSeconds: 120,
+      });
+      expect(fullSync.mode).toBe("full");
+      expect(fullSync.itemCount).toBe(2);
 
-        const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
-        const syncFetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
-          const url = String(input);
-          const headers = new Headers(init?.headers);
-          if (url === "https://verteiler.mediathekview.de/Filmliste-akt.xz") {
-            return new Response(null, {
-              status: 302,
-              headers: { location: "https://mirror.mediathekview.de/Filmliste-akt.xz" },
-            });
-          }
-          if (url === "https://mirror.mediathekview.de/Filmliste-akt.xz") {
-            return new Response(new Uint8Array(fullXz), {
-              status: 200,
-              headers: { etag: '"full-etag-1"' },
-            });
-          }
-          if (url === "https://verteiler.mediathekview.de/Filmliste-diff.xz") {
-            if (headers.get("if-none-match") === '"diff-etag-1"') {
-              return new Response(null, { status: 304 });
-            }
-            return new Response(new Uint8Array(diffXz), {
-              status: 200,
-              headers: { etag: '"diff-etag-1"' },
-            });
-          }
-          throw new Error(`Unexpected sync fetch: ${url}`);
-        });
+      const diffSync = await syncLocalCatalogue({
+        mode: "diff",
+        store,
+        fetchImpl: syncFetch,
+        lookupHost: publicLookup,
+        minDurationSeconds: 120,
+      });
+      expect(diffSync.mode).toBe("diff");
+      expect(diffSync.itemCount).toBe(3);
 
-        const fullSync = await syncLocalCatalogue({
+      const statusBefore304 = await store.status();
+      await new Promise((r) => setTimeout(r, 15));
+      const notModifiedSync = await syncLocalCatalogue({
+        mode: "diff",
+        store,
+        fetchImpl: syncFetch,
+        lookupHost: publicLookup,
+        minDurationSeconds: 120,
+      });
+      expect(notModifiedSync.mode).toBe("not_modified");
+      const statusAfter304 = await store.status();
+      expect(statusAfter304.lastDiffSyncAt).not.toBe(statusBefore304.lastDiffSyncAt);
+
+      // Guard: empty full sync from an upstream mirror must never wipe a populated catalogue
+      const emptyXz = compressXz('{"Filmliste":["05.12.2026, 14:00"]}');
+      await expect(
+        syncLocalCatalogue({
           mode: "full",
           store,
-          fetchImpl: syncFetch,
+          fetchImpl: vi.fn<typeof globalThis.fetch>(
+            async () => new Response(new Uint8Array(emptyXz), { status: 200 })
+          ),
           lookupHost: publicLookup,
           minDurationSeconds: 120,
-        });
-        expect(fullSync.mode).toBe("full");
-        expect(fullSync.itemCount).toBe(2);
+        })
+      ).rejects.toThrow("Refusing to replace populated catalogue");
+      expect((await store.status()).itemCount).toBe(3);
 
-        const diffSync = await syncLocalCatalogue({
-          mode: "diff",
-          store,
-          fetchImpl: syncFetch,
-          lookupHost: publicLookup,
-          minDurationSeconds: 120,
-        });
-        expect(diffSync.mode).toBe("diff");
-        expect(diffSync.itemCount).toBe(3);
-
-        const statusBefore304 = await store.status();
-        await new Promise((r) => setTimeout(r, 15));
-        const notModifiedSync = await syncLocalCatalogue({
-          mode: "diff",
-          store,
-          fetchImpl: syncFetch,
-          lookupHost: publicLookup,
-          minDurationSeconds: 120,
-        });
-        expect(notModifiedSync.mode).toBe("not_modified");
-        const statusAfter304 = await store.status();
-        expect(statusAfter304.lastDiffSyncAt).not.toBe(statusBefore304.lastDiffSyncAt);
-
-        // Guard: empty full sync from an upstream mirror must never wipe a populated catalogue
-        const emptyXz = compressXz('{"Filmliste":["05.12.2026, 14:00"]}');
-        await expect(
-          syncLocalCatalogue({
-            mode: "full",
-            store,
-            fetchImpl: vi.fn<typeof globalThis.fetch>(
-              async () => new Response(new Uint8Array(emptyXz), { status: 200 })
-            ),
-            lookupHost: publicLookup,
-            minDurationSeconds: 120,
-          })
-        ).rejects.toThrow("Refusing to replace populated catalogue");
-        expect((await store.status()).itemCount).toBe(3);
-
-        // --- A4.3: Local search runs with ZERO calls to mediathekviewweb.de ---
-        let ardApiCalls = 0;
-        const runtimeFetch = vi.fn<typeof globalThis.fetch>(async (input) => {
-          const url = String(input);
-          if (url.includes("mediathekviewweb.de")) {
-            throw new Error(
-              "FORBIDDEN: mediathekviewweb.de must not be called when local catalogue is populated"
-            );
-          }
-          if (url.includes(`api.ardmediathek.de/page-gateway/pages/ard/item/${ardId}`)) {
-            ardApiCalls++;
-            return Response.json({
-              widgets: [
-                {
-                  id: ardId,
-                  type: "player_ondemand",
-                  availableTo: "2099-01-01T00:00:00Z",
-                  mediaCollection: {
-                    embedded: {
-                      meta: { ovLanguageCode: "deu" },
-                      streams: [
-                        {
-                          kind: "main",
-                          media: [
-                            {
-                              url: "https://cdn-storage.br.de/p4/nordkrimi-1080.mp4",
-                              mimeType: "video/mp4",
-                              audios: [{ kind: "standard", languageCode: "deu" }],
-                              maxHResolutionPx: 1920,
-                              maxVResolutionPx: 1080,
-                            },
-                          ],
-                        },
-                      ],
-                    },
+      // --- A4.3: Local search runs with ZERO calls to mediathekviewweb.de ---
+      let ardApiCalls = 0;
+      const runtimeFetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("mediathekviewweb.de")) {
+          throw new Error(
+            "FORBIDDEN: mediathekviewweb.de must not be called when local catalogue is populated"
+          );
+        }
+        if (url.includes(`api.ardmediathek.de/page-gateway/pages/ard/item/${ardId}`)) {
+          ardApiCalls++;
+          return Response.json({
+            widgets: [
+              {
+                id: ardId,
+                type: "player_ondemand",
+                availableTo: "2099-01-01T00:00:00Z",
+                mediaCollection: {
+                  embedded: {
+                    meta: { ovLanguageCode: "deu" },
+                    streams: [
+                      {
+                        kind: "main",
+                        media: [
+                          {
+                            url: "https://cdn-storage.br.de/p4/nordkrimi-1080.mp4",
+                            mimeType: "video/mp4",
+                            audios: [{ kind: "standard", languageCode: "deu" }],
+                            maxHResolutionPx: 1920,
+                            maxVResolutionPx: 1080,
+                          },
+                        ],
+                      },
+                    ],
                   },
                 },
-              ],
-            });
-          }
-          return new Response("Not Found", { status: 404 });
-        });
-        vi.stubGlobal("fetch", runtimeFetch);
-
-        const localHits = await queryContent(
-          [{ fields: ["topic", "title"], query: "Nordkrimi" }],
-          50
-        );
-        expect(localHits).not.toBeNull();
-        expect(localHits).toHaveLength(1);
-        expect(localHits![0].title).toBe("Folge 1: Grauroter Morgen");
-        expect(localHits![0].url_video_hd).toBe("https://cdn-storage.br.de/p4/nordkrimi-1080.mp4");
-
-        // --- A4.4: Demand-driven enrichment enriches ONLY wanted ArrInventory titles (0 calls for unmonitored) ---
-        await replaceSonarrSnapshot([
-          {
-            series: {
-              sonarrId: 10,
-              tvdbId: 9001,
-              title: "Nordkrimi",
-              monitored: true,
-              aliases: [],
-            },
-            episodes: [
-              {
-                sonarrId: 101,
-                seriesId: 10,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Grauroter Morgen",
-                aired: new Date("2019-12-01T19:15:00Z"),
-                airedDay: "2019-12-01",
-                expectedRuntimeSeconds: 5280,
-                monitored: true,
-                hasFile: false,
               },
             ],
-          },
-        ]);
-        await replaceRadarrSnapshot([
-          {
-            tmdbId: 8001,
-            radarrId: 20,
-            imdbId: "tt8001",
-            title: "Winterreise",
-            originalTitle: "Winterreise",
-            aliases: [],
-            year: 2022,
-            runtimeMinutes: 95,
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      });
+      vi.stubGlobal("fetch", runtimeFetch);
+
+      const localHits = await queryContent(
+        [{ fields: ["topic", "title"], query: "Nordkrimi" }],
+        50
+      );
+      expect(localHits).not.toBeNull();
+      expect(localHits).toHaveLength(1);
+      expect(localHits![0].title).toBe("Folge 1: Grauroter Morgen");
+      expect(localHits![0].url_video_hd).toBe("https://cdn-storage.br.de/p4/nordkrimi-1080.mp4");
+
+      // --- A4.4: Demand-driven enrichment enriches ONLY wanted ArrInventory titles (0 calls for unmonitored) ---
+      await replaceSonarrSnapshot([
+        {
+          series: {
+            sonarrId: 10,
+            tvdbId: 9001,
+            title: "Nordkrimi",
             monitored: true,
-            hasFile: false,
-          },
-          {
-            tmdbId: 8002,
-            radarrId: 21,
-            imdbId: null,
-            title: "Unauffindbarer Film",
-            originalTitle: "Unauffindbarer Film",
             aliases: [],
-            year: 2024,
-            runtimeMinutes: 90,
-            monitored: true,
-            hasFile: false,
           },
-        ]);
-
-        const warmed = await warmWantedInventoryEnrichment({ store });
-        // Only the 2 wanted titles ("Nordkrimi" + "Winterreise") are candidates; "Unueberwachte Sendung" is never touched!
-        expect(warmed.candidates).toBe(2);
-        expect(warmed.enriched).toBe(2);
-        expect(ardApiCalls).toBe(1);
-
-        // Derived availability view reflects ARD 1080p DE, ARTE DE, and "nicht gefunden"
-        const availability = await computeInventoryAvailability({ store });
-        expect(availability.series).toHaveLength(1);
-        expect(availability.series[0]).toMatchObject({
-          tvdbId: 9001,
-          title: "Nordkrimi",
-          status: "available",
-        });
-        expect(availability.series[0].sources[0]?.label).toBe("ARD 1080p DE");
-
-        const winterMovie = availability.movies.find((m) => m.tmdbId === 8001);
-        const missingMovie = availability.movies.find((m) => m.tmdbId === 8002);
-        expect(winterMovie?.status).toBe("available");
-        expect(winterMovie?.sources[0]?.label).toBe("ARTE DE");
-        expect(missingMovie?.status).toBe("not_found");
-        expect(missingMovie?.sources).toHaveLength(0);
-
-        // Cycle 2 regression: getSonarrRssMatches in snapshot mode queries aliases via OR (not AND)
-        // AND matches against the complete episode list so duplicate titles across owned+missing
-        // episodes remain ambiguous instead of mislabeling an already-owned episode.
-        const { getSonarrRssMatches } = await import("@/services/sonarr-rss");
-        await replaceSonarrSnapshot([
-          {
-            series: {
-              sonarrId: 10,
-              tvdbId: 9001,
-              title: "Nordkrimi",
+          episodes: [
+            {
+              sonarrId: 101,
+              seriesId: 10,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: "Grauroter Morgen",
+              aired: new Date("2019-12-01T19:15:00Z"),
+              airedDay: "2019-12-01",
+              expectedRuntimeSeconds: 5280,
               monitored: true,
-              aliases: ["Northern Crime Alias"],
+              hasFile: false,
             },
-            episodes: [
-              {
-                sonarrId: 101,
-                seriesId: 10,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Grauroter Morgen",
-                aired: new Date("2019-12-01T19:15:00Z"),
-                airedDay: "2019-12-01",
-                expectedRuntimeSeconds: 5280,
-                monitored: true,
-                hasFile: false,
-              },
-            ],
-          },
-        ]);
-        const rssMatchesAlias = await getSonarrRssMatches(async () => null);
-        expect(rssMatchesAlias).toHaveLength(1);
-        expect(rssMatchesAlias[0].episode.episodeNumber).toBe(1);
-
-        // Add an already-owned duplicate-titled S02E01 -> title-only match must now stay ambiguous (0 matches)
-        await replaceSonarrSnapshot([
-          {
-            series: {
-              sonarrId: 10,
-              tvdbId: 9001,
-              title: "Nordkrimi",
-              monitored: true,
-              aliases: ["Northern Crime Alias"],
-            },
-            episodes: [
-              {
-                sonarrId: 101,
-                seriesId: 10,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Grauroter Morgen",
-                aired: new Date("2019-12-01T19:15:00Z"),
-                airedDay: "2019-12-01",
-                expectedRuntimeSeconds: 5280,
-                monitored: true,
-                hasFile: true,
-              },
-              {
-                sonarrId: 102,
-                seriesId: 10,
-                seasonNumber: 2,
-                episodeNumber: 1,
-                title: "Grauroter Morgen",
-                aired: new Date("2020-12-01T19:15:00Z"),
-                airedDay: "2020-12-01",
-                expectedRuntimeSeconds: 5280,
-                monitored: true,
-                hasFile: false,
-              },
-            ],
-          },
-        ]);
-        const rssMatchesAmbiguous = await getSonarrRssMatches(async () => null);
-        expect(rssMatchesAmbiguous).toHaveLength(0);
-
-        // Cycle 3 regression: partial SRF outage keeps local MediathekView queryContent() available
-        await prisma.config.createMany({
-          data: [
-            { key: "provider.srf.enabled", value: "true" },
-            { key: "api.srgssr.consumerKey", value: "synthetic-key" },
-            { key: "api.srgssr.consumerSecret", value: "synthetic-secret" },
           ],
-        });
-        const { clearSettingsCache } = await import("@/lib/settings");
-        clearSettingsCache();
-        const partialSrfHits = await queryContent(
-          [{ fields: ["topic", "title"], query: "Nordkrimi" }],
-          50
-        );
-        expect(partialSrfHits).not.toBeNull();
-        expect(partialSrfHits).toHaveLength(1);
-        await prisma.config.deleteMany({
-          where: {
-            key: {
-              in: ["provider.srf.enabled", "api.srgssr.consumerKey", "api.srgssr.consumerSecret"],
-            },
+        },
+      ]);
+      await replaceRadarrSnapshot([
+        {
+          tmdbId: 8001,
+          radarrId: 20,
+          imdbId: "tt8001",
+          title: "Winterreise",
+          originalTitle: "Winterreise",
+          aliases: [],
+          year: 2022,
+          runtimeMinutes: 95,
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          tmdbId: 8002,
+          radarrId: 21,
+          imdbId: null,
+          title: "Unauffindbarer Film",
+          originalTitle: "Unauffindbarer Film",
+          aliases: [],
+          year: 2024,
+          runtimeMinutes: 90,
+          monitored: true,
+          hasFile: false,
+        },
+      ]);
+
+      const warmed = await warmWantedInventoryEnrichment({ store });
+      // Only the 2 wanted titles ("Nordkrimi" + "Winterreise") are candidates; "Unueberwachte Sendung" is never touched!
+      expect(warmed.candidates).toBe(2);
+      expect(warmed.enriched).toBe(2);
+      expect(ardApiCalls).toBe(1);
+
+      // Derived availability view reflects ARD 1080p DE, ARTE DE, and "nicht gefunden"
+      const availability = await computeInventoryAvailability({ store });
+      expect(availability.series).toHaveLength(1);
+      expect(availability.series[0]).toMatchObject({
+        tvdbId: 9001,
+        title: "Nordkrimi",
+        status: "available",
+      });
+      expect(availability.series[0].sources[0]?.label).toBe("ARD 1080p DE");
+
+      const winterMovie = availability.movies.find((m) => m.tmdbId === 8001);
+      const missingMovie = availability.movies.find((m) => m.tmdbId === 8002);
+      expect(winterMovie?.status).toBe("available");
+      expect(winterMovie?.sources[0]?.label).toBe("ARTE DE");
+      expect(missingMovie?.status).toBe("not_found");
+      expect(missingMovie?.sources).toHaveLength(0);
+
+      // Cycle 2 regression: getSonarrRssMatches in snapshot mode queries aliases via OR (not AND)
+      // AND matches against the complete episode list so duplicate titles across owned+missing
+      // episodes remain ambiguous instead of mislabeling an already-owned episode.
+      const { getSonarrRssMatches } = await import("@/services/sonarr-rss");
+      await replaceSonarrSnapshot([
+        {
+          series: {
+            sonarrId: 10,
+            tvdbId: 9001,
+            title: "Nordkrimi",
+            monitored: true,
+            aliases: ["Northern Crime Alias"],
           },
-        });
-        clearSettingsCache();
+          episodes: [
+            {
+              sonarrId: 101,
+              seriesId: 10,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: "Grauroter Morgen",
+              aired: new Date("2019-12-01T19:15:00Z"),
+              airedDay: "2019-12-01",
+              expectedRuntimeSeconds: 5280,
+              monitored: true,
+              hasFile: false,
+            },
+          ],
+        },
+      ]);
+      const rssMatchesAlias = await getSonarrRssMatches(async () => null);
+      expect(rssMatchesAlias).toHaveLength(1);
+      expect(rssMatchesAlias[0].episode.episodeNumber).toBe(1);
 
-        // Cycle 3 regression: aborted mid-stream replaceAll never leaves orphaned rows on retry (SQLite + PG 18)
-        const orphanBase = {
-          channel: "ARD",
-          topic: "AbortedTopic",
-          title: "Orphaned Entry",
-          description: "",
-          duration: 600,
-          size: 100,
-          broadcastAt: 1760099999,
-          catalogueUpdatedAt: 1760099999,
-          urlWebsite: "https://example.invalid/orphan",
-          urlVideo: "https://cdn.example.invalid/orphan.mp4",
-          urlVideoHd: "",
-          urlVideoLow: "",
-          urlSubtitle: "",
-          isNew: false,
-        };
-        const survivorBase = {
-          ...orphanBase,
-          topic: "SurvivorTopic",
-          title: "Clean Survivor",
-          urlVideo: "https://cdn.example.invalid/survivor.mp4",
-        };
-        async function* failingBatchStream(): AsyncIterable<CatalogueEntry> {
-          // Emit >1500 entries so PG flushes at least one batch before aborting.
-          yield { ...orphanBase, id: catalogueEntryId(orphanBase) };
-          for (let i = 0; i < 1_505; i++) {
-            const filler = {
-              ...orphanBase,
-              title: `Aborted Filler ${i}`,
-              urlVideo: `https://cdn.example.invalid/aborted-${i}.mp4`,
-            };
-            yield { ...filler, id: catalogueEntryId(filler) };
-          }
-          throw new Error("Simulated mid-stream mirror disconnect");
-        }
-        await expect(store.replaceAll(failingBatchStream())).rejects.toThrow(
-          "Simulated mid-stream"
-        );
-        const recovered = await store.replaceAll([
-          { ...survivorBase, id: catalogueEntryId(survivorBase) },
-        ]);
-        expect(recovered.itemCount).toBe(1);
-        expect(
-          await store.search({ queries: [{ fields: ["topic"], query: "AbortedTopic" }] })
-        ).toEqual([]);
-        expect(
-          (await store.search({ queries: [{ fields: ["topic"], query: "SurvivorTopic" }] })).map(
-            (e) => e.title
-          )
-        ).toEqual(["Clean Survivor"]);
+      // Add an already-owned duplicate-titled S02E01 -> title-only match must now stay ambiguous (0 matches)
+      await replaceSonarrSnapshot([
+        {
+          series: {
+            sonarrId: 10,
+            tvdbId: 9001,
+            title: "Nordkrimi",
+            monitored: true,
+            aliases: ["Northern Crime Alias"],
+          },
+          episodes: [
+            {
+              sonarrId: 101,
+              seriesId: 10,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: "Grauroter Morgen",
+              aired: new Date("2019-12-01T19:15:00Z"),
+              airedDay: "2019-12-01",
+              expectedRuntimeSeconds: 5280,
+              monitored: true,
+              hasFile: true,
+            },
+            {
+              sonarrId: 102,
+              seriesId: 10,
+              seasonNumber: 2,
+              episodeNumber: 1,
+              title: "Grauroter Morgen",
+              aired: new Date("2020-12-01T19:15:00Z"),
+              airedDay: "2020-12-01",
+              expectedRuntimeSeconds: 5280,
+              monitored: true,
+              hasFile: false,
+            },
+          ],
+        },
+      ]);
+      const rssMatchesAmbiguous = await getSonarrRssMatches(async () => null);
+      expect(rssMatchesAmbiguous).toHaveLength(0);
 
-        // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file
-        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
-        const skippedWarm = await warmWantedInventoryEnrichment({ store });
-        expect(skippedWarm).toEqual({ candidates: 0, enriched: 0 });
-        const skippedSync = await syncLocalCatalogue({ mode: "diff", store });
-        expect(skippedSync.mode).toBe("skipped");
-        await expect(store.touchSyncTimestamp("diff")).rejects.toThrow("writes are disabled");
-        if (backend === "sqlite") {
-          const { SqliteCatalogueStore } = await import("@/catalogue/store-sqlite");
-          const absentPath = path.join(tempDir, "never-created.sqlite");
-          const roStore = new SqliteCatalogueStore(absentPath);
-          const roStatus = await roStore.status();
-          expect(roStatus.itemCount).toBe(0);
-          expect(existsSync(absentPath)).toBe(false);
-          await roStore.close();
+      // Cycle 3 regression: partial SRF outage keeps local MediathekView queryContent() available
+      await prisma.config.createMany({
+        data: [
+          { key: "provider.srf.enabled", value: "true" },
+          { key: "api.srgssr.consumerKey", value: "synthetic-key" },
+          { key: "api.srgssr.consumerSecret", value: "synthetic-secret" },
+        ],
+      });
+      const { clearSettingsCache } = await import("@/lib/settings");
+      clearSettingsCache();
+      const partialSrfHits = await queryContent(
+        [{ fields: ["topic", "title"], query: "Nordkrimi" }],
+        50
+      );
+      expect(partialSrfHits).not.toBeNull();
+      expect(partialSrfHits).toHaveLength(1);
+      await prisma.config.deleteMany({
+        where: {
+          key: {
+            in: ["provider.srf.enabled", "api.srgssr.consumerKey", "api.srgssr.consumerSecret"],
+          },
+        },
+      });
+      clearSettingsCache();
+
+      // Cycle 3 regression: aborted mid-stream replaceAll never leaves orphaned rows on retry (SQLite + PG 18)
+      const orphanBase = {
+        channel: "ARD",
+        topic: "AbortedTopic",
+        title: "Orphaned Entry",
+        description: "",
+        duration: 600,
+        size: 100,
+        broadcastAt: 1760099999,
+        catalogueUpdatedAt: 1760099999,
+        urlWebsite: "https://example.invalid/orphan",
+        urlVideo: "https://cdn.example.invalid/orphan.mp4",
+        urlVideoHd: "",
+        urlVideoLow: "",
+        urlSubtitle: "",
+        isNew: false,
+      };
+      const survivorBase = {
+        ...orphanBase,
+        topic: "SurvivorTopic",
+        title: "Clean Survivor",
+        urlVideo: "https://cdn.example.invalid/survivor.mp4",
+      };
+      async function* failingBatchStream(): AsyncIterable<CatalogueEntry> {
+        // Emit >1500 entries so PG flushes at least one batch before aborting.
+        yield { ...orphanBase, id: catalogueEntryId(orphanBase) };
+        for (let i = 0; i < 1_505; i++) {
+          const filler = {
+            ...orphanBase,
+            title: `Aborted Filler ${i}`,
+            urlVideo: `https://cdn.example.invalid/aborted-${i}.mp4`,
+          };
+          yield { ...filler, id: catalogueEntryId(filler) };
         }
-      },
-      60_000
-    );
+        throw new Error("Simulated mid-stream mirror disconnect");
+      }
+      await expect(store.replaceAll(failingBatchStream())).rejects.toThrow("Simulated mid-stream");
+      const recovered = await store.replaceAll([
+        { ...survivorBase, id: catalogueEntryId(survivorBase) },
+      ]);
+      expect(recovered.itemCount).toBe(1);
+      expect(
+        await store.search({ queries: [{ fields: ["topic"], query: "AbortedTopic" }] })
+      ).toEqual([]);
+      expect(
+        (await store.search({ queries: [{ fields: ["topic"], query: "SurvivorTopic" }] })).map(
+          (e) => e.title
+        )
+      ).toEqual(["Clean Survivor"]);
+
+      // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      const skippedWarm = await warmWantedInventoryEnrichment({ store });
+      expect(skippedWarm).toEqual({ candidates: 0, enriched: 0 });
+      const skippedSync = await syncLocalCatalogue({ mode: "diff", store });
+      expect(skippedSync.mode).toBe("skipped");
+      await expect(store.touchSyncTimestamp("diff")).rejects.toThrow("writes are disabled");
+      if (backend === "sqlite") {
+        const { SqliteCatalogueStore } = await import("@/catalogue/store-sqlite");
+        const absentPath = path.join(tempDir, "never-created.sqlite");
+        const roStore = new SqliteCatalogueStore(absentPath);
+        const roStatus = await roStore.status();
+        expect(roStatus.itemCount).toBe(0);
+        expect(existsSync(absentPath)).toBe(false);
+        await roStore.close();
+      }
+    }, 60_000);
   }
 });
