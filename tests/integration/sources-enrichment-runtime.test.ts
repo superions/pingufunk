@@ -127,6 +127,23 @@ for (const provider of ["sqlite", "postgresql"] as const) {
         const third = (await enrichSourceAudio([rotatedItem])).get(rotatedItem)!;
         expect(third[0].audioLanguage).toBe("de");
         expect(apiCalls).toBe(1);
+
+        // 4. Cycle 3 regression: availableUntil clamps expiresAt so expired rights are not served as valid
+        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+        const { saveStoredEnrichment, getStoredEnrichment } =
+          await import("../../src/sources/enrichment-store");
+        const expiredUrl = "https://cdn-storage.br.de/synthetic/expired-item.mp4";
+        await saveStoredEnrichment(expiredUrl, {
+          sourceModule: "ard",
+          audioLanguage: "de",
+          originalVersion: false,
+          audioDescription: false,
+          signLanguage: false,
+          clearSpeech: false,
+          availableUntil: new Date(Date.now() - 1_000),
+          status: "ok",
+        });
+        expect(await getStoredEnrichment(expiredUrl)).toBeNull();
       } finally {
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
         if (pg) {

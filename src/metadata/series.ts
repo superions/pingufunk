@@ -71,39 +71,44 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
   try {
-    await prisma.$transaction(async (tx) => {
-      await tx.tvdbSeries.upsert({
-        where: { id: data.id },
-        create: {
-          id: data.id,
-          name: data.name,
-          germanName: data.germanName,
-          aliases: JSON.stringify(data.aliases ?? []),
-          cachedAt: now,
-          expiresAt,
-        },
-        update: {
-          name: data.name,
-          germanName: data.germanName,
-          aliases: JSON.stringify(data.aliases ?? []),
-          cachedAt: now,
-          expiresAt,
-        },
-      });
-      await tx.tvdbEpisode.deleteMany({ where: { seriesId: data.id } });
-      if (data.episodes.length > 0) {
-        await tx.tvdbEpisode.createMany({
-          data: data.episodes.map((ep) => ({
-            seriesId: data.id,
-            seasonNumber: ep.seasonNumber,
-            episodeNumber: ep.episodeNumber,
-            name: ep.name || null,
-            aired: ep.aired,
-            runtime: ep.runtime,
-          })),
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.tvdbSeries.upsert({
+          where: { id: data.id },
+          create: {
+            id: data.id,
+            name: data.name,
+            germanName: data.germanName,
+            aliases: JSON.stringify(data.aliases ?? []),
+            cachedAt: now,
+            expiresAt,
+          },
+          update: {
+            name: data.name,
+            germanName: data.germanName,
+            aliases: JSON.stringify(data.aliases ?? []),
+            cachedAt: now,
+            expiresAt,
+          },
         });
-      }
-    });
+        await tx.tvdbEpisode.deleteMany({ where: { seriesId: data.id } });
+        const chunkSize = 500;
+        for (let i = 0; i < data.episodes.length; i += chunkSize) {
+          const slice = data.episodes.slice(i, i + chunkSize);
+          await tx.tvdbEpisode.createMany({
+            data: slice.map((ep) => ({
+              seriesId: data.id,
+              seasonNumber: ep.seasonNumber,
+              episodeNumber: ep.episodeNumber,
+              name: ep.name || null,
+              aired: ep.aired,
+              runtime: ep.runtime,
+            })),
+          });
+        }
+      },
+      { timeout: 30_000 }
+    );
   } catch {
     logger.warn("Metadata", "Failed to persist TvdbSeries cache row", { tvdbId: data.id });
   }

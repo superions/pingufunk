@@ -234,6 +234,8 @@ export async function listArrMovieSnapshots(options?: {
 /**
  * Atomically replace the read-only Sonarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0.
  * Optional `retainTvdbIds` keeps previously synced rows for series whose per-series fetch failed.
+ * Uses chunked deletes and chunked createMany (500 rows/chunk) with a bounded 60s transaction
+ * timeout so large Homelab libraries never hit SQLite bind-parameter limits or Prisma's 5s timeout.
  */
 export async function replaceSonarrSnapshot(
   items: Array<{ series: SonarrSeriesMetadata; episodes: SonarrEpisodeMetadata[] }>,
@@ -241,76 +243,72 @@ export async function replaceSonarrSnapshot(
   options?: { retainTvdbIds?: number[] }
 ): Promise<void> {
   if (!writesEnabled()) return;
-  await prisma.$transaction(async (tx) => {
-    const keepTvdbIds = [
-      ...new Set([...items.map((item) => item.series.tvdbId), ...(options?.retainTvdbIds ?? [])]),
-    ];
-    if (keepTvdbIds.length === 0) {
-      await tx.arrSeries.deleteMany();
-      return;
-    }
-    await tx.arrSeries.deleteMany({ where: { tvdbId: { notIn: keepTvdbIds } } });
-    for (const { series, episodes } of items) {
-      await tx.arrSeries.upsert({
-        where: { tvdbId: series.tvdbId },
-        create: {
-          tvdbId: series.tvdbId,
-          sonarrId: series.sonarrId,
-          title: series.title,
-          aliasesJson: JSON.stringify(series.aliases ?? []),
-          monitored: series.monitored,
-          syncedAt,
-        },
-        update: {
-          sonarrId: series.sonarrId,
-          title: series.title,
-          aliasesJson: JSON.stringify(series.aliases ?? []),
-          monitored: series.monitored,
-          syncedAt,
-        },
-      });
-      const episodeIds = episodes.map((ep) => ep.sonarrId);
-      if (episodeIds.length === 0) {
-        await tx.arrEpisode.deleteMany({ where: { seriesTvdbId: series.tvdbId } });
-      } else {
-        await tx.arrEpisode.deleteMany({
-          where: { seriesTvdbId: series.tvdbId, sonarrEpisodeId: { notIn: episodeIds } },
+  const chunkSize = 500;
+  await prisma.$transaction(
+    async (tx) => {
+      const keepSet = new Set([
+        ...items.map((item) => item.series.tvdbId),
+        ...(options?.retainTvdbIds ?? []),
+      ]);
+      if (keepSet.size === 0) {
+        await tx.arrSeries.deleteMany();
+        return;
+      }
+      const existingSeries = await tx.arrSeries.findMany({ select: { tvdbId: true } });
+      const obsoleteTvdbIds = existingSeries
+        .map((row) => row.tvdbId)
+        .filter((tvdbId) => !keepSet.has(tvdbId));
+      for (let i = 0; i < obsoleteTvdbIds.length; i += chunkSize) {
+        await tx.arrSeries.deleteMany({
+          where: { tvdbId: { in: obsoleteTvdbIds.slice(i, i + chunkSize) } },
         });
       }
-      for (const ep of episodes) {
-        const runtimeMinutes =
-          ep.expectedRuntimeSeconds !== null ? Math.round(ep.expectedRuntimeSeconds / 60) : null;
-        await tx.arrEpisode.upsert({
-          where: { sonarrEpisodeId: ep.sonarrId },
+      for (const { series, episodes } of items) {
+        await tx.arrSeries.upsert({
+          where: { tvdbId: series.tvdbId },
           create: {
-            sonarrEpisodeId: ep.sonarrId,
-            seriesTvdbId: series.tvdbId,
-            seasonNumber: ep.seasonNumber,
-            episodeNumber: ep.episodeNumber,
-            title: ep.title,
-            airDate: ep.airedDay ?? null,
-            airDateUtc: ep.aired,
-            runtimeMinutes,
-            monitored: ep.monitored,
-            hasFile: ep.hasFile,
+            tvdbId: series.tvdbId,
+            sonarrId: series.sonarrId,
+            title: series.title,
+            aliasesJson: JSON.stringify(series.aliases ?? []),
+            monitored: series.monitored,
             syncedAt,
           },
           update: {
-            seriesTvdbId: series.tvdbId,
-            seasonNumber: ep.seasonNumber,
-            episodeNumber: ep.episodeNumber,
-            title: ep.title,
-            airDate: ep.airedDay ?? null,
-            airDateUtc: ep.aired,
-            runtimeMinutes,
-            monitored: ep.monitored,
-            hasFile: ep.hasFile,
+            sonarrId: series.sonarrId,
+            title: series.title,
+            aliasesJson: JSON.stringify(series.aliases ?? []),
+            monitored: series.monitored,
             syncedAt,
           },
         });
+        await tx.arrEpisode.deleteMany({ where: { seriesTvdbId: series.tvdbId } });
+        const dedupedEpisodes = [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()];
+        for (let i = 0; i < dedupedEpisodes.length; i += chunkSize) {
+          const slice = dedupedEpisodes.slice(i, i + chunkSize);
+          await tx.arrEpisode.createMany({
+            data: slice.map((ep) => ({
+              sonarrEpisodeId: ep.sonarrId,
+              seriesTvdbId: series.tvdbId,
+              seasonNumber: ep.seasonNumber,
+              episodeNumber: ep.episodeNumber,
+              title: ep.title,
+              airDate: ep.airedDay ?? null,
+              airDateUtc: ep.aired,
+              runtimeMinutes:
+                ep.expectedRuntimeSeconds !== null
+                  ? Math.round(ep.expectedRuntimeSeconds / 60)
+                  : null,
+              monitored: ep.monitored,
+              hasFile: ep.hasFile,
+              syncedAt,
+            })),
+          });
+        }
       }
-    }
-  });
+    },
+    { timeout: 60_000 }
+  );
 }
 
 export async function clearSonarrSnapshot(): Promise<void> {
@@ -324,44 +322,32 @@ export async function replaceRadarrSnapshot(
   syncedAt = new Date()
 ): Promise<void> {
   if (!writesEnabled()) return;
-  await prisma.$transaction(async (tx) => {
-    const tmdbIds = movies.map((movie) => movie.tmdbId);
-    if (tmdbIds.length === 0) {
+  const chunkSize = 500;
+  const deduped = [...new Map(movies.map((movie) => [movie.tmdbId, movie])).values()];
+  await prisma.$transaction(
+    async (tx) => {
       await tx.arrMovie.deleteMany();
-      return;
-    }
-    await tx.arrMovie.deleteMany({ where: { tmdbId: { notIn: tmdbIds } } });
-    for (const movie of movies) {
-      await tx.arrMovie.upsert({
-        where: { tmdbId: movie.tmdbId },
-        create: {
-          tmdbId: movie.tmdbId,
-          radarrId: movie.radarrId,
-          imdbId: movie.imdbId,
-          title: movie.title,
-          originalTitle: movie.originalTitle,
-          aliasesJson: JSON.stringify(movie.aliases),
-          year: movie.year,
-          runtimeMinutes: movie.runtimeMinutes,
-          monitored: movie.monitored,
-          hasFile: movie.hasFile,
-          syncedAt,
-        },
-        update: {
-          radarrId: movie.radarrId,
-          imdbId: movie.imdbId,
-          title: movie.title,
-          originalTitle: movie.originalTitle,
-          aliasesJson: JSON.stringify(movie.aliases),
-          year: movie.year,
-          runtimeMinutes: movie.runtimeMinutes,
-          monitored: movie.monitored,
-          hasFile: movie.hasFile,
-          syncedAt,
-        },
-      });
-    }
-  });
+      for (let i = 0; i < deduped.length; i += chunkSize) {
+        const slice = deduped.slice(i, i + chunkSize);
+        await tx.arrMovie.createMany({
+          data: slice.map((movie) => ({
+            tmdbId: movie.tmdbId,
+            radarrId: movie.radarrId,
+            imdbId: movie.imdbId,
+            title: movie.title,
+            originalTitle: movie.originalTitle,
+            aliasesJson: JSON.stringify(movie.aliases),
+            year: movie.year,
+            runtimeMinutes: movie.runtimeMinutes,
+            monitored: movie.monitored,
+            hasFile: movie.hasFile,
+            syncedAt,
+          })),
+        });
+      }
+    },
+    { timeout: 60_000 }
+  );
 }
 
 export async function clearRadarrSnapshot(): Promise<void> {

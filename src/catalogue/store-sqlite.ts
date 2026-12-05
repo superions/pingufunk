@@ -348,6 +348,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
           /* Ignore close error during swap. */
         }
         this.db = null;
+        this.dbReadOnly = false;
       }
       for (const suffix of ["-wal", "-shm"]) {
         rmSync(`${this.filePath}${suffix}`, { force: true });

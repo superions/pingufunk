@@ -137,8 +137,14 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
     assertWritesEnabled();
     const started = Date.now();
     const pg = pgClient();
-    const existingState = await pg.catalogueSyncState.findUnique({ where: { key: SYNC_KEY } });
-    const nextGen = (existingState?.syncGeneration ?? 0) + 1;
+    const [existingState, maxGenAgg] = await Promise.all([
+      pg.catalogueSyncState.findUnique({ where: { key: SYNC_KEY } }),
+      pg.catalogueItem.aggregate({ _max: { syncGeneration: true } }),
+    ]);
+    // Advance past both the last committed state and any rows left by an aborted partial sync
+    // so deleteMany(syncGeneration < nextGen) always purges orphaned rows cleanly.
+    const nextGen =
+      Math.max(existingState?.syncGeneration ?? 0, maxGenAgg._max.syncGeneration ?? 0) + 1;
 
     let batch: CatalogueEntry[] = [];
     for await (const entry of entries) {

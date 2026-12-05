@@ -136,7 +136,16 @@ export async function saveStoredEnrichment(
   if (!writesEnabled() || !url) return;
   const urlHash = urlIdentityHash(url);
   const now = new Date();
-  const expiresAt = new Date(now.getTime() + Math.max(60, ttlSeconds) * 1000);
+  const defaultExpiresAt = new Date(now.getTime() + Math.max(60, ttlSeconds) * 1000);
+  // Clamp cache expiry to the broadcaster's declared availableUntil window when earlier.
+  const availableUntilMs =
+    facts.availableUntil instanceof Date && Number.isFinite(facts.availableUntil.getTime())
+      ? facts.availableUntil.getTime()
+      : null;
+  const expiresAt =
+    availableUntilMs !== null && availableUntilMs < defaultExpiresAt.getTime()
+      ? new Date(availableUntilMs)
+      : defaultExpiresAt;
   try {
     await prisma.sourceEnrichment.upsert({
       where: { urlHash },
