@@ -61,7 +61,7 @@ export default function MoviesPage() {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") {
-      handleSearch();
+      void handleSearch();
     }
   };
 
@@ -142,7 +142,7 @@ export default function MoviesPage() {
                 className="pl-10"
               />
             </div>
-            <Button onClick={handleSearch} disabled={isSearching}>
+            <Button onClick={() => void handleSearch()} disabled={isSearching}>
               {isSearching ? "Suche..." : "Suchen"}
             </Button>
           </div>
@@ -160,8 +160,8 @@ export default function MoviesPage() {
       {downloadError && uncertain && (
         <UncertainEnqueue
           busy={downloadingIds.has(uncertain.id)}
-          retry={() => submitDownload(uncertain.id, uncertain.request)}
-          startNew={() => submitDownload(uncertain.id, uncertain.request, true)}
+          retry={() => void submitDownload(uncertain.id, uncertain.request)}
+          startNew={() => void submitDownload(uncertain.id, uncertain.request, true)}
         />
       )}
 
@@ -217,7 +217,7 @@ export default function MoviesPage() {
                           key={option.key}
                           size="sm"
                           variant={option.key === "hd" ? "default" : "outline"}
-                          onClick={() => handleDownload(result, option.nzb, option.key)}
+                          onClick={() => void handleDownload(result, option.nzb, option.key)}
                           disabled={downloadingIds.has(downloadKey)}
                           className="min-w-[80px]"
                         >

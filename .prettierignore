@@ -1,5 +1,15 @@
 node_modules
 .next
+.yarn
+.vitest
+generated
+coverage
+output
 prisma/data
 /downloads
 ffmpeg
+yarn.lock
+data/shows.json
+data/rulesets.json
+*.sql
+*.toml

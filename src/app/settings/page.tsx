@@ -148,7 +148,7 @@ export default function SettingsPage() {
         <p role="alert">
           Einstellungen konnten nicht geladen werden. Es werden keine Ersatzwerte gespeichert.
         </p>
-        <Button onClick={refreshSettings}>Erneut laden</Button>
+        <Button onClick={() => void refreshSettings()}>Erneut laden</Button>
       </div>
     );
   }
@@ -174,7 +174,7 @@ export default function SettingsPage() {
       )}
       <Button
         variant="outline"
-        onClick={handleRefresh}
+        onClick={() => void handleRefresh()}
         aria-disabled={isSaving || isLoading}
         aria-busy={isLoading}
       >
@@ -196,7 +196,9 @@ export default function SettingsPage() {
         <CardContent className="p-6">
           <Tabs
             defaultValue="general"
-            onValueChange={(value) => value === "system" && fetchSystemInfo()}
+            onValueChange={(value) => {
+              if (value === "system") void fetchSystemInfo();
+            }}
           >
             <TabsList className="grid w-full grid-cols-6 mb-6">
               <TabsTrigger value="general" className="flex items-center gap-2">
@@ -287,7 +289,7 @@ export default function SettingsPage() {
                   </div>
                   <Button
                     onClick={() =>
-                      handleSave([
+                      void handleSave([
                         "matching.strategy",
                         "matching.threshold",
                         "matching.minDuration",
@@ -353,7 +355,7 @@ export default function SettingsPage() {
                   </div>
                   <div className="flex gap-2">
                     <Button
-                      onClick={() => handleSave(["cache.ttl.metadata"])}
+                      onClick={() => void handleSave(["cache.ttl.metadata"])}
                       aria-disabled={isSaving}
                       aria-busy={isSaving}
                     >
@@ -391,7 +393,7 @@ export default function SettingsPage() {
                 systemInfo={systemInfo}
                 systemError={systemError}
                 isReadingSystem={isReadingSystem}
-                onRefresh={fetchSystemInfo}
+                onRefresh={() => void fetchSystemInfo()}
               />
             </TabsContent>
           </Tabs>
@@ -410,7 +412,9 @@ export default function SettingsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Abbrechen</AlertDialogCancel>
-            <AlertDialogAction onClick={handleClearCache}>Cache leeren</AlertDialogAction>
+            <AlertDialogAction onClick={() => void handleClearCache()}>
+              Cache leeren
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

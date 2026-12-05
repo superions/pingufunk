@@ -31,18 +31,32 @@
       "cleanup_isolation_rule": "Read-only formatting check using Prettier cache."
     },
     {
-      "id": "lint.static",
+      "id": "lint.oxlint",
       "tier": "fast",
       "owner_domain": "quality",
-      "command": "node scripts/tooling/lint.mjs --static-only",
+      "command": "node scripts/tooling/lint.mjs --oxlint-only",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": true,
-      "default_inclusion_reason": "Runs static linting rules across TypeScript/TSX sources.",
+      "default_inclusion_reason": "Runs Oxlint (nextjs, react, typescript, import, jsx-a11y, unicorn, promise, node, vitest + react-hooks-js) across src/, tests/, scripts/.",
       "required_services": [],
-      "timeout_seconds": 90,
+      "timeout_seconds": 30,
       "execution_class": "light-parallel",
-      "cleanup_isolation_rule": "Read-only lint check."
+      "cleanup_isolation_rule": "Read-only static analysis."
+    },
+    {
+      "id": "lint.type-aware",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/run-oxlint-type-aware.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Runs oxlint-tsgolint type-aware Promise/async correctness checks over src/ and tests/.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only type-aware static analysis."
     },
     {
       "id": "typecheck",
@@ -148,7 +162,7 @@
       "id": "quality.code-change",
       "reason": "TypeScript/TSX source changes require static lint, format check, and typecheck.",
       "paths": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"],
-      "select_suites": ["lint.static", "lint.format", "typecheck"]
+      "select_suites": ["lint.oxlint", "lint.type-aware", "lint.format", "typecheck"]
     },
     {
       "id": "quality.test-files",

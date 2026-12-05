@@ -45,7 +45,11 @@ test("process-tree-runner terminates a hanging child and its SIGTERM-ignoring gr
     const grandchildPid = Number(readFileSync(pidFile, "utf8").trim());
     assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
     assert.equal(isPidAlive(result.pid), false, "Direct child must be terminated");
-    assert.equal(isPidAlive(grandchildPid), false, "Grandchild in process group must be terminated");
+    assert.equal(
+      isPidAlive(grandchildPid),
+      false,
+      "Grandchild in process group must be terminated"
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -127,7 +131,10 @@ test("preflight passes on aligned Node 26 repo and detects lockfile, client, and
 
   try {
     assert.equal(runPreflight({ repoRoot: healthy, nodeVersion: "26.14.0", env: {} }).ok, true);
-    assert.equal(runPreflight({ repoRoot: prisma7Healthy, nodeVersion: "26.14.0", env: {} }).ok, true);
+    assert.equal(
+      runPreflight({ repoRoot: prisma7Healthy, nodeVersion: "26.14.0", env: {} }).ok,
+      true
+    );
 
     const driftResult = runPreflight({ repoRoot: lockDrift, nodeVersion: "26.14.0", env: {} });
     assert.equal(driftResult.ok, false);
@@ -137,7 +144,11 @@ test("preflight passes on aligned Node 26 repo and detects lockfile, client, and
     assert.equal(staleResult.ok, false);
     assert.match(staleResult.errors.join("\n"), /Stale generated PostgreSQL Prisma client/);
 
-    const missingResult = runPreflight({ repoRoot: missingSqlite, nodeVersion: "26.14.0", env: {} });
+    const missingResult = runPreflight({
+      repoRoot: missingSqlite,
+      nodeVersion: "26.14.0",
+      env: {},
+    });
     assert.equal(missingResult.ok, false);
     assert.match(missingResult.errors.join("\n"), /Missing generated SQLite Prisma client/);
 
@@ -159,9 +170,7 @@ test("preflight passes on aligned Node 26 repo and detects lockfile, client, and
 });
 
 test("parseYarnLockVersions parses multi-descriptor headers and forbid-legacy-tooling passes on repo", () => {
-  const parsed = parseYarnLockVersions(
-    `"zod@npm:4.6.6, zod@npm:^4.0.0":\n  version: 4.6.6\n`
-  );
+  const parsed = parseYarnLockVersions(`"zod@npm:4.6.6, zod@npm:^4.0.0":\n  version: 4.6.6\n`);
   assert.equal(parsed.get("zod@npm:4.6.6"), "4.6.6");
   assert.equal(parsed.get("zod@npm:^4.0.0"), "4.6.6");
   assert.equal(checkLegacyTooling().ok, true);

@@ -87,7 +87,7 @@ export default function DownloadsPage() {
   const [queue, setQueue] = useState<QueueSlot[]>([]);
   const [history, setHistory] = useState<HistorySlot[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [lastRefresh, setLastRefresh] = useState<Date>(new Date());
+  const [lastRefresh, setLastRefresh] = useState<Date>(() => new Date());
   const [readError, setReadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
@@ -102,6 +102,7 @@ export default function DownloadsPage() {
   const pendingRead = useRef<AbortController | null>(null);
   const requestKey = `${queueStart}/${historyStart}/${JSON.stringify(filter)}`;
   const dataKey = useRef("");
+  const [loadedKey, setLoadedKey] = useState("");
   const cancelRead = useCallback(() => {
     generation.current++;
     pendingRead.current?.abort();
@@ -148,6 +149,7 @@ export default function DownloadsPage() {
       setHistory(nextHistory.slots);
       setHistoryMeta(nextHistory.meta);
       dataKey.current = requestKey;
+      setLoadedKey(requestKey);
       setReadError(null);
       setLastRefresh(new Date());
     } catch {
@@ -164,7 +166,7 @@ export default function DownloadsPage() {
   }, [queueStart, historyStart, filter, requestKey]);
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
     return cancelRead;
   }, [fetchData, cancelRead]);
 
@@ -182,7 +184,9 @@ export default function DownloadsPage() {
   useEffect(() => {
     const delay = downloadPollDelay(visible, queueMeta.noofslots_total, readError !== null);
     if (delay === null || isLoading) return;
-    const timer = setTimeout(fetchData, delay);
+    const timer = setTimeout(() => {
+      void fetchData();
+    }, delay);
     return () => clearTimeout(timer);
   }, [visible, queueMeta.noofslots_total, readError, isLoading, lastRefresh, fetchData]);
 
@@ -250,7 +254,7 @@ export default function DownloadsPage() {
           <span className="text-xs text-muted-foreground" suppressHydrationWarning>
             Aktualisiert: {lastRefresh.toLocaleTimeString("de-DE")}
           </span>
-          <Button variant="outline" size="sm" onClick={fetchData} disabled={isLoading}>
+          <Button variant="outline" size="sm" onClick={() => void fetchData()} disabled={isLoading}>
             <RefreshCw className="w-4 h-4 mr-1" />
             {isLoading ? "Aktualisiere…" : "Aktualisieren"}
           </Button>
@@ -347,7 +351,7 @@ export default function DownloadsPage() {
 
             <TabsContent value="queue">
               <PageControls meta={queueMeta} rows={queue.length} change={setQueueStart} />
-              {isLoading && dataKey.current !== requestKey ? (
+              {isLoading && loadedKey !== requestKey ? (
                 <p className="text-muted-foreground text-center py-8">Laden...</p>
               ) : !readError && queue.length === 0 ? (
                 <p className="text-muted-foreground text-center py-8">Keine aktiven Downloads</p>
@@ -398,7 +402,7 @@ export default function DownloadsPage() {
 
             <TabsContent value="history">
               <PageControls meta={historyMeta} rows={history.length} change={setHistoryStart} />
-              {isLoading && dataKey.current !== requestKey ? (
+              {isLoading && loadedKey !== requestKey ? (
                 <p className="text-muted-foreground text-center py-8">Laden...</p>
               ) : !readError && history.length === 0 ? (
                 <p className="text-muted-foreground text-center py-8">
@@ -445,7 +449,7 @@ export default function DownloadsPage() {
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  onClick={() => handleRetry(item.nzo_id)}
+                                  onClick={() => void handleRetry(item.nzo_id)}
                                   title="Erneut versuchen"
                                   disabled={pendingIds.has(item.nzo_id)}
                                 >
@@ -455,7 +459,7 @@ export default function DownloadsPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                onClick={() => handleDelete(item.nzo_id, true)}
+                                onClick={() => void handleDelete(item.nzo_id, true)}
                                 title="Löschen"
                                 disabled={pendingIds.has(item.nzo_id)}
                               >

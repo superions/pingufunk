@@ -3,11 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  youtubeRenditionFingerprint,
-  youtubeWatchUrl,
-  type YoutubeSourceReference,
-} from "../../src/lib/youtube-source";
+import { youtubeWatchUrl, type YoutubeSourceReference } from "../../src/lib/youtube-source";
 import { createJobSpec } from "../../src/lib/job-spec";
 import { selectedTestBackends } from "./backend-selection";
 

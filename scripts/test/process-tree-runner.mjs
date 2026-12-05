@@ -32,12 +32,7 @@ function terminateProcessGroup(child, signal) {
 export function runWithProcessTreeTimeout(
   command,
   args,
-  {
-    timeoutMs,
-    killGraceMs = DEFAULT_KILL_GRACE_MS,
-    captureOutput = false,
-    ...spawnOptions
-  }
+  { timeoutMs, killGraceMs = DEFAULT_KILL_GRACE_MS, captureOutput = false, ...spawnOptions }
 ) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error("timeoutMs must be a positive number");

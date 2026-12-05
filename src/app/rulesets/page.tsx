@@ -70,7 +70,7 @@ export default function RulesetsPage() {
   };
 
   useEffect(() => {
-    fetchRulesets();
+    void fetchRulesets();
   }, []);
 
   useEffect(() => {
@@ -129,7 +129,7 @@ export default function RulesetsPage() {
           <h1 className="text-2xl font-bold">Rulesets</h1>
           <p className="text-muted-foreground text-sm">Matching-Regeln für Shows</p>
         </div>
-        <Button variant="outline" onClick={fetchRulesets} disabled={isLoading}>
+        <Button variant="outline" onClick={() => void fetchRulesets()} disabled={isLoading}>
           <RefreshCw className="w-4 h-4 mr-2" />
           Aktualisieren
         </Button>
@@ -252,7 +252,9 @@ export default function RulesetsPage() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Abbrechen</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteConfirm}>Löschen</AlertDialogAction>
+            <AlertDialogAction onClick={() => void handleDeleteConfirm()}>
+              Löschen
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

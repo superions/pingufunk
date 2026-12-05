@@ -39,10 +39,14 @@ for (const fileName of workflowFiles) {
 
 const ciContent = readFileSync(path.join(workflowsDir, "ci.yml"), "utf8");
 if (!ciContent.includes("scripts/test/run.sh --tier fast --tier contract --strict")) {
-  errors.push(".forgejo/workflows/ci.yml: checks job must run via scripts/test/run.sh --tier fast --tier contract --strict");
+  errors.push(
+    ".forgejo/workflows/ci.yml: checks job must run via scripts/test/run.sh --tier fast --tier contract --strict"
+  );
 }
 if (!ciContent.includes("scripts/test/run.sh --suite database.postgresql --strict")) {
-  errors.push(".forgejo/workflows/ci.yml: postgresql-integration job must run via scripts/test/run.sh --suite database.postgresql --strict");
+  errors.push(
+    ".forgejo/workflows/ci.yml: postgresql-integration job must run via scripts/test/run.sh --suite database.postgresql --strict"
+  );
 }
 
 if (errors.length > 0) {

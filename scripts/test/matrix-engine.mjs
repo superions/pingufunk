@@ -53,9 +53,7 @@ export function validateMatrix(matrix) {
     runtimeBudgetTolerancePercent < 0 ||
     runtimeBudgetTolerancePercent > 100
   ) {
-    errors.push(
-      "runtime budgets: policy.fluctuation_tolerance_percent must be between 0 and 100"
-    );
+    errors.push("runtime budgets: policy.fluctuation_tolerance_percent must be between 0 and 100");
   }
 
   const seen = new Set();
@@ -85,10 +83,7 @@ export function validateMatrix(matrix) {
     if (suite.tier !== "retired" && Number(suite.timeout_seconds) <= 0) {
       errors.push(`${suite.id}: timeout_seconds must be positive`);
     }
-    if (
-      suite.tier_default === false &&
-      !String(suite.replacement_notes ?? "").includes("--tier")
-    ) {
+    if (suite.tier_default === false && !String(suite.replacement_notes ?? "").includes("--tier")) {
       errors.push(
         `${suite.id}: tier_default=false must document the explicit --tier decision in replacement_notes`
       );

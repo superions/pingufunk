@@ -45,10 +45,7 @@ const options = {
   strict: false,
   includeManual: false,
   maxParallel: process.env.PINGUFUNK_MATRIX_MAX_PARALLEL
-    ? parseMaxParallel(
-        process.env.PINGUFUNK_MATRIX_MAX_PARALLEL,
-        "PINGUFUNK_MATRIX_MAX_PARALLEL"
-      )
+    ? parseMaxParallel(process.env.PINGUFUNK_MATRIX_MAX_PARALLEL, "PINGUFUNK_MATRIX_MAX_PARALLEL")
     : DEFAULT_MAX_PARALLEL,
   base: "origin/main",
   extraArgs: [],
@@ -135,9 +132,7 @@ const { suites, runtimeBudgets } = matrix;
 const runtimeBudgetBySuite = new Map(
   (runtimeBudgets.budgets ?? []).map((budget) => [budget.suite_id, budget])
 );
-const runtimeBudgetTolerancePercent = Number(
-  runtimeBudgets.policy?.fluctuation_tolerance_percent
-);
+const runtimeBudgetTolerancePercent = Number(runtimeBudgets.policy?.fluctuation_tolerance_percent);
 
 function gitOutput(args) {
   try {
@@ -223,7 +218,9 @@ function printHumanSelection(selected, reasons, changed, executionPlan) {
       }
     }
     if (requiresManualOptIn(suite, reasons.get(suite.id) ?? [])) {
-      console.log("  manual-only: will be skipped unless selected with --suite or --include-manual");
+      console.log(
+        "  manual-only: will be skipped unless selected with --suite or --include-manual"
+      );
     }
   }
   if (executionPlan.parallelWave.length >= 2) {
@@ -348,7 +345,11 @@ if (
   options.changed = true;
 }
 
-const { selected, reasons, changedFiles: changed } = selectMatrixSuites(matrix, {
+const {
+  selected,
+  reasons,
+  changedFiles: changed,
+} = selectMatrixSuites(matrix, {
   suites: options.suites,
   tiers: options.tiers,
   onlyTiers: options.onlyTiers,

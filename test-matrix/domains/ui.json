@@ -44,7 +44,7 @@
         "next.config.ts",
         "postcss.config.mjs"
       ],
-      "select_suites": ["lint.static", "lint.format", "typecheck", "ui.build"]
+      "select_suites": ["lint.oxlint", "lint.type-aware", "lint.format", "typecheck", "ui.build"]
     }
   ]
 }

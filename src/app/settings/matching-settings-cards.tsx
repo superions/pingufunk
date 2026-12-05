@@ -128,7 +128,7 @@ export function ToleranceSettingsCard({ form, settings }: MatchingCardProps) {
           toleriertes anderes Jahr.
         </p>
         <Button
-          onClick={() => handleSave(TOLERANCE_CONTROLS.map(({ key }) => key))}
+          onClick={() => void handleSave(TOLERANCE_CONTROLS.map(({ key }) => key))}
           disabled={toleranceFormError}
           aria-disabled={isSaving}
           aria-busy={isSaving}
@@ -219,7 +219,7 @@ export function SonarrMetadataCard({ form, arrCredentials }: MatchingCardProps) 
 
         <Button
           onClick={() =>
-            handleSave([
+            void handleSave([
               "integration.sonarr.enabled",
               "integration.sonarr.url",
               "integration.sonarr.windowDays",
@@ -319,7 +319,7 @@ export function RadarrMetadataCard({ form, arrCredentials }: MatchingCardProps) 
         </div>
         <Button
           onClick={() =>
-            handleSave([
+            void handleSave([
               "integration.radarr.enabled",
               "integration.radarr.url",
               "integration.radarr.inventoryMaxMiB",
@@ -465,7 +465,7 @@ export function InventorySyncCard({ form }: MatchingCardProps) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
-            onClick={() => handleSave(["inventory.syncIntervalMinutes"])}
+            onClick={() => void handleSave(["inventory.syncIntervalMinutes"])}
             disabled={intervalInvalid}
             aria-disabled={isSaving}
             aria-busy={isSaving}
@@ -612,7 +612,7 @@ export function CatalogueSyncCard({ form }: MatchingCardProps) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
-            onClick={() => handleSave(["catalogue.minDurationSeconds"])}
+            onClick={() => void handleSave(["catalogue.minDurationSeconds"])}
             disabled={minDurationInvalid}
             aria-disabled={isSaving}
             aria-busy={isSaving}
@@ -668,7 +668,7 @@ export function LanguageSettingsCard({ form }: MatchingCardProps) {
           </label>
         ))}
         <Button
-          onClick={() => handleSave([LANGUAGE_POLICY_SETTING_KEY])}
+          onClick={() => void handleSave([LANGUAGE_POLICY_SETTING_KEY])}
           aria-disabled={isSaving}
           aria-busy={isSaving}
         >

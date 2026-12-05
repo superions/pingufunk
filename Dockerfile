@@ -8,7 +8,6 @@ RUN apk add --no-cache libc6-compat
 # Copy package files, pinned Yarn release and prisma schema (needed for postinstall)
 COPY package.json yarn.lock .yarnrc.yml ./
 COPY .yarn/releases ./.yarn/releases
-COPY tools/minimatch-compat ./tools/minimatch-compat
 COPY prisma ./prisma
 COPY scripts/generate-database-clients.mjs ./scripts/
 RUN --mount=type=cache,id=pingufunk-yarn-cache,target=/usr/local/share/.cache/yarn,sharing=locked \

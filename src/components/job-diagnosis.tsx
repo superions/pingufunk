@@ -77,7 +77,7 @@ export function JobDiagnosis({ id }: { id: string }) {
         size="sm"
         aria-disabled={loading}
         aria-busy={loading}
-        onClick={read}
+        onClick={() => void read()}
       >
         {loading ? "Prüfe…" : "Diagnose lesen"}
       </Button>

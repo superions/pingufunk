@@ -6,7 +6,19 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../..");
 
-export const FORBIDDEN_FILES = ["package-lock.json"];
+export const FORBIDDEN_FILES = [
+  "package-lock.json",
+  "eslint.config.mjs",
+  "tools/minimatch-compat",
+  ".npmrc",
+];
+
+export const FORBIDDEN_DEPENDENCIES = [
+  "eslint",
+  "eslint-config-next",
+  "eslint-config-prettier",
+  "minimatch",
+];
 
 export const PROTECTED_RUNTIME_SCRIPTS = [
   "scripts/application-entrypoint.mjs",
@@ -67,7 +79,7 @@ function activeToolingFiles(repoRoot) {
 }
 
 /**
- * Hard gate guarding against legacy package-manager regressions, direct
+ * Hard gate guarding against legacy package-manager/ESLint regressions, direct
  * npm/npx invocations in active tooling/workflows, and broken container script paths.
  */
 export function checkLegacyTooling({ repoRoot = REPO_ROOT } = {}) {
@@ -92,11 +104,24 @@ export function checkLegacyTooling({ repoRoot = REPO_ROOT } = {}) {
       errors.push('package.json must not contain npm-only "overrides"; use Yarn "resolutions"');
     }
     if (pkg.packageManager !== "yarn@4.19.0") {
-      errors.push(`package.json packageManager must be "yarn@4.19.0", found "${pkg.packageManager ?? ""}"`);
+      errors.push(
+        `package.json packageManager must be "yarn@4.19.0", found "${pkg.packageManager ?? ""}"`
+      );
+    }
+    const allDeps = {
+      ...pkg.dependencies,
+      ...pkg.devDependencies,
+    };
+    for (const forbiddenDep of FORBIDDEN_DEPENDENCIES) {
+      if (forbiddenDep in allDeps) {
+        errors.push(`Forbidden legacy dependency in package.json: ${forbiddenDep}`);
+      }
     }
     for (const [scriptName, scriptCommand] of Object.entries(pkg.scripts ?? {})) {
       if (typeof scriptCommand === "string" && DIRECT_NPM_OR_NPX_RE.test(scriptCommand)) {
-        errors.push(`package.json script "${scriptName}" invokes npm/npx directly: ${scriptCommand}`);
+        errors.push(
+          `package.json script "${scriptName}" invokes npm/npx directly: ${scriptCommand}`
+        );
       }
     }
   }
@@ -106,7 +131,12 @@ export function checkLegacyTooling({ repoRoot = REPO_ROOT } = {}) {
     const lines = readFileSync(filePath, "utf8").split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
       const trimmed = lines[index].trim();
-      if (!trimmed || trimmed.startsWith("#") || trimmed.startsWith("//") || trimmed.startsWith("*")) {
+      if (
+        !trimmed ||
+        trimmed.startsWith("#") ||
+        trimmed.startsWith("//") ||
+        trimmed.startsWith("*")
+      ) {
         continue;
       }
       if (DIRECT_NPM_OR_NPX_RE.test(trimmed)) {

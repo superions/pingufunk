@@ -92,26 +92,28 @@ async function extractZip(zipPath: string, destDir: string): Promise<void> {
       `Expand-Archive -Path "${zipPath}" -DestinationPath "${extractDir}" -Force`,
     ]);
 
-    proc.on("close", async (code) => {
-      if (code !== 0) {
-        reject(new Error(`Unzip failed with code ${code}`));
-        return;
-      }
-
-      try {
-        // Find ffmpeg.exe in extracted files
-        const ffmpegExe = await findFile(extractDir, "ffmpeg.exe");
-        if (ffmpegExe) {
-          await fs.rename(ffmpegExe, FFMPEG_PATH);
-          console.log(`[FFmpeg] Moved to ${FFMPEG_PATH}`);
+    proc.on("close", (code) => {
+      void (async () => {
+        if (code !== 0) {
+          reject(new Error(`Unzip failed with code ${code}`));
+          return;
         }
 
-        // Cleanup extracted directory
-        await fs.rm(extractDir, { recursive: true, force: true });
-        resolve();
-      } catch (err) {
-        reject(err);
-      }
+        try {
+          // Find ffmpeg.exe in extracted files
+          const ffmpegExe = await findFile(extractDir, "ffmpeg.exe");
+          if (ffmpegExe) {
+            await fs.rename(ffmpegExe, FFMPEG_PATH);
+            console.log(`[FFmpeg] Moved to ${FFMPEG_PATH}`);
+          }
+
+          // Cleanup extracted directory
+          await fs.rm(extractDir, { recursive: true, force: true });
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      })();
     });
 
     proc.on("error", reject);
@@ -125,30 +127,32 @@ async function extractTarXz(tarPath: string, destDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const proc = spawn("tar", ["-xf", tarPath, "-C", extractDir]);
 
-    proc.on("close", async (code) => {
-      if (code !== 0) {
-        reject(new Error(`Tar extraction failed with code ${code}`));
-        return;
-      }
-
-      try {
-        // Find ffmpeg binary in extracted files
-        const ffmpegBin = await findFile(extractDir, "ffmpeg");
-        if (ffmpegBin) {
-          await fs.rename(ffmpegBin, FFMPEG_PATH);
-          console.log(`[FFmpeg] Moved to ${FFMPEG_PATH}`);
-
-          // Make executable
-          await fs.chmod(FFMPEG_PATH, 0o755);
-          console.log(`[FFmpeg] Set executable permissions`);
+    proc.on("close", (code) => {
+      void (async () => {
+        if (code !== 0) {
+          reject(new Error(`Tar extraction failed with code ${code}`));
+          return;
         }
 
-        // Cleanup extracted directory
-        await fs.rm(extractDir, { recursive: true, force: true });
-        resolve();
-      } catch (err) {
-        reject(err);
-      }
+        try {
+          // Find ffmpeg binary in extracted files
+          const ffmpegBin = await findFile(extractDir, "ffmpeg");
+          if (ffmpegBin) {
+            await fs.rename(ffmpegBin, FFMPEG_PATH);
+            console.log(`[FFmpeg] Moved to ${FFMPEG_PATH}`);
+
+            // Make executable
+            await fs.chmod(FFMPEG_PATH, 0o755);
+            console.log(`[FFmpeg] Set executable permissions`);
+          }
+
+          // Cleanup extracted directory
+          await fs.rm(extractDir, { recursive: true, force: true });
+          resolve();
+        } catch (err) {
+          reject(err);
+        }
+      })();
     });
 
     proc.on("error", reject);
@@ -297,23 +301,25 @@ export async function convertMp4ToMkv(
       }
     });
 
-    proc.on("close", async (code) => {
-      if (code === 0 && !signal?.aborted) {
-        console.log(`[FFmpeg] Conversion completed: ${mkvPath}`);
+    proc.on("close", (code) => {
+      void (async () => {
+        if (code === 0 && !signal?.aborted) {
+          console.log(`[FFmpeg] Conversion completed: ${mkvPath}`);
 
-        // Delete original MP4 file
-        try {
-          await fs.unlink(mp4Path);
-          console.log(`[FFmpeg] Deleted original file: ${mp4Path}`);
-        } catch {
-          console.warn("[FFmpeg] Could not delete original file");
+          // Delete original MP4 file
+          try {
+            await fs.unlink(mp4Path);
+            console.log(`[FFmpeg] Deleted original file: ${mp4Path}`);
+          } catch {
+            console.warn("[FFmpeg] Could not delete original file");
+          }
+
+          resolve({ success: true, outputPath: mkvPath });
+        } else {
+          console.error(`[FFmpeg] Conversion failed with code ${code}`);
+          resolve({ success: false, error: `FFmpeg exited with code ${code}` });
         }
-
-        resolve({ success: true, outputPath: mkvPath });
-      } else {
-        console.error(`[FFmpeg] Conversion failed with code ${code}`);
-        resolve({ success: false, error: `FFmpeg exited with code ${code}` });
-      }
+      })();
     });
 
     proc.on("error", () => {

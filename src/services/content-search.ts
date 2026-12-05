@@ -61,7 +61,7 @@ export async function searchCacheContext(): Promise<string> {
   const values = await Promise.all(
     keys.map((key) =>
       (key === "api.sonarr.key" && !sonarrEnabled) || (key === "api.radarr.key" && !radarrEnabled)
-        ? null
+        ? Promise.resolve(null)
         : getSetting(key)
     )
   );

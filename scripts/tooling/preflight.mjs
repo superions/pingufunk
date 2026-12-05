@@ -126,12 +126,16 @@ export function runPreflight({
     const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
     const lockVersions = parseYarnLockVersions(readFileSync(lockPath, "utf8"));
     const directDeps = {
-      ...(pkg.dependencies ?? {}),
-      ...(pkg.devDependencies ?? {}),
+      ...pkg.dependencies,
+      ...pkg.devDependencies,
     };
 
     for (const [name, rawRange] of Object.entries(directDeps)) {
-      if (typeof rawRange !== "string" || rawRange.startsWith("file:") || rawRange.startsWith("portal:")) {
+      if (
+        typeof rawRange !== "string" ||
+        rawRange.startsWith("file:") ||
+        rawRange.startsWith("portal:")
+      ) {
         continue;
       }
       const descriptor = `${name}@npm:${rawRange}`;
@@ -196,5 +200,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     }
     process.exit(1);
   }
-  console.log(`Pingufunk preflight passed (Node v${result.nodeVersion}, lockfile parity & Prisma clients verified).`);
+  console.log(
+    `Pingufunk preflight passed (Node v${result.nodeVersion}, lockfile parity & Prisma clients verified).`
+  );
 }

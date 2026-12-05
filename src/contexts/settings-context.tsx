@@ -102,7 +102,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetchSettings();
+    void fetchSettings();
   }, [fetchSettings]);
 
   const updateSettings = useCallback((updates: Partial<Settings>): Promise<void> => {

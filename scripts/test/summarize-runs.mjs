@@ -28,9 +28,7 @@ const runtimeBudgets = JSON.parse(readFileSync(runtimeBudgetsPath, "utf8"));
 const runtimeBudgetBySuite = new Map(
   (runtimeBudgets.budgets ?? []).map((budget) => [budget.suite_id, budget])
 );
-const runtimeBudgetTolerancePercent = Number(
-  runtimeBudgets.policy?.fluctuation_tolerance_percent
-);
+const runtimeBudgetTolerancePercent = Number(runtimeBudgets.policy?.fluctuation_tolerance_percent);
 
 function readRuns() {
   const entries = [];

@@ -247,8 +247,18 @@ console.log("German audio label corrected without re-encoding audio or video");
 
 // Verify flat job_spec_v1 and historical v3 compatibility across MP4 and HLS without post-download validation.
 for (const [label, expected, filename, expectedTransport] of [
-  ["job_spec_v1 mp4", { schema: "job_spec_v1", transport: "mp4", audioLanguage: null }, "valid.mp4", "mp4"],
-  ["job_spec_v1 hls", { schema: "job_spec_v1", transport: "hls", audioLanguage: null }, "stream.m3u8", "hls"],
+  [
+    "job_spec_v1 mp4",
+    { schema: "job_spec_v1", transport: "mp4", audioLanguage: null },
+    "valid.mp4",
+    "mp4",
+  ],
+  [
+    "job_spec_v1 hls",
+    { schema: "job_spec_v1", transport: "hls", audioLanguage: null },
+    "stream.m3u8",
+    "hls",
+  ],
   [
     "legacy v3 mp4",
     {

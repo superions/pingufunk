@@ -1,0 +1,116 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "nextjs",
+    "react",
+    "typescript",
+    "import",
+    "jsx-a11y",
+    "unicorn",
+    "promise",
+    "node",
+    "vitest"
+  ],
+  "categories": {
+    "correctness": "error"
+  },
+  "env": {
+    "builtin": true,
+    "es2026": true,
+    "node": true,
+    "browser": true
+  },
+  "ignorePatterns": [
+    "**/node_modules/**",
+    ".next/**",
+    ".yarn/**",
+    ".vitest/**",
+    "generated/**",
+    "coverage/**",
+    "output/**",
+    "public/**",
+    "downloads/**",
+    "ffmpeg/**",
+    "prisma/data/**",
+    "**/*.d.ts"
+  ],
+  "rules": {
+    "no-unused-vars": [
+      "error",
+      {
+        "argsIgnorePattern": "^_",
+        "varsIgnorePattern": "^_",
+        "caughtErrorsIgnorePattern": "^_",
+        "destructuredArrayIgnorePattern": "^_"
+      }
+    ],
+    "no-console": "off",
+    "no-control-regex": "off",
+    "no-empty": ["error", { "allowEmptyCatch": true }],
+    "jsx-a11y/prefer-tag-over-role": "warn",
+    "jsx-a11y/label-has-associated-control": "warn",
+    "react/react-in-jsx-scope": "off",
+    "react/display-name": "off",
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "warn",
+    "react/set-state-in-effect": "off",
+    "typescript/ban-ts-comment": [
+      "error",
+      {
+        "ts-expect-error": "allow-with-description",
+        "ts-ignore": true,
+        "ts-nocheck": true,
+        "ts-check": false
+      }
+    ],
+    "typescript/no-explicit-any": "warn",
+    "unicorn/no-process-exit": "off",
+    "vitest/no-conditional-expect": "off",
+    "vitest/no-conditional-in-test": "off",
+    "vitest/no-conditional-tests": "off",
+    "vitest/require-mock-type-parameters": "off",
+    "vitest/require-to-throw-message": "off",
+    "vitest/valid-expect": "off"
+  },
+  "overrides": [
+    {
+      "files": ["src/**/*.tsx", "src/hooks/**/*.ts"],
+      "jsPlugins": [
+        {
+          "name": "react-hooks-js",
+          "specifier": "eslint-plugin-react-hooks"
+        }
+      ],
+      "rules": {
+        "react-hooks-js/config": "error",
+        "react-hooks-js/error-boundaries": "error",
+        "react-hooks-js/gating": "error",
+        "react-hooks-js/globals": "error",
+        "react-hooks-js/incompatible-library": "warn",
+        "react-hooks-js/purity": "error",
+        "react-hooks-js/set-state-in-render": "error",
+        "react-hooks-js/unsupported-syntax": "warn"
+      }
+    },
+    {
+      "files": ["**/*.{ts,js,mjs,cjs}"],
+      "rules": {
+        "react/rules-of-hooks": "off"
+      }
+    },
+    {
+      "files": ["tests/**/*.{ts,tsx}", "**/*.test.{ts,tsx}"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "nextjs/no-img-element": "off"
+      }
+    },
+    {
+      "files": ["scripts/**/*.{ts,js,mjs,cjs}"],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+        "import/no-unassigned-import": "off"
+      }
+    }
+  ]
+}

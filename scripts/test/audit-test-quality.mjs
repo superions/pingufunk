@@ -11,8 +11,7 @@ import { fileURLToPath } from "node:url";
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
 const SKIP_OR_ONLY_RE = /\b(?:it|test|describe)\.(?:skip|only|skipIf|runIf)\s*\(/g;
-const EMPTY_CATCH_RE =
-  /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
+const EMPTY_CATCH_RE = /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
 const SOURCE_STRING_CHECK_RE = /readFileSync\([^)]*(?:["'`]\.\.\/|["'`])(?:[^"'`]*\/)?src\//g;
 const LONG_TIMEOUT_RE = /setTimeout\s*\([^,]+,\s*(\d[\d_]*)\s*\)/g;
 
@@ -169,5 +168,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
     }
     process.exit(1);
   }
-  console.log(`Test quality ratchet passed (${result.filesScanned} test files scanned, 0 violations).`);
+  console.log(
+    `Test quality ratchet passed (${result.filesScanned} test files scanned, 0 violations).`
+  );
 }

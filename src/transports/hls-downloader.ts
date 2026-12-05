@@ -125,42 +125,44 @@ export async function downloadVideo(
       resetStallTimer();
     });
 
-    proc.on("close", async (code) => {
-      clearTimeout(stallTimer);
-      if (ended) return;
-      ended = true;
-      await progressUpdates;
-      if (timedOut || options.signal?.aborted) {
-        resolve({
-          success: false,
-          error: timedOut
-            ? "yt-dlp timed out after 10 minutes without output"
-            : "Stream download interrupted",
-        });
-        return;
-      }
-      if (code === 0) {
-        const expectedOutput = options.outputPath.replace(
-          /\.[^.]+$/,
-          `.${options.container || "mkv"}`
-        );
-        try {
-          await fs.access(expectedOutput);
-          console.log(`[yt-dlp] Download completed: ${expectedOutput}`);
-          resolve({ success: true, outputPath: expectedOutput });
-        } catch {
-          try {
-            await fs.access(options.outputPath);
-            console.log(`[yt-dlp] Download completed: ${options.outputPath}`);
-            resolve({ success: true, outputPath: options.outputPath });
-          } catch {
-            resolve({ success: false, error: "Output file not found after download" });
-          }
+    proc.on("close", (code) => {
+      void (async () => {
+        clearTimeout(stallTimer);
+        if (ended) return;
+        ended = true;
+        await progressUpdates;
+        if (timedOut || options.signal?.aborted) {
+          resolve({
+            success: false,
+            error: timedOut
+              ? "yt-dlp timed out after 10 minutes without output"
+              : "Stream download interrupted",
+          });
+          return;
         }
-      } else {
-        console.error(`[yt-dlp] Download failed with code ${code}`);
-        resolve({ success: false, error: `yt-dlp exited with code ${code}` });
-      }
+        if (code === 0) {
+          const expectedOutput = options.outputPath.replace(
+            /\.[^.]+$/,
+            `.${options.container || "mkv"}`
+          );
+          try {
+            await fs.access(expectedOutput);
+            console.log(`[yt-dlp] Download completed: ${expectedOutput}`);
+            resolve({ success: true, outputPath: expectedOutput });
+          } catch {
+            try {
+              await fs.access(options.outputPath);
+              console.log(`[yt-dlp] Download completed: ${options.outputPath}`);
+              resolve({ success: true, outputPath: options.outputPath });
+            } catch {
+              resolve({ success: false, error: "Output file not found after download" });
+            }
+          }
+        } else {
+          console.error(`[yt-dlp] Download failed with code ${code}`);
+          resolve({ success: false, error: `yt-dlp exited with code ${code}` });
+        }
+      })();
     });
 
     proc.on("error", () => {

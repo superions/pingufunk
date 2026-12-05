@@ -111,7 +111,7 @@ export default function SetupPage() {
   };
 
   const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
+    void navigator.clipboard.writeText(text);
   };
 
   const getBaseUrl = () => {
@@ -126,7 +126,7 @@ export default function SetupPage() {
     return (
       <div className="p-8 space-y-4">
         <p role="alert">Einstellungen konnten nicht geladen werden. Setup bleibt unverändert.</p>
-        <Button onClick={refreshSettings}>Erneut laden</Button>
+        <Button onClick={() => void refreshSettings()}>Erneut laden</Button>
       </div>
     );
 
@@ -230,7 +230,11 @@ export default function SetupPage() {
                   Zurück
                 </Button>
                 <div className="flex gap-2">
-                  <Button variant="outline" onClick={validatePath} disabled={isValidating}>
+                  <Button
+                    variant="outline"
+                    onClick={() => void validatePath()}
+                    disabled={isValidating}
+                  >
                     {isValidating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
                     Eingabe prüfen
                   </Button>
@@ -316,11 +320,15 @@ export default function SetupPage() {
                   Zurück
                 </Button>
                 <div className="flex gap-2">
-                  <Button variant="outline" onClick={validateApis} disabled={isValidating}>
+                  <Button
+                    variant="outline"
+                    onClick={() => void validateApis()}
+                    disabled={isValidating}
+                  >
                     {isValidating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
                     Status prüfen
                   </Button>
-                  <Button onClick={saveAndContinue} disabled={isSaving}>
+                  <Button onClick={() => void saveAndContinue()} disabled={isSaving}>
                     Weiter
                     <ArrowRight className="w-4 h-4 ml-2" />
                   </Button>
@@ -387,7 +395,7 @@ export default function SetupPage() {
                 </div>
               </div>
 
-              <Button onClick={runAllTests} disabled={isValidating} className="w-full">
+              <Button onClick={() => void runAllTests()} disabled={isValidating} className="w-full">
                 {isValidating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
                 Konfiguration prüfen
               </Button>
@@ -460,7 +468,7 @@ export default function SetupPage() {
                 </ul>
               </div>
 
-              <Button onClick={finishSetup} size="lg" disabled={isSaving}>
+              <Button onClick={() => void finishSetup()} size="lg" disabled={isSaving}>
                 Zum Dashboard
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>

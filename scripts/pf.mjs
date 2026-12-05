@@ -60,7 +60,9 @@ switch (command) {
     process.exit(await runNodeScript("scripts/tooling/preflight.mjs", restArgs, 30_000));
 
   case "guard":
-    process.exit(await runNodeScript("scripts/tooling/forbid-legacy-tooling.mjs", restArgs, 30_000));
+    process.exit(
+      await runNodeScript("scripts/tooling/forbid-legacy-tooling.mjs", restArgs, 30_000)
+    );
 
   case "precommit": {
     const guardCode = await runNodeScript("scripts/tooling/forbid-legacy-tooling.mjs", [], 30_000);

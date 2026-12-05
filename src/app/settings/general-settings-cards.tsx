@@ -93,7 +93,7 @@ export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
           </div>
           <Button
             onClick={() =>
-              handleSave([
+              void handleSave([
                 "download.path",
                 "download.quality",
                 "download.convertToMkv",
@@ -153,7 +153,7 @@ export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
             </Badge>
           </div>
           <Button
-            onClick={() => handleSave(["download.ytdlpPath", "provider.orf.enabled"])}
+            onClick={() => void handleSave(["download.ytdlpPath", "provider.orf.enabled"])}
             aria-disabled={isSaving}
             aria-busy={isSaving}
           >

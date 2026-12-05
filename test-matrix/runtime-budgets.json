@@ -14,12 +14,20 @@
       "decision": "light-parallel wave 1"
     },
     {
-      "suite_id": "lint.static",
-      "baseline_ms": 6000,
-      "warn_budget_ms": 15000,
-      "strict_budget_ms": 25000,
-      "cost_center": "static-linter",
-      "decision": "light-parallel wave 1 (tightened after M3.1 Oxlint)"
+      "suite_id": "lint.oxlint",
+      "baseline_ms": 2500,
+      "warn_budget_ms": 4500,
+      "strict_budget_ms": 7000,
+      "cost_center": "oxlint+react-hooks-js",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "lint.type-aware",
+      "baseline_ms": 1100,
+      "warn_budget_ms": 2500,
+      "strict_budget_ms": 5000,
+      "cost_center": "oxlint-tsgolint",
+      "decision": "light-parallel wave 1"
     },
     {
       "suite_id": "typecheck",

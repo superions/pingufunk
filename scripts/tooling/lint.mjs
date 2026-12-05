@@ -8,14 +8,20 @@ import { runWithProcessTreeTimeout } from "../test/process-tree-runner.mjs";
 import { buildBinInvocation, REPO_ROOT, resolvePackageBin } from "./cli-resolve.mjs";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
-const argv = process.argv.slice(2);
-const fix = argv.includes("--fix");
-const changedOnly = argv.includes("--changed");
-const staticOnly = argv.includes("--static-only");
-const formatOnly = argv.includes("--format-only");
+const rawArgs = process.argv.slice(2);
+const sep = rawArgs.indexOf("--");
+const flagArgs = sep >= 0 ? rawArgs.slice(0, sep) : rawArgs;
+const explicitFiles = sep >= 0 ? rawArgs.slice(sep + 1) : [];
 
-if (staticOnly && formatOnly) {
-  console.error("lint: --static-only and --format-only are mutually exclusive");
+const fix = flagArgs.includes("--fix");
+const changedOnly = flagArgs.includes("--changed");
+const oxlintOnly = flagArgs.includes("--oxlint-only") || flagArgs.includes("--static-only");
+const typeAwareOnly = flagArgs.includes("--type-aware-only");
+const formatOnly = flagArgs.includes("--format-only");
+
+const selectedModes = [oxlintOnly, typeAwareOnly, formatOnly].filter(Boolean).length;
+if (selectedModes > 1) {
+  console.error("lint: --oxlint-only, --type-aware-only and --format-only are mutually exclusive");
   process.exit(2);
 }
 
@@ -67,24 +73,60 @@ async function runBin(packageName, binName, cliArgs, label) {
 
 const changedFiles = changedOnly ? collectChangedFiles() : null;
 
-if (!formatOnly) {
-  const lintTargets = changedFiles
-    ? changedFiles.filter((file) => /^src\/.*\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(file))
-    : ["src/"];
+if (!formatOnly && !typeAwareOnly) {
+  const lintTargets =
+    explicitFiles.length > 0
+      ? explicitFiles
+      : changedFiles
+        ? changedFiles.filter((file) =>
+            /^(?:src|tests|scripts)\/.*\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(file)
+          )
+        : ["src", "tests", "scripts"];
 
   if (lintTargets.length > 0) {
-    const eslintArgs = [...(fix ? ["--fix"] : []), ...lintTargets];
-    const status = await runBin("eslint", "eslint", eslintArgs, "lint");
+    const oxlintArgs = [...(fix ? ["--fix"] : []), ...lintTargets];
+    const status = await runBin("oxlint", "oxlint", oxlintArgs, "oxlint");
     if (status !== 0) process.exit(status);
   } else {
-    console.log("lint: no changed files in lint scope");
+    console.log("oxlint: no changed files in lint scope");
   }
 }
 
-if (!staticOnly) {
-  const formatTargets = changedFiles
-    ? changedFiles.filter((file) => /^src\/.*\.(?:ts|tsx|json|css)$/.test(file))
-    : ["src/**/*.{ts,tsx,json,css}"];
+if (typeAwareOnly || (!oxlintOnly && !formatOnly)) {
+  const typeAwareTargets =
+    explicitFiles.length > 0
+      ? explicitFiles.filter((file) => /^(?:src|tests)\/.*\.(?:ts|tsx|mts|cts)$/.test(file))
+      : changedFiles
+        ? changedFiles.filter((file) => /^(?:src|tests)\/.*\.(?:ts|tsx|mts|cts)$/.test(file))
+        : null;
+
+  if (typeAwareTargets === null || typeAwareTargets.length > 0) {
+    const result = await runWithProcessTreeTimeout(
+      process.execPath,
+      [
+        resolve(REPO_ROOT, "scripts/tooling/run-oxlint-type-aware.mjs"),
+        ...(typeAwareTargets ?? []),
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+        stdio: "inherit",
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+      }
+    );
+    if ((result.status ?? 1) !== 0) process.exit(result.status ?? 1);
+  } else {
+    console.log("oxlint type-aware: no changed TypeScript files in scope");
+  }
+}
+
+if (!oxlintOnly && !typeAwareOnly) {
+  const formatTargets =
+    explicitFiles.length > 0
+      ? explicitFiles
+      : changedFiles
+        ? changedFiles
+        : ["src", "tests", "scripts", "test-matrix"];
 
   if (formatTargets.length > 0) {
     const prettierArgs = [
@@ -93,9 +135,9 @@ if (!staticOnly) {
       "--ignore-unknown",
       ...formatTargets,
     ];
-    const status = await runBin("prettier", "prettier", prettierArgs, "format");
+    const status = await runBin("prettier", "prettier", prettierArgs, "prettier");
     if (status !== 0) process.exit(status);
   } else {
-    console.log("format: no changed files in format scope");
+    console.log("prettier: no changed files in format scope");
   }
 }

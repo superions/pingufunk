@@ -1,7 +1,8 @@
 /** Retrieval terms are not identity evidence; at most three share the caller budget. */
 export function titleSearchTerms(titles: string[]): string[] {
   const terms = [...new Set(titles.map((title) => title.trim()).filter(Boolean))].slice(0, 3);
-  for (const title of [...terms]) {
+  const snapshot = terms.slice();
+  for (const title of snapshot) {
     const folded = title
       .replace(/ä/g, "ae")
       .replace(/ö/g, "oe")

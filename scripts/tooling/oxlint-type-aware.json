@@ -1,0 +1,5 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "ignorePatterns": ["**/node_modules/**", ".next/**", "generated/**", "**/*.d.ts"]
+}

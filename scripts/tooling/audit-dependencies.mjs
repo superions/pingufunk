@@ -9,17 +9,7 @@ import { REPO_ROOT } from "./cli-resolve.mjs";
 const DEFAULT_TIMEOUT_MS = 120_000;
 const yarnRelease = resolve(REPO_ROOT, ".yarn/releases/yarn-4.19.0.cjs");
 const extraArgs = process.argv.slice(2);
-// Temporary --no-deprecations until M3.1 removes EOL eslint@9.x.
-const auditArgs = [
-  "npm",
-  "audit",
-  "--all",
-  "--recursive",
-  "--severity",
-  "low",
-  "--no-deprecations",
-  ...extraArgs,
-];
+const auditArgs = ["npm", "audit", "--all", "--recursive", "--severity", "low", ...extraArgs];
 
 const command = existsSync(yarnRelease) ? process.execPath : "yarn";
 const args = existsSync(yarnRelease) ? [yarnRelease, ...auditArgs] : auditArgs;

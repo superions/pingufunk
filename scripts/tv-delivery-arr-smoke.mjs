@@ -217,8 +217,7 @@ try {
   const stats = JSON.parse(
     readFileSync(join(root, "pingufunk", "delivery-source-stats.json"), "utf8")
   );
-  if (stats.transfers !== expected)
-    fail("full-transfer cardinality mismatch");
+  if (stats.transfers !== expected) fail("full-transfer cardinality mismatch");
   console.log(
     `Owned ${transport}: ${republished ? "republished RSS discovery" : "bulk search"} -> ${expected} real native imports; repeat RSS produced no duplicate`
   );

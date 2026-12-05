@@ -60,7 +60,10 @@ assert.ok(ciIds.has("sqlite.all"), "contract tier must include sqlite.all");
 assert.ok(!ciIds.has("protocol.unit"), "unit.all must subsume protocol.unit in tier runs");
 assert.ok(!ciIds.has("protocol.sqlite"), "sqlite.all must subsume protocol.sqlite in tier runs");
 assert.ok(!ciIds.has("ui.visual-qa"), "manual-only suite must stay out of default tier runs");
-assert.ok(!ciIds.has("container.smoke"), "manual-only container suite must stay out of default tier runs");
+assert.ok(
+  !ciIds.has("container.smoke"),
+  "manual-only container suite must stay out of default tier runs"
+);
 
 // Mixed selection: vitest.config.mts triggers unit.all + sqlite.all and subsumes pillar suites
 const mixedSelection = selectSuites(matrix, {
@@ -70,7 +73,10 @@ const mixedIds = new Set(mixedSelection.selected.map((suite) => suite.id));
 assert.ok(mixedIds.has("unit.all"));
 assert.ok(mixedIds.has("sqlite.all"));
 assert.ok(!mixedIds.has("protocol.unit"), "unit.all must subsume protocol.unit on mixed change");
-assert.ok(!mixedIds.has("protocol.sqlite"), "sqlite.all must subsume protocol.sqlite on mixed change");
+assert.ok(
+  !mixedIds.has("protocol.sqlite"),
+  "sqlite.all must subsume protocol.sqlite on mixed change"
+);
 
 // Explicit --suite overrides subsumption
 const explicitSelection = selectSuites(matrix, {

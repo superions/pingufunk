@@ -52,8 +52,10 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 5000);
+    void fetchData();
+    const interval = setInterval(() => {
+      void fetchData();
+    }, 5000);
     return () => clearInterval(interval);
   }, [fetchData]);
 
@@ -109,7 +111,7 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg">Aktive Downloads</CardTitle>
-            <Button variant="ghost" size="sm" onClick={fetchData}>
+            <Button variant="ghost" size="sm" onClick={() => void fetchData()}>
               <RefreshCw className="w-4 h-4" />
             </Button>
           </div>
