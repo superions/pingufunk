@@ -16,10 +16,12 @@ export async function correctAudioLanguage(
   jobDirectory: string,
   _sourceUrl: string,
   spec: JobSpec | null,
-  lease: WorkerLease
+  lease: WorkerLease,
+  signal: AbortSignal = lease.signal
 ): Promise<void> {
   if (!spec?.audioLanguage || !isGermanLanguageCode(spec.audioLanguage)) return;
   lease.checkTransfer();
+  if (signal.aborted) return;
   const probe = getFfprobePath();
   if (!path.isAbsolute(probe)) return;
   const result = await readBoundedProcess(
@@ -67,8 +69,9 @@ export async function correctAudioLanguage(
     temporary = await fs.mkdtemp(path.join(jobDirectory, ".audio-language-"));
     const output = path.join(temporary, "media" + path.extname(file));
     const { correctGermanAudioTag } = await import("./ffmpeg");
-    await correctGermanAudioTag(file, output, lease.signal);
+    await correctGermanAudioTag(file, output, signal);
     lease.checkTransfer();
+    if (signal.aborted) return;
     await fs.rename(output, file);
   } catch {
     lease.checkTransfer();

@@ -17,7 +17,12 @@ export class DownloadReadError extends Error {
 }
 
 const statuses = {
-  queue: { Queued: "queued", Downloading: "downloading", Extracting: "converting" },
+  queue: {
+    Queued: "queued",
+    Downloading: "downloading",
+    Extracting: "converting",
+    Paused: "paused",
+  },
   history: { Completed: "completed", Failed: "failed" },
 } as const;
 
@@ -49,7 +54,7 @@ export function parseDownloadRead(
     throw new DownloadReadError();
   const search = value("search") ?? "";
   if (search.length > 200 || /[\u0000-\u001f\u007f]/.test(search)) throw new DownloadReadError();
-  const selected = list(value("status"), 3, /^[A-Za-z]{1,32}$/);
+  const selected = list(value("status"), 4, /^[A-Za-z]{1,32}$/);
   const allowed: Record<string, string> = statuses[kind];
   if (selected.some((item) => !allowed[item])) throw new DownloadReadError();
   const failed = value("failed_only");

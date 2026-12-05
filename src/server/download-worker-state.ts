@@ -51,6 +51,10 @@ interface DownloadWorkerState {
   ownershipState: "idle" | "waiting" | "held" | "lost";
   directWork: Set<Promise<void>>;
   pendingFailures: Map<string, string>;
+  activeControllers: Map<string, AbortController>;
+  activeWork: Map<string, Promise<void>>;
+  cancelledJobs: Set<string>;
+  queuePaused: boolean;
   sourceWorkers: Set<string>;
   workerLimits: Record<string, number>;
   shutdownHandlersInstalled: boolean;
@@ -75,8 +79,36 @@ export function getDownloadWorkerState(): DownloadWorkerState {
     directWork: new Set(),
     // Unknown writes pause this drain until its interrupted jobs can be reconciled.
     pendingFailures: new Map(),
+    activeControllers: new Map(),
+    activeWork: new Map(),
+    cancelledJobs: new Set(),
+    queuePaused: false,
     sourceWorkers: new Set(),
     workerLimits: defaultWorkerLimits(),
     shutdownHandlersInstalled: false,
   });
+}
+
+/** Global queue pause state (SABnzbd `mode=pause` / `mode=resume`). */
+export function isQueuePaused(): boolean {
+  return getDownloadWorkerState().queuePaused;
+}
+
+export function setQueuePaused(paused: boolean): void {
+  getDownloadWorkerState().queuePaused = paused;
+}
+
+/**
+ * Abort an actively running download job in-process so deletion stops transfers/subprocesses
+ * immediately without writing a late "failed" status. Returns the settling promise when active.
+ */
+export function cancelActiveDownload(downloadId: string): Promise<void> | null {
+  const runtime = getDownloadWorkerState();
+  runtime.cancelledJobs.add(downloadId);
+  runtime.pendingFailures.delete(downloadId);
+  const controller = runtime.activeControllers.get(downloadId);
+  if (controller && !controller.signal.aborted) {
+    controller.abort(new Error("Download cancelled"));
+  }
+  return runtime.activeWork.get(downloadId) ?? null;
 }

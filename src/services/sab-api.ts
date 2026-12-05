@@ -2,26 +2,116 @@ import { NextRequest, NextResponse } from "next/server";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/server/activity-log";
 import { SourceAdmissionError } from "@/lib/source-admission";
-import { InvalidDownloadInputError, UnsafeDownloadPathError } from "@/lib/download-paths";
+import {
+  InvalidDownloadInputError,
+  UnsafeDownloadPathError,
+  validateReleaseTitle,
+} from "@/lib/download-paths";
 import { JobSpecError } from "@/lib/job-spec";
 import { writesEnabled } from "@/lib/write-gate";
 import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
+import { verifyApiKey } from "@/lib/api-key-auth";
+import { decodeReleaseFromSearchParams } from "@/services/nzb-release";
 import {
   ENQUEUE_KEY_HEADER,
   EnqueueConflictError,
   EnqueueRequestError,
   parseEnqueueKey,
-  readNzbBody,
+  parseSabPostBody,
+  resolveSabParameter,
 } from "@/lib/enqueue-request";
 import {
-  getQueue,
-  getHistory,
-  deleteHistoryItem,
   addToQueue,
-  parseNzbContent,
+  changeQueueCategory,
+  deleteHistoryItems,
+  deleteQueueItems,
+  getCategoriesResponse,
   getConfigResponse,
+  getFullStatus,
+  getHistory,
+  getQueue,
+  normalizeSabPriority,
+  parseNzbContent,
+  pauseQueueItems,
+  resumeQueueItems,
   retryDownload,
+  setQueuePriority,
 } from "@/services/download";
+
+const MAX_BULK_IDS = 100;
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+function sabError(error: string, status: number): NextResponse {
+  return NextResponse.json({ status: false, error }, { status });
+}
+
+function parseSabIdList(value: string | null): string[] | "all" | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed === "all") return "all";
+  const parts = trimmed.split(",").map((part) => part.trim());
+  if (
+    parts.length === 0 ||
+    parts.length > MAX_BULK_IDS ||
+    parts.some((id) => !ID_PATTERN.test(id))
+  ) {
+    throw new InvalidDownloadInputError("Invalid nzo_id list");
+  }
+  return [...new Set(parts)];
+}
+
+/**
+ * Resolve an `addurl` target strictly in-process (zero outbound `fetch()` calls, eliminating SSRF
+ * and reverse-proxy self-deadlocks). Accepts only Pingufunk's own NZB URLs matching either the
+ * active request origin or `PINGUFUNK_PUBLIC_URL`.
+ */
+function resolveInternalAddUrl(rawUrl: string, request: NextRequest) {
+  let target: URL;
+  try {
+    target = new URL(rawUrl.trim());
+  } catch {
+    throw new InvalidDownloadInputError("Invalid addurl target");
+  }
+
+  if (
+    !["http:", "https:"].includes(target.protocol) ||
+    target.username !== "" ||
+    target.password !== ""
+  ) {
+    throw new InvalidDownloadInputError("Unsupported addurl target");
+  }
+
+  const allowedOrigins = new Set<string>([new URL(request.url).origin]);
+  const publicUrl = process.env.PINGUFUNK_PUBLIC_URL?.trim();
+  if (publicUrl) {
+    try {
+      allowedOrigins.add(new URL(publicUrl).origin);
+    } catch {
+      // Ignore invalid env value; only valid configured origins are admitted.
+    }
+  }
+
+  if (!allowedOrigins.has(target.origin)) {
+    throw new InvalidDownloadInputError("Only Pingufunk NZB URLs are permitted for addurl");
+  }
+
+  const pathname = target.pathname.replace(/\/+$/, "");
+  const isNewznabGet =
+    (pathname === "/api/newznab" || pathname === "/api/newznab/api") &&
+    target.searchParams.get("t") === "get";
+  const isLegacyDownload = pathname === "/api/newznab/fake_nzb_download";
+
+  if (!isNewznabGet && !isLegacyDownload) {
+    throw new InvalidDownloadInputError("Unsupported Pingufunk NZB path for addurl");
+  }
+
+  const decoded = decodeReleaseFromSearchParams(target.searchParams);
+  if (!decoded.ok) {
+    throw new InvalidDownloadInputError("Invalid or malformed Pingufunk NZB URL");
+  }
+  return decoded.release;
+}
 
 /** Bound read responses, including an established socket to an unavailable DB.
  * Prisma reads cannot be cancelled here; their eventual result is ignored.
@@ -41,6 +131,145 @@ async function boundedRead<T>(operation: () => Promise<T>): Promise<T> {
   }
 }
 
+async function handleAddUrl(
+  request: NextRequest,
+  rawUrl: string | null,
+  cat: string,
+  nzbName: string | null,
+  rawPriority: string | null,
+  enqueueKey: string | undefined
+): Promise<NextResponse> {
+  if (!writesEnabled()) {
+    return sabError("Maintenance: writes disabled", 503);
+  }
+  if (!rawUrl || !rawUrl.trim()) {
+    return sabError("Missing NZB URL", 400);
+  }
+  const release = resolveInternalAddUrl(rawUrl, request);
+  if (release.mediaExpectations?.programmeBinding) {
+    const { validateReleaseSource } = await import("@/services/source-enqueue");
+    await validateReleaseSource(release.url, release.mediaExpectations);
+  }
+  const title = nzbName?.trim() ? nzbName.trim() : release.title;
+  validateReleaseTitle(title);
+  const { priority, pause } = normalizeSabPriority(rawPriority);
+  const queueItem = await addToQueue(
+    release.url,
+    title,
+    cat,
+    release.mediaExpectations,
+    enqueueKey,
+    { priority, paused: pause }
+  );
+  recordActivity({
+    category: "download",
+    type: "sab.addurl",
+    target: title,
+    outcome: "ok",
+  });
+  return NextResponse.json({
+    status: true,
+    nzo_ids: [queueItem.id],
+  });
+}
+
+async function handleQueueMutation(
+  name: string,
+  value: string | null,
+  value2: string | null,
+  delFiles: boolean
+): Promise<NextResponse> {
+  if (!writesEnabled()) {
+    return sabError("Maintenance: writes disabled", 503);
+  }
+  switch (name) {
+    case "delete": {
+      const ids = parseSabIdList(value);
+      if (!ids) return sabError("Missing item id", 400);
+      const deleted = await deleteQueueItems(ids, delFiles);
+      if (deleted > 0 || ids === "all") {
+        recordActivity({
+          category: "download",
+          type: "sab.queue.delete",
+          target: ids === "all" ? "all" : ids.join(","),
+          outcome: "ok",
+        });
+        return NextResponse.json({ status: true });
+      }
+      return sabError("Item not found", 404);
+    }
+
+    case "pause": {
+      const ids = value ? parseSabIdList(value) : null;
+      if (ids === "all") {
+        await pauseQueueItems(null);
+        return NextResponse.json({ status: true });
+      }
+      const ok = await pauseQueueItems(ids);
+      if (!ok) return sabError("Item not found", 404);
+      recordActivity({
+        category: "download",
+        type: "sab.queue.pause",
+        target: ids ? ids.join(",") : "all",
+        outcome: "ok",
+      });
+      return NextResponse.json({ status: true });
+    }
+
+    case "resume": {
+      const ids = value ? parseSabIdList(value) : null;
+      if (ids === "all") {
+        await resumeQueueItems(null);
+        return NextResponse.json({ status: true });
+      }
+      const ok = await resumeQueueItems(ids);
+      if (!ok) return sabError("Item not found", 404);
+      recordActivity({
+        category: "download",
+        type: "sab.queue.resume",
+        target: ids ? ids.join(",") : "all",
+        outcome: "ok",
+      });
+      return NextResponse.json({ status: true });
+    }
+
+    case "priority": {
+      const ids = parseSabIdList(value);
+      if (!ids || ids === "all" || value2 === null) {
+        return sabError("Missing priority parameters", 400);
+      }
+      const ok = await setQueuePriority(ids, value2);
+      if (!ok) return sabError("Item not found", 404);
+      recordActivity({
+        category: "download",
+        type: "sab.queue.priority",
+        target: `${ids.join(",")}:${value2}`,
+        outcome: "ok",
+      });
+      return NextResponse.json({ status: true });
+    }
+
+    case "change_cat": {
+      const ids = parseSabIdList(value);
+      if (!ids || ids === "all" || !value2) {
+        return sabError("Missing category parameters", 400);
+      }
+      const ok = await changeQueueCategory(ids, value2);
+      if (!ok) return sabError("Item not found", 404);
+      recordActivity({
+        category: "download",
+        type: "sab.queue.change_cat",
+        target: `${ids.join(",")}:${value2}`,
+        outcome: "ok",
+      });
+      return NextResponse.json({ status: true });
+    }
+
+    default:
+      return sabError("Invalid queue action", 400);
+  }
+}
+
 /** Both shipped SAB URLs share status, mutation and redacted failure contracts. */
 export async function GET(request: NextRequest) {
   try {
@@ -48,13 +277,26 @@ export async function GET(request: NextRequest) {
     response.headers.set("Cache-Control", "no-store");
     return response;
   } catch (error) {
-    if (error instanceof DownloadReadError)
-      return NextResponse.json({ error: error.message }, { status: 400 });
+    if (error instanceof DownloadReadError || error instanceof InvalidDownloadInputError) {
+      return sabError(error.message, 400);
+    }
+    if (error instanceof UnsafeDownloadPathError || error instanceof SourceAdmissionError) {
+      return sabError(error.message, 409);
+    }
+    if (error instanceof EnqueueRequestError) {
+      return sabError(error.message, error.status);
+    }
+    if (error instanceof EnqueueConflictError) {
+      return sabError(error.message, 409);
+    }
+    if (error instanceof JobSpecError) {
+      return sabError(error.message, 400);
+    }
     logger.error("SAB", "Failed to read download API", {
       mode: request.nextUrl.searchParams.get("mode") ?? "unknown",
       ...describeError(error),
     });
-    return NextResponse.json({ error: "Failed to read download API" }, { status: 500 });
+    return sabError("Failed to read download API", 500);
   }
 }
 
@@ -63,31 +305,60 @@ async function getResponse(request: NextRequest) {
   const mode = searchParams.get("mode");
   const name = searchParams.get("name");
   const value = searchParams.get("value");
+  const value2 = searchParams.get("value2");
   const delFiles = searchParams.get("del_files") === "1";
 
-  switch (mode) {
-    case "version":
-      return NextResponse.json({ version: "4.3.3" });
+  // `mode=version` is publicly readable per SABnzbd specification.
+  if (mode === "version") {
+    return NextResponse.json({ version: "4.3.3" });
+  }
 
+  // Optional secret API-key guard; misconfigured credentials fail closed with HTTP 503.
+  const auth = await verifyApiKey(request);
+  if (!auth.ok) {
+    return auth.reason === "misconfigured"
+      ? sabError("API key configuration unavailable", 503)
+      : sabError("API Key Incorrect", 401);
+  }
+
+  switch (mode) {
     case "get_config":
       return NextResponse.json(await boundedRead(getConfigResponse));
 
-    case "fullstatus": {
-      const queue = await boundedRead(getQueue);
-      return NextResponse.json({
-        status: {
-          paused: false,
-          speed: "0",
-          kbpersec: "0",
-          mbleft: "0",
-          mb: "0",
-          noofslots: queue.noofslots ?? queue.slots.length,
-          state: "IDLE",
-        },
-      });
+    case "get_cats":
+      return NextResponse.json(await boundedRead(getCategoriesResponse));
+
+    case "fullstatus":
+    case "status":
+    case "qstatus":
+      return NextResponse.json(await boundedRead(getFullStatus));
+
+    case "pause": {
+      if (!writesEnabled()) return sabError("Maintenance: writes disabled", 503);
+      await pauseQueueItems(null);
+      recordActivity({ category: "download", type: "sab.pause", target: "queue", outcome: "ok" });
+      return NextResponse.json({ status: true });
+    }
+
+    case "resume": {
+      if (!writesEnabled()) return sabError("Maintenance: writes disabled", 503);
+      await resumeQueueItems(null);
+      recordActivity({ category: "download", type: "sab.resume", target: "queue", outcome: "ok" });
+      return NextResponse.json({ status: true });
+    }
+
+    case "addurl": {
+      const cat = searchParams.get("cat") || "default";
+      const nzbName = searchParams.get("nzbname");
+      const priority = searchParams.get("priority");
+      const key = parseEnqueueKey(request.headers.get(ENQUEUE_KEY_HEADER));
+      return await handleAddUrl(request, name, cat, nzbName, priority, key);
     }
 
     case "queue": {
+      if (name) {
+        return await handleQueueMutation(name, value, value2, delFiles);
+      }
       const options = parseDownloadRead(searchParams, "queue");
       const queue = await boundedRead(() => getQueue(options));
       return NextResponse.json({ queue });
@@ -95,28 +366,30 @@ async function getResponse(request: NextRequest) {
 
     case "history": {
       if (name && !writesEnabled()) {
-        return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
+        return sabError("Maintenance: writes disabled", 503);
       }
-      // Handle history deletion
+      // Handle history deletion (single id, comma list <=100, or "all")
       if (name === "delete" && value) {
         try {
-          const isDeleted = await deleteHistoryItem(value, delFiles);
-          if (isDeleted) {
+          const ids = parseSabIdList(value);
+          if (!ids) return sabError("Invalid item id", 400);
+          const deleted = await deleteHistoryItems(ids, delFiles);
+          if (deleted > 0 || ids === "all") {
             recordActivity({
               category: "download",
               type: "sab.delete",
-              target: value,
+              target: ids === "all" ? "all" : ids.join(","),
               outcome: "ok",
             });
             return NextResponse.json({ status: true });
           }
-          return NextResponse.json({ status: false, error: "Item not found" }, { status: 404 });
+          return sabError("Item not found", 404);
         } catch (error) {
           if (
             error instanceof UnsafeDownloadPathError ||
             error instanceof InvalidDownloadInputError
           ) {
-            return NextResponse.json({ status: false, error: error.message }, { status: 409 });
+            return sabError(error.message, 409);
           }
           throw error;
         }
@@ -135,10 +408,10 @@ async function getResponse(request: NextRequest) {
             });
             return NextResponse.json({ status: true, nzo_id: result.id });
           }
-          return NextResponse.json({ status: false, error: "Item not found" }, { status: 404 });
+          return sabError("Item not found", 404);
         } catch (error) {
           if (error instanceof InvalidDownloadInputError || error instanceof JobSpecError) {
-            return NextResponse.json({ status: false, error: error.message }, { status: 409 });
+            return sabError(error.message, 409);
           }
           throw error;
         }
@@ -151,50 +424,91 @@ async function getResponse(request: NextRequest) {
     }
 
     default:
-      return NextResponse.json({ error: "Invalid mode" }, { status: 400 });
+      return sabError("Invalid mode", 400);
   }
 }
 
 export async function POST(request: NextRequest) {
   if (!writesEnabled()) {
-    return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
+    return sabError("Maintenance: writes disabled", 503);
   }
-  const searchParams = request.nextUrl.searchParams;
-  const mode = searchParams.get("mode");
-  const cat = searchParams.get("cat") || "default";
 
-  if (mode !== "addfile") {
-    return NextResponse.json({ error: "Invalid mode" }, { status: 400 });
-  }
+  const searchParams = request.nextUrl.searchParams;
+  let categoryForLog = "default";
 
   try {
-    if (
-      request.nextUrl.search.length > 16_384 ||
-      ["mode", "cat"].some((key) => searchParams.getAll(key).length > 1)
-    )
+    if (request.nextUrl.search.length > 16_384) {
       throw new EnqueueRequestError("Invalid enqueue parameters");
+    }
+
+    const { fields, nzbContent } = await parseSabPostBody(request);
+    const mode = resolveSabParameter(searchParams, fields, "mode");
+    // Reject conflicting query vs form `apikey` before verifying credentials.
+    const mergedApiKey = resolveSabParameter(searchParams, fields, "apikey");
+
+    // Optional secret API-key guard accepting query `apikey`, form `apikey`, or `X-Api-Key`.
+    const auth = await verifyApiKey(request, { formApiKey: mergedApiKey });
+    if (!auth.ok) {
+      return auth.reason === "misconfigured"
+        ? sabError("API key configuration unavailable", 503)
+        : sabError("API Key Incorrect", 401);
+    }
+
+    const cat = resolveSabParameter(searchParams, fields, "cat") || "default";
+    categoryForLog = cat;
+    const nzbName = resolveSabParameter(searchParams, fields, "nzbname");
+    const rawPriority = resolveSabParameter(searchParams, fields, "priority");
+    // Validate optional `pp` (post-processing) conflict even though Pingufunk ignores SAB PP scripts
+    resolveSabParameter(searchParams, fields, "pp");
+
     const key = parseEnqueueKey(request.headers.get(ENQUEUE_KEY_HEADER));
-    const nzbContent = await readNzbBody(request);
+
+    if (mode === "addurl") {
+      const targetUrl = resolveSabParameter(searchParams, fields, "name");
+      return await handleAddUrl(request, targetUrl, cat, nzbName, rawPriority, key);
+    }
+
+    if (mode === "pause") {
+      await pauseQueueItems(null);
+      return NextResponse.json({ status: true });
+    }
+
+    if (mode === "resume") {
+      await resumeQueueItems(null);
+      return NextResponse.json({ status: true });
+    }
+
+    if (mode !== "addfile") {
+      return sabError("Invalid mode", 400);
+    }
+
+    if (!nzbContent) {
+      return sabError("Empty NZB body", 400);
+    }
 
     const parsed = parseNzbContent(nzbContent);
     if (!parsed) {
-      return NextResponse.json({ error: "Invalid NZB format" }, { status: 400 });
+      return sabError("Invalid NZB format", 400);
     }
 
-    const { title, url, mediaExpectations } = parsed;
+    const { title: parsedTitle, url, mediaExpectations } = parsed;
+    const finalTitle = nzbName?.trim() ? nzbName.trim() : parsedTitle;
+    const { priority, pause } = normalizeSabPriority(rawPriority);
+    const hasCustomOptions = priority !== 0 || pause;
 
-    // Add to the download queue
-    const queueItem =
-      key !== undefined
-        ? await addToQueue(url, title, cat, mediaExpectations, key)
+    // Preserve exact argument signature for default priority=0 / non-paused calls (unit test compatibility).
+    const queueItem = hasCustomOptions
+      ? await addToQueue(url, finalTitle, cat, mediaExpectations, key, { priority, paused: pause })
+      : key !== undefined
+        ? await addToQueue(url, finalTitle, cat, mediaExpectations, key)
         : mediaExpectations === undefined
-          ? await addToQueue(url, title, cat)
-          : await addToQueue(url, title, cat, mediaExpectations);
+          ? await addToQueue(url, finalTitle, cat)
+          : await addToQueue(url, finalTitle, cat, mediaExpectations);
 
     recordActivity({
       category: "download",
       type: "sab.addfile",
-      target: title,
+      target: finalTitle,
       outcome: "ok",
     });
 
@@ -204,23 +518,26 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     const summary = describeError(error);
-    if (error instanceof EnqueueRequestError)
-      return NextResponse.json({ error: error.message }, { status: error.status });
-    if (error instanceof SourceAdmissionError)
-      return NextResponse.json({ error: error.message }, { status: 409 });
-    if (error instanceof EnqueueConflictError)
-      return NextResponse.json({ error: error.message }, { status: 409 });
-    logger.error("SAB", "Error adding file to download queue", { category: cat, ...summary });
+    if (error instanceof EnqueueRequestError) {
+      return sabError(error.message, error.status);
+    }
+    if (error instanceof SourceAdmissionError || error instanceof EnqueueConflictError) {
+      return sabError(error.message, 409);
+    }
+    logger.error("SAB", "Error adding file to download queue", {
+      category: categoryForLog,
+      ...summary,
+    });
     recordActivity({
       category: "download",
       type: "sab.addfile",
-      target: cat,
+      target: categoryForLog,
       outcome: "error",
       errorCode: summary.code ?? summary.errorName,
     });
     if (error instanceof InvalidDownloadInputError || error instanceof JobSpecError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      return sabError(error.message, 400);
     }
-    return NextResponse.json({ error: "Failed to add file" }, { status: 500 });
+    return sabError("Failed to add file", 500);
   }
 }

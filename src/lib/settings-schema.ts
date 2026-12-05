@@ -1,5 +1,5 @@
 import { parseArrBaseUrl } from "./arr-base-url";
-import { isDownloadPathInput } from "./download-path-input";
+import { isDownloadPathInput, parseCategoryListSetting } from "./download-path-input";
 import { MAX_PROVIDER_RESPONSE_BYTES } from "./bounded-provider-json";
 import {
   decodeLanguagePolicy,
@@ -9,7 +9,15 @@ import {
 
 type Definition = {
   defaultValue: string;
-  kind: "boolean" | "integer" | "decimal" | "enum" | "path" | "arr-url" | "language-policy";
+  kind:
+    | "boolean"
+    | "integer"
+    | "decimal"
+    | "enum"
+    | "path"
+    | "arr-url"
+    | "language-policy"
+    | "category-list";
   unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB";
   min?: number;
   max?: number;
@@ -39,6 +47,7 @@ export const SETTING_DEFINITIONS = {
   "download.parallel.mp4": integer(4, 1, 16, undefined),
   "download.parallel.hls": integer(1, 1, 16, undefined),
   "download.parallel.youtube": integer(1, 1, 16, undefined),
+  "download.categories": { kind: "category-list", defaultValue: "" },
   // Retained for stored-setting compatibility; HLS no longer needs an opt-in.
   "download.enableHLS": bool(true),
   "provider.mediathekview.enabled": bool(true),
@@ -142,6 +151,10 @@ export function normalizeSetting(key: string, value: unknown): string | null | u
     case "language-policy": {
       const policy = decodeLanguagePolicy(value);
       return policy ? serializeLanguagePolicy(policy) : null;
+    }
+    case "category-list": {
+      const parsed = parseCategoryListSetting(value);
+      return parsed ? parsed.join(",") : null;
     }
   }
 }

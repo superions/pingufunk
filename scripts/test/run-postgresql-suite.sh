@@ -107,6 +107,7 @@ docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_
   -c 'CREATE SCHEMA p2_metadata AUTHORIZATION pingufunk_qa_runtime' \
   -c 'CREATE SCHEMA p3_sources AUTHORIZATION pingufunk_qa_runtime' \
   -c 'CREATE SCHEMA p4_catalogue AUTHORIZATION pingufunk_qa_runtime' \
+  -c 'CREATE SCHEMA a5_protocol AUTHORIZATION pingufunk_qa_runtime' \
   -c 'GRANT CONNECT ON DATABASE pingufunk_qa TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE ON SCHEMA public TO pingufunk_qa_runtime' \
   -c 'GRANT SELECT ON TABLE "_prisma_migrations" TO pingufunk_qa_runtime' \

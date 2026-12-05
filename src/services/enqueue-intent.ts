@@ -15,8 +15,9 @@ export interface EnqueuePayload {
   title: string;
   url: string;
   category: string;
-  status: "queued";
+  status: "queued" | "paused";
   progress: number;
+  priority?: number;
   mediaExpectations: string | null;
 }
 type IntentRow = {
@@ -54,9 +55,13 @@ async function commitEnqueueIntent(
   const key = parseEnqueueKey(rawKey);
   if (key === undefined) throw new EnqueueRequestError("Invalid enqueue key");
   const id = createHash("sha256").update(`ui-enqueue-v1\0${key}`).digest("hex");
-  const payloadHash = createHash("sha256")
-    .update(JSON.stringify([1, data.url, data.title, data.category, data.mediaExpectations]))
-    .digest("hex");
+  const priority = data.priority ?? 0;
+  // Preserve exact historical payloadHash for default priority=0 / queued requests.
+  const hashTuple =
+    priority === 0 && data.status === "queued"
+      ? [1, data.url, data.title, data.category, data.mediaExpectations]
+      : [1, data.url, data.title, data.category, data.mediaExpectations, priority, data.status];
+  const payloadHash = createHash("sha256").update(JSON.stringify(hashTuple)).digest("hex");
   const now = new Date();
   const previous = await prisma.enqueueIntent.findUnique({ where: { id } });
   if (previous) return { ...confirmed(previous, payloadHash, now), created: false };

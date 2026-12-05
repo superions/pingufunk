@@ -20,9 +20,10 @@ export function convertRow(model, row) {
   if (!contract) throw new Error("Unknown source model");
   const expected = new Set(Object.values(contract).flat());
   if (model === "Download") {
-    // Historical shapes lack these append-only nullable fields; absence alone maps to NULL.
+    // Historical shapes lack these append-only fields; absence maps to schema defaults.
     // Malformed existing text remains intact for the runtime to reject, not rewrite.
     row = {
+      priority: 0n,
       mediaExpectations: null,
       mediaValidation: null,
       ...row,

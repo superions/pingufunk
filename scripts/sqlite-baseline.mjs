@@ -39,9 +39,10 @@ export function sqliteDataFingerprint(db) {
       ? db.prepare(`SELECT * FROM "${model}" ORDER BY "${key}"`).iterate()
       : sourceRows(db, model);
     for (const row of rows) {
-      // Only these append-only nullable columns are absent in accepted historical shapes.
+      // Only these append-only columns are absent in accepted historical shapes.
       // Present payloads are retained byte-for-byte, never normalized or discarded.
       if (model === "Download") {
+        row.priority ??= 0n;
         row.mediaExpectations ??= null;
         row.mediaValidation ??= null;
       }

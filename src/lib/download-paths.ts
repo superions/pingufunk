@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import * as fs from "node:fs/promises";
 import { getSetting } from "@/lib/settings";
+import { isValidDownloadCategory } from "./download-path-input";
 
 export class InvalidDownloadInputError extends Error {}
 export class UnsafeDownloadPathError extends Error {}
@@ -44,13 +45,7 @@ export function jobDirectoryName(title: string, jobId: string): string {
 }
 
 export function validateCategory(category: string): void {
-  if (
-    !category ||
-    category === "." ||
-    category === ".." ||
-    Buffer.byteLength(category, "utf8") > 240 ||
-    !/^[\p{L}\p{N}._-]+$/u.test(category)
-  ) {
+  if (!isValidDownloadCategory(category)) {
     throw new InvalidDownloadInputError("Invalid download category");
   }
 }

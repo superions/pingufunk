@@ -31,7 +31,7 @@ export const sourceFieldContract = {
     required: ["id", "seriesId", "seasonNumber", "episodeNumber"],
   },
   Download: {
-    int: ["progress"],
+    int: ["progress", "priority"],
     bigint: ["size", "totalSize", "downloadedBytes", "speed"],
     text: [
       "id",
@@ -52,6 +52,7 @@ export const sourceFieldContract = {
       "category",
       "status",
       "progress",
+      "priority",
       "size",
       "totalSize",
       "downloadedBytes",

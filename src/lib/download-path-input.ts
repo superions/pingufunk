@@ -8,3 +8,34 @@ export function isDownloadPathInput(value: unknown): value is string {
     !/^[a-z][a-z\d+.-]*:\/\//iu.test(value)
   );
 }
+
+/** Shared strict category syntax rule (rejects empty, `.`, `..`, path separators, control chars). */
+export function isValidDownloadCategory(category: string): boolean {
+  return (
+    category.length > 0 &&
+    category !== "." &&
+    category !== ".." &&
+    new TextEncoder().encode(category).length <= 240 &&
+    /^[\p{L}\p{N}._-]+$/u.test(category)
+  );
+}
+
+export const MAX_CUSTOM_CATEGORIES = 32;
+
+/** Parse and validate comma-separated `download.categories` setting (max 32 unique valid names). */
+export function parseCategoryListSetting(value: string): string[] | null {
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  const raw = trimmed.split(",").map((entry) => entry.trim());
+  if (raw.length > MAX_CUSTOM_CATEGORIES) return null;
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of raw) {
+    if (!isValidDownloadCategory(entry)) return null;
+    if (!seen.has(entry)) {
+      seen.add(entry);
+      result.push(entry);
+    }
+  }
+  return result;
+}

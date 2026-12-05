@@ -1,5 +1,11 @@
 import { prisma } from "@/lib/db";
-import { getDownloadWorkerState } from "./download-worker-state";
+import {
+  cancelActiveDownload,
+  getDownloadWorkerState,
+  isQueuePaused,
+  setQueuePaused,
+} from "./download-worker-state";
+export { cancelActiveDownload, isQueuePaused, setQueuePaused };
 import { configuredSetting, DOWNLOAD_WORKER_SETTINGS } from "@/lib/settings-schema";
 import { productSettingsContext } from "@/lib/product-settings-context";
 import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "./worker-lease";
@@ -83,11 +89,13 @@ export function getWorkerRuntimeState() {
     state:
       runtime.pendingFailures.size > 0 ||
       runtime.recoveryTimer ||
+      (runtime.queuePaused && !runtime.processingPromise && !runtime.directWork.size) ||
       (runtime.drainRequested && !runtime.processingPromise && !runtime.directWork.size)
         ? "paused"
         : runtime.processingPromise || runtime.directWork.size
           ? "draining"
           : "idle",
+    queuePaused: runtime.queuePaused,
     configuredConcurrency: Object.values(runtime.workerLimits).reduce(
       (sum, value) => sum + value,
       0
@@ -135,7 +143,7 @@ export async function startDownloadProcessing(): Promise<void> {
   if (runtime.shuttingDown) throw new Error("Worker is shutting down");
   // Admissions stay durable while an operator waits for existing transfers.
   // Only the new process after rollout may schedule those queued jobs again.
-  if (runtime.drainRequested) return;
+  if (runtime.drainRequested || runtime.queuePaused) return;
   if (runtime.processingPromise) {
     // A new queue row can arrive just after the last empty poll. Run one
     // additional pass after the current drain rather than losing that wakeup.
@@ -218,19 +226,20 @@ async function processQueue(): Promise<void> {
       while (
         [...available.values()].some((slots) => slots > 0) &&
         !runtime.shuttingDown &&
-        !runtime.drainRequested
+        !runtime.drainRequested &&
+        !runtime.queuePaused
       ) {
         const queued = await prisma.download.findMany({
           where: { status: "queued" },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          orderBy: [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }],
           take: 100,
           ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         for (const job of queued) {
-          if (runtime.drainRequested || runtime.shuttingDown) break;
+          if (runtime.drainRequested || runtime.shuttingDown || runtime.queuePaused) break;
           // Admission precedes the asynchronous status write. A subsequent scan
           // must not start the same still-queued row a second time.
-          if (active.has(job.id)) continue;
+          if (active.has(job.id) || runtime.cancelledJobs.has(job.id)) continue;
           const family = downloadWorkerFamily(job.url, job.mediaExpectations);
           const slots = available.get(family) ?? 0;
           if (slots <= 0) continue;
@@ -376,189 +385,272 @@ async function executeSingleDownload(downloadId: string): Promise<void> {
   }
 }
 
+async function cleanupCancelledStagingDir(tempJobDir: string | null): Promise<void> {
+  if (!tempJobDir) return;
+  try {
+    const entries = await fs.readdir(tempJobDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isFile()) {
+        await fs.unlink(path.join(tempJobDir, entry.name)).catch(() => {});
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      logger.warn("Download", "Could not clean staging files after cancellation", {
+        ...describeError(error),
+      });
+    }
+  }
+}
+
 async function processOwnedDownload(
   downloadId: string,
   lease: WorkerLease,
   family?: string
 ): Promise<void> {
   lease.checkTransfer();
+  if (runtime.cancelledJobs.has(downloadId)) {
+    runtime.cancelledJobs.delete(downloadId);
+    return;
+  }
 
-  const startTime = Date.now();
-  let tempJobDir: string | null = null;
-  let completeJobDir: string | null = null;
-  let failureMessage = "Download processing failed";
+  const jobController = new AbortController();
+  const jobSignal = AbortSignal.any([lease.signal, jobController.signal]);
+  runtime.activeControllers.set(downloadId, jobController);
 
-  try {
-    // Get download info
-    const download = await prisma.download.findUnique({
-      where: { id: downloadId },
-    });
+  const run = (async () => {
+    const startTime = Date.now();
+    let tempJobDir: string | null = null;
+    let completeJobDir: string | null = null;
+    let failureMessage = "Download processing failed";
 
-    if (!download || download.status !== "queued") {
-      return;
-    }
-    const expectations = readPersistedJobSpec(download.mediaExpectations, download.url);
-    const source = downloadSource(download.url, expectations);
-    if (family && source.family !== family)
-      throw new SourceDownloadError("Queued source changed before transfer");
+    const isCancelled = () => jobController.signal.aborted || runtime.cancelledJobs.has(downloadId);
 
-    console.log(`[Download] Starting: ${download.title}`);
+    try {
+      // Get download info
+      const download = await prisma.download.findUnique({
+        where: { id: downloadId },
+      });
 
-    // Mark as downloading
-    await lease.mutate((tx) =>
-      tx.download.update({
-        where: { id: downloadId, status: "queued" },
-        data: { status: "downloading" },
-      })
-    );
-
-    // A job owns both staging and completed output, even if another job has
-    // the same public release title or a consumer removes an imported folder.
-    const downloadBasePath = await getDownloadBasePath();
-    const downloadTempPath = await getDownloadTempPath();
-    const categoryDir = categoryDirectory(
-      downloadBasePath,
-      publicDownloadCategory(download.category)
-    );
-    const jobDirName = jobDirectoryName(download.title, download.id);
-    tempJobDir = path.join(downloadTempPath, jobDirName);
-    completeJobDir = path.join(categoryDir, jobDirName);
-    const filename = safeReleaseName(download.title);
-    await ensureOwnedDirectory(downloadTempPath, tempJobDir);
-    await ensureOwnedDirectory(downloadBasePath, categoryDir);
-    await ensureOwnedDirectory(categoryDir, completeJobDir);
-
-    let selectedContainer: Promise<"mkv" | "mp4"> | undefined;
-    const getContainer = () =>
-      (selectedContainer ??= isMkvConversionEnabled().then((enabled) =>
-        enabled ? ("mkv" as const) : ("mp4" as const)
-      ));
-    // The validated durable payload selects its source; the worker stays source-agnostic.
-    let lastProgressErrorLogAt = 0;
-    const artifact = await transferSource(source, {
-      stagingDirectory: tempJobDir,
-      filename,
-      getContainer,
-      expectations,
-      signal: lease.signal,
-      onProgress: async (progress, downloadedBytes, totalBytes, speed) => {
-        if (lease.ownershipLost || lease.signal.aborted) return;
-        const data = sanitizeProgressUpdate(progress, downloadedBytes, totalBytes, speed);
-        try {
-          await lease.mutate((tx) =>
-            tx.download.update({
-              where: { id: downloadId },
-              data,
-            })
-          );
-        } catch (error) {
-          // Never abort an active transfer for a transient progress DB write failure.
-          const now = Date.now();
-          if (now - lastProgressErrorLogAt >= 10_000) {
-            lastProgressErrorLogAt = now;
-            logger.warn("Download", "Transient progress write failed; continuing transfer", {
-              jobId: downloadId,
-              ...describeError(error),
-            });
-          }
-        }
-      },
-    });
-    lease.checkTransfer();
-    let stagedPath = artifact.path;
-    let extension = artifact.extension;
-    let convertedInput: string | undefined;
-    if (extension.toLowerCase() === ".mp4" && (await getContainer()) === "mkv") {
-      const convertedPath = path.join(tempJobDir, `${filename}.mkv`);
-      await assertNewOutputPath(convertedPath);
-      lease.checkTransfer();
-      await lease.mutate((tx) =>
-        tx.download.update({ where: { id: downloadId }, data: { status: "converting" } })
-      );
-      const { convertMp4ToMkv } = await import("./ffmpeg");
-      const conversion = await convertMp4ToMkv(stagedPath, convertedPath, undefined, lease.signal);
-      if (!conversion.success) {
-        await fs.unlink(stagedPath).catch(() => {});
-        await markAsFailed(downloadId, conversion.error || "Conversion failed", lease);
+      if (!download || download.status !== "queued" || isCancelled()) {
         return;
       }
-      convertedInput = stagedPath;
-      stagedPath = convertedPath;
-      extension = ".mkv";
-    }
+      const expectations = readPersistedJobSpec(download.mediaExpectations, download.url);
+      const source = downloadSource(download.url, expectations);
+      if (family && source.family !== family)
+        throw new SourceDownloadError("Queued source changed before transfer");
 
-    await correctAudioLanguage(stagedPath, tempJobDir, download.url, expectations, lease);
+      console.log(`[Download] Starting: ${download.title}`);
 
-    // Every backend converges on the same owned move and completion path.
-    const finalPath = path.join(completeJobDir, filename + extension);
-    lease.checkTransfer();
-    await moveIntoJobDir(
-      stagedPath,
-      finalPath,
-      tempJobDir,
-      downloadBasePath,
-      categoryDir,
-      completeJobDir
-    );
-    // Retain the original until moving its converted output actually succeeds.
-    if (convertedInput) await fs.unlink(convertedInput).catch(() => {});
-    const size = await completeDownload(downloadId, finalPath, lease);
-    const downloadTime = Math.floor((Date.now() - startTime) / 1000);
-    logger.info("Download", "Completed download", {
-      jobId: downloadId,
-      title: download.title,
-      sizeMb: Math.round(size / 1024 / 1024),
-      durationSec: downloadTime,
-    });
-    recordActivity({
-      category: "download",
-      type: "download.completed",
-      target: download.title,
-      durationMs: Date.now() - startTime,
-      outcome: "ok",
-    });
-  } catch (error) {
-    const summary = describeError(error);
-    if (error instanceof SourceDownloadError) {
-      failureMessage = error.message;
-      if (error.transferFailure) {
-        recordDecision("transfer", "transfer_failed", "unavailable");
-        logger.error("Download", "Transfer failure", {
-          jobId: downloadId,
-          jobRef: createHash("sha256").update(downloadId).digest("hex").slice(0, 16),
-          ...error.transferFailure,
+      // Mark as downloading (conditional on still queued so concurrent pause/delete wins cleanly)
+      const claimed = await lease.mutate((tx) =>
+        tx.download.updateMany({
+          where: { id: downloadId, status: "queued" },
+          data: { status: "downloading" },
+        })
+      );
+      if (claimed.count === 0 || isCancelled()) return;
+
+      // A job owns both staging and completed output, even if another job has
+      // the same public release title or a consumer removes an imported folder.
+      const downloadBasePath = await getDownloadBasePath();
+      const downloadTempPath = await getDownloadTempPath();
+      const categoryDir = categoryDirectory(
+        downloadBasePath,
+        publicDownloadCategory(download.category)
+      );
+      const jobDirName = jobDirectoryName(download.title, download.id);
+      tempJobDir = path.join(downloadTempPath, jobDirName);
+      completeJobDir = path.join(categoryDir, jobDirName);
+      const filename = safeReleaseName(download.title);
+      await ensureOwnedDirectory(downloadTempPath, tempJobDir);
+      await ensureOwnedDirectory(downloadBasePath, categoryDir);
+      await ensureOwnedDirectory(categoryDir, completeJobDir);
+
+      let selectedContainer: Promise<"mkv" | "mp4"> | undefined;
+      const getContainer = () =>
+        (selectedContainer ??= isMkvConversionEnabled().then((enabled) =>
+          enabled ? ("mkv" as const) : ("mp4" as const)
+        ));
+      // The validated durable payload selects its source; the worker stays source-agnostic.
+      let lastProgressErrorLogAt = 0;
+      const artifact = await transferSource(source, {
+        stagingDirectory: tempJobDir,
+        filename,
+        getContainer,
+        expectations,
+        signal: jobSignal,
+        onProgress: async (progress, downloadedBytes, totalBytes, speed) => {
+          if (lease.ownershipLost || jobSignal.aborted || isCancelled()) return;
+          const data = sanitizeProgressUpdate(progress, downloadedBytes, totalBytes, speed);
+          try {
+            await lease.mutate((tx) =>
+              tx.download.updateMany({
+                where: { id: downloadId, status: { in: ["downloading", "converting"] } },
+                data,
+              })
+            );
+          } catch (error) {
+            // Never abort an active transfer for a transient progress DB write failure.
+            const now = Date.now();
+            if (now - lastProgressErrorLogAt >= 10_000) {
+              lastProgressErrorLogAt = now;
+              logger.warn("Download", "Transient progress write failed; continuing transfer", {
+                jobId: downloadId,
+                ...describeError(error),
+              });
+            }
+          }
+        },
+      });
+      if (isCancelled()) {
+        await cleanupCancelledStagingDir(tempJobDir);
+        return;
+      }
+      lease.checkTransfer();
+      let stagedPath = artifact.path;
+      let extension = artifact.extension;
+      let convertedInput: string | undefined;
+      if (extension.toLowerCase() === ".mp4" && (await getContainer()) === "mkv") {
+        const convertedPath = path.join(tempJobDir, `${filename}.mkv`);
+        await assertNewOutputPath(convertedPath);
+        if (isCancelled()) {
+          await cleanupCancelledStagingDir(tempJobDir);
+          return;
+        }
+        lease.checkTransfer();
+        const markedConverting = await lease.mutate((tx) =>
+          tx.download.updateMany({
+            where: { id: downloadId, status: "downloading" },
+            data: { status: "converting" },
+          })
+        );
+        if (markedConverting.count === 0 || isCancelled()) {
+          await cleanupCancelledStagingDir(tempJobDir);
+          return;
+        }
+        const { convertMp4ToMkv } = await import("./ffmpeg");
+        const conversion = await convertMp4ToMkv(stagedPath, convertedPath, undefined, jobSignal);
+        if (isCancelled()) {
+          await cleanupCancelledStagingDir(tempJobDir);
+          return;
+        }
+        if (!conversion.success) {
+          await fs.unlink(stagedPath).catch(() => {});
+          await markAsFailed(downloadId, conversion.error || "Conversion failed", lease);
+          return;
+        }
+        convertedInput = stagedPath;
+        stagedPath = convertedPath;
+        extension = ".mkv";
+      }
+
+      if (isCancelled()) {
+        await cleanupCancelledStagingDir(tempJobDir);
+        return;
+      }
+      await correctAudioLanguage(
+        stagedPath,
+        tempJobDir,
+        download.url,
+        expectations,
+        lease,
+        jobSignal
+      );
+      if (isCancelled()) {
+        await cleanupCancelledStagingDir(tempJobDir);
+        return;
+      }
+
+      // Every backend converges on the same owned move and completion path.
+      const finalPath = path.join(completeJobDir, filename + extension);
+      lease.checkTransfer();
+      await moveIntoJobDir(
+        stagedPath,
+        finalPath,
+        tempJobDir,
+        downloadBasePath,
+        categoryDir,
+        completeJobDir
+      );
+      // Retain the original until moving its converted output actually succeeds.
+      if (convertedInput) await fs.unlink(convertedInput).catch(() => {});
+      const size = await completeDownload(downloadId, finalPath, lease);
+      const downloadTime = Math.floor((Date.now() - startTime) / 1000);
+      logger.info("Download", "Completed download", {
+        jobId: downloadId,
+        title: download.title,
+        sizeMb: Math.round(size / 1024 / 1024),
+        durationSec: downloadTime,
+      });
+      recordActivity({
+        category: "download",
+        type: "download.completed",
+        target: download.title,
+        durationMs: Date.now() - startTime,
+        outcome: "ok",
+      });
+    } catch (error) {
+      // Explicit user cancellation must clean staging files and never write a late "failed" row.
+      if (isCancelled()) {
+        await cleanupCancelledStagingDir(tempJobDir);
+        logger.info("Download", "Cancelled active download", { jobId: downloadId });
+        return;
+      }
+      const summary = describeError(error);
+      if (error instanceof SourceDownloadError) {
+        failureMessage = error.message;
+        if (error.transferFailure) {
+          recordDecision("transfer", "transfer_failed", "unavailable");
+          logger.error("Download", "Transfer failure", {
+            jobId: downloadId,
+            jobRef: createHash("sha256").update(downloadId).digest("hex").slice(0, 16),
+            ...error.transferFailure,
+          });
+        }
+      }
+      logger.error("Download", "Error processing download", {
+        jobId: downloadId,
+        ...summary,
+      });
+      recordActivity({
+        category: "download",
+        type: "download.failed",
+        target: downloadId,
+        durationMs: Date.now() - startTime,
+        outcome: "error",
+        errorCode: summary.code ?? summary.errorName,
+      });
+      await markAsFailed(
+        downloadId,
+        runtime.shuttingDown
+          ? "Worker interrupted; retry this job explicitly"
+          : (runtime.pendingFailures.get(downloadId) ?? failureMessage),
+        lease
+      );
+    } finally {
+      runtime.activeControllers.delete(downloadId);
+      runtime.cancelledJobs.delete(downloadId);
+      // Remove only empty directories owned by this job. A failed tool's
+      // unexpected leftovers remain visible for diagnosis, never swept broadly.
+      for (const directory of [tempJobDir, completeJobDir]) {
+        if (!directory) continue;
+        await fs.rmdir(directory).catch((error: NodeJS.ErrnoException) => {
+          if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code ?? "")) {
+            console.error("[Download] Could not remove empty job directory");
+          }
         });
       }
     }
-    logger.error("Download", "Error processing download", {
-      jobId: downloadId,
-      ...summary,
-    });
-    recordActivity({
-      category: "download",
-      type: "download.failed",
-      target: downloadId,
-      durationMs: Date.now() - startTime,
-      outcome: "error",
-      errorCode: summary.code ?? summary.errorName,
-    });
-    await markAsFailed(
-      downloadId,
-      runtime.shuttingDown
-        ? "Worker interrupted; retry this job explicitly"
-        : (runtime.pendingFailures.get(downloadId) ?? failureMessage),
-      lease
-    );
+  })();
+
+  runtime.activeWork.set(downloadId, run);
+  try {
+    await run;
   } finally {
-    // Remove only empty directories owned by this job. A failed tool's
-    // unexpected leftovers remain visible for diagnosis, never swept broadly.
-    for (const directory of [tempJobDir, completeJobDir]) {
-      if (!directory) continue;
-      await fs.rmdir(directory).catch((error: NodeJS.ErrnoException) => {
-        if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code ?? "")) {
-          console.error("[Download] Could not remove empty job directory");
-        }
-      });
+    if (runtime.activeWork.get(downloadId) === run) {
+      runtime.activeWork.delete(downloadId);
     }
   }
 }
