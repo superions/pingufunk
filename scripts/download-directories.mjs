@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { resolveDatabaseConfig } from "./database-config.mjs";
+import { createDatabaseClient } from "./create-prisma-client.mjs";
 
 function ownedPaths(base, temporary) {
   const paths = [...new Set([base, temporary].map((value) => path.resolve(value)))];
@@ -72,12 +72,7 @@ export async function checkDownloadDirectories(base, temporary) {
 }
 
 async function configuredPaths() {
-  const config = resolveDatabaseConfig();
-  const { PrismaClient } =
-    config.provider === "sqlite"
-      ? await import("../generated/sqlite/index.js")
-      : await import("@prisma/client");
-  const db = new PrismaClient({ log: [], datasourceUrl: config.url });
+  const { client: db } = createDatabaseClient();
   try {
     const row = await db.config.findUnique({ where: { key: "download.path" } });
     const base =

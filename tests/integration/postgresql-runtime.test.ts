@@ -1,7 +1,7 @@
 import { afterAll, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
@@ -25,7 +25,7 @@ if (!safe) throw new Error("A loopback disposable pingufunk_qa database is requi
 afterAll(async () => {
   vi.unstubAllEnvs();
   process.env.DATABASE_URL = testUrl;
-  const cleanup = new PrismaClient({ log: [] });
+  const cleanup = createPostgresqlClient({ url: testUrl });
   try {
     await cleanup.migrationCheckpoint.deleteMany({ where: { key: "first_application_write" } });
   } finally {
@@ -50,7 +50,7 @@ it("reads in maintenance and blocks model/transaction writes before PG mutation"
   expect(localStart.status === 0).toBe(true);
   const { prisma } = await import("@/lib/db");
   const key = `qa-${randomUUID()}`;
-  const pg = new PrismaClient({ log: [], datasourceUrl: testUrl });
+  const pg = createPostgresqlClient({ url: testUrl });
   try {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(
       new Error("External network forbidden in PG gate")

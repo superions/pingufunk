@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient as PostgresqlClient } from "@prisma/client";
+import { Prisma, type PrismaClient as PostgresqlClient } from "../../generated/postgresql/client";
 import { prisma } from "@/lib/db";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import {

@@ -82,11 +82,11 @@ function expectedNzb(filename, expected, sourceUrl) {
 }
 function readJob(id) {
   // Inspect persisted facts inside this owned image; never emit a URL or raw diagnostics.
-  const code = `const pg=process.env.DATABASE_PROVIDER==='postgresql'; const {PrismaClient}=require(pg?'@prisma/client':'./generated/sqlite'); const db=new PrismaClient({log:[]}); (async()=>{try{const row=await db.download.findUniqueOrThrow({where:{id:process.argv[1]}});console.log(JSON.stringify({status:row.status,expectations:row.mediaExpectations,validation:row.mediaValidation,category:row.category,filePath:row.filePath}));}finally{await db.$disconnect();}})().catch(error=>{const code=/^P\\d{4}$/.test(error?.code??'')?error.code:(error?.name||'UnknownError').replace(/[^A-Za-z0-9_.-]/g,'');console.error('Owned database read failed: '+code);process.exitCode=1});`;
+  const code = `const { createDatabaseClient } = await import('./scripts/create-prisma-client.mjs'); const { client: db } = createDatabaseClient(); try { const row = await db.download.findUniqueOrThrow({ where: { id: process.argv[1] } }); console.log(JSON.stringify({ status: row.status, expectations: row.mediaExpectations, validation: row.mediaValidation, category: row.category, filePath: row.filePath })); } catch (error) { const code = /^P\\d{4}$/.test(error?.code ?? '') ? error.code : (error?.name || 'UnknownError').replace(/[^A-Za-z0-9_.-]/g, ''); console.error('Owned database read failed: ' + code); process.exitCode = 1; } finally { await db.$disconnect(); }`;
   let lastError;
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
-      return JSON.parse(run(["exec", container, "node", "-e", code, id]));
+      return JSON.parse(run(["exec", container, "node", "--input-type=module", "-e", code, id]));
     } catch (error) {
       lastError = error;
       if (attempt < 4 && !/container-stopped|P2025/.test(String(error?.message))) {

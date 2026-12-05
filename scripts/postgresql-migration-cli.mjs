@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "./create-prisma-client.mjs";
 import { DatabaseSync } from "node:sqlite";
 import { importSnapshot } from "./postgresql-import.mjs";
 import { assertConnectedTarget } from "./postgresql-preflight.mjs";
@@ -76,7 +76,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const report = await importSnapshot({ ...options, verifyOnly: options.action !== "import" });
       let adjustedSequences = null;
       if (options.action === "sequences") {
-        const pg = new PrismaClient({ log: [] });
+        const pg = createPostgresqlClient({ url: process.env.DATABASE_URL });
         const sqlite = new DatabaseSync(options.snapshotPath, {
           readOnly: true,
           readBigInts: true,

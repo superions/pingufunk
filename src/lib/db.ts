@@ -1,7 +1,7 @@
-import { PrismaClient as PostgresqlClient } from "@prisma/client";
-import { PrismaClient as SqliteClient } from "../../generated/sqlite";
+import type { PrismaClient as SqliteClient } from "../../generated/sqlite/client";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
+import { createPostgresqlClient, createSqliteClient } from "../../scripts/create-prisma-client.mjs";
 import { createHash } from "node:crypto";
 
 function configuration() {
@@ -31,16 +31,11 @@ let checkpointPersisted = false;
 let checkpointPending: Promise<void> | null = null;
 
 function createClient() {
-  const pg =
-    config.provider === "postgresql"
-      ? new PostgresqlClient({ log: [], datasourceUrl: config.url })
-      : null;
+  const pg = config.provider === "postgresql" ? createPostgresqlClient({ url: config.url }) : null;
   // Only shared application models are exposed. Generated DMMF parity and
   // real CRUD tests protect this structural boundary; the PG checkpoint stays
   // private to its owner and cannot be called against SQLite.
-  const base = pg
-    ? (pg as unknown as SqliteClient)
-    : new SqliteClient({ log: [], datasourceUrl: config.url });
+  const base = pg ? (pg as unknown as SqliteClient) : createSqliteClient({ url: config.url });
   async function ensureFirstWriteCheckpoint(): Promise<void> {
     if (!pg || checkpointPersisted) return;
     if (!checkpointPending) {

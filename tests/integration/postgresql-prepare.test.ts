@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ it("prepares only an empty owned schema and never deploys into foreign or writte
   vi.stubEnv("DATABASE_URL", url.href);
   vi.stubEnv("DATABASE_URL_FILE", undefined);
   const dir = mkdtempSync(join(tmpdir(), "pingufunk-prepare-"));
-  const pg = new PrismaClient({ datasourceUrl: url.href, log: [] });
+  const pg = createPostgresqlClient({ url: url.href });
   try {
     const source = join(dir, "source.sqlite");
     createSmokeSource(source);

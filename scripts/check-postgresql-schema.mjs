@@ -1,4 +1,4 @@
-import { PrismaClient, Prisma } from "@prisma/client";
+import { createPostgresqlClient, readGeneratedDmmf } from "./create-prisma-client.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { dirname, resolve } from "node:path";
@@ -37,7 +37,8 @@ export async function validatePostgresqlLedger(prisma) {
 
 /** Read-only catalog validation; a correct ledger alone does not exclude drift. */
 export async function validatePostgresqlStructure(pg) {
-  const models = Prisma.dmmf.datamodel.models;
+  const dmmf = readGeneratedDmmf("postgresql");
+  const models = dmmf.datamodel.models;
   const tables = await pg.$queryRaw`
     SELECT c.relname AS name, c.relkind::text AS kind, c.relrowsecurity AS rls,
       EXISTS(SELECT 1 FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal) AS triggers,
@@ -183,22 +184,13 @@ export async function validatePostgresqlStructure(pg) {
         columns: [field.name],
       });
   }
-  let owner;
-  const schema = readFileSync(
-    resolve(dirname(fileURLToPath(import.meta.url)), "../prisma/schema.prisma"),
-    "utf8"
-  );
-  for (const line of schema.split("\n")) {
-    const model = /^model (\w+) \{/.exec(line);
-    if (model) owner = model[1];
-    const index = /^\s*@@index\(\[([\w, ]+)\]/.exec(line);
-    if (index)
-      expectedIndexes.push({
-        table_name: owner,
-        unique: false,
-        primary: false,
-        columns: index[1].split(",").map((field) => field.trim()),
-      });
+  for (const index of (dmmf.datamodel.indexes ?? []).filter((item) => item.type === "normal")) {
+    expectedIndexes.push({
+      table_name: index.model,
+      unique: false,
+      primary: false,
+      columns: index.fields.map((field) => field.name),
+    });
   }
   const canonical = (items) =>
     items
@@ -268,7 +260,7 @@ export async function validatePostgresqlStructure(pg) {
 }
 
 export async function checkPostgresqlSchema() {
-  const prisma = new PrismaClient({ log: [] });
+  const prisma = createPostgresqlClient();
   try {
     await validatePostgresqlLedger(prisma);
     await validatePostgresqlStructure(prisma);

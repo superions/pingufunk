@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 import { expect, it } from "vitest";
 import { createSnapshot } from "../../scripts/postgresql-snapshot.mjs";
 import { importSnapshot } from "../../scripts/postgresql-import.mjs";
@@ -40,7 +40,7 @@ for (const sourceVariant of ["bootstrap", "current"] as const) {
       const sourcePath = join(dir, "source.sqlite");
       const sqlite = new DatabaseSync(sourcePath);
       let sqliteOpen = true;
-      const pg = new PrismaClient({ log: [] });
+      const pg = createPostgresqlClient({ url });
       let generatedId: number | null = null;
       try {
         if (sourceVariant === "bootstrap")
@@ -180,7 +180,7 @@ for (const sourceVariant of ["bootstrap", "current"] as const) {
         const otherUrl = new URL(url!);
         otherUrl.searchParams.set("schema", "p11_other_target");
         process.env.DATABASE_URL = otherUrl.href;
-        const other = new PrismaClient({ datasourceUrl: otherUrl.href, log: [] });
+        const other = createPostgresqlClient({ url: otherUrl.href });
         try {
           await expect(importSnapshot({ ...args, verifyOnly: true })).rejects.toThrow(
             "Migration manifest does not match this run"
@@ -264,7 +264,7 @@ for (const sourceVariant of ["bootstrap", "current"] as const) {
 
 it("resets an empty owned sequence to its actual start value", async () => {
   process.env.DATABASE_URL = url;
-  const pg = new PrismaClient({ log: [] });
+  const pg = createPostgresqlClient({ url });
   try {
     expect(await pg.tvdbEpisode.count()).toBe(0);
     expect((await synchronizeOwnedSequences(pg)).adjustedSequences).toBe(1);
@@ -286,7 +286,7 @@ it("resets an empty owned sequence to its actual start value", async () => {
 it("does not reuse deleted SQLite IDs after a PostgreSQL cutover", async () => {
   process.env.DATABASE_URL = url;
   const sqlite = new DatabaseSync(":memory:", { readBigInts: true });
-  const pg = new PrismaClient({ log: [] });
+  const pg = createPostgresqlClient({ url });
   try {
     sqlite.exec(
       'CREATE TABLE "TvdbEpisode" (id INTEGER PRIMARY KEY AUTOINCREMENT); INSERT INTO "TvdbEpisode" VALUES (1000); DELETE FROM "TvdbEpisode"'

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "./create-prisma-client.mjs";
 import {
   inspectLocation,
   inspectSource,
@@ -48,7 +48,7 @@ export async function importSnapshot({
   const target = await inspectTarget(database, role, host, requireTls);
 
   const sqlite = new DatabaseSync(snapshotPath, { readOnly: true, readBigInts: true });
-  const pg = new PrismaClient({ log: [] });
+  const pg = createPostgresqlClient({ url: process.env.DATABASE_URL });
   try {
     sqlite.exec("PRAGMA query_only=ON");
     sqlite.exec("BEGIN");
@@ -74,6 +74,7 @@ export async function importSnapshot({
       "check-postgresql-schema.mjs",
       "postgresql-prepare.mjs",
       "postgresql-transport.mjs",
+      "create-prisma-client.mjs",
     ];
     const importerVersion = createHash("sha256")
       .update(scriptNames.map((name) => readFileSync(resolve(scriptRoot, name))).join("\n"))

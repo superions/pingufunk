@@ -28,6 +28,7 @@ export const PROTECTED_RUNTIME_SCRIPTS = [
   "scripts/check-database-schema.mjs",
   "scripts/check-postgresql-schema.mjs",
   "scripts/check-sqlite-schema.mjs",
+  "scripts/create-prisma-client.mjs",
   "scripts/database-config.mjs",
   "scripts/database-migrate.mjs",
   "scripts/download-directories.mjs",

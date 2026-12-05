@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 import { expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -39,7 +39,7 @@ it("fails closed on an owned PG outage and reconnects without SQLite or maintena
   const { prisma, databaseProvider } = await import("@/lib/db");
   const { GET } = await import("@/app/api/system/route");
   const { GET: health } = await import("@/app/api/health/route");
-  const inspection = new PrismaClient({ datasourceUrl: url.href, log: [] });
+  const inspection = createPostgresqlClient({ url: url.href });
   const { acquireWorkerLease } = await import("@/server/worker-lease");
   const sqlite = path.resolve("prisma/data/rundfunkarr.db");
   const fingerprint = () =>

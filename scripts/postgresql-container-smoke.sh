@@ -167,8 +167,8 @@ printf '%s' "$preflight_report" | SMOKE_PREFLIGHT_VARIANT="$SOURCE_VARIANT" node
   let input=""; process.stdin.on("data",chunk=>input+=chunk);
   process.stdin.on("end",()=>{
     const report=JSON.parse(input);
-    if(report.version!==2 || !/^6\.\d+\.\d+$/.test(expectedClient) || report.prismaClient!==expectedClient ||
-       Number(report.node.slice(1).split(".")[0])<24 ||
+    if(report.version!==2 || !/^7\.\d+\.\d+$/.test(expectedClient) || report.prismaClient!==expectedClient ||
+       Number(report.node.slice(1).split(".")[0])<26 ||
        report.target.schemaState!=="validated" || report.target.tls!==true ||
        Object.entries(report.source.counts).some(([model,value])=>value!==(model==="EnqueueIntent" && process.env.SMOKE_PREFLIGHT_VARIANT==="bootstrap" ? "0" : "1"))) process.exit(1);
   });

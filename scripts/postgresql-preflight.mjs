@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { lstatSync, accessSync, statfsSync, constants } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PrismaClient, Prisma } from "@prisma/client";
+import { createPostgresqlClient, PostgresqlPrisma as Prisma } from "./create-prisma-client.mjs";
 import { postgresqlRequiresTls } from "./postgresql-transport.mjs";
 import { resolveDatabaseConfig } from "./database-config.mjs";
 import {
@@ -343,7 +343,7 @@ export async function inspectTarget(
     fail("PostgreSQL URL unavailable");
   }
   if (configuredHost !== expectedHost) fail("Unexpected PostgreSQL endpoint host");
-  const prisma = new PrismaClient({ log: [] });
+  const prisma = createPostgresqlClient({ url: process.env.DATABASE_URL });
   try {
     const target = await readTargetMetadata(prisma);
     const metadata = assertTargetMetadata(target, expectedDatabase, expectedRole, requireTls);

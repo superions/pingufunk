@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 import { readdirSync, readFileSync } from "node:fs";
 import { validatePostgresqlStructure } from "../../scripts/check-postgresql-schema.mjs";
 
@@ -18,7 +18,7 @@ if (
 url.searchParams.set("schema", "p07_identity");
 it("migrates populated PostgreSQL rules without changing IDs or payloads", async () => {
   // The harness owns this isolated schema, never public or an existing installation.
-  const pg = new PrismaClient({ datasourceUrl: url!.href, log: [] });
+  const pg = createPostgresqlClient({ url: url!.href });
   try {
     for (const name of ["20260930000000_postgresql_baseline", "20260930001000_write_boundary"]) {
       for (const statement of readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8")

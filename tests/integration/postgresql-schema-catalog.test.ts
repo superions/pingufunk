@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 
 const required = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
 const testUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
@@ -20,7 +20,7 @@ if (!safe) throw new Error("A loopback disposable pingufunk_qa database is requi
 
 it("checks the applied PostgreSQL catalog, types and relationships", async () => {
   process.env.DATABASE_URL = testUrl;
-  const pg = new PrismaClient({ log: [] });
+  const pg = createPostgresqlClient({ url: testUrl });
   try {
     const columns = await pg.$queryRaw<
       Array<{
@@ -67,7 +67,7 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     expect(indexes.map((item) => item.indexname)).not.toContain("GeneratedRuleset_topic_key");
     expect(indexes.map((item) => item.indexname)).toContain("TopicCategory_topic_key");
     const foreignKeys = await pg.$queryRaw<Array<{ conname: string; confdeltype: string }>>`
-      SELECT conname, confdeltype FROM pg_constraint
+      SELECT conname, confdeltype::text AS confdeltype FROM pg_constraint
       WHERE conrelid = '"TvdbEpisode"'::regclass AND contype = 'f'
     `;
     expect(foreignKeys).toEqual(

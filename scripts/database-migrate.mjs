@@ -20,8 +20,8 @@ try {
     }
   }
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const schema =
-    config.provider === "sqlite" ? "prisma/legacy/sqlite/schema.prisma" : "prisma/schema.prisma";
+  const configPath =
+    config.provider === "sqlite" ? "prisma/legacy/sqlite/prisma.config.ts" : "prisma.config.ts";
   // One-shot versioned DDL; URLs stay in the child environment. Prisma
   // diagnostics can include endpoints and must not reach the operator log.
   const env = { ...process.env, DATABASE_URL: config.url };
@@ -32,8 +32,8 @@ try {
       resolve(root, "node_modules/prisma/build/index.js"),
       "migrate",
       "deploy",
-      "--schema",
-      resolve(root, schema),
+      "--config",
+      resolve(root, configPath),
     ],
     { cwd: root, env, encoding: "utf8", timeout: 120_000 }
   );

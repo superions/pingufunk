@@ -92,11 +92,15 @@ async function command(body) {
 }
 function jobs() {
   load(root);
-  const code = String.raw`const fs=require('node:fs'),crypto=require('node:crypto'),{PrismaClient}=require(process.env.DATABASE_PROVIDER==='postgresql'?'@prisma/client':'./generated/sqlite');
+  const code = String.raw`import fs from 'node:fs';
+import crypto from 'node:crypto';
+import { createDatabaseClient } from './scripts/create-prisma-client.mjs';
 if(process.env.PINGUFUNK_ARR_QA_PROGRAMME!=='1'||!/^\d+-\d+$/.test(process.env.PINGUFUNK_MEDIA_QA_OWNER??''))throw Error('Owned programme runtime required');
-const db=new PrismaClient({log:[]}),json=x=>JSON.stringify(x,(_k,v)=>typeof v==='bigint'?String(v):v),hash=x=>crypto.createHash('sha256').update(json(x)).digest('hex');
-(async()=>{try{const rows=await db.download.findMany({orderBy:{id:'asc'}}),config=await db.config.findMany({where:{NOT:{key:{startsWith:'internal.'}}},orderBy:{key:'asc'}}),receipts=await db.enqueueIntent.findMany({orderBy:{id:'asc'}});console.log(json({jobs:rows.map(row=>{let file=null;if(row.filePath&&fs.existsSync(row.filePath)){const s=fs.lstatSync(row.filePath);file={regular:s.isFile(),size:s.size,inode:s.ino,mtime:s.mtimeMs,hash:crypto.createHash('sha256').update(fs.readFileSync(row.filePath)).digest('hex')}}return {id:row.id,status:row.status,category:row.category,title:row.title,filePath:row.filePath,expected:row.mediaExpectations&&JSON.parse(row.mediaExpectations),rowHash:hash(row),file,inputHash:hash([row.id,row.createdAt,row.url,row.title,row.category,row.mediaExpectations])}}),settingsHash:hash(config),receiptsHash:hash(receipts),receipts:receipts.length}));}finally{await db.$disconnect()}})().catch(()=>process.exitCode=1);`;
-  return JSON.parse(docker(["exec", manifest.apps.pingufunk.name, "node", "-e", code]));
+const {client:db}=createDatabaseClient(),json=x=>JSON.stringify(x,(_k,v)=>typeof v==='bigint'?String(v):v),hash=x=>crypto.createHash('sha256').update(json(x)).digest('hex');
+try{const rows=await db.download.findMany({orderBy:{id:'asc'}}),config=await db.config.findMany({where:{NOT:{key:{startsWith:'internal.'}}},orderBy:{key:'asc'}}),receipts=await db.enqueueIntent.findMany({orderBy:{id:'asc'}});console.log(json({jobs:rows.map(row=>{let file=null;if(row.filePath&&fs.existsSync(row.filePath)){const s=fs.lstatSync(row.filePath);file={regular:s.isFile(),size:s.size,inode:s.ino,mtime:s.mtimeMs,hash:crypto.createHash('sha256').update(fs.readFileSync(row.filePath)).digest('hex')}}return {id:row.id,status:row.status,category:row.category,title:row.title,filePath:row.filePath,expected:row.mediaExpectations&&JSON.parse(row.mediaExpectations),rowHash:hash(row),file,inputHash:hash([row.id,row.createdAt,row.url,row.title,row.category,row.mediaExpectations])}}),settingsHash:hash(config),receiptsHash:hash(receipts),receipts:receipts.length}));}catch{process.exitCode=1}finally{await db.$disconnect()}`;
+  return JSON.parse(
+    docker(["exec", manifest.apps.pingufunk.name, "node", "--input-type=module", "-e", code])
+  );
 }
 async function replaceRuntime(image) {
   load(root);

@@ -1,10 +1,15 @@
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../generated/postgresql"
+}
+
+generator dmmf {
+  provider = "node scripts/generate-database-clients.mjs --emit-dmmf"
+  output   = "../generated/postgresql/dmmf.json"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model TvdbSeries {

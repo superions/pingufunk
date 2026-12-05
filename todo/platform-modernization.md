@@ -410,7 +410,7 @@ TypeScript-Client von Prisma `7.10.1` mit expliziten Driver Adapters für beide
 gleichwertigen Backends (PostgreSQL 18 & SQLite) — strikt isoliert als eigener
 Meilenstein.
 
-- [ ] **M4.1 — Prisma `7.10.1` (`prisma-client`), `prisma.config.ts`, Driver Adapters (`@prisma/adapter-pg`, `@prisma/adapter-better-sqlite3`) und gemeinsame Client-Factory einführen.**
+- [x] **M4.1 — Prisma `7.10.1` (`prisma-client`), `prisma.config.ts`, Driver Adapters (`@prisma/adapter-pg`, `@prisma/adapter-better-sqlite3`) und gemeinsame Client-Factory einführen.**
       Voraussetzung: `M3.3` (stabiler Node-26-/Yarn-4-/TS-7-/Next-16.5-Stand).
       Owner (vollständige Consumer-Liste ab `50d9e1b`): - Schema & Konfiguration: `prisma/schema.prisma`,
       `prisma/legacy/sqlite/schema.prisma`, neu `prisma.config.ts`,

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "../../scripts/create-prisma-client.mjs";
 
 const required = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
 const testUrl = process.env.PINGUFUNK_TEST_DENIED_URL;
@@ -25,7 +25,7 @@ it("fails closed when the durable first-write checkpoint cannot be saved", async
   vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
   const { prisma } = await import("@/lib/db");
   const key = `qa-denied-${randomUUID()}`;
-  const pg = new PrismaClient({ log: [], datasourceUrl: testUrl });
+  const pg = createPostgresqlClient({ url: testUrl });
   try {
     expect(await pg.migrationCheckpoint.count()).toBe(0);
     await expect(prisma.config.create({ data: { key, value: "never-written" } })).rejects.toThrow();

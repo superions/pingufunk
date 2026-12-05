@@ -1,13 +1,36 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { Prisma as PgPrisma } from "@prisma/client";
-import { Prisma as SqlitePrisma } from "../../generated/sqlite";
+import { Prisma as PgPrisma } from "../../generated/postgresql/client";
+import { Prisma as SqlitePrisma } from "../../generated/sqlite/client";
+import { readGeneratedDmmf } from "../../scripts/create-prisma-client.mjs";
 
 const PG_ONLY_MODELS = new Set(["MigrationCheckpoint", "CatalogueItem", "CatalogueSyncState"]);
 
+interface DmmfField {
+  name: string;
+  type: string;
+  kind: string;
+  isId: boolean;
+  isList: boolean;
+  isRequired: boolean;
+  isUnique: boolean;
+  default?: unknown;
+  relationFromFields?: string[];
+  relationToFields?: string[];
+  relationOnDelete?: string;
+}
+
+interface DmmfModel {
+  name: string;
+  uniqueFields: string[][];
+  fields: DmmfField[];
+}
+
 it("keeps generated domain contracts equal across both clients", () => {
-  const domain = (models: typeof PgPrisma.dmmf.datamodel.models) =>
+  const pgDmmf = readGeneratedDmmf("postgresql") as { datamodel: { models: DmmfModel[] } };
+  const sqliteDmmf = readGeneratedDmmf("sqlite") as { datamodel: { models: DmmfModel[] } };
+  const domain = (models: DmmfModel[]) =>
     models
       .filter((model) => !PG_ONLY_MODELS.has(model.name))
       .map((model) => ({
@@ -27,10 +50,15 @@ it("keeps generated domain contracts equal across both clients", () => {
           relationOnDelete: field.relationOnDelete,
         })),
       }));
-  expect(domain(SqlitePrisma.dmmf.datamodel.models)).toEqual(
-    domain(PgPrisma.dmmf.datamodel.models)
+  expect(domain(sqliteDmmf.datamodel.models)).toEqual(domain(pgDmmf.datamodel.models));
+  expect(sqliteDmmf.datamodel.models).toHaveLength(12);
+  expect(pgDmmf.datamodel.models).toHaveLength(15);
+  expect(Object.keys(SqlitePrisma.ModelName).sort()).toEqual(
+    sqliteDmmf.datamodel.models.map((m) => m.name).sort()
   );
-  expect(SqlitePrisma.dmmf.datamodel.models).toHaveLength(12);
+  expect(Object.keys(PgPrisma.ModelName).sort()).toEqual(
+    pgDmmf.datamodel.models.map((m) => m.name).sort()
+  );
 });
 
 function modelNames(schema: string): string[] {

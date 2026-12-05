@@ -1,5 +1,5 @@
 import { prisma, databaseProvider } from "@/lib/db";
-import type { Prisma } from "../../generated/sqlite";
+import type { Prisma } from "../../generated/sqlite/client";
 import { allDownloads, type DownloadRead } from "@/lib/download-read";
 import { createHash, randomUUID } from "crypto";
 import { createEnqueueIntent } from "./enqueue-intent";

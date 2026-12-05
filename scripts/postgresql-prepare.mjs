@@ -3,7 +3,7 @@ import { lstatSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PrismaClient } from "@prisma/client";
+import { createPostgresqlClient } from "./create-prisma-client.mjs";
 import { inspectSource, inspectTarget, assertConnectedTarget } from "./postgresql-preflight.mjs";
 import { hashSnapshotFile } from "./postgresql-import.mjs";
 import { importOrder } from "./postgresql-row-transform.mjs";
@@ -50,7 +50,7 @@ export async function preparePostgresqlTarget({
   // Identity, supported server, primary, chosen transport, role and schema are checked
   // before invoking DDL. No superuser provisioning or credential creation here.
   const target = await inspectTarget(database, role, host, requireTls);
-  const pg = new PrismaClient({ log: [] });
+  const pg = createPostgresqlClient({ url: process.env.DATABASE_URL });
   let prepared = false;
   try {
     const assertEmpty = () =>

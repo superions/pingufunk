@@ -72,6 +72,7 @@ README.md
 scripts/*
 !scripts/resolve-database-url.mjs
 !scripts/database-config.mjs
+!scripts/create-prisma-client.mjs
 !scripts/database-migrate.mjs
 !scripts/load-database-environment.mjs
 !scripts/generate-database-clients.mjs

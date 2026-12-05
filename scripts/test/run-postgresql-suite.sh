@@ -70,13 +70,13 @@ for database in pingufunk_qa pingufunk_qa_fresh; do
   docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
     -c "CREATE DATABASE ${database}" >/dev/null
   DATABASE_URL="postgresql://postgres:${CI_PG_PASSWORD}@127.0.0.1:${port}/${database}" \
-    node node_modules/prisma/build/index.js migrate deploy
+    node node_modules/prisma/build/index.js migrate deploy --config prisma.config.ts
 done
 
 docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_qa_fresh \
   -c 'CREATE SCHEMA p11_other_target' >/dev/null
 DATABASE_URL="postgresql://postgres:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa_fresh?schema=p11_other_target" \
-  node node_modules/prisma/build/index.js migrate deploy
+  node node_modules/prisma/build/index.js migrate deploy --config prisma.config.ts
 docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_qa_fresh \
   -c 'GRANT USAGE ON SCHEMA p11_other_target TO pingufunk_qa_import' \
   -c 'GRANT SELECT ON ALL TABLES IN SCHEMA p11_other_target TO pingufunk_qa_import' >/dev/null
@@ -141,7 +141,7 @@ PINGUFUNK_REQUIRE_PG_TESTS=1 \
 
 # Pause only this harness-owned container, after the parallel CRUD suites finish.
 DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa?schema=p15_reconnect" \
-  node node_modules/prisma/build/index.js migrate deploy
+  node node_modules/prisma/build/index.js migrate deploy --config prisma.config.ts
 PINGUFUNK_REQUIRE_PG_RECONNECT_TESTS=1 \
   PINGUFUNK_TEST_RECONNECT_CONTAINER="$CI_PG_CONTAINER" \
   PINGUFUNK_TEST_DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa?schema=p15_reconnect" \
