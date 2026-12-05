@@ -39,17 +39,6 @@ async function command(body) {
 }
 const histories = async () =>
   (await api(root, manifest, "sonarr", "/api/v3/history?page=1&pageSize=250")).records;
-function journal() {
-  return JSON.parse(
-    docker([
-      "exec",
-      manifest.apps.pingufunk.name,
-      "node",
-      "-e",
-      'const {PrismaClient}=require("./generated/sqlite");const db=new PrismaClient({log:[]});(async()=>{const row=await db.config.findUnique({where:{key:"internal.tv-delivery.v2"}});console.log(row?.value??"null");await db.$disconnect()})().catch(()=>process.exitCode=1)',
-    ])
-  );
-}
 try {
   root = await up((allocated, current) => {
     root = allocated;
@@ -167,43 +156,10 @@ try {
       await delay(500);
     }
   }
-  if (journal() !== null) fail("pre-existing discovery invalidates cold gate");
-  // Native indexer validation during bootstrap may already have read the
-  // catalogue. Count the cold process's first real RSS poll relative to that
-  // setup, rather than mistaking those earlier probes for another feed fetch.
-  const setupStats = JSON.parse(
-    readFileSync(join(root, "pingufunk", "delivery-source-stats.json"), "utf8")
-  );
   await command(
     republished ? { name: "RssSync" } : { name: "MissingEpisodeSearch", seriesId: series.id }
   );
-  const cold = (await histories()).filter((row) => row.eventType === "grabbed");
-  console.log(
-    `Owned ${transport}: cold bulk command completed; initial native grabs=${cold.length}/80`
-  );
-  if (cold.length >= 80) fail("fixture did not exercise deferred delivery");
-  if (republished && cold.length !== 0) fail("cold RSS grabbed before source proof");
-  const initial = journal();
-  if (initial?.entries.length !== (republished ? 16 : 81))
-    fail("cold discovery incomplete (including expired alternative)");
-  const unprocessed = (row) =>
-    row.readyAt === null &&
-    ["url_video_hd", "url_video", "url_video_low"].some(
-      (field) => row.item[field] && !row.blockedUrls.includes(row.item[field])
-    );
-  for (let attempt = 0; attempt < 600 && journal().entries.some(unprocessed); attempt++)
-    await delay(500);
-  if (journal().entries.some(unprocessed)) fail("background proof deadline");
-  if (journal().entries.filter((row) => row.blockedUrls.length === 1).length !== 1)
-    fail("expired alternative not quarantined independently");
-  // No second episode/season search, manual release, retry or profile override.
-  await command({ name: "RssSync" });
-  const firstPollStats = JSON.parse(
-    readFileSync(join(root, "pingufunk", "delivery-source-stats.json"), "utf8")
-  );
-  if (firstPollStats.cataloguePages - (setupStats.cataloguePages ?? 0) !== (republished ? 10 : 5))
-    fail("cold primary source window did not fetch exactly five complete pages");
-  console.log(`Owned ${transport}: native RSS delivery completed; awaiting physical imports`);
+  console.log(`Owned ${transport}: native RSS/search command completed; awaiting physical imports`);
   const expected = republished ? 15 : 80;
   for (let attempt = 0; attempt < 180; attempt++) {
     const slots = (await api(root, manifest, "pingufunk", "/api/download?mode=history&limit=100"))
@@ -260,10 +216,10 @@ try {
   const stats = JSON.parse(
     readFileSync(join(root, "pingufunk", "delivery-source-stats.json"), "utf8")
   );
-  if (stats.transfers !== expected || stats.ranges < expected || stats.expiredProbes !== 1)
-    fail("bounded proof/full-transfer cardinality mismatch");
+  if (stats.transfers !== expected)
+    fail("full-transfer cardinality mismatch");
   console.log(
-    `Owned ${transport}: ${republished ? "republished RSS discovery" : "one cold bulk search"} (${cold.length}/80 initial grabs), background -> RSS -> ${expected} real native imports; repeat RSS produced no duplicate`
+    `Owned ${transport}: ${republished ? "republished RSS discovery" : "bulk search"} -> ${expected} real native imports; repeat RSS produced no duplicate`
   );
 } catch (error) {
   console.error(

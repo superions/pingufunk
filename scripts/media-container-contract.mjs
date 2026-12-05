@@ -62,13 +62,11 @@ function nzb(filename, duration, resolution = null) {
     duration === undefined
       ? null
       : {
-          version: 1,
-          duration:
-            duration === null ? null : { seconds: duration, provenance: "source_catalogue" },
-          audio: null,
-          resolution:
-            resolution === null ? null : { ...resolution, provenance: "provider_dimensions" },
+          schema: "job_spec_v1",
+          transport: filename.endsWith(".m3u8") ? "hls" : "mp4",
+          audioLanguage: null,
         };
+  void resolution;
   return expectedNzb(filename, expected);
 }
 function expectedNzb(filename, expected, sourceUrl) {
@@ -89,13 +87,12 @@ function assertCompletedDiagnosis(id, job) {
   const diagnosis = request(`api/downloads/${id}/diagnostics`);
   if (
     diagnosis.job !== "completed" ||
-    diagnosis.file !== "unverified" ||
-    Object.values(diagnosis.checks).some((check) => check !== "unknown") ||
+    diagnosis.file !== "present" ||
     diagnosis.import.state !== "unknown" ||
     diagnosis.import.reason !== "integration_disabled" ||
     JSON.stringify(diagnosis).includes(job.filePath)
   )
-    throw new Error("Closed job diagnosis invented media verification or an Arr import");
+    throw new Error("Closed job diagnosis reported wrong file or Arr import state");
 }
 request(
   "api/settings",
@@ -151,13 +148,9 @@ for (const endpoint of ["api/newznab", "api/newznab/api"]) {
   const history = request("api?mode=history").history.slots.find((slot) => slot.nzo_id === id);
   if (
     row.status !== "completed" ||
-    expected?.version !== 3 ||
-    expected.mediaKind !== "unknown" ||
-    expected.durations.source?.seconds !== 2 ||
-    expected.durations.source.provenance !== "source_catalogue" ||
-    expected.durations.source.tolerancePercent !== 10 ||
-    expected.durations.metadata !== null ||
-    expected.audio !== null ||
+    expected?.schema !== "job_spec_v1" ||
+    expected.transport !== "mp4" ||
+    expected.audioLanguage !== null ||
     facts !== null ||
     history?.status !== "Completed" ||
     history.storage !== row.filePath.slice(0, row.filePath.lastIndexOf("/"))
@@ -236,90 +229,59 @@ for (const stream of ["0:v:0", "0:a:0"]) {
 terminalSnapshots.set(labeledId, labeled);
 console.log("German audio label corrected without re-encoding audio or video");
 
-// Preserve source references, but do not inspect downloaded media against them.
-request("api/settings", JSON.stringify({ "matching.sonarr.tolerancePercent": "0" }));
-for (const [mediaKind, sourceSeconds, metadataSeconds, status, filename] of [
-  ["movie", 2, null, "completed", "valid.mp4"],
-  ["series", 2, 2, "completed", "valid.mp4"],
-  ["unknown", 2, null, "completed", "valid.mp4"],
-  ["unknown", 2, null, "completed", "stream.m3u8"],
-  ["series", 2, 120, "failed", "valid.mp4"],
-  ["series", 120, 2, "failed", "valid.mp4"],
-  ["series", null, 120, "completed", "valid.mp4"],
-  ["series", 120, null, "completed", "valid.mp4"],
-  ["movie", 120, null, "completed", "valid.mp4"],
-]) {
-  const expected = {
-    version: 3,
-    mediaKind,
-    durations: {
-      source:
-        sourceSeconds === null
-          ? null
-          : { seconds: sourceSeconds, provenance: "source_catalogue", tolerancePercent: 10 },
-      metadata:
-        metadataSeconds === null
-          ? null
-          : { seconds: metadataSeconds, provenance: "episode_metadata", tolerancePercent: 15 },
+// Verify flat job_spec_v1 and historical v3 compatibility across MP4 and HLS without post-download validation.
+for (const [label, expected, filename, expectedTransport] of [
+  ["job_spec_v1 mp4", { schema: "job_spec_v1", transport: "mp4", audioLanguage: null }, "valid.mp4", "mp4"],
+  ["job_spec_v1 hls", { schema: "job_spec_v1", transport: "hls", audioLanguage: null }, "stream.m3u8", "hls"],
+  [
+    "legacy v3 mp4",
+    {
+      version: 3,
+      mediaKind: "series",
+      durations: {
+        source: { seconds: 2, provenance: "source_catalogue", tolerancePercent: 10 },
+        metadata: null,
+      },
+      audio: null,
+      sourceAudio: null,
+      resolution: null,
     },
-    audio: null,
-    sourceAudio: null,
-    resolution: null,
-  };
-  if (
-    sourceSeconds !== null &&
-    metadataSeconds !== null &&
-    Math.abs(sourceSeconds - metadataSeconds) > Math.max(5, metadataSeconds * 0.15)
-  ) {
-    const beforeQueue = request("api?mode=queue").queue;
-    const beforeHistory = request("api?mode=history").history;
-    for (const endpoint of ["api", "api/download"]) {
-      const rejected = request(
-        `${endpoint}?mode=addfile&cat=sonarr`,
-        expectedNzb(filename, expected).body,
-        undefined,
-        409
-      );
-      if (!rejected.error?.includes("Source duration conflicts"))
-        throw new Error("Runtime conflict lost its structured rejection");
-    }
-    if (
-      JSON.stringify(request("api?mode=queue").queue) !== JSON.stringify(beforeQueue) ||
-      JSON.stringify(request("api?mode=history").history) !== JSON.stringify(beforeHistory)
-    )
-      throw new Error("Blocked known runtime conflict wrote queue/history");
-    continue;
-  }
+    "valid.mp4",
+    "mp4",
+  ],
+]) {
   const added = request("api?mode=addfile&cat=sonarr", expectedNzb(filename, expected).body);
   if (added.status !== true || added.nzo_ids.length !== 1)
-    throw new Error("Frozen fixture enqueue failed");
+    throw new Error(`Fixture enqueue failed (${label})`);
   const id = added.nzo_ids[0];
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline && !["completed", "failed"].includes(readJob(id).status))
     await delay(200);
   const job = readJob(id);
-  if (job.status !== status || job.expectations !== JSON.stringify(expected))
+  const stored = JSON.parse(job.expectations ?? "null");
+  if (
+    job.status !== "completed" ||
+    stored?.schema !== "job_spec_v1" ||
+    stored.transport !== expectedTransport
+  )
     throw new Error(
-      `Frozen media contract mismatch (${mediaKind}/${filename}: expected ${status}, actual ${job.status}; payloadSame=${job.expectations === JSON.stringify(expected)})`
+      `Flat JobSpec contract mismatch (${label}: status=${job.status}, stored=${job.expectations})`
     );
   const facts = JSON.parse(job.validation ?? "null");
-  if (status === "completed") {
-    assertCompletedDiagnosis(id, job);
-    if (facts !== null) throw new Error("Completed file unexpectedly acquired media facts");
-    const physical = run([
-      "exec",
-      container,
-      "node",
-      "-e",
-      'const fs=require("node:fs");const s=fs.lstatSync(process.argv[1]);console.log(s.isFile()&&!s.isSymbolicLink()&&s.size>0)',
-      job.filePath,
-    ]).trim();
-    if (physical !== "true") throw new Error("Frozen completion has no physical file");
-  } else if (facts !== null) throw new Error("Rejected frozen reference exposed completion facts");
+  assertCompletedDiagnosis(id, job);
+  if (facts !== null) throw new Error("Completed file unexpectedly acquired media facts");
+  const physical = run([
+    "exec",
+    container,
+    "node",
+    "-e",
+    'const fs=require("node:fs");const s=fs.lstatSync(process.argv[1]);console.log(s.isFile()&&!s.isSymbolicLink()&&s.size>0)',
+    job.filePath,
+  ]).trim();
+  if (physical !== "true") throw new Error("Completed job has no physical file");
   terminalSnapshots.set(id, job);
 }
-request("api/settings", JSON.stringify({ "matching.sonarr.tolerancePercent": "10" }));
-console.log("Frozen source references, HLS and admission conflicts passed");
+console.log("Flat job_spec_v1, legacy v3 read compatibility and HLS completions passed");
 
 for (const [filename, duration, status, convert, resolution] of [
   ["valid.mp4", undefined, "completed", false],

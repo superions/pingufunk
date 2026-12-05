@@ -19,11 +19,11 @@ RUN apk add --no-cache alpine-sdk openssl-dev x264-dev dav1d-dev zlib-dev nasm
 COPY docker/media-tools/APKBUILD /build/media-tools/APKBUILD
 WORKDIR /build/media-tools
 RUN abuild-keygen -a -n \
-    && cp /root/.abuild/*.rsa.pub /etc/apk/keys/ \
+    && mkdir -p /media-package-keys \
+    && (cp /root/.config/abuild/*.rsa.pub /etc/apk/keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /etc/apk/keys/) \
     && REPODEST=/packages abuild -F -r \
     && cp /packages/build/$(apk --print-arch)/ffmpeg-9.0.2-r0.apk /ffmpeg.apk \
-    && mkdir /media-package-keys \
-    && cp /root/.abuild/*.rsa.pub /media-package-keys/
+    && (cp /root/.config/abuild/*.rsa.pub /media-package-keys/ 2>/dev/null || cp /root/.abuild/*.rsa.pub /media-package-keys/)
 
 # Explicit one-shot migration runner, built from the same schema and pinned CLI.
 # This target is never part of a normal application container startup.
