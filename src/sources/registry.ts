@@ -64,6 +64,7 @@ function applyStoredFacts(
     renditions?: ApiResultItem["sourceRenditions"];
     fingerprint?: string;
     duration?: number;
+    bandwidthBps?: number;
   } | null = null;
   if (row.extraJson) {
     try {
@@ -72,10 +73,33 @@ function applyStoredFacts(
       extra = null;
     }
   }
+  let subtitleLanguages: string[] | undefined;
+  if (row.subtitleLanguagesJson) {
+    try {
+      const parsed = JSON.parse(row.subtitleLanguagesJson);
+      if (Array.isArray(parsed)) {
+        const clean = parsed.filter(
+          (v): v is string => typeof v === "string" && v.trim().length > 0
+        );
+        if (clean.length > 0) subtitleLanguages = clean;
+      }
+    } catch {
+      subtitleLanguages = undefined;
+    }
+  }
   const ytRef = extra?.sourceRef && "selection" in extra.sourceRef ? extra.sourceRef : undefined;
   return {
     ...item,
     ...(row.audioLanguage ? { audioLanguage: row.audioLanguage } : {}),
+    ...(subtitleLanguages
+      ? {
+          subtitleLanguages,
+          ...(item.subtitleLanguage ? {} : { subtitleLanguage: subtitleLanguages[0] }),
+        }
+      : {}),
+    ...(typeof extra?.bandwidthBps === "number" && extra.bandwidthBps > 0
+      ? { bandwidthBps: extra.bandwidthBps }
+      : {}),
     ...(row.originalVersion ? { originalVersion: true } : {}),
     ...(row.audioDescription ? { audioDescription: true } : {}),
     ...(row.signLanguage ? { signLanguage: true } : {}),
@@ -108,6 +132,7 @@ function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResultItem 
     renditions?: ApiResultItem["sourceRenditions"];
     fingerprint?: string;
     duration?: number;
+    bandwidthBps?: number;
   } | null = null;
   if (facts.extraJson) {
     try {
@@ -120,6 +145,10 @@ function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResultItem 
     ...item,
     ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
     ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
+    ...(facts.subtitleLanguages?.length ? { subtitleLanguages: facts.subtitleLanguages } : {}),
+    ...(typeof extra?.bandwidthBps === "number" && extra.bandwidthBps > 0
+      ? { bandwidthBps: extra.bandwidthBps }
+      : {}),
     ...(facts.originalVersion !== undefined ? { originalVersion: facts.originalVersion } : {}),
     ...(facts.audioDescription ? { audioDescription: true } : {}),
     ...(facts.signLanguage ? { signLanguage: true } : {}),

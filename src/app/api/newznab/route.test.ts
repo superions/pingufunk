@@ -18,9 +18,12 @@ const mediathekMocks = vi.hoisted(() => ({
   fetchMovieSearchResults: vi.fn(),
   fetchMovieSearchByQuery: vi.fn(),
   fetchMovieSearchForRssSync: vi.fn(),
+  fetchMixedSearchForRssSync: vi.fn(),
+  fetchMixedSearchByQuery: vi.fn(),
 }));
 const showMocks = vi.hoisted(() => ({
   getShowInfoByTvdbId: vi.fn(),
+  resolveSeries: vi.fn(),
 }));
 const tmdbMocks = vi.hoisted(() => ({
   getMovieInfoByTmdbId: vi.fn(),
@@ -39,8 +42,21 @@ vi.mock("@/metadata", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/metadata")>();
   return {
     ...actual,
-    resolveSeries: (input: { tvdbId: number }, budget?: unknown) =>
-      showMocks.getShowInfoByTvdbId(input.tvdbId, budget),
+    resolveSeries: (
+      input: {
+        tvdbId?: number | null;
+        imdbId?: string | null;
+        tmdbId?: number | null;
+        tvMazeId?: number | null;
+        tvRageId?: number | null;
+      },
+      budget?: unknown
+    ) => {
+      if (showMocks.resolveSeries.getMockImplementation()) {
+        return showMocks.resolveSeries(input, budget);
+      }
+      return showMocks.getShowInfoByTvdbId(input.tvdbId, budget);
+    },
   };
 });
 vi.mock("@/services/tmdb", () => tmdbMocks);
@@ -63,11 +79,16 @@ const EMPTY_RSS = `<?xml version="1.0" encoding="UTF-8"?>
 beforeEach(() => {
   vi.clearAllMocks();
   clearActivities();
+  delete process.env.PINGUFUNK_API_KEY;
+  delete process.env.PINGUFUNK_API_KEY_FILE;
+  showMocks.resolveSeries.mockReset();
   radarrMocks.getRadarrMovie.mockResolvedValue(null);
   tmdbMocks.getMovieInfoByTmdbId.mockResolvedValue(null);
   tmdbMocks.getMovieInfoByImdbId.mockResolvedValue(null);
   mediathekMocks.fetchSearchResultsForRssSync.mockResolvedValue(EMPTY_RSS);
   mediathekMocks.fetchMovieSearchForRssSync.mockResolvedValue(EMPTY_RSS);
+  mediathekMocks.fetchMixedSearchForRssSync.mockResolvedValue(EMPTY_RSS);
+  mediathekMocks.fetchMixedSearchByQuery.mockResolvedValue(EMPTY_RSS);
   downloadMocks.addToQueue.mockResolvedValue({ id: "synthetic-queue-item" });
 });
 
@@ -90,7 +111,9 @@ it.each([
         (parameters.startsWith("t=") ? parameters : "t=movie&" + parameters)
     )
   );
-  expect(response.status).toBe(400);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-type")).toContain("application/xml");
+  expect(await response.text()).toContain('<error code="201"');
   expect(radarrMocks.getRadarrMovie).not.toHaveBeenCalled();
   expect(mediathekMocks.fetchMovieSearchForRssSync).not.toHaveBeenCalled();
 });
@@ -120,7 +143,13 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       );
       expect(response.status).toBe(200);
       const budget = radarrMocks.getRadarrMovie.mock.calls[0][2];
-      expect(mediathekMocks.fetchMovieSearchResults).toHaveBeenCalledWith(movie, 100, 0, budget);
+      expect(mediathekMocks.fetchMovieSearchResults).toHaveBeenCalledWith(
+        movie,
+        100,
+        0,
+        budget,
+        type === "movie" ? [] : ["2000"]
+      );
       expect(tmdbMocks.getMovieInfoByTmdbId).not.toHaveBeenCalled();
       expect(await response.text()).toBe(EMPTY_RSS);
     }
@@ -131,7 +160,8 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
     const response = await GET(
       new NextRequest("http://localhost/api/newznab?t=movie&tmdbid=42&q=Foreign+Film")
     );
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('<error code="201"');
     expect(mediathekMocks.fetchMovieSearchResults).not.toHaveBeenCalled();
     expect(mediathekMocks.fetchMovieSearchByQuery).not.toHaveBeenCalled();
   });
@@ -140,7 +170,9 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
     radarrMocks.getRadarrMovie.mockRejectedValue(new Error("synthetic private detail"));
     const response = await GET(new NextRequest("http://localhost/api/newznab?t=movie&tmdbid=42"));
     expect(response.status).toBe(503);
-    expect(await response.text()).not.toContain("private detail");
+    const body = await response.text();
+    expect(body).toContain('<error code="900"');
+    expect(body).not.toContain("private detail");
     expect(tmdbMocks.getMovieInfoByTmdbId).not.toHaveBeenCalled();
     expect(mediathekMocks.fetchMovieSearchByQuery).not.toHaveBeenCalled();
   });
@@ -166,7 +198,8 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       "Beispielfilm 1998",
       100,
       0,
-      budget
+      budget,
+      []
     );
     expect(tmdbMocks.getMovieInfoByTmdbId).not.toHaveBeenCalled();
 
@@ -209,17 +242,17 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
     expect(release.attributes.map((attribute) => attribute.name)).not.toContain("tmdbid");
     expect(release.attributes.map((attribute) => attribute.name)).not.toContain("imdbid");
     const parsed = await parseStringPromise(rss);
-    const enclosureUrl = parsed.rss.channel[0].item[0].enclosure[0].$.url;
-    const nzbResponse = await downloadNzb(
-      new NextRequest(new URL(enclosureUrl, "http://localhost"))
-    );
+    const enclosureUrl = parsed.rss.channel[0].item[0].enclosure[0].$.url as string;
+    expect(enclosureUrl).toContain("/api/newznab?t=get&id=");
+    expect(enclosureUrl.length).toBeLessThan(2000);
+    const nzbResponse = await GET(new NextRequest(new URL(enclosureUrl, "http://localhost")));
     const content = await nzbResponse.text();
     const mediaExpectations = {
       schema: "job_spec_v1",
       transport: "mp4",
       audioLanguage: null,
     };
-    expect(parseNzbContent(content)).toEqual({
+    expect(parseNzbContent(content)).toMatchObject({
       title: release.title,
       url: source.url_video,
       mediaExpectations,
@@ -264,10 +297,20 @@ describe("Newznab indexer validation", () => {
     expect(showMocks.getShowInfoByTvdbId).toHaveBeenCalledWith(12345, budget);
     expect(mediathekMocks.fetchSearchResultsById).toHaveBeenCalledWith(
       show,
-      { query: null, tvdbId: 12345, season: "2", episode: "2" },
+      {
+        query: null,
+        tvdbId: 12345,
+        imdbId: null,
+        tmdbId: null,
+        tvMazeId: null,
+        tvRageId: null,
+        season: "2",
+        episode: "2",
+      },
       25,
       5,
-      budget
+      budget,
+      []
     );
     expect(await response.text()).toBe(EMPTY_RSS);
   });
@@ -277,7 +320,8 @@ describe("Newznab indexer validation", () => {
       new NextRequest("http://localhost/api/newznab?t=tvsearch&q=Example&ep=12&episode=13")
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('<error code="201"');
     expect(mediathekMocks.fetchSearchResultsById).not.toHaveBeenCalled();
     expect(mediathekMocks.fetchSearchResultsByString).not.toHaveBeenCalled();
   });
@@ -287,7 +331,8 @@ describe("Newznab indexer validation", () => {
       new NextRequest("http://localhost/api/newznab?t=tvsearch&q=Example&tvdbid=12x")
     );
 
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('<error code="201"');
     expect(showMocks.getShowInfoByTvdbId).not.toHaveBeenCalled();
     expect(mediathekMocks.fetchSearchResultsById).not.toHaveBeenCalled();
     expect(mediathekMocks.fetchSearchResultsByString).not.toHaveBeenCalled();
@@ -297,6 +342,10 @@ describe("Newznab indexer validation", () => {
     const context: TvSearchContext = {
       query: "Example Show",
       tvdbId: 12345,
+      imdbId: null,
+      tmdbId: null,
+      tvMazeId: null,
+      tvRageId: null,
       season: "2026",
       episode: "9/28",
     };
@@ -314,7 +363,8 @@ describe("Newznab indexer validation", () => {
       context,
       100,
       0,
-      showMocks.getShowInfoByTvdbId.mock.calls[0][1]
+      showMocks.getShowInfoByTvdbId.mock.calls[0][1],
+      []
     );
     expect(mediathekMocks.fetchSearchResultsById).not.toHaveBeenCalled();
   });
@@ -357,8 +407,7 @@ describe("Newznab indexer validation", () => {
     const parsedRss = await parseStringPromise(searchXml);
     const rssItem = parsedRss.rss.channel[0].item[0];
     const enclosureUrl = rssItem.enclosure[0].$.url as string;
-    const encodedTitle = new URL(enclosureUrl, "http://localhost").searchParams.get("encodedTitle");
-    const downloadResponse = await downloadNzb(new NextRequest(`http://localhost${enclosureUrl}`));
+    const downloadResponse = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
     const nzbContent = await downloadResponse.text();
     const queueResponse = await addToQueue(
       new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
@@ -370,17 +419,19 @@ describe("Newznab indexer validation", () => {
     expect(searchResponse.status).toBe(200);
     expect(rssItem.title[0]).toBe(release.title);
     expect(release.title).toContain("Example.Show.S02E02");
-    expect(encodedTitle).toBe(Buffer.from(release.title).toString("base64"));
+    expect(enclosureUrl).toContain("/api/newznab?t=get&id=");
+    expect(enclosureUrl.length).toBeLessThan(2000);
     expect(rssItem.link[0]).toBe(source.url_video);
     expect(downloadResponse.status).toBe(200);
-    expect(nzbContent).toContain(`<!-- ${encodedTitle} -->`);
+    expect(downloadResponse.headers.get("content-disposition")).toContain("pingufunk-");
+    expect(nzbContent).toContain(`<!-- ${Buffer.from(release.title).toString("base64")} -->`);
     expect(nzbContent).toContain(Buffer.from(source.url_video).toString("base64"));
     const mediaExpectations = {
       schema: "job_spec_v1",
       transport: "mp4",
       audioLanguage: null,
     };
-    expect(parseNzbContent(nzbContent)).toEqual({
+    expect(parseNzbContent(nzbContent)).toMatchObject({
       title: release.title,
       url: source.url_video,
       mediaExpectations,
@@ -444,12 +495,7 @@ describe("Newznab indexer validation", () => {
     for (const [index, rssItem] of rssItems.entries()) {
       const title = rssItem.title[0] as string;
       const enclosureUrl = rssItem.enclosure[0].$.url as string;
-      const encodedTitle = new URL(enclosureUrl, "http://localhost").searchParams.get(
-        "encodedTitle"
-      );
-      const downloadResponse = await downloadNzb(
-        new NextRequest(`http://localhost${enclosureUrl}`)
-      );
+      const downloadResponse = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
       const nzbContent = await downloadResponse.text();
       const parsed = parseNzbContent(nzbContent);
       const queueResponse = await addToQueue(
@@ -460,14 +506,14 @@ describe("Newznab indexer validation", () => {
       );
 
       expect(title).toBe(releases[index].title);
-      expect(encodedTitle).toBe(Buffer.from(title, "utf-8").toString("base64"));
+      expect(enclosureUrl).toContain("/api/newznab?t=get&id=");
       expect(downloadResponse.status).toBe(200);
       const mediaExpectations = {
         schema: "job_spec_v1",
         transport: "mp4",
         audioLanguage: null,
       };
-      expect(parsed).toEqual({ title, url: source.url_video, mediaExpectations });
+      expect(parsed).toMatchObject({ title, url: source.url_video, mediaExpectations });
       expect(queueResponse.status).toBe(200);
       expect(downloadMocks.addToQueue).toHaveBeenLastCalledWith(
         source.url_video,
@@ -480,7 +526,7 @@ describe("Newznab indexer validation", () => {
     expect(rssItems[1].title[0]).toContain("2026-03-31");
   });
 
-  it("returns an HTTP error when the search owner rejects", async () => {
+  it("returns an HTTP 503 Newznab XML error when the search owner rejects", async () => {
     mediathekMocks.fetchSearchResultsByString.mockRejectedValue(
       new Error("synthetic provider failure")
     );
@@ -490,7 +536,8 @@ describe("Newznab indexer validation", () => {
     );
 
     expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toEqual({ error: "Search temporarily unavailable" });
+    expect(response.headers.get("content-type")).toContain("application/xml");
+    expect(await response.text()).toContain('<error code="900"');
   });
 
   it("routes t=movie text queries through provider-aware movie search", async () => {
@@ -502,7 +549,8 @@ describe("Newznab indexer validation", () => {
       "Rundschau",
       20,
       5,
-      expect.anything()
+      expect.anything(),
+      []
     );
     expect(await response.text()).toBe(EMPTY_RSS);
   });
@@ -518,7 +566,12 @@ describe("Newznab indexer validation", () => {
     expect(response.headers.get("content-type")).toContain("application/xml");
     expect(body).toContain('total="0"');
     expect(body).not.toContain('name="category" value="5000"');
-    expect(mediathekMocks.fetchMovieSearchForRssSync).toHaveBeenCalledWith(100, 0);
+    expect(mediathekMocks.fetchMovieSearchForRssSync).toHaveBeenCalledWith(
+      100,
+      0,
+      expect.anything(),
+      ["2040", "2030", "2000"]
+    );
     expect(mediathekMocks.fetchSearchResultsForRssSync).not.toHaveBeenCalled();
   });
 
@@ -558,20 +611,16 @@ describe("Newznab indexer validation", () => {
     await expect(response.text()).resolves.toBe(rss);
   });
 
-  it("matches movie categories exactly instead of by substring", async () => {
-    mediathekMocks.fetchSearchResultsByString.mockResolvedValue("<rss>generic search</rss>");
-
+  it("matches movie categories exactly and returns honest empty XML for unpopulated categories", async () => {
     const response = await GET(
       new NextRequest("http://localhost/api/newznab/api?t=search&q=Test&cat=12000")
     );
+    const body = await response.text();
 
-    await expect(response.text()).resolves.toBe("<rss>generic search</rss>");
+    expect(response.status).toBe(200);
+    expect(body).toContain('total="0"');
     expect(mediathekMocks.fetchMovieSearchByQuery).not.toHaveBeenCalled();
-    expect(mediathekMocks.fetchSearchResultsByString).toHaveBeenCalledWith(
-      { query: "Test", tvdbId: null, season: null, episode: null },
-      100,
-      0
-    );
+    expect(mediathekMocks.fetchSearchResultsByString).not.toHaveBeenCalled();
   });
 
   it("returns a genuinely empty film RSS feed rather than inventing a validation release", async () => {
@@ -582,6 +631,280 @@ describe("Newznab indexer validation", () => {
 
     expect(body).toContain('total="0"');
     expect(body).not.toContain("<item>");
-    expect(mediathekMocks.fetchMovieSearchForRssSync).toHaveBeenCalledWith(100, 0);
+    expect(mediathekMocks.fetchMovieSearchForRssSync).toHaveBeenCalledWith(
+      100,
+      0,
+      expect.anything(),
+      []
+    );
+  });
+});
+
+describe("A5.6 Newznab protocol completeness, XML errors, optional API key & stateless t=get", () => {
+  it("resolves tvsearch via external series IDs (imdbid, tmdbid, tvmazeid, rid)", async () => {
+    const show = {
+      id: 77777,
+      name: "Daily Show",
+      germanName: "Tagesmagazin",
+      seriesType: "daily" as const,
+      imdbId: "tt1234567",
+      tmdbId: 54321,
+      tvMazeId: 9876,
+      tvRageId: 4321,
+      aliases: [],
+      episodes: [],
+    };
+    showMocks.resolveSeries.mockResolvedValue(show);
+    mediathekMocks.fetchSearchResultsById.mockResolvedValue(EMPTY_RSS);
+
+    for (const [param, field, expected] of [
+      ["imdbid=1234567", "imdbId", "tt1234567"],
+      ["tmdbid=54321", "tmdbId", 54321],
+      ["tvmazeid=9876", "tvMazeId", 9876],
+      ["rid=4321", "tvRageId", 4321],
+    ] as const) {
+      showMocks.resolveSeries.mockClear();
+      mediathekMocks.fetchSearchResultsById.mockClear();
+      const response = await GET(
+        new NextRequest(`http://localhost/api/newznab?t=tvsearch&${param}&season=1&ep=2`)
+      );
+      expect(response.status).toBe(200);
+      expect(showMocks.resolveSeries).toHaveBeenCalledWith(
+        expect.objectContaining({ [field]: expected }),
+        expect.anything()
+      );
+      expect(mediathekMocks.fetchSearchResultsById).toHaveBeenCalledWith(
+        show,
+        expect.objectContaining({ tvdbId: 77777, [field]: expected }),
+        100,
+        0,
+        expect.anything(),
+        []
+      );
+    }
+  });
+
+  it("serves both Movie and TV domains for mixed cat=2000,5000 requests and returns honest empty XML for cat=3000", async () => {
+    const mixedRss = `<?xml version="1.0"?><rss><channel><newznab:response offset="0" total="2"/><item><title>Mixed</title></item></channel></rss>`;
+    mediathekMocks.fetchMixedSearchByQuery.mockResolvedValue(mixedRss);
+
+    const mixedResp = await GET(
+      new NextRequest("http://localhost/api/newznab?t=search&cat=2000,5000&q=Tatort")
+    );
+    expect(mixedResp.status).toBe(200);
+    expect(await mixedResp.text()).toBe(mixedRss);
+    expect(mediathekMocks.fetchMixedSearchByQuery).toHaveBeenCalledWith("Tatort", 100, 0, [
+      "2000",
+      "5000",
+    ]);
+
+    const audioResp = await GET(
+      new NextRequest("http://localhost/api/newznab?t=search&cat=3000&q=Music")
+    );
+    expect(audioResp.status).toBe(200);
+    const audioBody = await audioResp.text();
+    expect(audioBody).toContain('total="0"');
+    expect(audioBody).not.toContain("<item>");
+  });
+
+  it("never emits a validation release when offset > 0", async () => {
+    mediathekMocks.fetchSearchResultsForRssSync.mockResolvedValue(EMPTY_RSS);
+    const response = await GET(
+      new NextRequest("http://localhost/api/newznab?t=search&cat=5000&limit=100&offset=100")
+    );
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('total="0"');
+    expect(body).not.toContain("pingufunk-validation");
+  });
+
+  it("emits standard XML error codes for unknown functions, unavailable functions, bad output format and bad t=get tokens", async () => {
+    const unknownFn = await GET(new NextRequest("http://localhost/api/newznab?t=bogus"));
+    expect(unknownFn.status).toBe(200);
+    expect(await unknownFn.text()).toContain('<error code="202"');
+
+    const musicFn = await GET(new NextRequest("http://localhost/api/newznab?t=music"));
+    expect(musicFn.status).toBe(200);
+    expect(await musicFn.text()).toContain('<error code="203"');
+
+    const badFormat = await GET(new NextRequest("http://localhost/api/newznab?t=caps&o=json"));
+    expect(badFormat.status).toBe(200);
+    expect(await badFormat.text()).toContain('<error code="201"');
+
+    const missingId = await GET(new NextRequest("http://localhost/api/newznab?t=get"));
+    expect(missingId.status).toBe(200);
+    expect(await missingId.text()).toContain('<error code="200"');
+
+    const badToken = await GET(
+      new NextRequest("http://localhost/api/newznab?t=get&id=not-a-valid-token")
+    );
+    expect(badToken.status).toBe(200);
+    expect(await badToken.text()).toContain('<error code="300"');
+
+    // Deflate bomb (>8192 decompressed bytes) must be rejected cleanly with <error code="300"/>
+    const { deflateRawSync } = await import("node:zlib");
+    const bombPayload = Buffer.alloc(32_768, "A");
+    const bombToken = deflateRawSync(bombPayload).toString("base64url");
+    const bombResp = await GET(
+      new NextRequest(`http://localhost/api/newznab?t=get&id=${encodeURIComponent(bombToken)}`)
+    );
+    expect(bombResp.status).toBe(200);
+    expect(await bombResp.text()).toContain('<error code="300"');
+  });
+
+  it("enforces optional PINGUFUNK_API_KEY fail-closed without leaking the secret and keeps t=caps public", async () => {
+    const secret = "super-secret-pingufunk-key-9911";
+    process.env.PINGUFUNK_API_KEY = secret;
+    try {
+      const caps = await GET(new NextRequest("http://localhost/api/newznab?t=caps"));
+      expect(caps.status).toBe(200);
+      expect(await caps.text()).toContain("<categories>");
+
+      const denied = await GET(
+        new NextRequest("http://localhost/api/newznab?t=search&apikey=wrong-key")
+      );
+      expect(denied.status).toBe(200);
+      const deniedBody = await denied.text();
+      expect(deniedBody).toContain('<error code="100"');
+      expect(deniedBody).not.toContain(secret);
+
+      // Conflicting header + query credentials must fail closed
+      const conflictingAuth = await GET(
+        new NextRequest(`http://localhost/api/newznab?t=search&cat=3000&apikey=${secret}`, {
+          headers: { "X-Api-Key": "wrong-header" },
+        })
+      );
+      expect(conflictingAuth.status).toBe(200);
+      expect(await conflictingAuth.text()).toContain('<error code="100"');
+
+      const allowedHeader = await GET(
+        new NextRequest("http://localhost/api/newznab?t=search&cat=3000", {
+          headers: { "X-Api-Key": secret },
+        })
+      );
+      expect(allowedHeader.status).toBe(200);
+      expect(await allowedHeader.text()).toContain('total="0"');
+
+      // Misconfigured secret file must fail closed with HTTP 503 <error code="900"/>
+      delete process.env.PINGUFUNK_API_KEY;
+      process.env.PINGUFUNK_API_KEY_FILE = "/nonexistent/pingufunk-api-key.secret";
+      const misconfigured = await GET(new NextRequest("http://localhost/api/newznab?t=search"));
+      expect(misconfigured.status).toBe(503);
+      expect(await misconfigured.text()).toContain('<error code="900"');
+    } finally {
+      delete process.env.PINGUFUNK_API_KEY;
+      delete process.env.PINGUFUNK_API_KEY_FILE;
+    }
+  });
+
+  it("serves stateless t=get and t=details under PINGUFUNK_WRITES_ENABLED=0 and preserves legacy fake_nzb_download", async () => {
+    const prevWrites = process.env.PINGUFUNK_WRITES_ENABLED;
+    process.env.PINGUFUNK_WRITES_ENABLED = "0";
+    try {
+      const source: ApiResultItem = {
+        channel: "ARD",
+        topic: "Krimi",
+        title: "Episode 1",
+        description: "Test",
+        filmlisteTimestamp: 1_700_000_000,
+        duration: 2700,
+        size: 0, // HLS/YouTube unknown byte size
+        bandwidthBps: 4_000_000,
+        audioLanguage: "deu",
+        subtitleLanguages: ["deu", "fra"],
+        sourceVideoDimensions: [
+          { url: "https://example.org/krimi/1.m3u8", width: 1920, height: 1080 },
+        ],
+        url_website: "https://example.org/krimi/1",
+        url_video: "",
+        url_video_low: "",
+        url_video_hd: "https://example.org/krimi/1.m3u8",
+      };
+      const items = generateRssItems(
+        {
+          episode: {
+            name: "Auftakt",
+            aired: new Date("2026-04-01T00:00:00Z"),
+            runtime: 45,
+            seasonNumber: 1,
+            episodeNumber: 3,
+          },
+          item: source,
+          showName: "Krimi",
+          matchedTitle: "Krimi",
+          tvdbId: 11111,
+          seriesType: "daily",
+          imdbId: "tt0011111",
+          tmdbId: 22222,
+          tvMazeId: 33333,
+          tvRageId: 44444,
+        },
+        "1080p",
+        true
+      );
+      // Daily seriesType generates both standard and daily titles even when seasonNumber <= 1950
+      expect(items).toHaveLength(2);
+      expect(items[0].title).toContain("S01E03");
+      expect(items[1].title).toContain("2026-04-01");
+
+      // Realistic HLS size estimation (> 0, no length="0" trap) + complete Newznab attributes
+      expect(items[0].enclosure.length).toBeGreaterThan(1_000_000);
+      const attrMap = new Map<string, string[]>();
+      for (const a of items[0].attributes) {
+        const list = attrMap.get(a.name) ?? [];
+        list.push(a.value);
+        attrMap.set(a.name, list);
+      }
+      expect(attrMap.get("episode")).toEqual(["03"]);
+      expect(attrMap.get("season")).toEqual(["01"]);
+      expect(attrMap.get("tvdbid")).toEqual(["11111"]);
+      expect(attrMap.get("tmdbid")).toEqual(["22222"]);
+      expect(attrMap.get("imdb")).toEqual(["0011111"]);
+      expect(attrMap.get("imdbid")).toEqual(["tt0011111"]);
+      expect(attrMap.get("tvmazeid")).toEqual(["33333"]);
+      expect(attrMap.get("rageid")).toEqual(["44444"]);
+      expect(attrMap.get("language")).toEqual(["German"]);
+      expect(attrMap.get("subs")).toEqual(["German,French"]);
+      expect(Number(attrMap.get("size")?.[0])).toBeGreaterThan(1_000_000);
+      expect(attrMap.get("category")).not.toContain("2000");
+      expect(attrMap.get("category")).toContain("5040");
+
+      // Exact category filtering via convertItemsToRss (5040 matches, 5030 filters out)
+      expect(convertItemsToRss(items, 100, 0, ["5040"])).toContain('total="2"');
+      expect(convertItemsToRss(items, 100, 0, ["5030"])).toContain('total="0"');
+
+      // Stateless t=get and t=details
+      const enclosureUrl = items[0].enclosure.url;
+      const parsedUrl = new URL(enclosureUrl, "http://localhost");
+      const token = parsedUrl.searchParams.get("id")!;
+      expect(enclosureUrl.length).toBeLessThan(2000);
+
+      const getResp = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
+      expect(getResp.status).toBe(200);
+      const nzb = await getResp.text();
+      expect(nzb).toContain('<meta type="language">German</meta>');
+
+      const detailsResp = await GET(
+        new NextRequest(`http://localhost/api/newznab?t=details&id=${encodeURIComponent(token)}`)
+      );
+      expect(detailsResp.status).toBe(200);
+      const detailsXml = await detailsResp.text();
+      expect(detailsXml).toContain(items[0].title);
+      expect(detailsXml).toContain('name="language" value="German"');
+
+      // Legacy fake_nzb_download?encodedUrl=... remains backward-compatible
+      const legacyUrl =
+        "http://localhost/api/newznab/fake_nzb_download?" +
+        new URLSearchParams({
+          encodedUrl: Buffer.from(source.url_video_hd).toString("base64"),
+          encodedTitle: Buffer.from(items[0].title).toString("base64"),
+        }).toString();
+      const legacyResp = await downloadNzb(new NextRequest(legacyUrl));
+      expect(legacyResp.status).toBe(200);
+      expect(parseNzbContent(await legacyResp.text())?.url).toBe(source.url_video_hd);
+    } finally {
+      if (prevWrites === undefined) delete process.env.PINGUFUNK_WRITES_ENABLED;
+      else process.env.PINGUFUNK_WRITES_ENABLED = prevWrites;
+    }
   });
 });

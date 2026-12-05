@@ -17,6 +17,11 @@ export interface InventorySeriesSnapshot {
   sonarrId: number;
   title: string;
   aliases: string[];
+  seriesType: "standard" | "daily" | "anime";
+  imdbId: string | null;
+  tmdbId: number | null;
+  tvMazeId: number | null;
+  tvRageId: number | null;
   monitored: boolean;
   syncedAt: Date;
   episodes: InventoryEpisodeSnapshot[];

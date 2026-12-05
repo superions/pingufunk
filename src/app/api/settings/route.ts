@@ -1,4 +1,5 @@
 import { clearTokenCache as clearSrfTokenCache } from "@/services/srgssr-api";
+import { clearRssPageSnapshots } from "@/services/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
@@ -43,6 +44,7 @@ function visibleSetting(key: string, value: string): string {
 function invalidateSettingConsumers(keys: string[]): void {
   clearSettingsCache();
   clearMetadataCaches();
+  clearRssPageSnapshots();
   rulesetsCache.clear();
   clearSrfTokenCache();
   if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();
@@ -61,7 +63,7 @@ async function credentialPresence(key: string) {
     return { value: visibleSetting(key, value), status: value ? "present" : "missing" };
   } catch (error) {
     if (
-      (key === "api.sonarr.key" || key === "api.radarr.key") &&
+      (key === "api.sonarr.key" || key === "api.radarr.key" || key === "api.pingufunk.key") &&
       error instanceof CredentialConfigurationError
     )
       return { value: "", status: "invalid" };

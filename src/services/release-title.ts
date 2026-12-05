@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isPlaceholderEpisodeTitle } from "@/lib/episode-title";
 import { matchedEpisodeScope } from "@/lib/episode-scope";
+import { ALL_RELEASE_LANGUAGE_TAGS } from "@/lib/languages";
 import type {
   ApiResultItem,
   EpisodeType,
@@ -54,10 +55,15 @@ export function renditionSuffix(quality: string): string {
   return `${quality}${quality === "UNKNOWN" ? "" : ".WEB"}.h264-MEDiATHEK`;
 }
 
+const SOURCE_LANGUAGE_TAG_PATTERN = new RegExp(
+  `(^|[.\\s_-])(?:${ALL_RELEASE_LANGUAGE_TAGS.map((tag) => tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[.\\s_-])`,
+  "g"
+);
+
 /** Add edition claims only after source evidence was classified, before RSS/NZB titles share it. */
 export function applyLanguageEdition(title: string, item: ApiResultItem): string {
   const withoutSourceClaims = title
-    .replace(/(^|[.\s_-])GERMAN(?=$|[.\s_-])/g, "$1")
+    .replace(SOURCE_LANGUAGE_TAG_PATTERN, "$1")
     .replace(/\b(?:originalversion|originalfassung|originalton|ov|omu|omdu)\b/gi, "")
     .replace(/\b(?:deutsche[nrs]?|german)\s+untertitel\b|\buntertitel\s+(?:auf\s+)?deutsch\b/gi, "")
     .replace(

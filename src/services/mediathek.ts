@@ -1,4 +1,7 @@
+import { LRUCache } from "lru-cache";
 import { cacheContextEpoch } from "@/lib/cache";
+import { onCatalogueSynced } from "@/catalogue/sync";
+import { onInventorySynced } from "@/inventory/sync";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import {
@@ -65,6 +68,46 @@ import {
 
 const QUERY_FIELDS = ["topic", "title"];
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
+const RSS_SNAPSHOT_TTL_MS = 60_000;
+const RSS_SNAPSHOT_MAX_ENTRIES = 16;
+
+interface RssPageSnapshot {
+  epoch: number;
+  items: NewznabItem[];
+  expiresAt: number;
+}
+
+const rssPageSnapshots = new LRUCache<string, RssPageSnapshot>({ max: RSS_SNAPSHOT_MAX_ENTRIES });
+
+/** Invalidate short-lived RSS pagination snapshots (called on settings, catalogue or inventory changes). */
+export function clearRssPageSnapshots(): void {
+  rssPageSnapshots.clear();
+}
+
+onCatalogueSynced(() => clearRssPageSnapshots());
+onInventorySynced(() => clearRssPageSnapshots());
+
+function getRssSnapshot(mode: "tv" | "movie" | "mixed", offset: number): NewznabItem[] | null {
+  // Always compute fresh items on page 0 so each new RSS poll reflects current state;
+  // serve offset > 0 from the 60 s snapshot for page-stable pagination without recomputation.
+  if (offset <= 0) return null;
+  const epoch = cacheContextEpoch();
+  const entry = rssPageSnapshots.get(`${epoch}:${mode}`);
+  if (!entry || entry.epoch !== epoch || Date.now() >= entry.expiresAt) {
+    rssPageSnapshots.delete(`${epoch}:${mode}`);
+    return null;
+  }
+  return entry.items;
+}
+
+function storeRssSnapshot(mode: "tv" | "movie" | "mixed", items: NewznabItem[]): void {
+  const epoch = cacheContextEpoch();
+  rssPageSnapshots.set(`${epoch}:${mode}`, {
+    epoch,
+    items,
+    expiresAt: Date.now() + RSS_SNAPSHOT_TTL_MS,
+  });
+}
 
 /** One bounded retrieval owner for native indexer searches and manual review. */
 export async function queryTvSourceCandidates(
@@ -114,7 +157,8 @@ export async function fetchSearchResultsById(
   searchContext: TvSearchContext,
   limit: number,
   offset: number,
-  requestBudget = new HttpRequestBudget(32)
+  requestBudget = new HttpRequestBudget(32),
+  categoryIds?: readonly string[]
 ): Promise<string> {
   const context: TvSearchContext = {
     ...searchContext,
@@ -222,7 +266,8 @@ export async function fetchSearchResultsById(
   const response = convertItemsToRss(
     dedupeNewznabItems([...newznabItems, ...sourceCandidates]),
     limit,
-    offset
+    offset,
+    categoryIds
   );
 
   return response;
@@ -232,7 +277,8 @@ export async function fetchSearchResultsByString(
   searchContext: TvSearchContext,
   limit: number,
   offset: number,
-  budget = new HttpRequestBudget(32)
+  budget = new HttpRequestBudget(32),
+  categoryIds?: readonly string[]
 ): Promise<string> {
   const context: TvSearchContext = {
     ...searchContext,
@@ -265,7 +311,14 @@ export async function fetchSearchResultsByString(
       if (owners.length === 1) {
         const show = await getShowInfoByTvdbId(owners[0].tvdbId, budget);
         if (!show || show.sonarrUnavailable) throw new SonarrUnavailableError();
-        return fetchSearchResultsById(show, { ...context, tvdbId: show.id }, limit, offset, budget);
+        return fetchSearchResultsById(
+          show,
+          { ...context, tvdbId: show.id },
+          limit,
+          offset,
+          budget,
+          categoryIds
+        );
       }
       if (owners.length > 1) return serializeRss(getEmptyRssResult(offset));
     }
@@ -326,13 +379,12 @@ export async function fetchSearchResultsByString(
       : [];
 
   const allItems = dedupeNewznabItems([...newznabItems, ...genericItems, ...unknownCandidates]);
-  const response = convertItemsToRss(allItems, limit, offset);
+  const response = convertItemsToRss(allItems, limit, offset, categoryIds);
 
   return response;
 }
 
-export async function fetchSearchResultsForRssSync(limit: number, offset: number): Promise<string> {
-  const budget = new HttpRequestBudget();
+async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
   const hlsEnabled = await isHlsEnabled();
@@ -382,24 +434,27 @@ export async function fetchSearchResultsForRssSync(limit: number, offset: number
     hlsEnabled,
     false
   );
-  const items = dedupeNewznabItems(newznabItems).sort(
+  return dedupeNewznabItems(newznabItems).sort(
     (a, b) =>
       Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
   );
-  return convertItemsToRss(items, limit, offset);
+}
+
+export async function fetchSearchResultsForRssSync(
+  limit: number,
+  offset: number,
+  categoryIds?: readonly string[]
+): Promise<string> {
+  const cached = getRssSnapshot("tv", offset);
+  if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
+  const items = await computeTvRssItems(new HttpRequestBudget());
+  storeRssSnapshot("tv", items);
+  return convertItemsToRss(items, limit, offset, categoryIds);
 }
 
 // ============== MOVIE SEARCH FUNCTIONS ==============
 
-/**
- * Recent film candidates need actual film goals. Without optional Radarr context
- * an empty feed is honest; broadcasting all unrelated long videos is not.
- */
-export async function fetchMovieSearchForRssSync(
-  limit: number,
-  offset: number,
-  budget = new HttpRequestBudget()
-): Promise<string> {
+async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
   const epoch = cacheContextEpoch();
   // Prefer persistent read-only ArrMovie snapshot when populated (zero live Radarr API calls).
   const allSnapshotMovies = await listArrMovieSnapshots();
@@ -409,7 +464,7 @@ export async function fetchMovieSearchForRssSync(
           .filter((movie) => movie.monitored && !movie.hasFile)
           .map(arrMovieToTmdbData)
       : await getRadarrMonitoredMovies(budget);
-  if (movies.length === 0) return serializeRss(getEmptyRssResult(offset));
+  if (movies.length === 0) return [];
   const quality = await getQualityPreference();
   const minimum = await getMinDurationSeconds();
   const hlsEnabled = await isHlsEnabled();
@@ -449,14 +504,123 @@ export async function fetchMovieSearchForRssSync(
         .map((match) => ({ match, movie }))
     );
   }
-  const rss = convertItemsToRss(
-    await assembleRecentMovieReleases(matches, budget, quality, hlsEnabled),
-    limit,
-    offset
-  );
+  const items = await assembleRecentMovieReleases(matches, budget, quality, hlsEnabled);
   if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
     throw new Error("Search provider unavailable");
-  return rss;
+  return items;
+}
+
+/**
+ * Recent film candidates need actual film goals. Without optional Radarr context
+ * an empty feed is honest; broadcasting all unrelated long videos is not.
+ */
+export async function fetchMovieSearchForRssSync(
+  limit: number,
+  offset: number,
+  budget = new HttpRequestBudget(),
+  categoryIds?: readonly string[]
+): Promise<string> {
+  const cached = getRssSnapshot("movie", offset);
+  if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
+  const items = await computeMovieRssItems(budget);
+  storeRssSnapshot("movie", items);
+  return items.length === 0
+    ? serializeRss(getEmptyRssResult(offset))
+    : convertItemsToRss(items, limit, offset, categoryIds);
+}
+
+/**
+ * Combined Movie + TV RSS sync for mixed-category requests (e.g. Prowlarr `cat=2000,5000`).
+ */
+export async function fetchMixedSearchForRssSync(
+  limit: number,
+  offset: number,
+  categoryIds?: readonly string[]
+): Promise<string> {
+  const cached = getRssSnapshot("mixed", offset);
+  if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
+  const budget = new HttpRequestBudget();
+  const [tvResult, movieResult] = await Promise.allSettled([
+    computeTvRssItems(budget),
+    computeMovieRssItems(budget),
+  ]);
+  if (tvResult.status === "rejected" && movieResult.status === "rejected") {
+    throw tvResult.reason;
+  }
+  const tvItems = tvResult.status === "fulfilled" ? tvResult.value : [];
+  const movieItems = movieResult.status === "fulfilled" ? movieResult.value : [];
+  const combined = dedupeNewznabItems([...tvItems, ...movieItems]).sort(
+    (a, b) =>
+      Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
+  );
+  storeRssSnapshot("mixed", combined);
+  return convertItemsToRss(combined, limit, offset, categoryIds);
+}
+
+/**
+ * Combined Movie + TV text search for mixed-category queries (e.g. Prowlarr `t=search&cat=2000,5000&q=...`).
+ */
+export async function fetchMixedSearchByQuery(
+  query: string,
+  limit: number,
+  offset: number,
+  categoryIds?: readonly string[],
+  budget = new HttpRequestBudget(32)
+): Promise<string> {
+  await ensureRulesetsLoaded(budget);
+  const quality = await getQualityPreference();
+  const minDuration = await getMinDurationSeconds();
+  const hlsEnabled = await isHlsEnabled();
+  const trimmedQ = query.trim();
+  const context: TvSearchContext = { query: trimmedQ, tvdbId: null, season: null, episode: null };
+
+  const tvResults = await queryTvSearchCandidates(context, budget);
+  if (tvResults === null) throw new Error("Search provider unavailable");
+  const resolvedTv = await resolveArteCatalogueCandidates(tvResults, budget);
+  if (resolvedTv === null) throw new Error("Search provider unavailable");
+
+  const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
+    resolvedTv,
+    undefined,
+    hlsEnabled,
+    null,
+    budget
+  );
+  const tvItems = await assembleTvReleases(matchedEpisodes, budget, quality, hlsEnabled);
+  const genericTvItems = (
+    await enrichTvCandidates(
+      unmatchedItems.filter((item) => matchesGenericSearchContext(item, context)),
+      budget,
+      await getConfiguredLanguagePolicy(),
+      quality,
+      hlsEnabled
+    )
+  ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
+
+  const cleanedMovieQuery = trimmedQ.replace(/\s+\d{4}$/, "").trim();
+  const moviePages = await Promise.all(
+    movieSearchTerms([cleanedMovieQuery]).map((term) =>
+      queryContent([{ fields: QUERY_FIELDS, query: term }], 500, {
+        requestBudget: budget,
+        deferLanguageSelection: true,
+      })
+    )
+  );
+  if (moviePages.some((page) => page === null)) {
+    throw new Error("Search provider unavailable");
+  }
+  const movieCandidates = moviePages
+    .flatMap((page) => page ?? [])
+    .filter((item) => minDuration <= 0 || item.duration >= minDuration);
+  const movieItems = await assembleGenericMovieReleases(
+    movieCandidates,
+    budget,
+    quality,
+    hlsEnabled
+  );
+
+  const combined = dedupeNewznabItems([...tvItems, ...genericTvItems, ...movieItems]);
+  return convertItemsToRss(combined, limit, offset, categoryIds);
 }
 
 /**
@@ -466,7 +630,8 @@ export async function fetchMovieSearchResults(
   movieData: TmdbMovieData,
   limit: number,
   offset: number,
-  requestBudget = new HttpRequestBudget()
+  requestBudget = new HttpRequestBudget(),
+  categoryIds?: readonly string[]
 ): Promise<string> {
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
@@ -548,7 +713,7 @@ export async function fetchMovieSearchResults(
     `[Mediathek] Generated ${newznabItems.length} Newznab items for movie (quality: ${quality})`
   );
 
-  const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset);
+  const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset, categoryIds);
   return response;
 }
 
@@ -560,7 +725,8 @@ export async function fetchMovieSearchByQuery(
   query: string,
   limit: number,
   offset: number,
-  requestBudget = new HttpRequestBudget()
+  requestBudget = new HttpRequestBudget(),
+  categoryIds?: readonly string[]
 ): Promise<string> {
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
@@ -627,6 +793,6 @@ export async function fetchMovieSearchByQuery(
     `[Mediathek] Generated ${newznabItems.length} Newznab items for movie query (quality: ${quality})`
   );
 
-  const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset);
+  const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset, categoryIds);
   return response;
 }

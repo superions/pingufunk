@@ -1,3 +1,5 @@
+import { isGermanLanguage } from "./languages";
+
 /**
  * Versioned user preferences for which non-standard audio/subtitle editions may
  * appear in German feeds. German audio labeling is deliberately not configurable:
@@ -8,11 +10,7 @@ export const LANGUAGE_POLICY_VERSION = 1 as const;
 
 /** Recognize an explicit German language code/name; source locale is not evidence. */
 export function isGermanLanguageCode(value: unknown): boolean {
-  if (typeof value !== "string" || !value.trim()) return false;
-  const normalized = value.trim().replaceAll("_", "-").toLowerCase();
-  return (
-    /^(?:de|deu|ger)(?:-|$)/.test(normalized) || normalized === "german" || normalized === "deutsch"
-  );
+  return isGermanLanguage(value);
 }
 
 export interface LanguagePolicy {

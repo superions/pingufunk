@@ -53,6 +53,7 @@ model Download {
   error             String?
   mediaExpectations String? // Versioned JSON; NULL denotes legacy unknown expectations.
   mediaValidation   String? // Facts from the bounded local probe, never identity proof.
+  priority          Int       @default(0) // SABnzbd queue priority (-1 Low, 0 Normal, 1 High, 2 Force).
   createdAt         DateTime  @default(now())
   completedAt       DateTime?
 
@@ -123,11 +124,20 @@ model ArrSeries {
   sonarrId    Int
   title       String
   aliasesJson String       @default("[]")
+  seriesType  String       @default("standard")
+  imdbId      String?
+  tmdbId      Int?
+  tvMazeId    Int?
+  tvRageId    Int?
   monitored   Boolean      @default(true)
   syncedAt    DateTime     @default(now())
   episodes    ArrEpisode[]
 
   @@index([monitored])
+  @@index([imdbId])
+  @@index([tmdbId])
+  @@index([tvMazeId])
+  @@index([tvRageId])
 }
 
 model ArrEpisode {
@@ -166,20 +176,21 @@ model ArrMovie {
 
 // Reconstructible source-enrichment cache (audio language, dimensions, rights expiry).
 model SourceEnrichment {
-  urlHash          String    @id
-  sourceModule     String
-  audioLanguage    String?
-  originalVersion  Boolean   @default(false)
-  audioDescription Boolean   @default(false)
-  signLanguage     Boolean   @default(false)
-  clearSpeech      Boolean   @default(false)
-  width            Int?
-  height           Int?
-  availableUntil   DateTime?
-  extraJson        String?
-  status           String    @default("ok")
-  enrichedAt       DateTime  @default(now())
-  expiresAt        DateTime
+  urlHash               String    @id
+  sourceModule          String
+  audioLanguage         String?
+  subtitleLanguagesJson String?
+  originalVersion       Boolean   @default(false)
+  audioDescription      Boolean   @default(false)
+  signLanguage          Boolean   @default(false)
+  clearSpeech           Boolean   @default(false)
+  width                 Int?
+  height                Int?
+  availableUntil        DateTime?
+  extraJson             String?
+  status                String    @default("ok")
+  enrichedAt            DateTime  @default(now())
+  expiresAt             DateTime
 
   @@index([sourceModule, expiresAt])
 }

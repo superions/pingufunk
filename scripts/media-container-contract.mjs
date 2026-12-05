@@ -138,10 +138,14 @@ for (const endpoint of ["api/newznab", "api/newznab/api"]) {
     throw new Error("Newznab aliases changed source GUID");
   previousGuid = guid;
   const nzbUrl = new URL(item.enclosure[0].$.url);
+  const isStatelessGet =
+    nzbUrl.pathname === "/api/newznab" &&
+    nzbUrl.searchParams.get("t") === "get" &&
+    Boolean(nzbUrl.searchParams.get("id"));
   if (
     !["localhost", "127.0.0.1"].includes(nzbUrl.hostname) ||
     nzbUrl.port !== "6767" ||
-    nzbUrl.pathname !== "/api/newznab/fake_nzb_download"
+    !isStatelessGet
   )
     throw new Error("Unexpected source enclosure");
   const body = rawRequest(nzbUrl.href);

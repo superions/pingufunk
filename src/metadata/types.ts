@@ -3,7 +3,11 @@ import type { SonarrShow } from "@/services/sonarr-provider";
 import type { TmdbMovieData } from "@/types";
 
 export interface SeriesLookupInput {
-  tvdbId: number;
+  tvdbId?: number | null;
+  imdbId?: string | null;
+  tmdbId?: number | null;
+  tvMazeId?: number | null;
+  tvRageId?: number | null;
   title?: string | null;
   aliases?: string[];
 }

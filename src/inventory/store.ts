@@ -43,6 +43,11 @@ export function arrSeriesToSonarrShow(row: InventorySeriesSnapshot): SonarrShow 
       tvdbId: row.tvdbId,
       title: row.title,
       monitored: row.monitored,
+      seriesType: row.seriesType,
+      imdbId: row.imdbId,
+      tmdbId: row.tmdbId,
+      tvMazeId: row.tvMazeId,
+      tvRageId: row.tvRageId,
       aliases: row.aliases,
     },
     episodes: row.episodes.map((ep) => ({
@@ -60,11 +65,20 @@ export function arrSeriesToSonarrShow(row: InventorySeriesSnapshot): SonarrShow 
   };
 }
 
+function parseSeriesType(raw: string | undefined): "standard" | "daily" | "anime" {
+  return raw === "daily" || raw === "anime" ? raw : "standard";
+}
+
 function mapSeriesRow(row: {
   tvdbId: number;
   sonarrId: number;
   title: string;
   aliasesJson: string;
+  seriesType: string;
+  imdbId: string | null;
+  tmdbId: number | null;
+  tvMazeId: number | null;
+  tvRageId: number | null;
   monitored: boolean;
   syncedAt: Date;
   episodes?: Array<{
@@ -86,6 +100,11 @@ function mapSeriesRow(row: {
     sonarrId: row.sonarrId,
     title: row.title,
     aliases: parseAliases(row.aliasesJson),
+    seriesType: parseSeriesType(row.seriesType),
+    imdbId: row.imdbId,
+    tmdbId: row.tmdbId,
+    tvMazeId: row.tvMazeId,
+    tvRageId: row.tvRageId,
     monitored: row.monitored,
     syncedAt: row.syncedAt,
     episodes: (row.episodes ?? []).map((ep) => ({ ...ep })),
@@ -135,6 +154,53 @@ export async function getArrSeriesSnapshot(
   }
 }
 
+/** Resolve an ArrSeries snapshot by external Newznab IDs (`imdbid`, `tmdbid`, `tvmazeid`, `rid`). */
+export async function findArrSeriesByExternalId(lookup: {
+  imdbId?: string | null;
+  tmdbId?: number | null;
+  tvMazeId?: number | null;
+  tvRageId?: number | null;
+}): Promise<InventorySeriesSnapshot | null> {
+  const include = {
+    episodes: { orderBy: [{ seasonNumber: "asc" as const }, { episodeNumber: "asc" as const }] },
+  };
+  try {
+    if (lookup.imdbId) {
+      const normalized = lookup.imdbId.trim().toLowerCase();
+      const canonical = /^tt\d+$/.test(normalized)
+        ? normalized
+        : /^\d+$/.test(normalized)
+          ? `tt${normalized}`
+          : null;
+      if (canonical) {
+        const row = await prisma.arrSeries.findFirst({ where: { imdbId: canonical }, include });
+        if (row) return mapSeriesRow(row);
+      }
+    }
+    if (lookup.tmdbId && Number.isSafeInteger(lookup.tmdbId) && lookup.tmdbId > 0) {
+      const row = await prisma.arrSeries.findFirst({ where: { tmdbId: lookup.tmdbId }, include });
+      if (row) return mapSeriesRow(row);
+    }
+    if (lookup.tvMazeId && Number.isSafeInteger(lookup.tvMazeId) && lookup.tvMazeId > 0) {
+      const row = await prisma.arrSeries.findFirst({
+        where: { tvMazeId: lookup.tvMazeId },
+        include,
+      });
+      if (row) return mapSeriesRow(row);
+    }
+    if (lookup.tvRageId && Number.isSafeInteger(lookup.tvRageId) && lookup.tvRageId > 0) {
+      const row = await prisma.arrSeries.findFirst({
+        where: { tvRageId: lookup.tvRageId },
+        include,
+      });
+      if (row) return mapSeriesRow(row);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function listArrSeriesSnapshots(options?: {
   monitoredOnly?: boolean;
   includeEpisodes?: boolean;
@@ -172,6 +238,11 @@ export async function listWantedArrEpisodes(): Promise<
         sonarrId: row.series.sonarrId,
         title: row.series.title,
         aliases: parseAliases(row.series.aliasesJson),
+        seriesType: parseSeriesType(row.series.seriesType),
+        imdbId: row.series.imdbId,
+        tmdbId: row.series.tmdbId,
+        tvMazeId: row.series.tvMazeId,
+        tvRageId: row.series.tvRageId,
         monitored: row.series.monitored,
         syncedAt: row.series.syncedAt,
       },
@@ -271,6 +342,11 @@ export async function replaceSonarrSnapshot(
             sonarrId: series.sonarrId,
             title: series.title,
             aliasesJson: JSON.stringify(series.aliases ?? []),
+            seriesType: parseSeriesType(series.seriesType),
+            imdbId: series.imdbId ?? null,
+            tmdbId: series.tmdbId ?? null,
+            tvMazeId: series.tvMazeId ?? null,
+            tvRageId: series.tvRageId ?? null,
             monitored: series.monitored,
             syncedAt,
           },
@@ -278,6 +354,11 @@ export async function replaceSonarrSnapshot(
             sonarrId: series.sonarrId,
             title: series.title,
             aliasesJson: JSON.stringify(series.aliases ?? []),
+            seriesType: parseSeriesType(series.seriesType),
+            imdbId: series.imdbId ?? null,
+            tmdbId: series.tmdbId ?? null,
+            tvMazeId: series.tvMazeId ?? null,
+            tvRageId: series.tvRageId ?? null,
             monitored: series.monitored,
             syncedAt,
           },

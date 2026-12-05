@@ -1,44 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
-import { decodeBase64Utf8, decodeMediaExpectations, generateFakeNzb } from "@/services/nzb-release";
+import { verifyApiKey } from "@/lib/api-key-auth";
+import {
+  decodeReleaseFromSearchParams,
+  generateFakeNzb,
+  nzbAttachmentFilename,
+} from "@/services/nzb-release";
+import { newznabErrorResponse } from "@/services/newznab-xml";
 
+/**
+ * Backward-compatible NZB download endpoint supporting both compact `?token=` / `?id=`
+ * and legacy `?encodedUrl=...&encodedTitle=...&encodedExpectations=...` URLs.
+ */
 export async function GET(request: NextRequest) {
-  const searchParams = request.nextUrl.searchParams;
-  const encodedUrl = searchParams.get("encodedUrl");
-  const encodedTitle = searchParams.get("encodedTitle");
-
-  if (!encodedUrl || !encodedTitle) {
-    return NextResponse.json({ error: "Missing parameters" }, { status: 400 });
+  const auth = await verifyApiKey(request);
+  if (!auth.ok) {
+    return auth.reason === "misconfigured"
+      ? newznabErrorResponse(900, "API key configuration unavailable", 503)
+      : newznabErrorResponse(100, "Incorrect user credentials", 200);
   }
 
-  const url = decodeBase64Utf8(encodedUrl);
-  const title = decodeBase64Utf8(encodedTitle);
-  if (!url || !/^https?:\/\/\S+$/.test(url) || !title?.trim()) {
-    return NextResponse.json({ error: "Invalid base64 string" }, { status: 400 });
+  const decoded = decodeReleaseFromSearchParams(request.nextUrl.searchParams);
+  if (!decoded.ok) {
+    return decoded.reason === "missing"
+      ? newznabErrorResponse(200, "Missing parameter", 200)
+      : newznabErrorResponse(300, "No such item", 200);
   }
 
-  let mediaExpectations;
-  try {
-    const values = searchParams.getAll("encodedExpectations");
-    if (values.length > 1) throw new Error("Duplicate expectations");
-    mediaExpectations = values.length === 0 ? undefined : decodeMediaExpectations(values[0]);
-  } catch {
-    return NextResponse.json({ error: "Invalid job specification" }, { status: 400 });
-  }
-  if (mediaExpectations?.programmeBinding) {
+  const { release } = decoded;
+  if (release.mediaExpectations?.programmeBinding) {
     try {
       const { validateReleaseSource } = await import("@/services/source-enqueue");
-      await validateReleaseSource(url, mediaExpectations);
+      await validateReleaseSource(release.url, release.mediaExpectations);
     } catch {
-      return NextResponse.json(
-        { error: "Source binding changed; search and verify the source again" },
-        { status: 409 }
+      return newznabErrorResponse(
+        300,
+        "Source binding changed; search and verify the source again",
+        200
       );
     }
   }
-  const nzbContent = generateFakeNzb({ title, url, mediaExpectations });
 
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const fileName = `rundfunk-${timestamp}.nzb`;
+  const nzbContent = generateFakeNzb(release);
+  const fileName = nzbAttachmentFilename();
 
   return new NextResponse(nzbContent, {
     status: 200,

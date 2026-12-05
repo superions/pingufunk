@@ -1,3 +1,4 @@
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { indexerDownloadUrl } from "@/lib/indexer-url";
 import { JobSpecError, parseJobSpec, serializeJobSpec, type JobSpec } from "@/lib/job-spec";
@@ -8,15 +9,38 @@ export interface NzbRelease {
   url: string;
   /** Absence is reserved for saved legacy NZBs; current producers emit flat job_spec_v1. */
   mediaExpectations?: JobSpec;
+  /** Optional NZB 1.1 metadata (`<meta type="category">`). */
+  category?: string;
+  /** Optional NZB 1.1 metadata (`<meta type="language">`). */
+  language?: string;
 }
 
 const EXPECTATIONS_META_TYPE = "pingufunk-media-expectations";
+export const MAX_RELEASE_TOKEN_LENGTH = 2_048;
+const MAX_RELEASE_TOKEN_DECOMPRESSED_BYTES = 8_192;
 
 // Extract filename and URL from NZB content
 const FILE_NAME_REGEX = /filename="([^"]+)\.nzb"/;
 // New NZBs use Base64 comments so URLs containing "--" remain valid XML.
 // Accept raw URL comments too, for NZBs saved before the format changed.
 const COMMENT_REGEX = /<!--([\s\S]*?)-->/g;
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replaceAll("&apos;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&gt;", ">")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&amp;", "&");
+}
+
+function readMetaTag(content: string, type: string): string | undefined {
+  const match = content.match(
+    new RegExp(`<meta\\s+type=["']${type}["'][^>]*>([^<]*)<\\/meta\\s*>`, "i")
+  );
+  const raw = match?.[1]?.trim();
+  return raw ? decodeXmlEntities(raw) : undefined;
+}
 
 export function parseNzbContent(nzbContent: string): NzbRelease | null {
   let mediaExpectations: NzbRelease["mediaExpectations"];
@@ -27,9 +51,9 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
     return null;
   }
   const filenameMatch = nzbContent.match(FILE_NAME_REGEX);
-  const metadataTitleMatch = nzbContent.match(
-    /<meta\s+type=["']title["'][^>]*>([\s\S]*?)<\/meta\s*>/i
-  );
+  const metadataTitle = readMetaTag(nzbContent, "title");
+  const metadataCategory = readMetaTag(nzbContent, "category");
+  const metadataLanguage = readMetaTag(nzbContent, "language");
   let title: string | null = null;
   let url: string | null = null;
 
@@ -52,7 +76,7 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
   }
 
   // Older generators stored the release name in metadata or a filename subject.
-  title ??= metadataTitleMatch?.[1] ?? filenameMatch?.[1] ?? null;
+  title ??= metadataTitle ?? filenameMatch?.[1] ?? null;
   if (!url || !title?.trim()) {
     return null;
   }
@@ -61,6 +85,8 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
     title,
     url,
     ...(mediaExpectations === undefined ? {} : { mediaExpectations }),
+    ...(metadataCategory ? { category: metadataCategory } : {}),
+    ...(metadataLanguage ? { language: metadataLanguage } : {}),
   };
 }
 
@@ -99,17 +125,157 @@ export function decodeBase64Utf8(value: string): string | null {
   return Buffer.from(decoded, "utf-8").equals(bytes) ? decoded : null;
 }
 
-export function createFakeNzbDownloadUrl(release: NzbRelease): string {
-  const encodedUrl = Buffer.from(release.url, "utf-8").toString("base64");
-  const encodedTitle = Buffer.from(release.title, "utf-8").toString("base64");
-  const expectationsQuery =
-    release.mediaExpectations === undefined
-      ? ""
-      : `&encodedExpectations=${encodeURIComponent(Buffer.from(serializeJobSpec(release.mediaExpectations), "utf8").toString("base64"))}`;
+/**
+ * Stateless compact release token (`deflateRaw` + `base64url`) for `/api/newznab?t=get&id=...`.
+ * Survives container restarts and works cleanly under `PINGUFUNK_WRITES_ENABLED=0`.
+ */
+export function encodeReleaseToken(release: NzbRelease): string {
+  const payload: Record<string, unknown> = {
+    t: release.title,
+    u: release.url,
+  };
+  if (release.mediaExpectations !== undefined) {
+    payload.s = JSON.parse(serializeJobSpec(release.mediaExpectations));
+  }
+  if (release.category) payload.c = release.category;
+  if (release.language) payload.l = release.language;
+  const compressed = deflateRawSync(Buffer.from(JSON.stringify(payload), "utf8"), { level: 9 });
+  return compressed.toString("base64url");
+}
 
-  return indexerDownloadUrl(
-    `/api/newznab/fake_nzb_download?encodedUrl=${encodeURIComponent(encodedUrl)}&encodedTitle=${encodeURIComponent(encodedTitle)}${expectationsQuery}`
-  );
+/**
+ * Bounded stateless decoder protecting against deflate bombs (`maxOutputLength: 8192`)
+ * and oversized tokens (`<= 2048` chars). Shared by `t=get`, `t=details`, `fake_nzb_download`,
+ * and SAB `mode=addurl`.
+ */
+function isCleanControlFree(value: string): boolean {
+  return !/[\u0000-\u001f\u007f]/.test(value);
+}
+
+function isValidHttpReleaseUrl(value: string): boolean {
+  if (!/^https?:\/\/\S+$/.test(value) || !isCleanControlFree(value)) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function decodeReleaseToken(token: string): NzbRelease | null {
+  if (!token || token.length > MAX_RELEASE_TOKEN_LENGTH || !/^[A-Za-z0-9_-]+$/.test(token)) {
+    return null;
+  }
+  let inflated: Buffer;
+  try {
+    inflated = inflateRawSync(Buffer.from(token, "base64url"), {
+      maxOutputLength: MAX_RELEASE_TOKEN_DECOMPRESSED_BYTES,
+    });
+  } catch {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(inflated.toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  const title = typeof record.t === "string" ? record.t : "";
+  const url = typeof record.u === "string" ? record.u : "";
+  if (!title.trim() || !isCleanControlFree(title) || !isValidHttpReleaseUrl(url)) return null;
+
+  let mediaExpectations: JobSpec | undefined;
+  if (record.s !== undefined) {
+    try {
+      mediaExpectations = parseJobSpec(JSON.stringify(record.s), url);
+    } catch {
+      return null;
+    }
+  }
+  const category =
+    typeof record.c === "string" && record.c.trim() && isCleanControlFree(record.c)
+      ? record.c.trim()
+      : undefined;
+  const language =
+    typeof record.l === "string" && record.l.trim() && isCleanControlFree(record.l)
+      ? record.l.trim()
+      : undefined;
+
+  return {
+    title,
+    url,
+    ...(mediaExpectations !== undefined ? { mediaExpectations } : {}),
+    ...(category ? { category } : {}),
+    ...(language ? { language } : {}),
+  };
+}
+
+/**
+ * Decode either a compact release token (`id` / `token`) or historical Base64 query params
+ * (`encodedUrl`, `encodedTitle`, `encodedExpectations`).
+ */
+export function decodeReleaseFromSearchParams(
+  searchParams: URLSearchParams
+): { ok: true; release: NzbRelease } | { ok: false; reason: "missing" | "invalid" } {
+  const idValues = searchParams.getAll("id");
+  const tokenValues = searchParams.getAll("token");
+  if (idValues.length > 1 || tokenValues.length > 1) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (idValues.length === 1 && tokenValues.length === 1 && idValues[0] !== tokenValues[0]) {
+    return { ok: false, reason: "invalid" };
+  }
+  const token = idValues[0] ?? tokenValues[0] ?? null;
+  if (token !== null) {
+    if (!token.trim()) return { ok: false, reason: "missing" };
+    const decoded = decodeReleaseToken(token.trim());
+    return decoded ? { ok: true, release: decoded } : { ok: false, reason: "invalid" };
+  }
+
+  const encodedUrls = searchParams.getAll("encodedUrl");
+  const encodedTitles = searchParams.getAll("encodedTitle");
+  if (encodedUrls.length > 1 || encodedTitles.length > 1) {
+    return { ok: false, reason: "invalid" };
+  }
+  const encodedUrl = encodedUrls[0] ?? null;
+  const encodedTitle = encodedTitles[0] ?? null;
+  if (!encodedUrl || !encodedTitle) {
+    return { ok: false, reason: "missing" };
+  }
+  const url = decodeBase64Utf8(encodedUrl);
+  const title = decodeBase64Utf8(encodedTitle);
+  if (!url || !isValidHttpReleaseUrl(url) || !title?.trim() || !isCleanControlFree(title)) {
+    return { ok: false, reason: "invalid" };
+  }
+  let mediaExpectations: JobSpec | undefined;
+  try {
+    const values = searchParams.getAll("encodedExpectations");
+    if (values.length > 1) return { ok: false, reason: "invalid" };
+    mediaExpectations = values.length === 0 ? undefined : decodeMediaExpectations(values[0]);
+  } catch {
+    return { ok: false, reason: "invalid" };
+  }
+  return {
+    ok: true,
+    release: {
+      title,
+      url,
+      ...(mediaExpectations !== undefined ? { mediaExpectations } : {}),
+    },
+  };
+}
+
+/** Standard Newznab enclosure URL (`/api/newznab?t=get&id=<compact-token>`). */
+export function createFakeNzbDownloadUrl(release: NzbRelease): string {
+  const token = encodeReleaseToken(release);
+  return indexerDownloadUrl(`/api/newznab?t=get&id=${token}`);
+}
+
+export function nzbAttachmentFilename(now = new Date()): string {
+  const timestamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  return `pingufunk-${timestamp}.nzb`;
 }
 
 function escapeXml(value: string): string {
@@ -138,6 +304,12 @@ export function generateFakeNzb(release: NzbRelease): string {
   const encodedUrl = Buffer.from(release.url, "utf-8").toString("base64");
   const encodedTitle = Buffer.from(release.title, "utf-8").toString("base64");
   const escapedTitle = escapeXml(release.title);
+  const categoryMeta = release.category
+    ? `\n    <meta type="category">${escapeXml(release.category)}</meta>`
+    : "";
+  const languageMeta = release.language
+    ? `\n    <meta type="language">${escapeXml(release.language)}</meta>`
+    : "";
   const expectationsMeta =
     release.mediaExpectations === undefined
       ? ""
@@ -151,7 +323,7 @@ export function generateFakeNzb(release: NzbRelease): string {
 <!-- ${encodedUrl} -->
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
   <head>
-    <meta type="title">${escapedTitle}</meta>${expectationsMeta}
+    <meta type="title">${escapedTitle}</meta>${categoryMeta}${languageMeta}${expectationsMeta}
   </head>
   <file poster="${PRODUCT_NAME}" date="${Math.floor(Date.now() / 1000)}" subject="${escapedTitle}">
     <groups>

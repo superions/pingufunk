@@ -31,6 +31,7 @@ export interface SourceFacts {
   sourceModule: SourceModuleId;
   audioLanguage: string | null;
   subtitleLanguage?: string | null;
+  subtitleLanguages?: string[];
   originalVersion: boolean;
   audioDescription: boolean;
   signLanguage: boolean;

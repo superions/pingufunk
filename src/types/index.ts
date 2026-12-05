@@ -59,6 +59,8 @@ export interface ApiResultItem {
   /** Set only by an adapter with a verified provider audio-language contract. */
   audioLanguage?: string | null;
   subtitleLanguage?: string | null;
+  subtitleLanguages?: string[];
+  bandwidthBps?: number;
   originalVersion?: boolean;
   audioDescription?: boolean;
   signLanguage?: boolean;
@@ -100,6 +102,12 @@ export interface TvdbData {
   sonarrMonitoredCoordinates?: string[];
   /** Instance-confirmed release identity, separate from localized display names. */
   sonarrReleaseName?: string;
+  /** Sonarr seriesType (`standard`, `daily`, `anime`) when known from ArrInventory/Sonarr. */
+  seriesType?: "standard" | "daily" | "anime";
+  imdbId?: string | null;
+  tmdbId?: number | null;
+  tvMazeId?: number | null;
+  tvRageId?: number | null;
   sonarrUnavailable?: boolean;
 }
 
@@ -135,6 +143,10 @@ export interface TvdbEpisode {
 export interface TvSearchContext {
   query: string | null;
   tvdbId: number | null;
+  imdbId?: string | null;
+  tmdbId?: number | null;
+  tvMazeId?: number | null;
+  tvRageId?: number | null;
   season: string | null;
   episode: string | null;
 }
@@ -218,6 +230,11 @@ export interface MatchedEpisodeInfo {
   releaseShowName?: string;
   matchedTitle: string;
   tvdbId: number;
+  seriesType?: "standard" | "daily" | "anime";
+  imdbId?: string | null;
+  tmdbId?: number | null;
+  tvMazeId?: number | null;
+  tvRageId?: number | null;
   /** Explicit Mediathek match context, separate from the untouched catalogue row. */
   mediathekProgramme?: import("@/lib/mediathek-programme").MediathekProgrammeMatch;
   /** Visible explicit-search review, not permission to enqueue. */

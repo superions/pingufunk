@@ -24,6 +24,7 @@ export interface MovieSearchContext {
   queryYear?: number;
   tmdbId: number | null;
   imdbId: string | null;
+  genre?: string | null;
 }
 
 /** Parse all route forms identically; duplicate identity fields are ambiguous. */
@@ -32,7 +33,7 @@ export function parseMovieSearchContext(
   yearTolerance = DEFAULT_YEAR_TOLERANCE
 ): MovieSearchContext {
   assertYearTolerance(yearTolerance);
-  for (const key of ["q", "year", "tmdbid", "imdbid"]) {
+  for (const key of ["q", "year", "tmdbid", "imdbid", "genre"]) {
     if (params.getAll(key).length > 1) throw new MovieSearchContextError();
   }
   const rawId = params.get("tmdbid");
@@ -62,6 +63,11 @@ export function parseMovieSearchContext(
   const year = rawYear !== null || queryYear !== null ? Number(rawYear ?? queryYear) : null;
   if (year !== null && (year < 1800 || year > new Date().getUTCFullYear() + 2))
     throw new MovieSearchContextError();
+  const rawGenre = params.get("genre");
+  if (rawGenre !== null && (rawGenre.length > 128 || /[\x00-\x1f\x7f]/.test(rawGenre))) {
+    throw new MovieSearchContextError();
+  }
+  const genre = rawGenre?.trim() || null;
   return {
     query: queryYear ? query!.replace(/\s+\d{4}$/, "").trim() : query,
     year,
@@ -70,6 +76,7 @@ export function parseMovieSearchContext(
       : {}),
     tmdbId,
     imdbId,
+    ...(genre ? { genre } : {}),
   };
 }
 

@@ -1,6 +1,7 @@
 const nativeFetch = globalThis.fetch;
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { setTimeout as delay } from "node:timers/promises";
 import { Server } from "node:http";
 await import("/qa/media-provider.mjs");
@@ -22,29 +23,57 @@ if (youtube || programme) {
     if (
       youtube &&
       event === "request" &&
-      request?.url?.startsWith("/api/newznab/fake_nzb_download?")
+      (request?.url?.startsWith("/api/newznab/fake_nzb_download?") ||
+        request?.url?.startsWith("/api/newznab?"))
     ) {
       const url = new URL(request.url, "http://pingufunk:6767");
-      const raw = url.searchParams.get("encodedExpectations");
-      const expected = raw ? JSON.parse(Buffer.from(raw, "base64").toString("utf8")) : null;
-      if (expected?.version === 5 && expected.sourceRef?.programme?.kind === "series") {
-        const title = Buffer.from(url.searchParams.get("encodedTitle") ?? "", "base64").toString(
-          "utf8"
-        );
-        if (!title.startsWith("Synthetic.Series.")) throw Error("Owned canonical release required");
-        // Emulate an NZB saved before the release-name correction. The frozen
-        // binding and native download ID must survive its pre-transfer transition.
-        url.searchParams.set(
-          "encodedTitle",
-          Buffer.from(title.replace(/^Synthetic\.Series\./, "Deutsche.Testserie.")).toString(
-            "base64"
-          )
-        );
-        request.url = url.pathname + url.search;
-        appendFileSync(
-          "/qa/youtube-legacy-names.jsonl",
-          JSON.stringify({ id: expected.sourceRef.videoId }) + "\n"
-        );
+      const tokenParam =
+        url.pathname === "/api/newznab" && url.searchParams.get("t") === "get"
+          ? url.searchParams.get("id")
+          : url.searchParams.get("token");
+      if (tokenParam) {
+        try {
+          const decoded = JSON.parse(
+            inflateRawSync(Buffer.from(tokenParam, "base64url"), { maxOutputLength: 8192 }).toString("utf8")
+          );
+          const expected = decoded?.s;
+          if (expected?.schema === "job_spec_v1" && expected.programmeBinding?.kind === "series") {
+            const title = String(decoded.t ?? "");
+            if (!title.startsWith("Synthetic.Series.")) throw Error("Owned canonical release required");
+            decoded.t = title.replace(/^Synthetic\.Series\./, "Deutsche.Testserie.");
+            const reencoded = deflateRawSync(Buffer.from(JSON.stringify(decoded), "utf8")).toString("base64url");
+            url.searchParams.set(url.pathname === "/api/newznab" ? "id" : "token", reencoded);
+            request.url = url.pathname + url.search;
+            appendFileSync(
+              "/qa/youtube-legacy-names.jsonl",
+              JSON.stringify({ id: expected.youtubeRef?.videoId ?? expected.programmeBinding.id }) + "\n"
+            );
+          }
+        } catch {
+          // Ignore malformed non-matching tokens in test shim
+        }
+      } else if (url.pathname === "/api/newznab/fake_nzb_download") {
+        const raw = url.searchParams.get("encodedExpectations");
+        const expected = raw ? JSON.parse(Buffer.from(raw, "base64").toString("utf8")) : null;
+        if (expected?.version === 5 && expected.sourceRef?.programme?.kind === "series") {
+          const title = Buffer.from(url.searchParams.get("encodedTitle") ?? "", "base64").toString(
+            "utf8"
+          );
+          if (!title.startsWith("Synthetic.Series.")) throw Error("Owned canonical release required");
+          // Emulate an NZB saved before the release-name correction. The frozen
+          // binding and native download ID must survive its pre-transfer transition.
+          url.searchParams.set(
+            "encodedTitle",
+            Buffer.from(title.replace(/^Synthetic\.Series\./, "Deutsche.Testserie.")).toString(
+              "base64"
+            )
+          );
+          request.url = url.pathname + url.search;
+          appendFileSync(
+            "/qa/youtube-legacy-names.jsonl",
+            JSON.stringify({ id: expected.sourceRef.videoId }) + "\n"
+          );
+        }
       }
     }
     if (event === "request" && request?.url?.startsWith("/api/newznab")) {

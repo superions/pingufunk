@@ -8,11 +8,17 @@ export class SonarrMetadataError extends Error {
 }
 
 const positiveId = z.number().int().positive().max(2_147_483_647);
+const optionalPositiveId = z.number().int().nonnegative().max(2_147_483_647).nullish();
 const seriesSchema = z.object({
   id: positiveId,
   tvdbId: positiveId,
   title: z.string().trim().min(1),
   monitored: z.boolean().nullish(),
+  seriesType: z.string().trim().nullish(),
+  imdbId: z.string().trim().max(32).nullish(),
+  tmdbId: optionalPositiveId,
+  tvMazeId: optionalPositiveId,
+  tvRageId: optionalPositiveId,
   alternateTitles: z
     .array(
       z.object({
@@ -38,13 +44,37 @@ const episodeSchema = z.object({
   runtime: z.number().int().nonnegative().max(2_147_483_647).nullish(),
 });
 
+export type SonarrSeriesType = "standard" | "daily" | "anime";
+
 export interface SonarrSeriesMetadata {
   sonarrId: number;
   tvdbId: number;
   title: string;
   monitored: boolean;
+  seriesType?: SonarrSeriesType;
+  imdbId?: string | null;
+  tmdbId?: number | null;
+  tvMazeId?: number | null;
+  tvRageId?: number | null;
   /** Only unrestricted series-wide aliases, never season mappings or conditional matches. */
   aliases?: string[];
+}
+
+function normalizeSeriesType(value: string | null | undefined): SonarrSeriesType {
+  const lowered = value?.trim().toLowerCase();
+  if (lowered === "daily" || lowered === "anime") return lowered;
+  return "standard";
+}
+
+function normalizeImdbId(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim().toLowerCase();
+  const match = /^(?:tt)?(\d{1,12})$/.exec(trimmed);
+  return match ? `tt${match[1]}` : null;
+}
+
+function normalizeOptionalId(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
 export interface SonarrEpisodeMetadata {
@@ -80,6 +110,11 @@ export function parseSonarrSeries(payload: unknown): SonarrSeriesMetadata[] {
       tvdbId: series.tvdbId,
       title: series.title,
       monitored: series.monitored === true,
+      seriesType: normalizeSeriesType(series.seriesType),
+      imdbId: normalizeImdbId(series.imdbId),
+      tmdbId: normalizeOptionalId(series.tmdbId),
+      tvMazeId: normalizeOptionalId(series.tvMazeId),
+      tvRageId: normalizeOptionalId(series.tvRageId),
       ...(series.alternateTitles
         ? {
             aliases: [

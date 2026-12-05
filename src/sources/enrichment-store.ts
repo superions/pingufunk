@@ -46,6 +46,7 @@ export interface StoredEnrichmentRow {
   urlHash: string;
   sourceModule: SourceModuleId;
   audioLanguage: string | null;
+  subtitleLanguagesJson: string | null;
   originalVersion: boolean;
   audioDescription: boolean;
   signLanguage: boolean;
@@ -63,6 +64,7 @@ function mapRow(row: {
   urlHash: string;
   sourceModule: string;
   audioLanguage: string | null;
+  subtitleLanguagesJson: string | null;
   originalVersion: boolean;
   audioDescription: boolean;
   signLanguage: boolean;
@@ -144,6 +146,12 @@ export async function saveStoredEnrichment(
     availableUntilMs !== null && availableUntilMs < defaultExpiresAt.getTime()
       ? new Date(availableUntilMs)
       : defaultExpiresAt;
+  const subtitleLanguagesJson =
+    facts.subtitleLanguages && facts.subtitleLanguages.length > 0
+      ? JSON.stringify([...new Set(facts.subtitleLanguages)])
+      : facts.subtitleLanguage
+        ? JSON.stringify([facts.subtitleLanguage])
+        : null;
   try {
     await prisma.sourceEnrichment.upsert({
       where: { urlHash },
@@ -151,6 +159,7 @@ export async function saveStoredEnrichment(
         urlHash,
         sourceModule: facts.sourceModule,
         audioLanguage: facts.audioLanguage,
+        subtitleLanguagesJson,
         originalVersion: facts.originalVersion,
         audioDescription: facts.audioDescription,
         signLanguage: facts.signLanguage,
@@ -166,6 +175,7 @@ export async function saveStoredEnrichment(
       update: {
         sourceModule: facts.sourceModule,
         audioLanguage: facts.audioLanguage,
+        subtitleLanguagesJson,
         originalVersion: facts.originalVersion,
         audioDescription: facts.audioDescription,
         signLanguage: facts.signLanguage,

@@ -271,7 +271,7 @@ export async function getMovieInfoByTmdbId(
   // Check memory cache first
   const cacheKey = metadataCacheKey("tmdb-movie", tmdbId, apiKey);
   const cached = tvdbCache.get(cacheKey);
-  if (cached && "tmdbId" in cached) {
+  if (cached && "germanTitle" in cached) {
     console.log(`[TMDB] Movie cache hit for TMDB ID ${tmdbId}`);
     return cached;
   }
@@ -420,7 +420,7 @@ export async function searchMovieByTitle(
   // Check memory cache first
   const cacheKey = metadataCacheKey("tmdb-movie-search", [title, year], apiKey);
   const cached = tvdbCache.get(cacheKey);
-  if (cached && "tmdbId" in cached) {
+  if (cached && "germanTitle" in cached) {
     console.log(`[TMDB] Movie search cache hit for "${title}" (${year})`);
     return cached;
   }
@@ -503,7 +503,7 @@ export async function getMovieInfoByImdbId(
   // Check memory cache first
   const cacheKey = metadataCacheKey("tmdb-movie-imdb", imdbId, apiKey);
   const cached = tvdbCache.get(cacheKey);
-  if (cached && "tmdbId" in cached) {
+  if (cached && "germanTitle" in cached) {
     console.log(`[TMDB] Movie cache hit for IMDB ID ${imdbId}`);
     return cached;
   }

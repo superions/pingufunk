@@ -14,7 +14,11 @@ import {
   SonarrUnavailableError,
   type SonarrShow,
 } from "@/services/sonarr-provider";
-import { arrSeriesToSonarrShow, getArrSeriesSnapshot } from "@/inventory/store";
+import {
+  arrSeriesToSonarrShow,
+  findArrSeriesByExternalId,
+  getArrSeriesSnapshot,
+} from "@/inventory/store";
 import type { TvdbAlias, TvdbData } from "@/types";
 import {
   getLocalShow,
@@ -179,6 +183,49 @@ async function defaultGetArrSeries(
   return session.show(tvdbId, budget);
 }
 
+async function resolveTvdbIdFromExternalIds(
+  input: SeriesLookupInput,
+  budget?: HttpRequestBudget
+): Promise<number | null> {
+  if (input.tvdbId && Number.isSafeInteger(input.tvdbId) && input.tvdbId >= 1) {
+    return input.tvdbId;
+  }
+  const hasExternal = Boolean(input.imdbId || input.tmdbId || input.tvMazeId || input.tvRageId);
+  if (!hasExternal) return null;
+
+  const snapshot = await findArrSeriesByExternalId({
+    imdbId: input.imdbId,
+    tmdbId: input.tmdbId,
+    tvMazeId: input.tvMazeId,
+    tvRageId: input.tvRageId,
+  });
+  if (snapshot) return snapshot.tvdbId;
+
+  try {
+    if ((await prisma.arrSeries.count()) > 0) return null;
+  } catch {
+    /* Fall back to live Sonarr inventory when DB is unavailable in isolated unit tests. */
+  }
+  const session = await openSonarrSession();
+  if (!session || !budget) return null;
+  const inventory = await session.inventory(budget);
+  const normalizedImdb = input.imdbId?.trim().toLowerCase();
+  const canonicalImdb =
+    normalizedImdb && /^tt\d+$/.test(normalizedImdb)
+      ? normalizedImdb
+      : normalizedImdb && /^\d+$/.test(normalizedImdb)
+        ? `tt${normalizedImdb}`
+        : null;
+  const matched = inventory.find(
+    (s) =>
+      (canonicalImdb && s.imdbId === canonicalImdb) ||
+      (input.tmdbId && s.tmdbId === input.tmdbId) ||
+      (input.tvMazeId && s.tvMazeId === input.tvMazeId) ||
+      (input.tvRageId && s.tvRageId === input.tvRageId)
+  );
+  return matched?.tvdbId ?? null;
+}
+
 /**
  * Source-agnostic series resolution shared by ARD, ARTE, ZDF, SRF and YouTube.
  * Precedence: curated data/shows.json (mediathekProgrammes) + persistent TVDB/TMDB DB cache
@@ -189,8 +236,8 @@ export async function resolveSeries(
   budget?: HttpRequestBudget,
   arrSource?: Pick<ArrMetadataSource, "getSeries">
 ): Promise<TvdbData | null> {
-  const tvdbId = input.tvdbId;
-  if (!Number.isSafeInteger(tvdbId) || tvdbId < 1) return null;
+  const tvdbId = await resolveTvdbIdFromExternalIds(input, budget);
+  if (tvdbId === null || !Number.isSafeInteger(tvdbId) || tvdbId < 1) return null;
 
   let base: TvdbData | null = null;
   let baseUnavailable = false;

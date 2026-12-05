@@ -1,5 +1,6 @@
 import type { ApiResultItem } from "@/types";
 import { isGermanLanguageCode, type LanguagePolicy } from "@/lib/language-policy";
+import { languageReleaseTag, normalizeLanguageIso639_1 } from "@/lib/languages";
 
 export type AudioEvidence = "german" | "other" | "unknown";
 
@@ -17,7 +18,10 @@ export interface LanguageEdition {
 
 function normalizedLanguageCode(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
-  return value.trim().replaceAll("_", "-").toLowerCase();
+  const canonical = normalizeLanguageIso639_1(value);
+  if (canonical) return canonical;
+  const raw = value.trim().replaceAll("_", "-").toLowerCase();
+  return raw === "und" || raw === "unknown" || raw === "zxx" ? null : raw;
 }
 
 const SHORT_LIVED_MEDIA_QUERY_KEYS = new Set([
@@ -113,8 +117,11 @@ export function classifyLanguageEdition(item: ApiResultItem): LanguageEdition {
   // Preserve original-version identity below without triggering OV exclusions
   // for a release whose actual audio is already proved German. Subtitle-language
   // metadata does not prove burned-in captions; SUBBED triggers Arr hardcoded-sub exclusions.
+  const otherLanguageTag =
+    audioEvidence === "other" && !originalVersion ? languageReleaseTag(audioLanguage) : null;
   const titleTokens = [
     ...(audioEvidence === "german" ? ["GERMAN"] : []),
+    ...(otherLanguageTag ? [otherLanguageTag] : []),
     ...(originalVersion && audioEvidence !== "german" ? ["OV"] : []),
     ...(audioEvidence === "german" ? featureTokens : []),
   ];

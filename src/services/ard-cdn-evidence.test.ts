@@ -5,7 +5,7 @@ import { isProbeableMp4 } from "@/lib/mp4-audio-language";
 import { isArdProgressiveMp4 } from "@/sources/ard";
 import { enrichSourceAudio, mediaSourceIdentity, verifySourceAudio } from "@/sources/registry";
 import { generateMovieRssItems } from "./newznab-xml";
-import { decodeMediaExpectations, generateFakeNzb } from "./nzb-release";
+import { decodeReleaseFromSearchParams, generateFakeNzb } from "./nzb-release";
 import { parseNzbContent } from "./download";
 
 const id = Buffer.from("crid://example.invalid/synthetic/cdn-film").toString("base64url");
@@ -112,7 +112,9 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
     expect(rss.title).toContain(index === 2 ? ".480p.WEB." : `.${dimensions[index][1]}p.WEB.`);
     expect(rss.link).toBe(urls[index]);
     const query = new URL(rss.enclosure.url, "http://localhost").searchParams;
-    const expected = decodeMediaExpectations(query.get("encodedExpectations")!);
+    const decodedRelease = decodeReleaseFromSearchParams(query);
+    expect(decodedRelease.ok).toBe(true);
+    const expected = decodedRelease.ok ? decodedRelease.release.mediaExpectations : undefined;
     expect(expected).toEqual({
       schema: "job_spec_v1",
       transport: "mp4",

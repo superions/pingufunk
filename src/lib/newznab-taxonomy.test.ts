@@ -1,0 +1,170 @@
+import { describe, expect, it } from "vitest";
+import {
+  NEWZNAB_CATEGORIES,
+  classifyCategoryScope,
+  expandCategoryIds,
+  getParentCategoryId,
+  matchesRequestedCategories,
+  parseNewznabCategoryIds,
+  renderCapabilitiesXml,
+  resolveMediaCategories,
+} from "./newznab-taxonomy";
+import {
+  ALL_LANGUAGES,
+  isGermanLanguage,
+  languageFfmpegCode,
+  languageNewznabName,
+  languageReleaseTag,
+  lookupLanguage,
+  normalizeLanguageIso639_1,
+  normalizeLanguageIso639_2,
+} from "./languages";
+import { applyLanguageEdition } from "@/services/release-title";
+import type { ApiResultItem } from "@/types";
+
+function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
+  return {
+    channel: "ARD",
+    topic: "Serie",
+    title: "Folge 1",
+    description: "",
+    filmlisteTimestamp: 1_700_000_000,
+    duration: 2700,
+    size: 500_000_000,
+    url_website: "https://example.invalid/ep1",
+    url_video: "https://cdn.example.invalid/ep1.mp4",
+    url_video_hd: "",
+    url_video_low: "",
+    ...overrides,
+  };
+}
+
+describe("A5.5 Newznab category taxonomy & single <caps> renderer", () => {
+  it("contains all 8 standard Newznab top-level category groups and expands parent->child deterministically", () => {
+    expect(NEWZNAB_CATEGORIES.map((g) => g.id)).toEqual([
+      "1000",
+      "2000",
+      "3000",
+      "4000",
+      "5000",
+      "6000",
+      "7000",
+      "8000",
+    ]);
+    expect(getParentCategoryId("2045")).toBe("2000");
+    expect(getParentCategoryId("5080")).toBe("5000");
+    expect(getParentCategoryId("7020")).toBe("7000");
+    expect(getParentCategoryId("9999")).toBeNull();
+
+    const expandedTv = expandCategoryIds(["5000"]);
+    expect(expandedTv.has("5000")).toBe(true);
+    expect(expandedTv.has("5040")).toBe(true);
+    expect(expandedTv.has("5045")).toBe(true);
+    expect(expandedTv.has("2000")).toBe(false);
+
+    expect(matchesRequestedCategories(["5000", "5040", "5010"], ["5000"])).toBe(true);
+    expect(matchesRequestedCategories(["5000", "5040", "5010"], ["5040"])).toBe(true);
+    expect(matchesRequestedCategories(["5000", "5030", "5010"], ["5040"])).toBe(false);
+    expect(matchesRequestedCategories(["5000", "5040"], ["2000"])).toBe(false);
+    expect(matchesRequestedCategories(["2000", "2045"], ["2045"])).toBe(true);
+    expect(matchesRequestedCategories(["5000", "5040"], [])).toBe(true);
+
+    expect(classifyCategoryScope(parseNewznabCategoryIds("2000,5040"))).toEqual({
+      hasMovie: true,
+      hasTv: true,
+      hasOther: false,
+      isEmpty: false,
+    });
+    expect(classifyCategoryScope(parseNewznabCategoryIds("3000,7020"))).toEqual({
+      hasMovie: false,
+      hasTv: false,
+      hasOther: true,
+      isEmpty: false,
+    });
+  });
+
+  it("maps resolutions and types cleanly without polluting TV releases with 2000-series Movie categories", () => {
+    const tvHd = resolveMediaCategories({ kind: "tv", quality: "1080p" });
+    expect(tvHd.category).toBe("TV > HD");
+    expect(tvHd.categoryIds).toContain("5000");
+    expect(tvHd.categoryIds).toContain("5040");
+    expect(tvHd.categoryIds).toContain("5010");
+    expect(tvHd.categoryIds.some((id) => id.startsWith("2"))).toBe(false);
+
+    const tvUhd = resolveMediaCategories({
+      kind: "tv",
+      quality: "2160p",
+      isAnime: true,
+      isDocumentary: true,
+    });
+    expect(tvUhd.category).toBe("TV > UHD");
+    expect(tvUhd.categoryIds).toEqual(
+      expect.arrayContaining(["5000", "5045", "5010", "5070", "5080"])
+    );
+
+    const movieSd = resolveMediaCategories({ kind: "movie", quality: "576p" });
+    expect(movieSd.category).toBe("Movies > SD");
+    expect(movieSd.categoryIds).toEqual(expect.arrayContaining(["2000", "2030", "2080"]));
+    expect(movieSd.categoryIds.some((id) => id.startsWith("5"))).toBe(false);
+
+    const caps = renderCapabilitiesXml();
+    expect(caps).toContain('supportedParams="q,tvdbid,imdbid,tmdbid,tvmazeid,rid,season,ep"');
+    expect(caps).toContain('supportedParams="q,imdbid,tmdbid,year,genre"');
+    expect(caps).toContain('id="1000"');
+    expect(caps).toContain('id="5045"');
+    expect(caps).toContain('id="8020"');
+  });
+});
+
+describe("A5.5 ISO-639 / Arr / Newznab / FFmpeg language registry", () => {
+  it("normalizes ISO-639-1, ISO-639-2/B, ISO-639-2/T, BCP-47, English and German names bidirectionally", () => {
+    expect(ALL_LANGUAGES.length).toBeGreaterThanOrEqual(70);
+
+    for (const input of ["de", "deu", "ger", "de-DE", "de_AT", "German", "Deutsch", "GERMAN"]) {
+      expect(isGermanLanguage(input)).toBe(true);
+      expect(normalizeLanguageIso639_1(input)).toBe("de");
+      expect(normalizeLanguageIso639_2(input)).toBe("deu");
+      expect(languageNewznabName(input)).toBe("German");
+      expect(languageReleaseTag(input)).toBe("GERMAN");
+      expect(languageFfmpegCode(input)).toBe("deu");
+    }
+
+    // Bibliographic vs terminological 639-2 codes
+    expect(normalizeLanguageIso639_1("fre")).toBe("fr");
+    expect(normalizeLanguageIso639_2("fre")).toBe("fra");
+    expect(languageNewznabName("fr-CH")).toBe("French");
+    expect(languageReleaseTag("dut")).toBe("DUTCH");
+    expect(languageFfmpegCode("cze")).toBe("ces");
+    expect(languageNewznabName("chi")).toBe("Chinese");
+    expect(languageReleaseTag("mul")).toBe("MULTi");
+    expect(lookupLanguage("und")?.ffmpegCode).toBe("und");
+    expect(normalizeLanguageIso639_1("und")).toBeNull();
+    expect(languageReleaseTag("und")).toBeNull();
+    expect(isGermanLanguage("en")).toBe(false);
+    expect(isGermanLanguage("")).toBe(false);
+  });
+
+  it("strips unverified source language tags and emits tags only from verified source evidence", () => {
+    // Unverified source claims GERMAN & ENGLISH in title -> both stripped cleanly
+    const stripped = applyLanguageEdition(
+      "Show.S01E01.GERMAN.ENGLISH.1080p.WEB.h264-MEDiATHEK",
+      makeItem()
+    );
+    expect(stripped).toBe("Show.S01E01.1080p.WEB.h264-MEDiATHEK");
+
+    // Verified German audio emits GERMAN (never SUBBED even with subtitleLanguage="de")
+    const verifiedDe = applyLanguageEdition(
+      "Show.S01E01.1080p.WEB.h264-MEDiATHEK",
+      makeItem({ audioLanguage: "deu", subtitleLanguage: "de" })
+    );
+    expect(verifiedDe).toBe("Show.S01E01.GERMAN.1080p.WEB.h264-MEDiATHEK");
+    expect(verifiedDe).not.toContain("SUBBED");
+
+    // Verified non-German audio with originalVersion emits OV
+    const verifiedOv = applyLanguageEdition(
+      "Show.S01E01.1080p.WEB.h264-MEDiATHEK",
+      makeItem({ audioLanguage: "fr-FR", originalVersion: true })
+    );
+    expect(verifiedOv).toBe("Show.S01E01.OV.1080p.WEB.h264-MEDiATHEK");
+  });
+});

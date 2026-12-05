@@ -1,4 +1,5 @@
 export const CREDENTIAL_ENV: Record<string, string> = {
+  "api.pingufunk.key": "PINGUFUNK_API_KEY",
   "api.tvdb.key": "PINGUFUNK_TVDB_KEY",
   "api.tvdb.pin": "PINGUFUNK_TVDB_PIN",
   "api.tmdb.key": "PINGUFUNK_TMDB_READ_TOKEN",

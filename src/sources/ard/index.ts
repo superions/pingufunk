@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import {
   sourceInstant,
@@ -101,13 +102,15 @@ export interface ArdSourceData {
 }
 
 function normalizeLanguage(value: string | null | undefined): string | null {
-  if (!value || !/^[a-z]{2,3}$/i.test(value) || ["und", "mul", "zxx"].includes(value.toLowerCase()))
-    return null;
-  try {
-    return new Intl.Locale(value).language;
-  } catch {
+  if (
+    !value ||
+    !/^[a-z]{2,3}$/i.test(value) ||
+    ["und", "mul", "zxx"].includes(value.toLowerCase())
+  ) {
     return null;
   }
+  const iso1 = normalizeLanguageIso639_1(value);
+  return iso1 && iso1 !== "und" && iso1 !== "multi" ? iso1 : null;
 }
 
 function validDimension(width: unknown, height: unknown): { width: number; height: number } | null {

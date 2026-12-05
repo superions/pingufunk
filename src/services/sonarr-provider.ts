@@ -258,5 +258,14 @@ export function mergeSonarrShow(
           .map(coordinate)
       : [],
     sonarrBlockedCoordinates: [...blocked],
+    ...(supplemental.series.seriesType ? { seriesType: supplemental.series.seriesType } : {}),
+    ...(supplemental.series.imdbId !== undefined ? { imdbId: supplemental.series.imdbId } : {}),
+    ...(supplemental.series.tmdbId !== undefined ? { tmdbId: supplemental.series.tmdbId } : {}),
+    ...(supplemental.series.tvMazeId !== undefined
+      ? { tvMazeId: supplemental.series.tvMazeId }
+      : {}),
+    ...(supplemental.series.tvRageId !== undefined
+      ? { tvRageId: supplemental.series.tvRageId }
+      : {}),
   };
 }

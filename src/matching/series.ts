@@ -55,6 +55,16 @@ export { verifiedDurationCheck as sonarrDurationCheck } from "@/lib/verified-dur
 
 const compactWhitespace = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
 
+function seriesMatchMeta(show: TvdbData) {
+  return {
+    ...(show.seriesType ? { seriesType: show.seriesType } : {}),
+    ...(show.imdbId !== undefined ? { imdbId: show.imdbId } : {}),
+    ...(show.tmdbId !== undefined ? { tmdbId: show.tmdbId } : {}),
+    ...(show.tvMazeId !== undefined ? { tvMazeId: show.tvMazeId } : {}),
+    ...(show.tvRageId !== undefined ? { tvRageId: show.tvRageId } : {}),
+  };
+}
+
 function sourceProductionYear(item: ApiResultItem): number | null {
   if (Number.isSafeInteger(item.productionYear)) return item.productionYear!;
   const labeledYear = item.description.match(
@@ -180,6 +190,7 @@ function matchMediathekProgrammeEpisode(
     releaseShowName: show.sonarrReleaseName,
     matchedTitle: item.title,
     tvdbId: show.id,
+    ...seriesMatchMeta(show),
     mediathekProgramme: identity.data,
     ...(episodes.length === 2
       ? { pairedEpisodes: [episodes[0], episodes[1]] as [typeof episode, typeof episode] }
@@ -225,6 +236,7 @@ export function matchBoundSourceEpisode(
     releaseShowName: show.sonarrReleaseName,
     matchedTitle: item.title,
     tvdbId: show.id,
+    ...seriesMatchMeta(show),
   };
 }
 
@@ -560,6 +572,7 @@ export function matchSonarrEpisodes(
       releaseShowName: show.sonarrReleaseName,
       matchedTitle: item.title,
       tvdbId: show.id,
+      ...seriesMatchMeta(show),
     });
   }
   return matches;
@@ -914,6 +927,7 @@ export async function applyRulesetFilters(
           releaseShowName: show.sonarrReleaseName,
           matchedTitle: item.title,
           tvdbId: show.id,
+          ...seriesMatchMeta(show),
         });
         matchedByRule = true;
         break;
