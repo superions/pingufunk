@@ -215,14 +215,57 @@ export async function enrichSourceAudio(
   const concurrency = Math.max(1, Math.min(8, options?.concurrency ?? DEFAULT_BATCH_CONCURRENCY));
   const timeoutMs = options?.timeoutMs ?? DEFAULT_ITEM_TIMEOUT_MS;
 
+  const renditionSlots = ["url_video_hd", "url_video", "url_video_low"] as const;
   const primaryUrls = items.map(primaryItemUrl);
-  const storedByHash = await getStoredEnrichments(primaryUrls);
+  const allLookupUrls = items.flatMap((item, idx) => {
+    const slots = renditionSlots.map((slot) => item[slot]).filter(Boolean);
+    return slots.length > 0 ? slots : primaryUrls[idx] ? [primaryUrls[idx]] : [];
+  });
+  const storedByHash = await getStoredEnrichments(allLookupUrls);
 
   const queue: Array<{ item: ApiResultItem; url: string; hash: string }> = [];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const url = primaryUrls[i];
     const hash = url ? urlIdentityHash(url) : "";
+    const mod = activeModules.find((candidate) => candidate.matches(item)) ?? genericSource;
+    const activeSlots = renditionSlots.filter((slot) => Boolean(item[slot]));
+    const distinctSlotUrls = new Set(activeSlots.map((slot) => item[slot]));
+
+    // Multi-rendition items (e.g. ARTE/ARD rows carrying separate DE and FR slots) must preserve
+    // per-slot separation on warm DB cache hits so non-German slots are never relabelled German.
+    if (mod.enrichRenditions && distinctSlotUrls.size > 1) {
+      const slotRows = activeSlots.map((slot) => {
+        const slotUrl = item[slot];
+        const slotCached = storedByHash.get(urlIdentityHash(slotUrl));
+        return { slot, slotUrl, slotCached };
+      });
+      if (slotRows.every((entry) => entry.slotCached?.status === "ok")) {
+        output.set(
+          item,
+          slotRows.map(({ slot, slotUrl, slotCached }) =>
+            applyStoredFacts(
+              {
+                ...item,
+                url_video_hd: slot === "url_video_hd" ? slotUrl : "",
+                url_video: slot === "url_video" ? slotUrl : "",
+                url_video_low: slot === "url_video_low" ? slotUrl : "",
+              },
+              slotCached!,
+              slotUrl
+            )
+          )
+        );
+        continue;
+      }
+      if (!url || (hash && isInNegativeCooldown(hash))) {
+        output.set(item, [item]);
+        continue;
+      }
+      queue.push({ item, url, hash });
+      continue;
+    }
+
     const cached = hash ? storedByHash.get(hash) : undefined;
     if (cached && cached.status === "ok") {
       output.set(item, [applyStoredFacts(item, cached, url)]);

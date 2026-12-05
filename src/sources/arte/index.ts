@@ -577,6 +577,141 @@ export const arteSource: SourceModule = {
       status: "ok",
     };
   },
+  async enrichRenditions(
+    item: ApiResultItem,
+    ctx: SourceEnrichmentContext
+  ): Promise<ApiResultItem[] | null> {
+    const id = arteVideoId(item.url_website);
+    if (!id) return null;
+    const slots = ["url_video_hd", "url_video", "url_video_low"] as const;
+    const activeSlots = slots.filter((slot) => Boolean(item[slot]));
+    if (activeSlots.length === 0) return null;
+    // HLS manifests and filename-coded progressive MP4s are enriched via `arteSource.enrich`
+    // directly so single-slot ARTE items make at most one upstream call.
+    if (activeSlots.some((slot) => isArteHls(item[slot], id) || isArteProgressiveUrl(item[slot]))) {
+      const facts = await arteSource.enrich(item, ctx);
+      if (!facts) return null;
+      return [
+        {
+          ...item,
+          ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
+          ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
+          ...(facts.originalVersion !== undefined
+            ? { originalVersion: facts.originalVersion }
+            : {}),
+          ...(facts.audioDescription ? { audioDescription: true } : {}),
+          ...(facts.signLanguage ? { signLanguage: true } : {}),
+          ...(facts.clearSpeech ? { clearSpeech: true } : {}),
+          ...(facts.videoDimensions?.length
+            ? { sourceVideoDimensions: facts.videoDimensions }
+            : {}),
+          ...(facts.sourceAvailability ? { sourceAvailability: facts.sourceAvailability } : {}),
+          ...(facts.sourceAudioEvidence ? { sourceAudioEvidence: facts.sourceAudioEvidence } : {}),
+          ...(facts.arteVerifiedVideoId ? { arteVerifiedVideoId: facts.arteVerifiedVideoId } : {}),
+        },
+      ];
+    }
+
+    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
+    const response = await fetchWithRetry(
+      `https://api.arte.tv/api/player/v2/config/de/${id}`,
+      { headers: { Accept: "application/json" }, ...(ctx.signal ? { signal: ctx.signal } : {}) },
+      { requestBudget: budget, maxRetries: 0 }
+    );
+    if (response.status === 404 || response.status === 410) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error(`ARTE Player v2 returned HTTP ${response.status}`);
+    }
+    const parsed = playerSchema.safeParse(
+      await readBoundedProviderJson(response, budget.deadlineAt, 1024 * 1024, ctx.signal)
+    );
+    if (!parsed.success) return null;
+    const attrs = parsed.data.data.attributes;
+    if (attrs.metadata.providerId !== id || attrs.streams.length === 0) return null;
+
+    const checkedAt = Date.now() / 1000;
+    const beginsAt = sourceInstant(attrs.rights?.begin);
+    const endsAt = sourceInstant(attrs.rights?.end);
+    const sourceAvailability: SourceAvailability =
+      beginsAt === null && endsAt === null
+        ? { state: "unknown" }
+        : {
+            state: "declared_rights",
+            provenance: "arte_player",
+            checkedAt,
+            beginsAt,
+            endsAt,
+            urls: attrs.streams.map((s) => s.url),
+          };
+
+    const output: ApiResultItem[] = [];
+    for (const slot of activeSlots) {
+      const url = item[slot];
+      const matching = attrs.streams.filter(
+        (stream) => stableUrlIdentity(stream.url) === stableUrlIdentity(url)
+      );
+      if (matching.length === 0) continue;
+
+      const parsedVersions = matching
+        .map((stream) => parseArteVersion(stream.versions[0].eStat.ml5))
+        .filter((v): v is NonNullable<ReturnType<typeof parseArteVersion>> =>
+          Boolean(v?.audioLanguage)
+        );
+      if (parsedVersions.length === 0) continue;
+      // Fail closed if conflicting language editions claim the exact same URL.
+      const distinctLangs = new Set(parsedVersions.map((v) => v.audioLanguage));
+      if (distinctLangs.size !== 1) continue;
+      const version = parsedVersions[0];
+
+      // Only report video dimensions when all stream entries for this URL agree on one resolution.
+      const distinctDims = new Map<string, { width: number; height: number }>();
+      for (const stream of matching) {
+        if (
+          typeof stream.width === "number" &&
+          typeof stream.height === "number" &&
+          Number.isFinite(stream.width) &&
+          Number.isFinite(stream.height) &&
+          stream.width > 0 &&
+          stream.height > 0
+        ) {
+          distinctDims.set(`${stream.width}x${stream.height}`, {
+            width: stream.width,
+            height: stream.height,
+          });
+        }
+      }
+      const agreedDim = distinctDims.size === 1 ? [...distinctDims.values()][0] : undefined;
+
+      output.push({
+        ...item,
+        url_video_hd: slot === "url_video_hd" ? url : "",
+        url_video: slot === "url_video" ? url : "",
+        url_video_low: slot === "url_video_low" ? url : "",
+        audioLanguage: version.audioLanguage!,
+        ...(version.subtitleLanguage ? { subtitleLanguage: version.subtitleLanguage } : {}),
+        originalVersion: version.originalVersion,
+        audioDescription: version.audioDescription,
+        arteVerifiedVideoId: id,
+        sourceAvailability,
+        ...(agreedDim ? { sourceVideoDimensions: [{ url, ...agreedDim }] } : {}),
+        ...(version.audioLanguage === "de"
+          ? {
+              sourceAudioEvidence: {
+                provider: "arte_hbbtv" as const,
+                videoId: id,
+                language: "de" as const,
+                mediaIdentity: mediaSourceIdentity(url),
+              },
+            }
+          : {}),
+      });
+    }
+    return output.length > 0 ? output : null;
+  },
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
     if (!isArteHls(url)) return null;
     const resolved = await resolveArteHls(url, ctx.budget, ctx.signal, ctx.maxHeight);

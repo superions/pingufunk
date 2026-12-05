@@ -274,36 +274,49 @@ globalThis.fetch = async (input, init) => {
         },
       ],
     });
-  if (
-    sourceAudio &&
-    url.href ===
-      "https://www.arte.tv/hbbtvv2/services/web/index.php/OPA/v3/streams/123456-001-A/SHOW/de"
-  ) {
+  if (sourceAudio && url.href === "https://api.arte.tv/api/player/v2/config/de/123456-001-A") {
     if (renditionQuality === "arte-missing") return new Response(null, { status: 404 });
-    if (renditionQuality === "arte-empty") return Response.json({ videoStreams: [] });
+    const baseMeta = {
+      providerId: "123456-001-A",
+      title: "Synthetic Media",
+      link: { url: "https://www.arte.tv/de/videos/123456-001-A/synthetic/" },
+      duration: { seconds: 600 },
+    };
+    if (renditionQuality === "arte-empty") {
+      return Response.json({ data: { attributes: { metadata: baseMeta, streams: [] } } });
+    }
     return Response.json({
-      videoStreams: [
-        {
-          programId: "123456-001-A",
-          url: germanUrl,
-          audioCode: "VA",
-          ...(["720p", "conflicting"].includes(renditionQuality)
-            ? { width: 1280, height: 720 }
-            : {}),
+      data: {
+        attributes: {
+          metadata: baseMeta,
+          streams: [
+            {
+              protocol: "HTTPS",
+              url: germanUrl,
+              versions: [{ eStat: { ml5: "VA" } }],
+              ...(["720p", "conflicting"].includes(renditionQuality)
+                ? { width: 1280, height: 720 }
+                : {}),
+            },
+            {
+              protocol: "HTTPS",
+              url: frenchUrl,
+              versions: [{ eStat: { ml5: "VOF-STA" } }],
+            },
+            ...(renditionQuality === "conflicting"
+              ? [
+                  {
+                    protocol: "HTTPS",
+                    url: germanUrl,
+                    versions: [{ eStat: { ml5: "VA" } }],
+                    width: 1920,
+                    height: 1080,
+                  },
+                ]
+              : []),
+          ],
         },
-        { programId: "123456-001-A", url: frenchUrl, audioCode: "VOF-STA" },
-        ...(renditionQuality === "conflicting"
-          ? [
-              {
-                programId: "123456-001-A",
-                url: germanUrl,
-                audioCode: "VA",
-                width: 1920,
-                height: 1080,
-              },
-            ]
-          : []),
-      ],
+      },
     });
   }
   if (url.hostname === "mediathekviewweb.de" && url.pathname === "/api/query") {

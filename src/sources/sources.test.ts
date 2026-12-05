@@ -295,3 +295,109 @@ it("never emits empty status='ok' enrichments from SRF or generic MP4 probes wit
     )
   ).toBeNull();
 });
+
+it("splits ARTE Player v2 DE/FR rendition slots, drops conflicting dimensions, and preserves per-slot cache fidelity", async () => {
+  const { selectLanguageVariants } = await import("@/services/language-editions");
+  const { DEFAULT_LANGUAGE_POLICY } = await import("@/lib/language-policy");
+  const germanUrl = "https://fixture.akamaized.net/german.mp4";
+  const frenchUrl = "https://fixture.akamaized.net/french.mp4";
+  const baseItem = makeItem({
+    channel: "ARTE.DE",
+    url_website: "https://www.arte.tv/de/videos/123456-001-A/synthetic/",
+    url_video_hd: germanUrl,
+    url_video: frenchUrl,
+    url_video_low: "",
+  });
+
+  // 1. Distinct DE (720p VA) + FR (VOF-STA) slots split cleanly so language selection keeps only DE
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        data: {
+          attributes: {
+            metadata: {
+              providerId: "123456-001-A",
+              title: "Synthetic Media",
+              link: { url: "https://www.arte.tv/de/videos/123456-001-A/synthetic/" },
+              duration: { seconds: 600 },
+            },
+            streams: [
+              {
+                protocol: "HTTPS",
+                url: germanUrl,
+                versions: [{ eStat: { ml5: "VA" } }],
+                width: 1280,
+                height: 720,
+              },
+              {
+                protocol: "HTTPS",
+                url: frenchUrl,
+                versions: [{ eStat: { ml5: "VOF-STA" } }],
+              },
+            ],
+          },
+        },
+      })
+    )
+  );
+  const split = await arteSource.enrichRenditions!(baseItem, { budget: new HttpRequestBudget() });
+  expect(split).toHaveLength(2);
+  expect(split![0]).toMatchObject({
+    url_video_hd: germanUrl,
+    url_video: "",
+    audioLanguage: "de",
+    originalVersion: false,
+    sourceVideoDimensions: [{ url: germanUrl, width: 1280, height: 720 }],
+  });
+  expect(split![1]).toMatchObject({
+    url_video_hd: "",
+    url_video: frenchUrl,
+    audioLanguage: "fr",
+    originalVersion: true,
+  });
+  const selected = selectLanguageVariants(split!, DEFAULT_LANGUAGE_POLICY);
+  expect(selected).toHaveLength(1);
+  expect(selected[0].url_video_hd).toBe(germanUrl);
+
+  // 2. Conflicting dimensions for the exact same URL omit sourceVideoDimensions (honest UNKNOWN)
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        data: {
+          attributes: {
+            metadata: {
+              providerId: "123456-001-A",
+              title: "Synthetic Media",
+              link: { url: "https://www.arte.tv/de/videos/123456-001-A/synthetic/" },
+              duration: { seconds: 600 },
+            },
+            streams: [
+              {
+                protocol: "HTTPS",
+                url: germanUrl,
+                versions: [{ eStat: { ml5: "VA" } }],
+                width: 1280,
+                height: 720,
+              },
+              {
+                protocol: "HTTPS",
+                url: germanUrl,
+                versions: [{ eStat: { ml5: "VA" } }],
+                width: 1920,
+                height: 1080,
+              },
+            ],
+          },
+        },
+      })
+    )
+  );
+  const conflicting = await arteSource.enrichRenditions!(baseItem, {
+    budget: new HttpRequestBudget(),
+  });
+  expect(conflicting).toHaveLength(1);
+  expect(conflicting![0].audioLanguage).toBe("de");
+  expect(conflicting![0].sourceVideoDimensions).toBeUndefined();
+});
