@@ -3,6 +3,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { bindOwnedProcessAbort } from "@/server/owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
+import { logger } from "@/lib/logger";
 
 export { isHlsUrl } from "@/lib/stream-url";
 
@@ -206,14 +207,17 @@ export async function downloadHlsStream(
   _container: "mkv" | "mp4" = "mkv",
   maxHeight?: 480 | 720 | 1080,
   signal?: AbortSignal,
-  selectedAudio?: { url: string; language: "de" }
+  selectedAudio?: { url: string; language: "de" },
+  secondaryAudio?: { url: string; language: string; title?: string }
 ): Promise<YtdlpDownloadResult> {
   const tempDir = path.dirname(outputPath);
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const videoTempPath = path.join(tempDir, `.hls-video-${uid}.mp4`);
   const audioTempPath = path.join(tempDir, `.hls-audio-${uid}.mp4`);
+  const secondaryAudioTempPath = path.join(tempDir, `.hls-audio2-${uid}.mp4`);
   let videoOutputPath = videoTempPath;
   let audioOutputPath = audioTempPath;
+  let secondaryAudioOutputPath: string | null = null;
 
   let lastOverallPercent = 0;
   const forwardProgress =
@@ -252,17 +256,54 @@ export async function downloadHlsStream(
       return audioResult;
     }
 
+    // Optional original-language secondary track for dual-audio MKV; failures fall back cleanly to German.
+    let secondaryMuxInput: { path: string; language: string; title?: string } | undefined;
+    if (secondaryAudio && !signal?.aborted) {
+      const secondaryResult = await downloadVideo(secondaryAudio.url, {
+        outputPath: secondaryAudioTempPath,
+        container: "mp4",
+        format: "bestaudio/best",
+        signal,
+      });
+      if (secondaryResult.success) {
+        secondaryAudioOutputPath = secondaryResult.outputPath ?? secondaryAudioTempPath;
+        secondaryMuxInput = {
+          path: secondaryAudioOutputPath,
+          language: secondaryAudio.language,
+          ...(secondaryAudio.title ? { title: secondaryAudio.title } : {}),
+        };
+      } else {
+        logger.warn(
+          "HLS",
+          "Optional secondary original audio download failed; falling back to primary track",
+          {
+            language: secondaryAudio.language,
+          }
+        );
+      }
+    }
+
     const { mergeVideoAudio } = await import("@/server/ffmpeg");
-    const mergeResult = selectedAudio
+    const mergeResult = secondaryMuxInput
       ? await mergeVideoAudio(
           videoOutputPath,
           audioOutputPath,
           outputPath,
           signal,
           true,
-          selectedAudio.language
+          selectedAudio?.language,
+          secondaryMuxInput
         )
-      : await mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
+      : selectedAudio
+        ? await mergeVideoAudio(
+            videoOutputPath,
+            audioOutputPath,
+            outputPath,
+            signal,
+            true,
+            selectedAudio.language
+          )
+        : await mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
     if (!mergeResult.success) {
       await fs.unlink(outputPath).catch(() => {});
       return { success: false, error: mergeResult.error };
@@ -279,11 +320,12 @@ export async function downloadHlsStream(
     console.error("[downloadHlsStream] Failed");
     return { success: false, error: "Stream download failed" };
   } finally {
-    const prefixes = [`.hls-video-${uid}.`, `.hls-audio-${uid}.`];
+    const prefixes = [`.hls-video-${uid}.`, `.hls-audio-${uid}.`, `.hls-audio2-${uid}.`];
     const entries = await fs.readdir(tempDir).catch(() => [] as string[]);
     const cleanupPaths = new Set([
       videoOutputPath,
       audioOutputPath,
+      ...(secondaryAudioOutputPath ? [secondaryAudioOutputPath] : []),
       ...entries
         .filter((name) => prefixes.some((prefix) => name.startsWith(prefix)))
         .map((name) => path.join(tempDir, name)),

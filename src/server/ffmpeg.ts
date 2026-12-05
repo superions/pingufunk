@@ -4,7 +4,9 @@ import * as path from "path";
 import { createWriteStream } from "fs";
 import { pipeline } from "stream/promises";
 import { writesEnabled } from "@/lib/write-gate";
+import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { bindOwnedProcessAbort } from "./owned-process";
+import type { StagedSubtitleTrack } from "./subtitles";
 
 const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
@@ -227,11 +229,36 @@ export async function correctGermanAudioTag(
   });
 }
 
+function buildSubtitleMuxArgs(subtitles: StagedSubtitleTrack[], firstInputIndex: number): string[] {
+  const inputArgs: string[] = [];
+  const mapArgs: string[] = [];
+  const metaArgs: string[] = [];
+  for (let i = 0; i < subtitles.length; i++) {
+    const sub = subtitles[i];
+    const lang = normalizeLanguageIso639_2(sub.language) ?? "deu";
+    inputArgs.push("-i", sub.path);
+    mapArgs.push("-map", `${firstInputIndex + i}:0`);
+    metaArgs.push(`-metadata:s:s:${i}`, `language=${lang}`);
+    if (sub.label) {
+      metaArgs.push(`-metadata:s:s:${i}`, `title=${sub.label}`);
+    }
+    const dispositions = [
+      ...(sub.hearingImpaired ? ["hearing_impaired"] : []),
+      ...(sub.forced ? ["forced"] : []),
+    ];
+    if (dispositions.length > 0) {
+      metaArgs.push(`-disposition:s:${i}`, dispositions.join("+"));
+    }
+  }
+  return [...inputArgs, ...mapArgs, ...metaArgs];
+}
+
 export async function convertMp4ToMkv(
   mp4Path: string,
   mkvPath: string,
   onProgress?: (percent: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  subtitles: StagedSubtitleTrack[] = []
 ): Promise<ConversionResult> {
   // Ensure FFmpeg exists
   const ffmpegExists = await ensureFfmpegExists();
@@ -251,19 +278,23 @@ export async function convertMp4ToMkv(
       resolve({ success: false, error: "Conversion interrupted" });
       return;
     }
-    // FFmpeg arguments:
-    // -i input: input file
-    // -map 0:v -map 0:a: copy video and audio streams
-    // -c copy: stream copy preserves any source track metadata without inventing language.
+    const subInputs = subtitles.flatMap((sub) => ["-i", sub.path]);
+    const subMaps = subtitles.flatMap((_, idx) => ["-map", `${idx + 1}:0`]);
+    const subMeta = buildSubtitleMuxArgs(subtitles, 1).slice(subInputs.length + subMaps.length);
+    // Stream copy preserves any source track metadata without inventing language;
+    // optional staged SRT subtitles are muxed losslessly in the same pass.
     const args = [
+      "-nostdin",
       "-i",
       mp4Path,
+      ...subInputs,
       "-map",
       "0:v",
       "-map",
       "0:a",
-      "-c",
-      "copy",
+      ...subMaps,
+      ...(subtitles.length > 0 ? ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"] : ["-c", "copy"]),
+      ...subMeta,
       "-n", // Never overwrite another output, even on a stale-owner race.
       mkvPath,
     ];
@@ -328,10 +359,80 @@ export async function convertMp4ToMkv(
   });
 }
 
+/** Losslessly mux staged SRT subtitle tracks into an existing MKV container. */
+export async function muxSubtitlesIntoMkv(
+  inputMkvPath: string,
+  outputMkvPath: string,
+  subtitles: StagedSubtitleTrack[],
+  signal?: AbortSignal
+): Promise<ConversionResult> {
+  if (subtitles.length === 0) return { success: true, outputPath: inputMkvPath };
+  const ffmpegExists = await ensureFfmpegExists();
+  if (!ffmpegExists) {
+    return { success: false, error: "FFmpeg not available" };
+  }
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ success: false, error: "Mux interrupted" });
+      return;
+    }
+    const subInputs = subtitles.flatMap((sub) => ["-i", sub.path]);
+    const subMaps = subtitles.flatMap((_, idx) => ["-map", `${idx + 1}:0`]);
+    const subMeta = buildSubtitleMuxArgs(subtitles, 1).slice(subInputs.length + subMaps.length);
+    const args = [
+      "-nostdin",
+      "-v",
+      "error",
+      "-protocol_whitelist",
+      "file",
+      "-i",
+      inputMkvPath,
+      ...subInputs,
+      "-map",
+      "0:v",
+      "-map",
+      "0:a",
+      "-map",
+      "0:s?",
+      ...subMaps,
+      "-c:v",
+      "copy",
+      "-c:a",
+      "copy",
+      "-c:s",
+      "srt",
+      ...subMeta,
+      "-n",
+      outputMkvPath,
+    ];
+    const proc = spawn(FFMPEG_PATH, args, {
+      detached: process.platform !== "win32",
+      windowsHide: true,
+    });
+    bindOwnedProcessAbort(proc, signal);
+    proc.stderr.on("data", () => {});
+    proc.on("close", (code) => {
+      if (code === 0 && !signal?.aborted) {
+        resolve({ success: true, outputPath: outputMkvPath });
+      } else {
+        resolve({ success: false, error: `FFmpeg exited with code ${code}` });
+      }
+    });
+    proc.on("error", () => {
+      resolve({ success: false, error: "FFmpeg process failed" });
+    });
+  });
+}
+
+export interface SecondaryAudioInput {
+  path: string;
+  language: string;
+  title?: string;
+}
+
 /**
- * Mux a separately-downloaded video-only file and audio-only file into one
- * output. Used for HLS sources where video and audio had to be downloaded
- * as two independent streams (see downloadHlsStream in ytdlp.ts for why).
+ * Mux a separately-downloaded video-only file and audio-only file (plus optional verified
+ * original-language secondary audio track) into one output.
  * The output container is determined by outputPath's extension.
  */
 export async function mergeVideoAudio(
@@ -340,7 +441,8 @@ export async function mergeVideoAudio(
   outputPath: string,
   signal?: AbortSignal,
   allowInstall = true,
-  selectedAudioLanguage?: "de"
+  selectedAudioLanguage?: "de",
+  secondaryAudio?: SecondaryAudioInput
 ): Promise<ConversionResult> {
   const ffmpegExists = allowInstall
     ? await ensureFfmpegExists()
@@ -357,20 +459,40 @@ export async function mergeVideoAudio(
       resolve({ success: false, error: "Mux interrupted" });
       return;
     }
+    const secondaryLang = secondaryAudio
+      ? (normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language)
+      : undefined;
     // Only a provider-selected German playlist may supply a language label.
-    // Other HLS callers retain the source metadata.
+    // When dual-audio is active, tag 0:a:0 as default German and 0:a:1 as non-default original.
     const args = [
+      "-nostdin",
       "-i",
       videoPath,
       "-i",
       audioPath,
+      ...(secondaryAudio ? ["-i", secondaryAudio.path] : []),
       "-map",
       "0:v:0",
       "-map",
       "1:a:0",
+      ...(secondaryAudio ? ["-map", "2:a:0"] : []),
       "-c",
       "copy",
       ...(selectedAudioLanguage === "de" ? ["-metadata:s:a:0", "language=deu"] : []),
+      ...(secondaryAudio
+        ? [
+            "-disposition:a:0",
+            "default",
+            "-metadata:s:a:0",
+            "title=Deutsch",
+            "-metadata:s:a:1",
+            `language=${secondaryLang}`,
+            "-disposition:a:1",
+            "0",
+            "-metadata:s:a:1",
+            `title=${secondaryAudio.title?.trim() || secondaryLang}`,
+          ]
+        : []),
       "-n",
       outputPath,
     ];

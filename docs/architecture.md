@@ -71,9 +71,26 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 - **Keine Post-Download-Medienprüfung:** Pingufunk führt nach dem Transfer keine
   `ffprobe`-Laufzeit-/Auflösungs-Gates (`file_changed`) mehr aus; die
   Qualitäts- und Laufzeitprüfung erfolgt vor dem Enqueue bzw. durch Sonarr/Radarr.
-- **Verlustfreie Audio-Sprachtag-Korrektur:** Nachweislich deutschsprachige
-  MP4/MKV-Dateien mit fehlendem oder `und`-Sprachtag werden verlustfrei per
-  `ffmpeg`-Stream-Copy auf `deu` umgeschrieben (`src/server/audio-language.ts`).
+- **Verlustfreie Audio-Sprachtag-Korrektur, Untertitel & optionales Dual-Audio:**
+  Nachweislich deutschsprachige MP4/MKV-Dateien mit fehlendem oder `und`-Sprachtag
+  werden verlustfrei per `ffmpeg`-Stream-Copy auf `deu` umgeschrieben
+  (`src/server/audio-language.ts`). Bei aktivem `download.includeSubtitles`
+  (Standard `true`) löst der Worker Untertitel tokenfrei aus `SourceEnrichment`
+  bzw. `CatalogueStore` auf, konvertiert TTML/EBU-TT-D & WebVTT XXE-sicher zu
+  UTF-8-SRT (`src/lib/subtitle-convert.ts`) und muxt sie verlustfrei in MKV
+  (inkl. `hearing_impaired`/`forced`-Disposition) bzw. legt sie bei deaktiviertem
+  MKV-Remux atomar als Sidecar-`.srt` neben der MP4 ab. Bei aktivem
+  `download.includeOriginalAudio` (Standard `false`) muxt der HLS-Transport für
+  mehrspurige ARTE- und ZDF/3sat-Streams optional die verifizierte Originaltonspur
+  (niemals AD) als zweite, nicht-standardmäßige Tonspur ins MKV.
+- **Speicherplatz-Guard, begrenzter CDN-Retry & validiertes MP4-Range-Resume:**
+  Vor jedem Transfer prüft `assertSufficientDiskSpace` (`src/server/disk-space.ts`)
+  Temp- und Zielverzeichnis (`ceil(totalSize * 1.2) + 512 MiB`). Transiente
+  CDN-Störungen (`429`/`502`/`503`/`504`, Timeouts, Stream-Abbrüche) werden in
+  `src/server/download-transfer.ts` maximal 3× mit begrenztem Backoff wiederholt;
+  progressive MP4-Downloads nutzen validiertes `Range`/`If-Range`-Resume nur bei
+  exakter `ETag`/`Last-Modified`- und `Content-Range`-Übereinstimmung und starten
+  andernfalls sauber ab Byte 0 neu.
 - **Atomarer Abschluss (`src/server/download-completion.ts`):** Fertige Dateien
   werden exklusiv aus dem temporären Job-Ordner in den Kategorie-/Job-Ordner
   verschoben (Hardlink mit `COPYFILE_EXCL`-Fallback über Dateisystemgrenzen),

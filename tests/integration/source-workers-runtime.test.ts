@@ -316,3 +316,180 @@ for (const provider of backends)
         await rm(root, { recursive: true, force: true });
       }
     }, 30000);
+
+for (const provider of backends) {
+  it(`enforces pre-download diskspace guard and sidecar/fault-tolerant subtitles on ${provider}`, async () => {
+    const http = await import("node:http");
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-phase2-workers-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    let mediaRequests = 0;
+    const server = http.createServer((req, res) => {
+      if (
+        req.url === "/video-ok.mp4" ||
+        req.url === "/video-sub404.mp4" ||
+        req.url === "/video-lowdisk.mp4"
+      ) {
+        mediaRequests++;
+        const bytes = Buffer.from("synthetic-mp4-content-bytes");
+        res.writeHead(200, { "Content-Length": String(bytes.length), ETag: '"mp4-1"' });
+        res.end(bytes);
+        return;
+      }
+      if (req.url === "/sub-hoh.xml") {
+        const ttml = `<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:00:01.000" end="00:00:03.500"><span>Hallo Welt</span></p></div></body></tt>`;
+        res.writeHead(200, { "Content-Type": "application/ttml+xml" });
+        res.end(ttml);
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const { prisma } = await import("../../src/lib/db");
+    const manager = await import("../../src/server/download-manager");
+    const { setStatfsImplementationForTests } = await import("../../src/server/disk-space");
+    const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
+    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+
+    try {
+      await prisma.config.createMany({
+        data: [
+          { key: "download.path", value: root },
+          { key: "download.convertToMkv", value: "false" },
+          { key: "download.includeSubtitles", value: "true" },
+        ],
+      });
+
+      // 1. Pre-download diskspace guard: fail closed BEFORE any HTTP request when disk is too full
+      setStatfsImplementationForTests(async () => ({ bavail: 10, bsize: 4096 }));
+      await prisma.download.create({
+        data: {
+          id: "low-disk-job",
+          title: "Low.Disk.Episode",
+          category: "sonarr",
+          url: `${baseUrl}/video-lowdisk.mp4`,
+          totalSize: BigInt(100 * 1024 * 1024),
+        },
+      });
+      await manager.startDownloadProcessing();
+      const lowDiskRow = await prisma.download.findUniqueOrThrow({ where: { id: "low-disk-job" } });
+      expect(lowDiskRow.status).toBe("failed");
+      expect(lowDiskRow.error).toContain("Insufficient disk space");
+      expect(mediaRequests).toBe(0);
+
+      // 2. Restore ample free space: verify TTML->SRT sidecar creation + 404 subtitle fault tolerance
+      setStatfsImplementationForTests(async () => ({ bavail: 10_000_000, bsize: 4096 }));
+      const videoWithSub = `${baseUrl}/video-ok.mp4`;
+      const videoWithBrokenSub = `${baseUrl}/video-sub404.mp4`;
+
+      await saveStoredEnrichment(videoWithSub, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        subtitleTracks: [
+          {
+            url: `${baseUrl}/sub-hoh.xml`,
+            language: "deu",
+            format: "ttml",
+            hearingImpaired: true,
+          },
+        ],
+        status: "ok",
+      });
+      await saveStoredEnrichment(videoWithBrokenSub, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        subtitleTracks: [
+          {
+            url: `${baseUrl}/missing-sub.vtt`,
+            language: "deu",
+            format: "vtt",
+          },
+        ],
+        status: "ok",
+      });
+
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "sub-ok-job",
+            title: "Subtitled.Show.S01E01",
+            category: "sonarr",
+            url: videoWithSub,
+            createdAt: new Date(100),
+          },
+          {
+            id: "sub-404-job",
+            title: "BrokenSub.Show.S01E02",
+            category: "sonarr",
+            url: videoWithBrokenSub,
+            createdAt: new Date(200),
+          },
+        ],
+      });
+
+      await manager.startDownloadProcessing();
+
+      const okRow = await prisma.download.findUniqueOrThrow({ where: { id: "sub-ok-job" } });
+      expect(okRow.status).toBe("completed");
+      const sidecarPath = path.join(
+        path.dirname(okRow.filePath!),
+        "Subtitled.Show.S01E01.deu.sdh.srt"
+      );
+      expect(await readFile(sidecarPath, "utf8")).toContain(
+        "00:00:01,000 --> 00:00:03,500\nHallo Welt"
+      );
+
+      const brokenSubRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "sub-404-job" },
+      });
+      expect(brokenSubRow.status).toBe("completed");
+      expect(await readFile(brokenSubRow.filePath!, "utf8")).toBe("synthetic-mp4-content-bytes");
+    } finally {
+      setStatfsImplementationForTests(null);
+      await manager.shutdownDownloadProcessing();
+      getDownloadWorkerState().shuttingDown = false;
+      getDownloadWorkerState().drainRequested = false;
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
+        await prisma.sourceEnrichment.deleteMany();
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30000);
+}

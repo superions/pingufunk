@@ -292,7 +292,7 @@ Ziel: Die bereits im Katalog (`CatalogueItem.urlSubtitle`) und in den
 Sendermodulen (`ard`, `zdf`, `arte`) vorhandenen Medien-Fakten für spürbar
 hochwertigere, verlässlichere Downloads nutzen.
 
-- [ ] **E2.1 — Untertitel-Download, TTML/VTT→SRT-Konvertierung & verlustfreies MKV-Muxing (inkl. Sidecar-Modus).**
+- [x] **E2.1 — Untertitel-Download, TTML/VTT→SRT-Konvertierung & verlustfreies MKV-Muxing (inkl. Sidecar-Modus).**
 
   - **Voraussetzung:** `E1.2`.
   - **Owner:** `src/lib/subtitle-convert.ts` (neu),
@@ -355,7 +355,7 @@ hochwertigere, verlässlichere Downloads nutzen.
     `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **E2.2 — Optionales Dual-Audio-MKV (Deutsch + Originalton bei ARTE & ZDF/3sat).**
+- [x] **E2.2 — Optionales Dual-Audio-MKV (Deutsch + Originalton bei ARTE & ZDF/3sat).**
 
   - **Voraussetzung:** `E1.2`, `E2.1`.
   - **Owner:** `src/lib/settings-schema.ts`, `src/contexts/settings-context.tsx`,
@@ -392,7 +392,7 @@ hochwertigere, verlässlichere Downloads nutzen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **E2.3 — Pre-Download-Diskspace-Guard, begrenzter CDN-Retry & validiertes MP4-Range-Resume.**
+- [x] **E2.3 — Pre-Download-Diskspace-Guard, begrenzter CDN-Retry & validiertes MP4-Range-Resume.**
 
   - **Voraussetzung:** keine (empfohlen direkt nach `E2.2`).
   - **Owner:** `src/server/download-transfer.ts`,

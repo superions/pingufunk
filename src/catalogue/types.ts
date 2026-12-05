@@ -92,6 +92,8 @@ export interface CatalogueStore {
   recordSyncError(message: string): Promise<void>;
   search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]>;
   recent(options?: CatalogueRecentOptions): Promise<CatalogueEntry[]>;
+  /** Look up an optional Filmliste subtitle URL by canonical video URL (token-free fallback). */
+  findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null>;
   status(): Promise<CatalogueStatus>;
   close(): Promise<void>;
 }

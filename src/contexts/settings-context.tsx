@@ -18,6 +18,8 @@ interface Settings {
   "download.path": string;
   "download.quality": string;
   "download.convertToMkv": string;
+  "download.includeSubtitles": string;
+  "download.includeOriginalAudio": string;
   "download.parallel.mp4": string;
   "download.parallel.hls": string;
   "download.parallel.youtube": string;

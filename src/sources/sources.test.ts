@@ -236,6 +236,8 @@ it("handles ARTE LANGUAGE='de' over voa-deu, VA-STA without SUBBED, multi-track 
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch Klare Sprache",CHARACTERISTICS="public.accessibility.enhances-speech-intelligibility",URI="https://media.arte-edge.example/clear.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch Stereo",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.voa-deu",URI="https://media.arte-edge.example/de-stereo.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch 5.1",DEFAULT=NO,CHARACTERISTICS="tv.arte.audio.version.va-deu",URI="https://media.arte-edge.example/de-51.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="fr",NAME="Français AD",CHARACTERISTICS="tv.arte.audio.version.vfaud-fra,public.accessibility.describes-video",URI="https://media.arte-edge.example/fr-ad.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="fr",NAME="Français (OV)",CHARACTERISTICS="tv.arte.audio.version.vof-fra",URI="https://media.arte-edge.example/fr-ov.m3u8"
 #EXT-X-STREAM-INF:CODECS="hvc1.1.6.L120.90,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="aud"
 https://media.arte-edge.example/video-1080.m3u8
 `;
@@ -247,6 +249,11 @@ https://media.arte-edge.example/video-1080.m3u8
     height: 1080,
     originalVersion: false,
     clearSpeech: false,
+    secondaryAudio: {
+      url: "https://media.arte-edge.example/fr-ov.m3u8",
+      language: "fra",
+      title: "Français (OV)",
+    },
   });
 
   // 4. 404 returns null cleanly

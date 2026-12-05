@@ -115,6 +115,14 @@ export async function isMkvConversionEnabled(): Promise<boolean> {
   return (await getSetting("download.convertToMkv")) !== "false";
 }
 
+export async function isSubtitlesEnabled(): Promise<boolean> {
+  return (await getSetting("download.includeSubtitles")) !== "false";
+}
+
+export async function isOriginalAudioEnabled(): Promise<boolean> {
+  return (await getSetting("download.includeOriginalAudio")) === "true";
+}
+
 export function clearSettingsCache(): void {
   cacheEpoch++;
   settingsCache.clear();

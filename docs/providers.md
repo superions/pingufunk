@@ -26,14 +26,17 @@ Treffer unberührt weiterlaufen.
    Fassungstrennung (`Standard`, `Klare Sprache`, `AD`, `DGS`, `OV`) und
    strukturierte Untertitel (`vtt`/`ttml`/`xml`, `main` vs. `hoh`); (2)
    gemeinsamer RFC-8216-HLS-Master-Parser (`src/lib/hls-manifest.ts`) für
-   mehrspurige HLS-Streams inkl. generischem `resolveStream`-Dispatch; (3)
+   mehrspurige HLS-Streams inkl. generischem `resolveStream`-Dispatch und
+   optionalem Dual-Audio-MKV (`download.includeOriginalAudio`); (3)
    Graceful Degradation auf begrenztes MP4-Header-Probing und
    Filmlisten-Untertitel bei Upstream-Layout-Wechseln.
 3. **`src/sources/arte/`:** Konsolidiert Player-v2-API und den gemeinsamen
    RFC-8216-HLS-Manifest-Parser (`src/lib/hls-manifest.ts`). Explizites
    `LANGUAGE="de"` hat Vorrang vor Versionscodes; Fallback über
    Versionscode-Mapping (`VA-STA`) für `und`-MP4s ohne falsches `SUBBED`;
-   mehrspur-tolerant (Standard > Klare Sprache, AD ausgeschlossen), keine
+   mehrspur-tolerant (Standard > Klare Sprache, AD ausgeschlossen; bei
+   aktivem `download.includeOriginalAudio` optionale fremdsprachige
+   Originalton-Zweitspur für Dual-Audio-MKV, niemals AD), keine
    Akamai-Host-Allowlist und keine `avc1.`-Verengung. Der alte HbbTV-OPA-v3-Pfad
    entfällt.
 4. **`src/sources/srf/`:** SRG-SSR-Katalogsuche und URN→HLS-Auflösung.

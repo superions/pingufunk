@@ -5,6 +5,7 @@ import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import { getStreamHeight } from "@/lib/stream-url";
 import { isGermanLanguageCode } from "@/lib/language-policy";
+import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import {
   sourceInstant,
   sourceAvailabilityState,
@@ -218,11 +219,50 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
     chosenAudio.language ?? undefined,
     chosenAudio.characteristics.join(",")
   );
+  // Optional verified non-German original audio track for dual-audio MKV (E2.2); never AD/DGS.
+  const secondaryCandidate = manifest.audioTracks
+    .filter((track) => {
+      if (!track.uri || track.uri === audioUrl || track.describesVideo) return false;
+      const characteristics = track.characteristics.join(",");
+      const meta = arteHlsAudioMetadata(track.language ?? undefined, characteristics);
+      if (
+        !meta.audioLanguage ||
+        isGermanLanguageCode(meta.audioLanguage) ||
+        meta.audioDescription ||
+        /audiodeskription|hörfilm|gebärdensprache|\bdgs\b/i.test(`${characteristics},${track.name}`)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const defA = a.isDefault ? 0 : 1;
+      const defB = b.isDefault ? 0 : 1;
+      return defA - defB || (a.uri ?? "").localeCompare(b.uri ?? "");
+    })[0];
+  const secondaryMeta = secondaryCandidate
+    ? arteHlsAudioMetadata(
+        secondaryCandidate.language ?? undefined,
+        secondaryCandidate.characteristics.join(",")
+      )
+    : null;
+  const secondaryLang2 = secondaryMeta?.audioLanguage
+    ? normalizeLanguageIso639_2(secondaryMeta.audioLanguage)
+    : null;
   return {
     ...videos[0],
     audioUrl,
     originalVersion: audioMeta.originalVersion,
     clearSpeech: isClearSpeech(chosenAudio),
+    ...(secondaryCandidate?.uri && secondaryLang2
+      ? {
+          secondaryAudio: {
+            url: secondaryCandidate.uri,
+            language: secondaryLang2,
+            ...(secondaryCandidate.name ? { title: secondaryCandidate.name } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -716,6 +756,7 @@ export const arteSource: SourceModule = {
       height: resolved.height,
       originalVersion: resolved.originalVersion,
       clearSpeech: resolved.clearSpeech,
+      ...(resolved.secondaryAudio ? { secondaryAudio: resolved.secondaryAudio } : {}),
     };
   },
   async isEnabled() {

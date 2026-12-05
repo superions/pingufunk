@@ -642,6 +642,21 @@ export class SqliteCatalogueStore implements CatalogueStore {
     return rows.map(mapSqliteRow);
   }
 
+  async findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null> {
+    if (!videoUrl) return null;
+    const db = this.ensureOpenForRead();
+    if (!db) return null;
+    const bare = videoUrl.split("#", 1)[0];
+    const row = db
+      .prepare(
+        "SELECT url_subtitle FROM items WHERE url_subtitle <> '' AND (url_video_hd = ? OR url_video = ? OR url_video_low = ?) LIMIT 1"
+      )
+      .get(bare, bare, bare) as { url_subtitle?: string } | undefined;
+    return typeof row?.url_subtitle === "string" && row.url_subtitle.trim()
+      ? row.url_subtitle.trim()
+      : null;
+  }
+
   async status(): Promise<CatalogueStatus> {
     const db = this.ensureOpenForRead();
     if (!db) {

@@ -382,6 +382,19 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
     return rows.map(mapPgRow);
   }
 
+  async findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null> {
+    if (!videoUrl) return null;
+    const bare = videoUrl.split("#", 1)[0];
+    const row = await pgClient().catalogueItem.findFirst({
+      where: {
+        urlSubtitle: { not: "" },
+        OR: [{ urlVideoHd: bare }, { urlVideo: bare }, { urlVideoLow: bare }],
+      },
+      select: { urlSubtitle: true },
+    });
+    return row?.urlSubtitle?.trim() ? row.urlSubtitle.trim() : null;
+  }
+
   async status(): Promise<CatalogueStatus> {
     const pg = pgClient();
     const [itemCount, state] = await Promise.all([

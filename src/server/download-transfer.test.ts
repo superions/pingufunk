@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { downloadFile } from "./download-transfer";
+
+const cleanupDirs: string[] = [];
+const cleanupServers: http.Server[] = [];
+
+async function startTestServer(
+  handler: http.RequestListener
+): Promise<{ url: string; server: http.Server }> {
+  const server = http.createServer(handler);
+  cleanupServers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Failed to bind server");
+  return { url: `http://127.0.0.1:${address.port}/media.mp4`, server };
+}
+
+function sha256(buf: Buffer): string {
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+afterEach(async () => {
+  await Promise.all(
+    cleanupServers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        })
+    )
+  );
+  await Promise.all(
+    cleanupDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true }))
+  );
+});
+
+describe("downloadFile bounded CDN retry and validated MP4 range resume", () => {
+  it("retries 2x HTTP 503 and resumes mid-transfer disconnect via 206 with exact SHA-256 parity", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-resume-"));
+    cleanupDirs.push(dir);
+    const dest = path.join(dir, "video.mp4");
+    const payload = Buffer.alloc(64 * 1024, 0x42);
+    for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
+
+    const seenRequests: Array<{ range?: string; ifRange?: string }> = [];
+    let attempt = 0;
+    const { url } = await startTestServer((req, res) => {
+      attempt++;
+      seenRequests.push({
+        range: req.headers.range,
+        ifRange: typeof req.headers["if-range"] === "string" ? req.headers["if-range"] : undefined,
+      });
+      if (attempt === 1) {
+        // Flush first 20_000 bytes so client writes them to disk, then drop socket mid-stream.
+        res.writeHead(200, {
+          "Content-Length": String(payload.length),
+          ETag: '"v1-stable"',
+        });
+        res.flushHeaders();
+        res.write(payload.subarray(0, 20_000));
+        setTimeout(() => res.destroy(), 25);
+        return;
+      }
+      if (attempt === 2 || attempt === 3) {
+        res.writeHead(503);
+        res.end("Service Unavailable");
+        return;
+      }
+      const match = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
+      const start = match ? Number(match[1]) : 0;
+      const rest = payload.subarray(start);
+      res.writeHead(206, {
+        "Content-Length": String(rest.length),
+        "Content-Range": `bytes ${start}-${payload.length - 1}/${payload.length}`,
+        ETag: '"v1-stable"',
+      });
+      res.end(rest);
+    });
+
+    const failure = await downloadFile(url, dest, undefined, undefined, {
+      retryDelaysMs: [5, 5, 5],
+    });
+    expect(failure).toBeNull();
+    expect(attempt).toBe(4);
+    expect(seenRequests[0]).toEqual({ range: undefined, ifRange: undefined });
+    expect(seenRequests[1]).toEqual({ range: "bytes=20000-", ifRange: '"v1-stable"' });
+    expect(seenRequests[2]).toEqual({ range: "bytes=20000-", ifRange: '"v1-stable"' });
+    expect(seenRequests[3]).toEqual({ range: "bytes=20000-", ifRange: '"v1-stable"' });
+    const written = await fs.readFile(dest);
+    expect(sha256(written)).toBe(sha256(payload));
+    await expect(fs.access(`${dest}.resume.json`)).rejects.toThrow();
+  });
+
+  it("restarts cleanly from byte 0 when ETag changes between disconnect and retry (never mixing bytes)", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-etag-"));
+    cleanupDirs.push(dir);
+    const dest = path.join(dir, "video.mp4");
+    const oldPayload = Buffer.alloc(40_000, 0x11);
+    const newPayload = Buffer.alloc(42_000, 0x77);
+
+    const seenIfRange: Array<string | undefined> = [];
+    let attempt = 0;
+    const { url } = await startTestServer((req, res) => {
+      attempt++;
+      seenIfRange.push(
+        typeof req.headers["if-range"] === "string" ? req.headers["if-range"] : undefined
+      );
+      if (attempt === 1) {
+        res.writeHead(200, {
+          "Content-Length": String(oldPayload.length),
+          ETag: '"etag-old"',
+        });
+        res.flushHeaders();
+        res.write(oldPayload.subarray(0, 10_000));
+        setTimeout(() => res.destroy(), 25);
+        return;
+      }
+      // Server sees If-Range mismatch ("etag-old" != "etag-new") and replies 200 with the full new asset.
+      res.writeHead(200, {
+        "Content-Length": String(newPayload.length),
+        ETag: '"etag-new"',
+      });
+      res.end(newPayload);
+    });
+
+    const failure = await downloadFile(url, dest, undefined, undefined, {
+      retryDelaysMs: [5, 5, 5],
+    });
+    expect(failure).toBeNull();
+    expect(attempt).toBe(2);
+    expect(seenIfRange).toEqual([undefined, '"etag-old"']);
+    const written = await fs.readFile(dest);
+    expect(written.length).toBe(newPayload.length);
+    expect(sha256(written)).toBe(sha256(newPayload));
+  });
+
+  it("performs 0 retries on permanent HTTP 404 and aborts immediately during retry backoff", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-perm-"));
+    cleanupDirs.push(dir);
+    let notFoundCalls = 0;
+    const { url: url404 } = await startTestServer((_req, res) => {
+      notFoundCalls++;
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+
+    const failure404 = await downloadFile(
+      url404,
+      path.join(dir, "missing.mp4"),
+      undefined,
+      undefined,
+      { retryDelaysMs: [5, 5, 5] }
+    );
+    expect(failure404?.reason).toBe("http_status");
+    expect(failure404?.httpStatus).toBe(404);
+    expect(notFoundCalls).toBe(1);
+
+    let retryCalls = 0;
+    const { url: url503 } = await startTestServer((_req, res) => {
+      retryCalls++;
+      res.writeHead(503);
+      res.end("Busy");
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 30);
+    const started = Date.now();
+    const aborted = await downloadFile(
+      url503,
+      path.join(dir, "aborted.mp4"),
+      undefined,
+      controller.signal,
+      { retryDelaysMs: [30_000, 30_000, 30_000] }
+    );
+    const elapsed = Date.now() - started;
+    expect(aborted).not.toBeNull();
+    expect(retryCalls).toBe(1);
+    expect(elapsed).toBeLessThan(1_000);
+  });
+});

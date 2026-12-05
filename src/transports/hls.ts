@@ -1,6 +1,7 @@
 import path from "node:path";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { getStreamHeight, srfUrnFromUrl, isStreamingUrl } from "@/lib/stream-url";
+import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/server/download-failure";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
@@ -50,6 +51,10 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       signal: context.signal,
       maxHeight,
     });
+    const includeOriginalAudio =
+      container === "mkv" &&
+      Boolean(resolvedStream?.secondaryAudio) &&
+      (await isOriginalAudioEnabled());
     const result = await downloadHlsStream(
       resolvedStream?.videoUrl ?? streamUrl,
       outputPath,
@@ -57,9 +62,10 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       container,
       maxHeight,
       context.signal,
-      ...(resolvedStream?.audioUrl
-        ? ([{ url: resolvedStream.audioUrl, language: "de" as const }] as const)
-        : ([] as const))
+      resolvedStream?.audioUrl
+        ? { url: resolvedStream.audioUrl, language: "de" as const }
+        : undefined,
+      includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
     return { path: result.outputPath || outputPath, extension };

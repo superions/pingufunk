@@ -37,6 +37,7 @@ import {
   correctGermanAudioTag,
   ensureFfmpegExists,
   mergeVideoAudio,
+  muxSubtitlesIntoMkv,
 } from "./ffmpeg";
 
 beforeEach(() => {
@@ -143,5 +144,98 @@ describe("FFmpeg language metadata", () => {
     );
     expect(state.calls[0]).not.toContain("-metadata:s:a:0");
     expect(state.calls[0]).not.toContain("language=ger");
+  });
+
+  it("muxes staged SRT subtitles losslessly into MKV with language and hearing_impaired/forced dispositions", async () => {
+    const result = await convertMp4ToMkv(
+      "/synthetic/video.mp4",
+      "/synthetic/out.mkv",
+      undefined,
+      undefined,
+      [
+        {
+          path: "/synthetic/sub0.srt",
+          language: "deu",
+          hearingImpaired: true,
+          forced: false,
+          label: "Deutsch (HoH)",
+        },
+        {
+          path: "/synthetic/sub1.srt",
+          language: "de",
+          hearingImpaired: false,
+          forced: true,
+        },
+      ]
+    );
+    expect(result.success).toBe(true);
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-i",
+        "/synthetic/sub0.srt",
+        "-i",
+        "/synthetic/sub1.srt",
+        "-map",
+        "1:0",
+        "-map",
+        "2:0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        "-c:s",
+        "srt",
+        "-metadata:s:s:0",
+        "language=deu",
+        "-disposition:s:0",
+        "hearing_impaired",
+        "-metadata:s:s:1",
+        "language=deu",
+        "-disposition:s:1",
+        "forced",
+      ])
+    );
+
+    state.calls.length = 0;
+    const mkvMux = await muxSubtitlesIntoMkv("/synthetic/in.mkv", "/synthetic/muxed.mkv", [
+      { path: "/synthetic/sub0.srt", language: "eng", hearingImpaired: false, forced: false },
+    ]);
+    expect(mkvMux.success).toBe(true);
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining(["-c:s", "srt", "-metadata:s:s:0", "language=eng"])
+    );
+  });
+
+  it("muxes dual-audio MKV with German default track and non-default original track", async () => {
+    const result = await mergeVideoAudio(
+      "/synthetic/video.mp4",
+      "/synthetic/audio-de.mp4",
+      "/synthetic/dual.mkv",
+      undefined,
+      false,
+      "de",
+      { path: "/synthetic/audio-en.mp4", language: "eng", title: "Originalton (Englisch)" }
+    );
+    expect(result.success).toBe(true);
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-map",
+        "2:a:0",
+        "-metadata:s:a:0",
+        "language=deu",
+        "-disposition:a:0",
+        "default",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-disposition:a:1",
+        "0",
+        "-metadata:s:a:1",
+        "title=Originalton (Englisch)",
+      ])
+    );
   });
 });

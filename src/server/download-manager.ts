@@ -12,8 +12,10 @@ import { configuredSetting, DOWNLOAD_WORKER_SETTINGS } from "@/lib/settings-sche
 import { productSettingsContext } from "@/lib/product-settings-context";
 import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "./worker-lease";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
-import { isMkvConversionEnabled, getSetting } from "@/lib/settings";
+import { isMkvConversionEnabled, isSubtitlesEnabled, getSetting } from "@/lib/settings";
 import { readPersistedJobSpec } from "@/lib/job-spec";
+import { assertSufficientDiskSpace } from "./disk-space";
+import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "./subtitles";
 import { recordDecision } from "./decision-diagnostics";
 import {
   transferSource,
@@ -489,6 +491,10 @@ async function processOwnedDownload(
       await ensureOwnedDirectory(downloadBasePath, categoryDir);
       await ensureOwnedDirectory(categoryDir, completeJobDir);
 
+      // Fail closed before starting the HTTP/HLS transfer if free disk space is insufficient.
+      const expectedDiskBytes = Number(download.totalSize > 0 ? download.totalSize : download.size);
+      await assertSufficientDiskSpace([downloadTempPath, downloadBasePath], expectedDiskBytes);
+
       let selectedContainer: Promise<"mkv" | "mp4"> | undefined;
       const getContainer = () =>
         (selectedContainer ??= isMkvConversionEnabled().then((enabled) =>
@@ -533,6 +539,17 @@ async function processOwnedDownload(
       let stagedPath = artifact.path;
       let extension = artifact.extension;
       let convertedInput: string | undefined;
+
+      // Resolve and stage optional subtitles token-free from SourceEnrichment / CatalogueStore.
+      const includeSubtitles = await isSubtitlesEnabled();
+      const stagedSubtitles = includeSubtitles
+        ? await stageSubtitlesForDownload(download.url, tempJobDir, filename, jobSignal)
+        : [];
+      if (isCancelled()) {
+        await cleanupCancelledStagingDir(tempJobDir);
+        return;
+      }
+
       if (extension.toLowerCase() === ".mp4" && (await getContainer()) === "mkv") {
         const convertedPath = path.join(tempJobDir, `${filename}.mkv`);
         await assertNewOutputPath(convertedPath);
@@ -552,7 +569,25 @@ async function processOwnedDownload(
           return;
         }
         const { convertMp4ToMkv } = await import("./ffmpeg");
-        const conversion = await convertMp4ToMkv(stagedPath, convertedPath, undefined, jobSignal);
+        let conversion = await convertMp4ToMkv(
+          stagedPath,
+          convertedPath,
+          undefined,
+          jobSignal,
+          stagedSubtitles
+        );
+        // If muxing optional subtitles failed, fall back cleanly to video+audio MKV without losing the video.
+        if (!conversion.success && stagedSubtitles.length > 0 && !isCancelled()) {
+          logger.warn(
+            "Subtitles",
+            "MKV subtitle mux failed; retrying MKV conversion without subtitles",
+            {
+              jobId: downloadId,
+            }
+          );
+          await fs.unlink(convertedPath).catch(() => {});
+          conversion = await convertMp4ToMkv(stagedPath, convertedPath, undefined, jobSignal, []);
+        }
         if (isCancelled()) {
           await cleanupCancelledStagingDir(tempJobDir);
           return;
@@ -565,6 +600,19 @@ async function processOwnedDownload(
         convertedInput = stagedPath;
         stagedPath = convertedPath;
         extension = ".mkv";
+      } else if (extension.toLowerCase() === ".mkv" && stagedSubtitles.length > 0) {
+        const muxedPath = path.join(tempJobDir, `.${filename}.submux.mkv`);
+        const { muxSubtitlesIntoMkv } = await import("./ffmpeg");
+        const muxed = await muxSubtitlesIntoMkv(stagedPath, muxedPath, stagedSubtitles, jobSignal);
+        if (muxed.success) {
+          await fs.unlink(stagedPath).catch(() => {});
+          await fs.rename(muxedPath, stagedPath);
+        } else {
+          await fs.unlink(muxedPath).catch(() => {});
+          logger.warn("Subtitles", "Optional MKV subtitle mux failed; keeping video unchanged", {
+            jobId: downloadId,
+          });
+        }
       }
 
       if (isCancelled()) {
@@ -595,6 +643,29 @@ async function processOwnedDownload(
         categoryDir,
         completeJobDir
       );
+      // Sidecar SRT placement when MKV conversion is disabled; clean up staged SRTs after MKV muxing.
+      if (extension.toLowerCase() === ".mp4" && stagedSubtitles.length > 0) {
+        for (const { track, filename: sidecarName } of buildSidecarSubtitleFilenames(
+          filename,
+          stagedSubtitles
+        )) {
+          await moveIntoJobDir(
+            track.path,
+            path.join(completeJobDir, sidecarName),
+            tempJobDir,
+            downloadBasePath,
+            categoryDir,
+            completeJobDir
+          ).catch((error) => {
+            logger.warn("Subtitles", "Could not move optional sidecar subtitle", {
+              jobId: downloadId,
+              ...describeError(error),
+            });
+          });
+        }
+      } else {
+        await Promise.all(stagedSubtitles.map((sub) => fs.unlink(sub.path).catch(() => {})));
+      }
       // Retain the original until moving its converted output actually succeeds.
       if (convertedInput) await fs.unlink(convertedInput).catch(() => {});
       const size = await completeDownload(downloadId, finalPath, lease);

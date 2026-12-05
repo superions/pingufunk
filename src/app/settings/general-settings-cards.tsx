@@ -69,6 +69,50 @@ export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
               className="h-4 w-4 shrink-0 accent-primary"
             />
           </label>
+          <label
+            htmlFor="download-include-subtitles"
+            className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+          >
+            <span>
+              <span className="block text-sm font-medium">
+                Untertitel herunterladen und einbetten
+              </span>
+              <span className="block text-xs text-muted-foreground mt-1">
+                Lädt verfügbare Mediathek-Untertitel (TTML/VTT → SRT) herunter und muxt sie
+                verlustfrei in MKV bzw. legt sie bei MP4 als Sidecar-<code>.srt</code> ab.
+              </span>
+            </span>
+            <input
+              id="download-include-subtitles"
+              type="checkbox"
+              checked={getFieldValue("download.includeSubtitles") !== "false"}
+              onChange={(e) => setFieldValue("download.includeSubtitles", String(e.target.checked))}
+              className="h-4 w-4 shrink-0 accent-primary"
+            />
+          </label>
+          <label
+            htmlFor="download-include-original-audio"
+            className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+          >
+            <span>
+              <span className="block text-sm font-medium">
+                Originalton als zweite Tonspur beibehalten
+              </span>
+              <span className="block text-xs text-muted-foreground mt-1">
+                ARTE &amp; ZDF/3sat (nur bei mehrspurigen HLS-Streams mit MKV): behält neben Deutsch
+                (Standard) eine verifizierte Originaltonspur bei — niemals Audiodeskription.
+              </span>
+            </span>
+            <input
+              id="download-include-original-audio"
+              type="checkbox"
+              checked={getFieldValue("download.includeOriginalAudio") === "true"}
+              onChange={(e) =>
+                setFieldValue("download.includeOriginalAudio", String(e.target.checked))
+              }
+              className="h-4 w-4 shrink-0 accent-primary"
+            />
+          </label>
 
           <div className="grid grid-cols-3 gap-4">
             {(
@@ -122,6 +166,8 @@ export function GeneralSettingsCards({ form, settings }: GeneralSettingsProps) {
                 "download.path",
                 "download.quality",
                 "download.convertToMkv",
+                "download.includeSubtitles",
+                "download.includeOriginalAudio",
                 "download.parallel.mp4",
                 "download.parallel.hls",
                 "download.parallel.youtube",
