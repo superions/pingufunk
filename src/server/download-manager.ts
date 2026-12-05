@@ -29,6 +29,8 @@ import { SourceDownloadError } from "./download-failure";
 import { completeDownload, moveIntoJobDir } from "./download-completion";
 import { correctAudioLanguage } from "./audio-language";
 import { prepareSonarrJobTitle } from "./sonarr-job-title";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "./activity-log";
 
 async function getDownloadTempPath(): Promise<string> {
   const basePath = await getDownloadBasePath();
@@ -67,8 +69,10 @@ function scheduleQueueRecovery(): void {
   runtime.recoveryTimer = setTimeout(() => {
     runtime.recoveryTimer = undefined;
     if (runtime.shuttingDown || runtime.drainRequested || !writesEnabled()) return;
-    void startDownloadProcessing().catch(() => {
-      console.error("[Download] Queue recovery deferred; will reconcile again");
+    void startDownloadProcessing().catch((error) => {
+      logger.error("Download", "Queue recovery deferred; will reconcile again", {
+        ...describeError(error),
+      });
     });
   }, 30_000);
   runtime.recoveryTimer.unref();
@@ -462,10 +466,10 @@ async function processOwnedDownload(
           const now = Date.now();
           if (now - lastProgressErrorLogAt >= 10_000) {
             lastProgressErrorLogAt = now;
-            const code = error instanceof Error ? error.name : "unknown";
-            console.warn(
-              `[Download] Transient progress write failed for ${downloadId} (${code}); continuing transfer`
-            );
+            logger.warn("Download", "Transient progress write failed; continuing transfer", {
+              jobId: downloadId,
+              ...describeError(error),
+            });
           }
         }
       },
@@ -510,21 +514,44 @@ async function processOwnedDownload(
     if (convertedInput) await fs.unlink(convertedInput).catch(() => {});
     const size = await completeDownload(downloadId, finalPath, lease);
     const downloadTime = Math.floor((Date.now() - startTime) / 1000);
-    console.log(
-      `[Download] Completed: ${download.title} (${Math.round(size / 1024 / 1024)}MB in ${downloadTime}s)`
-    );
+    logger.info("Download", "Completed download", {
+      jobId: downloadId,
+      title: download.title,
+      sizeMb: Math.round(size / 1024 / 1024),
+      durationSec: downloadTime,
+    });
+    recordActivity({
+      category: "download",
+      type: "download.completed",
+      target: download.title,
+      durationMs: Date.now() - startTime,
+      outcome: "ok",
+    });
   } catch (error) {
+    const summary = describeError(error);
     if (error instanceof SourceDownloadError) {
       failureMessage = error.message;
       if (error.transferFailure) {
         recordDecision("transfer", "transfer_failed", "unavailable");
-        console.error("[Download] Transfer failure", {
+        logger.error("Download", "Transfer failure", {
+          jobId: downloadId,
           jobRef: createHash("sha256").update(downloadId).digest("hex").slice(0, 16),
           ...error.transferFailure,
         });
       }
     }
-    console.error(`[Download] Error processing download ${downloadId}`);
+    logger.error("Download", "Error processing download", {
+      jobId: downloadId,
+      ...summary,
+    });
+    recordActivity({
+      category: "download",
+      type: "download.failed",
+      target: downloadId,
+      durationMs: Date.now() - startTime,
+      outcome: "error",
+      errorCode: summary.code ?? summary.errorName,
+    });
     await markAsFailed(
       downloadId,
       runtime.shuttingDown

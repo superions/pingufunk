@@ -40,6 +40,8 @@ vi.mock("@/services/download", async (importOriginal) => {
 
 import { GET } from "./route";
 import { POST as addToQueue } from "../route";
+import { GET as getDiagnostics } from "../diagnostics/route";
+import { clearActivities } from "@/server/activity-log";
 
 const EMPTY_RSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
@@ -48,6 +50,7 @@ const EMPTY_RSS = `<?xml version="1.0" encoding="UTF-8"?>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearActivities();
   radarrMocks.getRadarrMovie.mockResolvedValue(null);
   tmdbMocks.getMovieInfoByTmdbId.mockResolvedValue(null);
   tmdbMocks.getMovieInfoByImdbId.mockResolvedValue(null);
@@ -154,6 +157,15 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       budget
     );
     expect(tmdbMocks.getMovieInfoByTmdbId).not.toHaveBeenCalled();
+
+    const diag = (await (
+      await getDiagnostics(new NextRequest("http://localhost/api/diagnostics?filter=error"))
+    ).json()) as { events: Array<{ type: string; outcome: string; errorCode?: string }> };
+    expect(diag.events[0]).toMatchObject({
+      type: "movie",
+      outcome: "partial",
+      errorCode: "movie_metadata_partial",
+    });
   });
 
   it("round-trips the same honest candidate through both paths, RSS, NZB and the queue parser", async () => {

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/server/activity-log";
 import { SourceAdmissionError } from "@/lib/source-admission";
 import { MediaRuntimeConflictError } from "@/lib/media-expectations";
 import { InvalidDownloadInputError, UnsafeDownloadPathError } from "@/lib/download-paths";
@@ -49,7 +51,10 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     if (error instanceof DownloadReadError)
       return NextResponse.json({ error: error.message }, { status: 400 });
-    console.error("Failed to read download API");
+    logger.error("SAB", "Failed to read download API", {
+      mode: request.nextUrl.searchParams.get("mode") ?? "unknown",
+      ...describeError(error),
+    });
     return NextResponse.json({ error: "Failed to read download API" }, { status: 500 });
   }
 }
@@ -98,6 +103,12 @@ async function getResponse(request: NextRequest) {
         try {
           const isDeleted = await deleteHistoryItem(value, delFiles);
           if (isDeleted) {
+            recordActivity({
+              category: "download",
+              type: "sab.delete",
+              target: value,
+              outcome: "ok",
+            });
             return NextResponse.json({ status: true });
           }
           return NextResponse.json({ status: false, error: "Item not found" }, { status: 404 });
@@ -117,6 +128,12 @@ async function getResponse(request: NextRequest) {
         try {
           const result = await retryDownload(value);
           if (result) {
+            recordActivity({
+              category: "download",
+              type: "sab.retry",
+              target: value,
+              outcome: "ok",
+            });
             return NextResponse.json({ status: true, nzo_id: result.id });
           }
           return NextResponse.json({ status: false, error: "Item not found" }, { status: 404 });
@@ -179,11 +196,19 @@ export async function POST(request: NextRequest) {
           ? await addToQueue(url, title, cat)
           : await addToQueue(url, title, cat, mediaExpectations);
 
+    recordActivity({
+      category: "download",
+      type: "sab.addfile",
+      target: title,
+      outcome: "ok",
+    });
+
     return NextResponse.json({
       status: true,
       nzo_ids: [queueItem.id],
     });
   } catch (error) {
+    const summary = describeError(error);
     if (error instanceof EnqueueRequestError)
       return NextResponse.json({ error: error.message }, { status: error.status });
     if (error instanceof SourceAdmissionError)
@@ -193,7 +218,14 @@ export async function POST(request: NextRequest) {
     if (error instanceof MediaRuntimeConflictError) {
       return NextResponse.json({ error: error.message }, { status: 409 });
     }
-    console.error("Error adding file");
+    logger.error("SAB", "Error adding file to download queue", { category: cat, ...summary });
+    recordActivity({
+      category: "download",
+      type: "sab.addfile",
+      target: cat,
+      outcome: "error",
+      errorCode: summary.code ?? summary.errorName,
+    });
     if (error instanceof InvalidDownloadInputError || error instanceof MediaExpectationsError) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }

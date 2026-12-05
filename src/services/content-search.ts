@@ -7,6 +7,8 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { selectLanguageVariants } from "./language-editions";
 import { eligibleRenditionItem } from "./rendition-quality";
 import { recordDecision } from "@/server/decision-diagnostics";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/server/activity-log";
 import { mediathekSearchAdapter } from "@/providers/mediathek/search";
 import { youtubeSearchAdapter, youtubeSearchContext } from "@/providers/youtube/search";
 import type { ApiResultItem } from "@/types";
@@ -121,9 +123,30 @@ export async function queryContentWindow(
           ),
     ]);
     const baseComplete = base
-      ? base.coverage.complete &&
-        base.coverage.sources.some((source) => source.state === "complete")
+      ? base.coverage.sources.some((source) => source.state === "complete") &&
+        (base.coverage.complete ||
+          base.coverage.sources
+            .filter((source) => source.state === "failed")
+            .every((source) => source.providerId === "srf"))
       : false;
+    const failedSources = [
+      ...(base?.coverage.sources ?? []),
+      ...(supplemental?.coverage.sources ?? []),
+    ]
+      .filter((source) => source.state === "failed")
+      .map((source) => source.providerId);
+    if (failedSources.length > 0 && baseComplete) {
+      logger.warn("ContentSearch", "Partial source outage; continuing with available sources", {
+        failedSources,
+      });
+      recordActivity({
+        category: "search",
+        type: "source.partial",
+        target: failedSources.join(","),
+        outcome: "partial",
+        errorCode: `partial_${failedSources.join("_")}`,
+      });
+    }
     const complete = base
       ? base.coverage.complete && (supplemental?.coverage.complete ?? true)
       : (supplemental?.coverage.complete ?? false);
@@ -158,8 +181,11 @@ export async function queryContentWindow(
       ...window,
       items: options.deferLanguageSelection ? available : selectLanguageVariants(available, policy),
     };
-  } catch {
-    console.error("[ContentSearch] Provider failed");
+  } catch (error) {
+    logger.error("ContentSearch", "Provider search failed", {
+      provider: providerId ?? "all",
+      ...describeError(error),
+    });
     throw new Error("Content source unavailable");
   }
 }

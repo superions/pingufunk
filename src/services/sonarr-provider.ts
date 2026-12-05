@@ -6,6 +6,7 @@ import { externalCredential } from "@/lib/credential-settings";
 import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cache";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
 import {
   parseSonarrSeries,
   parseSonarrEpisodes,
@@ -39,7 +40,11 @@ export async function openSonarrSession(): Promise<SonarrSession | null> {
     if (!baseUrl || !credential.configured || !credential.value) throw new SonarrUnavailableError();
     if (epoch !== cacheContextEpoch()) throw new SonarrUnavailableError();
     return new SonarrSession(baseUrl, credential.value);
-  } catch {
+  } catch (error) {
+    logger.warn("Sonarr", "Failed to open Sonarr session", {
+      provider: "sonarr",
+      ...describeError(error),
+    });
     throw new SonarrUnavailableError();
   }
 }
@@ -107,7 +112,11 @@ export class SonarrSession {
       }
       this.assertCurrent(budget);
       return structuredClone(value);
-    } catch {
+    } catch (error) {
+      logger.warn("Sonarr", "Metadata request failed", {
+        provider: "sonarr",
+        ...describeError(error),
+      });
       // Never cache an outage as a definitive empty library or reveal provider payloads.
       throw new SonarrUnavailableError();
     }

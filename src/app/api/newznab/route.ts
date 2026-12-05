@@ -23,6 +23,8 @@ import { withIndexerUrl } from "@/lib/indexer-url";
 import { getSetting, withSettingsSnapshot } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { recordDecision, withDecisionDiagnostics } from "@/server/decision-diagnostics";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/server/activity-log";
 import {
   parseMovieSearchContext,
   assertMovieSearchGoal,
@@ -84,10 +86,36 @@ export async function GET(request: NextRequest) {
   return result;
 }
 
+function extractRssTotal(xml: string): number {
+  const totalMatch = xml.match(/total="(\d+)"/);
+  if (totalMatch) return Number(totalMatch[1]);
+  const itemMatches = xml.match(/<item>/g);
+  return itemMatches ? itemMatches.length : 0;
+}
+
+function summarizeSearchTarget(searchParams: URLSearchParams): string {
+  const parts: string[] = [];
+  for (const key of ["tvdbid", "tmdbid", "imdbid", "q", "season", "ep", "episode", "year", "cat"]) {
+    const val = searchParams.get(key)?.trim();
+    if (val) parts.push(`${key}=${val}`);
+  }
+  return parts.length ? parts.join(" ") : "RSS";
+}
+
 async function handleIndexerRequest(request: NextRequest) {
   try {
     return await withIndexerUrl(request.url, () => handleGet(request));
-  } catch {
+  } catch (error) {
+    logger.error("Newznab", "Indexer configuration failed", {
+      ...describeError(error),
+    });
+    recordActivity({
+      category: "error",
+      type: "newznab",
+      target: summarizeSearchTarget(request.nextUrl.searchParams),
+      outcome: "error",
+      errorCode: describeError(error).errorName,
+    });
     recordDecision("request", "request_failed", "unavailable");
     return NextResponse.json({ error: "Indexer configuration unavailable" }, { status: 503 });
   }
@@ -151,6 +179,8 @@ async function handleSearch(
   // One contract for direct and Prowlarr-forwarded requests. No invented
   // manual/automatic detection; RSS has no concrete search goal.
   if (t === "movie" || (t === "search" && isMovieCategoryRequest(categoryIds))) {
+    const startedAt = Date.now();
+    const target = summarizeSearchTarget(searchParams);
     try {
       const yearTolerance = Number(
         configuredSetting(
@@ -160,12 +190,22 @@ async function handleSearch(
       );
       const context = parseMovieSearchContext(searchParams, yearTolerance);
       if (!context.query && context.tmdbId === null && context.imdbId === null) {
-        return new NextResponse(await fetchMovieSearchForRssSync(limit, offset), {
+        const body = await fetchMovieSearchForRssSync(limit, offset);
+        recordActivity({
+          category: "search",
+          type: "rss.movie",
+          target,
+          durationMs: Date.now() - startedAt,
+          resultCount: extractRssTotal(body),
+          outcome: "ok",
+        });
+        return new NextResponse(body, {
           headers: { "Content-Type": "application/xml; charset=utf-8" },
         });
       }
       const budget = new HttpRequestBudget();
       let movie: TmdbMovieData | null = null;
+      let metadataPartial = false;
       try {
         if (context.tmdbId !== null || context.imdbId !== null)
           movie = await getRadarrMovie(context.tmdbId, context.imdbId, budget);
@@ -173,10 +213,15 @@ async function handleSearch(
           movie = await getMovieInfoByTmdbId(context.tmdbId, budget);
         if (!movie && context.imdbId !== null)
           movie = await getMovieInfoByImdbId(context.imdbId, budget);
-      } catch {
+      } catch (error) {
+        logger.warn("Newznab", "Optional movie metadata lookup failed", {
+          provider: "movie-metadata",
+          ...describeError(error),
+        });
         // An independent text search needs no successful ID lookup. Never
         // reset its budget or stamp the failed lookup's IDs onto candidates.
         if (!context.query) throw new Error("Movie metadata unavailable");
+        metadataPartial = true;
         budget.assertAvailable();
       }
       if (movie) assertMovieSearchGoal(context, movie, yearTolerance);
@@ -190,10 +235,29 @@ async function handleSearch(
               budget
             )
           : serializeRss(getEmptyRssResult(offset));
+      recordActivity({
+        category: "search",
+        type: "movie",
+        target,
+        durationMs: Date.now() - startedAt,
+        resultCount: extractRssTotal(body),
+        outcome: metadataPartial ? "partial" : "ok",
+        ...(metadataPartial ? { errorCode: "movie_metadata_partial" } : {}),
+      });
       return new NextResponse(body, {
         headers: { "Content-Type": "application/xml; charset=utf-8" },
       });
     } catch (error) {
+      const summary = describeError(error);
+      logger.error("Newznab", "Movie search failed", { provider: "movie", ...summary });
+      recordActivity({
+        category: "search",
+        type: "movie",
+        target,
+        durationMs: Date.now() - startedAt,
+        outcome: "error",
+        errorCode: summary.code ?? summary.errorName,
+      });
       recordDecision(
         "request",
         error instanceof MovieSearchContextError ? "request_invalid" : "request_failed",
@@ -207,6 +271,8 @@ async function handleSearch(
 
   // Handle TV search requests
   if (t === "tvsearch" || t === "search") {
+    const startedAt = Date.now();
+    const target = summarizeSearchTarget(searchParams);
     const { context, error: contextError } = parseTvSearchContext(searchParams);
     if (!context) {
       return NextResponse.json(
@@ -230,11 +296,27 @@ async function handleSearch(
               offset,
               requestBudget
             );
+            recordActivity({
+              category: "search",
+              type: t,
+              target,
+              durationMs: Date.now() - startedAt,
+              resultCount: extractRssTotal(fallbackResults),
+              outcome: "ok",
+            });
             return new NextResponse(fallbackResults, {
               status: 200,
               headers: { "Content-Type": "application/xml; charset=utf-8" },
             });
           }
+          recordActivity({
+            category: "search",
+            type: t,
+            target,
+            durationMs: Date.now() - startedAt,
+            resultCount: 0,
+            outcome: "ok",
+          });
           return new NextResponse(serializeRss(getEmptyRssResult(offset)), {
             status: 200,
             headers: { "Content-Type": "application/xml; charset=utf-8" },
@@ -248,6 +330,14 @@ async function handleSearch(
           offset,
           requestBudget
         );
+        recordActivity({
+          category: "search",
+          type: t,
+          target,
+          durationMs: Date.now() - startedAt,
+          resultCount: extractRssTotal(searchResults),
+          outcome: "ok",
+        });
         return new NextResponse(searchResults, {
           status: 200,
           headers: { "Content-Type": "application/xml; charset=utf-8" },
@@ -257,6 +347,15 @@ async function handleSearch(
       // RSS sync (no params) - return dummy result for Sonarr test
       if (!context.query && !context.season && !context.episode && !imdbid && !tmdbid) {
         const searchResults = await fetchSearchResultsForRssSync(limit, offset);
+        const total = extractRssTotal(searchResults);
+        recordActivity({
+          category: "search",
+          type: "rss",
+          target,
+          durationMs: Date.now() - startedAt,
+          resultCount: total,
+          outcome: "ok",
+        });
 
         // If no results, return an item in the categories requested by the *arr app
         if (searchResults.includes('total="0"')) {
@@ -274,13 +373,30 @@ async function handleSearch(
 
       // Search by query string
       const searchResults = await fetchSearchResultsByString(context, limit, offset);
+      recordActivity({
+        category: "search",
+        type: t,
+        target,
+        durationMs: Date.now() - startedAt,
+        resultCount: extractRssTotal(searchResults),
+        outcome: "ok",
+      });
       return new NextResponse(searchResults, {
         status: 200,
         headers: { "Content-Type": "application/xml; charset=utf-8" },
       });
-    } catch {
+    } catch (error) {
+      const summary = describeError(error);
       recordDecision("request", "request_failed", "unavailable");
-      console.error("[Newznab] TV search failed");
+      logger.error("Newznab", "TV search failed", { provider: "tv", type: t, ...summary });
+      recordActivity({
+        category: "search",
+        type: t,
+        target,
+        durationMs: Date.now() - startedAt,
+        outcome: "error",
+        errorCode: summary.code ?? summary.errorName,
+      });
       return NextResponse.json({ error: "Search temporarily unavailable" }, { status: 503 });
     }
   }

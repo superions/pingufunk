@@ -25,6 +25,8 @@ import {
 } from "./newznab";
 import { matchMovieItems, movieSourceTitle, normalizeMovieTitle } from "./movie-matcher";
 import { recordDecision } from "@/server/decision-diagnostics";
+import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/server/activity-log";
 
 import { movieSearchTerms } from "./movie-search-terms";
 import { tvSearchQueries, verifiedRuleTopics } from "./tv-search-terms";
@@ -353,12 +355,23 @@ export async function fetchSearchResultsForRssSync(limit: number, offset: number
       hlsEnabled
     );
     supplementalMatches = await getSonarrRssMatches(getBaseShowForSonarrRss, budget);
-  } catch {
+  } catch (error) {
     // Withhold every optional instance-dependent item on an incomplete lookup,
     // while independently proven base releases retain their existing fallback.
     deliveryItems = [];
     supplementalMatches = [];
     sonarrUnavailable = true;
+    logger.warn("Mediathek", "Optional Sonarr RSS enrichment failed; continuing with catalogue", {
+      provider: "sonarr",
+      ...describeError(error),
+    });
+    recordActivity({
+      category: "search",
+      type: "rss.partial",
+      target: "sonarr",
+      outcome: "partial",
+      errorCode: "sonarr_unavailable",
+    });
     recordDecision("catalogue", "source_failed", "unavailable");
   }
 
@@ -380,7 +393,7 @@ export async function fetchSearchResultsForRssSync(limit: number, offset: number
     null,
     budget
   );
-  if (sonarrUnavailable && matchedEpisodes.length === 0) throw new SonarrUnavailableError();
+  // Partial optional Sonarr outage never converts a healthy catalogue RSS into HTTP 503.
   const newznabItems = await assembleTvReleases(
     [...matchedEpisodes, ...supplementalMatches],
     budget,

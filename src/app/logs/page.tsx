@@ -1,24 +1,188 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { RefreshCw } from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
 
+type FilterKey = "all" | "search" | "download" | "error";
+
+interface DiagnosticEvent {
+  id: string;
+  timestamp: string;
+  category: "search" | "download" | "sync" | "error";
+  type: string;
+  target: string;
+  durationMs?: number;
+  resultCount?: number;
+  enrichmentStatus?: string;
+  outcome: "ok" | "partial" | "error";
+  errorCode?: string;
+}
+
+const FILTERS: { key: FilterKey; label: string }[] = [
+  { key: "all", label: "Alle" },
+  { key: "search", label: "Suche/RSS" },
+  { key: "download", label: "Downloads" },
+  { key: "error", label: "Fehler" },
+];
+
+const OUTCOME_BADGE: Record<
+  DiagnosticEvent["outcome"],
+  { label: string; variant: "default" | "secondary" | "destructive" | "outline" }
+> = {
+  ok: { label: "OK", variant: "secondary" },
+  partial: { label: "Teilfehler", variant: "outline" },
+  error: { label: "Fehler", variant: "destructive" },
+};
+
+function formatTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleTimeString("de-DE", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 export default function LogsPage() {
+  const [filter, setFilter] = useState<FilterKey>("all");
+  const [events, setEvents] = useState<DiagnosticEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DecisionReport | null>(null);
+
+  const loadEvents = useCallback(async (selectedFilter: FilterKey) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/diagnostics?filter=${selectedFilter}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = (await response.json()) as { events?: DiagnosticEvent[] };
+      setEvents(Array.isArray(payload.events) ? payload.events : []);
+    } catch {
+      setError("Diagnose-Ringpuffer konnte nicht geladen werden.");
+      setEvents([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadEvents(filter);
+  }, [filter, loadEvents]);
+
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">Diagnose</h1>
-        <p className="text-muted-foreground text-sm">
-          Geschlossene Entscheidungsgründe, keine Rohlogs
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold">Diagnose &amp; Live-Aktivität</h1>
+          <p className="text-muted-foreground text-sm">
+            Redaktierter Ringpuffer der letzten 100 Newznab-, SAB- und Worker-Ereignisse
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void loadEvents(filter)}
+          disabled={loading}
+        >
+          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />
+          Aktualisieren
+        </Button>
       </div>
+
+      <Card>
+        <CardHeader className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle>Live-Ereignisse</CardTitle>
+              <CardDescription>
+                API-Keys, Tokens und Zugangsdaten werden automatisch durch [REDACTED] ersetzt.
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Ereignisfilter">
+              {FILTERS.map((entry) => (
+                <Button
+                  key={entry.key}
+                  size="sm"
+                  variant={filter === entry.key ? "default" : "outline"}
+                  aria-pressed={filter === entry.key}
+                  onClick={() => setFilter(entry.key)}
+                >
+                  {entry.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {!error && !loading && events.length === 0 && (
+            <p className="text-sm text-muted-foreground py-6 text-center">
+              Keine passenden Ereignisse im Ringpuffer vorhanden.
+            </p>
+          )}
+          {!error && events.length > 0 && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">Zeit</th>
+                    <th className="py-2 pr-3 font-medium">Typ</th>
+                    <th className="py-2 pr-3 font-medium">Ziel</th>
+                    <th className="py-2 pr-3 font-medium">Dauer</th>
+                    <th className="py-2 pr-3 font-medium">Treffer</th>
+                    <th className="py-2 pr-3 font-medium">Status</th>
+                    <th className="py-2 font-medium">Hinweis</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {events.map((event) => {
+                    const badge = OUTCOME_BADGE[event.outcome];
+                    return (
+                      <tr key={event.id} className="align-top">
+                        <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs text-muted-foreground">
+                          {formatTime(event.timestamp)}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap font-medium">{event.type}</td>
+                        <td className="py-2 pr-3 max-w-xs truncate" title={event.target}>
+                          {event.target}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
+                          {event.durationMs !== undefined ? `${event.durationMs} ms` : "–"}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
+                          {event.resultCount !== undefined ? event.resultCount : "–"}
+                        </td>
+                        <td className="py-2 pr-3 whitespace-nowrap">
+                          <Badge variant={badge.variant}>{badge.label}</Badge>
+                        </td>
+                        <td className="py-2 text-xs text-muted-foreground">
+                          {[event.enrichmentStatus, event.errorCode].filter(Boolean).join(" · ") ||
+                            "–"}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>
@@ -36,6 +200,7 @@ export default function LogsPage() {
           <DecisionDiagnosis report={report} />
         </CardContent>
       </Card>
+
       <Card>
         <CardHeader>
           <CardTitle>Die Zustände getrennt prüfen</CardTitle>
@@ -63,12 +228,6 @@ export default function LogsPage() {
               Settings
             </Link>
             : aktuelle Runtime-/Tool-/Backendbereitschaft.
-          </p>
-          <p className="text-muted-foreground">
-            Pingufunk hat keinen eigenen Login. Zugriffsschutz der Installation gilt auch für diese
-            Oberfläche und vorhandene APIs. Hier gibt es bewusst keinen globalen Diagnose-,
-            Docker-/Shelllog- oder Rohantwort-Reader; eine UUID ist kein Zugriffsschutz. Diagnose
-            löst keinen Retry, Grab, Override oder Import aus.
           </p>
         </CardContent>
       </Card>

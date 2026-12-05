@@ -350,7 +350,7 @@ Ziel: Schluss mit blinden `HTTP 503`-Fehlern, stundenlangem Container-Debugging
 und API-Key-Leaks. Jeder Arr-/Newznab-Abruf und Worker-Fehler wird redaktiert
 nachvollziehbar — in den Logs und direkt in `/logs`.
 
-- [ ] **A1.1 — Zentralen, automatisch redaktierenden Logger einführen und alle blinden `catch`-Blöcke öffnen.**
+- [x] **A1.1 — Zentralen, automatisch redaktierenden Logger einführen und alle blinden `catch`-Blöcke öffnen.**
       Voraussetzung: Phase 0A. Owner: neu `src/lib/logger.ts`, Consumer:
       `src/app/api/newznab/route.ts`, `src/services/sonarr-provider.ts`,
       `src/services/radarr-provider.ts`, `src/services/content-search.ts`,

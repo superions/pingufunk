@@ -6,6 +6,7 @@ import { cacheContextEpoch, metadataCacheKey } from "@/lib/cache";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { RADARR_DEFAULT_SETTINGS, validateRadarrSetting } from "@/lib/radarr-settings";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
 
 export class RadarrUnavailableError extends Error {
@@ -114,7 +115,11 @@ export async function getRadarrMonitoredMovies(
     assertCurrent();
     inventories.set(key, { value: structuredClone(movies), expiresAt: Date.now() + 60_000 });
     return movies;
-  } catch {
+  } catch (error) {
+    logger.warn("Radarr", "Monitored movie inventory lookup failed", {
+      provider: "radarr",
+      ...describeError(error),
+    });
     throw new RadarrUnavailableError();
   }
 }
@@ -177,7 +182,13 @@ export async function getRadarrMovie(
     assertCurrent();
     cache.set(key, { value: structuredClone(movie), expiresAt: Date.now() + 600_000 });
     return movie;
-  } catch {
+  } catch (error) {
+    logger.warn("Radarr", "Single movie lookup failed", {
+      provider: "radarr",
+      tmdbId,
+      imdbId,
+      ...describeError(error),
+    });
     throw new RadarrUnavailableError();
   }
 }
