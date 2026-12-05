@@ -1,6 +1,6 @@
 # Pingufunk: Release-Hardening, Rest-Fixes & Abschluss-Gates (Phasen-TODOs)
 
-Stand: 2026-12-05 (Basis: `origin/main` `c45446c`).
+Stand: 2026-12-05 (Basis: `origin/main` = `github/main` `72b5550`).
 
 Dieses Dokument sammelt alle nach Abschluss von Architektur-Umbau (`A0.2`–`A5.8`)
 und Plattform-Modernisierung (`M1.1`–`M5.1`) noch offenen Code-, Protokoll-, UI-,
@@ -81,21 +81,22 @@ separaten Operations-Freigabegate.
 
 ## Phase 1 — Protokoll-, SAB- & Test-Matrix-Hardening
 
-Ziel: Die bei der kritischen Code-Prüfung auf `c45446c` gefundenen echten
-Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
-`main`-Release auf GitHub und GHCR publiziert wird.
+Ziel: Die bei der kritischen Code-Prüfung auf `origin/main` (`72b5550`)
+gefundenen echten Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen,
+bevor das finale `main`-Release auf GitHub und GHCR publiziert wird.
 
-- [ ] **R1.1 — Snapshot- & origin-sichere `apikey`-Durchreichung in `<enclosure url>`, `t=details`-Größe & Newznab-XML-Bereinigung.**
+- [ ] **R1.1 — Snapshot- & origin-sichere `apikey`-Durchreichung in `<enclosure url>`, `t=details`-Größe/Kategorien & Newznab-XML-Bereinigung.**
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/lib/api-key-auth.ts`, `src/lib/indexer-url.ts`,
-    `src/services/nzb-release.ts`, `src/services/newznab-xml.ts`,
-    `src/app/api/newznab/route.ts`, `src/services/sab-api.ts`,
-    `src/app/api/newznab/route.test.ts`,
+    `src/lib/newznab-taxonomy.ts`, `src/services/nzb-release.ts`,
+    `src/services/newznab-xml.ts`, `src/app/api/newznab/route.ts`,
+    `src/services/sab-api.ts`, `src/app/api/newznab/route.test.ts`,
+    `src/lib/newznab-taxonomy.test.ts`,
     `src/services/mediathek-rss-pagination.test.ts`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`,
     `docs/architecture.md`.
-  - **Befunde auf `c45446c`:**
+  - **Befunde auf `72b5550`:**
     - Ist `PINGUFUNK_API_KEY` konfiguriert, prüft `t=get` in
       `src/app/api/newznab/route.ts:220` zwingend `verifyApiKey(request)`,
       `createFakeNzbDownloadUrl` (`src/services/nzb-release.ts:271-274`) hängt
@@ -106,8 +107,11 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
       URL direkt am `NewznabItem`, das 60 s in `rssPageSnapshots` liegt — ein
       naives Einbacken von `apikey` in `cachedUrl` würde Keys im RAM-Snapshot
       einfrieren oder falsch ausliefern.
-    - `buildDetailsRss` (`src/services/newznab-xml.ts:315-347`, Zeile 337)
-      liefert hart `createLazyEnclosure(release, 0)` ohne `size`-Attribut.
+    - `buildDetailsRss` (`src/services/newznab-xml.ts:315-348`) liefert hart
+      `createLazyEnclosure(release, 0)` ohne `size`-Attribut (Zeile 337) und
+      stempelt pauschal HD-Kategorie-IDs (`2000/2040/2080` bzw. `5000/5040/5010`,
+      Zeile 318), selbst wenn `release.category` auf `SD`, `UHD` oder reine
+      Oberkategorien lautet.
     - `buildCommonAttributes` (`src/services/newznab-xml.ts:173-177`) stempelt
       pauschal `video="h264"` und `audio="aac"` auch auf YouTube-VP9/AV1/Opus-
       oder unbekannte Streams.
@@ -150,7 +154,7 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
          `appendIndexerApiKey(item.enclosure.url)` angewendet, sodass
          wiederverwendete `rssPageSnapshots`-Einträge pro Request korrekt (mit
          bzw. ohne Query-`apikey`) serialisiert werden.
-    3. **Reale Größe in `t=details` (`src/services/nzb-release.ts`, `src/services/newznab-xml.ts`):**
+    3. **Reale Größe & korrekte Kategorien in `t=details` (`src/lib/newznab-taxonomy.ts`, `src/services/nzb-release.ts`, `src/services/newznab-xml.ts`):**
        - `NzbRelease` um optionales `sizeBytes?: number` (positiver Safe-Integer)
          erweitern, in `encodeReleaseToken` als kurzes Feld `sz` codieren und in
          `decodeReleaseToken` strikt validieren (nur positive Safe-Integers
@@ -158,10 +162,22 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
        - Alle 3 Producer-Aufrufe von `createLazyEnclosure` in
          `src/services/newznab-xml.ts` (Zeilen 461, 596, 746) geben `sizeBytes`
          (sofern `> 0`) im `NzbRelease` mit.
-       - `buildDetailsRss` (`src/services/newznab-xml.ts:315-347`) übergibt
-         `release.sizeBytes ?? 0` an `createLazyEnclosure(release, sizeBytes)`
-         und emittiert bei `sizeBytes > 0` `<newznab:attr name="size">`.
-         Legacy-Tokens ohne `sz` bleiben vollständig kompatibel (`length="0"`).
+       - In `src/lib/newznab-taxonomy.ts` eine kleine Hilfsfunktion
+         `categoryIdsFromLabel(category: string): string[]` ergänzen, die
+         Kategorie-Labels aus `resolveMediaCategories` (`Movies > SD/HD/UHD`,
+         `TV > SD/HD/UHD`, `Movies`, `TV`) sauber auf ihre zugehörigen
+         Newznab-IDs abbildet (`2030`/`2040`/`2045` bzw. `5030`/`5040`/`5045`
+         plus Parent- und WEB-DL-ID; bei reinem `Movies`/`TV` ohne
+         Auflösungs-Suffix nur Parent-ID) und sonstige Standard-Labels gegen
+         `NEWZNAB_CATEGORIES` auflöst (z. B. `TV > Documentary` → `5000, 5080`,
+         `Movies > Foreign` → `2000, 2010`; unbekannte Labels fallen sicher auf
+         die Oberkategorie `["2000"]` bzw. `["5000"]` zurück, ohne fälschlich HD
+         aufzudrücken).
+       - `buildDetailsRss` (`src/services/newznab-xml.ts:315-348`) nutzt
+         `categoryIdsFromLabel(category)`, übergibt `release.sizeBytes ?? 0` an
+         `createLazyEnclosure(release, sizeBytes)` und emittiert bei
+         `sizeBytes > 0` `<newznab:attr name="size">`. Legacy-Tokens ohne `sz`
+         bleiben vollständig kompatibel (`length="0"`).
     4. **Faktenbasierte Codec-Attribute & toter Zweig (`src/services/newznab-xml.ts`, `src/app/api/newznab/route.ts`):**
        - In `buildCommonAttributes` (Zeilen 173–177): `video="h264"` und
          `audio="aac"` nur für Mediathek-/HLS-Quellen (nicht bei YouTube-Items,
@@ -193,8 +209,10 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
     ausschließlich via `X-Api-Key`-Header oder ohne konfigurierten API-Key
     bleibt `<enclosure url>` frei von `&apikey=`; (d) ein `rssPageSnapshots`-Hit
     nach Wechsel zwischen Query-`apikey` und `X-Api-Key` liefert pro Request die
-    passende URL; (e) `t=details&id=<token>` liefert `enclosure.length > 0` und
-    `<newznab:attr name="size">`, während Legacy-Tokens ohne `sz` stabil
+    passende URL; (e) `t=details&id=<token>` liefert `enclosure.length > 0`,
+    `<newznab:attr name="size">` und die zum Kategorie-Label passenden
+    Newznab-Kategorie-IDs (inkl. `SD` → `2030`/`5030` und `UHD` → `2045`/`5045`),
+    während Legacy-Tokens ohne `sz` stabil
     funktionieren; (f) YouTube-Releases senden kein falsches
     `video="h264"`/`audio="aac"`, `getValidationRss` hat keinen `movieOnly`-Zweig
     mehr und `t=tvsearch&cat=2000` liefert ehrliches leeres XML; (g) `mode=addurl`
@@ -211,7 +229,7 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
     `tests/integration/download-read-runtime.test.ts`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`,
     `docs/architecture.md`.
-  - **Befunde auf `c45446c`:**
+  - **Befunde auf `72b5550`:**
     - `getQueue(options)` (`src/services/download.ts:384-458`) summiert `mb`,
       `mbleft`, `speed`, `kbpersec` und `hasActiveTransfer` ausschließlich über
       die zurückgelieferte Seite `downloads`. Bei `mode=queue&limit=10` (oder
@@ -280,10 +298,12 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
     `./scripts/pf test --suite protocol.sqlite --suite workers.sqlite --strict`
     und `./scripts/pf test --suite database.postgresql --strict` grün.
 
-- [ ] **R1.3 — `test-matrix/`-Abdeckung für `A5.5`–`A5.8` schließen & HLS-Standard-Quality-Definition real beweisen.**
+- [ ] **R1.3 — `test-matrix/`-Abdeckung über alle Säulen schließen & HLS-Standard-Quality-Definition real beweisen.**
 
   - **Voraussetzung:** keine (sofort parallel zu `R1.1`/`R1.2` startbar).
   - **Owner:** `test-matrix/domains/matching-protocol.json`,
+    `test-matrix/domains/catalogue-sources.json`,
+    `test-matrix/domains/metadata-inventory.json`,
     `test-matrix/runtime-budgets.json` (nur falls gemessene Baselines von
     `unit.all` / `sqlite.all` angepasst werden müssen),
     `scripts/test/verify-matrix-self-check.mjs`,
@@ -291,19 +311,22 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
     `scripts/tv-delivery-arr-smoke.mjs`, `scripts/programme-arr-smoke.mjs`,
     `scripts/youtube-arr-smoke.mjs`,
     `tests/integration/protocol-sab-newznab-runtime.test.ts`.
-  - **Befunde auf `c45446c`:**
-    - `test-matrix/domains/matching-protocol.json` lässt die neuen Tests und
-      Protokoll-Owner aus `A5.5`–`A5.8` (plus bestehende Mediathek-/Download-
-      Hilfsmodule) aus: `protocol.unit` fehlt `src/lib/newznab-taxonomy.test.ts`
-      und `src/services/mediathek-rss-pagination.test.ts`; `protocol.sqlite`
-      fehlt `tests/integration/protocol-sab-newznab-runtime.test.ts`;
-      `matching-protocol.paths` fehlt `src/lib/newznab-taxonomy.ts`,
-      `src/lib/languages.ts`, `src/lib/api-key-auth.ts`,
-      `src/lib/indexer-url.ts`, `src/lib/download-path-input.ts`,
-      `src/lib/download-paths.ts`, `src/lib/download-read.ts`,
-      `src/services/release-title.ts`, `src/services/mediathek*`,
-      `src/services/category.ts` und `src/app/api/route.ts`. Dadurch überspringt
-      `--changed` kritische Protokolltests.
+  - **Befunde auf `72b5550`:**
+    - `test-matrix/domains/matching-protocol.json` lässt die 3 neuen Tests aus
+      `A5.5`–`A5.8` (`src/lib/newznab-taxonomy.test.ts`,
+      `src/services/mediathek-rss-pagination.test.ts`,
+      `tests/integration/protocol-sab-newznab-runtime.test.ts`) sowie zentrale
+      Protokoll-, Matching-, Ruleset- und Download-Module in
+      `matching-protocol.paths` aus.
+    - Auch `test-matrix/domains/catalogue-sources.json` (Säule 3: fehlende
+      Routen/Guards `src/app/api/catalogue/**`, `src/app/api/youtube/**`,
+      `src/lib/source-admission.ts`) und
+      `test-matrix/domains/metadata-inventory.json` (Säule 1/2: fehlende
+      Inventory-/Metadata-Owner `src/app/api/inventory/**`,
+      `src/app/api/shows/**`, `src/services/sonarr-metadata.ts`,
+      `src/services/arr-import-diagnostics.ts`, `src/lib/arr-base-url.ts`,
+      `src/lib/sonarr-settings.ts`, `src/lib/radarr-settings.ts`,
+      `src/lib/tvdb-auth.ts`) weisen `--changed`-Lücken auf.
     - Alle 3 Arr-Delivery-Smoke-Skripte setzen in Sonarr `minSize: 0` (weil die
       synthetische 60-s-Schwarzbild-MP4-Testdatei nur ~400 KB groß ist), und in
       `scripts/arr-test-provider.mjs` (für `rendition-quality-arr-smoke.sh`, das
@@ -313,26 +336,47 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
       (`estimateReleaseSizeBytes`) bei `size = 0` gegen Sonarrs und Radarrs
       **unveränderte** Default-Quality-Definitions akzeptiert wird.
   - **Umsetzung:**
-    1. **`test-matrix/domains/matching-protocol.json` & Self-Check vervollständigen:**
-       - `protocol.unit`: um `src/lib/newznab-taxonomy.test.ts` und
-         `src/services/mediathek-rss-pagination.test.ts` ergänzen.
-       - `protocol.sqlite`: um
-         `tests/integration/protocol-sab-newznab-runtime.test.ts` ergänzen.
-       - `matching-protocol.paths`: um `src/lib/newznab-taxonomy.ts`,
-         `src/lib/languages.ts`, `src/lib/api-key-auth.ts`,
-         `src/lib/indexer-url.ts`, `src/lib/download-path-input.ts`,
-         `src/lib/download-paths.ts`, `src/lib/download-read.ts`,
-         `src/services/release-title.ts`, `src/services/mediathek*`,
-         `src/services/category.ts` und `src/app/api/route.ts` ergänzen.
+    1. **`test-matrix/domains/*.json` & Self-Check vervollständigen:**
+       - `test-matrix/domains/matching-protocol.json`:
+         - `protocol.unit`: um `src/lib/newznab-taxonomy.test.ts` und
+           `src/services/mediathek-rss-pagination.test.ts` ergänzen.
+         - `protocol.sqlite`: um
+           `tests/integration/protocol-sab-newznab-runtime.test.ts` ergänzen.
+         - `matching-protocol.paths`: um `src/lib/newznab-taxonomy.ts`,
+           `src/lib/languages.ts`, `src/lib/api-key-auth.ts`,
+           `src/lib/indexer-url.ts`, `src/lib/download-path-input.ts`,
+           `src/lib/download-paths.ts`, `src/lib/download-read.ts`,
+           `src/lib/credential-settings.ts`, `src/lib/language-policy.ts`,
+           `src/lib/rendition-selector.ts`, `src/lib/serial-enqueue.ts`,
+           `src/lib/verified-duration.ts`, `src/services/release-title.ts`,
+           `src/services/mediathek*`, `src/services/category.ts`,
+           `src/services/content-search.ts`, `src/services/enqueue-intent.ts`,
+           `src/services/language-editions.ts`, `src/services/movie-search-*`,
+           `src/services/tv-search-*`, `src/services/rendition-quality.ts`,
+           `src/services/ruleset*`, `src/services/source-enqueue.ts`,
+           `src/services/ui-nzb.ts`, `src/app/api/route.ts` und
+           `src/app/api/rulesets/**` ergänzen.
+       - `test-matrix/domains/catalogue-sources.json` (`catalogue-sources.paths`):
+         um `src/app/api/catalogue/**`, `src/app/api/youtube/**` und
+         `src/lib/source-admission.ts` ergänzen.
+       - `test-matrix/domains/metadata-inventory.json` (`metadata-inventory.sources`):
+         um `src/app/api/inventory/**`, `src/app/api/shows/**`,
+         `src/services/sonarr-metadata.ts`,
+         `src/services/arr-import-diagnostics.ts`, `src/lib/arr-base-url.ts`,
+         `src/lib/sonarr-settings.ts`, `src/lib/radarr-settings.ts` und
+         `src/lib/tvdb-auth.ts` ergänzen.
        - In `scripts/test/verify-matrix-self-check.mjs` Pfad-Routing-Assertions
-         für `src/lib/api-key-auth.ts`, `src/lib/newznab-taxonomy.ts`,
-         `src/services/mediathek.ts` und `src/app/api/route.ts` ergänzen.
+         für alle 3 erweiterten Domänen ergänzen (`src/lib/api-key-auth.ts`,
+         `src/lib/newznab-taxonomy.ts`, `src/services/mediathek.ts`,
+         `src/app/api/route.ts`, `src/app/api/youtube/catalogue/route.ts`,
+         `src/lib/source-admission.ts`, `src/app/api/inventory/route.ts`).
        - Prüfen, ob `unit.all` und `sqlite.all` innerhalb ihrer bestehenden
          Budgets in `test-matrix/runtime-budgets.json` bleiben (nur bei Bedarf
          gemessen nachjustieren).
     2. **HLS-Standard-Quality-Definition-Vertrag gegen reales Sonarr & Radarr beweisen:**
        - In `scripts/tv-delivery-arr-smoke.mjs`,
          `scripts/programme-arr-smoke.mjs` und `scripts/youtube-arr-smoke.mjs`
+         (dem Sonarr-/Radarr-Smoke-Test für Pingufunks eigenes YouTube-Modul)
          per knappem Englisch-Kommentar direkt über dem `minSize: 0`-Update
          dokumentieren, dass dies ausschließlich der ~400-KB-60-s-Schwarzbild-MP4-
          Testdatei geschuldet ist (nicht `0`-Byte-HLS-Releases).
@@ -340,10 +384,12 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
          `renditionQuality === "720p"` und `"ard-1080p"` (600 s Laufzeit)
          explizit `row.size = 0` setzen (exakt wie reale ARD/ARTE-HLS-Zeilen in
          der Filmliste), und in `scripts/arr-test-instances.mjs:movieSearch`
-         (Zeile 1020+) für diese HLS-Varianten zusätzlich prüfen, dass reales
-         unverändertes Sonarr & Radarr (ohne `minSize: 0`) `release.size > 0`
-         empfangen und `release.rejections` keine Größen-Ablehnung
-         (`/size|too small|too large|minimum|maximum/i`) enthält.
+         sowohl im Sonarr-Block (`1022–1038`) als auch im Radarr-Block
+         (`1131–1158`) für `["720p", "ard-1080p"]` bei `!manifest.runtimeConflict`
+         prüfen, dass reales unverändertes Sonarr & Radarr (ohne `minSize: 0`)
+         `release.size > 0` empfangen und `release.rejections` keine
+         Größen-Ablehnung (`/size|too small|too large|minimum|maximum/i`)
+         enthält.
        - Zusätzlich in `tests/integration/protocol-sab-newznab-runtime.test.ts`
          (SQLite + PostgreSQL 18) einen Vertrags-Test für eine 10-min- und
          45-min-HLS-Episode mit `size = 0` über `/api/newznab` ergänzen, der
@@ -353,8 +399,12 @@ Protokoll-, Queue- und Test-Matrix-Lücken sauber schließen, bevor das finale
   - **Abnahme:** (a) `node scripts/test/verify-matrix-self-check.mjs` grün und
     belegt, dass Änderungen an `src/lib/api-key-auth.ts`,
     `src/lib/newznab-taxonomy.ts`, `src/services/mediathek.ts` und
-    `src/app/api/route.ts` automatisch `protocol.unit` + `protocol.sqlite`
-    selektieren; (b) `./scripts/pf test --suite protocol.unit --suite protocol.sqlite --strict`
+    `src/app/api/route.ts` automatisch `protocol.unit` + `protocol.sqlite`,
+    Änderungen an `src/app/api/youtube/catalogue/route.ts` und
+    `src/lib/source-admission.ts` automatisch `sources.unit` +
+    `catalogue.sqlite` sowie Änderungen an `src/app/api/inventory/route.ts`
+    automatisch `metadata.unit` + `inventory.sqlite` selektieren;
+    (b) `./scripts/pf test --suite protocol.unit --suite protocol.sqlite --strict`
     und `./scripts/pf test --tier fast --tier contract --strict` führen alle 3
     neuen Testdateien grün aus; (c) `./scripts/pf test --suite database.postgresql --strict`
     grün inkl. HLS-Size-Vertragstest; (d) `rendition-quality-arr-smoke.sh` (in
@@ -439,7 +489,7 @@ beiden READMEs sichtbar machen und den TODO-/Doku-Widerspruch bereinigen.
     `docs/agent-workflow.md`, `todo/architecture-overhaul.md`,
     `todo/platform-modernization.md` (entfernen),
     `scripts/test/verify-matrix-self-check.mjs`.
-  - **Befunde auf `c45446c`:**
+  - **Befunde auf `72b5550`:**
     - `README.md` & `README.de.md` dokumentieren `PINGUFUNK_API_KEY_FILE` /
       `PINGUFUNK_API_KEY` noch nicht in der Env-Tabelle, nennen beim Arr-Setup
       (Zeile 79) pauschal _„any non-empty API key value“_ / _„beliebiger
@@ -465,7 +515,8 @@ beiden READMEs sichtbar machen und den TODO-/Doku-Widerspruch bereinigen.
          gesetztem `PINGUFUNK_API_KEY_FILE` / `PINGUFUNK_API_KEY` muss derselbe
          Key sowohl im Newznab-Indexer als auch im SABnzbd-Client hinterlegt
          werden.
-       - API-Übersicht (Zeilen 84–89) um `t=get`, `t=details` sowie
+       - Funktions-Bullet (`README.md:31` / `README.de.md:31`) und
+         API-Übersicht (Zeilen 84–89) um `t=get`, `t=details` sowie
          `mode=fullstatus|get_cats|pause|resume|addurl` (und `X-Api-Key`-Support)
          erweitern.
     2. Das vollständig abgehakte `todo/platform-modernization.md` entfernen
@@ -499,18 +550,23 @@ Extended-Integration-Gates bringen, `github/main` + GHCR synchronisieren und
     gepusht.
   - **Owner:** `.forgejo/workflows/ci.yml`, `scripts/ci-export-github.sh`,
     `scripts/ci-publish-ghcr.sh`, `todo/architecture-overhaul.md` (`A0.1`).
+  - **Zwischenstand (`72b5550`):** `.forgejo/workflows/ci.yml` ist bereits auf
+    `72b5550` grün durchgelaufen und hat `github/main` auf `72b5550`
+    (`origin/main` = `github/main`, `0 0`) gespiegelt. `R3.1` verifiziert den
+    abschließenden grünen Durchlauf **nach** den Phase-1/2-Commits und schließt
+    `A0.1` formal ab.
   - **Umsetzung:**
-    1. Den Forgejo-CI-Lauf von `.forgejo/workflows/ci.yml` für den aktuellen
-       `origin/main`-HEAD vollständig beobachten (autorisierter Read-Only-Check
-       über Forgejo-UI oder `forgejo-temporary-token` mit verifiziertem
-       Token-Cleanup): alle 5 Jobs (`checks`, `postgresql-integration`,
-       `container`, `export-public-source`, `publish-ghcr`) müssen grün
-       abschließen.
+    1. Den Forgejo-CI-Lauf von `.forgejo/workflows/ci.yml` für den finalen
+       `origin/main`-HEAD nach Phase 1 + Phase 2 vollständig beobachten
+       (autorisierter Read-Only-Check über Forgejo-UI oder
+       `forgejo-temporary-token` mit verifiziertem Token-Cleanup): alle 5 Jobs
+       (`checks`, `postgresql-integration`, `container`, `export-public-source`,
+       `publish-ghcr`) müssen grün abschließen.
     2. Bei eventuellen CI-Fehlern (z. B. Container-Packaging von Prisma 7 /
        `better-sqlite3` oder Smoke-Timings) Ursache kausal beheben, erneut auf
        `origin/main` pushen und grün verifizieren.
     3. Nach erfolgreichem `export-public-source` prüfen, dass
-       `git fetch origin github && git rev-list --left-right --count origin/main...github/main`
+       `git fetch origin && git fetch github && git rev-list --left-right --count origin/main...github/main`
        exakt `0 0` liefert und das getestete Image auf GHCR publiziert ist.
     4. `A0.1` in `todo/architecture-overhaul.md` mit faktischer Abschlussnotiz
        (Commit-SHA & CI-Laufnummer) auf `[x]` setzen.
@@ -532,12 +588,14 @@ Extended-Integration-Gates bringen, `github/main` + GHCR synchronisieren und
        `media-container-smoke.sh`, `tv-delivery-arr-smoke.mjs` (`republished`
        und Cold-Search, jeweils `direct` + `forwarded`),
        `programme-arr-smoke.mjs` (SQLite + PostgreSQL 18, `direct`, `forwarded`
-       und `pair-tba`), `youtube-arr-smoke.mjs` (SQLite + PostgreSQL 18,
-       `direct` und `forwarded`), `rendition-quality-arr-smoke.sh` (inkl. `row.size = 0`-
-       HLS-Beweis aus `R1.3` gegen unverändertes Sonarr & Radarr),
-       Rollback-Checkpoints, TLS-PostgreSQL-Migration
-       (`postgresql-container-smoke.sh`, historisch + `current`) und
-       `sqlite-container-smoke.sh`.
+       und `pair-tba`), `youtube-arr-smoke.mjs` (Sonarr-/Radarr-/Prowlarr-
+       End-to-End-Smoke für Pingufunks eigenes eingebautes YouTube-Modul
+       `src/sources/youtube/**` + `src/transports/youtube.ts` — kein externes
+       Tool; SQLite + PostgreSQL 18, `direct` und `forwarded`),
+       `rendition-quality-arr-smoke.sh` (inkl. `row.size = 0`-HLS-Beweis aus
+       `R1.3` gegen unverändertes Sonarr & Radarr), Rollback-Checkpoints,
+       TLS-PostgreSQL-Migration (`postgresql-container-smoke.sh`, historisch +
+       `current`) und `sqlite-container-smoke.sh`.
     2. Bei etwaigen Regressionen im Rollback-, Migrations- oder Arr-Pfad kausal
        fixen und `R3.1` + `R3.2` erneut grün durchlaufen lassen.
     3. `A5.4` in `todo/architecture-overhaul.md` mit faktischer Abschlussnotiz
