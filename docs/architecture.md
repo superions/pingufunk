@@ -31,10 +31,28 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 4. **Säule 4 — Protokoll, Matching & Transport (`src/matching/`, Newznab/SAB, `src/transports/*`):**
    - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,movies,title-normalize}.ts`)
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
-   - Dünnes Newznab-/SAB-Interface (`src/services/release-title.ts`,
-     `src/services/newznab-xml.ts`, erhaltene Endpunkte, Kategorien, GUIDs,
-     Downloadpfade und gespeicherte Einstellungen) inkl. auto-redaktierendem
-     Logger (`src/lib/logger.ts`) und Live-Diagnose-Ringpuffer (`/logs`).
+   - Vollständiges Newznab-/RSS- & SABnzbd-Interface:
+     - Kanonische Newznab-Kategorie-Taxonomie (`1000`–`8000` in
+       `src/lib/newznab-taxonomy.ts`) als alleinige `<caps>`- und
+       Kategorie-Filter-Quelle sowie vollständige ISO-639-/Arr-Sprachen-Registry
+       (`src/lib/languages.ts`).
+     - Vollständige Newznab-Suche (`tvsearch` inkl. `imdbid`/`tmdbid`/`tvmazeid`/`rid`,
+       `movie` inkl. `genre`, gemischtes `cat=2000,5000`, realistische HLS-Größenschätzung,
+       Daily-Shows via `ArrSeries.seriesType`, 60-s-RSS-Seiten-Snapshots,
+       standardkonforme XML-Fehler `<error code="100|200|201|202|203|300|900"/>`,
+       kompaktes zustandsloses `t=get`/`t=details` mit Deflate-Bomben-Limit und
+       abwärtskompatiblem `/api/newznab/fake_nzb_download`).
+     - Vollständige SABnzbd-API (`src/services/sab-api.ts`, `src/services/download.ts`,
+       `src/lib/enqueue-request.ts`): persistente Prioritäten (`Download.priority`,
+       `-100 → 0`, `-2` Pause), Live-Abbruch laufender Transfers via
+       `AbortSignal.any`, `queue`-/Globale `pause`/`resume`/`priority`/`change_cat`/
+       `delete`, reale `fullstatus`/`status`/`qstatus`- & `statfs`-Diskspace-Metriken,
+       strukturiertes `multipart/form-data`, `application/x-www-form-urlencoded`,
+       begrenztes Streaming-`gzip`, SSRF-freies In-Process-`addurl`, `get_cats` +
+       dynamische Kategorien (`download.categories`), NZB-1.1-`<head><meta>`,
+       optionaler fail-closed API-Key (`PINGUFUNK_API_KEY` / `PINGUFUNK_API_KEY_FILE`
+       in `src/lib/api-key-auth.ts`) und einheitliche `{ status: false, error }`-Fehler.
+     - Auto-redaktierender Logger (`src/lib/logger.ts`) und Live-Diagnose-Ringpuffer (`/logs`).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube,programme}.ts`,

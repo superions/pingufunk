@@ -922,7 +922,7 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
       `/shows`, `/downloads` und `/logs` (Navigation, Formular-Speichern &
       Fehlerzustand per Maus + Tastatur) ohne Konsolenfehler.
 
-- [ ] **A5.5 — Vollständige Newznab-Kategorie- & ISO-639-Sprachen-Taxonomie sowie Schema-Vorbereitung (`ArrSeries`, `SourceEnrichment`).**
+- [x] **A5.5 — Vollständige Newznab-Kategorie- & ISO-639-Sprachen-Taxonomie sowie Schema-Vorbereitung (`ArrSeries`, `SourceEnrichment`).**
       Voraussetzung: `A4.3`, `A5.1`, `A5.2`, `A5.3` (alle erfüllt; sofort
       startbar). Owner: neu `src/lib/newznab-taxonomy.ts`, neu
       `src/lib/languages.ts`, `src/lib/language-policy.ts`,
@@ -1016,7 +1016,7 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
       `validatePostgresqlStructure`, `checkSqliteSchema`, `db-schema.test.ts`,
       `npm run lint`, `npm run typecheck`, `npm test` grün.
 
-- [ ] **A5.6 — Vollständiges, performantes Newznab-/RSS-Protokoll, XML-Fehler, optionaler Secret-`apikey` & zustandsloses `t=get`.**
+- [x] **A5.6 — Vollständiges, performantes Newznab-/RSS-Protokoll, XML-Fehler, optionaler Secret-`apikey` & zustandsloses `t=get`.**
       Voraussetzung: `A5.5`. Owner: neu `src/lib/api-key-auth.ts`,
       `src/lib/settings-redaction.ts`, `src/lib/credential-settings.ts`,
       `src/app/api/settings/route.ts`, `src/services/newznab-xml.ts`,
@@ -1140,7 +1140,7 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
       Seiten ohne Neuberechnung; bestehende Tests in `route.test.ts` sind sauber
       auf das XML-Fehlerformat umgestellt.
 
-- [ ] **A5.7 — SABnzbd-Queue-Steuerung, Live-Abbruch (`AbortSignal.any`), persistente Priorität/Pause & echte Status-/Diskspace-Metriken.**
+- [x] **A5.7 — SABnzbd-Queue-Steuerung, Live-Abbruch (`AbortSignal.any`), persistente Priorität/Pause & echte Status-/Diskspace-Metriken.**
       Voraussetzung: `A1.1`, `A5.2`, `A5.3` (alle erfüllt; sofort parallel zu
       `A5.5`/`A5.6` startbar). Owner: `src/services/sab-api.ts`,
       `src/services/download.ts`, `src/lib/download-read.ts`,
@@ -1220,7 +1220,7 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
       `queue` liefern während aktivem Download reale Live-Metriken und valide
       `diskspace*`-Werte.
 
-- [ ] **A5.8 — SABnzbd-Ingress (`multipart/form-data`, `gzip`, SSRF-sicheres `addurl`, `get_cats`, dynamische Kategorien, NZB-1.1 & Fehlerformat).**
+- [x] **A5.8 — SABnzbd-Ingress (`multipart/form-data`, `gzip`, SSRF-sicheres `addurl`, `get_cats`, dynamische Kategorien, NZB-1.1 & Fehlerformat).**
       Voraussetzung: `A5.6`, `A5.7`. Owner: `src/services/sab-api.ts`,
       `src/services/download.ts`, `src/lib/enqueue-request.ts`,
       `src/services/nzb-release.ts`, `src/lib/api-key-auth.ts`,
@@ -1289,14 +1289,13 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
 - [ ] **A5.4 — Abschluss-Vertragstests (SQLite + PG 18) & neue Produkt-README (DE/EN, ehem. `P18.1`).**
       Voraussetzung: `A5.1`, `A5.2`, `A5.3`, `A5.5`, `A5.6`, `A5.7`, `A5.8`.
       Owner: `tests/`, `README.md`, `README.de.md`, `docs/architecture.md`.
-      **Zwischenstand (2026-12-05):** Basis-Vertragstests (SQLite + PostgreSQL
-      18), Desktop-Visual-QA über alle 7 geänderten Routen, neue zweisprachige
-      Produkt-README (`README.md` EN + `README.de.md` DE), aktualisierte
-      `docs/architecture.md` sowie Forgejo-CI (`ci.yml` Lauf `#54` auf
-      `29eca4d`: `checks`, `postgresql-integration` und `container`) waren für
-      `A5.1`–`A5.3` bereits grün. **Offene Restpunkte vor `[x]`:** Umsetzung
-      und Verifikation von `A5.5`–`A5.8`, anschließender grüner Abschlusslauf
-      von `ci.yml` sowie ausdrückliche Dispatch-Freigabe bzw. Lauf von
+      **Zwischenstand (2026-12-05):** `A5.1`–`A5.3` sowie `A5.5`–`A5.8` sind
+      vollständig umgesetzt und lokal auf beiden Backends (SQLite + PostgreSQL 18,
+      inkl. historischer SQLite→PG-Migration, `lint`, `typecheck`, `format:check`,
+      `audit:dependencies` und `npm run build`) sowie nach zwei lokalen
+      Review-und-Fix-Zyklen grün verifiziert. **Offene Restpunkte vor `[x]`:**
+      Grüner Forgejo-Abschlusslauf von `ci.yml` auf diesem Stand sowie
+      ausdrückliche Dispatch-Freigabe bzw. Lauf von
       `.forgejo/workflows/integration.yml` (`workflow_dispatch`, Extended
       Integration).
       **Umsetzung:**
