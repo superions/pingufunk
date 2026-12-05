@@ -10,7 +10,7 @@ node scripts/ci-verify-forgejo-main.mjs
 local_image="${PINGUFUNK_PUBLISH_LOCAL_IMAGE:-}"
 loaded_tag=""
 if [[ -n "$local_image" ]]; then
-  image_id="$(docker image inspect "$local_image" --format '{{json .}}' | node --input-type=module <<'NODE'
+  image_id="$(docker image inspect "$local_image" --format '{{json .}}' | node --input-type=module -e '
 import { readFileSync } from "node:fs";
 const inspected = JSON.parse(readFileSync(0, "utf8"));
 if (
@@ -25,8 +25,7 @@ if (process.env.PINGUFUNK_PUBLISH_IMAGE_ID && inspected.Id !== process.env.PINGU
   throw Error("The local tested image ID changed since verification");
 }
 console.log(inspected.Id);
-NODE
-)"
+')"
 else
   sha256sum -c release-artifact/archive.sha256
   image_id="$(node --input-type=module <<'NODE'
