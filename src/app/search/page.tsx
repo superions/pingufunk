@@ -2,7 +2,7 @@
 
 import type { CatalogueMetadata } from "@/lib/catalogue-metadata";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,17 +51,17 @@ export default function SearchPage() {
   );
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [renditions, setRenditions] = useState<Record<string, keyof UiNzbDownloads>>({});
+  const initializedFromUrl = useRef(false);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (initializedFromUrl.current || typeof window === "undefined") return;
+    initializedFromUrl.current = true;
     const initial = new URLSearchParams(window.location.search).get("q")?.trim();
     if (initial && initial.length >= 2) {
       setSearchQuery(initial);
       void search(initial);
     }
-    // Run only once on mount to support deep links from /shows.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [search, setSearchQuery]);
 
   const handleSearch = async () => {
     setDownloadError(null);

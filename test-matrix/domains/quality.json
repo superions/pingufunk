@@ -76,7 +76,7 @@
       "id": "data.validate",
       "tier": "fast",
       "owner_domain": "quality",
-      "command": "node scripts/validate-data.ts",
+      "command": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/validate-data.ts",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": true,
@@ -173,7 +173,16 @@
     {
       "id": "quality.dependencies",
       "reason": "Manifest or lockfile changes require tooling guard, audit, typecheck, and full local suites.",
-      "paths": ["package.json", "yarn.lock", ".yarnrc.yml", "tsconfig.json", "vitest.config.mts"],
+      "paths": [
+        "package.json",
+        "yarn.lock",
+        ".yarnrc.yml",
+        ".oxlintrc.json",
+        "scripts/tooling/oxlint-type-aware.json",
+        "tsconfig.json",
+        "vitest.config.mts",
+        "next.config.ts"
+      ],
       "select_suites": [
         "tooling.guard",
         "audit.dependencies",

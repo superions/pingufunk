@@ -182,7 +182,12 @@ export function createSqliteAdapter(url, options = {}) {
 export function createPostgresqlClient(options = {}) {
   let url = options.url;
   if (!url) {
-    const config = resolveDatabaseConfig();
+    let config;
+    try {
+      config = resolveDatabaseConfig();
+    } catch {
+      throw new Error("Invalid PostgreSQL database configuration");
+    }
     if (config.provider !== "postgresql") {
       throw new Error("PostgreSQL database configuration required");
     }
@@ -201,7 +206,12 @@ export function createPostgresqlClient(options = {}) {
 export function createSqliteClient(options = {}) {
   let url = options.url;
   if (!url) {
-    const config = resolveDatabaseConfig();
+    let config;
+    try {
+      config = resolveDatabaseConfig();
+    } catch {
+      throw new Error("Invalid SQLite database configuration");
+    }
     if (config.provider !== "sqlite") {
       throw new Error("SQLite database configuration required");
     }

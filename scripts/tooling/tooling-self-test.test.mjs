@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
+import { buildPostgresqlAdapterConfig, normalizeSqliteFileUrl } from "../create-prisma-client.mjs";
 import { runWithProcessTreeTimeout } from "../test/process-tree-runner.mjs";
+import {
+  createVitestDiagnosticContract,
+  VitestDiagnosticUsageError,
+} from "../test/vitest-diagnostic-contract.mjs";
 import { checkLegacyTooling } from "./forbid-legacy-tooling.mjs";
 import { parseYarnLockVersions, runPreflight } from "./preflight.mjs";
 
@@ -61,6 +66,8 @@ function createSyntheticRepo({
   prisma7 = false,
   staleClient = false,
   missingSqliteClient = false,
+  missingPrisma7Dmmf = false,
+  missingGeneratedPackageJson = false,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), "pf-preflight-"));
   mkdirSync(join(root, "node_modules/next"), { recursive: true });
@@ -111,6 +118,17 @@ function createSyntheticRepo({
     mkdirSync(join(sqliteClientPath, ".."), { recursive: true });
     writeFileSync(sqliteClientPath, "export {};\n");
   }
+  if (prisma7) {
+    if (!missingPrisma7Dmmf) {
+      writeFileSync(join(root, "generated/postgresql/dmmf.json"), '{"datamodel":{"models":[]}}\n');
+      if (!missingSqliteClient) {
+        writeFileSync(join(root, "generated/sqlite/dmmf.json"), '{"datamodel":{"models":[]}}\n');
+      }
+    }
+    if (!missingGeneratedPackageJson) {
+      writeFileSync(join(root, "generated/package.json"), '{"type":"module"}\n');
+    }
+  }
 
   if (staleClient) {
     const older = new Date(Date.now() - 60_000);
@@ -122,18 +140,42 @@ function createSyntheticRepo({
   return root;
 }
 
-test("preflight passes on aligned Node 26 repo and detects lockfile, client, and Node drift", () => {
+test("preflight passes on aligned Node 26 repo and detects lockfile, client, DMMF and Node drift", () => {
   const healthy = createSyntheticRepo();
   const lockDrift = createSyntheticRepo({ nextInstalled: "16.4.3", nextLocked: "16.4.5" });
   const stale = createSyntheticRepo({ staleClient: true });
   const missingSqlite = createSyntheticRepo({ missingSqliteClient: true });
   const prisma7Healthy = createSyntheticRepo({ prisma7: true });
+  const prisma7MissingDmmf = createSyntheticRepo({ prisma7: true, missingPrisma7Dmmf: true });
+  const prisma7MissingPkg = createSyntheticRepo({
+    prisma7: true,
+    missingGeneratedPackageJson: true,
+  });
 
   try {
     assert.equal(runPreflight({ repoRoot: healthy, nodeVersion: "26.14.0", env: {} }).ok, true);
     assert.equal(
       runPreflight({ repoRoot: prisma7Healthy, nodeVersion: "26.14.0", env: {} }).ok,
       true
+    );
+
+    const missingDmmfResult = runPreflight({
+      repoRoot: prisma7MissingDmmf,
+      nodeVersion: "26.14.0",
+      env: {},
+    });
+    assert.equal(missingDmmfResult.ok, false);
+    assert.match(missingDmmfResult.errors.join("\n"), /Missing generated PostgreSQL Prisma 7 DMMF/);
+
+    const missingPkgResult = runPreflight({
+      repoRoot: prisma7MissingPkg,
+      nodeVersion: "26.14.0",
+      env: {},
+    });
+    assert.equal(missingPkgResult.ok, false);
+    assert.match(
+      missingPkgResult.errors.join("\n"),
+      /Missing generated generated ESM package marker/
     );
 
     const driftResult = runPreflight({ repoRoot: lockDrift, nodeVersion: "26.14.0", env: {} });
@@ -163,7 +205,15 @@ test("preflight passes on aligned Node 26 repo and detects lockfile, client, and
     });
     assert.equal(overriddenNode.ok, true);
   } finally {
-    for (const dir of [healthy, lockDrift, stale, missingSqlite, prisma7Healthy]) {
+    for (const dir of [
+      healthy,
+      lockDrift,
+      stale,
+      missingSqlite,
+      prisma7Healthy,
+      prisma7MissingDmmf,
+      prisma7MissingPkg,
+    ]) {
       rmSync(dir, { recursive: true, force: true });
     }
   }
@@ -174,4 +224,76 @@ test("parseYarnLockVersions parses multi-descriptor headers and forbid-legacy-to
   assert.equal(parsed.get("zod@npm:4.6.6"), "4.6.6");
   assert.equal(parsed.get("zod@npm:^4.0.0"), "4.6.6");
   assert.equal(checkLegacyTooling().ok, true);
+});
+
+test("create-prisma-client builds bounded PG/SQLite adapter configs without leaking secrets", () => {
+  const pg = buildPostgresqlAdapterConfig(
+    "postgresql://user:super-secret-pass@db.internal:5432/pingufunk?schema=custom_schema&connection_limit=8&connect_timeout=3&pool_timeout=7&socket_timeout=15&sslmode=require"
+  );
+  assert.equal(pg.poolConfig.max, 8);
+  assert.equal(pg.poolConfig.connectionTimeoutMillis, 3000);
+  assert.equal(pg.poolConfig.query_timeout, 15000);
+  assert.equal(pg.poolConfig.options, "-c search_path=custom_schema");
+  assert.deepEqual(pg.adapterOptions, { schema: "custom_schema" });
+  const driverUrl = new URL(pg.poolConfig.connectionString);
+  assert.equal(driverUrl.searchParams.has("schema"), false);
+  assert.equal(driverUrl.searchParams.has("connection_limit"), false);
+  assert.equal(driverUrl.searchParams.get("sslmode"), "require");
+  assert.equal(driverUrl.searchParams.get("uselibpqcompat"), "true");
+
+  const strictTls = buildPostgresqlAdapterConfig(
+    "postgresql://user:secret@db.internal:5432/pingufunk?sslmode=verify-full"
+  );
+  assert.equal(
+    new URL(strictTls.poolConfig.connectionString).searchParams.has("uselibpqcompat"),
+    false
+  );
+
+  for (const badUrl of [
+    "postgresql://user:leak-token-123@db.internal:5432/pingufunk?schema=public;DROP",
+    "postgresql://user:leak-token-123@db.internal:5432/pingufunk?connection_limit=999",
+    "not-a-url-leak-token-123",
+  ]) {
+    assert.throws(
+      () => buildPostgresqlAdapterConfig(badUrl),
+      (error) => {
+        assert.equal(String(error.message).includes("leak-token-123"), false);
+        assert.equal(String(error.message).includes("db.internal"), false);
+        return true;
+      }
+    );
+  }
+
+  assert.match(
+    normalizeSqliteFileUrl("file:/tmp/sample.sqlite?connection_limit=1"),
+    /^file:\/tmp\/sample\.sqlite$/
+  );
+  for (const badSqlite of [
+    "file::memory:",
+    "",
+    "file://remote/db.sqlite",
+    "file:/tmp/a\nb.sqlite",
+  ]) {
+    assert.throws(() => normalizeSqliteFileUrl(badSqlite), /Invalid SQLite database configuration/);
+  }
+});
+
+test("vitest-diagnostic-contract handles flag ordering and non-scoping value flags", () => {
+  const beforeRun = createVitestDiagnosticContract(["--project", "unit-shared", "--run"]);
+  assert.equal(beforeRun.boundedRun, true);
+  assert.ok(beforeRun.args.includes("--maxWorkers=8"));
+
+  for (const unscoped of [
+    ["run"],
+    ["--run"],
+    ["run", "--exclude", "tests/integration/foo.test.ts"],
+    ["run", "--coverage.reporter", "text"],
+    ["run", "--reporter", "verbose"],
+  ]) {
+    assert.throws(
+      () => createVitestDiagnosticContract(unscoped),
+      VitestDiagnosticUsageError,
+      `Expected unscoped invocation to fail: ${unscoped.join(" ")}`
+    );
+  }
 });

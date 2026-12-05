@@ -94,9 +94,13 @@ jobs:
               ! command -v npx
               ! command -v yarn
               ! command -v corepack
+              test -z "$(find /app -name "*libquery_engine*" -o -name "*query-engine*" 2>/dev/null)"
               node --version
             '
           done
+          docker run --rm --entrypoint sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" -ec '
+            test -z "$(find /app -name "*schema-engine*" 2>/dev/null)"
+          '
           docker run --rm --entrypoint node "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" /app/node_modules/prisma/build/index.js --version
 
       # LinuxServer documents GHCR as the direct registry behind LSCR.

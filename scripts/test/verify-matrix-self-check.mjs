@@ -3,6 +3,7 @@
 // doc-only boundary, subsumption, Vitest scope guard, and process-group cleanup.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -173,6 +174,18 @@ try {
   rmSync(tmpDir, { recursive: true, force: true });
 }
 
+// 9. Causal tooling self-tests (preflight, create-prisma-client, scope-guard, process-tree)
+const toolingSelfTest = spawnSync(
+  process.execPath,
+  ["--test", path.join(repoRoot, "scripts/tooling/tooling-self-test.test.mjs")],
+  { cwd: repoRoot, encoding: "utf8", timeout: 30_000 }
+);
+assert.equal(
+  toolingSelfTest.status,
+  0,
+  `tooling-self-test.test.mjs failed:\n${toolingSelfTest.stdout}\n${toolingSelfTest.stderr}`
+);
+
 console.log(
-  `Matrix self-check passed (${matrix.suites.length} suites, ${matrix.pathRules.length} path rules, 8 domains, scope-guard & process-group kill verified).`
+  `Matrix self-check passed (${matrix.suites.length} suites, ${matrix.pathRules.length} path rules, 8 domains, scope-guard, tooling self-tests & process-group kill verified).`
 );

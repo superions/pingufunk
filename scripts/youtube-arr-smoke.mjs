@@ -45,6 +45,9 @@ async function command(body) {
 }
 const histories = async () =>
   (await api(root, manifest, "sonarr", "/api/v3/history?page=1&pageSize=250")).records;
+const OPEN_CONTAINER_DB =
+  'import { existsSync } from "node:fs"; import { createRequire } from "node:module"; async function openContainerDb() { if (existsSync("./scripts/create-prisma-client.mjs")) { return (await import("./scripts/create-prisma-client.mjs")).createDatabaseClient().client; } const req = createRequire(import.meta.url); const { PrismaClient } = req(process.env.DATABASE_PROVIDER === "postgresql" ? "@prisma/client" : "./generated/sqlite"); return new PrismaClient({ log: [] }); } ';
+
 function journal() {
   return JSON.parse(
     docker([
@@ -53,7 +56,7 @@ function journal() {
       "node",
       "--input-type=module",
       "-e",
-      'import { createDatabaseClient } from "./scripts/create-prisma-client.mjs"; const { client: db } = createDatabaseClient(); try { const row = await db.config.findUnique({ where: { key: "internal.tv-delivery.v2" } }); console.log(row?.value ?? "null"); } catch (error) { console.error(JSON.stringify({ name: error.name, code: error.code })); process.exitCode = 1; } finally { await db.$disconnect(); }',
+      `${OPEN_CONTAINER_DB}const db = await openContainerDb(); try { const row = await db.config.findUnique({ where: { key: "internal.tv-delivery.v2" } }); console.log(row?.value ?? "null"); } catch (error) { console.error(JSON.stringify({ name: error.name, code: error.code })); process.exitCode = 1; } finally { await db.$disconnect(); }`,
     ])
   );
 }
@@ -507,7 +510,7 @@ try {
         "node",
         "--input-type=module",
         "-e",
-        'import { createDatabaseClient } from "./scripts/create-prisma-client.mjs"; const { client: db } = createDatabaseClient(); try { console.log(JSON.stringify(await db.download.findMany({ orderBy: { id: "asc" } }), (_key, value) => typeof value === "bigint" ? value.toString() : value)); } catch { process.exitCode = 1; } finally { await db.$disconnect(); }',
+        `${OPEN_CONTAINER_DB}const db = await openContainerDb(); try { console.log(JSON.stringify(await db.download.findMany({ orderBy: { id: "asc" } }), (_key, value) => typeof value === "bigint" ? value.toString() : value)); } catch { process.exitCode = 1; } finally { await db.$disconnect(); }`,
       ])
     );
   const before = readJobs(controller);
@@ -644,7 +647,7 @@ try {
     "node",
     "--input-type=module",
     "-e",
-    'import { randomUUID, createHash } from "node:crypto"; import { createDatabaseClient } from "./scripts/create-prisma-client.mjs"; if(process.env.PINGUFUNK_ARR_QA_YOUTUBE!=="1"||!/^\\d+-\\d+$/.test(process.env.PINGUFUNK_MEDIA_QA_OWNER??""))throw Error("Owned fixture required"); const { client: db } = createDatabaseClient(); try { const source=await db.download.findFirstOrThrow({where:{category:"sonarr",status:"completed"}}),id=randomUUID(),key=randomUUID()+":"+Date.now(),title="Synthetic.Rollback.Pending",data={id,title,url:source.url,category:"sonarr",status:"queued",progress:0,mediaExpectations:source.mediaExpectations}; await db.$transaction(async tx=>{await tx.download.create({data});await tx.enqueueIntent.create({data:{id:createHash("sha256").update("ui-enqueue-v1\\0"+key).digest("hex"),payloadHash:createHash("sha256").update(JSON.stringify([1,data.url,data.title,data.category,data.mediaExpectations])).digest("hex"),downloadId:id,expiresAt:new Date(Date.now()+86400000)}});}); } catch { process.exitCode = 1; } finally { await db.$disconnect(); }',
+    `import { randomUUID, createHash } from "node:crypto"; ${OPEN_CONTAINER_DB}if(process.env.PINGUFUNK_ARR_QA_YOUTUBE!=="1"||!/^\\d+-\\d+$/.test(process.env.PINGUFUNK_MEDIA_QA_OWNER??""))throw Error("Owned fixture required"); const db = await openContainerDb(); try { const source=await db.download.findFirstOrThrow({where:{category:"sonarr",status:"completed"}}),id=randomUUID(),key=randomUUID()+":"+Date.now(),title="Synthetic.Rollback.Pending",data={id,title,url:source.url,category:"sonarr",status:"queued",progress:0,mediaExpectations:source.mediaExpectations}; await db.$transaction(async tx=>{await tx.download.create({data});await tx.enqueueIntent.create({data:{id:createHash("sha256").update("ui-enqueue-v1\\0"+key).digest("hex"),payloadHash:createHash("sha256").update(JSON.stringify([1,data.url,data.title,data.category,data.mediaExpectations])).digest("hex"),downloadId:id,expiresAt:new Date(Date.now()+86400000)}});}); } catch { process.exitCode = 1; } finally { await db.$disconnect(); }`,
   ]);
   const preserved = readJobs(rollbackContainer);
   if (
@@ -661,7 +664,7 @@ try {
         "node",
         "--input-type=module",
         "-e",
-        'import { createDatabaseClient } from "./scripts/create-prisma-client.mjs"; const { client: db } = createDatabaseClient(); try { console.log(JSON.stringify(await db.enqueueIntent.findMany({ orderBy: { id: "asc" } }))); } catch { process.exitCode = 1; } finally { await db.$disconnect(); }',
+        `${OPEN_CONTAINER_DB}const db = await openContainerDb(); try { console.log(JSON.stringify(await db.enqueueIntent.findMany({ orderBy: { id: "asc" } }))); } catch { process.exitCode = 1; } finally { await db.$disconnect(); }`,
       ])
     );
   const receipts = readReceipts(rollbackContainer);

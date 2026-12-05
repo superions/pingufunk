@@ -66,12 +66,28 @@ function expectedPrismaClientPaths(repoRoot) {
         ],
       },
       {
+        label: "PostgreSQL Prisma 7 DMMF snapshot",
+        schemaPath: pgSchemaPath,
+        candidates: [resolve(repoRoot, "generated/postgresql/dmmf.json")],
+      },
+      {
         label: "SQLite Prisma 7 client",
         schemaPath: sqliteSchemaPath,
         candidates: [
           resolve(repoRoot, "generated/sqlite/client.ts"),
           resolve(repoRoot, "generated/sqlite/client.js"),
         ],
+      },
+      {
+        label: "SQLite Prisma 7 DMMF snapshot",
+        schemaPath: sqliteSchemaPath,
+        candidates: [resolve(repoRoot, "generated/sqlite/dmmf.json")],
+      },
+      {
+        label: "generated ESM package marker",
+        schemaPath: pgSchemaPath,
+        candidates: [resolve(repoRoot, "generated/package.json")],
+        checkMtime: false,
       },
     ];
   }
@@ -172,7 +188,7 @@ export function runPreflight({
         );
         continue;
       }
-      if (existsSync(client.schemaPath)) {
+      if (client.checkMtime !== false && existsSync(client.schemaPath)) {
         const schemaMtime = statSync(client.schemaPath).mtimeMs;
         const clientMtime = statSync(existingEntry).mtimeMs;
         if (schemaMtime - clientMtime > STALE_TOLERANCE_MS) {

@@ -19,26 +19,37 @@ function isBoundedRun(args) {
   return args[0] === "run" || args.includes("--run");
 }
 
+const VALUE_FLAGS_NOT_SCOPING = new Set([
+  "--exclude",
+  "--maxWorkers",
+  "--max-workers",
+  "--reporter",
+  "--outputFile",
+  "--testNamePattern",
+  "-t",
+  "--mode",
+  "--root",
+  "--pool",
+  "--bail",
+  "--sequence.seed",
+  "--coverage.reporter",
+  "--coverage.provider",
+]);
+
 function hasScope(args) {
-  const runIndex = args[0] === "run" ? 0 : args.indexOf("--run");
-  const tail = args.slice(runIndex + 1);
-  for (let index = 0; index < tail.length; index += 1) {
-    const argument = tail[index];
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if ((index === 0 && argument === "run") || argument === "--run") {
+      continue;
+    }
     if (argument === "--project" || argument === "--config") {
-      if (tail[index + 1] && !tail[index + 1].startsWith("-")) return true;
+      if (args[index + 1] && !args[index + 1].startsWith("-")) return true;
       index += 1;
       continue;
     }
     if (argument.startsWith("--project=") && argument.length > "--project=".length) return true;
     if (argument.startsWith("--config=") && argument.length > "--config=".length) return true;
-    if (
-      argument === "--exclude" ||
-      argument === "--maxWorkers" ||
-      argument === "--max-workers" ||
-      argument === "--reporter" ||
-      argument === "--testNamePattern" ||
-      argument === "-t"
-    ) {
+    if (VALUE_FLAGS_NOT_SCOPING.has(argument)) {
       index += 1;
       continue;
     }

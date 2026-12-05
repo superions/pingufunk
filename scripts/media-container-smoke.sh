@@ -22,7 +22,7 @@ cleanup() {
     docker rm --volumes "$PG_CONTAINER" >/dev/null
   fi
   if [[ "$NETWORK_CREATED" == 1 ]]; then docker network rm "$QA_NETWORK" >/dev/null; fi
-  if [[ "$QA_ROOT" == "${QA_PARENT}/media-smoke."* && -d "$QA_ROOT" ]]; then rm -r -- "$QA_ROOT"; fi
+  if [[ "$QA_ROOT" == "${QA_PARENT}/media-smoke."* && -d "$QA_ROOT" ]]; then rm -rf -- "$QA_ROOT"; fi
 }
 trap cleanup EXIT
 docker network create --internal "$QA_NETWORK" >/dev/null
