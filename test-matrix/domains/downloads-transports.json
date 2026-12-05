@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "domain": "downloads-transports",
+  "suites": [
+    {
+      "id": "transports.unit",
+      "tier": "fast",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on server/transports paths; excluded from --tier fast default because unit.all already runs all unit specs.",
+      "owner_domain": "downloads-transports",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/server/audio-language.test.ts src/server/ffmpeg.test.ts src/server/ytdlp.test.ts src/instrumentation.test.ts src/lib/observability.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies FFmpeg/yt-dlp process wrappers, audio language probing, instrumentation and log redaction.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Synthetic binary fixtures and mocked child streams."
+    },
+    {
+      "id": "workers.sqlite",
+      "tier": "contract",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on server/transports paths; excluded from --tier contract default because sqlite.all already runs all SQLite integration specs.",
+      "owner_domain": "downloads-transports",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/hls-progress-runtime.test.ts tests/integration/source-workers-runtime.test.ts tests/integration/worker-lease-runtime.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies real two-process worker lease fencing, SIGKILL crash recovery, source worker pools and HLS progress persistence on SQLite.",
+      "required_services": [],
+      "timeout_seconds": 120,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Disposable mkdtemp SQLite DBs and explicit child process termination in finally blocks."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "downloads-transports.paths",
+      "reason": "Changes to download workers, lease fencing, FFmpeg/yt-dlp wrappers or protocol transports require transport/worker verification.",
+      "paths": [
+        "src/server/**",
+        "src/transports/**",
+        "src/instrumentation.ts",
+        "src/lib/logger.ts",
+        "tests/fixtures/**"
+      ],
+      "select_suites": ["transports.unit", "workers.sqlite"]
+    }
+  ]
+}

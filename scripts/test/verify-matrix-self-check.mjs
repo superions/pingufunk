@@ -1,0 +1,172 @@
+#!/usr/bin/env node
+// Self-check for the Pingufunk test matrix, scheduler, exit-code precedence,
+// doc-only boundary, subsumption, Vitest scope guard, and process-group cleanup.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import process from "node:process";
+
+import { loadTestMatrix } from "./matrix-loader.mjs";
+import { selectSuites, validateMatrix } from "./matrix-engine.mjs";
+import { classifyBlockingResult, suiteExitCode } from "./matrix-result-policy.mjs";
+import { executePlannedSuites, planExecutionPhases } from "./matrix-scheduler.mjs";
+import { runWithProcessTreeTimeout } from "./process-tree-runner.mjs";
+import { evaluateRuntimeBudget } from "./runtime-budget.mjs";
+import {
+  createVitestDiagnosticContract,
+  VitestDiagnosticUsageError,
+} from "./vitest-diagnostic-contract.mjs";
+
+const repoRoot = path.resolve(import.meta.dirname, "../..");
+const matrix = loadTestMatrix(repoRoot);
+
+// 1. Schema and structural validation
+validateMatrix(matrix);
+assert.equal(Object.keys(matrix.owners).length, 8, "Expected exactly 8 owner domains");
+assert.equal(matrix.domainManifests.length, 8, "Expected exactly 8 domain manifests");
+
+// 2. Doc-Only-Boundary: documentation edits must select 0 product suites
+for (const docFile of [
+  "docs/architecture.md",
+  "docs/database.md",
+  "todo/platform-modernization.md",
+  "README.md",
+  "README.de.md",
+  "CONTRIBUTING.md",
+]) {
+  const docSelection = selectSuites(matrix, { files: [docFile] });
+  assert.equal(
+    docSelection.selected.length,
+    0,
+    `Expected 0 suites for doc-only change "${docFile}", got: ${docSelection.selected.map((s) => s.id).join(", ")}`
+  );
+}
+
+// 3. Pillar path routing & subsumption
+const matchingSelection = selectSuites(matrix, { files: ["src/matching/series.ts"] });
+const matchingIds = new Set(matchingSelection.selected.map((suite) => suite.id));
+assert.ok(matchingIds.has("protocol.unit"), "matching change must select protocol.unit");
+assert.ok(matchingIds.has("protocol.sqlite"), "matching change must select protocol.sqlite");
+assert.ok(matchingIds.has("typecheck"), "source change must select typecheck");
+assert.ok(!matchingIds.has("database.postgresql"), "matching change must not pull heavy PG suite");
+
+// Broad tier selection must deduplicate subsumed pillar suites
+const ciSelection = selectSuites(matrix, { tiers: ["fast", "contract"] });
+const ciIds = new Set(ciSelection.selected.map((suite) => suite.id));
+assert.ok(ciIds.has("unit.all"), "fast tier must include unit.all");
+assert.ok(ciIds.has("sqlite.all"), "contract tier must include sqlite.all");
+assert.ok(!ciIds.has("protocol.unit"), "unit.all must subsume protocol.unit in tier runs");
+assert.ok(!ciIds.has("protocol.sqlite"), "sqlite.all must subsume protocol.sqlite in tier runs");
+assert.ok(!ciIds.has("ui.visual-qa"), "manual-only suite must stay out of default tier runs");
+assert.ok(!ciIds.has("container.smoke"), "manual-only container suite must stay out of default tier runs");
+
+// Mixed selection: vitest.config.mts triggers unit.all + sqlite.all and subsumes pillar suites
+const mixedSelection = selectSuites(matrix, {
+  files: ["vitest.config.mts", "src/matching/series.ts"],
+});
+const mixedIds = new Set(mixedSelection.selected.map((suite) => suite.id));
+assert.ok(mixedIds.has("unit.all"));
+assert.ok(mixedIds.has("sqlite.all"));
+assert.ok(!mixedIds.has("protocol.unit"), "unit.all must subsume protocol.unit on mixed change");
+assert.ok(!mixedIds.has("protocol.sqlite"), "sqlite.all must subsume protocol.sqlite on mixed change");
+
+// Explicit --suite overrides subsumption
+const explicitSelection = selectSuites(matrix, {
+  suites: ["protocol.unit"],
+  tiers: ["fast"],
+});
+assert.ok(
+  explicitSelection.selected.some((suite) => suite.id === "protocol.unit"),
+  "Explicit --suite must not be dropped by subsumption"
+);
+
+// 4. Two-phase execution planning
+const phasePlan = planExecutionPhases(ciSelection.selected, { maxParallel: 4 });
+assert.ok(phasePlan.parallelWave.length >= 2, "CI tiers must schedule a light-parallel wave");
+assert.ok(
+  phasePlan.parallelWave.every((suite) => suite.execution_class === "light-parallel"),
+  "Phase 1 may only contain light-parallel suites"
+);
+assert.ok(
+  phasePlan.serialQueue.some((suite) => suite.id === "unit.all"),
+  "cpu-bounded unit.all belongs in serial Phase 2"
+);
+
+// 5. Exit-code precedence: product failure (non-zero) ALWAYS overrides budget failure (125)
+assert.equal(suiteExitCode({ timedOut: false, status: 1 }, true), 1);
+assert.equal(suiteExitCode({ timedOut: true, status: 0 }, true), 124);
+assert.equal(suiteExitCode({ timedOut: false, status: 0 }, true), 125);
+assert.equal(suiteExitCode({ timedOut: false, status: 0 }, false), 0);
+
+const syntheticSuites = [
+  { id: "a", execution_class: "light-parallel", blocking_mode: "blocking" },
+  { id: "b", execution_class: "light-parallel", blocking_mode: "blocking" },
+  { id: "c", execution_class: "cpu-bounded", blocking_mode: "blocking" },
+];
+const scheduledRun = await executePlannedSuites(syntheticSuites, {
+  maxParallel: 2,
+  executeSuite: async (suite) => {
+    if (suite.id === "a") return { id: "a", exitCode: 125, status: "failed", elapsedMs: 10 };
+    if (suite.id === "b") return { id: "b", exitCode: 0, status: "passed", elapsedMs: 10 };
+    return { id: "c", exitCode: 1, status: "failed", elapsedMs: 10 };
+  },
+  classifyResult: (result, suite) => classifyBlockingResult(result, suite.blocking_mode),
+});
+assert.equal(
+  scheduledRun.exitCode,
+  1,
+  "Product failure in serial queue must take precedence over earlier budget code 125"
+);
+
+// 6. Runtime budget +20% fluctuation band
+const sampleBudget = { baseline_ms: 1000, warn_budget_ms: 2000, strict_budget_ms: 3000 };
+assert.equal(evaluateRuntimeBudget(1500, sampleBudget, 20).status, "within");
+assert.equal(evaluateRuntimeBudget(2200, sampleBudget, 20).status, "warn-fluctuation-tolerated");
+assert.equal(evaluateRuntimeBudget(2500, sampleBudget, 20).status, "warn-exceeded");
+assert.equal(evaluateRuntimeBudget(3300, sampleBudget, 20).status, "strict-fluctuation-tolerated");
+assert.equal(evaluateRuntimeBudget(3700, sampleBudget, 20).status, "strict-exceeded");
+
+// 7. Vitest scope guard
+assert.throws(
+  () => createVitestDiagnosticContract(["run"]),
+  VitestDiagnosticUsageError,
+  "Unscoped vitest run must be refused"
+);
+assert.throws(
+  () => createVitestDiagnosticContract(["run", "--project", "unit-shared", "--maxWorkers=16"]),
+  VitestDiagnosticUsageError,
+  "Worker count > 8 must be refused outside matrix"
+);
+const validContract = createVitestDiagnosticContract(["run", "--project", "unit-shared"]);
+assert.ok(validContract.args.includes("--maxWorkers=8"));
+
+// 8. Real process-group termination test
+const tmpDir = mkdtempSync(path.join(tmpdir(), "pf-matrix-selfcheck-"));
+const pidFile = path.join(tmpDir, "child.pid");
+try {
+  const childCode = `
+    const { spawn } = require("node:child_process");
+    const { writeFileSync } = require("node:fs");
+    process.on("SIGTERM", () => {});
+    const sub = spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000);'], { stdio: "ignore" });
+    writeFileSync(${JSON.stringify(pidFile)}, String(sub.pid));
+    setInterval(() => {}, 1000);
+  `;
+  const timeoutResult = await runWithProcessTreeTimeout(process.execPath, ["-e", childCode], {
+    timeoutMs: 300,
+    killGraceMs: 150,
+    stdio: "ignore",
+  });
+  assert.equal(timeoutResult.timedOut, true);
+  assert.equal(timeoutResult.status, 124);
+  const subPid = Number(readFileSync(pidFile, "utf8").trim());
+  assert.throws(() => process.kill(subPid, 0), { code: "ESRCH" });
+} finally {
+  rmSync(tmpDir, { recursive: true, force: true });
+}
+
+console.log(
+  `Matrix self-check passed (${matrix.suites.length} suites, ${matrix.pathRules.length} path rules, 8 domains, scope-guard & process-group kill verified).`
+);

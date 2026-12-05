@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "domain": "ci-container",
+  "suites": [
+    {
+      "id": "matrix.self-check",
+      "tier": "fast",
+      "owner_domain": "ci-container",
+      "command": "node scripts/test/verify-matrix-self-check.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Verifies matrix schema integrity, doc-only boundary, subsumption, scheduler phases, scope guard and process-group cleanup.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Uses mkdtemp for process-group kill test and removes temp directory in finally."
+    },
+    {
+      "id": "ci.workflows",
+      "tier": "fast",
+      "owner_domain": "ci-container",
+      "command": "node scripts/test/verify-ci-workflows.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Verifies Forgejo CI workflows reference existing scripts and use converged matrix and toolchain commands.",
+      "required_services": [],
+      "timeout_seconds": 30,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only YAML/script reference inspection."
+    },
+    {
+      "id": "container.smoke",
+      "tier": "manual",
+      "owner_domain": "ci-container",
+      "command": "bash scripts/media-container-smoke.sh",
+      "cwd": ".",
+      "blocking_mode": "manual-only",
+      "default_gate": false,
+      "default_inclusion_reason": "Runs container media smoke against built runner and migrator images on disposable SQLite and PostgreSQL.",
+      "required_services": ["docker"],
+      "timeout_seconds": 600,
+      "execution_class": "exclusive",
+      "cleanup_isolation_rule": "Stops and removes only run-owned smoke containers and temp volumes."
+    },
+    {
+      "id": "container.extended",
+      "tier": "manual",
+      "owner_domain": "ci-container",
+      "command": "bash scripts/postgresql-container-smoke.sh",
+      "cwd": ".",
+      "blocking_mode": "manual-only",
+      "default_gate": false,
+      "default_inclusion_reason": "Runs extended TLS migration and post-write rollback rehearsal in isolated containers.",
+      "required_services": ["docker"],
+      "timeout_seconds": 900,
+      "execution_class": "exclusive",
+      "cleanup_isolation_rule": "Stops and removes only run-owned smoke containers and temp volumes."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "ci-container.tooling-and-workflows",
+      "reason": "Changes to workflows, Dockerfile, test matrix or wrapper/test tooling require matrix self-check, workflow verification and tooling guard.",
+      "paths": [
+        ".forgejo/**",
+        "Dockerfile",
+        "docker/**",
+        "test-matrix/**",
+        "scripts/pf",
+        "scripts/pf.mjs",
+        "scripts/tooling/**",
+        "scripts/test/**",
+        "scripts/ci-*",
+        "scripts/*-smoke*"
+      ],
+      "select_suites": ["tooling.guard", "matrix.self-check", "ci.workflows"]
+    }
+  ]
+}

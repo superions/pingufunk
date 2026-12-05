@@ -1,0 +1,26 @@
+{
+  "quality": {
+    "description": "Static analysis, formatting, typecheck, data validation, tooling guards, test-quality ratchet and dependency audits."
+  },
+  "metadata-inventory": {
+    "description": "Pillar 1 (src/metadata/*) and Pillar 2 (src/inventory/*, Arr read-only clients, data/*)."
+  },
+  "catalogue-sources": {
+    "description": "Pillar 3 local Mediathek catalogue (src/catalogue/*) and isolated source modules (src/sources/*, ARD/Arte/SRF/YouTube)."
+  },
+  "matching-protocol": {
+    "description": "Pillar 4 linear matching pipeline (src/matching/*), Newznab/SAB APIs, NZB/JobSpec and settings persistence."
+  },
+  "downloads-transports": {
+    "description": "Worker lease fencing, download scheduler, activity log, FFmpeg/yt-dlp tooling and protocol transports (src/server/*, src/transports/*)."
+  },
+  "database": {
+    "description": "Dual-backend Prisma schemas, append-only migrations, schema parity, SQLite and disposable PostgreSQL 18 integration suites."
+  },
+  "ui": {
+    "description": "Next.js App Router pages, desktop UI components, hooks, contexts and standalone production build."
+  },
+  "ci-container": {
+    "description": "Test matrix self-check, Forgejo workflows, Dockerfile and container smoke contracts."
+  }
+}

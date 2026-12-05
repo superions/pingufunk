@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "domain": "quality",
+  "suites": [
+    {
+      "id": "tooling.guard",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/forbid-legacy-tooling.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Enforces Yarn 4, forbids legacy npm/npx regressions and protects the 21 container script paths.",
+      "required_services": [],
+      "timeout_seconds": 30,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only filesystem inspection; no artifacts mutated."
+    },
+    {
+      "id": "lint.format",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/lint.mjs --format-only",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Ensures deterministic Prettier formatting across repository sources.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only formatting check using Prettier cache."
+    },
+    {
+      "id": "lint.static",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/lint.mjs --static-only",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Runs static linting rules across TypeScript/TSX sources.",
+      "required_services": [],
+      "timeout_seconds": 90,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only lint check."
+    },
+    {
+      "id": "typecheck",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/typecheck.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Full TypeScript compiler type checking without emit.",
+      "required_services": [],
+      "timeout_seconds": 120,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only --noEmit typecheck."
+    },
+    {
+      "id": "data.validate",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/validate-data.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Validates data/shows.json, data/rulesets.json and data/youtube-sources.json schemas and regexes.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only JSON/regex validation."
+    },
+    {
+      "id": "test.quality-ratchet",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/test/audit-test-quality.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Prevents skipped tests, empty catches, source-string assertions and long unit sleeps.",
+      "required_services": [],
+      "timeout_seconds": 30,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only test source scan."
+    },
+    {
+      "id": "audit.dependencies",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/audit-dependencies.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Checks locked dependency tree for known security advisories.",
+      "required_services": [],
+      "timeout_seconds": 120,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only registry audit."
+    },
+    {
+      "id": "unit.all",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Runs all unit tests in one consolidated Vitest 5 invocation (unit-shared + unit-isolated).",
+      "required_services": [],
+      "timeout_seconds": 120,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "In-memory/tempdir unit specs; worker threads clean up per file.",
+      "subsumes_suites": [
+        "metadata.unit",
+        "sources.unit",
+        "protocol.unit",
+        "transports.unit",
+        "database.schema"
+      ]
+    },
+    {
+      "id": "sqlite.all",
+      "tier": "contract",
+      "owner_domain": "quality",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Runs all SQLite and dual-backend integration contracts in one consolidated Vitest 5 invocation.",
+      "required_services": [],
+      "timeout_seconds": 180,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Each integration file creates and removes its own mkdtemp SQLite workspace.",
+      "subsumes_suites": [
+        "inventory.sqlite",
+        "catalogue.sqlite",
+        "protocol.sqlite",
+        "workers.sqlite",
+        "database.sqlite"
+      ]
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "quality.code-change",
+      "reason": "TypeScript/TSX source changes require static lint, format check, and typecheck.",
+      "paths": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"],
+      "select_suites": ["lint.static", "lint.format", "typecheck"]
+    },
+    {
+      "id": "quality.test-files",
+      "reason": "Test file changes must satisfy the non-increase test quality ratchet.",
+      "paths": ["src/**/*.test.ts", "tests/**/*.test.ts"],
+      "select_suites": ["test.quality-ratchet"]
+    },
+    {
+      "id": "quality.dependencies",
+      "reason": "Manifest or lockfile changes require tooling guard, audit, typecheck, and full local suites.",
+      "paths": ["package.json", "yarn.lock", ".yarnrc.yml", "tsconfig.json", "vitest.config.mts"],
+      "select_suites": [
+        "tooling.guard",
+        "audit.dependencies",
+        "typecheck",
+        "unit.all",
+        "sqlite.all"
+      ]
+    }
+  ]
+}

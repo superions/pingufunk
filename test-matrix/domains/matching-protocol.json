@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "domain": "matching-protocol",
+  "suites": [
+    {
+      "id": "protocol.unit",
+      "tier": "fast",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on matching/protocol paths; excluded from --tier fast default because unit.all already runs all unit specs.",
+      "owner_domain": "matching-protocol",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/matching/pipeline.test.ts src/app/api/newznab/route.test.ts src/services/movie-matcher.test.ts src/services/sonarr-matcher.test.ts src/services/stability-fixes.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies linear matching pipeline, Newznab route XML contracts, movie/series matchers and stability regressions.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Pure unit specs; mocked route dependencies."
+    },
+    {
+      "id": "protocol.sqlite",
+      "tier": "contract",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on matching/protocol paths; excluded from --tier contract default because sqlite.all already runs all SQLite integration specs.",
+      "owner_domain": "matching-protocol",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/media-expectations-runtime.test.ts tests/integration/enqueue-runtime.test.ts tests/integration/download-read-runtime.test.ts tests/integration/settings-runtime.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies JobSpec persistence, idempotent enqueue receipts, paged download reads and atomic settings persistence on SQLite.",
+      "required_services": [],
+      "timeout_seconds": 120,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Disposable mkdtemp SQLite workspaces cleaned up per test."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "matching-protocol.paths",
+      "reason": "Changes to Pillar 4 matching, Newznab/SAB endpoints, JobSpec or settings require protocol unit and SQLite checks.",
+      "paths": [
+        "src/matching/**",
+        "src/app/api/newznab/**",
+        "src/app/api/search/**",
+        "src/app/api/download/**",
+        "src/app/api/settings/**",
+        "src/services/newznab*",
+        "src/services/sab*",
+        "src/services/nzb*",
+        "src/services/movie-matcher*",
+        "src/services/sonarr-matcher*",
+        "src/services/sonarr-rss*",
+        "src/services/download.ts",
+        "src/lib/job-spec.ts",
+        "src/lib/enqueue-request.ts",
+        "src/lib/settings*"
+      ],
+      "select_suites": ["protocol.unit", "protocol.sqlite"]
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "domain": "catalogue-sources",
+  "suites": [
+    {
+      "id": "sources.unit",
+      "tier": "fast",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on catalogue/sources paths; excluded from --tier fast default because unit.all already runs all unit specs.",
+      "owner_domain": "catalogue-sources",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/catalogue/filmliste-parser.test.ts src/sources/sources.test.ts src/services/ard-cdn-evidence.test.ts src/services/arte-consumer.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies Filmliste parser, source error firewall, ARD CDN evidence and Arte language selection.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Pure unit specs with synthetic payloads."
+    },
+    {
+      "id": "catalogue.sqlite",
+      "tier": "contract",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on catalogue/sources paths; excluded from --tier contract default because sqlite.all already runs all SQLite integration specs.",
+      "owner_domain": "catalogue-sources",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/catalogue-runtime.test.ts tests/integration/sources-enrichment-runtime.test.ts tests/integration/youtube-catalogue-runtime.test.ts tests/integration/youtube-mapping-runtime.test.ts tests/integration/source-admission-runtime.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies local node:sqlite catalogue store, xz sync, SourceEnrichment persistence and YouTube catalogue/admission contracts.",
+      "required_services": [],
+      "timeout_seconds": 120,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Disposable mkdtemp SQLite workspaces cleaned up per test."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "catalogue-sources.paths",
+      "reason": "Changes to Pillar 3 catalogue or source modules require catalogue/sources unit and SQLite integration checks.",
+      "paths": [
+        "src/catalogue/**",
+        "src/sources/**",
+        "src/services/ard*",
+        "src/services/arte*",
+        "src/services/srgssr*",
+        "src/services/youtube*",
+        "src/lib/youtube*",
+        "src/lib/mediathek*"
+      ],
+      "select_suites": ["sources.unit", "catalogue.sqlite"]
+    }
+  ]
+}

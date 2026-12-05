@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "domain": "metadata-inventory",
+  "suites": [
+    {
+      "id": "metadata.unit",
+      "tier": "fast",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on metadata/inventory paths; excluded from --tier fast default because unit.all already runs all unit specs in one cold start.",
+      "owner_domain": "metadata-inventory",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/services/arr-resilience.test.ts src/services/radarr-provider.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Focused Pillar 1/2 metadata and Arr client unit contracts.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Pure mocked Arr HTTP unit specs; no persistent state."
+    },
+    {
+      "id": "inventory.sqlite",
+      "tier": "contract",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on metadata/inventory paths; excluded from --tier contract default because sqlite.all already runs all SQLite integration specs.",
+      "owner_domain": "metadata-inventory",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/metadata-inventory-runtime.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies TmdbMovie/TvdbSeries cache persistence and read-only ArrInventory snapshots on disposable SQLite.",
+      "required_services": [],
+      "timeout_seconds": 90,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Disposable mkdtemp SQLite DB removed in test finally block."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "metadata-inventory.sources",
+      "reason": "Changes to Pillar 1 metadata, Pillar 2 inventory, Arr clients, or seed data require metadata/inventory verification.",
+      "paths": [
+        "src/metadata/**",
+        "src/inventory/**",
+        "data/**",
+        "src/services/radarr-provider.ts",
+        "src/services/sonarr-provider.ts",
+        "src/services/tvdb.ts",
+        "src/services/tmdb.ts",
+        "src/services/shows.ts",
+        "src/lib/read-only-arr-client.ts"
+      ],
+      "select_suites": ["data.validate", "metadata.unit", "inventory.sqlite"]
+    }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "domain": "ui",
+  "suites": [
+    {
+      "id": "ui.build",
+      "tier": "integration",
+      "owner_domain": "ui",
+      "command": "node scripts/tooling/build.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Verifies full Next.js standalone production build and route compilation.",
+      "required_services": [],
+      "timeout_seconds": 300,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Builds into .next/ with NEXT_TELEMETRY_DISABLED=1."
+    },
+    {
+      "id": "ui.visual-qa",
+      "tier": "manual",
+      "owner_domain": "ui",
+      "command": "echo 'Run desktop-only visual QA against the served bundle per .agents/skills/pingufunk-visual-qa/SKILL.md'",
+      "cwd": ".",
+      "blocking_mode": "manual-only",
+      "default_gate": false,
+      "default_inclusion_reason": "Manual desktop-only visual QA over served routes with pointer/keyboard interactions and browser console checks.",
+      "required_services": ["browser"],
+      "timeout_seconds": 300,
+      "execution_class": "exclusive",
+      "cleanup_isolation_rule": "Disposable local SQLite instance only; never triggers real searches or grabs."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "ui.pages-and-components",
+      "reason": "UI page, component, hook, context or Next.js config changes require lint, typecheck and standalone build verification.",
+      "paths": [
+        "src/app/**/*.tsx",
+        "src/app/globals.css",
+        "src/components/**",
+        "src/hooks/**",
+        "src/contexts/**",
+        "next.config.ts",
+        "postcss.config.mjs"
+      ],
+      "select_suites": ["lint.static", "lint.format", "typecheck", "ui.build"]
+    }
+  ]
+}

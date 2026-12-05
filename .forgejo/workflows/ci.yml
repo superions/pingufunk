@@ -25,21 +25,8 @@ jobs:
       - name: Install dependencies
         run: yarn install --immutable
 
-      - name: Audit production and development dependencies
-        timeout-minutes: 2
-        run: yarn audit:dependencies
-
-      - name: Run ESLint
-        run: yarn lint
-
-      - name: Check formatting
-        run: yarn format:check
-
-      - name: Run type check
-        run: yarn typecheck
-
-      - name: Run tests with coverage
-        run: yarn test:coverage --maxWorkers=4
+      - name: Run fast and contract test matrix tiers
+        run: bash scripts/test/run.sh --tier fast --tier contract --strict
 
   postgresql-integration:
     runs-on: [self-hosted, linux, x64, ci-build]
@@ -58,7 +45,7 @@ jobs:
       - name: Test PostgreSQL migration and runtime against disposable PostgreSQL
         env:
           PINGUFUNK_CI_POSTGRES_IMAGE: postgres:18-alpine
-        run: yarn test:pg
+        run: bash scripts/test/run.sh --suite database.postgresql --strict
 
   container:
     runs-on: [self-hosted, linux, x64, ci-build]

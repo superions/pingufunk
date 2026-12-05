@@ -293,7 +293,7 @@ Basis von Vitest `5.1.2` + Vite `8.4.1`.
       - `bash scripts/test/run-postgresql-suite.sh` läuft auf dem Forgejo-Runner
         gegen `postgres:18-alpine` komplett grün (**0 skipped** in allen PG-Verträgen).
 
-- [ ] **M2.3 — Pingufunk Test-Matrix (`test-matrix/`), Zwei-Phasen-Scheduler, Runtime-Budgets, Test-Quality-Ratchet & Forgejo-CI-Konvergenz umsetzen.**
+- [x] **M2.3 — Pingufunk Test-Matrix (`test-matrix/`), Zwei-Phasen-Scheduler, Runtime-Budgets, Test-Quality-Ratchet & Forgejo-CI-Konvergenz umsetzen.**
       Voraussetzung: `M2.1`, `M2.2`.
       Owner: neu `test-matrix/{README.md,owners.json,runtime-budgets.json,test-quality-budgets.json}`,
       neu `test-matrix/domains/{quality,metadata-inventory,catalogue-sources,matching-protocol,downloads-transports,database,ui,ci-container}.json`,

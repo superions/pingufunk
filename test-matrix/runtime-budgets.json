@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "policy": {
+    "fluctuation_tolerance_percent": 20,
+    "notes": "Measured on dev-02 (Node 26 LTS, Yarn 4.19.0, Vitest 5.1.2). Updated to final post-M4.1 measurements in M5.1."
+  },
+  "budgets": [
+    {
+      "suite_id": "lint.format",
+      "baseline_ms": 2000,
+      "warn_budget_ms": 8000,
+      "strict_budget_ms": 15000,
+      "cost_center": "prettier",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "lint.static",
+      "baseline_ms": 6000,
+      "warn_budget_ms": 15000,
+      "strict_budget_ms": 25000,
+      "cost_center": "static-linter",
+      "decision": "light-parallel wave 1 (tightened after M3.1 Oxlint)"
+    },
+    {
+      "suite_id": "typecheck",
+      "baseline_ms": 2200,
+      "warn_budget_ms": 8000,
+      "strict_budget_ms": 15000,
+      "cost_center": "typescript",
+      "decision": "light-parallel wave 1 (tightened after M3.2 TS 7)"
+    },
+    {
+      "suite_id": "data.validate",
+      "baseline_ms": 400,
+      "warn_budget_ms": 3000,
+      "strict_budget_ms": 6000,
+      "cost_center": "ajv-zod-node26",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "tooling.guard",
+      "baseline_ms": 200,
+      "warn_budget_ms": 2000,
+      "strict_budget_ms": 4000,
+      "cost_center": "repo-guard",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "test.quality-ratchet",
+      "baseline_ms": 200,
+      "warn_budget_ms": 2000,
+      "strict_budget_ms": 4000,
+      "cost_center": "test-audit",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "audit.dependencies",
+      "baseline_ms": 1200,
+      "warn_budget_ms": 10000,
+      "strict_budget_ms": 20000,
+      "cost_center": "yarn-npm-audit",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "matrix.self-check",
+      "baseline_ms": 700,
+      "warn_budget_ms": 4000,
+      "strict_budget_ms": 8000,
+      "cost_center": "matrix-self-check",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "ci.workflows",
+      "baseline_ms": 200,
+      "warn_budget_ms": 2000,
+      "strict_budget_ms": 4000,
+      "cost_center": "workflow-guard",
+      "decision": "light-parallel wave 1"
+    },
+    {
+      "suite_id": "unit.all",
+      "baseline_ms": 1800,
+      "warn_budget_ms": 6000,
+      "strict_budget_ms": 12000,
+      "cost_center": "vitest-unit",
+      "decision": "serial phase 2 (subsumes pillar unit suites)"
+    },
+    {
+      "suite_id": "sqlite.all",
+      "baseline_ms": 6500,
+      "warn_budget_ms": 15000,
+      "strict_budget_ms": 25000,
+      "cost_center": "vitest-sqlite",
+      "decision": "serial phase 2 (subsumes pillar sqlite suites)"
+    },
+    {
+      "suite_id": "database.postgresql",
+      "baseline_ms": 22000,
+      "warn_budget_ms": 45000,
+      "strict_budget_ms": 75000,
+      "cost_center": "disposable-postgres-18",
+      "decision": "service-serial dedicated CI job"
+    },
+    {
+      "suite_id": "ui.build",
+      "baseline_ms": 15000,
+      "warn_budget_ms": 45000,
+      "strict_budget_ms": 90000,
+      "cost_center": "next-build",
+      "decision": "cpu-bounded production build"
+    }
+  ]
+}

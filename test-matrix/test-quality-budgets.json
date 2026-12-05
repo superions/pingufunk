@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "policy": "Non-increase ratchet: values may only stay equal or decrease; new violations fail CI.",
+  "domains": {
+    "metadata-inventory": {
+      "skipped_or_focused": 0,
+      "empty_catch": 0,
+      "source_string_assertion": 0,
+      "long_unit_sleep": 0
+    },
+    "catalogue-sources": {
+      "skipped_or_focused": 0,
+      "empty_catch": 0,
+      "source_string_assertion": 0,
+      "long_unit_sleep": 0
+    },
+    "matching-protocol": {
+      "skipped_or_focused": 0,
+      "empty_catch": 0,
+      "source_string_assertion": 0,
+      "long_unit_sleep": 0
+    },
+    "downloads-transports": {
+      "skipped_or_focused": 0,
+      "empty_catch": 0,
+      "source_string_assertion": 0,
+      "long_unit_sleep": 0
+    },
+    "database": {
+      "skipped_or_focused": 0,
+      "empty_catch": 4,
+      "source_string_assertion": 0,
+      "long_unit_sleep": 0
+    }
+  }
+}

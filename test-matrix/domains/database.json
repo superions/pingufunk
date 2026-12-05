@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "domain": "database",
+  "suites": [
+    {
+      "id": "database.schema",
+      "tier": "fast",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on prisma/db paths; excluded from --tier fast default because unit.all already runs all unit specs.",
+      "owner_domain": "database",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/lib/db-schema.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies 12-model SQLite <-> 15-model PostgreSQL generated schema parity and native migration lineage.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Read-only DMMF and migration SQL inspection."
+    },
+    {
+      "id": "database.sqlite",
+      "tier": "contract",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on prisma/db paths; excluded from --tier contract default because sqlite.all already runs all SQLite integration specs.",
+      "owner_domain": "database",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/sqlite-runtime.test.ts",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies SQLite bootstrap migration, readiness check, snapshot integrity and restart persistence.",
+      "required_services": [],
+      "timeout_seconds": 90,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Disposable mkdtemp SQLite DB removed in finally block."
+    },
+    {
+      "id": "database.postgresql",
+      "tier": "integration",
+      "owner_domain": "database",
+      "command": "bash scripts/test/run-postgresql-suite.sh",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Runs full PostgreSQL 18 schema, runtime, dual-backend, reconnect, write-boundary and SQLite->PG import suites against disposable postgres:18-alpine.",
+      "required_services": ["docker"],
+      "timeout_seconds": 300,
+      "execution_class": "service-serial",
+      "cleanup_isolation_rule": "Trap stops and removes disposable loopback PostgreSQL container and isolated Docker network on EXIT."
+    }
+  ],
+  "path_rules": [
+    {
+      "id": "database.paths",
+      "reason": "Changes to Prisma schemas, migrations, db facade or database scripts require schema parity and SQLite/PG verification.",
+      "paths": [
+        "prisma/**",
+        "prisma.config.ts",
+        "src/lib/db.ts",
+        "src/lib/db-schema.test.ts",
+        "src/lib/write-gate.ts",
+        "scripts/check-*",
+        "scripts/sqlite-*",
+        "scripts/postgresql-*",
+        "scripts/database-*",
+        "scripts/resolve-database-url.mjs",
+        "scripts/load-database-environment.mjs",
+        "scripts/generate-database-clients.mjs",
+        "scripts/create-prisma-client.mjs"
+      ],
+      "select_suites": ["database.schema", "database.sqlite", "sqlite.all"]
+    }
+  ]
+}
