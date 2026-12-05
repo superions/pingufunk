@@ -244,6 +244,14 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
 - [ ] **A0.4 — Git-, Branch- und Worktree-Hygiene herstellen.**
       Voraussetzung: `A0.1`. Owner: lokales Repository `/Users/daniel/projects/rundfunkarr`,
       `.codex/worktrees/*`, Remotes `origin` und `github`.
+      **Zwischenstand (2026-12-05, Linux-Checkout):** `git worktree prune` ausgeführt;
+      dieser Checkout enthält nur das aktive Arbeitsverzeichnis und lokal nur `main`
+      sowie `codex/architecture-overhaul`. Verwaiste Mac-Worktrees unter
+      `/Users/daniel/projects/rundfunkarr/.codex/worktrees/*` liegen auf einem anderen
+      Host. **Freigabegate (nicht gelöscht):** Vollständig in `origin/main` gemergte
+      Remote-Branches auf `origin`: `origin/codex/arte-hls-german`,
+      `origin/codex/forgejo-ci`, `origin/codex/production-year-matching` (ungemergt und
+      zu behalten: `origin/codex/architecture-overhaul`, `origin/codex/arte-audio-language`).
       **Befunde:** 8 verwaiste Worktrees unter `.codex/worktrees/*` (plus
       prunable Eintrag unter `/private/tmp/pingufunk-import-problem-structure`)
       und über 80 gemergte `codex/*`-Branches lokal sowie auf `origin`/`github`.
@@ -287,7 +295,7 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
       (Job-Diagnose-Dialog per Maus & Tastatur), `/logs` und `/settings`
       (Toleranz-Karte) ohne Konsolenfehler.
 
-- [ ] **A0.6 — Dokumentation, `.github/workflows/`, `AGENTS.md` und Alt-TODO (`todo/proxy-retirement.md`) konsolidieren.**
+- [x] **A0.6 — Dokumentation, `.github/workflows/`, `AGENTS.md` und Alt-TODO (`todo/proxy-retirement.md`) konsolidieren.**
       Voraussetzung: `A0.5`. Owner: `docs/*`, `.github/workflows/*`,
       `todo/proxy-retirement.md`, `todo/architecture-overhaul.md`, `AGENTS.md`.
       **Umsetzung:**
@@ -314,7 +322,8 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
       alle internen Markdown-Links in `AGENTS.md`, `docs/` und `.agents/skills/`
       zeigen auf existierende Dateien.
 
-- [ ] **A0.7 — Tests aus `scripts/` sauber nach `tests/` umziehen & `minimatch-compat` prüfen.**
+- [x] **A0.7 — Tests aus `scripts/` sauber nach `tests/` umziehen & `minimatch-compat` prüfen.**
+      *(Hinweis `minimatch-compat`: `eslint-config-next@16.3.8` zieht transitiv weiterhin altes `minimatch@3.x`; der Override auf `tools/minimatch-compat` (`minimatch@11.0.3`) bleibt daher aktiv.)*
       Voraussetzung: `A0.1`. Owner: `scripts/*.test.ts`, `tests/`, `vitest.config.ts`,
       `package.json`, `tools/minimatch-compat/`, `.forgejo/workflows/ci.yml`,
       `.forgejo/workflows/integration.yml`, `scripts/ci-postgresql.sh`.

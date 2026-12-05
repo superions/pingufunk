@@ -6,14 +6,16 @@ Pingufunk originated from RundfunkArr and is developed as an independent product
 RundfunkArr is a historical origin and comparison source only; it does not define
 Pingufunk's architecture, feature scope or acceptance. Preserve attribution and
 selectively review useful changes without requiring upstream compatibility.
-The historical proxy-retirement work and new integrations use Pingufunk's own
+The active architecture overhaul and KISS realignment use Pingufunk's own
 tested contracts. **SQLite and PostgreSQL are equally supported; without
-PostgreSQL configuration use SQLite. Neither is a preferred product backend.** Read
-`todo/proxy-retirement.md` (the sole executable phased contract),
-`docs/proxy-retirement-plan.md`, its review and `docs/postgresql-migration-plan.md`
-before changing the relevant behavior. When comparing upstream behavior or
-considering a particular fix, verify the referenced revision rather than assuming
-that a historical defect or feature difference still exists.
+PostgreSQL configuration use SQLite. Neither is a preferred product backend.**
+Read `todo/architecture-overhaul.md` (the sole executable phased contract) and
+the five core reference documents under `docs/` (`docs/architecture.md`,
+`docs/database.md`, `docs/ci-release.md`, `docs/providers.md`,
+`docs/agent-workflow.md`) before changing the relevant behavior. When comparing
+upstream behavior or considering a particular fix, verify the referenced
+revision rather than assuming that a historical defect or feature difference
+still exists.
 
 This guide contains Pingufunk-specific adaptations of useful Myoxus working
 practices, not Myoxus's deployment or product architecture. The active user
@@ -21,11 +23,23 @@ request determines scope; a plan or skill never supplies deployment permission.
 
 ## Architecture and persisted contracts
 
-- `src/app/api/`: Next.js route and transport contracts, including Newznab and
-  SAB-compatible download APIs. `src/services/`: matching, metadata, rules and
-  downloads. `src/providers/`: content providers. `src/server/`: download workers
-  and media processing. `src/lib/`: shared infrastructure. `prisma/`: schema and
-  migrations. Check the actual owner before introducing a new abstraction.
+- Four-pillar architecture:
+  - Pillar 1 (`src/metadata/`): source-agnostic metadata facade (TVDB, TMDB,
+    `data/shows.json`, Arr metadata).
+  - Pillar 2 (`src/inventory/`): persistent read-only snapshot of monitored
+    Sonarr/Radarr inventory (`ArrSeries`, `ArrEpisode`, `ArrMovie`). Sonarr and
+    Radarr remain the sole source of truth for ownership and monitoring.
+  - Pillar 3 (`src/catalogue/` + `src/sources/*`): backend-native local
+    Mediathek catalogue (`Filmliste-akt.xz` / `Filmliste-diff.xz`), 5 isolated
+    source modules (`ard`, `arte`, `srf`, `youtube`, `generic`) behind a shared
+    error firewall, persistent `SourceEnrichment`, and demand-driven enrichment.
+  - Pillar 4 (`src/matching/`, `src/app/api/`, `src/transports/*`): linear
+    matching pipeline, Newznab/SAB endpoints, flat `JobSpec`, and protocol
+    transports (`mp4`, `hls`, `youtube`).
+- `src/server/`: download workers, activity log and media processing.
+  `src/lib/`: shared infrastructure (including auto-redacting logger).
+  `prisma/`: schema and append-only migrations. Check the actual owner before
+  introducing a new abstraction.
 - Keep authoritative identity, language, matching, secrets and persistence
   decisions server-side. Prefer an existing structured owner over a second
   parser, XML-rewrite layer or independent client-side business model.
@@ -133,9 +147,9 @@ request determines scope; a plan or skill never supplies deployment permission.
 - For nontrivial changes review inline contracts, units, ordering, cancellation,
   cache invalidation and persistence invariants. Keep useful English comments;
   remove stale rationale rather than narrating obvious code or inventing history.
-- Put maintained references and runbooks in `docs/`. The user-requested phased
-  contract lives in `todo/proxy-retirement.md`; track executable work only there.
-  Report systematic findings in the relevant review and reopen the owner TODO.
+- Put maintained references and runbooks in the five core documents under
+  `docs/`. The sole executable phased contract lives in
+  `todo/architecture-overhaul.md`; track executable work only there.
   Do not add duplicate TODO indexes, ledgers or done archives without a need.
 
 ## Repository skills

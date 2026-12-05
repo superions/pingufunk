@@ -6,9 +6,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
-import { checkSqliteSchema } from "./check-sqlite-schema.mjs";
-import { createSnapshot } from "./postgresql-snapshot.mjs";
-import { transitionSqliteSnapshot } from "./sqlite-baseline.mjs";
+import { checkSqliteSchema } from "../../scripts/check-sqlite-schema.mjs";
+import { createSnapshot } from "../../scripts/postgresql-snapshot.mjs";
+import { transitionSqliteSnapshot } from "../../scripts/sqlite-baseline.mjs";
 
 const directories: string[] = [];
 let disconnect: (() => Promise<void>) | undefined;

@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import { readFileSync } from "node:fs";
-import { validatePostgresqlStructure } from "./check-postgresql-schema.mjs";
+import { validatePostgresqlStructure } from "../../scripts/check-postgresql-schema.mjs";
 
 const required = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
 const configured = process.env.PINGUFUNK_TEST_DATABASE_URL;

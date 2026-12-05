@@ -123,11 +123,6 @@ export function ToleranceSettingsCard({ form, settings }: MatchingCardProps) {
           Filmjahr wird direkt gegen das kanonische Filmjahr geprüft, nicht gegen ein bereits
           toleriertes anderes Jahr.
         </p>
-        <p className="text-xs text-muted-foreground">
-          Neue Downloadaufträge halten ihre Regeln fest. Die technische Prüfung gegen die Quelldauer
-          bleibt unabhängig davon bei 10 %. Bereits gespeicherte v1/v2- und unversionierte Aufträge
-          behalten ihren dynamischen Altvertrag.
-        </p>
         <Button
           onClick={() => handleSave(TOLERANCE_CONTROLS.map(({ key }) => key))}
           disabled={toleranceFormError}
@@ -155,8 +150,8 @@ export function SonarrMetadataCard({ form, arrCredentials }: MatchingCardProps) 
       <CardHeader>
         <CardTitle>Optionale Sonarr-Metadaten</CardTitle>
         <CardDescription>
-          Ergänzt fehlende Episoden aus einer Sonarr-3/4-Instanz, ohne vorhandene Metadaten zu
-          ersetzen. Kein zusätzliches TVDB-/TMDB-Konto erforderlich.
+          Ergänzt fehlende Episoden aus einer Sonarr-Instanz, ohne vorhandene Metadaten zu ersetzen.
+          Kein zusätzliches TVDB-/TMDB-Konto erforderlich.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

@@ -1,4 +1,3 @@
-import { z } from "zod";
 import { lstat } from "node:fs/promises";
 import { prisma } from "@/lib/db";
 import {
@@ -7,32 +6,11 @@ import {
   assertLocalFileSafeForRemoval,
   UnsafeDownloadPathError,
 } from "@/lib/download-paths";
-import { sourceAudioSchema, readPersistedMediaExpectations } from "@/lib/media-expectations";
-import { parseDecisionEvent } from "@/lib/decision-diagnostics";
+import { readPersistedMediaExpectations } from "@/lib/media-expectations";
 import { jobDiagnosisSchema, type JobDiagnosis } from "@/lib/job-diagnostics";
 import { boundedRuntimeRead } from "@/server/runtime-readiness";
 import { diagnoseArrImport } from "./arr-import-diagnostics";
 
-const checkSchema = jobDiagnosisSchema.shape.checks;
-const factsSchema = z.object({
-  version: z.union([
-    z.literal(1),
-    z.literal(2),
-    z.literal(3),
-    z.literal(4),
-    z.literal(5),
-    z.literal(6),
-    z.literal(7),
-  ]),
-  durationSeconds: z.number().finite().positive(),
-  video: z
-    .array(z.object({ width: z.number().int().positive(), height: z.number().int().positive() }))
-    .min(1)
-    .max(512),
-  audioLanguages: z.array(z.string().max(35)).max(512),
-  sourceAudioEvidence: sourceAudioSchema.optional(),
-  expectedChecks: checkSchema,
-});
 const pending = new Map<string, Promise<JobDiagnosis | null>>();
 
 async function inspectJob(id: string): Promise<JobDiagnosis | null> {
@@ -46,7 +24,6 @@ async function inspectJob(id: string): Promise<JobDiagnosis | null> {
         status: true,
         size: true,
         filePath: true,
-        mediaValidation: true,
         mediaExpectations: true,
         error: true,
       },
@@ -57,29 +34,11 @@ async function inspectJob(id: string): Promise<JobDiagnosis | null> {
     version: 1,
     job: jobDiagnosisSchema.shape.job.parse(row.status),
     file: "unverified",
-    checks: { duration: "unknown", audio: "unknown", resolution: "unknown" },
-    reason: null,
+    reason: row.error?.startsWith("Download failed: ") ? "transfer_failed" : null,
     import: { state: "unknown", reason: "not_associated" },
     checkedAt: Date.now(),
   };
-  if (row.error?.startsWith("Local media validation failed: ") && row.error.length < 32_768) {
-    try {
-      const value = JSON.parse(row.error.slice("Local media validation failed: ".length));
-      if (value.version === 1)
-        diagnosis.reason = parseDecisionEvent({ ...value, count: 1 })?.reason ?? null;
-    } catch {
-      /* Historical free text is not a display contract. */
-    }
-  } else if (row.error?.startsWith("Download failed: ")) diagnosis.reason = "transfer_failed";
   if (row.status === "completed") {
-    let facts: z.infer<typeof factsSchema> | null = null;
-    try {
-      if (row.mediaValidation && row.mediaValidation.length < 131_072)
-        facts = factsSchema.parse(JSON.parse(row.mediaValidation));
-    } catch {
-      diagnosis.reason = "probe_invalid";
-    }
-    if (facts) diagnosis.checks = facts.expectedChecks;
     if (row.filePath) {
       try {
         const present = await boundedRuntimeRead(
@@ -102,7 +61,7 @@ async function inspectJob(id: string): Promise<JobDiagnosis | null> {
             return true;
           })()
         );
-        diagnosis.file = present ? (facts ? "verified_present" : "unverified") : "missing";
+        diagnosis.file = present ? "present" : "missing";
       } catch (error) {
         diagnosis.file = error instanceof UnsafeDownloadPathError ? "unsafe" : "unavailable";
       }

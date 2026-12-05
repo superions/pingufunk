@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { syntheticYoutubeExpectations } from "../src/lib/__fixtures__/youtube";
+import { syntheticYoutubeExpectations } from "../../src/lib/__fixtures__/youtube";
 const state = vi.hoisted(() => ({ worker: vi.fn(async () => {}) }));
 vi.mock("@/server/download-manager", () => ({ startDownloadProcessing: state.worker }));
 const pg = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1",
@@ -51,7 +51,7 @@ for (const provider of ["sqlite", "postgresql"] as const)
       });
       expect(migrated.status).toBe(0);
       vi.resetModules();
-      let { prisma } = await import("../src/lib/db");
+      let { prisma } = await import("../../src/lib/db");
       cleanup = async () => {
         if (provider === "postgresql")
           await prisma.$executeRawUnsafe('DROP SCHEMA "p17_jobs" CASCADE');
@@ -59,8 +59,8 @@ for (const provider of ["sqlite", "postgresql"] as const)
       };
       const policy = { key: "synthetic.source-policy", value: "enabled" };
       await prisma.config.upsert({ where: { key: policy.key }, create: policy, update: policy });
-      const { createEnqueueIntent } = await import("../src/services/enqueue-intent");
-      const { serializeMediaExpectations } = await import("../src/lib/media-expectations");
+      const { createEnqueueIntent } = await import("../../src/services/enqueue-intent");
+      const { serializeMediaExpectations } = await import("../../src/lib/media-expectations");
       const data = {
         id: randomUUID(),
         title: "Synthetic source.S01E01",
@@ -101,8 +101,8 @@ for (const provider of ["sqlite", "postgresql"] as const)
       await prisma.$disconnect();
       delete (globalThis as { prisma?: unknown }).prisma;
       vi.resetModules();
-      ({ prisma } = await import("../src/lib/db"));
-      const restarted = await import("../src/services/enqueue-intent");
+      ({ prisma } = await import("../../src/lib/db"));
+      const restarted = await import("../../src/services/enqueue-intent");
       expect(
         await restarted.createEnqueueIntent({ ...data, id: randomUUID() }, intent, async () => {
           throw Error("Must not re-admit accepted intent");
@@ -111,7 +111,7 @@ for (const provider of ["sqlite", "postgresql"] as const)
       const before = await prisma.download.findUniqueOrThrow({ where: { id: data.id } });
       expect(before.mediaExpectations).toBe(data.mediaExpectations);
       await prisma.download.update({ where: { id: data.id }, data: { status: "failed" } });
-      const { retryDownload } = await import("../src/services/download");
+      const { retryDownload } = await import("../../src/services/download");
       const retry = await retryDownload(data.id);
       expect(retry?.id).not.toBe(data.id);
       const retried = await prisma.download.findUniqueOrThrow({ where: { id: retry!.id } });

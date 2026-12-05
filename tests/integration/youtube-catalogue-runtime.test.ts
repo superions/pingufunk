@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { NextRequest } from "next/server";
-import { CREDENTIAL_ENV } from "../src/lib/settings-redaction";
+import { CREDENTIAL_ENV } from "../../src/lib/settings-redaction";
 import {
   YOUTUBE_INDEX_KEY,
   YOUTUBE_REGISTRY_KEY,
@@ -12,7 +12,7 @@ import {
   confirmedYoutubeSave,
   type YoutubeSave,
   type YoutubeSnapshot,
-} from "../src/lib/youtube-catalogue";
+} from "../../src/lib/youtube-catalogue";
 
 const pgEnabled = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
 const pgUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
@@ -69,7 +69,7 @@ for (const provider of ["sqlite", "postgresql"] as const)
       });
       expect(migrated.status).toBe(0);
       vi.resetModules();
-      let { prisma } = await import("../src/lib/db");
+      let { prisma } = await import("../../src/lib/db");
       disconnect = () => prisma.$disconnect();
       await prisma.config.deleteMany();
       await prisma.download.deleteMany();
@@ -114,8 +114,8 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
         throw Error("No network in metadata fixture");
       });
       vi.stubGlobal("fetch", fetch);
-      let api = await import("../src/app/api/youtube/catalogue/route");
-      let service = await import("../src/services/youtube-catalogue");
+      let api = await import("../../src/app/api/youtube/catalogue/route");
+      let service = await import("../../src/services/youtube-catalogue");
       stop = () => service.stopYoutubeCatalogueRefresh();
       const post = (
         body: unknown,
@@ -624,7 +624,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
       expect(
         await prisma.config.findUniqueOrThrow({ where: { key: "legacy.retained" } })
       ).toMatchObject({ value: "unchanged" });
-      const settings = await import("../src/app/api/settings/route");
+      const settings = await import("../../src/app/api/settings/route");
       expect(
         await (await settings.GET(new NextRequest("http://localhost/api/settings"))).json()
       ).not.toHaveProperty(YOUTUBE_INDEX_KEY);
@@ -650,10 +650,10 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
       delete (globalThis as { prisma?: unknown }).prisma;
       delete (globalThis as { youtubeCatalogueRuntime?: unknown }).youtubeCatalogueRuntime;
       vi.resetModules();
-      ({ prisma } = await import("../src/lib/db"));
+      ({ prisma } = await import("../../src/lib/db"));
       disconnect = () => prisma.$disconnect();
-      api = await import("../src/app/api/youtube/catalogue/route");
-      service = await import("../src/services/youtube-catalogue");
+      api = await import("../../src/app/api/youtube/catalogue/route");
+      service = await import("../../src/services/youtube-catalogue");
       stop = () => service.stopYoutubeCatalogueRefresh();
       expect((await snapshot()).enabled).toBe(false);
       expect((await page(0)).items).toEqual(first.items);
@@ -767,7 +767,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
         where: { key: YOUTUBE_REGISTRY_KEY },
         data: { value: "invalid private registry" },
       });
-      const { withSettingsSnapshot } = await import("../src/lib/settings");
+      const { withSettingsSnapshot } = await import("../../src/lib/settings");
       expect(await withSettingsSnapshot(async () => "unrelated search remains independent")).toBe(
         "unrelated search remains independent"
       );

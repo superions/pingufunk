@@ -7,8 +7,8 @@ import {
   youtubeRenditionFingerprint,
   youtubeWatchUrl,
   type YoutubeSourceReference,
-} from "../src/lib/youtube-source";
-import { unknownJobMediaExpectations } from "../src/lib/media-expectations";
+} from "../../src/lib/youtube-source";
+import { unknownJobMediaExpectations } from "../../src/lib/media-expectations";
 
 // Real database, queue and file owners; source network adapters are synthetic.
 const pgEnabled = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";
@@ -49,13 +49,14 @@ for (const [provider, stop, mp4Limit] of [
           timeout: 30000,
         }).status
       ).toBe(0);
-      const { prisma } = await import("../src/lib/db");
-      const manager = await import("../src/server/download-manager");
-      const { acquireWorkerLease, WORKER_LEASE_KEY } = await import("../src/server/worker-lease");
-      const { getDownloadWorkerState } = await import("../src/server/download-worker-state");
-      const { youtubeDownloadAdapter } = await import("../src/providers/youtube/download");
-      const { mediathekDownloadAdapter } = await import("../src/providers/mediathek/download");
-      const { hlsDownloadAdapter } = await import("../src/providers/hls/download");
+      const { prisma } = await import("../../src/lib/db");
+      const manager = await import("../../src/server/download-manager");
+      const { acquireWorkerLease, WORKER_LEASE_KEY } =
+        await import("../../src/server/worker-lease");
+      const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+      const { youtubeDownloadAdapter } = await import("../../src/providers/youtube/download");
+      const { mediathekDownloadAdapter } = await import("../../src/providers/mediathek/download");
+      const { hlsDownloadAdapter } = await import("../../src/providers/hls/download");
       const source: YoutubeSourceReference = {
         version: 1,
         family: "youtube",

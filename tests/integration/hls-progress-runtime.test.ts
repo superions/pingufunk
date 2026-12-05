@@ -6,7 +6,7 @@ import path from "node:path";
 
 // Keep the actual HLS progress parser, child lifecycle, scheduler and database.
 // Only source bytes and the final media mux are synthetic.
-vi.mock("../src/server/ffmpeg", () => ({
+vi.mock("../../src/server/ffmpeg", () => ({
   ensureFfmpegExists: async () => true,
   getFfmpegPath: () => "/synthetic/ffmpeg",
   mergeVideoAudio: async (video: string, _audio: string, outputPath: string) => {
@@ -46,9 +46,9 @@ for (const provider of ["sqlite", "postgresql"] as const)
           timeout: 30000,
         }).status
       ).toBe(0);
-      const { prisma } = await import("../src/lib/db");
-      const manager = await import("../src/server/download-manager");
-      const { getDownloadWorkerState } = await import("../src/server/download-worker-state");
+      const { prisma } = await import("../../src/lib/db");
+      const manager = await import("../../src/server/download-manager");
+      const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
       const release = path.join(root, "release");
       const tool = path.join(root, "yt-dlp-fixture");
       await writeFile(

@@ -468,7 +468,7 @@ async function readMp4MediaFacts(
     if (!(error instanceof UnsupportedMetadata) && !(error instanceof AssetVersionChanged))
       throw error;
     if (key) proofs.delete(key);
-    recordDecision("media", "probe_unsupported", "missing");
+    recordDecision("rendition", "rendition_unverified", "missing");
   }
   return unknownFacts();
 }

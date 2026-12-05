@@ -5,8 +5,8 @@ import { parseJobDiagnosis, type JobDiagnosis } from "@/lib/job-diagnostics";
 import { decisionReasonLabel } from "./decision-diagnosis";
 
 const files = {
-  unverified: "Datei nicht verifiziert",
-  verified_present: "Geprüfte Datei vorhanden; Größe stimmt mit dem Job überein",
+  unverified: "Datei noch nicht abgeschlossen",
+  present: "Lokale Datei vorhanden; Größe stimmt mit dem Job überein",
   missing: "Lokale Datei nicht vorhanden (nach Arr-Verschiebung möglich)",
   unsafe: "Datei nicht sicher diesem Job zugeordnet",
   unavailable: "Dateizustand nicht verfügbar",
@@ -39,11 +39,6 @@ const reasons = {
   file_mismatch: "History und aktuelle Datei stimmen nicht überein",
   api_file_associated:
     "Gepaarte Grab-/Importhistorie, aktuelle Dateizuordnung und positive API-Dateigröße; Dateiexistenz am Arr-Host nicht physisch geprüft",
-};
-const checks = {
-  unknown: "unbekannt",
-  passed: "bestanden",
-  passed_provider: "Quellenbeleg beim Abschluss",
 };
 export function JobDiagnosis({ id }: { id: string }) {
   const [report, setReport] = useState<JobDiagnosis | null>(null),
@@ -96,17 +91,13 @@ export function JobDiagnosis({ id }: { id: string }) {
           <p>
             Job: {states[report.job]} · {files[report.file]}
           </p>
-          <p>
-            Laufzeit: {checks[report.checks.duration]} · Sprache: {checks[report.checks.audio]} ·
-            Dimensionen: {checks[report.checks.resolution]}
-          </p>
           {report.reason && <p>{decisionReasonLabel(report.reason)}</p>}
           <p>
             {imports[report.import.state]}: {reasons[report.import.reason]}
           </p>
           <p className="text-muted-foreground">
-            Momentaufnahme der Datei und Arr-API. Medienchecks stammen vom Downloadabschluss, nicht
-            von einer neuen Medienprobe. Completed ist kein Importbeleg.
+            Momentaufnahme von Auftragsstatus, lokaler Datei und optionaler Arr-API. Completed ist
+            kein Importbeleg.
           </p>
         </div>
       )}

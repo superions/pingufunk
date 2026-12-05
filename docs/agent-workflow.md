@@ -1,8 +1,8 @@
 # Projektregeln und angepasste Myoxus-Skills
 
-Stand: 28.09.2026. Die Repository-[AGENTS.md](../AGENTS.md) ist der zentrale
+Stand: 2026-12-05. Die Repository-[AGENTS.md](../AGENTS.md) ist der zentrale
 Einstieg. Wiederverwendbare Arbeitsabläufe liegen projektlokal in
-.agents/skills/ und sind auf Pingufunk zugeschnitten, nicht global installiert.
+`.agents/skills/` und sind auf Pingufunk zugeschnitten, nicht global installiert.
 
 ## Übernommene Prinzipien
 
@@ -16,8 +16,13 @@ Genehmigte Planverträge dürfen nicht im Implementierungsmodus abgeschwächt we
 
 PostgreSQL ist zusätzlich eine ausdrückliche Pingufunk-Nutzerentscheidung;
 Myoxus' SQLx-Migrationssystem oder Runtime-Stack ist dafür keine Vorlage.
-Technische Referenz: [PostgreSQL](postgresql-migration-plan.md). Die Ausführung
-gehört ausschließlich zu P11/P10 der [Phasen-TODOs](../todo/proxy-retirement.md).
+Technische Referenz: [Datenbank-Architektur](database.md). Der einzige aktive
+ausführbare Phasenvertrag liegt in
+[todo/architecture-overhaul.md](../todo/architecture-overhaul.md).
+Die lebende Fachdokumentation umfasst fünf Dateien unter `docs/`:
+[architecture.md](architecture.md), [database.md](database.md),
+[ci-release.md](ci-release.md), [providers.md](providers.md) und
+[agent-workflow.md](agent-workflow.md).
 
 ## Auswahl und Anpassung der Skills
 

@@ -55,7 +55,7 @@ export default function LogsPage() {
             <Link href="/downloads" className="underline">
               Downloads
             </Link>
-            : Auftrag, lokale Dateiprüfung und optional zugeordneter Arr-Import. Completed allein
+            : Auftrag, lokaler Dateizustand und optional zugeordneter Arr-Import. Completed allein
             bestätigt keinen Import.
           </p>
           <p>

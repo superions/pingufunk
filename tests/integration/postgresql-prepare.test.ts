@@ -3,10 +3,10 @@ import { PrismaClient } from "@prisma/client";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSmokeSource } from "./postgresql-smoke-fixture.mjs";
-import { createSnapshot } from "./postgresql-snapshot.mjs";
-import { hashSnapshotFile } from "./postgresql-import.mjs";
-import { preparePostgresqlTarget } from "./postgresql-prepare.mjs";
+import { createSmokeSource } from "../../scripts/postgresql-smoke-fixture.mjs";
+import { createSnapshot } from "../../scripts/postgresql-snapshot.mjs";
+import { hashSnapshotFile } from "../../scripts/postgresql-import.mjs";
+import { preparePostgresqlTarget } from "../../scripts/postgresql-prepare.mjs";
 import { spawnSync } from "node:child_process";
 
 const required = process.env.PINGUFUNK_REQUIRE_PG_TESTS === "1";

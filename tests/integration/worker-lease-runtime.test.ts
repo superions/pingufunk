@@ -125,9 +125,9 @@ for (const provider of ["sqlite", "postgresql"] as const)
           timeout: 30000,
         }).status
       ).toBe(0);
-      const { prisma } = await import("../src/lib/db");
-      const { jobDirectoryName } = await import("../src/lib/download-paths");
-      const { WORKER_LEASE_KEY } = await import("../src/server/worker-lease");
+      const { prisma } = await import("../../src/lib/db");
+      const { jobDirectoryName } = await import("../../src/lib/download-paths");
+      const { WORKER_LEASE_KEY } = await import("../../src/server/worker-lease");
       const env: NodeJS.ProcessEnv = {
         ...process.env,
         DOWNLOAD_TEMP_PATH: path.join(root, "incomplete"),
@@ -303,7 +303,7 @@ for (const provider of ["sqlite", "postgresql"] as const)
         await second.call("release");
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
         await expect(
-          (await import("../src/server/worker-lease")).acquireWorkerLease()
+          (await import("../../src/server/worker-lease")).acquireWorkerLease()
         ).rejects.toThrow("writes are disabled");
       } finally {
         await Promise.all([stop(first.child), stop(second.child)]);

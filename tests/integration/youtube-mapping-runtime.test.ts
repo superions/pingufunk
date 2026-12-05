@@ -4,21 +4,21 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { NextRequest } from "next/server";
-import { CREDENTIAL_ENV } from "../src/lib/settings-redaction";
-import { youtubeMappingKey, type YoutubeSave } from "../src/lib/youtube-catalogue";
-import type { TvdbData } from "../src/types";
+import { CREDENTIAL_ENV } from "../../src/lib/settings-redaction";
+import { youtubeMappingKey, type YoutubeSave } from "../../src/lib/youtube-catalogue";
+import type { TvdbData } from "../../src/types";
 const fixture = vi.hoisted(() => ({ show: null as TvdbData | null }));
-vi.mock("../src/services/shows", () => ({
+vi.mock("../../src/services/shows", () => ({
   getShowInfoByTvdbId: async () => fixture.show,
   getCatalogueShowIdentities: async () => [],
 }));
-vi.mock("../src/services/tmdb", () => ({
+vi.mock("../../src/services/tmdb", () => ({
   getMovieInfoByTmdbId: async () => null,
   findProgrammeIdentity: async () => ({ available: false, ambiguous: false, targetId: null }),
   ProgrammeIdentityConflictError: class extends Error {},
 }));
-vi.mock("../src/services/sonarr-provider", () => ({ openSonarrSession: async () => null }));
-vi.mock("../src/services/radarr-provider", () => ({
+vi.mock("../../src/services/sonarr-provider", () => ({ openSonarrSession: async () => null }));
+vi.mock("../../src/services/radarr-provider", () => ({
   getRadarrMovie: async () => null,
   getRadarrMonitoredMovies: async () => [],
 }));
@@ -73,8 +73,8 @@ for (const provider of ["sqlite", "postgresql"] as const)
       });
       expect(migrate.status).toBe(0);
       vi.resetModules();
-      let { prisma } = await import("../src/lib/db");
-      let service = await import("../src/services/youtube-catalogue");
+      let { prisma } = await import("../../src/lib/db");
+      let service = await import("../../src/services/youtube-catalogue");
       cleanup = async () => {
         await service.stopYoutubeCatalogueRefresh();
         if (provider === "postgresql")
@@ -128,7 +128,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
         throw Error("No external network in mapping runtime fixture");
       });
       vi.stubGlobal("fetch", forbidden);
-      let api = await import("../src/app/api/youtube/catalogue/route");
+      let api = await import("../../src/app/api/youtube/catalogue/route");
       const post = (body: unknown) =>
         api.POST(
           new NextRequest("http://localhost/api/youtube/catalogue", {
@@ -200,9 +200,9 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
       delete (globalThis as { prisma?: unknown }).prisma;
       delete (globalThis as { youtubeCatalogueRuntime?: unknown }).youtubeCatalogueRuntime;
       vi.resetModules();
-      ({ prisma } = await import("../src/lib/db"));
-      service = await import("../src/services/youtube-catalogue");
-      api = await import("../src/app/api/youtube/catalogue/route");
+      ({ prisma } = await import("../../src/lib/db"));
+      service = await import("../../src/services/youtube-catalogue");
+      api = await import("../../src/app/api/youtube/catalogue/route");
       expect(await (await api.GET(request())).json()).toEqual(report);
       expect(await prisma.download.findMany()).toEqual([existing]);
       expect(forbidden).not.toHaveBeenCalled();

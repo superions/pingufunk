@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { expect, it } from "vitest";
-import { createSnapshot } from "./postgresql-snapshot.mjs";
-import { importSnapshot } from "./postgresql-import.mjs";
-import { synchronizeOwnedSequences } from "./postgresql-verify.mjs";
+import { createSnapshot } from "../../scripts/postgresql-snapshot.mjs";
+import { importSnapshot } from "../../scripts/postgresql-import.mjs";
+import { synchronizeOwnedSequences } from "../../scripts/postgresql-verify.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 

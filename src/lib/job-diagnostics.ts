@@ -42,22 +42,15 @@ export const jobDiagnosisSchema = z
   .object({
     version: z.literal(1),
     job: z.enum(["queued", "downloading", "converting", "completed", "failed"]),
-    file: z.enum(["unverified", "verified_present", "missing", "unsafe", "unavailable"]),
-    checks: z
-      .object({
-        duration: z.enum(["unknown", "passed"]),
-        audio: z.enum(["unknown", "passed", "passed_provider"]),
-        resolution: z.enum(["unknown", "passed"]),
-      })
-      .strip(),
+    file: z.enum(["unverified", "present", "missing", "unsafe", "unavailable"]),
     reason: z.enum(DECISION_REASONS).nullable(),
     import: importDiagnosisSchema,
     checkedAt: z.number().int().positive().safe(),
   })
   .strip()
   .superRefine((value, ctx) => {
-    if (value.file === "verified_present" && value.job !== "completed")
-      ctx.addIssue({ code: "custom", message: "Verified file requires terminal completion" });
+    if (value.file === "present" && value.job !== "completed")
+      ctx.addIssue({ code: "custom", message: "Present file requires terminal completion" });
   });
 export type JobDiagnosis = z.infer<typeof jobDiagnosisSchema>;
 export function parseJobDiagnosis(value: unknown): JobDiagnosis | null {

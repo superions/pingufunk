@@ -1,0 +1,61 @@
+# Quellen, Sendermodule & Arr-Integration
+
+Pingufunk trennt **Metadaten-/Bestandsquellen** (TVDB, TMDB, Sonarr, Radarr,
+`data/shows.json`) strikt von **Download-/Katalogquellen** (lokaler
+Mediathek-Katalog + 5 isolierte Sendermodule).
+
+## 5 isolierte Sendermodule (`src/sources/`)
+
+Alle Sendermodule implementieren dasselbe minimale Interface (`id`, `matches`,
+`enrich`, optional `resolveStream`) hinter einer gemeinsamen Fehler-Firewall
+(`src/sources/registry.ts`, begrenzte Parallelität und Einzel-Timeout). Fehler
+eines einzelnen Moduls oder Eintrags protokollieren strukturiert über
+`src/lib/logger.ts`, setzen einen kurzen Negativ-Cooldown und lassen andere
+Treffer unberührt weiterlaufen.
+
+1. **`src/sources/ard/`:** ARD Page-Gateway-API für den gesamten ARD-Verbund
+   (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE …). Tolerantes Parsing
+   (`availableTo: null`, `mediaCollection: null`, Block-Flags ohne Crash), keine
+   CDN-Host-Allowlists, klare Trennung von Standard, Audiodeskription und Klarer
+   Sprache; `origLang=de` wird nicht als `OV` markiert.
+2. **`src/sources/arte/`:** Konsolidiert Player-v2-API und HLS-Manifest-Parser.
+   Explizites `LANGUAGE="de"` hat Vorrang vor Versionscodes; Fallback über
+   Versionscode-Mapping (`VA-STA`) für `und`-MP4s ohne falsches `SUBBED`;
+   mehrspur-tolerant (Standard > Klare Sprache, AD ausgeschlossen), keine
+   Akamai-Host-Allowlist und keine `avc1.`-Verengung. Der alte HbbTV-OPA-v3-Pfad
+   entfällt.
+3. **`src/sources/srf/`:** SRG-SSR-Katalogsuche und URN→HLS-Auflösung.
+4. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
+   Format-/Audio-Fakten; nutzt ausschließlich `src/metadata/` (Säule 1) für
+   Serien-/Film-Zuordnung und `SourceEnrichment` für persistente Fakten.
+5. **`src/sources/generic/`:** Fallback für ZDF, 3sat, ORF, KiKA, Phoenix usw.
+   über Katalog-Metadaten und optionales begrenztes MP4-Header-Probing.
+
+## Persistenter Enrichment-Speicher & Sprachpolitik
+
+- Gewonnene Fakten (Sprache, Auflösung, AD/OV/DGS/Klare Sprache, Ablaufdatum)
+  werden in `SourceEnrichment` (PK `urlHash` ohne kurzlebige Query-Tokens)
+  gespeichert und bei wiederholten Suchen direkt wiederverwendet.
+- Produkt-Default der Sprachpolitik (`src/lib/language-policy.ts`):
+  Audiodeskription (`includeAudioDescription: false`), Gebärdensprache
+  (`includeSignLanguage: false`), Originalton (`includeOriginalAudio: false`)
+  und reine Untertitelfassungen (`includeGermanSubtitleOnly: false`) sind
+  standardmäßig ausgeschlossen und nur bei expliziter Aktivierung in der GUI
+  enthalten.
+- Auflösungen werden über Standard-Breiten-/Höhen-Buckets klassifiziert
+  (`2160p`, `1080p`, `720p`, `576p`, `480p`), sodass Cinemascope (`1920×800`,
+  `1280×536`) und 4:3-HD (`1440×1080`) zuverlässig erkannt werden.
+
+## Sonarr- & Radarr-Integration (API v3, Read-Only)
+
+- **Keine Produkt-Versions-Gates:** Pingufunk validiert ausschließlich die
+  benötigten API-v3-Payloads und blockiert weder Sonarr v5+ noch Radarr v7+.
+- **Per-Row-Isolation:** Einzelne unerwartete Einträge (z. B. TBD-Filme mit
+  `year: 0`, leeres `originalTitle`, Specials `S00E00`, leerer Episodentitel)
+  oder defekte Zeilen werden isoliert akzeptiert bzw. übersprungen, statt das
+  gesamte Inventar mit `HTTP 503` abzubrechen.
+- **Persistenter Read-Only-Snapshot (`src/inventory/`):** Synchronisiert
+  periodisch überwachte Serien, Episoden (`monitored`, `hasFile`) und Filme als
+  reine Lesekopie. Sonarr/Radarr bleiben alleinige *Source of Truth*.
+- **Regelsätze (`data/rulesets.json` & `GeneratedRuleset`):** Bundled Rulesets
+  sind mit dem Image gepinnt; optionale externe Updates erfordern Opt-in.
