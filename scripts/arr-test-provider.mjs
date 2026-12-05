@@ -12,6 +12,10 @@ const ports = { sonarr: "8989", radarr: "7878", prowlarr: "9696", pingufunk: "67
 const sourceAudio = process.env.PINGUFUNK_ARR_QA_SOURCE_AUDIO === "1";
 const renditionQuality = process.env.PINGUFUNK_ARR_QA_RENDITION_QUALITY;
 const tvDelivery = process.env.PINGUFUNK_ARR_QA_TV_DELIVERY === "1";
+const tvDeliveryEpisodesPerSeason = Math.max(
+  1,
+  Math.min(40, Number(process.env.PINGUFUNK_ARR_QA_EPISODES_PER_SEASON ?? "40") || 40)
+);
 const youtube = process.env.PINGUFUNK_ARR_QA_YOUTUBE === "1";
 const programme = process.env.PINGUFUNK_ARR_QA_PROGRAMME === "1";
 const programmeResponse = programme
@@ -366,7 +370,7 @@ globalThis.fetch = async (input, init) => {
     if (tvDelivery && terms.some((term) => normalized(term).includes("syntheticseries"))) {
       rows.length = 0;
       for (let season = 1; season <= 2; season++)
-        for (let episode = 1; episode <= 40; episode++)
+        for (let episode = 1; episode <= tvDeliveryEpisodesPerSeason; episode++)
           rows.push({
             channel: "ZDF",
             topic: "Synthetic Series",
@@ -391,7 +395,7 @@ globalThis.fetch = async (input, init) => {
         size = Number(body.size ?? 1000);
       data.result.results = rows.slice(offset, offset + size);
       data.result.queryInfo = {
-        totalResults: 81,
+        totalResults: tvDeliveryEpisodesPerSeason * 2 + 1,
         resultCount: data.result.results.length,
         filmlisteTimestamp: 1546387200,
         searchEngineTime: 0,

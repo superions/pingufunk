@@ -244,6 +244,15 @@ async function up(onAllocated) {
   const placeholderEpisode = process.env.PINGUFUNK_ARR_QA_TBA === "1";
   const localizedEpisode = process.env.PINGUFUNK_ARR_QA_LOCALIZED_EPISODE === "1";
   const tvDelivery = process.env.PINGUFUNK_ARR_QA_TV_DELIVERY === "1";
+  const tvDeliveryEpisodesPerSeason = Number(
+    process.env.PINGUFUNK_ARR_QA_EPISODES_PER_SEASON ?? "40"
+  );
+  if (
+    !Number.isInteger(tvDeliveryEpisodesPerSeason) ||
+    tvDeliveryEpisodesPerSeason < 1 ||
+    tvDeliveryEpisodesPerSeason > 40
+  )
+    throw new Error("Owned TV delivery episode count out of range (1..40)");
   const youtube = process.env.PINGUFUNK_ARR_QA_YOUTUBE === "1";
   const programme = process.env.PINGUFUNK_ARR_QA_PROGRAMME === "1";
   const programmeScope = process.env.PINGUFUNK_ARR_QA_PROGRAMME_SCOPE ?? "single";
@@ -298,6 +307,7 @@ async function up(onAllocated) {
     runtimeConflict,
     renditionQuality,
     tvDelivery,
+    ...(tvDelivery ? { tvDeliveryEpisodesPerSeason } : {}),
     youtube,
     programme,
     ...(programme ? { programmeScope } : {}),
@@ -464,6 +474,8 @@ async function up(onAllocated) {
       ? [
           "-e",
           "PINGUFUNK_ARR_QA_TV_DELIVERY=1",
+          "-e",
+          `PINGUFUNK_ARR_QA_EPISODES_PER_SEASON=${tvDeliveryEpisodesPerSeason}`,
           "-e",
           "DOWNLOAD_FOLDER_PATH=/downloads",
           "--mount",
@@ -858,8 +870,9 @@ async function seriesFixture(root, manifest) {
         db.prepare(
           "UPDATE Episodes SET Monitored=1, Runtime=1, AirDateUtc='2019-01-01 20:00:00', AirDate='2019-01-01' WHERE SeriesId=?"
         ).run(series.Id);
+        const perSeason = manifest.youtube ? 2 : (manifest.tvDeliveryEpisodesPerSeason ?? 40);
         for (let season = 1; season <= 2; season++)
-          for (let episode = 1; episode <= (manifest.youtube ? 2 : 40); episode++) {
+          for (let episode = 1; episode <= perSeason; episode++) {
             if (season === 1 && episode === 1) continue;
             db.prepare(
               `INSERT INTO Episodes (SeriesId,SeasonNumber,EpisodeNumber,Title,EpisodeFileId,Monitored,AirDateUtc,AirDate,UnverifiedSceneNumbering,TvdbId,Runtime,Images)

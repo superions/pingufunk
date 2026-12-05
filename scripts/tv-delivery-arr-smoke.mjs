@@ -18,8 +18,11 @@ const republished = process.argv[3] === "republished";
 if (!["direct", "forwarded"].includes(transport))
   throw new Error("Owned direct/forwarded selection required");
 if (process.argv[3] && !republished) throw new Error("Unknown TV delivery scenario");
+const episodesPerSeason = republished ? 10 : 40;
+const expected = episodesPerSeason * 2;
 process.env.PINGUFUNK_ARR_QA_TV_DELIVERY = "1";
 process.env.PINGUFUNK_ARR_QA_SKIP_RADARR = "1";
+process.env.PINGUFUNK_ARR_QA_EPISODES_PER_SEASON = String(episodesPerSeason);
 let root, manifest;
 const removeSignalHandlers = disposeOnSignal(() => [root, manifest]);
 const fail = (message) => {
@@ -162,7 +165,6 @@ try {
     republished ? { name: "RssSync" } : { name: "MissingEpisodeSearch", seriesId: series.id }
   );
   console.log(`Owned ${transport}: native RSS/search command completed; awaiting physical imports`);
-  const expected = 80;
   for (let attempt = 0; attempt < 240; attempt++) {
     const slots = (await api(root, manifest, "pingufunk", "/api/download?mode=history&limit=100"))
       .history.slots;
@@ -174,11 +176,12 @@ try {
   let episodes;
   for (let attempt = 0; attempt < 180; attempt++) {
     episodes = await api(root, manifest, "sonarr", `/api/v3/episode?seriesId=${series.id}`);
-    if (episodes.length === 80 && episodes.filter((row) => row.hasFile).length === expected) break;
+    if (episodes.length === expected && episodes.filter((row) => row.hasFile).length === expected)
+      break;
     await delay(500);
   }
   const importedCount = episodes?.filter((row) => row.hasFile).length ?? 0;
-  if (episodes?.length !== 80 || importedCount !== expected)
+  if (episodes?.length !== expected || importedCount !== expected)
     fail(`native physical import incomplete (${importedCount}/${expected})`);
   const history = await histories();
   const grabs = history.filter((row) => row.eventType === "grabbed");
