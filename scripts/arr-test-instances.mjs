@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -425,6 +426,9 @@ async function up(onAllocated) {
     migrator,
     "/app/scripts/database-migrate.mjs",
   ]);
+  if (backend === "sqlite" && existsSync(join(dir, "database.sqlite"))) {
+    copyFileSync(join(dir, "database.sqlite"), join(dir, "database.blank.sqlite"));
+  }
   const image = docker(["image", "inspect", runnerTag, "--format", "{{.Id}}"]);
   const name = `pingufunk-arr-pingufunk-${owner}`;
   manifest.apps.pingufunk = { name, image };
@@ -720,7 +724,18 @@ async function bootstrap(root, manifest) {
       if (app === "radarr") {
         if (!saved.enableInteractiveSearch || saved.enableRss || saved.enableAutomaticSearch)
           throw new Error("Owned radarr search flags mismatch");
-        const errors = await api(root, manifest, app, `${prefix}/indexer/test`, saved, "POST", 400);
+        // Test an unsaved copy (id=0) so Radarr executes the exact same live HTTP
+        // validation against Pingufunk/Prowlarr and returns the HTTP 400 empty-feed
+        // error without recording a 60-second IndexerStatus cooldown on record.id.
+        const errors = await api(
+          root,
+          manifest,
+          app,
+          `${prefix}/indexer/test`,
+          { ...model, id: 0, name: `${name} probe` },
+          "POST",
+          400
+        );
         if (
           !Array.isArray(errors) ||
           !errors.some((error) =>
@@ -1598,9 +1613,81 @@ async function consumerRemove(root, manifest, app, job, file) {
   }
 }
 
+async function resetPingufunkScenario(root, manifest, scenario) {
+  const dir = join(root, "pingufunk");
+  const blank = join(dir, "database.blank.sqlite");
+  if (!existsSync(blank)) throw new Error("Owned blank SQLite template unavailable");
+  const container = manifest.apps.pingufunk.name;
+  docker(["stop", "--time", "3", container]);
+  for (const suffix of ["", "-wal", "-shm"]) {
+    rmSync(join(dir, `database.sqlite${suffix}`), { force: true });
+  }
+  copyFileSync(blank, join(dir, "database.sqlite"));
+  writeFileSync(
+    join(dir, "scenario.json"),
+    JSON.stringify({
+      renditionQuality: scenario.renditionQuality,
+      localizedEpisode: Boolean(scenario.localizedEpisode),
+      runtimeConflict: Boolean(scenario.runtimeConflict),
+    }),
+    { mode: 0o600 }
+  );
+  manifest.renditionQuality = scenario.renditionQuality;
+  manifest.placeholderEpisode = Boolean(scenario.placeholderEpisode);
+  manifest.localizedEpisode = Boolean(scenario.localizedEpisode);
+  manifest.runtimeConflict = Boolean(scenario.runtimeConflict);
+  save(root, manifest);
+  docker(["start", container]);
+  let ready = false;
+  for (let attempt = 0; attempt < 60; attempt++) {
+    try {
+      await api(root, manifest, "pingufunk", "/api/download?mode=queue");
+      ready = true;
+      break;
+    } catch {
+      await delay(250);
+    }
+  }
+  if (!ready) throw new Error("Owned pingufunk scenario restart readiness failed");
+  if (manifest.movieCorrelation) {
+    await api(root, manifest, "pingufunk", "/api/settings", {
+      "integration.radarr.enabled": "true",
+      "integration.radarr.url": "http://radarr:7878",
+      "integration.radarr.inventoryMaxMiB": "10",
+      "matching.movie.tolerancePercent": "10",
+    });
+  }
+}
+
+async function updateSonarrEpisodeFixture(root, manifest, { title, runtime, airDate }) {
+  if (lstatSync(join(root, "sonarr", "sonarr.db")).isSymbolicLink())
+    throw new Error("Owned non-symlink fixture database required");
+  const { DatabaseSync } = await import("node:sqlite");
+  const name = manifest.apps.sonarr.name;
+  docker(["stop", "--time", "5", name]);
+  const db = new DatabaseSync(join(root, "sonarr", "sonarr.db"));
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.prepare(
+        "UPDATE Episodes SET Title=?, Runtime=?, AirDateUtc=?, AirDate=? WHERE TvdbId=?"
+      ).run(title, runtime, `${airDate} 20:00:00`, airDate, 2147483003);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  } finally {
+    db.close();
+    docker(["start", name]);
+  }
+  await fixtureRuntimeReady(root, manifest, "sonarr");
+}
+
 export {
   up,
   load,
+  save,
   disposeOwned,
   disposeOnSignal,
   api,
@@ -1610,8 +1697,12 @@ export {
   fixtureRuntimeReady,
   fixtureIndexersReady,
   movieFixture,
+  movieSearch,
+  boundaries,
   movieDownload,
   movieImport,
+  resetPingufunkScenario,
+  updateSonarrEpisodeFixture,
 };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)

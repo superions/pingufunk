@@ -2,16 +2,33 @@ name: Pingufunk extended integration
 
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "Integration scope to execute"
+        type: choice
+        default: all
+        options:
+          - all
+          - arr
+          - media
+          - database
+
+concurrency:
+  group: pingufunk-integration-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   container:
     runs-on: [self-hosted, linux, x64, ci-build]
-    timeout-minutes: 45
+    timeout-minutes: 20
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
       PINGUFUNK_SMOKE_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
       PINGUFUNK_ARR_QA_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
       PINGUFUNK_ARR_QA_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
+      PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
+      PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
+      PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -20,13 +37,12 @@ jobs:
           fetch-depth: 1
 
       # The host builder keeps its cache across jobs; image tags are run-owned.
+      # Smoke scripts run with pure Node built-ins (xml2js falls back to migrator image),
+      # avoiding a redundant host yarn install in this container-only workflow.
       - name: Verify runner tools
         run: |
           bash scripts/tooling/verify-toolchain.sh
           docker buildx inspect default
-
-      - name: Install locked harness dependencies
-        run: yarn install --immutable
 
       - name: Build application image without publishing
         run: |
@@ -40,59 +56,7 @@ jobs:
           docker buildx build --builder default --load --platform linux/amd64 --target migrator \
             -t "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" .
 
-      - name: Verify real media completion on both disposable backends
-        run: |
-          docker pull postgres:18-alpine
-          bash scripts/media-container-smoke.sh
-
-      # LinuxServer documents GHCR as the direct registry behind LSCR.
-      # Keep the same versioned images without the additional redirector.
-      - name: Pull pinned Arr fixture images
-        timeout-minutes: 10
-        env:
-          SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
-          PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          set -euo pipefail
-          pull_log="$(mktemp)"
-          trap 'rm -f "$pull_log"' EXIT
-          for fixture in "$SONARR_IMAGE" "$RADARR_IMAGE" "$PROWLARR_IMAGE"; do
-            for attempt in 1 2 3; do
-              if docker pull "$fixture" >"$pull_log" 2>&1; then cat "$pull_log"; break; fi
-              cat "$pull_log" >&2
-              if ! grep -qiE 'toomanyrequests|too many requests|429' "$pull_log" || [ "$attempt" = 3 ]; then exit 1; fi
-              sleep "$((attempt * 5))"
-            done
-          done
-
-      - name: Verify republished episodes through native Sonarr
-        env:
-          PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
-          PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          node scripts/tv-delivery-arr-smoke.mjs direct republished
-          node scripts/tv-delivery-arr-smoke.mjs forwarded republished
-
-      - name: Verify native rendition quality directly and through Prowlarr
-        env:
-          PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
-          PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          bash scripts/rendition-quality-arr-smoke.sh
-
-      - name: Verify cold search to deferred RSS and real Sonarr imports
-        env:
-          PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
-          PINGUFUNK_ARR_QA_RADARR_IMAGE: ghcr.io/linuxserver/radarr:version-6.4.4.10685
-          PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
-        run: |
-          node scripts/tv-delivery-arr-smoke.mjs direct
-          node scripts/tv-delivery-arr-smoke.mjs forwarded
-
-      - name: Verify runtime tooling without global package manager
+      - name: Verify packaged runtime tooling
         run: |
           for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
             docker run --rm --entrypoint sh "$image" -ec '
@@ -112,14 +76,34 @@ jobs:
           '
           docker run --rm --entrypoint node "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" /app/node_modules/prisma/build/index.js --version
 
-      - name: Verify disposable TLS PostgreSQL 18 migration
+      # LinuxServer documents GHCR as the direct registry behind LSCR.
+      # Skip registry roundtrips whenever the pinned fixture is already cached locally.
+      - name: Prepare pinned fixture images
+        timeout-minutes: 10
         run: |
-          bash scripts/postgresql-container-smoke.sh
-          PINGUFUNK_SMOKE_SOURCE_VARIANT=current bash scripts/postgresql-container-smoke.sh
+          set -euo pipefail
+          suite="${{ inputs.suite || 'all' }}"
+          fixtures=("postgres:18-alpine")
+          if [[ "$suite" == "all" || "$suite" == "arr" ]]; then
+            fixtures+=("$PINGUFUNK_ARR_QA_SONARR_IMAGE" "$PINGUFUNK_ARR_QA_RADARR_IMAGE" "$PINGUFUNK_ARR_QA_PROWLARR_IMAGE")
+          fi
+          pull_log="$(mktemp)"
+          trap 'rm -f "$pull_log"' EXIT
+          for fixture in "${fixtures[@]}"; do
+            if docker image inspect "$fixture" >/dev/null 2>&1; then
+              echo "Cached locally: $fixture"
+              continue
+            fi
+            for attempt in 1 2 3; do
+              if docker pull "$fixture" >"$pull_log" 2>&1; then cat "$pull_log"; break; fi
+              cat "$pull_log" >&2
+              if ! grep -qiE 'toomanyrequests|too many requests|429' "$pull_log" || [ "$attempt" = 3 ]; then exit 1; fi
+              sleep "$((attempt * 5))"
+            done
+          done
 
-      - name: Verify isolated SQLite runtime and persistence
-        run: |
-          bash scripts/sqlite-container-smoke.sh
+      - name: Run parallel extended container integration suites
+        run: bash scripts/run-integration-suites.sh "${{ inputs.suite || 'all' }}"
 
       - name: Remove only this run image tags
         if: always()

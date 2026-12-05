@@ -19,29 +19,37 @@ Prisma-7-Clients (`generated/`), die Laufzeit-Adapter (`@prisma/adapter-pg`,
 `@prisma/adapter-better-sqlite3`) und die geprüften Container-Skripte
 (`/app/scripts/...`) aus. Der Image-Build enthält den Produktbuild; ein zweiter
 Build außerhalb des Containers entfällt.
-Vor einer Veröffentlichung prüfen isolierte Tests SQLite und PostgreSQL sowie
-die Wiederentdeckung alter Folgen direkt und über Prowlarr **3-fach parallel**
-(`media-container-smoke.sh` mit parallelen SQLite-/PostgreSQL-Containern sowie
-`direct` und `forwarded` ohne ungenutztes Radarr, mit lokalem Image-Cache-Check
-und gebündelter Dateiprüfung). Der `container`-Job kommt ohne separates
-Host-`yarn install` aus (XML-Prüfung nutzt bei fehlendem lokalem `node_modules`
-das gebaute `migrator`-Image), `media-tools` baut auf `alpine:3.25` entkoppelt
-von Node-Patch-Releases und `builder` erbt `node_modules` direkt von `deps`.
-Der vorgeschaltete `scope`-Job (`scripts/ci-detect-scope.mjs`) überspringt
-`postgresql-integration`, `container` und `publish-ghcr` ausschließlich bei
-reinen Doku-/Planungs-/Skill-Änderungen mit nachweislich bestandenem
-Vorgänger-CI-Lauf (fail-open bei abgebrochenen oder ungeprüften Vorgängern);
-`checks` und auf `main` `export-public-source` laufen immer. Überholte Läufe
-desselben Branches (inkl. `main`) werden per `cancel-in-progress: true` sofort
-abgebrochen, damit keine veralteten Commits die Runner-Queue blockieren.
+Der vorgeschaltete `scope`-Job (`scripts/ci-detect-scope.mjs`) klassifiziert
+jeden Push fail-open in drei Stufen (`runtime_changed`, `db_changed`,
+`core_changed`, immer fail-open bei abgebrochenem oder ungeprüftem Vorgänger-Lauf):
 
-Die ausführlichen nativen End-to-End-Import-, Qualitäts-, TLS-PostgreSQL-18-Migrations-
-und SQLite-Containerprüfungen laufen als manuell startbarer Forgejo-Workflow
-`Pingufunk extended integration` (`.forgejo/workflows/integration.yml`) direkt
-gegen das aktuelle `HEAD`-Image (`runner` + `migrator`, ohne historische
-Node-24-Rollback-Image-Builds). Sie laufen nicht bei jedem Push und blockieren
-den schnellen Veröffentlichungsweg nicht. Bei Änderungen an den jeweils
-betroffenen Verträgen werden sie gezielt ausgeführt und ihre Ergebnisse geprüft.
+- **Reine Doku-/Planungs-/Skill-Änderungen** (`runtime_changed=false`):
+  nur `checks` und auf `main` `export-public-source` (~45–60 s).
+- **Normale Runtime-/UI-/Source-Änderungen** (`runtime_changed=true`,
+  `db_changed=false`, `core_changed=false`): `checks`, Docker-Build,
+  Tooling-Prüfung, schneller Boot-/Download-/Restart-/`SIGTERM`-Smoke
+  (`scripts/ci-fast-container-smoke.sh`, ~15 s) sowie auf `main` direkter
+  GitHub-Export und lokaler GHCR-Publish ohne 275-MB-Artifact-Transfer (~90 s).
+- **Kern-/Protokoll-/DB-Änderungen** (`core_changed=true` / `db_changed=true`):
+  zusätzlich `postgresql-integration` (bei `db_changed=true`) und der 3-fach
+  parallele Kern-Smoke (`media-container-smoke.sh` mit parallelem SQLite/PG 18
+  sowie `tv-delivery-arr-smoke.mjs` direkt und via Prowlarr mit 2×5
+  Multi-Season-Episoden).
+
+Der `container-and-release`-Job kommt ohne separates Host-`yarn install` aus
+(XML-Prüfung nutzt das gebaute `migrator`-Image), `media-tools` baut auf
+`alpine:3.25` entkoppelt von Node-Patch-Releases und `builder` erbt
+`node_modules` direkt von `deps`. Überholte Läufe desselben Branches (inkl.
+`main`) werden per `cancel-in-progress: true` sofort abgebrochen.
+
+Die ausführlichen nativen Arr-, Qualitäts-, Cold-Search-, TLS-PostgreSQL-18- und
+SQLite-Container-Prüfungen laufen im manuell startbaren Workflow
+`Pingufunk extended integration` (`.forgejo/workflows/integration.yml`) mit
+wählbarem `suite`-Filter (`all`, `arr`, `media`, `database`) über einen
+4-Slot-Parallel-Runner (`scripts/run-integration-suites.sh`): alle 8
+Rendition-/Audio-/TBA-/Konflikt-Varianten laufen auf einem gemeinsamen Arr-Stack
+ohne Cooldown-Wartezeit (`scripts/rendition-quality-arr-smoke.mjs`), und die
+DB- sowie Arr-Smokes laufen parallel (~2–3 Min komplett statt >25 Min seriell).
 
 Nach erfolgreichem Lauf eines aktuellen `main`-Commits führt die CI zwei Schritte
 aus:

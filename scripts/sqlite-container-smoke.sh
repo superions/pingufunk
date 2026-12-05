@@ -35,7 +35,7 @@ trap cleanup EXIT
 ready() {
   for ((attempt=0; attempt<30; attempt++)); do
     if docker exec "$APP_CONTAINER" curl -fsS 'http://localhost:6767/api/download?mode=version' >/dev/null 2>&1; then return 0; fi
-    sleep 1
+    sleep 0.5
   done
   echo 'Disposable SQLite application did not become ready' >&2
   return 1
@@ -149,7 +149,7 @@ for variant in fresh bootstrap; do
   APP_STARTED=1
   for ((attempt=0;attempt<20;attempt++)); do
     [[ "$(docker inspect "$APP_CONTAINER" --format '{{.State.Status}}')" == exited ]] && break
-    sleep 1
+    sleep 0.5
   done
   [[ "$(docker inspect "$APP_CONTAINER" --format '{{.State.Status}}')" == exited ]] || { echo 'Readonly writer volume unexpectedly started' >&2; exit 1; }
   [[ "$(docker inspect "$APP_CONTAINER" --format '{{.State.ExitCode}}')" != 0 ]]

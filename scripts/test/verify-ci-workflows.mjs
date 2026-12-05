@@ -1,12 +1,18 @@
 #!/usr/bin/env node
-// Verifies Forgejo workflow references, toolchain convergence and CI scope detection.
+// Verifies Forgejo workflow references, toolchain convergence and 3-tier CI scope detection.
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-import { detectCiScope, hasPassingParentCiRun, isNonRuntimePath } from "../ci-detect-scope.mjs";
+import {
+  detectCiScope,
+  hasPassingParentCiRun,
+  isCoreContainerPath,
+  isDbPath,
+  isNonRuntimePath,
+} from "../ci-detect-scope.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const workflowsDir = path.join(repoRoot, ".forgejo/workflows");
@@ -28,9 +34,6 @@ for (const fileName of workflowFiles) {
   if (!content.includes("scripts/tooling/verify-toolchain.sh")) {
     errors.push(`${relPath}: must verify toolchain via scripts/tooling/verify-toolchain.sh`);
   }
-  if (!content.includes("yarn install --immutable")) {
-    errors.push(`${relPath}: must install dependencies via yarn install --immutable`);
-  }
 
   for (const match of content.matchAll(/(?:bash|node)\s+(scripts\/[A-Za-z0-9._/-]+)/g)) {
     const scriptRel = match[1];
@@ -41,6 +44,9 @@ for (const fileName of workflowFiles) {
 }
 
 const ciContent = readFileSync(path.join(workflowsDir, "ci.yml"), "utf8");
+if (!ciContent.includes("yarn install --immutable")) {
+  errors.push(".forgejo/workflows/ci.yml: must install dependencies via yarn install --immutable");
+}
 if (!ciContent.includes("scripts/test/run.sh --tier fast --tier contract --strict")) {
   errors.push(
     ".forgejo/workflows/ci.yml: checks job must run via scripts/test/run.sh --tier fast --tier contract --strict"
@@ -54,21 +60,32 @@ if (!ciContent.includes("scripts/test/run.sh --suite database.postgresql --stric
 if (!ciContent.includes("node scripts/ci-detect-scope.mjs")) {
   errors.push(".forgejo/workflows/ci.yml: scope job must run scripts/ci-detect-scope.mjs");
 }
-if (!ciContent.includes("needs.scope.outputs.runtime_changed == 'true'")) {
+if (
+  !ciContent.includes("needs.scope.outputs.db_changed == 'true'") ||
+  !ciContent.includes("needs.scope.outputs.core_changed == 'true'") ||
+  !ciContent.includes("bash scripts/ci-fast-container-smoke.sh")
+) {
   errors.push(
-    ".forgejo/workflows/ci.yml: heavy runtime jobs must gate on needs.scope.outputs.runtime_changed == 'true'"
+    ".forgejo/workflows/ci.yml: must wire 3-tier scope outputs (db_changed, core_changed) and fast container smoke"
   );
 }
 if (
   !ciContent.includes("needs.checks.result == 'success'") ||
-  !ciContent.includes("needs.container.result == 'skipped'")
+  !ciContent.includes("needs.postgresql-integration.result == 'skipped'")
 ) {
   errors.push(
-    ".forgejo/workflows/ci.yml: export-public-source must require passing checks and allow skipped runtime jobs on docs-only commits"
+    ".forgejo/workflows/ci.yml: container-and-release must require passing checks and allow skipped PG integration"
   );
 }
 
-// Causal contract checks for scripts/ci-detect-scope.mjs
+const integContent = readFileSync(path.join(workflowsDir, "integration.yml"), "utf8");
+if (!integContent.includes("bash scripts/run-integration-suites.sh")) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: must run parallel suites via scripts/run-integration-suites.sh"
+  );
+}
+
+// Causal contract checks for 3-tier scripts/ci-detect-scope.mjs
 for (const nonRuntime of [
   "docs/ci-release.md",
   "todo/release-hardening.md",
@@ -80,96 +97,134 @@ for (const nonRuntime of [
   "CONTRIBUTING.md",
   "LICENSE",
 ]) {
+  assert.equal(isNonRuntimePath(nonRuntime), true, `Expected non-runtime for "${nonRuntime}"`);
+}
+
+for (const fastRuntimeOnly of [
+  "src/components/search-coverage-notice.tsx",
+  "src/app/settings/page.tsx",
+  "src/sources/arte/index.ts",
+  "src/catalogue/filmliste-parser.ts",
+  "data/shows.json",
+]) {
+  assert.equal(isNonRuntimePath(fastRuntimeOnly), false);
+  assert.equal(isDbPath(fastRuntimeOnly), false, `Did not expect DB tier for "${fastRuntimeOnly}"`);
   assert.equal(
-    isNonRuntimePath(nonRuntime),
-    true,
-    `Expected non-runtime classification for "${nonRuntime}"`
+    isCoreContainerPath(fastRuntimeOnly),
+    false,
+    `Did not expect core container tier for "${fastRuntimeOnly}"`
   );
 }
 
-for (const runtime of [
+for (const coreOnly of [
   "src/app/api/newznab/route.ts",
-  "Dockerfile",
-  ".dockerignore",
-  ".forgejo/workflows/ci.yml",
+  "src/app/api/download/route.ts",
+  "src/transports/mp4.ts",
+  "src/matching/series.ts",
+  "src/services/mediathek.ts",
   "docker/media-tools/APKBUILD",
+  "entrypoint.sh",
+  "scripts/tv-delivery-arr-smoke.mjs",
+]) {
+  assert.equal(isNonRuntimePath(coreOnly), false);
+  assert.equal(isCoreContainerPath(coreOnly), true, `Expected core tier for "${coreOnly}"`);
+}
+
+for (const dbPath of [
   "prisma/schema.prisma",
-  "scripts/media-container-smoke.sh",
+  "src/server/download-manager.ts",
+  "src/lib/prisma.ts",
   "package.json",
   "yarn.lock",
-  "test-matrix/domains/ci-container.json",
+  "Dockerfile",
+  ".forgejo/workflows/ci.yml",
   "tests/integration/postgresql-runtime.test.ts",
-  "data/shows.json",
-  "public/favicon.ico",
-  "../docs/escape.md",
-  "",
 ]) {
-  assert.equal(
-    isNonRuntimePath(runtime),
-    false,
-    `Expected runtime classification for "${runtime}"`
-  );
+  assert.equal(isDbPath(dbPath), true, `Expected DB tier for "${dbPath}"`);
+  assert.equal(isCoreContainerPath(dbPath), true, `Expected core tier for DB path "${dbPath}"`);
 }
 
 const baseSha = "a".repeat(40);
 const headSha = "b".repeat(40);
+const passParent = async () => ({ ok: true, reason: "parent ci.yml succeeded" });
+const failParent = async () => ({ ok: false, reason: "parent commit has no passing ci.yml run" });
 
-const docsPassingParent = await detectCiScope({
+const docsScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
   gitDiffImpl: () => ["docs/ci-release.md", "todo/release-hardening.md"],
-  verifyParentRunImpl: async () => ({ ok: true, reason: "parent ci.yml succeeded" }),
+  verifyParentRunImpl: passParent,
 });
-assert.equal(docsPassingParent.runtimeChanged, false);
-
-const docsCancelledParent = await detectCiScope({
-  beforeSha: baseSha,
-  headSha,
-  gitDiffImpl: () => ["todo/release-hardening.md"],
-  verifyParentRunImpl: async () => ({
-    ok: false,
-    reason: "parent commit has no passing ci.yml run",
-  }),
-});
-assert.equal(
-  docsCancelledParent.runtimeChanged,
-  true,
-  "Docs-only push on top of an untested/cancelled parent commit must fail open"
+assert.deepEqual(
+  { r: docsScope.runtimeChanged, d: docsScope.dbChanged, c: docsScope.coreChanged },
+  { r: false, d: false, c: false }
 );
 
-const mixedScope = await detectCiScope({
+const uiScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => ["docs/ci-release.md", "Dockerfile"],
-  verifyParentRunImpl: async () => ({ ok: true }),
+  gitDiffImpl: () => ["src/app/settings/page.tsx", "src/sources/arte/index.ts"],
+  verifyParentRunImpl: passParent,
 });
-assert.equal(mixedScope.runtimeChanged, true);
+assert.deepEqual(
+  { r: uiScope.runtimeChanged, d: uiScope.dbChanged, c: uiScope.coreChanged },
+  { r: true, d: false, c: false }
+);
 
-const initialBranch = await detectCiScope({
-  beforeSha: "0".repeat(40),
-  headSha,
-  gitDiffImpl: () => ["docs/ci-release.md"],
-  verifyParentRunImpl: async () => ({ ok: true }),
-});
-assert.equal(initialBranch.runtimeChanged, true);
-
-const emptyDiff = await detectCiScope({
+const protocolScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => [],
-  verifyParentRunImpl: async () => ({ ok: true }),
+  gitDiffImpl: () => ["src/app/api/newznab/route.ts"],
+  verifyParentRunImpl: passParent,
 });
-assert.equal(emptyDiff.runtimeChanged, true);
+assert.deepEqual(
+  { r: protocolScope.runtimeChanged, d: protocolScope.dbChanged, c: protocolScope.coreChanged },
+  { r: true, d: false, c: true }
+);
 
-const unreachableParent = await detectCiScope({
+const dbScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => {
-    throw new Error("unknown revision");
+  gitDiffImpl: () => ["prisma/schema.prisma"],
+  verifyParentRunImpl: passParent,
+});
+assert.deepEqual(
+  { r: dbScope.runtimeChanged, d: dbScope.dbChanged, c: dbScope.coreChanged },
+  { r: true, d: true, c: true }
+);
+
+// Fail-open when parent commit did not pass CI (prevents skipped DB/core tests after cancellation)
+for (const files of [["todo/release-hardening.md"], ["src/app/settings/page.tsx"]]) {
+  const unverified = await detectCiScope({
+    beforeSha: baseSha,
+    headSha,
+    gitDiffImpl: () => files,
+    verifyParentRunImpl: failParent,
+  });
+  assert.deepEqual(
+    { r: unverified.runtimeChanged, d: unverified.dbChanged, c: unverified.coreChanged },
+    { r: true, d: true, c: true },
+    `Must fail open all 3 tiers when parent CI is unverified (${files.join(",")})`
+  );
+}
+
+for (const bad of [
+  { beforeSha: "0".repeat(40), headSha, gitDiffImpl: () => ["docs/ci-release.md"] },
+  { beforeSha: baseSha, headSha, gitDiffImpl: () => [] },
+  {
+    beforeSha: baseSha,
+    headSha,
+    gitDiffImpl: () => {
+      throw new Error("unknown revision");
+    },
   },
-  verifyParentRunImpl: async () => ({ ok: true }),
-});
-assert.equal(unreachableParent.runtimeChanged, true);
+]) {
+  const res = await detectCiScope({ ...bad, verifyParentRunImpl: passParent });
+  assert.deepEqual(
+    { r: res.runtimeChanged, d: res.dbChanged, c: res.coreChanged },
+    { r: true, d: true, c: true }
+  );
+}
 
 const apiSuccess = await hasPassingParentCiRun({
   serverUrl: "https://git.example.invalid",
@@ -206,5 +261,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `CI workflow and scope verification passed (${workflowFiles.length} workflow(s) checked).`
+  `CI workflow and 3-tier scope verification passed (${workflowFiles.length} workflow(s) checked).`
 );

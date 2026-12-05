@@ -7,8 +7,29 @@ set -euo pipefail
 : "${PUBLIC_GHCR_TOKEN:?A GitHub token with write:packages is required}"
 node scripts/ci-verify-forgejo-main.mjs
 
-sha256sum -c release-artifact/archive.sha256
-image_id="$(node --input-type=module <<'NODE'
+local_image="${PINGUFUNK_PUBLISH_LOCAL_IMAGE:-}"
+loaded_tag=""
+if [[ -n "$local_image" ]]; then
+  image_id="$(docker image inspect "$local_image" --format '{{json .}}' | node --input-type=module <<'NODE'
+import { readFileSync } from "node:fs";
+const inspected = JSON.parse(readFileSync(0, "utf8"));
+if (
+  inspected.Config?.Labels?.["org.opencontainers.image.revision"] !== process.env.GITHUB_SHA ||
+  inspected.Os !== "linux" ||
+  inspected.Architecture !== "amd64" ||
+  !/^sha256:[0-9a-f]{64}$/.test(inspected.Id ?? "")
+) {
+  throw Error("The local tested image identity does not match this run");
+}
+if (process.env.PINGUFUNK_PUBLISH_IMAGE_ID && inspected.Id !== process.env.PINGUFUNK_PUBLISH_IMAGE_ID) {
+  throw Error("The local tested image ID changed since verification");
+}
+console.log(inspected.Id);
+NODE
+)"
+else
+  sha256sum -c release-artifact/archive.sha256
+  image_id="$(node --input-type=module <<'NODE'
 import { readFileSync } from "node:fs";
 const identity = JSON.parse(readFileSync("release-artifact/image-identity.json", "utf8"));
 if (identity.revision !== process.env.GITHUB_SHA || identity.os !== "linux" || identity.architecture !== "amd64" || !/^sha256:[0-9a-f]{64}$/.test(identity.id)) {
@@ -17,18 +38,20 @@ if (identity.revision !== process.env.GITHUB_SHA || identity.os !== "linux" || i
 console.log(identity.id);
 NODE
 )"
+  loaded_tag="pingufunk-ci-export:${GITHUB_SHA}-${GITHUB_RUN_ID}"
+fi
 
 umask 077
 docker_config="$(mktemp -d "${RUNNER_TEMP:?}/pingufunk-ghcr.XXXXXXXX")"
 export DOCKER_CONFIG="$docker_config"
-loaded_tag="pingufunk-ci-export:${GITHUB_SHA}-${GITHUB_RUN_ID}"
 sha_ref="ghcr.io/superions/pingufunk:sha-${GITHUB_SHA}"
 main_ref="ghcr.io/superions/pingufunk:main"
 tagged_sha=0
 tagged_main=0
 cleanup() {
   rm -rf -- "$docker_config"
-  local images=("$loaded_tag")
+  local images=()
+  [[ -z "$loaded_tag" ]] || images+=("$loaded_tag")
   [[ "$tagged_sha" != 1 ]] || images+=("$sha_ref")
   [[ "$tagged_main" != 1 ]] || images+=("$main_ref")
   for image in "${images[@]}"; do
@@ -39,10 +62,13 @@ cleanup() {
 }
 trap cleanup EXIT
 printf '%s' "$PUBLIC_GHCR_TOKEN" | docker login ghcr.io --username superions --password-stdin >/dev/null
-docker load --input release-artifact/runner-amd64.tar
-[[ "$(docker image inspect "$loaded_tag" --format '{{.Id}}')" == "$image_id" ]] || {
-  echo 'Loaded image differs from the tested image' >&2; exit 1;
-}
+
+if [[ -n "$loaded_tag" ]]; then
+  docker load --input release-artifact/runner-amd64.tar
+  [[ "$(docker image inspect "$loaded_tag" --format '{{.Id}}')" == "$image_id" ]] || {
+    echo 'Loaded image differs from the tested image' >&2; exit 1;
+  }
+fi
 
 # A source-SHA tag is immutable: reuse the same image or fail closed.
 sha_tag="sha-${GITHUB_SHA}"

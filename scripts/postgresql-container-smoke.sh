@@ -91,7 +91,7 @@ SMOKE_PG_STARTED=1
 wait_for_pg() {
   for ((attempt = 0; attempt < 30; attempt++)); do
     if docker exec "$PG_CONTAINER" pg_isready -q -h 127.0.0.1 -U postgres; then return 0; fi
-    sleep 1
+    sleep 0.5
   done
   echo "Disposable PostgreSQL TCP listener unavailable" >&2
   return 1
@@ -208,7 +208,7 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     ready=1
     break
   fi
-  sleep 1
+  sleep 0.5
 done
 if [[ "$ready" != "1" ]]; then
   echo "Disposable application maintenance start failed" >&2
@@ -239,7 +239,7 @@ if [[ -n "$SQLITE_ROLLBACK_IMAGE" ]]; then
   for ((attempt=0;attempt<30;attempt++)); do
     if docker exec "$APP_CONTAINER" curl -fsS 'http://localhost:6767/api/settings?key=smoke' \
       | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{if(JSON.parse(s).value!=="source")process.exit(1)})' 2>/dev/null; then ready=1; break; fi
-    sleep 1
+    sleep 0.5
   done
   [[ "$ready" == 1 ]] || { echo "Original SQLite image rollback did not become ready" >&2; exit 1; }
   stop_app
@@ -260,7 +260,7 @@ for ((attempt = 0; attempt < 30; attempt++)); do
     ready=1
     break
   fi
-  sleep 1
+  sleep 0.5
 done
 [[ "$ready" == 1 ]] || { echo "Disposable PG writer start failed" >&2; exit 1; }
 docker exec "$APP_CONTAINER" test ! -e /app/prisma/data/rundfunkarr.db
@@ -284,7 +284,7 @@ SMOKE_APP_STARTED=1
 ready=0
 for ((attempt=0;attempt<30;attempt++)); do
   if docker exec "$APP_CONTAINER" curl -fsS http://localhost:6767/api/health >/dev/null 2>&1; then ready=1; break; fi
-  sleep 1
+  sleep 0.5
 done
 [[ "$ready" == 1 ]] || { echo 'PG writer restart did not become ready' >&2; exit 1; }
 [[ "$(volume_fingerprint)" == "$VOLUME_BEFORE" ]] || { echo 'PG restart changed existing volume metadata' >&2; exit 1; }
@@ -351,7 +351,7 @@ if [[ -n "$ROLLBACK_IMAGE" ]]; then
   ready=0
   for ((attempt = 0; attempt < 30; attempt++)); do
     if docker exec "$APP_CONTAINER" curl -fsS --max-time 5 'http://127.0.0.1:6767/api/download?mode=version' >/dev/null; then ready=1; break; fi
-    sleep 1
+    sleep 0.5
   done
   [[ "$ready" == 1 ]] || { echo "PG-compatible rollback image did not become ready" >&2; exit 1; }
   docker exec "$APP_CONTAINER" curl -fsS http://localhost:6767/api/settings?key=smoke \

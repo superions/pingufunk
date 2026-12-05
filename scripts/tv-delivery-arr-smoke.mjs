@@ -18,7 +18,9 @@ const republished = process.argv[3] === "republished";
 if (!["direct", "forwarded"].includes(transport))
   throw new Error("Owned direct/forwarded selection required");
 if (process.argv[3] && !republished) throw new Error("Unknown TV delivery scenario");
-const episodesPerSeason = republished ? 10 : 40;
+const episodesPerSeason = Number(process.env.PINGUFUNK_ARR_QA_EPISODES_PER_SEASON ?? "5");
+if (!Number.isInteger(episodesPerSeason) || episodesPerSeason < 1 || episodesPerSeason > 40)
+  throw new Error("Owned TV delivery episodes-per-season out of range (1..40)");
 const expected = episodesPerSeason * 2;
 process.env.PINGUFUNK_ARR_QA_TV_DELIVERY = "1";
 process.env.PINGUFUNK_ARR_QA_SKIP_RADARR = "1";

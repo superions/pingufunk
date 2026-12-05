@@ -15,6 +15,8 @@ jobs:
     runs-on: [self-hosted, linux, x64, ci-build]
     outputs:
       runtime_changed: ${{ steps.detect.outputs.runtime_changed }}
+      db_changed: ${{ steps.detect.outputs.db_changed }}
+      core_changed: ${{ steps.detect.outputs.core_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -22,7 +24,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Detect runtime scope
+      - name: Detect runtime, DB and core container scope
         id: detect
         env:
           BEFORE_SHA: ${{ github.event.before }}
@@ -49,7 +51,7 @@ jobs:
 
   postgresql-integration:
     needs: [scope]
-    if: needs.scope.outputs.runtime_changed == 'true'
+    if: needs.scope.outputs.db_changed == 'true'
     runs-on: [self-hosted, linux, x64, ci-build]
     steps:
       - name: Checkout repository
@@ -68,11 +70,11 @@ jobs:
           PINGUFUNK_CI_POSTGRES_IMAGE: postgres:18-alpine
         run: bash scripts/test/run.sh --suite database.postgresql --strict
 
-  container:
-    needs: [scope]
-    if: needs.scope.outputs.runtime_changed == 'true'
+  container-and-release:
+    needs: [scope, checks, postgresql-integration]
+    if: always() && needs.scope.result == 'success' && needs.checks.result == 'success' && (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') && (needs.scope.outputs.runtime_changed == 'true' || github.ref == 'refs/heads/main')
     runs-on: [self-hosted, linux, x64, ci-build]
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
       PINGUFUNK_SMOKE_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
@@ -85,27 +87,33 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      # The host builder keeps its cache across jobs; image tags are run-owned.
-      # Container smoke scripts run with pure Node built-ins (xml2js falls back to the built migrator image),
-      # avoiding a redundant host yarn install in this job.
+      # Container smoke scripts run with pure Node built-ins (xml2js falls back to the built
+      # migrator image), avoiding a redundant host yarn install and avoiding a 275 MB tar
+      # save/upload/download/load roundtrip between build and GHCR publish.
       - name: Verify runner tools
+        if: needs.scope.outputs.runtime_changed == 'true'
         run: |
           bash scripts/tooling/verify-toolchain.sh
           docker buildx inspect default
 
       - name: Build application image without publishing
+        if: needs.scope.outputs.runtime_changed == 'true'
         run: |
           docker buildx build --builder default --load --platform linux/amd64 --target runner \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=https://github.com/superions/pingufunk" \
             -t "$PINGUFUNK_SMOKE_RUNNER_IMAGE" .
+          echo "tested_image_id=$(docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+        id: build_runner
 
       - name: Build migration image without publishing
+        if: needs.scope.outputs.runtime_changed == 'true'
         run: |
           docker buildx build --builder default --load --platform linux/amd64 --target migrator \
             -t "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" .
 
       - name: Verify packaged runtime tooling
+        if: needs.scope.outputs.runtime_changed == 'true'
         run: |
           for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
             docker run --rm --entrypoint sh "$image" -ec '
@@ -125,9 +133,14 @@ jobs:
           '
           docker run --rm --entrypoint node "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" /app/node_modules/prisma/build/index.js --version
 
+      - name: Run fast container boot and download smoke
+        if: needs.scope.outputs.runtime_changed == 'true' && needs.scope.outputs.core_changed != 'true'
+        run: bash scripts/ci-fast-container-smoke.sh
+
       # LinuxServer documents GHCR as the direct registry behind LSCR.
       # Keep the same versioned images without the additional redirector.
       - name: Prepare pinned Arr test images
+        if: needs.scope.outputs.core_changed == 'true'
         timeout-minutes: 10
         env:
           SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
@@ -150,6 +163,7 @@ jobs:
           done
 
       - name: Verify media and republished episodes on isolated consumers
+        if: needs.scope.outputs.core_changed == 'true'
         env:
           PINGUFUNK_ARR_QA_SONARR_IMAGE: ghcr.io/linuxserver/sonarr:version-4.0.20.3014
           PINGUFUNK_ARR_QA_PROWLARR_IMAGE: ghcr.io/linuxserver/prowlarr:version-2.6.5.5623
@@ -168,66 +182,26 @@ jobs:
           trap - TERM INT
           exit "$status"
 
-      - name: Export the exact tested runtime without publishing
-        if: github.ref == 'refs/heads/main'
-        run: |
-          mkdir -p release-artifact
-          release_image="pingufunk-ci-export:${GITHUB_SHA}-${GITHUB_RUN_ID}"
-          docker tag "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$release_image"
-          docker save -o release-artifact/runner-amd64.tar "$release_image"
-          docker image inspect "$release_image" --format '{{json .}}' | node -e '
-            let input="";process.stdin.on("data",x=>input+=x);process.stdin.on("end",()=>{
-              const x=JSON.parse(input);require("node:fs").writeFileSync("release-artifact/image-identity.json",JSON.stringify({id:x.Id,os:x.Os,architecture:x.Architecture,revision:x.Config.Labels["org.opencontainers.image.revision"]}));
-            });'
-          sha256sum release-artifact/runner-amd64.tar > release-artifact/archive.sha256
-
-      - name: Retain the tested runtime for explicit distribution
-        if: github.ref == 'refs/heads/main'
-        uses: https://data.forgejo.org/forgejo/upload-artifact@cb8afe72b42edc798abfb8fcb556cf660d894245 # v5
-        with:
-          name: pingufunk-runner-amd64-${{ github.sha }}
-          path: release-artifact/
-          retention-days: 3
-          compression-level: 1
-
-      - name: Remove only this run image tags
-        if: always()
-        run: |
-          set -e
-          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" \
-            "pingufunk-ci-export:${GITHUB_SHA}-${GITHUB_RUN_ID}"; do
-            if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
-          done
-
-  export-public-source:
-    if: always() && github.ref == 'refs/heads/main' && needs.scope.result == 'success' && needs.checks.result == 'success' && (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') && (needs.container.result == 'success' || needs.container.result == 'skipped')
-    needs: [scope, checks, postgresql-integration, container]
-    runs-on: [self-hosted, linux, x64, ci-build]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          fetch-depth: 0
       - name: Export the tested main commit without rewriting public history
+        if: github.ref == 'refs/heads/main'
         env:
           PUBLIC_GIT_DEPLOY_KEY: ${{ secrets.PUBLIC_GIT_DEPLOY_KEY }}
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci-export-github.sh
 
-  publish-ghcr:
-    if: github.ref == 'refs/heads/main' && needs.scope.outputs.runtime_changed == 'true'
-    needs: [scope, export-public-source, container]
-    runs-on: [self-hosted, linux, x64, ci-build]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: https://data.forgejo.org/forgejo/download-artifact@8d4e9521a5f7e5f8b6351f341f719f9f45a92a3a # v6
-        with:
-          name: pingufunk-runner-amd64-${{ github.sha }}
-          path: release-artifact/
-      - name: Publish the exact tested image to GHCR
+      - name: Publish the exact tested local image to GHCR
+        if: github.ref == 'refs/heads/main' && needs.scope.outputs.runtime_changed == 'true'
         env:
           PUBLIC_GHCR_TOKEN: ${{ secrets.PUBLIC_GHCR_TOKEN }}
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PINGUFUNK_PUBLISH_LOCAL_IMAGE: ${{ env.PINGUFUNK_SMOKE_RUNNER_IMAGE }}
+          PINGUFUNK_PUBLISH_IMAGE_ID: ${{ steps.build_runner.outputs.tested_image_id }}
         run: bash scripts/ci-publish-ghcr.sh
+
+      - name: Remove only this run image tags
+        if: always() && needs.scope.outputs.runtime_changed == 'true'
+        run: |
+          set -e
+          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
+            if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
+          done

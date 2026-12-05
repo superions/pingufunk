@@ -9,8 +9,16 @@ const sourceFetch = globalThis.fetch;
 // The base provider validates the exact disposable DB and owner first.
 // Only owned application aliases can receive integration API calls.
 const ports = { sonarr: "8989", radarr: "7878", prowlarr: "9696", pingufunk: "6767" };
+const scenario = existsSync("/qa/scenario.json")
+  ? JSON.parse(readFileSync("/qa/scenario.json", "utf8"))
+  : {};
 const sourceAudio = process.env.PINGUFUNK_ARR_QA_SOURCE_AUDIO === "1";
-const renditionQuality = process.env.PINGUFUNK_ARR_QA_RENDITION_QUALITY;
+const renditionQuality =
+  scenario.renditionQuality ?? process.env.PINGUFUNK_ARR_QA_RENDITION_QUALITY;
+const localizedEpisode =
+  scenario.localizedEpisode ?? process.env.PINGUFUNK_ARR_QA_LOCALIZED_EPISODE === "1";
+const runtimeConflict =
+  scenario.runtimeConflict ?? process.env.PINGUFUNK_ARR_QA_RUNTIME_CONFLICT === "1";
 const tvDelivery = process.env.PINGUFUNK_ARR_QA_TV_DELIVERY === "1";
 const tvDeliveryEpisodesPerSeason = Math.max(
   1,
@@ -377,11 +385,10 @@ globalThis.fetch = async (input, init) => {
       const episode = {
         ...row,
         topic: "Synthetic Series",
-        title:
-          process.env.PINGUFUNK_ARR_QA_LOCALIZED_EPISODE === "1"
-            ? "Lokalisierter Quelltitel (S01E01)"
-            : "Synthetic Series S01E01 - Synthetic Episode",
-        ...(process.env.PINGUFUNK_ARR_QA_RUNTIME_CONFLICT === "1" ? { duration: 3540 } : {}),
+        title: localizedEpisode
+          ? "Lokalisierter Quelltitel (S01E01)"
+          : "Synthetic Series S01E01 - Synthetic Episode",
+        ...(runtimeConflict ? { duration: 3540 } : {}),
       };
       if (matches(episode)) rows.push(episode);
     }

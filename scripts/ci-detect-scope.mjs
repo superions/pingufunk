@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// Classifies a Forgejo push range as runtime-affecting vs. strictly non-runtime
-// documentation/planning/skill changes. Fails open to runtime_changed=true on
-// any missing/unreachable base commit, empty diff, mixed path or unverified
-// parent CI run so a superseded runtime commit can never skip verification or
-// GHCR publication.
+// Classifies a Forgejo push range into three fail-open CI tiers:
+// - runtime_changed: false only for strictly non-runtime docs/todo/skills/meta
+// - db_changed:      true for Prisma/schema/migration/server/DB-test/package changes
+// - core_changed:    true for Dockerfile/protocol/transport/matching/DB/workflow changes
+//
+// Fails open (all true) on any missing/unreachable base commit, empty diff or
+// unverified parent CI run so a superseded core/DB commit can never skip
+// PostgreSQL tests, full container smokes or GHCR publication.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, realpathSync } from "node:fs";
@@ -22,11 +25,57 @@ const NON_RUNTIME_PATTERNS = [
   /^(?:AGENTS|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|LICENSE)(?:\.md)?$/,
 ];
 
-export function isNonRuntimePath(rawPath) {
-  if (typeof rawPath !== "string" || !rawPath.trim()) return false;
+const DB_PATTERNS = [
+  /^prisma\//,
+  /^prisma\.config\./,
+  /^package\.json$/,
+  /^yarn\.lock$/,
+  /^Dockerfile$/,
+  /^\.forgejo\/workflows\/ci\.yml$/,
+  /^src\/lib\/(?:prisma|database|db)/,
+  /^src\/server\//,
+  /^scripts\/(?:create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,
+  /^tests\/integration\/.*(?:postgresql|sqlite|database|worker-lease|enqueue|settings)/,
+  /^test-matrix\/domains\/database\.json$/,
+];
+
+const CORE_CONTAINER_PATTERNS = [
+  ...DB_PATTERNS,
+  /^\.dockerignore$/,
+  /^docker\//,
+  /^entrypoint\.sh$/,
+  /^next\.config\./,
+  /^src\/app\/api\/(?:newznab|download|downloads|health|system)\//,
+  /^src\/transports\//,
+  /^src\/matching\//,
+  /^src\/services\/(?:mediathek|sonarr|radarr|newznab|nzb|sab|download)/,
+  /^src\/lib\/(?:mp4-|newznab|sab|indexer-url|api-key-auth|settings-schema)/,
+  /^scripts\/(?:media-container-|arr-test-|tv-delivery-|ci-fast-container-|ci-publish-ghcr|ci-export-github|ci-detect-scope)/,
+];
+
+function normalizePath(rawPath) {
+  if (typeof rawPath !== "string" || !rawPath.trim()) return null;
   const normalized = rawPath.replaceAll("\\", "/").replace(/^\.\//, "");
-  if (normalized.startsWith("/") || normalized.split("/").includes("..")) return false;
+  if (normalized.startsWith("/") || normalized.split("/").includes("..")) return null;
+  return normalized;
+}
+
+export function isNonRuntimePath(rawPath) {
+  const normalized = normalizePath(rawPath);
+  if (!normalized) return false;
   return NON_RUNTIME_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+export function isDbPath(rawPath) {
+  const normalized = normalizePath(rawPath);
+  if (!normalized) return true;
+  return DB_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+export function isCoreContainerPath(rawPath) {
+  const normalized = normalizePath(rawPath);
+  if (!normalized) return true;
+  return CORE_CONTAINER_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
 function defaultGitDiff(beforeSha, headSha, cwd) {
@@ -99,47 +148,64 @@ export async function detectCiScope({
   gitDiffImpl = defaultGitDiff,
   verifyParentRunImpl,
 }) {
+  const failOpen = (reason, files = []) => ({
+    runtimeChanged: true,
+    dbChanged: true,
+    coreChanged: true,
+    reason,
+    files,
+  });
+
   if (!beforeSha || !SHA_RE.test(beforeSha) || beforeSha === ZERO_SHA) {
-    return { runtimeChanged: true, reason: "missing or initial base commit", files: [] };
+    return failOpen("missing or initial base commit");
   }
   if (!headSha || !SHA_RE.test(headSha)) {
-    return { runtimeChanged: true, reason: "missing or invalid head commit", files: [] };
+    return failOpen("missing or invalid head commit");
   }
   let files;
   try {
     files = gitDiffImpl(beforeSha, headSha, cwd);
   } catch {
-    return { runtimeChanged: true, reason: "base commit range unreachable", files: [] };
+    return failOpen("base commit range unreachable");
   }
   if (!Array.isArray(files) || files.length === 0) {
-    return { runtimeChanged: true, reason: "empty diff", files: [] };
+    return failOpen("empty diff");
   }
+
   const runtimeFiles = files.filter((file) => !isNonRuntimePath(file));
-  if (runtimeFiles.length > 0) {
+  const dbFiles = runtimeFiles.filter((file) => isDbPath(file));
+  const coreFiles = runtimeFiles.filter((file) => isCoreContainerPath(file));
+
+  // If the full tier already runs, no parent API call is needed.
+  if (runtimeFiles.length > 0 && dbFiles.length > 0 && coreFiles.length > 0) {
     return {
       runtimeChanged: true,
-      reason: `${runtimeFiles.length} runtime path(s) changed`,
+      dbChanged: true,
+      coreChanged: true,
+      reason: `${runtimeFiles.length} runtime path(s) changed (db=${dbFiles.length}, core=${coreFiles.length})`,
       files,
     };
   }
+
+  // Skipping ANY gate (docs-only, PG-integration, or full core container smoke)
+  // requires proof that the parent commit already passed ci.yml.
   if (!verifyParentRunImpl) {
-    return {
-      runtimeChanged: true,
-      reason: "parent CI verification unavailable",
-      files,
-    };
+    return failOpen("parent CI verification unavailable", files);
   }
   const parent = await verifyParentRunImpl(beforeSha);
   if (!parent?.ok) {
-    return {
-      runtimeChanged: true,
-      reason: `parent CI unverified (${parent?.reason ?? "unknown"})`,
-      files,
-    };
+    return failOpen(`parent CI unverified (${parent?.reason ?? "unknown"})`, files);
   }
+
+  const runtimeChanged = runtimeFiles.length > 0;
+  const dbChanged = dbFiles.length > 0;
+  const coreChanged = dbChanged || coreFiles.length > 0;
+  const tier = !runtimeChanged ? "docs-only" : coreChanged ? "core" : "fast-runtime";
   return {
-    runtimeChanged: false,
-    reason: `${files.length} non-runtime file(s) changed and parent CI passed`,
+    runtimeChanged,
+    dbChanged,
+    coreChanged,
+    reason: `${tier} (${files.length} file(s), runtime=${runtimeFiles.length}, db=${dbFiles.length}, core=${coreFiles.length}; parent CI passed)`,
     files,
   };
 }
@@ -165,9 +231,13 @@ if (isDirectEntrypoint()) {
         beforeSha,
       }),
   });
-  const value = result.runtimeChanged ? "true" : "false";
+  const lines = [
+    `runtime_changed=${result.runtimeChanged ? "true" : "false"}`,
+    `db_changed=${result.dbChanged ? "true" : "false"}`,
+    `core_changed=${result.coreChanged ? "true" : "false"}`,
+  ];
   if (process.env.GITHUB_OUTPUT) {
-    appendFileSync(process.env.GITHUB_OUTPUT, `runtime_changed=${value}\n`, "utf8");
+    appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`, "utf8");
   }
-  console.log(`CI scope: runtime_changed=${value} (${result.reason})`);
+  console.log(`CI scope: ${lines.join(" ")} (${result.reason})`);
 }
