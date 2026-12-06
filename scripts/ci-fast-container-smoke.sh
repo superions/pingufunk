@@ -166,6 +166,37 @@ const filesPresent = run([
 ]).trim();
 if (!filesPresent) throw new Error("Fast smoke completed download has no physical media file");
 
+// 3b. Packaged ffmpeg/ffprobe lossless MKV dual-audio + subtitle + metadata verification inside runner
+const mkvCheckRaw = run([
+  "exec",
+  container,
+  "sh",
+  "-ec",
+  [
+    "set -e",
+    "printf '1\\n00:00:00,100 --> 00:00:00,500\\nSmoke Subtitle\\n' > /tmp/smoke-sub.srt",
+    'ffmpeg -y -v error -i /app/public/pingufunk-media-qa/valid.mp4 -i /app/public/pingufunk-media-qa/valid.mp4 -i /tmp/smoke-sub.srt -map 0:v:0 -map 0:a:0 -map 1:a:0 -map 2:0 -c:v copy -c:a copy -c:s srt -metadata:s:a:0 language=deu -metadata:s:a:0 title=Deutsch -disposition:a:0 default -metadata:s:a:1 language=fra -disposition:a:1 0 -metadata:s:s:0 language=deu -metadata "title=Smoke MKV" -metadata date=2026-01-01 -metadata "comment=Sender: ARD" /tmp/smoke-dual.mkv',
+    "ffprobe -v error -show_format -show_streams -print_format json /tmp/smoke-dual.mkv",
+    "rm -f /tmp/smoke-sub.srt /tmp/smoke-dual.mkv",
+  ].join("; "),
+]);
+const mkvCheck = JSON.parse(mkvCheckRaw);
+const mkvAudio = (mkvCheck.streams ?? []).filter((s) => s.codec_type === "audio");
+const mkvSub = (mkvCheck.streams ?? []).find((s) => s.codec_type === "subtitle");
+const mkvTags = Object.fromEntries(
+  Object.entries(mkvCheck.format?.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+);
+if (
+  mkvAudio.length !== 2 ||
+  mkvAudio[0]?.tags?.language !== "deu" ||
+  mkvAudio[1]?.tags?.language !== "fra" ||
+  mkvSub?.codec_name !== "subrip" ||
+  mkvTags.title !== "Smoke MKV" ||
+  mkvTags.comment !== "Sender: ARD"
+) {
+  throw new Error("Fast smoke packaged ffmpeg/ffprobe MKV dual-audio/subtitle/metadata check failed");
+}
+
 // 4. Restart persistence (also verifies idempotent PINGUFUNK_AUTO_MIGRATE second boot)
 run(["restart", container]);
 await waitReady();

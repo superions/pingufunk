@@ -6,6 +6,7 @@ import path from "node:path";
 import { youtubeWatchUrl, type YoutubeSourceReference } from "../../src/lib/youtube-source";
 import { createJobSpec } from "../../src/lib/job-spec";
 import { syntheticYoutubeExpectations, syntheticYoutubeSource } from "../fixtures/youtube";
+import { resolveTestFfmpegTools } from "../fixtures/ffmpeg-tooling";
 import { selectedTestBackends } from "./backend-selection";
 
 // Real database, queue and file owners; source network adapters are synthetic.
@@ -504,8 +505,9 @@ for (const provider of backends) {
     vi.stubEnv("DATABASE_PROVIDER", provider);
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
     vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
-    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
-    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    const { ffmpegPath, ffprobePath } = await resolveTestFfmpegTools(root);
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", ffmpegPath);
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", ffprobePath);
     vi.resetModules();
     delete (globalThis as { prisma?: unknown }).prisma;
     expect(
@@ -516,13 +518,13 @@ for (const provider of backends) {
       }).status
     ).toBe(0);
 
-    // Generate tiny real synthetic MP4 fixtures via local ffmpeg (~1s, ultrafast).
+    // Generate tiny synthetic MP4 fixtures via resolved ffmpeg (~1s, ultrafast).
     const fixtureMp4 = path.join(root, "fixture-av.mp4");
     const fixtureVideoOnly = path.join(root, "fixture-v.mp4");
     const fixtureAudioOnly = path.join(root, "fixture-a.mp4");
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -550,14 +552,14 @@ for (const provider of backends) {
     ).toBe(0);
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         ["-y", "-v", "error", "-i", fixtureMp4, "-an", "-c:v", "copy", fixtureVideoOnly],
         { encoding: "utf8", timeout: 10000 }
       ).status
     ).toBe(0);
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         ["-y", "-v", "error", "-i", fixtureMp4, "-vn", "-c:a", "copy", fixtureAudioOnly],
         { encoding: "utf8", timeout: 10000 }
       ).status
@@ -585,7 +587,7 @@ for (const provider of backends) {
 
     const probeMkv = (filePath: string) => {
       const res = spawnSync(
-        "/usr/bin/ffprobe",
+        ffprobePath,
         ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", filePath],
         { encoding: "utf8", timeout: 10000 }
       );
@@ -773,8 +775,9 @@ for (const provider of backends) {
     vi.stubEnv("DATABASE_URL_FILE", undefined);
     vi.stubEnv("DATABASE_PROVIDER", provider);
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
-    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    const { ffmpegPath, ffprobePath } = await resolveTestFfmpegTools(root);
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", ffmpegPath);
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", ffprobePath);
     vi.resetModules();
     delete (globalThis as { prisma?: unknown }).prisma;
     expect(
@@ -785,12 +788,12 @@ for (const provider of backends) {
       }).status
     ).toBe(0);
 
-    // Build tiny real VP9 video + Opus audio WebM fixtures with local ffmpeg.
+    // Build tiny VP9 video + Opus audio WebM fixtures with resolved ffmpeg.
     const vp9Video = path.join(root, "vp9-video.webm");
     const opusAudio = path.join(root, "opus-audio.webm");
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -812,7 +815,7 @@ for (const provider of backends) {
     ).toBe(0);
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -949,7 +952,7 @@ process.stdout.write(JSON.stringify({
       expect(artifact.path.endsWith(".mkv")).toBe(true);
 
       const probe = spawnSync(
-        "/usr/bin/ffprobe",
+        ffprobePath,
         ["-v", "error", "-show_format", "-show_streams", "-print_format", "json", artifact.path],
         { encoding: "utf8", timeout: 10000 }
       );
@@ -989,8 +992,9 @@ process.stdout.write(JSON.stringify({
     vi.stubEnv("DATABASE_PROVIDER", provider);
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
     vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
-    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
-    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    const { ffmpegPath, ffprobePath } = await resolveTestFfmpegTools(root);
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", ffmpegPath);
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", ffprobePath);
     vi.resetModules();
     delete (globalThis as { prisma?: unknown }).prisma;
     expect(
@@ -1001,12 +1005,12 @@ process.stdout.write(JSON.stringify({
       }).status
     ).toBe(0);
 
-    // Build tiny real H264 video-only + AAC audio-only fixtures via local ffmpeg.
+    // Build tiny H264 video-only + AAC audio-only fixtures via resolved ffmpeg.
     const fixtureVideo = path.join(root, "yt-en-video.mp4");
     const fixtureAudio = path.join(root, "yt-en-audio.m4a");
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -1028,7 +1032,7 @@ process.stdout.write(JSON.stringify({
     ).toBe(0);
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -1211,7 +1215,7 @@ process.stdout.write(JSON.stringify({
       expect(fetchMock).not.toHaveBeenCalledWith(autoDeVttUrl, expect.anything());
 
       const probe = spawnSync(
-        "/usr/bin/ffprobe",
+        ffprobePath,
         ["-v", "error", "-show_streams", "-print_format", "json", done.filePath!],
         { encoding: "utf8", timeout: 10000 }
       );
@@ -1254,8 +1258,9 @@ process.stdout.write(JSON.stringify({
     vi.stubEnv("DATABASE_PROVIDER", provider);
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
     vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
-    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
-    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    const { ffmpegPath, ffprobePath } = await resolveTestFfmpegTools(root);
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", ffmpegPath);
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", ffprobePath);
     vi.resetModules();
     delete (globalThis as { prisma?: unknown }).prisma;
     expect(
@@ -1271,7 +1276,7 @@ process.stdout.write(JSON.stringify({
     const smallOvMp4 = path.join(root, "ard-small-fr.mp4");
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -1299,7 +1304,7 @@ process.stdout.write(JSON.stringify({
     ).toBe(0);
     expect(
       spawnSync(
-        "/usr/bin/ffmpeg",
+        ffmpegPath,
         [
           "-y",
           "-v",
@@ -1385,7 +1390,7 @@ process.stdout.write(JSON.stringify({
 
     const probeFile = (filePath: string) => {
       const res = spawnSync(
-        "/usr/bin/ffprobe",
+        ffprobePath,
         ["-v", "error", "-show_format", "-show_streams", "-print_format", "json", filePath],
         { encoding: "utf8", timeout: 10000 }
       );
