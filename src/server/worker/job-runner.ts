@@ -19,6 +19,8 @@ import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { recordActivity } from "@/lib/activity-log";
 import { downloadSource, transferSource } from "@/transports/dispatch";
+import type { CatalogueDownloadMetadata } from "@/catalogue/types";
+import type { MkvContainerMetadata } from "@/types/provider";
 import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "../worker-lease";
 import { assertSufficientDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
@@ -157,6 +159,28 @@ export async function processOwnedDownload(
         (selectedContainer ??= isMkvConversionEnabled().then((enabled) =>
           enabled ? ("mkv" as const) : ("mp4" as const)
         ));
+
+      // Single optional local catalogue lookup supplies subtitle URL, broadcaster, and broadcast date
+      // without extra queries or external API calls.
+      let catalogueMeta: CatalogueDownloadMetadata | null = null;
+      if (source.family === "mediathek" || source.family === "hls") {
+        try {
+          const { getCatalogueStore } = await import("@/catalogue/store");
+          catalogueMeta = await getCatalogueStore().findDownloadMetadataByVideoUrl(download.url);
+        } catch {
+          /* Catalogue lookup is optional; never delay or fail a download. */
+        }
+      }
+      const broadcastDate =
+        catalogueMeta && catalogueMeta.broadcastAt > 0
+          ? new Date(catalogueMeta.broadcastAt * 1000).toISOString().slice(0, 10)
+          : undefined;
+      const mkvMetadata: MkvContainerMetadata = {
+        title: download.title,
+        ...(broadcastDate ? { date: broadcastDate } : {}),
+        ...(catalogueMeta?.channel ? { broadcaster: catalogueMeta.channel } : {}),
+      };
+
       // The validated durable payload selects its source; the worker stays source-agnostic.
       let lastProgressErrorLogAt = 0;
       const artifact = await transferSource(source, {
@@ -164,6 +188,7 @@ export async function processOwnedDownload(
         filename,
         getContainer,
         expectations,
+        mkvMetadata,
         signal: jobSignal,
         onProgress: async (progress, downloadedBytes, totalBytes, speed) => {
           if (lease.ownershipLost || jobSignal.aborted || isCancelled()) return;
@@ -201,7 +226,13 @@ export async function processOwnedDownload(
       // Resolve and stage optional subtitles token-free from SourceEnrichment / CatalogueStore.
       const includeSubtitles = await isSubtitlesEnabled();
       const stagedSubtitles = includeSubtitles
-        ? await stageSubtitlesForDownload(download.url, tempJobDir, filename, jobSignal)
+        ? await stageSubtitlesForDownload(
+            download.url,
+            tempJobDir,
+            filename,
+            jobSignal,
+            catalogueMeta?.urlSubtitle ?? null
+          )
         : [];
       if (isCancelled()) {
         await cleanupCancelledStagingDir(tempJobDir);
@@ -233,7 +264,8 @@ export async function processOwnedDownload(
           convertedPath,
           undefined,
           jobSignal,
-          stagedSubtitles
+          stagedSubtitles,
+          mkvMetadata
         );
         // If muxing optional subtitles failed, fall back cleanly to video+audio MKV without losing the video.
         if (!conversion.success && stagedSubtitles.length > 0 && !isCancelled()) {
@@ -245,7 +277,14 @@ export async function processOwnedDownload(
             }
           );
           await fs.unlink(convertedPath).catch(() => {});
-          conversion = await convertMp4ToMkv(stagedPath, convertedPath, undefined, jobSignal, []);
+          conversion = await convertMp4ToMkv(
+            stagedPath,
+            convertedPath,
+            undefined,
+            jobSignal,
+            [],
+            mkvMetadata
+          );
         }
         if (isCancelled()) {
           await cleanupCancelledStagingDir(tempJobDir);
@@ -262,7 +301,13 @@ export async function processOwnedDownload(
       } else if (extension.toLowerCase() === ".mkv" && stagedSubtitles.length > 0) {
         const muxedPath = path.join(tempJobDir, `.${filename}.submux.mkv`);
         const { muxSubtitlesIntoMkv } = await import("../ffmpeg");
-        const muxed = await muxSubtitlesIntoMkv(stagedPath, muxedPath, stagedSubtitles, jobSignal);
+        const muxed = await muxSubtitlesIntoMkv(
+          stagedPath,
+          muxedPath,
+          stagedSubtitles,
+          jobSignal,
+          mkvMetadata
+        );
         if (muxed.success) {
           await fs.unlink(stagedPath).catch(() => {});
           await fs.rename(muxedPath, stagedPath);

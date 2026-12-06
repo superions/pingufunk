@@ -41,7 +41,19 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
       if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
       completedBytes += (await fs.stat(file)).size;
     }
-    const mux = await mergeVideoAudio(video, audio, output, context.signal, false);
+    const mkvMetadata = context.mkvMetadata
+      ? { broadcaster: "YouTube", ...context.mkvMetadata }
+      : { title: context.filename, broadcaster: "YouTube" };
+    const mux = await mergeVideoAudio(
+      video,
+      audio,
+      output,
+      context.signal,
+      false,
+      undefined,
+      undefined,
+      mkvMetadata
+    );
     if (!mux.success) throw new SourceDownloadError("YouTube media mux failed");
     await fs.unlink(video);
     await fs.unlink(audio);

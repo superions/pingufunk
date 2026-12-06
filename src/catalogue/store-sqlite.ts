@@ -9,6 +9,7 @@ import {
   matchesCatalogueQueries,
   resolveSortColumn,
   type CatalogueDiffResult,
+  type CatalogueDownloadMetadata,
   type CatalogueEntry,
   type CatalogueRecentOptions,
   type CatalogueReplaceResult,
@@ -642,19 +643,33 @@ export class SqliteCatalogueStore implements CatalogueStore {
     return rows.map(mapSqliteRow);
   }
 
-  async findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null> {
+  async findDownloadMetadataByVideoUrl(
+    videoUrl: string
+  ): Promise<CatalogueDownloadMetadata | null> {
     if (!videoUrl) return null;
     const db = this.ensureOpenForRead();
     if (!db) return null;
     const bare = videoUrl.split("#", 1)[0];
     const row = db
       .prepare(
-        "SELECT url_subtitle FROM items WHERE url_subtitle <> '' AND (url_video_hd = ? OR url_video = ? OR url_video_low = ?) LIMIT 1"
+        "SELECT url_subtitle, channel, broadcast_at FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END LIMIT 1"
       )
-      .get(bare, bare, bare) as { url_subtitle?: string } | undefined;
-    return typeof row?.url_subtitle === "string" && row.url_subtitle.trim()
-      ? row.url_subtitle.trim()
-      : null;
+      .get(bare, bare, bare) as
+      { url_subtitle?: string; channel?: string; broadcast_at?: number } | undefined;
+    if (!row) return null;
+    return {
+      urlSubtitle:
+        typeof row.url_subtitle === "string" && row.url_subtitle.trim()
+          ? row.url_subtitle.trim()
+          : null,
+      channel: typeof row.channel === "string" ? row.channel.trim() : "",
+      broadcastAt: Number.isFinite(Number(row.broadcast_at)) ? Number(row.broadcast_at) : 0,
+    };
+  }
+
+  async findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null> {
+    const meta = await this.findDownloadMetadataByVideoUrl(videoUrl);
+    return meta?.urlSubtitle ?? null;
   }
 
   async status(): Promise<CatalogueStatus> {

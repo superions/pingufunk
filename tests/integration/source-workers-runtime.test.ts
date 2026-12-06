@@ -492,4 +492,275 @@ for (const provider of backends) {
       await rm(root, { recursive: true, force: true });
     }
   }, 30000);
+
+  it(`writes lossless MKV container metadata across MP4, HLS, and YouTube and preserves tags after subtitle/audio passes on ${provider}`, async () => {
+    const http = await import("node:http");
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-f33-mkv-meta-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    // Generate tiny real synthetic MP4 fixtures via local ffmpeg (~1s, ultrafast).
+    const fixtureMp4 = path.join(root, "fixture-av.mp4");
+    const fixtureVideoOnly = path.join(root, "fixture-v.mp4");
+    const fixtureAudioOnly = path.join(root, "fixture-a.mp4");
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=160x90:rate=5",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100",
+          "-t",
+          "1",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-c:a",
+          "aac",
+          fixtureMp4,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        ["-y", "-v", "error", "-i", fixtureMp4, "-an", "-c:v", "copy", fixtureVideoOnly],
+        { encoding: "utf8", timeout: 10000 }
+      ).status
+    ).toBe(0);
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        ["-y", "-v", "error", "-i", fixtureMp4, "-vn", "-c:a", "copy", fixtureAudioOnly],
+        { encoding: "utf8", timeout: 10000 }
+      ).status
+    ).toBe(0);
+
+    const fixtureBytes = await readFile(fixtureMp4);
+    const server = http.createServer((req, res) => {
+      if (req.url === "/catalogue-ep.mp4" || req.url === "/uncatalogued-ep.mp4") {
+        res.writeHead(200, { "Content-Length": String(fixtureBytes.length), ETag: '"mp4-real"' });
+        res.end(fixtureBytes);
+        return;
+      }
+      if (req.url === "/catalogue-sub.xml") {
+        const ttml = `<?xml version="1.0" encoding="UTF-8"?><tt xmlns="http://www.w3.org/ns/ttml"><body><div><p begin="00:00:00.100" end="00:00:00.900"><span>Hallo Tag</span></p></div></body></tt>`;
+        res.writeHead(200, { "Content-Type": "application/ttml+xml" });
+        res.end(ttml);
+        return;
+      }
+      res.writeHead(404);
+      res.end("Not Found");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const probeMkv = (filePath: string) => {
+      const res = spawnSync(
+        "/usr/bin/ffprobe",
+        ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", filePath],
+        { encoding: "utf8", timeout: 10000 }
+      );
+      expect(res.status).toBe(0);
+      const parsed = JSON.parse(res.stdout) as {
+        format?: { tags?: Record<string, string> };
+        streams?: Array<{
+          codec_type?: string;
+          codec_name?: string;
+          tags?: Record<string, string>;
+        }>;
+      };
+      const lowerTags = Object.fromEntries(
+        Object.entries(parsed.format?.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+      );
+      return { tags: lowerTags, streams: parsed.streams ?? [] };
+    };
+
+    const { prisma } = await import("../../src/lib/db");
+    const { getCatalogueStore, resetCatalogueStore } = await import("../../src/catalogue/store");
+    const { catalogueEntryId } = await import("../../src/catalogue/types");
+    const manager = await import("../../src/server/download-manager");
+    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+    const { mergeVideoAudio, muxSubtitlesIntoMkv } = await import("../../src/server/ffmpeg");
+
+    try {
+      await prisma.config.createMany({
+        data: [
+          { key: "download.path", value: root },
+          { key: "download.convertToMkv", value: "true" },
+          { key: "download.includeSubtitles", value: "true" },
+        ],
+      });
+
+      const cataloguedUrl = `${baseUrl}/catalogue-ep.mp4`;
+      const uncataloguedUrl = `${baseUrl}/uncatalogued-ep.mp4`;
+
+      const store = getCatalogueStore();
+      const entry = {
+        channel: "ARD",
+        topic: "Tatort",
+        title: "Tatort Folge 1",
+        description: "",
+        duration: 5400,
+        size: fixtureBytes.length,
+        broadcastAt: Math.floor(Date.parse("2024-01-15T20:15:00Z") / 1000),
+        catalogueUpdatedAt: Math.floor(Date.parse("2024-01-16T00:00:00Z") / 1000),
+        urlWebsite: "https://www.ardmediathek.de/video/tatort-1",
+        urlVideo: cataloguedUrl,
+        urlVideoHd: "",
+        urlVideoLow: "",
+        urlSubtitle: `${baseUrl}/catalogue-sub.xml`,
+        isNew: false,
+      };
+      await store.replaceAll([{ ...entry, id: catalogueEntryId(entry) }]);
+
+      // Verify single-lookup metadata query on both SQLite and PostgreSQL.
+      expect(await store.findDownloadMetadataByVideoUrl(cataloguedUrl)).toEqual({
+        urlSubtitle: `${baseUrl}/catalogue-sub.xml`,
+        channel: "ARD",
+        broadcastAt: entry.broadcastAt,
+      });
+
+      const germanSpec = createJobSpec({
+        url: cataloguedUrl,
+        transport: "mp4",
+        audioLanguage: "de",
+      });
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "f33-mp4-catalogued",
+            title: "Tatort.S01E01.1080p.WEB.h264-MED",
+            category: "sonarr",
+            url: cataloguedUrl,
+            mediaExpectations: JSON.stringify(germanSpec),
+            createdAt: new Date(100),
+          },
+          {
+            id: "f33-mp4-uncatalogued",
+            title: "Ohne.Katalog.S01E02.1080p.WEB.h264-MED",
+            category: "sonarr",
+            url: uncataloguedUrl,
+            createdAt: new Date(200),
+          },
+        ],
+      });
+
+      await manager.startDownloadProcessing();
+
+      // (a) Catalogued MP4 -> MKV: tags written + preserved across subtitle mux AND correctAudioLanguage!
+      const catRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "f33-mp4-catalogued" },
+      });
+      expect(catRow.status).toBe("completed");
+      expect(catRow.filePath?.endsWith(".mkv")).toBe(true);
+      const catProbe = probeMkv(catRow.filePath!);
+      expect(catProbe.tags.title).toBe("Tatort.S01E01.1080p.WEB.h264-MED");
+      expect(catProbe.tags.date).toBe("2024-01-15");
+      expect(catProbe.tags.comment).toBe("Sender: ARD");
+      expect(catProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
+      expect(catProbe.streams.find((s) => s.codec_type === "audio")?.tags?.language).toBe("deu");
+
+      // (c) Missing catalogue entry never fails/delays download; falls back to Download.title only.
+      const uncatRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "f33-mp4-uncatalogued" },
+      });
+      expect(uncatRow.status).toBe("completed");
+      const uncatProbe = probeMkv(uncatRow.filePath!);
+      expect(uncatProbe.tags.title).toBe("Ohne.Katalog.S01E02.1080p.WEB.h264-MED");
+      expect(uncatProbe.tags.date).toBeUndefined();
+      expect(uncatProbe.tags.comment).toBeUndefined();
+
+      // (a)+(b) HLS & YouTube mergeVideoAudio + muxSubtitlesIntoMkv preserve tags losslessly.
+      const hlsOut = path.join(root, "hls-merged.mkv");
+      const hlsRes = await mergeVideoAudio(
+        fixtureVideoOnly,
+        fixtureAudioOnly,
+        hlsOut,
+        undefined,
+        false,
+        "de",
+        undefined,
+        { title: "ZDF\nDoku\t2024", date: "2024-02-20", broadcaster: "ZDF" }
+      );
+      expect(hlsRes.success).toBe(true);
+
+      const srtFile = path.join(root, "sub.srt");
+      await writeFile(srtFile, "1\n00:00:00,100 --> 00:00:00,800\nHallo HLS\n", "utf8");
+      const hlsWithSub = path.join(root, "hls-with-sub.mkv");
+      const muxSubRes = await muxSubtitlesIntoMkv(hlsOut, hlsWithSub, [
+        { path: srtFile, language: "deu", hearingImpaired: false, forced: false },
+      ]);
+      expect(muxSubRes.success).toBe(true);
+      const hlsProbe = probeMkv(hlsWithSub);
+      expect(hlsProbe.tags.title).toBe("ZDF Doku 2024");
+      expect(hlsProbe.tags.date).toBe("2024-02-20");
+      expect(hlsProbe.tags.comment).toBe("Sender: ZDF");
+      expect(hlsProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
+
+      const ytOut = path.join(root, "yt-merged.mkv");
+      const ytRes = await mergeVideoAudio(
+        fixtureVideoOnly,
+        fixtureAudioOnly,
+        ytOut,
+        undefined,
+        false,
+        undefined,
+        undefined,
+        { title: "YouTube.Doku.2025", date: "2025-04-01", broadcaster: "YouTube" }
+      );
+      expect(ytRes.success).toBe(true);
+      const ytProbe = probeMkv(ytOut);
+      expect(ytProbe.tags.title).toBe("YouTube.Doku.2025");
+      expect(ytProbe.tags.date).toBe("2025-04-01");
+      expect(ytProbe.tags.comment).toBe("Sender: YouTube");
+    } finally {
+      await manager.shutdownDownloadProcessing();
+      getDownloadWorkerState().shuttingDown = false;
+      getDownloadWorkerState().drainRequested = false;
+      await resetCatalogueStore();
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
+        await prisma.$executeRawUnsafe('DELETE FROM "CatalogueItem"');
+        await prisma.$executeRawUnsafe('DELETE FROM "CatalogueSyncState"');
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 45000);
 }

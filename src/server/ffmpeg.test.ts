@@ -39,6 +39,7 @@ import {
   mergeVideoAudio,
   muxSubtitlesIntoMkv,
 } from "./ffmpeg";
+import { buildMkvMetadataArgs, sanitizeMkvMetadata } from "./ffmpeg-args";
 
 beforeEach(() => {
   state.calls.length = 0;
@@ -235,6 +236,100 @@ describe("FFmpeg language metadata", () => {
         "0",
         "-metadata:s:a:1",
         "title=Originalton (Englisch)",
+      ])
+    );
+  });
+
+  it("sanitizes MKV container metadata and passes lossless tags through convertMp4ToMkv, muxSubtitlesIntoMkv, and mergeVideoAudio", async () => {
+    const longTitle = `Tatort:\u0000\nFolge\t1\u001f ${"X".repeat(300)}`;
+    const sanitized = sanitizeMkvMetadata({
+      title: longTitle,
+      date: "2024-06-15T20:15:00Z",
+      broadcaster: "ARD\r\nDas Erste",
+    });
+    expect(sanitized).toEqual({
+      title: `Tatort: Folge 1 ${"X".repeat(250)}`.slice(0, 250).trim(),
+      date: "2024-06-15",
+      broadcaster: "ARD Das Erste",
+    });
+    expect(sanitizeMkvMetadata({ date: "not-a-date", title: "\u0000\n\t" })).toBeUndefined();
+
+    expect(buildMkvMetadataArgs({ title: "Doku", date: "2025-01-10", broadcaster: "ZDF" })).toEqual(
+      [
+        "-metadata",
+        "title=Doku",
+        "-metadata",
+        "date=2025-01-10",
+        "-metadata",
+        "comment=Sender: ZDF",
+      ]
+    );
+
+    state.calls.length = 0;
+    await convertMp4ToMkv("/synthetic/in.mp4", "/synthetic/out.mkv", undefined, undefined, [], {
+      title: "Film\n2025",
+      date: "2025-03-04",
+      broadcaster: "ARTE",
+    });
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-c",
+        "copy",
+        "-metadata",
+        "title=Film 2025",
+        "-metadata",
+        "date=2025-03-04",
+        "-metadata",
+        "comment=Sender: ARTE",
+      ])
+    );
+
+    state.calls.length = 0;
+    await muxSubtitlesIntoMkv(
+      "/synthetic/in.mkv",
+      "/synthetic/out-sub.mkv",
+      [{ path: "/synthetic/sub.srt", language: "deu", hearingImpaired: false, forced: false }],
+      undefined,
+      { title: "Film 2025", broadcaster: "ARTE" }
+    );
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-map_metadata",
+        "0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "copy",
+        "-c:s",
+        "srt",
+        "-metadata",
+        "title=Film 2025",
+        "-metadata",
+        "comment=Sender: ARTE",
+      ])
+    );
+
+    state.calls.length = 0;
+    await mergeVideoAudio(
+      "/synthetic/v.mp4",
+      "/synthetic/a.mp4",
+      "/synthetic/merged.mkv",
+      undefined,
+      false,
+      "de",
+      undefined,
+      { title: "YouTube Clip", date: "2025-05-01", broadcaster: "YouTube" }
+    );
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-c",
+        "copy",
+        "-metadata",
+        "title=YouTube Clip",
+        "-metadata",
+        "date=2025-05-01",
+        "-metadata",
+        "comment=Sender: YouTube",
       ])
     );
   });

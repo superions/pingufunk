@@ -248,6 +248,14 @@ export type SourceDownloadReference =
   | { family: "mediathek" | "hls"; url: string }
   | import("@/lib/youtube-source").YoutubeSourceReference;
 
+/** Lossless container tags written in the same `-c copy` FFmpeg pass. */
+export interface MkvContainerMetadata {
+  title?: string;
+  /** ISO date (`YYYY-MM-DD`). */
+  date?: string;
+  broadcaster?: string;
+}
+
 /** The worker owns directories, policy and persistence; source modules only transfer bytes. */
 export interface SourceDownloadContext {
   stagingDirectory: string;
@@ -255,6 +263,7 @@ export interface SourceDownloadContext {
   /** Read once when needed: streams before transfer, direct files before postprocessing. */
   getContainer: () => Promise<"mkv" | "mp4">;
   expectations: import("@/lib/job-spec").JobSpec | null;
+  mkvMetadata?: MkvContainerMetadata;
   signal: AbortSignal;
   onProgress: (
     percent: number,

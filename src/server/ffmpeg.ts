@@ -4,9 +4,17 @@ import * as path from "path";
 import { createWriteStream } from "fs";
 import { pipeline } from "stream/promises";
 import { writesEnabled } from "@/lib/write-gate";
-import { normalizeLanguageIso639_2 } from "@/lib/languages";
+import type { MkvContainerMetadata } from "@/types/provider";
 import { bindOwnedProcessAbort } from "./owned-process";
 import type { StagedSubtitleTrack } from "./subtitles";
+import {
+  buildConvertMp4ToMkvArgs,
+  buildMergeVideoAudioArgs,
+  buildMuxSubtitlesIntoMkvArgs,
+  type SecondaryAudioInput,
+} from "./ffmpeg-args";
+
+export type { SecondaryAudioInput };
 
 const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
@@ -19,18 +27,19 @@ const FFMPEG_LINUX_URL =
   "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz";
 
 export function getFfmpegPath(): string {
-  return FFMPEG_PATH;
+  return process.env.PINGUFUNK_FFMPEG_PATH || FFMPEG_PATH;
 }
 
 export async function ensureFfmpegExists(): Promise<boolean> {
+  const ffmpegPath = getFfmpegPath();
   try {
-    await fs.access(FFMPEG_PATH);
-    console.log(`[FFmpeg] Already exists at ${FFMPEG_PATH}`);
+    await fs.access(ffmpegPath);
+    console.log(`[FFmpeg] Already exists at ${ffmpegPath}`);
     return true;
   } catch {
     if (!writesEnabled()) return false;
     // FFmpeg doesn't exist, need to download
-    console.log(`[FFmpeg] Not found at ${FFMPEG_PATH}. Starting download...`);
+    console.log(`[FFmpeg] Not found at ${ffmpegPath}. Starting download...`);
     return downloadFfmpeg();
   }
 }
@@ -189,7 +198,8 @@ export async function correctGermanAudioTag(
   outputPath: string,
   signal?: AbortSignal
 ): Promise<void> {
-  await fs.access(FFMPEG_PATH);
+  const ffmpegPath = getFfmpegPath();
+  await fs.access(ffmpegPath);
   const bounded = AbortSignal.any([
     ...(signal ? [signal] : []),
     AbortSignal.timeout(10 * 60 * 1000),
@@ -197,7 +207,7 @@ export async function correctGermanAudioTag(
   bounded.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
-      FFMPEG_PATH,
+      ffmpegPath,
       [
         "-nostdin",
         "-v",
@@ -229,36 +239,13 @@ export async function correctGermanAudioTag(
   });
 }
 
-function buildSubtitleMuxArgs(subtitles: StagedSubtitleTrack[], firstInputIndex: number): string[] {
-  const inputArgs: string[] = [];
-  const mapArgs: string[] = [];
-  const metaArgs: string[] = [];
-  for (let i = 0; i < subtitles.length; i++) {
-    const sub = subtitles[i];
-    const lang = normalizeLanguageIso639_2(sub.language) ?? "deu";
-    inputArgs.push("-i", sub.path);
-    mapArgs.push("-map", `${firstInputIndex + i}:0`);
-    metaArgs.push(`-metadata:s:s:${i}`, `language=${lang}`);
-    if (sub.label) {
-      metaArgs.push(`-metadata:s:s:${i}`, `title=${sub.label}`);
-    }
-    const dispositions = [
-      ...(sub.hearingImpaired ? ["hearing_impaired"] : []),
-      ...(sub.forced ? ["forced"] : []),
-    ];
-    if (dispositions.length > 0) {
-      metaArgs.push(`-disposition:s:${i}`, dispositions.join("+"));
-    }
-  }
-  return [...inputArgs, ...mapArgs, ...metaArgs];
-}
-
 export async function convertMp4ToMkv(
   mp4Path: string,
   mkvPath: string,
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
-  subtitles: StagedSubtitleTrack[] = []
+  subtitles: StagedSubtitleTrack[] = [],
+  mkvMetadata?: MkvContainerMetadata
 ): Promise<ConversionResult> {
   // Ensure FFmpeg exists
   const ffmpegExists = await ensureFfmpegExists();
@@ -278,29 +265,12 @@ export async function convertMp4ToMkv(
       resolve({ success: false, error: "Conversion interrupted" });
       return;
     }
-    const subInputs = subtitles.flatMap((sub) => ["-i", sub.path]);
-    const subMaps = subtitles.flatMap((_, idx) => ["-map", `${idx + 1}:0`]);
-    const subMeta = buildSubtitleMuxArgs(subtitles, 1).slice(subInputs.length + subMaps.length);
-    // Stream copy preserves any source track metadata without inventing language;
-    // optional staged SRT subtitles are muxed losslessly in the same pass.
-    const args = [
-      "-nostdin",
-      "-i",
-      mp4Path,
-      ...subInputs,
-      "-map",
-      "0:v",
-      "-map",
-      "0:a",
-      ...subMaps,
-      ...(subtitles.length > 0 ? ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"] : ["-c", "copy"]),
-      ...subMeta,
-      "-n", // Never overwrite another output, even on a stale-owner race.
-      mkvPath,
-    ];
+    // Stream copy preserves source tracks without re-encoding; optional subtitles
+    // and sanitized MKV container tags are muxed in the same pass.
+    const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata);
 
     console.log(`[FFmpeg] Starting conversion: ${mp4Path} -> ${mkvPath}`);
-    const proc = spawn(FFMPEG_PATH, args, {
+    const proc = spawn(getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
@@ -359,12 +329,13 @@ export async function convertMp4ToMkv(
   });
 }
 
-/** Losslessly mux staged SRT subtitle tracks into an existing MKV container. */
+/** Losslessly mux staged SRT subtitle tracks into an existing MKV container while preserving tags. */
 export async function muxSubtitlesIntoMkv(
   inputMkvPath: string,
   outputMkvPath: string,
   subtitles: StagedSubtitleTrack[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  mkvMetadata?: MkvContainerMetadata
 ): Promise<ConversionResult> {
   if (subtitles.length === 0) return { success: true, outputPath: inputMkvPath };
   const ffmpegExists = await ensureFfmpegExists();
@@ -376,36 +347,8 @@ export async function muxSubtitlesIntoMkv(
       resolve({ success: false, error: "Mux interrupted" });
       return;
     }
-    const subInputs = subtitles.flatMap((sub) => ["-i", sub.path]);
-    const subMaps = subtitles.flatMap((_, idx) => ["-map", `${idx + 1}:0`]);
-    const subMeta = buildSubtitleMuxArgs(subtitles, 1).slice(subInputs.length + subMaps.length);
-    const args = [
-      "-nostdin",
-      "-v",
-      "error",
-      "-protocol_whitelist",
-      "file",
-      "-i",
-      inputMkvPath,
-      ...subInputs,
-      "-map",
-      "0:v",
-      "-map",
-      "0:a",
-      "-map",
-      "0:s?",
-      ...subMaps,
-      "-c:v",
-      "copy",
-      "-c:a",
-      "copy",
-      "-c:s",
-      "srt",
-      ...subMeta,
-      "-n",
-      outputMkvPath,
-    ];
-    const proc = spawn(FFMPEG_PATH, args, {
+    const args = buildMuxSubtitlesIntoMkvArgs(inputMkvPath, outputMkvPath, subtitles, mkvMetadata);
+    const proc = spawn(getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
@@ -424,16 +367,9 @@ export async function muxSubtitlesIntoMkv(
   });
 }
 
-export interface SecondaryAudioInput {
-  path: string;
-  language: string;
-  title?: string;
-}
-
 /**
  * Mux a separately-downloaded video-only file and audio-only file (plus optional verified
- * original-language secondary audio track) into one output.
- * The output container is determined by outputPath's extension.
+ * original-language secondary audio track and lossless MKV metadata) into one output.
  */
 export async function mergeVideoAudio(
   videoPath: string,
@@ -442,11 +378,13 @@ export async function mergeVideoAudio(
   signal?: AbortSignal,
   allowInstall = true,
   selectedAudioLanguage?: "de",
-  secondaryAudio?: SecondaryAudioInput
+  secondaryAudio?: SecondaryAudioInput,
+  mkvMetadata?: MkvContainerMetadata
 ): Promise<ConversionResult> {
+  const ffmpegPath = getFfmpegPath();
   const ffmpegExists = allowInstall
     ? await ensureFfmpegExists()
-    : await fs.access(FFMPEG_PATH).then(
+    : await fs.access(ffmpegPath).then(
         () => true,
         () => false
       );
@@ -459,46 +397,17 @@ export async function mergeVideoAudio(
       resolve({ success: false, error: "Mux interrupted" });
       return;
     }
-    const secondaryLang = secondaryAudio
-      ? (normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language)
-      : undefined;
-    // Only a provider-selected German playlist may supply a language label.
-    // When dual-audio is active, tag 0:a:0 as default German and 0:a:1 as non-default original.
-    const args = [
-      "-nostdin",
-      "-i",
+    const args = buildMergeVideoAudioArgs(
       videoPath,
-      "-i",
       audioPath,
-      ...(secondaryAudio ? ["-i", secondaryAudio.path] : []),
-      "-map",
-      "0:v:0",
-      "-map",
-      "1:a:0",
-      ...(secondaryAudio ? ["-map", "2:a:0"] : []),
-      "-c",
-      "copy",
-      ...(selectedAudioLanguage === "de" ? ["-metadata:s:a:0", "language=deu"] : []),
-      ...(secondaryAudio
-        ? [
-            "-disposition:a:0",
-            "default",
-            "-metadata:s:a:0",
-            "title=Deutsch",
-            "-metadata:s:a:1",
-            `language=${secondaryLang}`,
-            "-disposition:a:1",
-            "0",
-            "-metadata:s:a:1",
-            `title=${secondaryAudio.title?.trim() || secondaryLang}`,
-          ]
-        : []),
-      "-n",
       outputPath,
-    ];
+      selectedAudioLanguage,
+      secondaryAudio,
+      mkvMetadata
+    );
 
     console.log(`[FFmpeg] Muxing video+audio: ${videoPath} + ${audioPath} -> ${outputPath}`);
-    const proc = spawn(FFMPEG_PATH, args, {
+    const proc = spawn(ffmpegPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
     });

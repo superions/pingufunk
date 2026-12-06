@@ -707,7 +707,7 @@ bei wiederholten Hintergrund-Sync-Ausfällen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F3.3 — Verlustfreie MKV-Container-Metadaten (`title`, `date`, Sender) über MP4, HLS & YouTube.**
+- [x] **F3.3 — Verlustfreie MKV-Container-Metadaten (`title`, `date`, Sender) über MP4, HLS & YouTube.** _(Abgeschlossen: Pure FFmpeg-Argument-Helfer inkl. `sanitizeMkvMetadata`/`buildMkvMetadataArgs`/`buildSubtitleMuxArgs` nach `src/server/ffmpeg-args.ts` ausgelagert (`ffmpeg.ts` jetzt 433 LOC); `MkvContainerMetadata` & `mkvMetadata` in `src/types/provider.ts`; einmaliger lokaler `CatalogueStore.findDownloadMetadataByVideoUrl`-Lookup auf SQLite + PostgreSQL mit kompatiblem `findSubtitleUrlByVideoUrl`-Wrapper; verlustfreies Tagging (`title`, ISO-`date`, `comment=Sender: ...`) im selben `-c copy`-Durchgang über MP4, HLS und YouTube sowie Erhalt via `-map_metadata 0` bei `muxSubtitlesIntoMkv` und `correctGermanAudioTag`; Unit- & reale `ffmpeg`/`ffprobe`-Dual-Backend-Integrationstests SQLite + PG 18, `pf check` und `fast`/`contract` grün.)_
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/server/ffmpeg-args.ts` (neu, entlastet das 524-LOC-`ffmpeg.ts`),

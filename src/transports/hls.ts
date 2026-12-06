@@ -63,7 +63,8 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       resolvedStream?.audioUrl
         ? { url: resolvedStream.audioUrl, language: "de" as const }
         : undefined,
-      includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined
+      includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
+      context.mkvMetadata
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
     return { path: result.outputPath || outputPath, extension };

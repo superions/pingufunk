@@ -4,6 +4,7 @@ import * as path from "path";
 import { bindOwnedProcessAbort } from "@/server/owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
 import { logger } from "@/lib/logger";
+import type { MkvContainerMetadata } from "@/types/provider";
 
 export { isHlsUrl } from "@/lib/stream-url";
 
@@ -208,7 +209,8 @@ export async function downloadHlsStream(
   maxHeight?: 480 | 720 | 1080,
   signal?: AbortSignal,
   selectedAudio?: { url: string; language: "de" },
-  secondaryAudio?: { url: string; language: string; title?: string }
+  secondaryAudio?: { url: string; language: string; title?: string },
+  mkvMetadata?: MkvContainerMetadata
 ): Promise<YtdlpDownloadResult> {
   const tempDir = path.dirname(outputPath);
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -284,7 +286,7 @@ export async function downloadHlsStream(
     }
 
     const { mergeVideoAudio } = await import("@/server/ffmpeg");
-    const mergeResult = secondaryMuxInput
+    const mergeResult = mkvMetadata
       ? await mergeVideoAudio(
           videoOutputPath,
           audioOutputPath,
@@ -292,18 +294,29 @@ export async function downloadHlsStream(
           signal,
           true,
           selectedAudio?.language,
-          secondaryMuxInput
+          secondaryMuxInput,
+          mkvMetadata
         )
-      : selectedAudio
+      : secondaryMuxInput
         ? await mergeVideoAudio(
             videoOutputPath,
             audioOutputPath,
             outputPath,
             signal,
             true,
-            selectedAudio.language
+            selectedAudio?.language,
+            secondaryMuxInput
           )
-        : await mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
+        : selectedAudio
+          ? await mergeVideoAudio(
+              videoOutputPath,
+              audioOutputPath,
+              outputPath,
+              signal,
+              true,
+              selectedAudio.language
+            )
+          : await mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
     if (!mergeResult.success) {
       await fs.unlink(outputPath).catch(() => {});
       return { success: false, error: mergeResult.error };

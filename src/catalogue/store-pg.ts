@@ -6,6 +6,7 @@ import {
   matchesCatalogueQueries,
   resolveSortColumn,
   type CatalogueDiffResult,
+  type CatalogueDownloadMetadata,
   type CatalogueEntry,
   type CatalogueRecentOptions,
   type CatalogueReplaceResult,
@@ -411,17 +412,30 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
     return rows.map(mapPgRow);
   }
 
-  async findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null> {
+  async findDownloadMetadataByVideoUrl(
+    videoUrl: string
+  ): Promise<CatalogueDownloadMetadata | null> {
     if (!videoUrl) return null;
     const bare = videoUrl.split("#", 1)[0];
-    const row = await pgClient().catalogueItem.findFirst({
+    const rows = await pgClient().catalogueItem.findMany({
       where: {
-        urlSubtitle: { not: "" },
         OR: [{ urlVideoHd: bare }, { urlVideo: bare }, { urlVideoLow: bare }],
       },
-      select: { urlSubtitle: true },
+      select: { urlSubtitle: true, channel: true, broadcastAt: true },
+      take: 5,
     });
-    return row?.urlSubtitle?.trim() ? row.urlSubtitle.trim() : null;
+    if (rows.length === 0) return null;
+    const preferred = rows.find((row) => row.urlSubtitle.trim().length > 0) ?? rows[0];
+    return {
+      urlSubtitle: preferred.urlSubtitle.trim() ? preferred.urlSubtitle.trim() : null,
+      channel: preferred.channel.trim(),
+      broadcastAt: preferred.broadcastAt,
+    };
+  }
+
+  async findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null> {
+    const meta = await this.findDownloadMetadataByVideoUrl(videoUrl);
+    return meta?.urlSubtitle ?? null;
   }
 
   async status(): Promise<CatalogueStatus> {

@@ -91,7 +91,8 @@ function inferFormatFromUrl(url: string): "vtt" | "ttml" | "xml" | "srt" {
  * fallback to `CatalogueStore.urlSubtitle` — zero release-token bloat.
  */
 export async function resolveSubtitleCandidates(
-  downloadUrl: string
+  downloadUrl: string,
+  prefetchedCatalogueSubtitleUrl?: string | null
 ): Promise<SourceSubtitleTrack[]> {
   const candidates: SourceSubtitleTrack[] = [];
   const seen = new Set<string>();
@@ -107,7 +108,10 @@ export async function resolveSubtitleCandidates(
   }
 
   try {
-    const catalogueSubtitle = await getCatalogueStore().findSubtitleUrlByVideoUrl(downloadUrl);
+    const catalogueSubtitle =
+      prefetchedCatalogueSubtitleUrl !== undefined
+        ? prefetchedCatalogueSubtitleUrl
+        : await getCatalogueStore().findSubtitleUrlByVideoUrl(downloadUrl);
     if (catalogueSubtitle && isSafeSubtitleUrl(catalogueSubtitle) && !seen.has(catalogueSubtitle)) {
       candidates.push({
         url: catalogueSubtitle,
@@ -130,10 +134,11 @@ export async function stageSubtitlesForDownload(
   downloadUrl: string,
   stagingDirectory: string,
   baseFilename: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  prefetchedCatalogueSubtitleUrl?: string | null
 ): Promise<StagedSubtitleTrack[]> {
   signal?.throwIfAborted();
-  const candidates = await resolveSubtitleCandidates(downloadUrl);
+  const candidates = await resolveSubtitleCandidates(downloadUrl, prefetchedCatalogueSubtitleUrl);
   if (candidates.length === 0) return [];
 
   const staged: StagedSubtitleTrack[] = [];

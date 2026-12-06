@@ -273,6 +273,7 @@ for (const provider of selectedTestBackends()) {
           return [];
         },
         recent: async () => [],
+        findDownloadMetadataByVideoUrl: async () => null,
         findSubtitleUrlByVideoUrl: async () => null,
         replaceAll: async () => ({ itemCount: 0, durationMs: 0 }),
         applyDiff: async () => ({ upsertedCount: 0, itemCount: 0, durationMs: 0 }),

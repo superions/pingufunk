@@ -78,6 +78,12 @@ export interface CatalogueDiffResult {
   durationMs: number;
 }
 
+export interface CatalogueDownloadMetadata {
+  urlSubtitle: string | null;
+  channel: string;
+  broadcastAt: number;
+}
+
 export interface CatalogueStore {
   readonly backend: "sqlite" | "postgresql";
   replaceAll(
@@ -92,6 +98,8 @@ export interface CatalogueStore {
   recordSyncError(message: string): Promise<void>;
   search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]>;
   recent(options?: CatalogueRecentOptions): Promise<CatalogueEntry[]>;
+  /** Look up optional Filmliste subtitle URL, broadcaster, and broadcast date in one local query. */
+  findDownloadMetadataByVideoUrl(videoUrl: string): Promise<CatalogueDownloadMetadata | null>;
   /** Look up an optional Filmliste subtitle URL by canonical video URL (token-free fallback). */
   findSubtitleUrlByVideoUrl(videoUrl: string): Promise<string | null>;
   status(): Promise<CatalogueStatus>;
