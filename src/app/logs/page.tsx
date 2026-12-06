@@ -11,7 +11,7 @@ import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
 import { useLiveEvents } from "@/hooks/use-live-events";
-import { MatchDebugger } from "./match-debugger";
+import { MatchDebugger, type MatchDebuggerInitialTarget } from "./match-debugger";
 
 type FilterKey = "all" | "search" | "download" | "error";
 
@@ -54,13 +54,49 @@ function formatTime(iso: string): string {
   });
 }
 
+function parsePositiveInt(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value.trim())) return undefined;
+  const num = Number.parseInt(value.trim(), 10);
+  return Number.isSafeInteger(num) && num > 0 ? num : undefined;
+}
+
+function parseNonNegativeInt(value: string | null): number | undefined {
+  if (!value || !/^\d+$/.test(value.trim())) return undefined;
+  const num = Number.parseInt(value.trim(), 10);
+  return Number.isSafeInteger(num) && num >= 0 ? num : undefined;
+}
+
 export default function LogsPage() {
+  const [activeTab, setActiveTab] = useState<"live" | "match">("live");
+  const [initialMatchTarget, setInitialMatchTarget] = useState<MatchDebuggerInitialTarget | null>(
+    null
+  );
   const [filter, setFilter] = useState<FilterKey>("all");
   const [events, setEvents] = useState<DiagnosticEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DecisionReport | null>(null);
   const [visible, setVisible] = useState(true);
+
+  // Read deep-link query params safely on the client (Next 16 static-build safe, zero hydration mismatch).
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    const kind = params.get("kind");
+    const tvdbId = parsePositiveInt(params.get("tvdbId"));
+    const tmdbId = parsePositiveInt(params.get("tmdbId"));
+    const season = parseNonNegativeInt(params.get("season"));
+    const episode = parseNonNegativeInt(params.get("episode"));
+
+    if (tab === "match" || kind === "series" || kind === "movie") {
+      setActiveTab("match");
+    }
+    if (kind === "series" && tvdbId !== undefined) {
+      setInitialMatchTarget({ kind: "series", id: tvdbId, season, episode });
+    } else if (kind === "movie" && tmdbId !== undefined) {
+      setInitialMatchTarget({ kind: "movie", id: tmdbId });
+    }
+  }, []);
 
   const loadEvents = useCallback(async (selectedFilter: FilterKey) => {
     setLoading(true);
@@ -144,7 +180,11 @@ export default function LogsPage() {
         </div>
       </div>
 
-      <Tabs defaultValue="live" className="space-y-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value === "match" ? "match" : "live")}
+        className="space-y-4"
+      >
         <TabsList>
           <TabsTrigger value="live">Live-Aktivität</TabsTrigger>
           <TabsTrigger value="match">Match-Diagnose</TabsTrigger>
@@ -289,7 +329,7 @@ export default function LogsPage() {
         </TabsContent>
 
         <TabsContent value="match">
-          <MatchDebugger />
+          <MatchDebugger initialTarget={initialMatchTarget} />
         </TabsContent>
       </Tabs>
     </div>

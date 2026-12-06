@@ -317,8 +317,125 @@ for (const provider of selectedTestBackends()) {
       const allAvail = await computeInventoryAvailability({ store: fakeStore, now });
       expect(allAvail.summary.expiringSoonCount).toBe(1);
       expect(allAvail.series[0]?.earliestAvailableUntil).toBe(inTwoDays.toISOString());
+      expect(allAvail.series[0]?.matchExplainHref).toBe("/logs?tab=match&kind=series&tvdbId=9001");
+      expect(allAvail.series[0]?.episodes).toHaveLength(1);
+      expect(allAvail.series[0]?.episodes[0]).toMatchObject({
+        seasonNumber: 1,
+        episodeNumber: 1,
+        title: "Folge Eins",
+        status: "available",
+        earliestAvailableUntil: inTwoDays.toISOString(),
+        matchExplainHref: "/logs?tab=match&kind=series&tvdbId=9001&season=1&episode=1",
+      });
       expect(allAvail.movies[0]?.earliestAvailableUntil).toBe(inTwentyDays.toISOString());
       expect(allAvail.movies[0]?.searchHref).toBe("/search?type=movies&q=Snapshot%20Film");
+      expect(allAvail.movies[0]?.matchExplainHref).toBe("/logs?tab=match&kind=movie&tmdbId=555");
+
+      // 5c. F2.1: Per-episode availability classifies ad_or_ov_only, not_found & exact YouTube bindings in-memory
+      const { computeSeriesEpisodeAvailability } =
+        await import("@/orchestration/episode-availability");
+      const adUrl = "https://cdn.example/zdf/snapshot-serie-s01e02-ad.mp4";
+      await saveStoredEnrichment(adUrl, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: true,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        width: 1280,
+        height: 720,
+      });
+      const { getStoredEnrichments, urlIdentityHash } =
+        await import("../../src/sources/enrichment-store");
+      const epEnrichmentMap = await getStoredEnrichments([adUrl]);
+      const epBreakdown = computeSeriesEpisodeAvailability(
+        9001,
+        [
+          { seasonNumber: 1, episodeNumber: 2, title: "Zweite Folge", airDate: "2026-01-17" },
+          { seasonNumber: 1, episodeNumber: 3, title: "YouTube Folge", airDate: "2026-01-24" },
+          { seasonNumber: 1, episodeNumber: 4, title: "Fehlende Folge", airDate: "2026-01-31" },
+        ],
+        [
+          {
+            channel: "ZDF",
+            topic: "Snapshot Serie",
+            title: "Snapshot Serie S01E02 (Audiodeskription)",
+            description: "",
+            duration: 2700,
+            size: 100,
+            filmlisteTimestamp: Math.floor(now.getTime() / 1000),
+            url_website: "https://www.zdf.de/video/s01e02",
+            url_video: adUrl,
+            url_video_hd: "",
+            url_video_low: "",
+          },
+          {
+            channel: "YouTube",
+            topic: "Snapshot Serie",
+            title: "Unnumbered Upload",
+            description: "",
+            duration: 2700,
+            size: 0,
+            filmlisteTimestamp: Math.floor(now.getTime() / 1000),
+            url_website: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            url_video: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            url_video_hd: "",
+            url_video_low: "",
+            sourceProviderId: "youtube",
+            sourceRef: {
+              version: 1,
+              family: "youtube",
+              videoId: "dQw4w9WgXcQ",
+              channelId: "UC1234567890123456789012",
+              playlistId: "PL1234567890123456",
+              mappingRevision: "a".repeat(64),
+              programme: { kind: "series", targetId: 9001, season: 1, episode: 3 },
+              originalTitle: "Unnumbered Upload",
+              selection: {
+                videoFormat: "137",
+                audioFormat: "140",
+                audioTrack: "de",
+                language: "de",
+                width: 1920,
+                height: 1080,
+                duration: 2700,
+              },
+            },
+          },
+        ],
+        (matched) => {
+          if (matched.length === 0) {
+            return { status: "not_found", badges: [], earliestAvailableUntil: null };
+          }
+          const isAdOnly = matched.every((m) => {
+            const row = epEnrichmentMap.get(urlIdentityHash(m.url_video));
+            return Boolean(row?.audioDescription);
+          });
+          return {
+            status: isAdOnly ? "ad_or_ov_only" : "available",
+            badges: matched.map((m) => ({
+              source: m.sourceProviderId === "youtube" ? "YouTube" : m.channel,
+              sourceModule: m.sourceProviderId === "youtube" ? "youtube" : "zdf",
+              resolution: null,
+              audioLanguage: "de",
+              adOrOvOnly: isAdOnly,
+              availableUntil: null,
+              label: m.sourceProviderId === "youtube" ? "YouTube DE" : "ZDF nur AD",
+              url: m.url_video,
+            })),
+            earliestAvailableUntil: null,
+          };
+        }
+      );
+      expect(epBreakdown.map((e) => [e.episodeNumber, e.status])).toEqual([
+        [2, "ad_or_ov_only"],
+        [3, "available"],
+        [4, "not_found"],
+      ]);
+      expect(epBreakdown[1].matchExplainHref).toBe(
+        "/logs?tab=match&kind=series&tvdbId=9001&season=1&episode=3"
+      );
 
       const expiring7 = await computeInventoryAvailability({
         store: fakeStore,

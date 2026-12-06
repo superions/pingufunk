@@ -76,7 +76,10 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        und streng schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
        `POST /api/diagnostics/match-explain`, Tab _Match-Diagnose_ auf `/logs`).
      - Ablauf-Radar (`availableUntil`, `earliestAvailableUntil`, `expiringSoonCount`,
-       `GET /api/inventory?expiringWithinDays=1..90`) in `/shows` und `/` sowie
+       `GET /api/inventory?expiringWithinDays=1..90`) in `/shows` und `/` inkl.
+       aufklappbarer Episoden-Verfügbarkeit (`src/orchestration/episode-availability.ts`,
+       `src/app/shows/wanted-series-table.tsx`) und 1-Klick-Deep-Link
+       (`matchExplainHref`) in den Dry-Run-Match-Debugger auf `/logs` sowie
        konsolidierte Navigation (`/movies` leitet schlank auf `/search?type=movies` um).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und

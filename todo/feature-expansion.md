@@ -381,7 +381,7 @@ Desktop-Web-UI nutzbar machen — Episoden-Drilldown & 1-Klick-Match-Diagnose,
 reichhaltige Suche, vollwertiger Ruleset-Editor mit Live-Test und sichere
 Bulk-Aktionen in der Download-History.
 
-- [ ] **F2.1 — `/shows`: Aufklappbare Episoden-Ebene pro Serie & 1-Klick-Deep-Link in die Match-Diagnose.**
+- [x] **F2.1 — `/shows`: Aufklappbare Episoden-Ebene pro Serie & 1-Klick-Deep-Link in die Match-Diagnose.** _(Umgesetzt: `src/orchestration/episode-availability.ts`, `src/orchestration/availability.ts`, `src/app/shows/wanted-series-table.tsx`, `src/app/shows/page.tsx`, `src/app/logs/page.tsx`, `src/app/logs/match-debugger.tsx`, `test-matrix/domains/metadata-inventory.json`, `tests/integration/metadata-inventory-runtime.test.ts`, `docs/architecture.md`; `pf check`, `fast`/`contract`, `database.postgresql`, `pf build` sowie Desktop-Visual-QA auf `/shows` → `/logs` mit 0 Konsolen-/Netzwerkfehlern grün.)_
 
   - **Voraussetzung:** keine (profitiert von Ablaufdaten aus `F1.2`/`F1.3`).
   - **Owner:** `src/orchestration/availability.ts`,

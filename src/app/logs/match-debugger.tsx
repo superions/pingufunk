@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Play, CheckCircle2, XCircle } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,7 +16,18 @@ interface InventoryQuickOption {
   label: string;
 }
 
-export function MatchDebugger() {
+export interface MatchDebuggerInitialTarget {
+  kind: "series" | "movie";
+  id: number;
+  season?: number;
+  episode?: number;
+}
+
+interface MatchDebuggerProps {
+  initialTarget?: MatchDebuggerInitialTarget | null;
+}
+
+export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
   const [kind, setKind] = useState<"series" | "movie">("series");
   const [idInput, setIdInput] = useState("");
   const [seasonInput, setSeasonInput] = useState("");
@@ -25,6 +36,7 @@ export function MatchDebugger() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<MatchExplainResult | null>(null);
+  const autoRanKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -65,57 +77,87 @@ export function MatchDebugger() {
     setEpisodeInput("");
   };
 
+  const executeExplain = useCallback(
+    async (
+      targetKind: "series" | "movie",
+      rawId: string,
+      rawSeason: string,
+      rawEpisode: string
+    ) => {
+      const numericId = Number.parseInt(rawId.trim(), 10);
+      if (!Number.isInteger(numericId) || numericId <= 0) {
+        setError(
+          `Bitte eine gültige positive ${targetKind === "series" ? "TVDB" : "TMDB"}-ID eingeben.`
+        );
+        return;
+      }
+
+      const body: Record<string, unknown> =
+        targetKind === "series"
+          ? { kind: "series", tvdbId: numericId }
+          : { kind: "movie", tmdbId: numericId };
+
+      if (targetKind === "series") {
+        if (rawSeason.trim() !== "") {
+          const season = Number.parseInt(rawSeason.trim(), 10);
+          if (!Number.isInteger(season) || season < 0) {
+            setError("Staffel muss eine ganze Zahl ≥ 0 sein.");
+            return;
+          }
+          body.season = season;
+        }
+        if (rawEpisode.trim() !== "") {
+          const episode = Number.parseInt(rawEpisode.trim(), 10);
+          if (!Number.isInteger(episode) || episode < 0) {
+            setError("Episode muss eine ganze Zahl ≥ 0 sein.");
+            return;
+          }
+          body.episode = episode;
+        }
+      }
+
+      setRunning(true);
+      setError(null);
+      try {
+        const response = await fetch("/api/diagnostics/match-explain", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || `HTTP ${response.status}`);
+        }
+        setResult(data as MatchExplainResult);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Match-Diagnose fehlgeschlagen.");
+        setResult(null);
+      } finally {
+        setRunning(false);
+      }
+    },
+    []
+  );
+
+  // One-shot auto-run when opened via deep-link from /shows (read-only dry-run).
+  useEffect(() => {
+    if (!initialTarget) return;
+    const key = JSON.stringify(initialTarget);
+    if (autoRanKeyRef.current === key) return;
+    autoRanKeyRef.current = key;
+    const idStr = String(initialTarget.id);
+    const seasonStr = initialTarget.season !== undefined ? String(initialTarget.season) : "";
+    const episodeStr = initialTarget.episode !== undefined ? String(initialTarget.episode) : "";
+    setKind(initialTarget.kind);
+    setIdInput(idStr);
+    setSeasonInput(seasonStr);
+    setEpisodeInput(episodeStr);
+    void executeExplain(initialTarget.kind, idStr, seasonStr, episodeStr);
+  }, [initialTarget, executeExplain]);
+
   const runExplain = async (event: React.FormEvent) => {
     event.preventDefault();
-    const numericId = Number.parseInt(idInput.trim(), 10);
-    if (!Number.isInteger(numericId) || numericId <= 0) {
-      setError(`Bitte eine gültige positive ${kind === "series" ? "TVDB" : "TMDB"}-ID eingeben.`);
-      return;
-    }
-
-    const body: Record<string, unknown> =
-      kind === "series"
-        ? { kind: "series", tvdbId: numericId }
-        : { kind: "movie", tmdbId: numericId };
-
-    if (kind === "series") {
-      if (seasonInput.trim() !== "") {
-        const season = Number.parseInt(seasonInput.trim(), 10);
-        if (!Number.isInteger(season) || season < 0) {
-          setError("Staffel muss eine ganze Zahl ≥ 0 sein.");
-          return;
-        }
-        body.season = season;
-      }
-      if (episodeInput.trim() !== "") {
-        const episode = Number.parseInt(episodeInput.trim(), 10);
-        if (!Number.isInteger(episode) || episode < 0) {
-          setError("Episode muss eine ganze Zahl ≥ 0 sein.");
-          return;
-        }
-        body.episode = episode;
-      }
-    }
-
-    setRunning(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/diagnostics/match-explain", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || `HTTP ${response.status}`);
-      }
-      setResult(data as MatchExplainResult);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Match-Diagnose fehlgeschlagen.");
-      setResult(null);
-    } finally {
-      setRunning(false);
-    }
+    await executeExplain(kind, idInput, seasonInput, episodeInput);
   };
 
   return (

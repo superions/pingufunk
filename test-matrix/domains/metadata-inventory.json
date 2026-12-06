@@ -43,6 +43,7 @@
         "src/metadata/**",
         "src/inventory/**",
         "src/orchestration/availability.ts",
+        "src/orchestration/episode-availability.ts",
         "src/app/api/inventory/**",
         "src/app/api/shows/**",
         "data/**",

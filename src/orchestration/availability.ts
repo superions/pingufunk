@@ -9,6 +9,13 @@ import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-stor
 import { youtubeSearchAdapter } from "@/orchestration/youtube/search";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
 import type { ApiResultItem } from "@/types";
+import {
+  buildMatchExplainHref,
+  computeSeriesEpisodeAvailability,
+  type WantedEpisodeAvailability,
+} from "./episode-availability";
+
+export type { WantedEpisodeAvailability };
 
 export interface SourceAvailabilityBadge {
   source: string;
@@ -32,10 +39,12 @@ export interface WantedSeriesAvailability {
     title: string;
     airDate: string | null;
   }>;
+  episodes: WantedEpisodeAvailability[];
   status: "available" | "ad_or_ov_only" | "not_found";
   earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
+  matchExplainHref: string;
   syncedAt: string;
 }
 
@@ -49,6 +58,7 @@ export interface WantedMovieAvailability {
   earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
+  matchExplainHref: string;
   syncedAt: string;
 }
 
@@ -325,10 +335,17 @@ export async function computeInventoryAvailability(options?: {
 
   const allSeriesResults: WantedSeriesAvailability[] = [];
   for (const [tvdbId, group] of seriesGroups) {
+    const candidates = seriesCandidates.get(tvdbId) ?? [];
     const { status, badges, earliestAvailableUntil } = buildSourceBadges(
-      seriesCandidates.get(tvdbId) ?? [],
+      candidates,
       enrichmentMap,
       nowMs
+    );
+    const episodes = computeSeriesEpisodeAvailability(
+      tvdbId,
+      group.episodes,
+      candidates,
+      (matchedItems) => buildSourceBadges(matchedItems, enrichmentMap, nowMs)
     );
     allSeriesResults.push({
       kind: "series",
@@ -336,10 +353,12 @@ export async function computeInventoryAvailability(options?: {
       title: group.title,
       missingEpisodeCount: group.episodes.length,
       sampleEpisodes: group.episodes.slice(0, 5),
+      episodes,
       status,
       earliestAvailableUntil,
       sources: badges,
       searchHref: `/search?q=${encodeURIComponent(group.title)}`,
+      matchExplainHref: buildMatchExplainHref({ kind: "series", tvdbId }),
       syncedAt: group.syncedAt.toISOString(),
     });
   }
@@ -361,6 +380,7 @@ export async function computeInventoryAvailability(options?: {
       earliestAvailableUntil,
       sources: badges,
       searchHref: `/search?type=movies&q=${encodeURIComponent(movie.title)}`,
+      matchExplainHref: buildMatchExplainHref({ kind: "movie", tmdbId: movie.tmdbId }),
       syncedAt: movie.syncedAt.toISOString(),
     });
   }
