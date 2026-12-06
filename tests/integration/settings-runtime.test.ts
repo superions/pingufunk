@@ -705,6 +705,264 @@ for (const provider of backends) {
       await new Promise<void>((resolve) => webhookServer.close(() => resolve()));
     }
 
+    // --- F2.3: Hardened /api/rulesets CRUD + zero-write /api/rulesets/test dry-run ---
+    const {
+      GET: getRulesetsRoute,
+      POST: postRulesetsRoute,
+      DELETE: deleteRulesetsRoute,
+    } = await import("../../src/app/api/rulesets/route");
+    const { POST: testRulesetRoute } = await import("../../src/app/api/rulesets/test/route");
+    const { getCatalogueStore, resetCatalogueStore } = await import("@/catalogue/store");
+
+    await getCatalogueStore().replaceAll(
+      [
+        {
+          id: "rs-test-1",
+          channel: "ARD",
+          topic: "Krimi Test",
+          title: "Krimi Test S02E05 - Der Fall",
+          description: "",
+          duration: 2700,
+          size: 500_000_000,
+          broadcastAt: 1_760_000_000,
+          catalogueUpdatedAt: 1_760_000_000,
+          urlWebsite: "https://www.ardmediathek.de/video/test1",
+          urlVideo: "https://cdn.example.invalid/ard/krimi-1.mp4",
+          urlVideoHd: "",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: true,
+        },
+        {
+          id: "rs-test-2",
+          channel: "ZDF",
+          topic: "Krimi Test",
+          title: "Krimi Test Trailer",
+          description: "",
+          duration: 90,
+          size: 10_000_000,
+          broadcastAt: 1_760_000_000,
+          catalogueUpdatedAt: 1_760_000_000,
+          urlWebsite: "https://www.zdf.de/video/test2",
+          urlVideo: "https://cdn.example.invalid/zdf/krimi-2.mp4",
+          urlVideoHd: "",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: true,
+        },
+      ],
+      { syncedAt: new Date("2026-10-08T10:00:00Z") }
+    );
+
+    const makeRulesetReq = (
+      url: string,
+      method: string,
+      body?: unknown,
+      origin = "http://localhost:3000"
+    ) =>
+      new NextRequest(url, {
+        method,
+        headers: {
+          Host: "localhost:3000",
+          Origin: origin,
+          ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    // Reject broken regex, ReDoS nested quantifier, invalid strategy, and CSRF cross-origin
+    expect(
+      (
+        await postRulesetsRoute(
+          makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+            topic: "Krimi Test",
+            tvdbId: 777111,
+            showName: "Krimi Test",
+            matchingStrategy: "SeasonAndEpisodeNumber",
+            seasonRegex: "(unclosed",
+            episodeRegex: "E(\\d+)",
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await postRulesetsRoute(
+          makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+            topic: "Krimi Test",
+            tvdbId: 777111,
+            showName: "Krimi Test",
+            matchingStrategy: "SeasonAndEpisodeNumber",
+            seasonRegex: "(a+)+",
+            episodeRegex: "E(\\d+)",
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await postRulesetsRoute(
+          makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+            topic: "Krimi Test",
+            tvdbId: 777111,
+            showName: "Krimi Test",
+            matchingStrategy: "InvalidStrategy",
+          })
+        )
+      ).status
+    ).toBe(400);
+    expect(
+      (
+        await postRulesetsRoute(
+          makeRulesetReq(
+            "http://localhost:3000/api/rulesets",
+            "POST",
+            {
+              topic: "Krimi Test",
+              tvdbId: 777111,
+              showName: "Krimi Test",
+              matchingStrategy: "SeasonAndEpisodeNumber",
+            },
+            "https://evil.example"
+          )
+        )
+      ).status
+    ).toBe(403);
+
+    // Create -> 201, duplicate (tvdbId, topic) -> 409, unknown id -> 404
+    const createRes = await postRulesetsRoute(
+      makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+        topic: "Krimi Test",
+        tvdbId: 777111,
+        showName: "Krimi Test",
+        germanName: "Krimi Test DE",
+        matchingStrategy: "SeasonAndEpisodeNumber",
+        seasonRegex: "S(\\d+)",
+        episodeRegex: "E(\\d+)",
+        filters: [{ attribute: "duration", type: "GreaterThan", value: 10 }],
+        titleRegexRules: [],
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const createdRuleset = (await createRes.json()) as { id: string; matchingStrategy: string };
+
+    const dupRes = await postRulesetsRoute(
+      makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+        topic: "Krimi Test",
+        tvdbId: 777111,
+        showName: "Krimi Test",
+        matchingStrategy: "SeasonAndEpisodeNumber",
+      })
+    );
+    expect(dupRes.status).toBe(409);
+
+    const missingUpdateRes = await postRulesetsRoute(
+      makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+        id: "non-existent-ruleset-id",
+        topic: "Krimi Test",
+        tvdbId: 777111,
+        showName: "Krimi Test",
+        matchingStrategy: "ByAbsoluteEpisodeNumber",
+        episodeRegex: "E(\\d+)",
+      })
+    );
+    expect(missingUpdateRes.status).toBe(404);
+
+    // Update to ByAbsoluteEpisodeNumber -> 200
+    const updateRes = await postRulesetsRoute(
+      makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+        id: createdRuleset.id,
+        topic: "Krimi Test",
+        tvdbId: 777111,
+        showName: "Krimi Test",
+        matchingStrategy: "ByAbsoluteEpisodeNumber",
+        episodeRegex: "E(\\d+)",
+        filters: [{ attribute: "duration", type: "GreaterThan", value: 10 }],
+      })
+    );
+    expect(updateRes.status).toBe(200);
+    const listed = (await (await getRulesetsRoute()).json()) as Array<{
+      id: string;
+      matchingStrategy: string;
+    }>;
+    expect(listed.find((r) => r.id === createdRuleset.id)?.matchingStrategy).toBe(
+      "ByAbsoluteEpisodeNumber"
+    );
+
+    // Maintenance mode: POST/DELETE rulesets -> 503, while POST /api/rulesets/test STILL runs (0 writes!)
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+    expect(
+      (
+        await postRulesetsRoute(
+          makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
+            topic: "Maint",
+            tvdbId: 777112,
+            showName: "Maint",
+            matchingStrategy: "ItemTitleExact",
+          })
+        )
+      ).status
+    ).toBe(503);
+    expect(
+      (
+        await deleteRulesetsRoute(
+          makeRulesetReq(
+            `http://localhost:3000/api/rulesets?id=${encodeURIComponent(createdRuleset.id)}`,
+            "DELETE"
+          )
+        )
+      ).status
+    ).toBe(503);
+
+    const rulesetDryRunRes = await testRulesetRoute(
+      makeRulesetReq("http://localhost:3000/api/rulesets/test", "POST", {
+        topic: "Krimi Test",
+        matchingStrategy: "SeasonAndEpisodeNumber",
+        seasonRegex: "S(\\d+)",
+        episodeRegex: "E(\\d+)",
+        filters: [{ attribute: "duration", type: "GreaterThan", value: 10 }],
+        titleRegexRules: [],
+      })
+    );
+    expect(rulesetDryRunRes.status).toBe(200);
+    const rulesetDryRunBody = (await rulesetDryRunRes.json()) as {
+      totalEvaluated: number;
+      matchedCount: number;
+      rejectedCount: number;
+      candidates: Array<{ matched: boolean; season: number | null; episode: number | null }>;
+    };
+    expect(rulesetDryRunBody.totalEvaluated).toBe(2);
+    expect(rulesetDryRunBody.matchedCount).toBe(1);
+    expect(rulesetDryRunBody.rejectedCount).toBe(1);
+    expect(rulesetDryRunBody.candidates.find((c) => c.matched)).toMatchObject({
+      season: 2,
+      episode: 5,
+    });
+
+    // Re-enable writes -> delete created ruleset -> 200, second delete -> 404
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    expect(
+      (
+        await deleteRulesetsRoute(
+          makeRulesetReq(
+            `http://localhost:3000/api/rulesets?id=${encodeURIComponent(createdRuleset.id)}`,
+            "DELETE"
+          )
+        )
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await deleteRulesetsRoute(
+          makeRulesetReq(
+            `http://localhost:3000/api/rulesets?id=${encodeURIComponent(createdRuleset.id)}`,
+            "DELETE"
+          )
+        )
+      ).status
+    ).toBe(404);
+    await resetCatalogueStore();
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();

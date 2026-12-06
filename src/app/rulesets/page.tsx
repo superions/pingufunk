@@ -23,30 +23,24 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { RefreshCw, Search, Settings2, Trash2, ExternalLink } from "lucide-react";
-
-interface Ruleset {
-  id: string;
-  topic: string;
-  tvdbId: number;
-  showName: string;
-  germanName: string | null;
-  matchingStrategy: string;
-  filters: string;
-  episodeRegex: string;
-  seasonRegex: string;
-  titleRegexRules: string;
-  createdAt: string;
-  updatedAt: string;
-}
+import { RefreshCw, Search, Settings2, Trash2, ExternalLink, Pencil, Plus } from "lucide-react";
+import { RulesetEditorDialog, STRATEGY_LABELS, type RulesetRecord } from "./ruleset-editor-dialog";
+import type { CanonicalMatchingStrategy } from "@/matching/ruleset-eval";
 
 export default function RulesetsPage() {
-  const [rulesets, setRulesets] = useState<Ruleset[]>([]);
-  const [filteredRulesets, setFilteredRulesets] = useState<Ruleset[]>([]);
+  const [rulesets, setRulesets] = useState<RulesetRecord[]>([]);
+  const [filteredRulesets, setFilteredRulesets] = useState<RulesetRecord[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; ruleset: Ruleset | null }>({
+  const [editorState, setEditorState] = useState<{ open: boolean; ruleset: RulesetRecord | null }>({
+    open: false,
+    ruleset: null,
+  });
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    show: boolean;
+    ruleset: RulesetRecord | null;
+  }>({
     show: false,
     ruleset: null,
   });
@@ -55,7 +49,7 @@ export default function RulesetsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/rulesets");
+      const res = await fetch("/api/rulesets", { cache: "no-store" });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
@@ -109,30 +103,38 @@ export default function RulesetsPage() {
   };
 
   const getStrategyBadge = (strategy: string) => {
-    switch (strategy) {
-      case "SeasonAndEpisodeNumber":
-        return <Badge variant="outline">S+E Nummer</Badge>;
-      case "TitleMatch":
-        return <Badge variant="secondary">Titel Match</Badge>;
-      case "DateBased":
-        return <Badge>Datum</Badge>;
-      default:
-        return <Badge variant="outline">{strategy}</Badge>;
+    const normalized = strategy === "ByAirDate" ? "ItemTitleEqualsAirdate" : strategy;
+    if (normalized in STRATEGY_LABELS) {
+      const variant =
+        normalized === "SeasonAndEpisodeNumber" || normalized === "ByAbsoluteEpisodeNumber"
+          ? "outline"
+          : normalized === "ItemTitleEqualsAirdate"
+            ? "default"
+            : "secondary";
+      return (
+        <Badge variant={variant}>{STRATEGY_LABELS[normalized as CanonicalMatchingStrategy]}</Badge>
+      );
     }
+    return <Badge variant="outline">{strategy}</Badge>;
   };
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Rulesets</h1>
           <p className="text-muted-foreground text-sm">Matching-Regeln für Shows</p>
         </div>
-        <Button variant="outline" onClick={() => void fetchRulesets()} disabled={isLoading}>
-          <RefreshCw className="w-4 h-4 mr-2" />
-          Aktualisieren
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button onClick={() => setEditorState({ open: true, ruleset: null })}>
+            <Plus className="w-4 h-4 mr-2" />
+            Neues Ruleset
+          </Button>
+          <Button variant="outline" onClick={() => void fetchRulesets()} disabled={isLoading}>
+            <RefreshCw className="w-4 h-4 mr-2" />
+            Aktualisieren
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -141,7 +143,6 @@ export default function RulesetsPage() {
         </p>
       )}
 
-      {/* Search */}
       <Card>
         <CardContent className="p-4">
           <div className="relative">
@@ -156,7 +157,6 @@ export default function RulesetsPage() {
         </CardContent>
       </Card>
 
-      {/* Rulesets Table */}
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
@@ -170,7 +170,7 @@ export default function RulesetsPage() {
           ) : !error && filteredRulesets.length === 0 ? (
             <p className="text-muted-foreground text-center py-8">
               {rulesets.length === 0
-                ? "Keine Rulesets vorhanden. Rulesets werden automatisch generiert wenn Sonarr nach Shows sucht."
+                ? "Keine Rulesets vorhanden. Lege ein neues Ruleset an oder lasse Sonarr nach Shows suchen."
                 : "Keine Rulesets gefunden für diese Suche."}
             </p>
           ) : (
@@ -183,7 +183,7 @@ export default function RulesetsPage() {
                     <TableHead>TVDB ID</TableHead>
                     <TableHead>Strategie</TableHead>
                     <TableHead>Aktualisiert</TableHead>
-                    <TableHead className="w-24">Aktionen</TableHead>
+                    <TableHead className="w-28 text-right">Aktionen</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -218,15 +218,27 @@ export default function RulesetsPage() {
                           year: "numeric",
                         })}
                       </TableCell>
-                      <TableCell>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => setDeleteConfirm({ show: true, ruleset: rs })}
-                          title="Löschen"
-                        >
-                          <Trash2 className="w-4 h-4 text-destructive" />
-                        </Button>
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setEditorState({ open: true, ruleset: rs })}
+                            title="Bearbeiten"
+                            aria-label={`Ruleset ${rs.topic} bearbeiten`}
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => setDeleteConfirm({ show: true, ruleset: rs })}
+                            title="Löschen"
+                            aria-label={`Ruleset ${rs.topic} löschen`}
+                          >
+                            <Trash2 className="w-4 h-4 text-destructive" />
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -237,7 +249,13 @@ export default function RulesetsPage() {
         </CardContent>
       </Card>
 
-      {/* Delete Confirmation Dialog */}
+      <RulesetEditorDialog
+        open={editorState.open}
+        initial={editorState.ruleset}
+        onClose={() => setEditorState({ open: false, ruleset: null })}
+        onSaved={fetchRulesets}
+      />
+
       <AlertDialog
         open={deleteConfirm.show}
         onOpenChange={(open) => !open && setDeleteConfirm({ show: false, ruleset: null })}

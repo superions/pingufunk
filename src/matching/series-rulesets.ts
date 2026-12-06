@@ -20,114 +20,27 @@ import {
   getRulesetsForTopicAndTvdbId,
 } from "@/matching/rulesets";
 import { getBaseSeriesMetadata } from "@/metadata";
+import { buildTitleFromRegexRules, extractValueUsingRegex, filterMatches } from "./ruleset-eval";
 import {
   findEpisodeByAirDate,
   findEpisodeBySeasonAndNumber,
   type ApiResultItem,
   type Filter,
   type MatchedEpisodeInfo,
-  type MatchType,
   type Ruleset,
-  type TitleRegexRule,
-  type TitleRegexRuleType,
   type TvdbData,
   type TvdbEpisode,
 } from "@/types";
 
-function getFieldValue(item: ApiResultItem, fieldName: string): string {
-  switch (fieldName) {
-    case "channel":
-      return item.channel;
-    case "topic":
-      return item.topic;
-    case "title":
-      return item.title;
-    case "description":
-      return item.description;
-    case "timestamp":
-      return item.filmlisteTimestamp.toString();
-    case "duration":
-      return item.duration.toString();
-    case "size":
-      return item.size.toString();
-    case "url_website":
-      return item.url_website;
-    case "url_video":
-      return item.url_video;
-    case "url_video_low":
-      return item.url_video_low;
-    case "url_video_hd":
-      return item.url_video_hd;
-    default:
-      return "";
-  }
-}
-
-function filterMatches(item: ApiResultItem, filter: Filter): boolean {
-  const attributeValue = getFieldValue(item, filter.attribute);
-  const filterValue = String(filter.value);
-  switch (filter.type) {
-    case "ExactMatch" as MatchType:
-      return attributeValue.toLowerCase() === filterValue.toLowerCase();
-    case "Contains" as MatchType:
-      return attributeValue.toLowerCase().includes(filterValue.toLowerCase());
-    case "Regex" as MatchType:
-      try {
-        return new RegExp(filterValue).test(attributeValue);
-      } catch {
-        return false;
-      }
-    case "GreaterThan" as MatchType: {
-      const attrNum = parseFloat(attributeValue);
-      const filterNum = parseFloat(filterValue);
-      return !isNaN(attrNum) && !isNaN(filterNum) && attrNum > filterNum * 60;
-    }
-    case "LessThan" as MatchType: {
-      const attrNum = parseFloat(attributeValue);
-      const filterNum = parseFloat(filterValue);
-      return !isNaN(attrNum) && !isNaN(filterNum) && attrNum < filterNum * 60;
-    }
-    default:
-      return false;
-  }
-}
-
-function extractValueUsingRegex(item: ApiResultItem, pattern: string | null): string | null {
-  if (!pattern) return null;
-  const fieldValue = getFieldValue(item, "title");
-  if (!fieldValue) return null;
-  try {
-    const match = fieldValue.match(pattern);
-    return match && match.length > 1 ? match[1] : null;
-  } catch {
-    return null;
-  }
-}
-
-function buildTitleFromRegexRules(item: ApiResultItem, rulesJson: string): string | null {
-  let rules: TitleRegexRule[];
-  try {
-    rules = JSON.parse(rulesJson);
-  } catch {
-    return null;
-  }
-  const parts: string[] = [];
-  for (const rule of rules) {
-    if (rule.type === ("static" as TitleRegexRuleType)) {
-      if (rule.value) parts.push(rule.value);
-    } else if (rule.type === ("regex" as TitleRegexRuleType)) {
-      if (!rule.field || !rule.pattern) continue;
-      const fieldValue = getFieldValue(item, rule.field);
-      if (!fieldValue) continue;
-      try {
-        const match = fieldValue.match(rule.pattern);
-        if (match) parts.push(match.length > 1 ? match[1] : match[0]);
-      } catch {
-        /* Invalid regex rule is ignored safely. */
-      }
-    }
-  }
-  return parts.length > 0 ? parts.join("") : null;
+function findEpisodeByAbsoluteNumber(
+  tvdbData: TvdbData,
+  absoluteNumber: number
+): TvdbEpisode | null {
+  if (!Number.isInteger(absoluteNumber) || absoluteNumber <= 0) return null;
+  const ordered = tvdbData.episodes
+    .filter((ep) => ep.seasonNumber > 0 && ep.episodeNumber > 0)
+    .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber);
+  return ordered[absoluteNumber - 1] ?? null;
 }
 
 function normalizeForComparison(str: string): string {
@@ -221,6 +134,16 @@ function matchItemAgainstRuleset(
       }
       return null;
     }
+    case "ByAbsoluteEpisodeNumber": {
+      const episodeStr = extractValueUsingRegex(item, ruleset.episodeRegex);
+      if (episodeStr) {
+        const abs = parseInt(episodeStr, 10);
+        if (!isNaN(abs)) {
+          return findEpisodeByAbsoluteNumber(tvdbData, abs);
+        }
+      }
+      return null;
+    }
     case "ItemTitleExact":
     case "ItemTitleIncludes":
     case "ItemTitleEqualsAirdate": {
@@ -228,8 +151,8 @@ function matchItemAgainstRuleset(
       if (ruleset.matchingStrategy === "ItemTitleEqualsAirdate") {
         const parsed = parseGermanDate(extracted);
         if (parsed) return findEpisodeByAirDate(tvdbData, parsed) ?? null;
-        const epoch = sourceEpoch(item);
-        return epoch !== null && epoch !== undefined
+        const epoch = sourceEpoch(item.filmlisteTimestamp);
+        return epoch !== undefined
           ? (findEpisodeByAirDate(tvdbData, new Date(epoch * 1000)) ?? null)
           : null;
       }

@@ -109,4 +109,59 @@ describe("config-backup (pingufunk_config_v1)", () => {
     expect(diff.rulesetsAdded).toBe(1);
     expect(diff.rulesetsUpdated).toBe(0);
   });
+
+  it("roundtrips all 5 canonical MatchingStrategy values and normalizes legacy ByAirDate", () => {
+    const strategies = [
+      "SeasonAndEpisodeNumber",
+      "ItemTitleExact",
+      "ItemTitleIncludes",
+      "ItemTitleEqualsAirdate",
+      "ByAbsoluteEpisodeNumber",
+    ] as const;
+
+    const exported = buildConfigBackupExport({
+      configRows: [],
+      rulesets: strategies.map((matchingStrategy, idx) => ({
+        topic: `Topic ${idx + 1}`,
+        tvdbId: 1000 + idx,
+        showName: `Show ${idx + 1}`,
+        germanName: null,
+        matchingStrategy,
+        filters: "[]",
+        episodeRegex: "E(\\d+)",
+        seasonRegex: "S(\\d+)",
+        titleRegexRules: "[]",
+      })),
+    });
+
+    const parsed = parseConfigBackup(exported);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.rulesets.map((r) => r.matchingStrategy)).toEqual([...strategies]);
+
+    // Historical "ByAirDate" normalizes cleanly to "ItemTitleEqualsAirdate" on import
+    const legacy = parseConfigBackup({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {},
+      rulesets: [
+        {
+          topic: "Heute Show",
+          tvdbId: 251351,
+          showName: "heute-show",
+          germanName: "heute-show",
+          matchingStrategy: "ByAirDate",
+          filters: "[]",
+          episodeRegex: "",
+          seasonRegex: "",
+          titleRegexRules: "[]",
+        },
+      ],
+      youtube: null,
+    });
+    expect(legacy.ok).toBe(true);
+    if (legacy.ok) {
+      expect(legacy.data.rulesets[0].matchingStrategy).toBe("ItemTitleEqualsAirdate");
+    }
+  });
 });

@@ -87,6 +87,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        `channel`-Filter inkl. `channels[]`-Übersicht und erlaubt eine explizite
        Ziel-Kategorie-Auswahl für manuelle Downloads (`movies`/`tv`/`default` +
        benutzerdefinierte Kategorien).
+     - Interaktiver Ruleset-Editor (`/rulesets`, `POST/DELETE /api/rulesets`,
+       schreibfreier Katalog-Dry-Run `POST /api/rulesets/test`) mit geteilter
+       Filter-/Regex-Evaluation (`src/matching/ruleset-eval.ts`), ReDoS-Schutz
+       (Längenlimit 512, keine verschachtelten Quantifier) und durchgängiger
+       Angleichung aller 5 kanonischen `MatchingStrategy`-Werte inkl.
+       `config-backup.ts`-Roundtrip.
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube}.ts`,

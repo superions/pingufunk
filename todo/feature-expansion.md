@@ -479,7 +479,7 @@ Bulk-Aktionen in der Download-History.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F2.3 — `/rulesets`: Interaktiver Ruleset-Editor, Neuanlage, Strategie-Angleichung & Katalog-Dry-Run.**
+- [x] **F2.3 — `/rulesets`: Interaktiver Ruleset-Editor, Neuanlage, Strategie-Angleichung & Katalog-Dry-Run.** _(Umgesetzt: `src/matching/ruleset-eval.ts`, `src/matching/series-rulesets.ts`, `src/lib/config-backup.ts`, `src/lib/config-backup.test.ts`, `src/app/api/rulesets/route.ts`, `src/app/api/rulesets/test/route.ts`, `src/app/rulesets/ruleset-editor-dialog.tsx`, `src/app/rulesets/page.tsx`, `tests/integration/settings-runtime.test.ts`, `docs/architecture.md`; `pf check`, `fast`/`contract`, `database.postgresql`, `pf build` sowie Desktop-Visual-QA auf `/rulesets` mit 0 Konsolen-/Netzwerkfehlern grün.)_
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/app/api/rulesets/route.ts`,

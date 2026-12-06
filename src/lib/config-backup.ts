@@ -35,12 +35,16 @@ export const configBackupRulesetSchema = z
     tvdbId: z.number().int().positive(),
     showName: z.string().trim().min(1).max(300),
     germanName: z.string().max(300).nullable(),
-    matchingStrategy: z.enum([
-      "SeasonAndEpisodeNumber",
-      "ItemTitleExact",
-      "ItemTitleIncludes",
-      "ByAirDate",
-    ]),
+    matchingStrategy: z
+      .enum([
+        "SeasonAndEpisodeNumber",
+        "ItemTitleExact",
+        "ItemTitleIncludes",
+        "ItemTitleEqualsAirdate",
+        "ByAbsoluteEpisodeNumber",
+        "ByAirDate",
+      ])
+      .transform((value) => (value === "ByAirDate" ? "ItemTitleEqualsAirdate" : value)),
     filters: rulesetJsonArrayString,
     episodeRegex: z.string().max(512),
     seasonRegex: z.string().max(512),
