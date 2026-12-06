@@ -20,5 +20,11 @@ export {
   setQueuePriority,
   triggerDownloadProcessing,
 } from "./queue-mutations";
-export { deleteHistoryItem, deleteHistoryItems, retryDownload } from "./history";
+export {
+  deleteHistoryItem,
+  deleteHistoryItems,
+  deleteHistoryItemsDetailed,
+  retryDownload,
+  retryFailedDownloads,
+} from "./history";
 export { getAvailableCategories, getCategoriesResponse, getConfigResponse } from "./categories";

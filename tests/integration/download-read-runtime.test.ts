@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -298,6 +298,280 @@ for (const provider of backends) {
     } finally {
       await prisma.config.deleteMany({ where: { key: "internal.queue.paused" } });
       await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
+    }
+  }, 30000);
+
+  it(`handles bulk history clear and retry_failed with isolation, CSRF, and maintenance guards on real ${provider}`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-f24-bulk-history-"));
+    let url = `file:${path.join(directory, "database.sqlite")}`;
+    if (provider === "postgresql") {
+      const target = new URL(pgUrl!);
+      target.searchParams.set("schema", "p15_reads");
+      url = target.href;
+    }
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+    vi.resetModules();
+    const { prisma } = await import("@/lib/db");
+    disconnect = () => prisma.$disconnect();
+    const prefix = `f24-${randomUUID()}`;
+    const completedId1 = `${prefix}-completed-1`;
+    const completedId2 = `${prefix}-completed-2`;
+    const completedSharedId = `${prefix}-completed-shared`;
+    const failedOkId = `${prefix}-failed-ok`;
+    const failedCorruptId = `${prefix}-failed-corrupt`;
+    const activeQueuedId = `${prefix}-queued-1`;
+    const retriedIds: string[] = [];
+
+    const completedTitle1 = "Show.S01E01.1080p.WEB.h264-MED";
+    const completedTitle2 = "Show.S01E02.1080p.WEB.h264-MED";
+    const sharedTitle = "Shared.S01E03.1080p.WEB.h264-MED";
+
+    const { jobDirectoryName, safeReleaseName } = await import("@/lib/download-paths");
+    const completedDir1 = path.join(
+      directory,
+      "sonarr",
+      jobDirectoryName(completedTitle1, completedId1)
+    );
+    const completedFile1 = path.join(completedDir1, `${safeReleaseName(completedTitle1)}.mkv`);
+    const completedDir2 = path.join(
+      directory,
+      "sonarr",
+      jobDirectoryName(completedTitle2, completedId2)
+    );
+    const completedFile2 = path.join(completedDir2, `${safeReleaseName(completedTitle2)}.mkv`);
+    const sharedDir = path.join(
+      directory,
+      "sonarr",
+      jobDirectoryName(sharedTitle, completedSharedId)
+    );
+    const sharedFile = path.join(sharedDir, `${safeReleaseName(sharedTitle)}.mkv`);
+    mkdirSync(completedDir1, { recursive: true });
+    mkdirSync(completedDir2, { recursive: true });
+    mkdirSync(sharedDir, { recursive: true });
+    writeFileSync(completedFile1, "synthetic-video-1");
+    writeFileSync(completedFile2, "synthetic-video-2");
+    writeFileSync(sharedFile, "synthetic-shared-video");
+
+    try {
+      await prisma.config.upsert({
+        where: { key: "download.path" },
+        create: { key: "download.path", value: directory },
+        update: { value: directory },
+      });
+
+      const now = new Date("2026-10-08T12:00:00Z");
+      await prisma.download.createMany({
+        data: [
+          {
+            id: completedId1,
+            title: completedTitle1,
+            url: "https://example.invalid/ep1.mp4",
+            category: "sonarr",
+            status: "completed",
+            completedAt: now,
+            filePath: completedFile1,
+          },
+          {
+            id: completedId2,
+            title: completedTitle2,
+            url: "https://example.invalid/ep2.mp4",
+            category: "sonarr",
+            status: "completed",
+            completedAt: now,
+            filePath: completedFile2,
+          },
+          {
+            id: completedSharedId,
+            title: sharedTitle,
+            url: "https://example.invalid/ep3.mp4",
+            category: "sonarr",
+            status: "completed",
+            completedAt: now,
+            filePath: sharedFile,
+          },
+          {
+            id: failedOkId,
+            title: "Show.S01E04.1080p.WEB.h264-MED",
+            url: "https://example.invalid/ep4.mp4",
+            category: "sonarr",
+            status: "failed",
+            completedAt: now,
+            error: "Transient timeout",
+            filePath: sharedFile,
+          },
+          {
+            id: failedCorruptId,
+            title: "Show.S01E05.1080p.WEB.h264-MED",
+            url: "https://example.invalid/ep5.mp4",
+            category: "sonarr",
+            status: "failed",
+            completedAt: now,
+            error: "Corrupt legacy spec",
+            mediaExpectations: "{not-valid-json",
+          },
+          {
+            id: activeQueuedId,
+            title: "Show.S01E06.1080p.WEB.h264-MED",
+            url: "https://example.invalid/ep6.mp4",
+            category: "sonarr",
+            status: "queued",
+          },
+        ],
+      });
+
+      const uiRoute = await import("@/app/api/downloads/route");
+
+      // (b) target: "queue" must reject bulk status filters with 400.
+      const invalidQueueBulk = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", target: "queue", ids: "completed" }),
+        })
+      );
+      expect(invalidQueueBulk.status).toBe(400);
+
+      // Explicit history ID list still returns 404 when no rows match.
+      const missingExplicit = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", target: "history", ids: ["nonexistent-id"] }),
+        })
+      );
+      expect(missingExplicit.status).toBe(404);
+
+      // (e) Cross-origin requests return 403.
+      const csrfBlocked = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://evil.example",
+          },
+          body: JSON.stringify({ action: "delete", target: "history", ids: "completed" }),
+        })
+      );
+      expect(csrfBlocked.status).toBe(403);
+
+      // (e) Maintenance mode returns 503 for both bulk actions.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      const maintDelete = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", target: "history", ids: "completed" }),
+        })
+      );
+      expect(maintDelete.status).toBe(503);
+      const maintRetry = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "retry_failed" }),
+        })
+      );
+      expect(maintRetry.status).toBe(503);
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+      // Shared-file protection during bulk delete with delFiles: true:
+      // completedId1 & completedId2 are deleted (with their files), while completedSharedId
+      // is skipped because failedOkId also references sharedFile.
+      const clearWithFiles = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "delete",
+            target: "history",
+            ids: "completed",
+            delFiles: true,
+          }),
+        })
+      );
+      expect(clearWithFiles.status).toBe(200);
+      expect(await clearWithFiles.json()).toEqual({ status: true, deleted: 2, skipped: 1 });
+      expect(existsSync(completedFile1)).toBe(false);
+      expect(existsSync(completedFile2)).toBe(false);
+      expect(existsSync(sharedFile)).toBe(true);
+      expect(await prisma.download.findUnique({ where: { id: completedSharedId } })).not.toBeNull();
+      expect(await prisma.download.findUnique({ where: { id: failedOkId } })).not.toBeNull();
+      expect(await prisma.download.findUnique({ where: { id: failedCorruptId } })).not.toBeNull();
+      expect(await prisma.download.findUnique({ where: { id: activeQueuedId } })).not.toBeNull();
+
+      // (a) & (c) Bulk clear completed with delFiles: false (default) removes the remaining
+      // completed row while keeping sharedFile on disk, and keeps failed + active queue untouched.
+      const clearKeepFiles = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", target: "history", ids: "completed" }),
+        })
+      );
+      expect(clearKeepFiles.status).toBe(200);
+      expect(await clearKeepFiles.json()).toEqual({ status: true, deleted: 1, skipped: 0 });
+      expect(existsSync(sharedFile)).toBe(true);
+      expect(await prisma.download.findUnique({ where: { id: completedSharedId } })).toBeNull();
+      expect(await prisma.download.findUnique({ where: { id: failedOkId } })).not.toBeNull();
+      expect(await prisma.download.findUnique({ where: { id: activeQueuedId } })).not.toBeNull();
+
+      // Idempotent 200 when bulk status filter matches 0 rows.
+      const clearEmpty = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "delete", target: "history", ids: "completed" }),
+        })
+      );
+      expect(clearEmpty.status).toBe(200);
+      expect(await clearEmpty.json()).toEqual({ status: true, deleted: 0, skipped: 0 });
+
+      // (d) retry_failed re-queues valid failed job and isolates the corrupt legacy row.
+      const retryBulk = await uiRoute.POST(
+        new NextRequest("http://localhost/api/downloads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "retry_failed" }),
+        })
+      );
+      expect(retryBulk.status).toBe(200);
+      const retryBody = (await retryBulk.json()) as {
+        status: boolean;
+        retried: number;
+        skipped: number;
+        nzo_ids: string[];
+      };
+      expect(retryBody.status).toBe(true);
+      expect(retryBody.retried).toBe(1);
+      expect(retryBody.skipped).toBe(1);
+      expect(retryBody.nzo_ids).toHaveLength(1);
+      retriedIds.push(...retryBody.nzo_ids);
+
+      expect(await prisma.download.findUnique({ where: { id: failedOkId } })).toBeNull();
+      const retriedRow = await prisma.download.findUnique({ where: { id: retryBody.nzo_ids[0] } });
+      expect(retriedRow).toMatchObject({
+        title: "Show.S01E04.1080p.WEB.h264-MED",
+        status: "queued",
+        category: "sonarr",
+      });
+      // Corrupt row remains untouched in failed history.
+      expect(await prisma.download.findUnique({ where: { id: failedCorruptId } })).not.toBeNull();
+    } finally {
+      await prisma.download.deleteMany({
+        where: {
+          OR: [{ id: { startsWith: prefix } }, { id: { in: retriedIds } }],
+        },
+      });
     }
   }, 30000);
 }

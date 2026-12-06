@@ -22,7 +22,7 @@ import {
 import {
   addToQueue,
   changeQueueCategory,
-  deleteHistoryItems,
+  deleteHistoryItemsDetailed,
   deleteQueueItems,
   getAvailableCategories,
   getHistory,
@@ -31,6 +31,7 @@ import {
   pauseQueueItems,
   resumeQueueItems,
   retryDownload,
+  retryFailedDownloads,
   setQueuePriority,
 } from "@/downloads/download";
 
@@ -40,42 +41,56 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const idSchema = z.string().trim().regex(ID_PATTERN, "Ungültige Download-ID");
 const idListSchema = z.array(idSchema).min(1).max(100);
 
-const uiDownloadActionSchema = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("pause"),
-    ids: z.union([z.literal("all"), idListSchema]).optional(),
-  }),
-  z.object({
-    action: z.literal("resume"),
-    ids: z.union([z.literal("all"), idListSchema]).optional(),
-  }),
-  z.object({
-    action: z.literal("priority"),
-    ids: idListSchema,
-    priority: z.union([z.literal(-1), z.literal(0), z.literal(1), z.literal(2)]),
-  }),
-  z.object({
-    action: z.literal("change_cat"),
-    ids: idListSchema,
-    category: z.string().trim().min(1).max(96),
-  }),
+const historyBulkFilterSchema = z.enum(["all", "completed", "failed"]);
+
+const uiDownloadActionSchema = z.union([
+  z.discriminatedUnion("action", [
+    z.object({
+      action: z.literal("pause"),
+      ids: z.union([z.literal("all"), idListSchema]).optional(),
+    }),
+    z.object({
+      action: z.literal("resume"),
+      ids: z.union([z.literal("all"), idListSchema]).optional(),
+    }),
+    z.object({
+      action: z.literal("priority"),
+      ids: idListSchema,
+      priority: z.union([z.literal(-1), z.literal(0), z.literal(1), z.literal(2)]),
+    }),
+    z.object({
+      action: z.literal("change_cat"),
+      ids: idListSchema,
+      category: z.string().trim().min(1).max(96),
+    }),
+    z.object({
+      action: z.literal("retry"),
+      id: idSchema,
+    }),
+    z.object({
+      action: z.literal("retry_failed"),
+      limit: z.number().int().min(1).max(200).optional(),
+    }),
+    z.object({
+      action: z.literal("enqueue"),
+      category: z.string().trim().min(1).max(96).default("default"),
+      nzb: z
+        .string()
+        .min(1)
+        .max(256 * 1024),
+    }),
+  ]),
   z.object({
     action: z.literal("delete"),
-    target: z.enum(["queue", "history"]),
+    target: z.literal("queue"),
     ids: idListSchema,
     delFiles: z.boolean().optional(),
   }),
   z.object({
-    action: z.literal("retry"),
-    id: idSchema,
-  }),
-  z.object({
-    action: z.literal("enqueue"),
-    category: z.string().trim().min(1).max(96).default("default"),
-    nzb: z
-      .string()
-      .min(1)
-      .max(256 * 1024),
+    action: z.literal("delete"),
+    target: z.literal("history"),
+    ids: z.union([idListSchema, historyBulkFilterSchema]),
+    delFiles: z.boolean().optional(),
   }),
 ]);
 
@@ -130,8 +145,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       "history"
     );
 
-    const [queue, history, categories] = await boundedRead(() =>
-      Promise.all([getQueue(queueRead), getHistory(historyRead), getAvailableCategories()])
+    const [queue, history, categories, completedCount, failedCount] = await boundedRead(() =>
+      Promise.all([
+        getQueue(queueRead),
+        getHistory(historyRead),
+        getAvailableCategories(),
+        prisma.download.count({ where: { status: "completed" } }),
+        prisma.download.count({ where: { status: "failed" } }),
+      ])
     );
 
     const queueIds = queue.slots.map((slot) => slot.nzo_id);
@@ -156,6 +177,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
           })),
         },
         history,
+        historyCounts: {
+          completed: completedCount,
+          failed: failedCount,
+        },
         categories,
         writesEnabled: writesEnabled(),
       },
@@ -281,23 +306,39 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
       case "delete": {
         const delFiles = payload.delFiles ?? false;
-        const deleted =
-          payload.target === "queue"
-            ? await deleteQueueItems(payload.ids, delFiles)
-            : await deleteHistoryItems(payload.ids, delFiles);
-        if (deleted === 0) {
+        if (payload.target === "queue") {
+          const deleted = await deleteQueueItems(payload.ids, delFiles);
+          if (deleted === 0) {
+            return NextResponse.json(
+              { status: false, error: "Download nicht gefunden" },
+              { status: 404 }
+            );
+          }
+          recordActivity({
+            category: "download",
+            type: "ui.queue.delete",
+            target: payload.ids.join(","),
+            outcome: "ok",
+          });
+          return NextResponse.json({ status: true, deleted });
+        }
+
+        const isBulkFilter = typeof payload.ids === "string";
+        const { deleted, skipped } = await deleteHistoryItemsDetailed(payload.ids, delFiles);
+        if (!isBulkFilter && deleted === 0) {
           return NextResponse.json(
             { status: false, error: "Download nicht gefunden" },
             { status: 404 }
           );
         }
+        const targetLabel = Array.isArray(payload.ids) ? payload.ids.join(",") : payload.ids;
         recordActivity({
           category: "download",
-          type: payload.target === "queue" ? "ui.queue.delete" : "ui.history.delete",
-          target: payload.ids.join(","),
+          type: "ui.history.delete",
+          target: delFiles ? `${targetLabel} (delFiles=true)` : targetLabel,
           outcome: "ok",
         });
-        return NextResponse.json({ status: true, deleted });
+        return NextResponse.json({ status: true, deleted, skipped });
       }
 
       case "retry": {
@@ -315,6 +356,22 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
           outcome: "ok",
         });
         return NextResponse.json({ status: true, nzo_ids: [retried.id] });
+      }
+
+      case "retry_failed": {
+        const result = await retryFailedDownloads(payload.limit ?? 50);
+        recordActivity({
+          category: "download",
+          type: "ui.history.retry_failed",
+          target: `retried=${result.retried},skipped=${result.skipped}`,
+          outcome: "ok",
+        });
+        return NextResponse.json({
+          status: true,
+          retried: result.retried,
+          skipped: result.skipped,
+          nzo_ids: result.nzo_ids,
+        });
       }
 
       case "enqueue": {

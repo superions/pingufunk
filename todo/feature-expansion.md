@@ -543,7 +543,7 @@ Bulk-Aktionen in der Download-History.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F2.4 — `/downloads`: Bulk-Aktionen für die History (Abgeschlossene leeren & Fehlgeschlagene wiederholen).**
+- [x] **F2.4 — `/downloads`: Bulk-Aktionen für die History (Abgeschlossene leeren & Fehlgeschlagene wiederholen).** _(Abgeschlossen: `deleteHistoryItemsDetailed` mit Status-Filtern `"all" | "completed" | "failed"` inkl. Shared-File-Skipping und kompatibler `deleteHistoryItems`-Signatur, `retryFailedDownloads` mit Isolierung korrupter Altzeilen, getrennte `queue`/`history`-Delete-Schemas & `retry_failed` in `/api/downloads`, neue `HistorySection` inkl. bestätigtem `AlertDialog` mit standardmäßig deaktivierter `delFiles`-Checkbox auf `/downloads`; Dual-Backend-Tests SQLite + PG 18, `pf check`, `fast`/`contract`, `pf build` und Desktop-Visual-QA ohne Konsolen-/Netzwerkfehler grün.)_
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/downloads/history.ts`, `src/downloads/download.ts`,

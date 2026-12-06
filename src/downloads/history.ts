@@ -7,14 +7,29 @@ import { emitQueueUpdated } from "@/lib/live-events";
 import {
   assertLocalFileSafeForRemoval,
   getDownloadBasePath,
+  InvalidDownloadInputError,
   localFilePathForRemoval,
   publicDownloadCategory,
   UnsafeDownloadPathError,
   validateCategory,
   validateReleaseTitle,
 } from "@/lib/download-paths";
-import { readPersistedJobSpec } from "@/lib/job-spec";
+import { JobSpecError, readPersistedJobSpec } from "@/lib/job-spec";
+import { describeError, logger } from "@/lib/logger";
 import { triggerDownloadProcessing } from "./queue-mutations";
+
+type HistoryDeleteSelector = string[] | "all" | "completed" | "failed";
+
+interface BulkDeleteHistoryResult {
+  deleted: number;
+  skipped: number;
+}
+
+interface BulkRetryResult {
+  retried: number;
+  skipped: number;
+  nzo_ids: string[];
+}
 
 export /** Non-recursively remove a job's own empty directory strictly beneath its category root. */
 async function removeEmptyJobDirectory(filePath: string, localBasePath: string): Promise<void> {
@@ -85,27 +100,47 @@ export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promi
   return true;
 }
 
-export async function deleteHistoryItems(
-  idsOrAll: string[] | "all",
+export async function deleteHistoryItemsDetailed(
+  idsOrFilter: HistoryDeleteSelector,
   delFiles: boolean
-): Promise<number> {
+): Promise<BulkDeleteHistoryResult> {
   assertWritesEnabled();
-  if (idsOrAll === "all") {
+  if (typeof idsOrFilter === "string") {
+    const statusFilter = idsOrFilter === "all" ? { in: ["completed", "failed"] } : idsOrFilter;
     const rows = await prisma.download.findMany({
-      where: { status: { in: ["completed", "failed"] } },
+      where: { status: statusFilter },
+      orderBy: [{ completedAt: "asc" }, { createdAt: "asc" }],
       select: { id: true },
     });
     let deleted = 0;
+    let skipped = 0;
     for (const row of rows) {
-      if (await deleteHistoryItem(row.id, delFiles)) deleted++;
+      try {
+        if (await deleteHistoryItem(row.id, delFiles)) deleted++;
+      } catch (error) {
+        if (error instanceof UnsafeDownloadPathError) {
+          // Preserve shared/unsafe files and their history row during bulk cleanup instead of aborting mid-batch.
+          skipped++;
+          continue;
+        }
+        throw error;
+      }
     }
-    return deleted;
+    return { deleted, skipped };
   }
   let deleted = 0;
-  for (const id of idsOrAll) {
+  for (const id of idsOrFilter) {
     if (await deleteHistoryItem(id, delFiles)) deleted++;
   }
-  return deleted;
+  return { deleted, skipped: 0 };
+}
+
+export async function deleteHistoryItems(
+  idsOrFilter: HistoryDeleteSelector,
+  delFiles: boolean
+): Promise<number> {
+  const result = await deleteHistoryItemsDetailed(idsOrFilter, delFiles);
+  return result.deleted;
 }
 
 export async function retryDownload(nzoId: string): Promise<{ id: string } | null> {
@@ -145,4 +180,41 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
   triggerDownloadProcessing();
   emitQueueUpdated("retried");
   return { id: newId };
+}
+
+export async function retryFailedDownloads(limit = 50): Promise<BulkRetryResult> {
+  assertWritesEnabled();
+  const boundedLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
+  const rows = await prisma.download.findMany({
+    where: { status: "failed" },
+    orderBy: [{ completedAt: "desc" }, { createdAt: "desc" }],
+    take: boundedLimit,
+    select: { id: true },
+  });
+
+  const nzoIds: string[] = [];
+  let skipped = 0;
+  for (const row of rows) {
+    try {
+      const retried = await retryDownload(row.id);
+      if (retried) {
+        nzoIds.push(retried.id);
+      } else {
+        skipped++;
+      }
+    } catch (error) {
+      if (error instanceof InvalidDownloadInputError || error instanceof JobSpecError) {
+        // Isolate corrupt legacy rows so valid failed jobs can still be retried.
+        logger.warn("Downloads", "Skipped corrupt failed history entry during bulk retry", {
+          id: row.id,
+          ...describeError(error),
+        });
+        skipped++;
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return { retried: nzoIds.length, skipped, nzo_ids: nzoIds };
 }

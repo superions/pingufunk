@@ -3,22 +3,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { RefreshCw, X, RotateCcw } from "lucide-react";
-import { formatSize } from "@/lib/formatters";
-import { getStatusBadge } from "@/components/shared/status-badge";
+import { RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { downloadPollDelay } from "@/lib/download-read";
 import { parseQueuePage, parseHistoryPage, type DownloadPageMeta } from "@/downloads/download-page";
-import { JobDiagnosis } from "@/components/job-diagnosis";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import {
   QueueStatusHeader,
@@ -26,6 +15,7 @@ import {
   type UiQueueSlot,
   type UiQueueSummary,
 } from "./queue-controls";
+import { HistorySection, type HistorySlot } from "./history-controls";
 
 const pageSize = 50;
 const emptyMeta: DownloadPageMeta = { noofslots: 0, noofslots_total: 0, start: 0, limit: pageSize };
@@ -76,20 +66,10 @@ function PageControls({
   );
 }
 
-interface HistorySlot {
-  nzo_id: string;
-  name: string;
-  status: string;
-  completed: number;
-  category: string;
-  storage: string;
-  bytes: number;
-  fail_message: string;
-}
-
 export default function DownloadsPage() {
   const [queue, setQueue] = useState<UiQueueSlot[]>([]);
   const [history, setHistory] = useState<HistorySlot[]>([]);
+  const [historyCounts, setHistoryCounts] = useState({ completed: 0, failed: 0 });
   const [categories, setCategories] = useState<string[]>([]);
   const [queueSummary, setQueueSummary] = useState<UiQueueSummary>(defaultSummary);
   const [writesEnabled, setWritesEnabled] = useState(true);
@@ -97,6 +77,7 @@ export default function DownloadsPage() {
   const [lastRefresh, setLastRefresh] = useState<Date>(() => new Date());
   const [readError, setReadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [busyGlobal, setBusyGlobal] = useState(false);
   const [queueStart, setQueueStart] = useState(0);
@@ -152,6 +133,16 @@ export default function DownloadsPage() {
       setQueueMeta(nextQueue.meta);
       setHistory(nextHistory.slots);
       setHistoryMeta(nextHistory.meta);
+      setHistoryCounts({
+        completed:
+          typeof data.historyCounts?.completed === "number"
+            ? data.historyCounts.completed
+            : nextHistory.slots.filter((slot) => slot.status.toLowerCase() === "completed").length,
+        failed:
+          typeof data.historyCounts?.failed === "number"
+            ? data.historyCounts.failed
+            : nextHistory.slots.filter((slot) => slot.status.toLowerCase() === "failed").length,
+      });
       setCategories(Array.isArray(data.categories) ? data.categories : []);
       setWritesEnabled(data.writesEnabled !== false);
       setQueueSummary({
@@ -227,8 +218,14 @@ export default function DownloadsPage() {
   ]);
 
   const runAction = useCallback(
-    async (body: Record<string, unknown>, lockId?: string, errorMessage?: string) => {
+    async (
+      body: Record<string, unknown>,
+      lockId?: string,
+      errorMessage?: string,
+      onSuccess?: (data: Record<string, unknown>) => string | null
+    ) => {
       setActionError(null);
+      setActionNotice(null);
       if (lockId) {
         setPendingIds((prev) => new Set(prev).add(lockId));
       } else {
@@ -240,10 +237,13 @@ export default function DownloadsPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
-        const data = (await res.json().catch(() => ({}))) as { status?: boolean; error?: string };
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
         if (!res.ok || !data.status) {
-          throw new Error(data.error || errorMessage || `HTTP ${res.status}`);
+          const errMsg = typeof data.error === "string" ? data.error : undefined;
+          throw new Error(errMsg || errorMessage || `HTTP ${res.status}`);
         }
+        const notice = onSuccess ? onSuccess(data) : null;
+        if (notice) setActionNotice(notice);
         await fetchData();
       } catch (error) {
         const message =
@@ -301,6 +301,11 @@ export default function DownloadsPage() {
       {(readError || actionError) && (
         <p role="alert" className="text-sm text-destructive">
           {actionError || readError}
+        </p>
+      )}
+      {!actionError && actionNotice && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {actionNotice}
         </p>
       )}
 
@@ -434,94 +439,59 @@ export default function DownloadsPage() {
 
             <TabsContent value="history">
               <PageControls meta={historyMeta} rows={history.length} change={setHistoryStart} />
-              {isLoading && loadedKey !== requestKey ? (
-                <p className="text-muted-foreground text-center py-8">Laden...</p>
-              ) : !readError && history.length === 0 ? (
-                <p className="text-muted-foreground text-center py-8">
-                  Keine Downloads in der History
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Name</TableHead>
-                        <TableHead>Status</TableHead>
-                        <TableHead>Abgeschlossen</TableHead>
-                        <TableHead>Größe</TableHead>
-                        <TableHead className="w-24">Aktionen</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {history.map((item) => (
-                        <TableRow key={item.nzo_id}>
-                          <TableCell className="font-medium max-w-xs">
-                            <span className="truncate block">{item.name}</span>
-                            {item.fail_message && (
-                              <span className="text-xs text-destructive">
-                                Fehler gemeldet – geschlossene Diagnose lesen.
-                              </span>
-                            )}
-                            <JobDiagnosis id={item.nzo_id} />
-                          </TableCell>
-                          <TableCell>{getStatusBadge(item.status)}</TableCell>
-                          <TableCell>
-                            {new Date(item.completed * 1000).toLocaleDateString("de-DE", {
-                              day: "2-digit",
-                              month: "2-digit",
-                              year: "numeric",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </TableCell>
-                          <TableCell>{formatSize(item.bytes)}</TableCell>
-                          <TableCell>
-                            <div className="flex gap-1">
-                              {item.status.toLowerCase() === "failed" && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() =>
-                                    void runAction(
-                                      { action: "retry", id: item.nzo_id },
-                                      item.nzo_id,
-                                      "Erneuter Download wurde nicht bestätigt."
-                                    )
-                                  }
-                                  title="Erneut versuchen"
-                                  disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
-                                >
-                                  <RotateCcw className="w-4 h-4" />
-                                </Button>
-                              )}
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() =>
-                                  void runAction(
-                                    {
-                                      action: "delete",
-                                      target: "history",
-                                      ids: [item.nzo_id],
-                                      delFiles: true,
-                                    },
-                                    item.nzo_id,
-                                    "Löschen wurde nicht bestätigt."
-                                  )
-                                }
-                                title="Löschen"
-                                disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
-                              >
-                                <X className="w-4 h-4" />
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
+              <HistorySection
+                history={history}
+                completedCount={historyCounts.completed}
+                failedCount={historyCounts.failed}
+                writesEnabled={writesEnabled}
+                busyGlobal={busyGlobal}
+                pendingIds={pendingIds}
+                isLoading={isLoading}
+                isFresh={loadedKey === requestKey}
+                hasReadError={readError !== null}
+                onRetryItem={(id) =>
+                  void runAction(
+                    { action: "retry", id },
+                    id,
+                    "Erneuter Download wurde nicht bestätigt."
+                  )
+                }
+                onDeleteItem={(id) =>
+                  void runAction(
+                    { action: "delete", target: "history", ids: [id], delFiles: true },
+                    id,
+                    "Löschen wurde nicht bestätigt."
+                  )
+                }
+                onRetryFailed={() =>
+                  void runAction(
+                    { action: "retry_failed" },
+                    undefined,
+                    "Fehlgeschlagene Downloads konnten nicht neu eingereiht werden.",
+                    (data) => {
+                      const retried = typeof data.retried === "number" ? data.retried : 0;
+                      const skipped = typeof data.skipped === "number" ? data.skipped : 0;
+                      return skipped > 0
+                        ? `${retried} fehlgeschlagene Downloads neu eingereiht (${skipped} übersprungen).`
+                        : `${retried} fehlgeschlagene Downloads neu eingereiht.`;
+                    }
+                  )
+                }
+                onClearCompleted={(delFiles) =>
+                  void runAction(
+                    { action: "delete", target: "history", ids: "completed", delFiles },
+                    undefined,
+                    "Abgeschlossene Downloads konnten nicht geleert werden.",
+                    (data) => {
+                      const deleted = typeof data.deleted === "number" ? data.deleted : 0;
+                      const skipped = typeof data.skipped === "number" ? data.skipped : 0;
+                      return skipped > 0
+                        ? `${deleted} abgeschlossene Einträge geleert (${skipped} geschützte Einträge übersprungen).`
+                        : `${deleted} abgeschlossene Einträge geleert.`;
+                    }
+                  )
+                }
+              />
             </TabsContent>
           </Tabs>
         </CardContent>

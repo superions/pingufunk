@@ -68,10 +68,13 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        optionaler fail-closed API-Key (`PINGUFUNK_API_KEY` / `PINGUFUNK_API_KEY_FILE`
        in `src/lib/api-key-auth.ts`) und einheitliche `{ status: false, error }`-Fehler.
      - Dedizierte interne Web-UI-Download-API (`/api/downloads`, entkoppelt von
-       `PINGUFUNK_API_KEY`) sowie Live-Event-Stream (`/api/events`, SSE via
-       `src/lib/live-events.ts` mit 1-s-Drosselung, 20-s-Heartbeat und 32-Client-Cap)
-       für Queue-Steuerung, Diskspace-Anzeige und Echtzeit-Updates in `/`,
-       `/downloads` und `/logs`.
+       `PINGUFUNK_API_KEY`) inkl. bestätigter History-Bulk-Aktionen
+       (`deleteHistoryItemsDetailed` für Status-Filter `completed`/`failed`/`all`
+       mit standardmäßigem `delFiles=false` & Shared-File-Isolation sowie
+       `retryFailedDownloads` / `action: "retry_failed"`) sowie Live-Event-Stream
+       (`/api/events`, SSE via `src/lib/live-events.ts` mit 1-s-Drosselung,
+       20-s-Heartbeat und 32-Client-Cap) für Queue-Steuerung, Diskspace-Anzeige
+       und Echtzeit-Updates in `/`, `/downloads` und `/logs`.
      - Auto-redaktierender Logger (`src/lib/logger.ts`), Live-Diagnose-Ringpuffer
        und streng schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
        `POST /api/diagnostics/match-explain`, Tab _Match-Diagnose_ auf `/logs`).
