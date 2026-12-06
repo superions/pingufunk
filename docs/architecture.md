@@ -74,7 +74,10 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        Cleanup bei Job-Ordner-Löschung sowie `retryFailedDownloads` / `action: "retry_failed"`),
        optionaler DB-only-History-Retention (`src/server/history-retention.ts` mit
        `download.historyRetentionDays` / `download.historyMaxEntries`, exklusivem
-       `WorkerLease`, Post-Drain-Aufruf und 6-Stunden-Scheduler — niemals Dateilöschung)
+       `WorkerLease`, Post-Drain-Aufruf und 6-Stunden-Scheduler — niemals Dateilöschung),
+       Read-Only-Orphan-Scanner & bestätigter Einzeldatei-Bereinigung
+       (`src/server/orphan-scanner.ts`, `/api/system/orphans`, `OrphanFilesCard` im
+       `/settings`-Tab _System_, 10-Minuten-Altersgrenze, Symlink-/Mapping-Schutz)
        sowie Live-Event-Stream (`/api/events`, SSE via `src/lib/live-events.ts` mit
        1-s-Drosselung, 20-s-Heartbeat und 32-Client-Cap) für Queue-Steuerung,
        Diskspace-Anzeige und Echtzeit-Updates in `/`, `/downloads` und `/logs`.

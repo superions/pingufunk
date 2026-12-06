@@ -22,6 +22,7 @@ import { YoutubeSettings } from "./youtube-settings";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { ApiKeysCards } from "./api-keys-card";
 import { SystemInfoCard } from "./system-info-card";
+import { OrphanFilesCard } from "./orphan-files-card";
 import {
   CatalogueSyncCard,
   ToleranceSettingsCard,
@@ -403,6 +404,7 @@ export default function SettingsPage() {
                 isReadingSystem={isReadingSystem}
                 onRefresh={() => void fetchSystemInfo()}
               />
+              <OrphanFilesCard />
             </TabsContent>
           </Tabs>
         </CardContent>

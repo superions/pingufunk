@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -823,6 +824,171 @@ for (const provider of backends) {
           },
         },
       });
+      await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
+      clearSettingsCache();
+    }
+  }, 30000);
+
+  it(`exposes read-only /api/system/orphans under maintenance and enforces CSRF/traversal/DB guards on POST on real ${provider}`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-f32-orphans-"));
+    let url = `file:${path.join(directory, "database.sqlite")}`;
+    if (provider === "postgresql") {
+      const target = new URL(pgUrl!);
+      target.searchParams.set("schema", "p15_reads");
+      url = target.href;
+    }
+    const completeRoot = path.join(directory, "downloads");
+    const tempRoot = path.join(completeRoot, "incomplete");
+    const mappedRoot = "/mapped/arr/downloads";
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("DOWNLOAD_FOLDER_PATH", completeRoot);
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", tempRoot);
+    vi.stubEnv("DOWNLOAD_FOLDER_PATH_MAPPING", mappedRoot);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+    vi.resetModules();
+    const { prisma } = await import("@/lib/db");
+    disconnect = () => prisma.$disconnect();
+    const { clearSettingsCache } = await import("@/lib/settings");
+
+    const prefix = `f32-${randomUUID()}`;
+    const mappedJobId = `${prefix}-mapped`;
+    const orphanCompleteDir = path.join(completeRoot, "sonarr", "stale-orphan-dir");
+    const orphanCompleteFile = path.join(orphanCompleteDir, "Orphan.S01E01.mkv");
+    const orphanTempDir = path.join(tempRoot, "stale-temp-dir");
+    const orphanTempFile = path.join(orphanTempDir, "temp.part");
+    const freshFile = path.join(tempRoot, "fresh-active.part");
+    const mappedDir = path.join(completeRoot, "radarr", "mapped-movie-dir");
+    const mappedLocalFile = path.join(mappedDir, "Movie.2025.mkv");
+    const outsideFile = path.join(directory, "outside-secret.txt");
+    const linkInComplete = path.join(completeRoot, "sonarr", "link-dir", "link.mkv");
+
+    for (const dir of [orphanCompleteDir, orphanTempDir, mappedDir, path.dirname(linkInComplete)]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    writeFileSync(orphanCompleteFile, "orphan-complete-data");
+    writeFileSync(orphanTempFile, "orphan-temp-data");
+    writeFileSync(freshFile, "fresh-temp-data");
+    writeFileSync(mappedLocalFile, "mapped-movie-data");
+    writeFileSync(outsideFile, "do-not-touch");
+    symlinkSync(outsideFile, linkInComplete);
+
+    const oldDate = new Date(Date.now() - 30 * 60_000);
+    for (const f of [orphanCompleteFile, orphanTempFile, mappedLocalFile]) {
+      utimesSync(f, oldDate, oldDate);
+    }
+
+    try {
+      await prisma.config.upsert({
+        where: { key: "download.path" },
+        create: { key: "download.path", value: completeRoot },
+        update: { value: completeRoot },
+      });
+      clearSettingsCache();
+
+      await prisma.download.create({
+        data: {
+          id: mappedJobId,
+          title: "Movie.2025.1080p.WEB.h264-MED",
+          url: "https://example.invalid/movie.mp4",
+          category: "radarr",
+          status: "completed",
+          completedAt: oldDate,
+          filePath: path.join(mappedRoot, "radarr", "mapped-movie-dir", "Movie.2025.mkv"),
+        },
+      });
+
+      const orphansRoute = await import("@/app/api/system/orphans/route");
+
+      // Under PINGUFUNK_WRITES_ENABLED=0: GET succeeds (200), POST fails closed (503).
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      const getMaint = await orphansRoute.GET();
+      expect(getMaint.status).toBe(200);
+      const scanBody = (await getMaint.json()) as {
+        writesEnabled: boolean;
+        items: Array<{ scope: string; relativePath: string }>;
+      };
+      expect(scanBody.writesEnabled).toBe(false);
+      expect(scanBody.items.map((i) => `${i.scope}:${i.relativePath}`)).toEqual([
+        "complete:sonarr/stale-orphan-dir/Orphan.S01E01.mkv",
+        "temp:stale-temp-dir/temp.part",
+      ]);
+      expect(JSON.stringify(scanBody)).not.toContain(directory);
+
+      const postMaint = await orphansRoute.POST(
+        new NextRequest("http://localhost/api/system/orphans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: [{ scope: "temp", relativePath: "stale-temp-dir/temp.part" }],
+          }),
+        })
+      );
+      expect(postMaint.status).toBe(503);
+
+      // Re-enable writes -> verify CSRF (403) and path traversal (400).
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      const csrfRes = await orphansRoute.POST(
+        new NextRequest("http://localhost/api/system/orphans", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "https://evil.example",
+          },
+          body: JSON.stringify({
+            items: [{ scope: "temp", relativePath: "stale-temp-dir/temp.part" }],
+          }),
+        })
+      );
+      expect(csrfRes.status).toBe(403);
+
+      const traversalRes = await orphansRoute.POST(
+        new NextRequest("http://localhost/api/system/orphans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: [{ scope: "complete", relativePath: "sonarr/../../outside-secret.txt" }],
+          }),
+        })
+      );
+      expect(traversalRes.status).toBe(400);
+
+      // Valid POST deletes the two selected orphans + their empty job dirs, leaving mapped/fresh/symlink intact.
+      const deleteRes = await orphansRoute.POST(
+        new NextRequest("http://localhost/api/system/orphans", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            items: [
+              { scope: "complete", relativePath: "sonarr/stale-orphan-dir/Orphan.S01E01.mkv" },
+              { scope: "temp", relativePath: "stale-temp-dir/temp.part" },
+            ],
+          }),
+        })
+      );
+      expect(deleteRes.status).toBe(200);
+      expect(await deleteRes.json()).toMatchObject({
+        status: true,
+        deleted: 2,
+        skipped: 0,
+      });
+      expect(existsSync(orphanCompleteFile)).toBe(false);
+      expect(existsSync(orphanCompleteDir)).toBe(false);
+      expect(existsSync(orphanTempFile)).toBe(false);
+      expect(existsSync(orphanTempDir)).toBe(false);
+      expect(existsSync(mappedLocalFile)).toBe(true);
+      expect(existsSync(freshFile)).toBe(true);
+      expect(existsSync(outsideFile)).toBe(true);
+      expect(lstatSync(linkInComplete).isSymbolicLink()).toBe(true);
+    } finally {
       await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
       clearSettingsCache();
     }

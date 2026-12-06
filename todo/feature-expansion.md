@@ -653,7 +653,7 @@ bei wiederholten Hintergrund-Sync-Ausfällen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F3.2 — Read-Only-Orphan-Scanner & bestätigte Dateibereinigung (`/settings` Tab _System_).**
+- [x] **F3.2 — Read-Only-Orphan-Scanner & bestätigte Dateibereinigung (`/settings` Tab _System_).** _(Abgeschlossen: sicherer Read-Only-Orphan-Scanner in `src/server/orphan-scanner.ts` mit 10-Minuten-Altersgrenze, Symlink-Ausschluss, verschachteltem `<base>/incomplete`-Duplikatschutz, DB-/Mapping-/`jobDirectoryName`-Abgleich, 500er-Cap und strikt relativen Pfaden; `/api/system/orphans` (GET auch unter Maintenance `200`, POST CSRF + `writesEnabled()` + erneute Verifikation + leeres Job-Dir-Cleanup); `OrphanFilesCard` im Tab *System*; Matrix-Einbindung in `test-matrix/domains/downloads-transports.json`; Unit- & Dual-Backend-Tests SQLite + PG 18, `pf check`, `fast`/`contract`, `pf build` und Desktop-Visual-QA ohne Konsolen-/Netzwerkfehler grün.)_
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/server/orphan-scanner.ts` (neu),
