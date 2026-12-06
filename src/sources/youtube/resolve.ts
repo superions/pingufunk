@@ -1,8 +1,14 @@
 import { z } from "zod";
 import { readYoutubeMediaMetadata } from "./metadata";
 import { isGermanLanguageCode } from "@/lib/language-policy";
+import { resolutionBucket, resolutionRank } from "@/lib/rendition-quality";
 import { youtubeChannelId, youtubeVideoId } from "@/lib/youtube-catalogue";
-import { youtubeSelectionSchema, type YoutubeSelection } from "@/lib/youtube-source";
+import {
+  youtubeSelectionSchema,
+  type YoutubeAudioCodec,
+  type YoutubeSelection,
+  type YoutubeVideoCodec,
+} from "@/lib/youtube-source";
 
 export class YoutubeResolutionError extends Error {
   constructor() {
@@ -63,6 +69,34 @@ function trackIdentity(value: z.infer<typeof format>): string {
   // Keep it verbatim; language labels or playlist position never choose a track.
   return value.format_id;
 }
+
+function normalizeYoutubeVideoCodec(vcodec: string): YoutubeVideoCodec | null {
+  if (/^(?:avc1(?:\.[a-z0-9.]+)?|h264)$/i.test(vcodec)) return "h264";
+  if (/^(?:vp0?9(?:\.[a-z0-9.]+)?)$/i.test(vcodec)) return "vp9";
+  if (/^(?:av01(?:\.[a-z0-9.]+)?|av1)$/i.test(vcodec)) return "av1";
+  return null;
+}
+
+function normalizeYoutubeAudioCodec(acodec: string): YoutubeAudioCodec | null {
+  if (/^(?:mp4a(?:\.[a-z0-9.]+)?|aac)$/i.test(acodec)) return "aac";
+  if (/^opus$/i.test(acodec)) return "opus";
+  return null;
+}
+
+function videoCodecRank(codec: YoutubeVideoCodec): number {
+  switch (codec) {
+    case "h264":
+      return 3;
+    case "vp9":
+      return 2;
+    case "av1":
+      return 1;
+  }
+}
+
+function audioCodecRank(codec: YoutubeAudioCodec): number {
+  return codec === "aac" ? 2 : 1;
+}
 /** One resolver for background facts and accepted transfers. Selection never falls back after rotation. */
 export async function resolveYoutubeMedia(
   identity: { videoId: string; channelId: string },
@@ -106,7 +140,7 @@ export async function resolveYoutubeMedia(
     const audios = safe.filter(
       (row) =>
         row.vcodec === "none" &&
-        row.acodec !== "none" &&
+        normalizeYoutubeAudioCodec(row.acodec!) !== null &&
         row.language &&
         isGermanLanguageCode(row.language) &&
         row.audio_channels &&
@@ -114,13 +148,11 @@ export async function resolveYoutubeMedia(
     );
     const videos = safe.filter(
       (row) =>
-        // The shipped release/stream-copy contract is AVC, not a codec guess.
-        // Other codecs remain unavailable until their own naming contract exists.
-        /^(?:avc1(?:\.[a-f0-9]+)?|h264)$/i.test(row.vcodec!) &&
+        normalizeYoutubeVideoCodec(row.vcodec!) !== null &&
         row.acodec === "none" &&
         row.width &&
         row.height &&
-        [480, 576, 720, 1080, 2160].includes(row.height)
+        resolutionBucket(row.width, row.height) !== "UNKNOWN"
     );
     const audio = expected
       ? audios.find(
@@ -128,18 +160,28 @@ export async function resolveYoutubeMedia(
             row.format_id === expected.audioFormat && trackIdentity(row) === expected.audioTrack
         )
       : audios.sort(
-          (a, b) => (b.abr ?? 0) - (a.abr ?? 0) || a.format_id.localeCompare(b.format_id)
+          (a, b) =>
+            audioCodecRank(normalizeYoutubeAudioCodec(b.acodec!)!) -
+              audioCodecRank(normalizeYoutubeAudioCodec(a.acodec!)!) ||
+            (b.abr ?? 0) - (a.abr ?? 0) ||
+            a.format_id.localeCompare(b.format_id)
         )[0];
     const video = expected
       ? videos.find((row) => row.format_id === expected.videoFormat)
       : videos.sort(
           (a, b) =>
-            b.height! - a.height! ||
+            resolutionRank(resolutionBucket(b.width!, b.height!)) -
+              resolutionRank(resolutionBucket(a.width!, a.height!)) ||
+            videoCodecRank(normalizeYoutubeVideoCodec(b.vcodec!)!) -
+              videoCodecRank(normalizeYoutubeVideoCodec(a.vcodec!)!) ||
             b.width! - a.width! ||
+            b.height! - a.height! ||
             (b.fps ?? 0) - (a.fps ?? 0) ||
             a.format_id.localeCompare(b.format_id)
         )[0];
     if (!audio || !video) throw Error();
+    const resolvedVcodec = normalizeYoutubeVideoCodec(video.vcodec!)!;
+    const resolvedAcodec = normalizeYoutubeAudioCodec(audio.acodec!)!;
     const selection = youtubeSelectionSchema.parse({
       videoFormat: video.format_id,
       audioFormat: audio.format_id,
@@ -148,6 +190,8 @@ export async function resolveYoutubeMedia(
       width: video.width,
       height: video.height,
       duration: raw.duration,
+      vcodec: resolvedVcodec,
+      acodec: resolvedAcodec,
     });
     if (
       expected &&
@@ -157,6 +201,8 @@ export async function resolveYoutubeMedia(
         selection.language !== expected.language ||
         selection.width !== expected.width ||
         selection.height !== expected.height ||
+        selection.vcodec !== (expected.vcodec ?? "h264") ||
+        selection.acodec !== (expected.acodec ?? "aac") ||
         Math.abs(selection.duration - expected.duration) > 5)
     )
       throw Error();
@@ -164,25 +210,28 @@ export async function resolveYoutubeMedia(
       audioUrl = youtubeCdnUrl(audio.url);
     const selections: YoutubeSelection[] = [selection];
     if (!expected) {
-      // One bounded extractor reply supplies each measured resolution. Accepted
-      // transfers still resolve one exact frozen format and never fall back.
-      const heights = new Set([selection.height]);
+      // One bounded extractor reply supplies each measured resolution bucket (max 5).
+      // Accepted transfers still resolve one exact frozen format and never fall back.
+      const seenBuckets = new Set([resolutionBucket(selection.width, selection.height)]);
       for (const alternative of videos) {
-        if (heights.has(alternative.height!)) continue;
+        const bucket = resolutionBucket(alternative.width!, alternative.height!);
+        if (bucket === "UNKNOWN" || seenBuckets.has(bucket)) continue;
         try {
           youtubeCdnUrl(alternative.url);
         } catch {
           continue;
         }
+        const alternativeVcodec = normalizeYoutubeVideoCodec(alternative.vcodec!)!;
         selections.push(
           youtubeSelectionSchema.parse({
             ...selection,
             videoFormat: alternative.format_id,
             width: alternative.width,
             height: alternative.height,
+            vcodec: alternativeVcodec,
           })
         );
-        heights.add(alternative.height!);
+        seenBuckets.add(bucket);
       }
     }
     signal.throwIfAborted();

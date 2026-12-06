@@ -142,7 +142,10 @@ export function buildCommonAttributes(options: {
     attrs.push({ name: "resolution", value: options.quality });
     const isYoutube =
       options.item.sourceProviderId === "youtube" || options.item.sourceRef !== undefined;
-    if (!isYoutube) {
+    if (options.item.sourceRef && "selection" in options.item.sourceRef) {
+      attrs.push({ name: "video", value: options.item.sourceRef.selection.vcodec ?? "h264" });
+      attrs.push({ name: "audio", value: options.item.sourceRef.selection.acodec ?? "aac" });
+    } else if (!isYoutube) {
       attrs.push({ name: "video", value: "h264" });
       attrs.push({ name: "audio", value: "aac" });
     }

@@ -16,7 +16,12 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
     const { getFfmpegPath, mergeVideoAudio } = await import("@/server/ffmpeg");
     await fs.access(getFfmpegPath());
     const resolved = await resolveYoutubeMedia(source, context.signal, source.selection);
-    const extension = "." + (await context.getContainer());
+    // VP9/AV1/Opus streams cannot be stream-copied conformantly into MP4; force lossless MKV.
+    const requiresMkv =
+      resolved.selection.vcodec === "vp9" ||
+      resolved.selection.vcodec === "av1" ||
+      resolved.selection.acodec === "opus";
+    const extension = "." + (requiresMkv ? "mkv" : await context.getContainer());
     const video = path.join(context.stagingDirectory, context.filename + ".video");
     const audio = path.join(context.stagingDirectory, context.filename + ".audio");
     const output = path.join(context.stagingDirectory, context.filename + extension);

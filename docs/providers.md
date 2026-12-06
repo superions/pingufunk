@@ -64,6 +64,14 @@ Treffer unberührt weiterlaufen.
 6. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
    Format-/Audio-Fakten; nutzt ausschließlich `src/metadata/` (Säule 1) für
    Serien-/Film-Zuordnung und `SourceEnrichment` für persistente Fakten.
+   Auflösungen werden über `resolutionBucket(width, height)` (inkl. Cinemascope
+   `1920×800` → `1080p`, `1280×536` → `720p` und sauberer Bucket-Deduplizierung
+   von `2560×1440` + `1920×1080` auf max. 5 eindeutige Buckets) klassifiziert.
+   Neben `h264`/`aac` werden `vp9`/`av1` und `opus` (insb. `2160p`/4K) mit
+   ehrlichem Release-Tag (`.h264-`/`.VP9-`/`.AV1-`), faktischen Newznab-`video`/
+   `audio`-Attributen und erzwungenem verlustfreiem `.mkv`-Muxing unterstützt
+   (bei identischem Bucket bleibt `h264` + `aac` bevorzugt; historische
+   `job_spec_v1`-Jobs ohne Codec-Felder gelten als `h264`/`aac`).
 7. **`src/sources/generic/`:** Fallback für verbleibende generische Sender
    (KiKA, Phoenix usw.) über Katalog-Metadaten und optionales begrenztes
    MP4-Header-Probing.

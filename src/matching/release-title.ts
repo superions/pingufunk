@@ -50,9 +50,22 @@ export function withoutSourceResolution(value: string): string {
     .replace(/\.{2,}/g, ".");
 }
 
+export type ReleaseVideoCodec = "h264" | "vp9" | "av1";
+
+function codecReleaseTag(codec?: ReleaseVideoCodec): string {
+  switch (codec) {
+    case "vp9":
+      return "VP9";
+    case "av1":
+      return "AV1";
+    default:
+      return "h264";
+  }
+}
+
 /** Arr assumes SD for WEB without a resolution; unknown must not publish that hint. */
-export function renditionSuffix(quality: string): string {
-  return `${quality}${quality === "UNKNOWN" ? "" : ".WEB"}.h264-MEDiATHEK`;
+export function renditionSuffix(quality: string, codec?: ReleaseVideoCodec): string {
+  return `${quality}${quality === "UNKNOWN" ? "" : ".WEB"}.${codecReleaseTag(codec)}-MEDiATHEK`;
 }
 
 const SOURCE_LANGUAGE_TAG_PATTERN = new RegExp(
@@ -121,11 +134,15 @@ export function generateTitle(
       ? parseEpisodeFromTitle(info.item.title).episodeName || episode.name
       : episode.name;
 
+  const codec =
+    info.item.sourceRef && "selection" in info.item.sourceRef
+      ? info.item.sourceRef.selection.vcodec
+      : undefined;
   if (episodeType === "daily" && !info.pairedEpisodes) {
     const aired = episode.aired ? new Date(episode.aired) : new Date();
     const dateStr = aired.toISOString().split("T")[0];
     return applyLanguageEdition(
-      `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality)}`,
+      `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec)}`,
       info.item
     ).replace(/ /g, ".");
   }
@@ -133,18 +150,22 @@ export function generateTitle(
   return applyLanguageEdition(
     `${showName}.S${getPaddedSeason(episode)}${matchedEpisodeScope(info)
       .map((part) => `E${getPaddedEpisode(part)}`)
-      .join("")}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality)}`,
+      .join("")}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec)}`,
     info.item
   ).replace(/ /g, ".");
 }
 
-export function generateMovieTitle(movieData: TmdbMovieData, quality: string): string {
+export function generateMovieTitle(
+  movieData: TmdbMovieData,
+  quality: string,
+  codec?: ReleaseVideoCodec
+): string {
   const year =
     movieData.productionYear ?? (movieData.releaseDate ? movieData.releaseDate.split("-")[0] : "");
   const title = withoutSourceResolution(movieData.germanTitle || movieData.title);
   const yearPart = year ? `.${year}` : "";
 
-  return `${title}${yearPart}.${renditionSuffix(quality)}`.replace(/ /g, ".");
+  return `${title}${yearPart}.${renditionSuffix(quality, codec)}`.replace(/ /g, ".");
 }
 
 /**

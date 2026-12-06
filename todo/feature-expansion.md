@@ -889,7 +889,7 @@ umsetzen.
     `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F4.2 — YouTube Video-Modernisierung: Cinemascope-Buckets & VP9/AV1 (`1440p`/`2160p`) mit ehrlichem Codec- & Container-Vertrag.**
+- [x] **F4.2 — YouTube Video-Modernisierung: Cinemascope-Buckets & VP9/AV1 (`1440p`/`2160p`) mit ehrlichem Codec- & Container-Vertrag.** _(Umgesetzt: `resolveYoutubeMedia` und `selectRenditions` nutzen `resolutionBucket(width, height)` inkl. Cinemascope `1920×800`/`1280×536` und deduplizieren sauber auf max. 5 eindeutige Buckets; `youtubeSelectionSchema` ergänzt optionale `vcodec`/`acodec`-Felder mit strikter Verifikation und voller Abwärtskompatibilität für historische `job_spec_v1`-Jobs; `renditionSuffix` und `buildCommonAttributes` emittieren faktenbasierte `.h264-`/`.VP9-`/`.AV1-`-Tags bzw. `video`/`audio`-Attribute; `youtubeDownloadAdapter` erzwingt verlustfreies `.mkv`-Muxing für `vp9`/`av1`/`opus` auch bei `convertToMkv=false`. Verifiziert über `resolve.test.ts`, duale SQLite/PostgreSQL-18-Tests mit echtem `ffmpeg`/`ffprobe`, `pf check`, `fast`/`contract`, `database.postgresql` und `pf build`.)_
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/lib/youtube-source.ts`, `src/lib/rendition-quality.ts`,

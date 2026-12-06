@@ -62,7 +62,9 @@ export function createUiNzbDownloads(
         : undefined;
     downloads[key] = generateFakeNzb({
       title: match?.mediathekProgramme
-        ? formatTitle(generateTitle(match, rendition.quality, EpisodeType.Standard))
+        ? formatTitle(
+            generateTitle({ ...match, item: selected }, rendition.quality, EpisodeType.Standard)
+          )
         : title,
       url,
       mediaExpectations: buildReleaseJobSpec(

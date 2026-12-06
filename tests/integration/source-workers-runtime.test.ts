@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { youtubeWatchUrl, type YoutubeSourceReference } from "../../src/lib/youtube-source";
 import { createJobSpec } from "../../src/lib/job-spec";
+import { syntheticYoutubeExpectations, syntheticYoutubeSource } from "../fixtures/youtube";
 import { selectedTestBackends } from "./backend-selection";
 
 // Real database, queue and file owners; source network adapters are synthetic.
@@ -755,6 +756,221 @@ for (const provider of backends) {
         await prisma.config.deleteMany();
         await prisma.$executeRawUnsafe('DELETE FROM "CatalogueItem"');
         await prisma.$executeRawUnsafe('DELETE FROM "CatalogueSyncState"');
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 45000);
+
+  it(`forces lossless MKV muxing for YouTube VP9/Opus even with convertToMkv=false and loads legacy job_spec_v1 on ${provider}`, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-f42-yt-vp9-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    // Build tiny real VP9 video + Opus audio WebM fixtures with local ffmpeg.
+    const vp9Video = path.join(root, "vp9-video.webm");
+    const opusAudio = path.join(root, "opus-audio.webm");
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=160x90:rate=5",
+          "-t",
+          "0.6",
+          "-c:v",
+          "libvpx-vp9",
+          "-b:v",
+          "100k",
+          vp9Video,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=48000",
+          "-t",
+          "0.6",
+          "-c:a",
+          "opus",
+          "-strict",
+          "-2",
+          opusAudio,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+
+    const expire = Math.floor(Date.now() / 1000) + 3600;
+    const videoCdn = `https://rr1---sn-synthetic.googlevideo.com/videoplayback?expire=${expire}&itag=313`;
+    const audioCdn = `https://rr1---sn-synthetic.googlevideo.com/videoplayback?expire=${expire}&itag=251-1`;
+    const legacyVideoCdn = `https://rr1---sn-synthetic.googlevideo.com/videoplayback?expire=${expire}&itag=137`;
+    const legacyAudioCdn = `https://rr1---sn-synthetic.googlevideo.com/videoplayback?expire=${expire}&itag=140-1`;
+    const fakeYtdlp = path.join(root, "synthetic-ytdlp");
+    await writeFile(
+      fakeYtdlp,
+      `#!${process.execPath}
+process.stdout.write(JSON.stringify({
+  id: "abcdefghijk",
+  channel_id: "UCaaaaaaaaaaaaaaaaaaaaaa",
+  duration: 120,
+  availability: "public",
+  formats: [
+    { format_id: "313", url: ${JSON.stringify(videoCdn)}, protocol: "https", vcodec: "vp09.00.51.08", acodec: "none", width: 3840, height: 2160, fps: 30, filesize: 50000 },
+    { format_id: "251-1", url: ${JSON.stringify(audioCdn)}, protocol: "https", vcodec: "none", acodec: "opus", language: "de", audio_channels: 2, abr: 160, filesize: 10000 },
+    { format_id: "137", url: ${JSON.stringify(legacyVideoCdn)}, protocol: "https", vcodec: "avc1.640028", acodec: "none", width: 1280, height: 720, fps: 25, filesize: 20000 },
+    { format_id: "140-1", url: ${JSON.stringify(legacyAudioCdn)}, protocol: "https", vcodec: "none", acodec: "mp4a.40.2", language: "de", audio_channels: 2, abr: 128, filesize: 8000 }
+  ]
+}));
+`,
+      { mode: 0o755 }
+    );
+
+    const { prisma } = await import("../../src/lib/db");
+    const { clearSettingsCache } = await import("../../src/lib/settings");
+    const { parseJobSpec, serializeJobSpec } = await import("../../src/lib/job-spec");
+    const { youtubeDownloadAdapter } = await import("../../src/transports/youtube");
+    const { verifyYoutubeAudio, youtubeMediaIdentity } =
+      await import("../../src/sources/youtube/audio");
+    const { youtubeWatchUrl } = await import("../../src/lib/youtube-source");
+    const downloadTransfer = await import("../../src/server/download-transfer");
+    const stagingDir = path.join(root, "staging");
+    await mkdir(stagingDir, { recursive: true });
+
+    try {
+      await prisma.config.deleteMany();
+      await prisma.download.deleteMany();
+      await prisma.config.createMany({
+        data: [
+          { key: "download.ytdlpPath", value: fakeYtdlp },
+          { key: "download.convertToMkv", value: "false" },
+        ],
+      });
+      clearSettingsCache();
+
+      // 1. Historical job_spec_v1 row without vcodec/acodec loads from DB and verifies cleanly
+      const legacySpec = syntheticYoutubeExpectations();
+      await prisma.download.create({
+        data: {
+          id: "f42-legacy-yt",
+          title: "Legacy.YouTube.S01E01.720p.WEB.h264-MEDiATHEK",
+          url: youtubeWatchUrl(legacySpec.youtubeRef!),
+          category: "sonarr",
+          status: "queued",
+          mediaExpectations: serializeJobSpec(legacySpec),
+        },
+      });
+      const storedLegacy = await prisma.download.findUniqueOrThrow({
+        where: { id: "f42-legacy-yt" },
+      });
+      const parsedLegacy = parseJobSpec(storedLegacy.mediaExpectations);
+      expect(parsedLegacy?.youtubeRef?.selection.vcodec).toBeUndefined();
+      const legacyRef = parsedLegacy!.youtubeRef!;
+      await expect(
+        verifyYoutubeAudio(
+          {
+            provider: "youtube",
+            videoId: legacyRef.videoId,
+            channelId: legacyRef.channelId,
+            language: "de",
+            mediaIdentity: youtubeMediaIdentity(legacyRef),
+            selection: legacyRef.selection,
+          },
+          youtubeWatchUrl(legacyRef)
+        )
+      ).resolves.toMatchObject({ provider: "youtube", videoId: legacyRef.videoId });
+
+      // 2. 4K VP9 + Opus transfer forces lossless .mkv even when getContainer() returns "mp4"
+      const downloadSpy = vi
+        .spyOn(downloadTransfer, "downloadFile")
+        .mockImplementation(async (url, destPath) => {
+          const src = url === videoCdn ? vp9Video : opusAudio;
+          await writeFile(destPath, await readFile(src));
+          return null;
+        });
+
+      const vp9Ref = {
+        ...syntheticYoutubeSource(),
+        selection: {
+          videoFormat: "313",
+          audioFormat: "251-1",
+          audioTrack: "251-1",
+          language: "de",
+          width: 3840,
+          height: 2160,
+          duration: 120,
+          vcodec: "vp9" as const,
+          acodec: "opus" as const,
+        },
+      };
+      const artifact = await youtubeDownloadAdapter.transfer(vp9Ref, {
+        stagingDirectory: stagingDir,
+        filename: "UltraHD.Doku.2026.2160p.WEB.VP9-MEDiATHEK",
+        expectations: null,
+        signal: new AbortController().signal,
+        getContainer: async () => "mp4",
+        onProgress: async () => {},
+        mkvMetadata: { title: "UltraHD Doku 2026", date: "2026-04-01", broadcaster: "YouTube" },
+      });
+      expect(downloadSpy).toHaveBeenCalledTimes(2);
+      expect(artifact.extension).toBe(".mkv");
+      expect(artifact.path.endsWith(".mkv")).toBe(true);
+
+      const probe = spawnSync(
+        "/usr/bin/ffprobe",
+        ["-v", "error", "-show_format", "-show_streams", "-print_format", "json", artifact.path],
+        { encoding: "utf8", timeout: 10000 }
+      );
+      expect(probe.status).toBe(0);
+      const parsedProbe = JSON.parse(probe.stdout) as {
+        format: { tags?: Record<string, string> };
+        streams: Array<{ codec_type: string; codec_name: string }>;
+      };
+      const lowerTags = Object.fromEntries(
+        Object.entries(parsedProbe.format.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+      );
+      expect(parsedProbe.streams.find((s) => s.codec_type === "video")?.codec_name).toBe("vp9");
+      expect(parsedProbe.streams.find((s) => s.codec_type === "audio")?.codec_name).toBe("opus");
+      expect(lowerTags.title).toBe("UltraHD Doku 2026");
+      expect(lowerTags.date).toBe("2026-04-01");
+      expect(lowerTags.comment).toBe("Sender: YouTube");
+    } finally {
+      vi.restoreAllMocks();
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
       }
       await prisma.$disconnect();
       delete (globalThis as { prisma?: unknown }).prisma;

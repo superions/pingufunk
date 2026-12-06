@@ -106,7 +106,9 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube}.ts`,
      getrennt von `src/server/worker/{supervisor,job-runner,recovery}.ts`,
-     `src/server/ytdlp-binary.ts` und `src/sources/youtube/metadata.ts`).
+     `src/server/ytdlp-binary.ts` und `src/sources/youtube/metadata.ts`). Wählt ein
+     YouTube-Job `vp9`, `av1` oder `opus`, erzwingt `youtubeDownloadAdapter`
+     verlustfreies `.mkv`-Muxing auch bei deaktiviertem `download.convertToMkv`.
 
 ## Download-Abschluss, Audio-Tagging & Job-Diagnose
 

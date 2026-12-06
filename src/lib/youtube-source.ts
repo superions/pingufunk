@@ -34,6 +34,10 @@ const formatId = z
   .min(1)
   .max(80)
   .regex(/^[A-Za-z0-9._-]+$/);
+export const youtubeVideoCodecSchema = z.enum(["h264", "vp9", "av1"]);
+export const youtubeAudioCodecSchema = z.enum(["aac", "opus"]);
+export type YoutubeVideoCodec = z.infer<typeof youtubeVideoCodecSchema>;
+export type YoutubeAudioCodec = z.infer<typeof youtubeAudioCodecSchema>;
 /** A selected rendition is immutable in an accepted job; signatures are resolved afresh. */
 export const youtubeSelectionSchema = z
   .object({
@@ -47,6 +51,8 @@ export const youtubeSelectionSchema = z
     width: coordinate.max(65536),
     height: coordinate.max(65536),
     duration: z.number().finite().positive().max(86400),
+    vcodec: youtubeVideoCodecSchema.optional(),
+    acodec: youtubeAudioCodecSchema.optional(),
   })
   .strict();
 export const youtubeSourceReferenceSchema = z

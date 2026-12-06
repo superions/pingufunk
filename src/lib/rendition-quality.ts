@@ -28,7 +28,7 @@ export function resolutionBucket(width: number, height: number): ResolutionBucke
   return "UNKNOWN";
 }
 
-function resolutionRank(quality: string): number {
+export function resolutionRank(quality: string): number {
   switch (quality) {
     case "2160p":
       return 2160;
@@ -135,23 +135,33 @@ export function selectRenditions(
       ...new Map(references.map((ref) => [youtubeRenditionIdentity(ref), ref])).values(),
     ];
     const renditions = unique
-      .sort(
-        (a, b) => b.selection.height - a.selection.height || b.selection.width - a.selection.width
-      )
-      .map((sourceRef) => ({
-        field:
-          sourceRef.selection.height >= 1080
+      .flatMap((sourceRef) => {
+        const quality = resolutionBucket(sourceRef.selection.width, sourceRef.selection.height);
+        if (quality === "UNKNOWN") return [];
+        const field =
+          quality === "2160p" || quality === "1080p"
             ? ("url_video_hd" as const)
-            : sourceRef.selection.height >= 720
+            : quality === "720p"
               ? ("url_video" as const)
-              : ("url_video_low" as const),
-        identity: youtubeRenditionIdentity(sourceRef),
-        multiplier: 1,
-        url: youtubeWatchUrl(sourceRef),
-        dimensions: { width: sourceRef.selection.width, height: sourceRef.selection.height },
-        quality: `${sourceRef.selection.height}p`,
-        sourceRef,
-      }));
+              : ("url_video_low" as const);
+        return [
+          {
+            field,
+            identity: youtubeRenditionIdentity(sourceRef),
+            multiplier: 1,
+            url: youtubeWatchUrl(sourceRef),
+            dimensions: { width: sourceRef.selection.width, height: sourceRef.selection.height },
+            quality,
+            sourceRef,
+          },
+        ];
+      })
+      .sort(
+        (a, b) =>
+          resolutionRank(b.quality) - resolutionRank(a.quality) ||
+          b.dimensions.width - a.dimensions.width ||
+          b.dimensions.height - a.dimensions.height
+      );
     return preference === "best"
       ? renditions.slice(0, 1)
       : renditions.filter((row) => preference === "all" || row.quality === preference);

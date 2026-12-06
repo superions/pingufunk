@@ -220,8 +220,10 @@ function createMovieRssItem(
   qualityIdentity: string
 ): NewznabItem {
   const adjustedSize = estimateReleaseSizeBytes(item, quality, sizeMultiplier);
+  const movieCodec =
+    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.vcodec : undefined;
   const formattedTitle = formatTitle(
-    applyLanguageEdition(generateMovieTitle(movieData, quality), item)
+    applyLanguageEdition(generateMovieTitle(movieData, quality, movieCodec), item)
   );
   const expectations = buildReleaseJobSpec(item, url, {
     renditionIdentity: mediaSourceIdentity(
@@ -324,13 +326,15 @@ function createGenericRssItem(
   const parsed = parseEpisodeFromTitle(item.title);
   const topic = withoutSourceResolution(item.topic);
   const title = withoutSourceResolution(item.title);
+  const codec =
+    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.vcodec : undefined;
   let rawTitle: string;
 
   if (candidateKind) {
     rawTitle =
       item.topic === item.title
-        ? `${title}.${renditionSuffix(quality)}`
-        : `${topic}.${title}.${renditionSuffix(quality)}`;
+        ? `${title}.${renditionSuffix(quality, codec)}`
+        : `${topic}.${title}.${renditionSuffix(quality, codec)}`;
   } else if (parsed.episodes.length > 0) {
     const seasonPart =
       parsed.season === null ? "" : `S${parsed.season.toString().padStart(2, "0")}`;
@@ -338,10 +342,10 @@ function createGenericRssItem(
       .map((episode) => `E${episode.toString().padStart(2, "0")}`)
       .join("");
     rawTitle = parsed.episodeName
-      ? `${topic}.${seasonPart}${episodePart}.${withoutSourceResolution(parsed.episodeName)}.${renditionSuffix(quality)}`
-      : `${topic}.${seasonPart}${episodePart}.${renditionSuffix(quality)}`;
+      ? `${topic}.${seasonPart}${episodePart}.${withoutSourceResolution(parsed.episodeName)}.${renditionSuffix(quality, codec)}`
+      : `${topic}.${seasonPart}${episodePart}.${renditionSuffix(quality, codec)}`;
   } else {
-    rawTitle = `${topic}.${title}.${renditionSuffix(quality)}`;
+    rawTitle = `${topic}.${title}.${renditionSuffix(quality, codec)}`;
   }
 
   const formattedTitle = formatTitle(applyLanguageEdition(rawTitle, item));
