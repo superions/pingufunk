@@ -38,6 +38,8 @@ export interface DownloadFileOptions {
   retryDelaysMs?: readonly number[];
   /** Override inactivity stall timeout (ms) for tests; default 60s. */
   stallTimeoutMs?: number;
+  /** Optional cooperative bandwidth pacer called per written chunk (pauses stallTimer while pacing). */
+  pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
 }
 
 function isRetryableFailure(
@@ -446,6 +448,17 @@ export async function downloadFile(
               fileStream!.write(Buffer.from(value), (error) => (error ? reject(error) : resolve()));
             });
             downloadedBytes += value.length;
+
+            if (options?.pace && value.length > 0) {
+              clearTimeout(stallTimer);
+              stallTimer = undefined;
+              try {
+                await options.pace(value.length, attemptAbort.signal);
+              } finally {
+                if (!attemptAbort.signal.aborted) resetStallTimer();
+              }
+              attemptAbort.signal.throwIfAborted();
+            }
 
             const now = Date.now();
             const timeDiff = now - lastSpeedCheck;

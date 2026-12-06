@@ -5,6 +5,7 @@ import { youtubeSourceReferenceSchema } from "@/lib/youtube-source";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { SourceDownloadError, transferFailureMessage } from "@/server/download-failure";
 import { downloadFile } from "@/server/download-transfer";
+import { paceDownloadBytes } from "@/server/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
 /** YouTube dual-stream transport and local FFmpeg mux. */
@@ -36,7 +37,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
             speed
           ),
         context.signal,
-        { chunkSize: 10 * 1024 * 1024 }
+        { chunkSize: 10 * 1024 * 1024, pace: paceDownloadBytes }
       );
       if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
       completedBytes += (await fs.stat(file)).size;

@@ -164,4 +164,35 @@ describe("config-backup (pingufunk_config_v1)", () => {
       expect(legacy.data.rulesets[0].matchingStrategy).toBe("ItemTitleEqualsAirdate");
     }
   });
+
+  it("roundtrips bandwidth and schedule time-hhmm settings and rejects malformed times", () => {
+    const exported = buildConfigBackupExport({
+      configRows: [
+        { key: "download.speedLimitKbps", value: "4096" },
+        { key: "download.schedule.enabled", value: "true" },
+        { key: "download.schedule.startTime", value: "23:00" },
+        { key: "download.schedule.endTime", value: "07:00" },
+        { key: "download.schedule.speedLimitKbps", value: "1024" },
+      ],
+      rulesets: [],
+    });
+    const parsed = parseConfigBackup(exported);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.data.settings).toEqual({
+        "download.speedLimitKbps": "4096",
+        "download.schedule.enabled": "true",
+        "download.schedule.startTime": "23:00",
+        "download.schedule.endTime": "07:00",
+        "download.schedule.speedLimitKbps": "1024",
+      });
+    }
+
+    expect(
+      parseConfigBackup({
+        ...exported,
+        settings: { "download.schedule.startTime": "25:00" },
+      }).ok
+    ).toBe(false);
+  });
 });

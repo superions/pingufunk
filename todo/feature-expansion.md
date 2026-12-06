@@ -811,7 +811,7 @@ vollständiger YouTube-Ausbau in Video + Sprache/Untertitel, ARD-Dual-Audio und
 Discord/Telegram/Pushover-Webhooks) sauber, modular und ohne Architektur-Bruch
 umsetzen.
 
-- [ ] **F4.1 — Globales Bandbreiten-Limit, Zeitfenster & SABnzbd-`speedlimit`-Kompatibilität.**
+- [x] **F4.1 — Globales Bandbreiten-Limit, Zeitfenster & SABnzbd-`speedlimit`-Kompatibilität.** _(Abgeschlossen: Pure Zeitfenster-/Raten-Policy in `src/lib/bandwidth-policy.ts`, neue Setting-Typen `"time-hhmm"`/`"KB/s"` und 5 Bandbreiten-Settings inkl. `config-backup`-Roundtrip; kooperativer globaler `TokenBucketPacer` in `src/server/bandwidth-pacer.ts` über MP4 & YouTube (pausiert `stallTimer`, bricht sofort auf `AbortSignal` ab) sowie `--limit-rate <N>K` (min. `64K`/Slot) für HLS/`yt-dlp`; SABnzbd `mode=config&name=set_speedlimit`/`speedlimit` + ehrliche `speedlimit`/`speedlimit_abs`-Felder in `queue`/`fullstatus`; neue `BandwidthSettingsCard` auf `/settings`; Matrix-Einbindung in `test-matrix/domains/downloads-transports.json`; Unit- & Dual-Backend-Tests SQLite + PG 18, `pf check`, `fast`/`contract`, `pf build` und Desktop-Visual-QA ohne Konsolen-/Netzwerkfehler grün.)_
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/lib/bandwidth-policy.ts` (neu),

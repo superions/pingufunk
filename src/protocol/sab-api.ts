@@ -1,4 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
+import { parseSabSpeedLimitInput } from "@/lib/bandwidth-policy";
+import { clearSettingsCache } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
 import { SourceAdmissionError } from "@/lib/source-admission";
@@ -320,6 +323,33 @@ export async function GET(request: NextRequest) {
   }
 }
 
+async function handleSetSpeedLimit(rawValue: string | null): Promise<NextResponse> {
+  if (!writesEnabled()) {
+    return sabError("Maintenance: writes disabled", 503);
+  }
+  const kbps = parseSabSpeedLimitInput(rawValue);
+  if (kbps === null) {
+    return sabError("Invalid speedlimit value", 400);
+  }
+  await prisma.config.upsert({
+    where: { key: "download.speedLimitKbps" },
+    create: { key: "download.speedLimitKbps", value: String(kbps) },
+    update: { value: String(kbps) },
+  });
+  clearSettingsCache();
+  recordActivity({
+    category: "download",
+    type: "sab.speedlimit",
+    target: kbps > 0 ? `${kbps} KB/s` : "unlimited",
+    outcome: "ok",
+  });
+  return NextResponse.json({
+    status: true,
+    speedlimit: String(kbps),
+    speedlimit_abs: String(kbps * 1024),
+  });
+}
+
 async function getResponse(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const mode = searchParams.get("mode");
@@ -344,6 +374,13 @@ async function getResponse(request: NextRequest) {
   switch (mode) {
     case "get_config":
       return NextResponse.json(await boundedRead(getConfigResponse));
+
+    case "config": {
+      if (name === "set_speedlimit" || name === "speedlimit") {
+        return handleSetSpeedLimit(value);
+      }
+      return sabError("Unsupported config action", 400);
+    }
 
     case "get_cats":
       return NextResponse.json(await boundedRead(getCategoriesResponse));
@@ -496,6 +533,15 @@ export async function POST(request: NextRequest) {
     if (mode === "resume") {
       await resumeQueueItems(null);
       return NextResponse.json({ status: true });
+    }
+
+    if (mode === "config") {
+      const name = resolveSabParameter(searchParams, fields, "name");
+      const value = resolveSabParameter(searchParams, fields, "value");
+      if (name === "set_speedlimit" || name === "speedlimit") {
+        return await handleSetSpeedLimit(value);
+      }
+      return sabError("Unsupported config action", 400);
     }
 
     if (mode !== "addfile") {

@@ -225,6 +225,8 @@ export interface SabnzbdQueue {
   paused: boolean;
   speed: string;
   kbpersec: string;
+  speedlimit: string;
+  speedlimit_abs: string;
   mb: string;
   mbleft: string;
   diskspace1: string;
@@ -246,6 +248,8 @@ export interface SabnzbdFullStatus {
     paused: boolean;
     speed: string;
     kbpersec: string;
+    speedlimit: string;
+    speedlimit_abs: string;
     mbleft: string;
     mb: string;
     noofslots: number;

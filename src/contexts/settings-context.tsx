@@ -27,6 +27,11 @@ interface Settings {
   "download.categories": string;
   "download.historyRetentionDays": string;
   "download.historyMaxEntries": string;
+  "download.speedLimitKbps": string;
+  "download.schedule.enabled": string;
+  "download.schedule.startTime": string;
+  "download.schedule.endTime": string;
+  "download.schedule.speedLimitKbps": string;
 
   // API Keys
   "api.tvdb.key": string;

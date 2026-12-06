@@ -131,10 +131,18 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
   Lookup mit Fallback auf `Download.title`) verlustfrei im selben `-c copy`-
   Durchgang; `muxSubtitlesIntoMkv` und `correctGermanAudioTag` erhalten diese
   Container-Tags per `-map_metadata 0`.
-- **Speicherplatz-Guard, begrenzter CDN-Retry & validiertes MP4-Range-Resume:**
+- **Speicherplatz-Guard, Bandbreiten-Steuerung, begrenzter CDN-Retry & validiertes MP4-Range-Resume:**
   Vor jedem Transfer prüft `assertSufficientDiskSpace` (`src/server/disk-space.ts`)
-  Temp- und Zielverzeichnis (`ceil(totalSize * 1.2) + 512 MiB`). Transiente
-  CDN-Störungen (`429`/`502`/`503`/`504`, Timeouts, Stream-Abbrüche) werden in
+  Temp- und Zielverzeichnis (`ceil(totalSize * 1.2) + 512 MiB`). Ein globales
+  Download-Limit (`download.speedLimitKbps`) samt optionalem Zeitfenster
+  (`download.schedule.*` in `src/lib/bandwidth-policy.ts`, lokal nach
+  Container-`TZ`, inkl. Über-Nacht-Fenstern) drosselt MP4- und YouTube-Transfers
+  kooperativ über einen prozessweiten `TokenBucketPacer`
+  (`src/server/bandwidth-pacer.ts`, pausiert den Stall-Timer und reagiert
+  sofort auf `AbortSignal`), übergibt `--limit-rate <N>K` (min. `64K`/Slot) an
+  HLS/`yt-dlp` und ist über SABnzbd `mode=config&name=set_speedlimit` steuerbar
+  (mit ehrlichen `speedlimit`/`speedlimit_abs`-Feldern in `queue`/`fullstatus`).
+  Transiente CDN-Störungen (`429`/`502`/`503`/`504`, Timeouts, Stream-Abbrüche) werden in
   `src/server/download-transfer.ts` maximal 3× mit begrenztem Backoff wiederholt;
   progressive MP4-Downloads nutzen validiertes `Range`/`If-Range`-Resume nur bei
   exakter `ETag`/`Last-Modified`- und `Content-Range`-Übereinstimmung und starten

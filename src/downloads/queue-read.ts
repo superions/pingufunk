@@ -11,6 +11,7 @@ import {
   QUEUE_PAUSED_CONFIG_KEY,
   setQueuePaused,
 } from "@/server/download-worker-state";
+import { getActiveSpeedLimitBytesPerSec } from "@/server/bandwidth-pacer";
 import {
   ACTIVE_QUEUE_STATUSES,
   formatSabnzbdTimeleft,
@@ -191,8 +192,15 @@ async function readDownloads(kind: "queue" | "history", options: DownloadRead) {
 }
 
 export async function getQueue(options: DownloadRead = allDownloads): Promise<SabnzbdQueue> {
-  const [{ downloads, summaryRows, queuePaused, noofslots, noofslots_total, start, limit }, disk] =
-    await Promise.all([readDownloads("queue", options), getDiskSpaceMetrics()]);
+  const [
+    { downloads, summaryRows, queuePaused, noofslots, noofslots_total, start, limit },
+    disk,
+    activeSpeedLimitBytes,
+  ] = await Promise.all([
+    readDownloads("queue", options),
+    getDiskSpaceMetrics(),
+    getActiveSpeedLimitBytesPerSec().catch(() => 0),
+  ]);
 
   if (!isQueuePausedHydrated()) {
     setQueuePaused(queuePaused);
@@ -255,6 +263,8 @@ export async function getQueue(options: DownloadRead = allDownloads): Promise<Sa
     paused,
     speed: formatSabSpeed(activeSpeedBytes),
     kbpersec: (activeSpeedBytes / 1024).toFixed(1),
+    speedlimit: activeSpeedLimitBytes > 0 ? String(Math.round(activeSpeedLimitBytes / 1024)) : "0",
+    speedlimit_abs: String(activeSpeedLimitBytes),
     mb: (totalBytesAll / 1024 / 1024).toFixed(2),
     mbleft: (remainingBytesAll / 1024 / 1024).toFixed(2),
     ...disk,
@@ -268,6 +278,8 @@ export async function getFullStatus(): Promise<SabnzbdFullStatus> {
       paused: queue.paused,
       speed: queue.speed,
       kbpersec: queue.kbpersec,
+      speedlimit: queue.speedlimit,
+      speedlimit_abs: queue.speedlimit_abs,
       mbleft: queue.mbleft,
       mb: queue.mb,
       noofslots: queue.noofslots_total,

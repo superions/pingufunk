@@ -5,6 +5,7 @@ import * as http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { downloadFile } from "./download-transfer";
+import { TokenBucketPacer } from "./bandwidth-pacer";
 
 const cleanupDirs: string[] = [];
 const cleanupServers: http.Server[] = [];
@@ -180,5 +181,52 @@ describe("downloadFile bounded CDN retry and validated MP4 range resume", () => 
     expect(aborted).not.toBeNull();
     expect(retryCalls).toBe(1);
     expect(elapsed).toBeLessThan(1_000);
+  });
+
+  it("paces MP4 transfers via TokenBucketPacer without false stall timeouts and aborts immediately on signal", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-pace-"));
+    cleanupDirs.push(dir);
+    const dest = path.join(dir, "throttled.mp4");
+    const payload = Buffer.alloc(160 * 1024, 0x33);
+    for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
+
+    const { url } = await startTestServer((_req, res) => {
+      res.writeHead(200, { "Content-Length": String(payload.length), ETag: '"pace-1"' });
+      res.end(payload);
+    });
+
+    // 160 KiB at 320 KiB/s (~450-500ms sustained) with stallTimeoutMs=120ms:
+    // pacing pauses stallTimer so transfer completes cleanly instead of falsely timing out.
+    const pacer = new TokenBucketPacer(async () => 320 * 1024);
+    const started = Date.now();
+    const failure = await downloadFile(url, dest, undefined, undefined, {
+      retryDelaysMs: [],
+      stallTimeoutMs: 120,
+      pace: (bytes, signal) => pacer.consume(bytes, signal),
+    });
+    const elapsed = Date.now() - started;
+
+    expect(failure).toBeNull();
+    expect(elapsed).toBeGreaterThanOrEqual(250);
+    expect(sha256(await fs.readFile(dest))).toBe(sha256(payload));
+
+    // Very slow limit + immediate AbortSignal cancels promptly instead of sleeping out the bucket.
+    const slowPacer = new TokenBucketPacer(async () => 1024); // 1 KiB/s -> 160s without abort!
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 40);
+    const abortStart = Date.now();
+    const abortFailure = await downloadFile(
+      url,
+      path.join(dir, "aborted-paced.mp4"),
+      undefined,
+      controller.signal,
+      {
+        retryDelaysMs: [],
+        pace: (bytes, signal) => slowPacer.consume(bytes, signal),
+      }
+    );
+    const abortElapsed = Date.now() - abortStart;
+    expect(abortFailure).not.toBeNull();
+    expect(abortElapsed).toBeLessThan(1_000);
   });
 });

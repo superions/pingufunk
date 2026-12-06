@@ -17,8 +17,9 @@ type Definition = {
     | "path"
     | "arr-url"
     | "language-policy"
-    | "category-list";
-  unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB";
+    | "category-list"
+    | "time-hhmm";
+  unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB" | "KB/s";
   min?: number;
   max?: number;
   choices?: readonly string[];
@@ -52,6 +53,11 @@ export const SETTING_DEFINITIONS = {
   "download.categories": { kind: "category-list", defaultValue: "" },
   "download.historyRetentionDays": integer(0, 0, 365, "days"),
   "download.historyMaxEntries": integer(0, 0, 10000, undefined),
+  "download.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
+  "download.schedule.enabled": bool(false),
+  "download.schedule.startTime": { kind: "time-hhmm", defaultValue: "07:00" },
+  "download.schedule.endTime": { kind: "time-hhmm", defaultValue: "23:00" },
+  "download.schedule.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
   // Retained for stored-setting compatibility; HLS no longer needs an opt-in.
   "download.enableHLS": bool(true),
   "provider.mediathekview.enabled": bool(true),
@@ -169,6 +175,8 @@ export function normalizeSetting(key: string, value: unknown): string | null | u
       const parsed = parseCategoryListSetting(value);
       return parsed ? parsed.join(",") : null;
     }
+    case "time-hhmm":
+      return /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : null;
   }
 }
 

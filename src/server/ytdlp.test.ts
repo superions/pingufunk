@@ -303,6 +303,28 @@ it.each([480, 720, 1080] as const)(
   }
 );
 
+it("passes --limit-rate to yt-dlp with a 64K floor when bandwidth limiting is active", async () => {
+  const done1 = downloadVideo("https://example.org/master.m3u8", {
+    outputPath: "/tmp/limited.mkv",
+    limitRateKbps: 512,
+  });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  const args1 = spawn.mock.calls[0][1];
+  expect(args1[args1.indexOf("--limit-rate") + 1]).toBe("512K");
+  child.emit("close", 0);
+  expect((await done1).success).toBe(true);
+
+  const done2 = downloadVideo("https://example.org/master.m3u8", {
+    outputPath: "/tmp/floor.mkv",
+    limitRateKbps: 16,
+  });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  const args2 = spawn.mock.calls[1][1];
+  expect(args2[args2.indexOf("--limit-rate") + 1]).toBe("64K");
+  child.emit("close", 0);
+  expect((await done2).success).toBe(true);
+});
+
 it("terminates a silent downloader but waits for close before releasing its output", async () => {
   vi.useFakeTimers();
   try {

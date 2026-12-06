@@ -461,7 +461,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         expect.arrayContaining(["sonarr", "doku_hd", "anime", "custom_active"])
       );
 
-      // --- A5.7: fullstatus / status / qstatus return real metrics + diskspace ---
+      // --- A5.7: fullstatus / status / qstatus return real metrics + diskspace + speedlimit ---
       for (const statusMode of ["fullstatus", "status", "qstatus"]) {
         const stResp = await sabGet(new NextRequest(`http://localhost/api?mode=${statusMode}`));
         expect(stResp.status).toBe(200);
@@ -470,9 +470,75 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         expect(st.state).toBe("Paused");
         expect(st.noofslots).toBe(3);
         expect(st.have_warnings).toBe("0");
+        expect(st.speedlimit).toBe("0");
+        expect(st.speedlimit_abs).toBe("0");
         expect(Number(st.diskspacetotal1)).toBeGreaterThan(0);
         expect(Number(st.diskspacetotal2)).toBeGreaterThan(0);
       }
+
+      // --- F4.1: SABnzbd mode=config&name=set_speedlimit + honest queue/fullstatus + maintenance/validation ---
+      const badSpeed = await sabGet(
+        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=50%25")
+      );
+      expect(badSpeed.status).toBe(400);
+      const negSpeed = await sabGet(
+        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=-500")
+      );
+      expect(negSpeed.status).toBe(400);
+
+      const setSpeedGet = await sabGet(
+        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=2M")
+      );
+      expect(setSpeedGet.status).toBe(200);
+      expect(await setSpeedGet.json()).toEqual({
+        status: true,
+        speedlimit: "2048",
+        speedlimit_abs: String(2048 * 1024),
+      });
+
+      const queueWithLimit = (
+        await (await sabGet(new NextRequest("http://localhost/api?mode=queue"))).json()
+      ).queue;
+      expect(queueWithLimit.speedlimit).toBe("2048");
+      expect(queueWithLimit.speedlimit_abs).toBe(String(2048 * 1024));
+
+      const statusWithLimit = (
+        await (await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
+      ).status;
+      expect(statusWithLimit.speedlimit).toBe("2048");
+      expect(statusWithLimit.speedlimit_abs).toBe(String(2048 * 1024));
+
+      // Maintenance mode returns 503 for set_speedlimit.
+      process.env.PINGUFUNK_WRITES_ENABLED = "0";
+      const maintSpeed = await sabGet(
+        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=500K")
+      );
+      expect(maintSpeed.status).toBe(503);
+      process.env.PINGUFUNK_WRITES_ENABLED = "1";
+
+      // POST mode=config&name=speedlimit&value=100% resets to unlimited ("0").
+      const resetSpeedPost = await sabPost(
+        new NextRequest("http://localhost/api", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            mode: "config",
+            name: "speedlimit",
+            value: "100%",
+          }).toString(),
+        })
+      );
+      expect(resetSpeedPost.status).toBe(200);
+      expect(await resetSpeedPost.json()).toEqual({
+        status: true,
+        speedlimit: "0",
+        speedlimit_abs: "0",
+      });
+      const statusAfterReset = (
+        await (await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
+      ).status;
+      expect(statusAfterReset.speedlimit).toBe("0");
+      expect(statusAfterReset.speedlimit_abs).toBe("0");
 
       // --- A5.8: Optional API-key auth on SAB (version stays public, form/header work, misconfigured fails closed) ---
       const secret = "sab-secret-key-884422";

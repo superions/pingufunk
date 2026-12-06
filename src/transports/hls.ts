@@ -3,6 +3,7 @@ import { assertNewOutputPath } from "@/lib/download-paths";
 import { getStreamHeight, srfUrnFromUrl, isStreamingUrl } from "@/lib/stream-url";
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/server/download-failure";
+import { getHlsSlotLimitKbps } from "@/server/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream } from "./hls-downloader";
@@ -53,6 +54,7 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       container === "mkv" &&
       Boolean(resolvedStream?.secondaryAudio) &&
       (await isOriginalAudioEnabled());
+    const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
     const result = await downloadHlsStream(
       resolvedStream?.videoUrl ?? streamUrl,
       outputPath,
@@ -64,7 +66,8 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
         ? { url: resolvedStream.audioUrl, language: "de" as const }
         : undefined,
       includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
-      context.mkvMetadata
+      context.mkvMetadata,
+      limitRateKbps
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
     return { path: result.outputPath || outputPath, extension };

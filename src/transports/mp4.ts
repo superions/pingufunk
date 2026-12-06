@@ -2,6 +2,7 @@ import path from "node:path";
 import { isStreamingUrl } from "@/lib/stream-url";
 import { safeFileExtension } from "@/lib/download-paths";
 import { downloadFile } from "@/server/download-transfer";
+import { paceDownloadBytes } from "@/server/bandwidth-pacer";
 import { SourceDownloadError, transferFailureMessage } from "@/server/download-failure";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
@@ -13,7 +14,9 @@ export const mediathekDownloadAdapter: SourceDownloadAdapter = {
     context.signal.throwIfAborted();
     const extension = safeFileExtension(new URL(source.url).pathname);
     const outputPath = path.join(context.stagingDirectory, context.filename + extension);
-    const failure = await downloadFile(source.url, outputPath, context.onProgress, context.signal);
+    const failure = await downloadFile(source.url, outputPath, context.onProgress, context.signal, {
+      pace: paceDownloadBytes,
+    });
     if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
     return { path: outputPath, extension };
   },

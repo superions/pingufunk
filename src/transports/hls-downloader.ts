@@ -4,6 +4,7 @@ import * as path from "path";
 import { bindOwnedProcessAbort } from "@/server/owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
 import { logger } from "@/lib/logger";
+import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
 
 export { isHlsUrl } from "@/lib/stream-url";
@@ -21,6 +22,8 @@ export interface YtdlpDownloadOptions {
   format?: string;
   useProxy?: boolean;
   container?: "mkv" | "mp4";
+  /** Optional yt-dlp `--limit-rate` cap in KB/s (minimum 64K when > 0). */
+  limitRateKbps?: number;
   onProgress?: (percent: number, speed: string, eta: string) => void | Promise<void>;
   signal?: AbortSignal;
 }
@@ -68,6 +71,10 @@ export async function downloadVideo(
 
   if (proxyUrl) {
     args.push("--proxy", proxyUrl);
+  }
+  if (options.limitRateKbps && options.limitRateKbps > 0) {
+    const rateKbps = Math.max(MIN_HLS_LIMIT_RATE_KBPS, Math.trunc(options.limitRateKbps));
+    args.push("--limit-rate", `${rateKbps}K`);
   }
   args.push(url);
 
@@ -210,7 +217,8 @@ export async function downloadHlsStream(
   signal?: AbortSignal,
   selectedAudio?: { url: string; language: "de" },
   secondaryAudio?: { url: string; language: string; title?: string },
-  mkvMetadata?: MkvContainerMetadata
+  mkvMetadata?: MkvContainerMetadata,
+  limitRateKbps?: number
 ): Promise<YtdlpDownloadResult> {
   const tempDir = path.dirname(outputPath);
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -238,6 +246,7 @@ export async function downloadHlsStream(
       format: maxHeight
         ? `bestvideo[height<=${maxHeight}]/best[height<=${maxHeight}]`
         : "bestvideo/best",
+      ...(limitRateKbps ? { limitRateKbps } : {}),
       onProgress: forwardProgress(0, 85),
       signal,
     });
@@ -250,6 +259,7 @@ export async function downloadHlsStream(
       outputPath: audioTempPath,
       container: "mp4",
       format: maxHeight ? `bestaudio/best[height<=${maxHeight}]` : "bestaudio/best",
+      ...(limitRateKbps ? { limitRateKbps } : {}),
       onProgress: forwardProgress(85, 10),
       signal,
     });
@@ -265,6 +275,7 @@ export async function downloadHlsStream(
         outputPath: secondaryAudioTempPath,
         container: "mp4",
         format: "bestaudio/best",
+        ...(limitRateKbps ? { limitRateKbps } : {}),
         signal,
       });
       if (secondaryResult.success) {
