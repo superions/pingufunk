@@ -70,11 +70,15 @@ jobs:
           PINGUFUNK_CI_POSTGRES_IMAGE: postgres:18-alpine
         run: bash scripts/test/run.sh --suite database.postgresql --strict
 
-  container-and-release:
-    needs: [scope, checks, postgresql-integration]
-    if: always() && needs.scope.result == 'success' && needs.checks.result == 'success' && (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') && (needs.scope.outputs.runtime_changed == 'true' || github.ref == 'refs/heads/main')
+  # Build and smoke-test the application container in parallel with checks and
+  # postgresql-integration. Publishing stays strictly gated in the release job.
+  container-build:
+    needs: [scope]
+    if: needs.scope.outputs.runtime_changed == 'true'
     runs-on: [self-hosted, linux, x64, ci-build]
-    timeout-minutes: 20
+    timeout-minutes: 15
+    outputs:
+      tested_image_id: ${{ steps.build_runner.outputs.tested_image_id }}
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
     steps:
@@ -82,29 +86,23 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
+          fetch-depth: 1
 
-      # Fast push-to-GHCR path: build runner once, verify packaged tooling + 6s auto-migrate
-      # container smoke, then publish directly from local Docker daemon (zero tar roundtrip).
-      # Full multi-container Arr/PostgreSQL/Media suites live in integration.yml (parallel ~2m).
       - name: Verify runner tools
-        if: needs.scope.outputs.runtime_changed == 'true'
         run: |
           bash scripts/tooling/verify-toolchain.sh
           docker buildx inspect default
 
       - name: Build application image without publishing
-        if: needs.scope.outputs.runtime_changed == 'true'
+        id: build_runner
         run: |
           docker buildx build --builder default --load --platform linux/amd64 --target runner \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=https://github.com/superions/pingufunk" \
             -t "$PINGUFUNK_SMOKE_RUNNER_IMAGE" .
           echo "tested_image_id=$(docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
-        id: build_runner
 
       - name: Verify packaged tooling without forbidden package managers
-        if: needs.scope.outputs.runtime_changed == 'true'
         run: |
           set -e
           docker run --rm --entrypoint sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" -ec '
@@ -124,27 +122,77 @@ jobs:
           '
 
       - name: Run fast container boot (auto-migrate), download, restart and SIGTERM smoke
-        if: needs.scope.outputs.runtime_changed == 'true'
         run: bash scripts/ci-fast-container-smoke.sh
 
+      # On non-main branches or failed/cancelled builds, clean up immediately;
+      # on passing main builds, release retains the verified local image for zero-tar GHCR push.
+      - name: Remove run image tag when not handed off to release
+        if: always() && (github.ref != 'refs/heads/main' || failure() || cancelled())
+        run: |
+          set -e
+          if docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" >/dev/null 2>&1; then
+            docker image rm "$PINGUFUNK_SMOKE_RUNNER_IMAGE"
+          fi
+
+  release:
+    needs: [scope, checks, postgresql-integration, container-build]
+    if: >-
+      always() &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (!cancelled() &&
+          needs.scope.result == 'success' &&
+          needs.checks.result == 'success' &&
+          (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') &&
+          (needs.container-build.result == 'success' || needs.container-build.result == 'skipped'))
+        || needs.container-build.result == 'success'
+      )
+    runs-on: [self-hosted, linux, x64, ci-build]
+    timeout-minutes: 10
+    env:
+      PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
+    steps:
+      - name: Checkout repository
+        if: >-
+          !cancelled() &&
+          needs.scope.result == 'success' &&
+          needs.checks.result == 'success' &&
+          (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') &&
+          (needs.container-build.result == 'success' || needs.container-build.result == 'skipped')
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
       - name: Export the tested main commit without rewriting public history
-        if: github.ref == 'refs/heads/main'
+        if: >-
+          !cancelled() &&
+          needs.scope.result == 'success' &&
+          needs.checks.result == 'success' &&
+          (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') &&
+          (needs.container-build.result == 'success' || needs.container-build.result == 'skipped')
         env:
           PUBLIC_GIT_DEPLOY_KEY: ${{ secrets.PUBLIC_GIT_DEPLOY_KEY }}
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci-export-github.sh
 
       - name: Publish the exact tested local image to GHCR
-        if: github.ref == 'refs/heads/main' && needs.scope.outputs.runtime_changed == 'true'
+        if: >-
+          !cancelled() &&
+          needs.scope.result == 'success' &&
+          needs.checks.result == 'success' &&
+          (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') &&
+          needs.container-build.result == 'success' &&
+          needs.scope.outputs.runtime_changed == 'true'
         env:
           PUBLIC_GHCR_TOKEN: ${{ secrets.PUBLIC_GHCR_TOKEN }}
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PINGUFUNK_PUBLISH_LOCAL_IMAGE: ${{ env.PINGUFUNK_SMOKE_RUNNER_IMAGE }}
-          PINGUFUNK_PUBLISH_IMAGE_ID: ${{ steps.build_runner.outputs.tested_image_id }}
+          PINGUFUNK_PUBLISH_IMAGE_ID: ${{ needs.container-build.outputs.tested_image_id }}
         run: bash scripts/ci-publish-ghcr.sh
 
       - name: Remove only this run image tag
-        if: always() && needs.scope.outputs.runtime_changed == 'true'
+        if: always() && needs.container-build.result == 'success'
         run: |
           set -e
           if docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" >/dev/null 2>&1; then

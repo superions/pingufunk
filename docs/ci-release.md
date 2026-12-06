@@ -24,21 +24,25 @@ jeden Push fail-open in drei Stufen (`runtime_changed`, `db_changed`,
 `core_changed`, immer fail-open bei abgebrochenem oder ungeprüftem Vorgänger-Lauf):
 
 - **Reine Doku-/Planungs-/Skill-Änderungen** (`runtime_changed=false`):
-  nur `checks` und auf `main` `export-public-source` (~45–60 s).
-- **Normale Runtime-/UI-/Source-Änderungen** (`runtime_changed=true`,
-  `db_changed=false`, `core_changed=false`): `checks`, Docker-Build,
-  Tooling-Prüfung, schneller Boot-/Download-/Restart-/`SIGTERM`-Smoke
-  (`scripts/ci-fast-container-smoke.sh`, ~15 s) sowie auf `main` direkter
-  GitHub-Export und lokaler GHCR-Publish ohne 275-MB-Artifact-Transfer (~90 s).
-- **Kern-/Protokoll-/DB-Änderungen** (`core_changed=true` / `db_changed=true`):
-  zusätzlich `postgresql-integration` (bei `db_changed=true`) und der 3-fach
-  parallele Kern-Smoke (`media-container-smoke.sh` mit parallelem SQLite/PG 18
-  sowie `tv-delivery-arr-smoke.mjs` direkt und via Prowlarr mit 2×5
-  Multi-Season-Episoden).
+  nur `checks` und auf `main` `release` (ausschließlich GitHub-Export, ~55–60 s).
+- **Normale Runtime-/UI-/Container-Änderungen** (`runtime_changed=true`,
+  `db_changed=false`, inklusive `Dockerfile`, `ci.yml`, `package.json`-Skripte und
+  nicht-DB-`src/server/*`-Dateien wie `ffmpeg.ts`): `checks` und `container-build`
+  (Docker-Build, Tooling-Prüfung, 6-s-Auto-Migrate-/Download-/Restart-/`SIGTERM`-Smoke
+  über `scripts/ci-fast-container-smoke.sh`) laufen **parallel**; auf `main`
+  folgt danach nur noch `release` (GitHub-Export + lokaler GHCR-Publish der
+  exakt geprüften `tested_image_id` ohne 275-MB-Artifact-Transfer, ~60 s gesamt).
+- **Datenbank-/Prisma-/PG-Store-/Lockfile-Änderungen** (`db_changed=true`, u. a.
+  `prisma/**`, `yarn.lock`, `src/lib/db*`, `src/lib/write-gate.ts`,
+  `src/catalogue/store-pg.ts`, `src/server/worker/**`, `src/server/worker-lease.ts`,
+  `src/server/runtime-readiness.ts`, DB-/PG-Skripte & -Tests): zusätzlich läuft
+  `postgresql-integration` **parallel** zu `checks` und `container-build`;
+  `release` veröffentlicht erst nach erfolgreichem Abschluss aller drei Jobs und
+  räumt das temporäre Lauf-Image-Tag bei jedem Ausgang (auch bei Fehlschlag oder
+  Abbruch) sauber auf.
 
-Der `container-and-release`-Job kommt ohne separates Host-`yarn install` aus
-(XML-Prüfung nutzt das gebaute `migrator`-Image), `media-tools` baut auf
-`alpine:3.25` entkoppelt von Node-Patch-Releases und `builder` erbt
+`container-build` kommt ohne separates Host-`yarn install` aus, `media-tools`
+baut auf `alpine:3.25` entkoppelt von Node-Patch-Releases und `builder` erbt
 `node_modules` direkt von `deps`. Überholte Läufe desselben Branches (inkl.
 `main`) werden per `cancel-in-progress: true` sofort abgebrochen.
 

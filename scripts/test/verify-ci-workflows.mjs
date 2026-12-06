@@ -70,11 +70,22 @@ if (
   );
 }
 if (
-  !ciContent.includes("needs.checks.result == 'success'") ||
-  !ciContent.includes("needs.postgresql-integration.result == 'skipped'")
+  !ciContent.includes("container-build:") ||
+  !ciContent.includes("needs: [scope]\n    if: needs.scope.outputs.runtime_changed == 'true'")
 ) {
   errors.push(
-    ".forgejo/workflows/ci.yml: container-and-release must require passing checks and allow skipped PG integration"
+    ".forgejo/workflows/ci.yml: container-build must run in parallel with checks/postgresql-integration (needs: [scope])"
+  );
+}
+if (
+  !ciContent.includes("release:") ||
+  !ciContent.includes("needs: [scope, checks, postgresql-integration, container-build]") ||
+  !ciContent.includes("needs.checks.result == 'success'") ||
+  !ciContent.includes("needs.postgresql-integration.result == 'skipped'") ||
+  !ciContent.includes("needs.container-build.outputs.tested_image_id")
+) {
+  errors.push(
+    ".forgejo/workflows/ci.yml: release must gate export/publish on passing checks, container-build and allowed skipped PG integration"
   );
 }
 
@@ -105,6 +116,11 @@ for (const fastRuntimeOnly of [
   "src/app/settings/page.tsx",
   "src/sources/arte/index.ts",
   "src/catalogue/filmliste-parser.ts",
+  "src/server/ffmpeg.ts",
+  "src/server/download-transfer.ts",
+  "src/server/ytdlp-binary.ts",
+  "package.json",
+  "tests/integration/sqlite-runtime.test.ts",
   "data/shows.json",
 ]) {
   assert.equal(isNonRuntimePath(fastRuntimeOnly), false);
@@ -117,28 +133,39 @@ for (const fastRuntimeOnly of [
 }
 
 for (const coreOnly of [
+  "Dockerfile",
+  ".forgejo/workflows/ci.yml",
   "src/app/api/newznab/route.ts",
   "src/app/api/download/route.ts",
   "src/transports/mp4.ts",
   "src/matching/series.ts",
   "src/matching/mediathek.ts",
+  "src/protocol/newznab-xml.ts",
+  "src/downloads/history.ts",
   "docker/media-tools/APKBUILD",
   "entrypoint.sh",
   "scripts/tv-delivery-arr-smoke.mjs",
 ]) {
   assert.equal(isNonRuntimePath(coreOnly), false);
+  assert.equal(isDbPath(coreOnly), false, `Did not expect DB tier for core-only "${coreOnly}"`);
   assert.equal(isCoreContainerPath(coreOnly), true, `Expected core tier for "${coreOnly}"`);
 }
 
 for (const dbPath of [
   "prisma/schema.prisma",
-  "src/server/download-manager.ts",
-  "src/lib/prisma.ts",
-  "package.json",
+  "prisma.config.ts",
   "yarn.lock",
-  "Dockerfile",
-  ".forgejo/workflows/ci.yml",
+  "src/lib/db.ts",
+  "src/lib/write-gate.ts",
+  "src/catalogue/store-pg.ts",
+  "src/server/worker-lease.ts",
+  "src/server/worker/supervisor.ts",
+  "src/server/runtime-readiness.ts",
+  "scripts/database-auto-migrate.mjs",
+  "scripts/check-database-schema.mjs",
+  "scripts/test/run-postgresql-suite.sh",
   "tests/integration/postgresql-runtime.test.ts",
+  "test-matrix/domains/database.json",
 ]) {
   assert.equal(isDbPath(dbPath), true, `Expected DB tier for "${dbPath}"`);
   assert.equal(isCoreContainerPath(dbPath), true, `Expected core tier for DB path "${dbPath}"`);
@@ -163,7 +190,11 @@ assert.deepEqual(
 const uiScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => ["src/app/settings/page.tsx", "src/sources/arte/index.ts"],
+  gitDiffImpl: () => [
+    "src/app/settings/page.tsx",
+    "src/sources/arte/index.ts",
+    "src/server/ffmpeg.ts",
+  ],
   verifyParentRunImpl: passParent,
 });
 assert.deepEqual(
@@ -174,7 +205,7 @@ assert.deepEqual(
 const protocolScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => ["src/app/api/newznab/route.ts"],
+  gitDiffImpl: () => ["Dockerfile", "src/app/api/newznab/route.ts"],
   verifyParentRunImpl: passParent,
 });
 assert.deepEqual(
@@ -185,7 +216,7 @@ assert.deepEqual(
 const dbScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => ["prisma/schema.prisma"],
+  gitDiffImpl: () => ["src/catalogue/store-pg.ts"],
   verifyParentRunImpl: passParent,
 });
 assert.deepEqual(

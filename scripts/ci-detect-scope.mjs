@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Classifies a Forgejo push range into three fail-open CI tiers:
 // - runtime_changed: false only for strictly non-runtime docs/todo/skills/meta
-// - db_changed:      true for Prisma/schema/migration/server/DB-test/package changes
+// - db_changed:      true for Prisma/schema/migration/PG-store/worker-DB/lockfile changes
 // - core_changed:    true for Dockerfile/protocol/transport/matching/DB/workflow changes
 //
 // Fails open (all true) on any missing/unreachable base commit, empty diff or
 // unverified parent CI run so a superseded core/DB commit can never skip
-// PostgreSQL tests, full container smokes or GHCR publication.
+// PostgreSQL tests, container smokes or GHCR publication.
 
 import { execFileSync } from "node:child_process";
 import { appendFileSync, realpathSync } from "node:fs";
@@ -25,30 +25,36 @@ const NON_RUNTIME_PATTERNS = [
   /^(?:AGENTS|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|LICENSE)(?:\.md)?$/,
 ];
 
+// Keep db_changed focused on paths that can affect Prisma schemas, dual-backend
+// SQLite/PostgreSQL persistence, PG-specific catalogue FTS, worker leases, or the
+// PostgreSQL harness itself. Container/media/CI-only paths stay in core_changed.
 const DB_PATTERNS = [
   /^prisma\//,
   /^prisma\.config\./,
-  /^package\.json$/,
   /^yarn\.lock$/,
-  /^Dockerfile$/,
-  /^\.forgejo\/workflows\/ci\.yml$/,
-  /^src\/lib\/(?:prisma|database|db)/,
-  /^src\/server\//,
-  /^scripts\/(?:create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,
-  /^tests\/integration\/.*(?:postgresql|sqlite|database|worker-lease|enqueue|settings)/,
+  /^src\/lib\/(?:prisma|database|db|write-gate)/,
+  /^src\/catalogue\/store-pg\.ts$/,
+  /^src\/server\/(?:worker-lease|runtime-readiness)\.ts$/,
+  /^src\/server\/worker\//,
+  /^scripts\/(?:create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-database-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,
+  /^scripts\/test\/run-postgresql-suite\.sh$/,
+  /^tests\/integration\/(?:postgresql-|worker-lease-|enqueue-|settings-)/,
   /^test-matrix\/domains\/database\.json$/,
 ];
 
 const CORE_CONTAINER_PATTERNS = [
   ...DB_PATTERNS,
+  /^Dockerfile$/,
   /^\.dockerignore$/,
+  /^\.forgejo\/workflows\/ci\.yml$/,
   /^docker\//,
   /^entrypoint\.sh$/,
   /^next\.config\./,
   /^src\/app\/api\/(?:newznab|download|downloads|health|system)\//,
   /^src\/transports\//,
   /^src\/matching\//,
-  /^src\/services\/(?:mediathek|sonarr|radarr|newznab|nzb|sab|download)/,
+  /^src\/protocol\//,
+  /^src\/downloads\//,
   /^src\/lib\/(?:mp4-|newznab|sab|indexer-url|api-key-auth|settings-schema)/,
   /^scripts\/(?:media-container-|arr-test-|tv-delivery-|ci-fast-container-|ci-publish-ghcr|ci-export-github|ci-detect-scope)/,
 ];
