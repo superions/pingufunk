@@ -209,6 +209,7 @@ it("parses ARD tolerantly (availableTo: null, blockedByFsk with mediaCollection:
   expect(
     ardSource.matches(makeItem({ url_website: `https://www.ardmediathek.de/video/${id}` }))
   ).toBe(true);
+  expect(ardSource.supportsStreaming).toBe(true);
 });
 
 it("handles ARTE LANGUAGE='de' over voa-deu, VA-STA without SUBBED, multi-track HLS, arbitrary HTTPS host and non-avc1 codecs", async () => {

@@ -137,7 +137,7 @@ strukturierte Untertitel, Geoblock-/Sperrflags, HLS-Auflösung/Bitrate,
 `(ÖGS)`-Erkennung) und die letzte ungenutzte `mediathekviewweb.de`-Altlast aus
 `src/sources/arte/` entfernen.
 
-- [ ] **F1.1 — ARD-Sendermodul: Strukturierte Page-Gateway-Untertitel & schlanker HLS-Fallback.**
+- [x] **F1.1 — ARD-Sendermodul: Strukturierte Page-Gateway-Untertitel & schlanker HLS-Fallback.** _(Umgesetzt: `src/sources/ard/media.ts`, `src/sources/ard/hls.ts`, `src/sources/ard/index.ts`, `src/sources/registry.ts`, `docs/providers.md` sowie Unit- und Dual-Backend-Integrationstests; `pf check`, `fast`/`contract` und `database.postgresql` grün.)_
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/sources/ard/index.ts`, `src/sources/ard/media.ts` (neu,

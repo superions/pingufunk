@@ -17,7 +17,11 @@ Treffer unberührt weiterlaufen.
    (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE …). Tolerantes Parsing
    (`availableTo: null`, `mediaCollection: null`, Block-Flags ohne Crash), keine
    CDN-Host-Allowlists, klare Trennung von Standard, Audiodeskription und Klarer
-   Sprache; `origLang=de` wird nicht als `OV` markiert.
+   Sprache (`origLang=de` wird nicht als `OV` markiert), strukturierte
+   Page-Gateway-Untertitel (`webvtt`/`ebutt`, HoH/SDH-Kennzeichnung, dedupliziert
+   mit `url_subtitle`-Fallback) sowie schlanker HLS-Fallback über den gemeinsamen
+   RFC-8216-Parser (`src/lib/hls-manifest.ts`) inkl. `supportsStreaming`,
+   `resolveStream` und `verifySourceAudio`-Unterstützung für verifizierte ARD-HLS-URLs.
 2. **`src/sources/zdf/`:** ZDF-Familie (`ZDF`, `ZDFneo`, `ZDFinfo`, `ZDFtivi`)
    und `3sat`. Dreistufige, fehlertolerante Auflösung ohne fest einkodierte
    API-Secrets und ohne CDN-Host-Allowlists: (1) strikt SSRF-geschützte

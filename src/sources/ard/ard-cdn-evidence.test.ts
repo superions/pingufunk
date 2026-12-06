@@ -2,8 +2,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ApiResultItem } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isProbeableMp4 } from "@/lib/mp4-audio-language";
-import { isArdProgressiveMp4 } from "@/sources/ard";
-import { enrichSourceAudio, mediaSourceIdentity, verifySourceAudio } from "@/sources/registry";
+import { ardSource, isArdHlsUrl, isArdProgressiveMp4 } from "@/sources/ard";
+import {
+  enrichSourceAudio,
+  mediaSourceIdentity,
+  resolveSourceStream,
+  verifySourceAudio,
+} from "@/sources/registry";
 import { generateMovieRssItems } from "@/protocol/newznab";
 import { decodeReleaseFromSearchParams, generateFakeNzb } from "@/protocol/nzb-release";
 import { parseNzbContent } from "@/downloads/download";
@@ -144,43 +149,49 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
 });
 
 it.each([
-  ["http://rbb-progressive.ard-mcdn.de/film.mp4", 0],
-  ["https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4", 2],
-  ["https://other.ard-mcdn.de/film.mp4", 2],
-  ["https://rbb-progressive.ard-mcdn.de:8443/film.mp4", 0],
-  ["https://private:secret@rbb-progressive.ard-mcdn.de/film.mp4", 0],
-  ["https://rbb-progressive.ard-mcdn.de/film.m3u8", 0],
-  [`${urls[0]}#other`, 0],
-  ["not-a-url", 0],
-])("does not grant evidence to an undeclared or invalid ARD asset %s", async (url, requests) => {
-  const fetch = mock();
-  expect(isArdProgressiveMp4(url)).toBe(requests > 0);
-  const candidate = { ...item, url_video: url, url_video_hd: "", url_video_low: "" };
-  const enriched = (await enrichSourceAudio([candidate], new HttpRequestBudget())).get(candidate)!;
-  expect(
-    enriched.every(
-      (item) =>
-        !item.audioLanguage && !item.sourceAudioEvidence && !item.sourceVideoDimensions?.length
-    )
-  ).toBe(true);
-  await expect(
-    verifySourceAudio(
-      {
-        provider: "ard_media",
-        videoId: id,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(url),
-      },
-      url,
-      new HttpRequestBudget()
-    )
-  ).rejects.toThrow("Source evidence mismatch");
-  expect(fetch).toHaveBeenCalledTimes(requests);
-  for (const [target] of fetch.mock.calls)
-    expect(target).toBe(
-      `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`
-    );
-});
+  ["http://rbb-progressive.ard-mcdn.de/film.mp4", 0, false],
+  ["https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4", 2, true],
+  ["https://other.ard-mcdn.de/film.mp4", 2, true],
+  ["https://rbb-progressive.ard-mcdn.de:8443/film.mp4", 0, false],
+  ["https://private:secret@rbb-progressive.ard-mcdn.de/film.mp4", 0, false],
+  ["https://rbb-progressive.ard-mcdn.de/film.m3u8", 2, false],
+  [`${urls[0]}#other`, 0, false],
+  ["not-a-url", 0, false],
+])(
+  "does not grant evidence to an undeclared or invalid ARD asset %s",
+  async (url, requests, progressive) => {
+    const fetch = mock();
+    expect(isArdProgressiveMp4(url)).toBe(progressive);
+    expect(isArdHlsUrl(url)).toBe(url.endsWith(".m3u8"));
+    const candidate = { ...item, url_video: url, url_video_hd: "", url_video_low: "" };
+    const enriched = (await enrichSourceAudio([candidate], new HttpRequestBudget())).get(
+      candidate
+    )!;
+    expect(
+      enriched.every(
+        (item) =>
+          !item.audioLanguage && !item.sourceAudioEvidence && !item.sourceVideoDimensions?.length
+      )
+    ).toBe(true);
+    await expect(
+      verifySourceAudio(
+        {
+          provider: "ard_media",
+          videoId: id,
+          language: "de",
+          mediaIdentity: mediaSourceIdentity(url),
+        },
+        url,
+        new HttpRequestBudget()
+      )
+    ).rejects.toThrow("Source evidence mismatch");
+    expect(fetch).toHaveBeenCalledTimes(requests);
+    for (const [target] of fetch.mock.calls)
+      expect(target).toBe(
+        `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`
+      );
+  }
+);
 
 it.each([
   "selector",
@@ -239,4 +250,130 @@ it("cannot transfer RBB evidence across selectors or invent it from an RBB sende
     )
   ).rejects.toThrow("Source evidence mismatch");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("extracts structured Page-Gateway subtitles and enriches/verifies/resolves pure ARD HLS items", async () => {
+  const hlsUrl = "https://rbb-hls.ard-mcdn.de/synthetic/film-master.m3u8";
+  const vttUrl = "https://api.ardmediathek.de/subtitle/synthetic/deu-hoh.vtt";
+  const ebuttUrl = "https://api.ardmediathek.de/subtitle/synthetic/deu-hoh.xml";
+  const engSubUrl = "https://api.ardmediathek.de/subtitle/synthetic/eng.ttml";
+  const hlsMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://rbb-hls.ard-mcdn.de/synthetic/audio-de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="Originalton",URI="https://rbb-hls.ard-mcdn.de/synthetic/audio-en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=6200000,AVERAGE-BANDWIDTH=5400000,RESOLUTION=1920x1080,AUDIO="aud"
+https://rbb-hls.ard-mcdn.de/synthetic/video-1080.m3u8
+`;
+  const hlsPage = {
+    widgets: [
+      {
+        id,
+        type: "player_ondemand",
+        blockedByLoginOnly: false,
+        blockedByFsk: false,
+        geoblocked: false,
+        availableTo: "2099-06-01T00:00:00Z",
+        mediaCollection: {
+          embedded: {
+            meta: { ovLanguageCode: "eng" },
+            subtitles: [
+              {
+                kind: "hoh",
+                languageCode: "deu",
+                sources: [
+                  { kind: "ebutt", url: ebuttUrl },
+                  { kind: "webvtt", url: vttUrl },
+                ],
+              },
+              {
+                kind: "normal",
+                languageCode: "eng",
+                sources: [{ kind: "ebutt", url: engSubUrl }],
+              },
+            ],
+            streams: [
+              {
+                kind: "main",
+                media: [
+                  {
+                    url: hlsUrl,
+                    mimeType: "application/vnd.apple.mpegurl",
+                    audios: [{ kind: "standard", languageCode: "deu" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const target = String(input);
+      if (target.includes("/page-gateway/")) return Response.json(hlsPage);
+      if (target === hlsUrl) return new Response(hlsMaster, { status: 200 });
+      return new Response("not found", { status: 404 });
+    })
+  );
+
+  const hlsItem: ApiResultItem = {
+    ...item,
+    url_video_hd: hlsUrl,
+    url_video: "",
+    url_video_low: "",
+    url_subtitle: vttUrl, // duplicate of Page-Gateway VTT must be deduplicated
+  };
+
+  const facts = await ardSource.enrich(hlsItem, { budget: new HttpRequestBudget(6, 5_000) });
+  expect(facts).toMatchObject({
+    sourceModule: "ard",
+    audioLanguage: "de",
+    width: 1920,
+    height: 1080,
+    subtitleLanguage: "de",
+    subtitleLanguages: ["de", "en"],
+    subtitleTracks: [
+      { url: vttUrl, language: "deu", format: "vtt", hearingImpaired: true },
+      { url: engSubUrl, language: "eng", format: "ttml" },
+    ],
+  });
+  expect(facts?.availableUntil?.toISOString()).toBe("2099-06-01T00:00:00.000Z");
+
+  const enriched = (await enrichSourceAudio([hlsItem], new HttpRequestBudget(6, 5_000))).get(
+    hlsItem
+  )!;
+  expect(enriched).toHaveLength(1);
+  expect(enriched[0]).toMatchObject({
+    audioLanguage: "de",
+    bandwidthBps: 5_400_000,
+    sourceVideoDimensions: [{ url: hlsUrl, width: 1920, height: 1080 }],
+    subtitleLanguage: "de",
+    subtitleLanguages: ["de", "en"],
+    sourceSubtitleTracks: [
+      { url: vttUrl, language: "deu", format: "vtt", hearingImpaired: true },
+      { url: engSubUrl, language: "eng", format: "ttml" },
+    ],
+  });
+
+  const evidence = enriched[0].sourceAudioEvidence!;
+  expect(evidence).toMatchObject({ provider: "ard_media", videoId: id, language: "de" });
+  await expect(verifySourceAudio(evidence, hlsUrl, new HttpRequestBudget())).resolves.toEqual(
+    evidence
+  );
+
+  const resolved = await resolveSourceStream(hlsUrl, { budget: new HttpRequestBudget() });
+  expect(resolved).toMatchObject({
+    videoUrl: "https://rbb-hls.ard-mcdn.de/synthetic/video-1080.m3u8",
+    audioUrl: "https://rbb-hls.ard-mcdn.de/synthetic/audio-de.m3u8",
+    language: "de",
+    width: 1920,
+    height: 1080,
+    secondaryAudio: {
+      url: "https://rbb-hls.ard-mcdn.de/synthetic/audio-en.m3u8",
+      language: "eng",
+      title: "Originalton",
+    },
+  });
 });

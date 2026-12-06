@@ -1,32 +1,37 @@
 import { z } from "zod";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
-import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import {
   sourceInstant,
   sourceAvailabilityState,
   type SourceAvailability,
 } from "@/lib/content-dates";
+import { describeError, logger } from "@/lib/logger";
 import type { ApiResultItem } from "@/types";
-import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
-import { mediaSourceIdentity } from "../enrichment-store";
+import type {
+  ResolvedStream,
+  SourceEnrichmentContext,
+  SourceFacts,
+  SourceModule,
+  SourceSubtitleTrack,
+} from "../types";
+import { getStoredEnrichment, mediaSourceIdentity } from "../enrichment-store";
+import {
+  ardDimensions,
+  ardEdition,
+  ardSubtitleLanguageCodes,
+  extractArdSubtitles,
+  fallbackArdCatalogueSubtitle,
+  hasArdHlsHint,
+  isArdHlsMediaEntry,
+  isArdHlsUrl,
+  isArdProgressiveMp4,
+  mergeArdSubtitleTracks,
+  normalizeArdLanguage,
+} from "./media";
+import { resolveArdHls, type ArdHlsResolution } from "./hls";
 
-/** Syntax eligibility for ARD progressive MP4 URLs — no CDN host allowlists. */
-export function isArdProgressiveMp4(raw: string): boolean {
-  try {
-    const url = new URL(raw);
-    return (
-      url.protocol === "https:" &&
-      !url.port &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      /\.mp4$/i.test(url.pathname)
-    );
-  } catch {
-    return false;
-  }
-}
+export { ardEdition, isArdHlsMediaEntry, isArdHlsUrl, isArdProgressiveMp4 } from "./media";
 
 /** Extract exact ARD Mediathek item ID (base64url-encoded crid://) from website URL. */
 export function ardVideoId(website: string): string | null {
@@ -65,6 +70,17 @@ const mediaSchema = z.object({
   maxVResolutionPx: z.unknown().optional(),
 });
 
+const subtitleSourceSchema = z.object({
+  kind: z.string().max(64).nullish(),
+  url: z.string().max(16_384),
+});
+
+const subtitleSchema = z.object({
+  kind: z.string().max(64).nullish(),
+  languageCode: z.string().max(35).nullish(),
+  sources: z.array(subtitleSourceSchema).max(16).default([]),
+});
+
 export type ArdMedia = z.infer<typeof mediaSchema> & { originalLanguage: string | null };
 
 // Tolerant schema: availableTo, mediaCollection and block flags may be null/missing without crashing.
@@ -80,6 +96,7 @@ const widgetSchema = z.object({
       embedded: z
         .object({
           meta: z.object({ ovLanguageCode: z.string().max(35).nullish() }).nullish(),
+          subtitles: z.array(subtitleSchema).max(32).default([]),
           streams: z
             .array(
               z.object({
@@ -97,36 +114,9 @@ const widgetSchema = z.object({
 
 export interface ArdSourceData {
   media: ArdMedia[];
+  subtitleTracks: SourceSubtitleTrack[];
   availability: SourceAvailability;
   availableUntil: Date | null;
-}
-
-function normalizeLanguage(value: string | null | undefined): string | null {
-  if (
-    !value ||
-    !/^[a-z]{2,3}$/i.test(value) ||
-    ["und", "mul", "zxx"].includes(value.toLowerCase())
-  ) {
-    return null;
-  }
-  const iso1 = normalizeLanguageIso639_1(value);
-  return iso1 && iso1 !== "und" && iso1 !== "multi" ? iso1 : null;
-}
-
-function validDimension(width: unknown, height: unknown): { width: number; height: number } | null {
-  if (
-    typeof width === "number" &&
-    typeof height === "number" &&
-    Number.isSafeInteger(width) &&
-    Number.isSafeInteger(height) &&
-    width > 0 &&
-    height > 0 &&
-    width <= 65_536 &&
-    height <= 65_536
-  ) {
-    return { width, height };
-  }
-  return null;
 }
 
 /** Query ARD Page-Gateway tolerantly (handles availableTo: null, mediaCollection: null, block flags). */
@@ -169,14 +159,18 @@ export async function getArdSource(
   if (!player.mediaCollection?.embedded) return null;
 
   const until = sourceInstant(player.availableTo);
-  const originalLanguage = normalizeLanguage(player.mediaCollection.embedded.meta?.ovLanguageCode);
+  const originalLanguage = normalizeArdLanguage(
+    player.mediaCollection.embedded.meta?.ovLanguageCode
+  );
   const media = player.mediaCollection.embedded.streams
     .filter((stream) => stream.kind === "main")
     .flatMap((stream) => stream.media)
     .map((entry) => ({ ...entry, originalLanguage }));
+  const subtitleTracks = extractArdSubtitles(player.mediaCollection.embedded.subtitles);
 
   return {
     media,
+    subtitleTracks,
     availableUntil: until !== null ? new Date(until * 1000) : null,
     availability:
       until === null || !media.length
@@ -207,106 +201,142 @@ export async function getArdMedia(
   );
 }
 
-/**
- * Resolve audio edition for one exact ARD URL.
- * Separates standard, audio-description and speech-optimized tracks;
- * origLang=de on a German production is standard German, NOT OV.
- */
-export function ardEdition(media: ArdMedia[], url: string) {
-  const matches = media.filter((entry) => entry.url === url);
-  if (
-    !matches.length ||
-    matches.some((entry) => entry.mimeType !== "video/mp4" || !entry.audios.length)
-  )
+async function tryInspectDeclaredHls(
+  media: ArdMedia[],
+  url: string,
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+): Promise<ArdHlsResolution | null> {
+  if (!isArdHlsUrl(url)) return null;
+  if (!media.some((entry) => entry.url === url && isArdHlsMediaEntry(entry))) return null;
+  try {
+    return await resolveArdHls(url, budget, signal);
+  } catch (error) {
+    logger.warn("ARD", "HLS master manifest inspection failed; keeping Page-Gateway facts", {
+      ...describeError(error),
+    });
     return null;
-  const declarations = matches.flatMap((entry) =>
-    entry.audios.map((audio) => ({
-      language: normalizeLanguage(audio.languageCode),
-      kind: audio.kind,
-      originalLanguage: entry.originalLanguage,
-    }))
-  );
-  if (
-    declarations.some(
-      (entry) =>
-        !entry.language ||
-        !["standard", "audio-description", "speech-optimized"].includes(entry.kind) ||
-        JSON.stringify(entry) !== JSON.stringify(declarations[0])
-    )
-  )
-    return null;
-  const first = declarations[0];
-  const isGermanProduction = first.originalLanguage === "de";
+  }
+}
+
+function mergeArdEditionAndHls(
+  edition: ReturnType<typeof ardEdition>,
+  hlsFacts: ArdHlsResolution | null
+) {
+  const audioLanguage = edition?.audioLanguage ?? hlsFacts?.language ?? null;
+  const originalVersion = edition?.originalVersion ?? hlsFacts?.originalVersion ?? false;
+  const audioDescription = edition?.audioDescription ?? hlsFacts?.audioDescription ?? false;
+  const signLanguage = hlsFacts?.signLanguage ?? false;
+  const clearSpeech = edition?.clearSpeech ?? hlsFacts?.clearSpeech ?? false;
+  const hasEditionInfo =
+    edition !== null || audioLanguage !== null || audioDescription || signLanguage || clearSpeech;
   return {
-    audioLanguage: first.language!,
-    // A German original production (origLang=de) is standard German audio, not an OV tag.
-    originalVersion:
-      first.originalLanguage === null || isGermanProduction
-        ? false
-        : first.originalLanguage === first.language,
-    audioDescription: first.kind === "audio-description",
-    clearSpeech: first.kind === "speech-optimized",
+    audioLanguage,
+    originalVersion,
+    audioDescription,
+    signLanguage,
+    clearSpeech,
+    hasEditionInfo,
   };
 }
 
-export function ardDimensions(media: ArdMedia[], url: string) {
-  const matches = media.filter((entry) => entry.url === url);
-  const dims = matches
-    .map((entry) => validDimension(entry.maxHResolutionPx, entry.maxVResolutionPx))
-    .filter((entry): entry is { width: number; height: number } => entry !== null);
-  if (!dims.length) return null;
-  if (dims.some((entry) => entry.width !== dims[0].width || entry.height !== dims[0].height))
-    return null;
-  return dims[0];
+function buildArdAudioEvidence(
+  id: string,
+  url: string,
+  audioLanguage: string | null,
+  audioDescription: boolean,
+  signLanguage: boolean
+) {
+  if (audioLanguage !== "de" || audioDescription || signLanguage) return undefined;
+  return {
+    provider: "ard_media" as const,
+    videoId: id,
+    language: "de",
+    mediaIdentity: mediaSourceIdentity(url),
+  };
 }
 
 export const ardSource: SourceModule = {
   id: "ard",
   name: "ARD Mediathek",
   description: "ARD-Verbund (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE)",
-  supportsStreaming: false,
+  supportsStreaming: true,
   matches(item: ApiResultItem): boolean {
     return ardVideoId(item.url_website) !== null;
   },
   async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
     const id = ardVideoId(item.url_website);
     if (!id) return null;
-    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
+    const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
     const source = await getArdSource(id, budget, ctx.signal);
     if (!source) return null;
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
-    const primaryUrl = urls.find((url) => ardEdition(source.media, url) !== null) ?? urls[0];
+    const primaryUrl =
+      urls.find((url) => ardEdition(source.media, url) !== null) ??
+      urls.find((url) => source.media.some((entry) => entry.url === url)) ??
+      urls[0];
     if (!primaryUrl) return null;
+
     const edition = ardEdition(source.media, primaryUrl);
+    const hlsFacts = await tryInspectDeclaredHls(source.media, primaryUrl, budget, ctx.signal);
+    const merged = mergeArdEditionAndHls(edition, hlsFacts);
+
     const videoDimensions = urls
       .map((url) => {
         const dim = ardDimensions(source.media, url);
         return dim ? { url, ...dim } : null;
       })
       .filter((entry): entry is { url: string; width: number; height: number } => entry !== null);
+    if (
+      hlsFacts?.width &&
+      hlsFacts?.height &&
+      !videoDimensions.some((entry) => entry.url === primaryUrl)
+    ) {
+      videoDimensions.push({ url: primaryUrl, width: hlsFacts.width, height: hlsFacts.height });
+    }
+
     const primaryDim = videoDimensions.find((d) => d.url === primaryUrl) ?? videoDimensions[0];
+    const subtitleTracks = mergeArdSubtitleTracks(
+      source.subtitleTracks,
+      fallbackArdCatalogueSubtitle(item)
+    );
+    const subtitleLanguages = ardSubtitleLanguageCodes(
+      subtitleTracks,
+      hlsFacts?.subtitleLanguages ?? []
+    );
+    const audioEvidence = buildArdAudioEvidence(
+      id,
+      primaryUrl,
+      merged.audioLanguage,
+      merged.audioDescription,
+      merged.signLanguage
+    );
+
+    const extraPayload: Record<string, unknown> = {};
+    if (hlsFacts?.bandwidthBps && hlsFacts.bandwidthBps > 0) {
+      extraPayload.bandwidthBps = hlsFacts.bandwidthBps;
+    }
+    if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
+    if (hlsFacts?.audioTracks.length) extraPayload.audioTracks = hlsFacts.audioTracks;
+
     return {
       sourceModule: "ard",
-      audioLanguage: edition?.audioLanguage ?? null,
-      originalVersion: edition?.originalVersion ?? false,
-      audioDescription: edition?.audioDescription ?? false,
-      signLanguage: false,
-      clearSpeech: edition?.clearSpeech ?? false,
+      audioLanguage: merged.audioLanguage,
+      ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
+      ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+      ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
+      ...(hlsFacts?.audioTracks.length ? { audioTracks: hlsFacts.audioTracks } : {}),
+      originalVersion: merged.originalVersion,
+      audioDescription: merged.audioDescription,
+      signLanguage: merged.signLanguage,
+      clearSpeech: merged.clearSpeech,
       width: primaryDim?.width ?? null,
       height: primaryDim?.height ?? null,
       videoDimensions,
       availableUntil: source.availableUntil,
       sourceAvailability: source.availability,
-      ...(edition?.audioLanguage === "de"
-        ? {
-            sourceAudioEvidence: {
-              provider: "ard_media",
-              videoId: id,
-              language: "de",
-              mediaIdentity: mediaSourceIdentity(primaryUrl),
-            },
-          }
-        : {}),
+      ...(audioEvidence ? { sourceAudioEvidence: audioEvidence } : {}),
+      ...(Object.keys(extraPayload).length > 0 ? { extraJson: JSON.stringify(extraPayload) } : {}),
       status: "ok",
     };
   },
@@ -317,45 +347,89 @@ export const ardSource: SourceModule = {
     const id = ardVideoId(item.url_website);
     if (!id) return null;
     const slots = ["url_video_hd", "url_video", "url_video_low"] as const;
-    if (!slots.some((slot) => item[slot] && isArdProgressiveMp4(item[slot]))) return null;
-    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
+    const isSupportedSlot = (url: string) => isArdProgressiveMp4(url) || isArdHlsUrl(url);
+    if (!slots.some((slot) => item[slot] && isSupportedSlot(item[slot]))) return null;
+    const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
     const source = await getArdSource(id, budget, ctx.signal);
     if (!source) return null;
+
+    const subtitleTracks = mergeArdSubtitleTracks(
+      source.subtitleTracks,
+      fallbackArdCatalogueSubtitle(item)
+    );
     const output: ApiResultItem[] = [];
     for (const slot of slots) {
       const url = item[slot];
-      if (!url || !isArdProgressiveMp4(url)) continue;
+      if (!url || !isSupportedSlot(url)) continue;
+      if (!source.media.some((entry) => entry.url === url)) continue;
+
       const edition = ardEdition(source.media, url);
-      const dim = ardDimensions(source.media, url);
-      if (!edition && !dim) continue;
+      const declaredDim = ardDimensions(source.media, url);
+      const hlsFacts = await tryInspectDeclaredHls(source.media, url, budget, ctx.signal);
+      const merged = mergeArdEditionAndHls(edition, hlsFacts);
+
+      const effectiveDim =
+        declaredDim ??
+        (hlsFacts?.width && hlsFacts?.height
+          ? { width: hlsFacts.width, height: hlsFacts.height }
+          : null);
+      if (!merged.hasEditionInfo && !effectiveDim && !hlsFacts?.bandwidthBps) continue;
+
+      const subtitleLanguages = ardSubtitleLanguageCodes(
+        subtitleTracks,
+        hlsFacts?.subtitleLanguages ?? []
+      );
+      const audioEvidence = buildArdAudioEvidence(
+        id,
+        url,
+        merged.audioLanguage,
+        merged.audioDescription,
+        merged.signLanguage
+      );
       output.push({
         ...item,
         url_video_hd: slot === "url_video_hd" ? url : "",
         url_video: slot === "url_video" ? url : "",
         url_video_low: slot === "url_video_low" ? url : "",
-        ...(edition
+        ...(merged.hasEditionInfo
           ? {
-              audioLanguage: edition.audioLanguage,
-              originalVersion: edition.originalVersion,
-              audioDescription: edition.audioDescription,
-              clearSpeech: edition.clearSpeech,
-              ...(edition.audioLanguage === "de"
-                ? {
-                    sourceAudioEvidence: {
-                      provider: "ard_media" as const,
-                      videoId: id,
-                      language: "de",
-                      mediaIdentity: mediaSourceIdentity(url),
-                    },
-                  }
-                : {}),
+              ...(merged.audioLanguage !== null ? { audioLanguage: merged.audioLanguage } : {}),
+              originalVersion: merged.originalVersion,
+              audioDescription: merged.audioDescription,
+              ...(merged.signLanguage ? { signLanguage: true } : {}),
+              clearSpeech: merged.clearSpeech,
+              ...(audioEvidence ? { sourceAudioEvidence: audioEvidence } : {}),
             }
           : {}),
-        ...(dim ? { sourceVideoDimensions: [{ url, ...dim }] } : {}),
+        ...(effectiveDim ? { sourceVideoDimensions: [{ url, ...effectiveDim }] } : {}),
+        ...(hlsFacts?.bandwidthBps ? { bandwidthBps: hlsFacts.bandwidthBps } : {}),
+        ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
+        ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+        ...(subtitleTracks.length > 0 ? { sourceSubtitleTracks: subtitleTracks } : {}),
+        ...(hlsFacts?.audioTracks.length ? { sourceAudioTracks: hlsFacts.audioTracks } : {}),
         sourceAvailability: source.availability,
       });
     }
     return output.length ? output : null;
+  },
+  async resolveStream(url, ctx): Promise<ResolvedStream | null> {
+    if (!isArdHlsUrl(url)) return null;
+    const stored = await getStoredEnrichment(url);
+    if (stored && stored.sourceModule !== "ard") return null;
+    if (!stored && !hasArdHlsHint(url)) return null;
+    const resolved = await resolveArdHls(url, ctx.budget, ctx.signal, ctx.maxHeight);
+    if (!resolved) return null;
+    return {
+      videoUrl: resolved.videoUrl,
+      ...(resolved.audioUrl ? { audioUrl: resolved.audioUrl } : {}),
+      ...(resolved.language === "de" ? { language: "de" as const } : {}),
+      ...(resolved.width !== null ? { width: resolved.width } : {}),
+      ...(resolved.height !== null ? { height: resolved.height } : {}),
+      originalVersion: resolved.originalVersion,
+      clearSpeech: resolved.clearSpeech,
+      ...(resolved.secondaryAudio ? { secondaryAudio: resolved.secondaryAudio } : {}),
+      ...(resolved.subtitleTracks.length > 0 ? { subtitleTracks: resolved.subtitleTracks } : {}),
+    };
   },
   async isEnabled() {
     return true;

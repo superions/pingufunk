@@ -39,12 +39,69 @@ for (const provider of selectedTestBackends()) {
 
     const id = Buffer.from("crid://ard.de/synthetic/persist-item").toString("base64url");
     const mediaUrl = "https://cdn-storage.br.de/synthetic/persist-1080.mp4?token=shortlived";
+    const ardSubVtt = "https://api.ardmediathek.de/subtitle/synthetic/persist-de.vtt";
+    const ardSubEbutt = "https://api.ardmediathek.de/subtitle/synthetic/persist-de.xml";
+    const ardHlsId = Buffer.from("crid://ard.de/synthetic/persist-hls").toString("base64url");
+    const ardHlsUrl = "https://br-hls.ard-mcdn.de/synthetic/persist-master.m3u8";
+    const ardHlsMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://br-hls.ard-mcdn.de/synthetic/de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="Originalton",URI="https://br-hls.ard-mcdn.de/synthetic/en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4900000,RESOLUTION=1920x1080,AUDIO="aud"
+https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
+`;
     let apiCalls = 0;
 
     vi.stubGlobal(
       "fetch",
-      vi.fn<typeof globalThis.fetch>(async () => {
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const href = String(input);
+        if (href === ardHlsUrl) {
+          return new Response(ardHlsMaster, { status: 200 });
+        }
         apiCalls++;
+        if (href.includes(ardHlsId)) {
+          return Response.json({
+            widgets: [
+              {
+                id: ardHlsId,
+                type: "player_ondemand",
+                blockedByLoginOnly: false,
+                blockedByFsk: false,
+                geoblocked: false,
+                availableTo: "2099-03-01T00:00:00Z",
+                mediaCollection: {
+                  embedded: {
+                    meta: { ovLanguageCode: "eng" },
+                    subtitles: [
+                      {
+                        kind: "normal",
+                        languageCode: "deu",
+                        sources: [{ kind: "ebutt", url: ardSubEbutt }],
+                      },
+                    ],
+                    streams: [
+                      {
+                        kind: "main",
+                        media: [
+                          {
+                            url: ardHlsUrl,
+                            mimeType: "application/vnd.apple.mpegurl",
+                            // Multi-audio HLS entry without single-audio Page-Gateway declaration:
+                            // falls back to HLS manifest inspection and persisted SourceEnrichment verification.
+                            audios: [
+                              { kind: "standard", languageCode: "deu" },
+                              { kind: "standard", languageCode: "eng" },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          });
+        }
         return Response.json({
           widgets: [
             {
@@ -57,6 +114,16 @@ for (const provider of selectedTestBackends()) {
               mediaCollection: {
                 embedded: {
                   meta: { ovLanguageCode: "deu" },
+                  subtitles: [
+                    {
+                      kind: "hoh",
+                      languageCode: "deu",
+                      sources: [
+                        { kind: "ebutt", url: ardSubEbutt },
+                        { kind: "webvtt", url: ardSubVtt },
+                      ],
+                    },
+                  ],
                   streams: [
                     {
                       kind: "main",
@@ -94,15 +161,26 @@ for (const provider of selectedTestBackends()) {
     };
 
     const { prisma } = await import("../../src/lib/db");
-    const { enrichSourceAudio, clearEnrichmentMemoryState } =
-      await import("../../src/sources/registry");
+    const {
+      enrichSourceAudio,
+      clearEnrichmentMemoryState,
+      mediaSourceIdentity,
+      resolveSourceStream,
+      verifySourceAudio,
+    } = await import("../../src/sources/registry");
+    const { HttpRequestBudget } = await import("../../src/lib/fetch-retry");
 
     try {
-      // 1. First enrichment fetches ARD API and persists SourceEnrichment row
+      // 1. First enrichment fetches ARD API and persists SourceEnrichment row incl. structured subtitles
       const first = (await enrichSourceAudio([item])).get(item)!;
       expect(apiCalls).toBe(1);
       expect(first[0]).toMatchObject({
         audioLanguage: "de",
+        subtitleLanguage: "de",
+        subtitleLanguages: ["de"],
+        sourceSubtitleTracks: [
+          { url: ardSubVtt, language: "deu", format: "vtt", hearingImpaired: true },
+        ],
         sourceVideoDimensions: [{ url: mediaUrl, width: 1920, height: 1080 }],
       });
       expect(await prisma.sourceEnrichment.count()).toBe(1);
@@ -117,14 +195,53 @@ for (const provider of selectedTestBackends()) {
       expect(apiCalls).toBe(1);
       expect(second[0]).toMatchObject({
         audioLanguage: "de",
+        subtitleLanguages: ["de"],
+        sourceSubtitleTracks: [
+          { url: ardSubVtt, language: "deu", format: "vtt", hearingImpaired: true },
+        ],
         sourceVideoDimensions: [{ url: rotatedItem.url_video_hd, width: 1920, height: 1080 }],
       });
+
+      // 2b. F1.1: Pure ARD HLS item persists resolution, bandwidthBps, subtitles & verifies via stored SourceEnrichment
+      const ardHlsItem: ApiResultItem = {
+        ...item,
+        url_website: `https://www.ardmediathek.de/video/${ardHlsId}`,
+        url_video_hd: ardHlsUrl,
+        url_video: "",
+        url_video_low: "",
+      };
+      const ardHlsEnriched = (await enrichSourceAudio([ardHlsItem])).get(ardHlsItem)!;
+      expect(ardHlsEnriched).toHaveLength(1);
+      expect(ardHlsEnriched[0]).toMatchObject({
+        audioLanguage: "de",
+        bandwidthBps: 4_900_000,
+        sourceVideoDimensions: [{ url: ardHlsUrl, width: 1920, height: 1080 }],
+        sourceSubtitleTracks: [{ url: ardSubEbutt, language: "deu", format: "ttml" }],
+      });
+      const ardHlsEvidence = {
+        provider: "ard_media" as const,
+        videoId: ardHlsId,
+        language: "de",
+        mediaIdentity: mediaSourceIdentity(ardHlsUrl),
+      };
+      await expect(
+        verifySourceAudio(ardHlsEvidence, ardHlsUrl, new HttpRequestBudget())
+      ).resolves.toEqual(ardHlsEvidence);
+      const ardHlsResolved = await resolveSourceStream(ardHlsUrl, {});
+      expect(ardHlsResolved).toMatchObject({
+        videoUrl: "https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8",
+        audioUrl: "https://br-hls.ard-mcdn.de/synthetic/de.m3u8",
+        language: "de",
+        width: 1920,
+        height: 1080,
+      });
+      const apiCallsAfterArdHls = apiCalls;
 
       // 3. Read-only mode (PINGUFUNK_WRITES_ENABLED=0) reads warm rows cleanly without DB write errors
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       const third = (await enrichSourceAudio([rotatedItem])).get(rotatedItem)!;
       expect(third[0].audioLanguage).toBe("de");
-      expect(apiCalls).toBe(1);
+      expect(apiCalls).toBe(apiCallsAfterArdHls);
 
       // 4. Cycle 3 regression: availableUntil clamps expiresAt so expired rights are not served as valid
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
@@ -348,7 +465,6 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       expect(warmRows[1].audioDescription).toBe(true);
 
       // 6. E1.2: Generic HLS stream resolution dispatches both ARTE and ZDF HLS manifests cleanly
-      const { resolveSourceStream } = await import("../../src/sources/registry");
       const arteResolved = await resolveSourceStream(
         "https://cdn-edge.arte-fixture.invalid/api/manifest/v1/Generate/de/123456-001-A.m3u8?case=arte-dispatch-master.m3u8",
         {}
@@ -389,6 +505,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         "youtube",
         "generic",
       ]);
+      expect(providersBody.sourceModules.find((m) => m.id === "ard")?.supportsStreaming).toBe(true);
       expect(providersBody.sourceModules.find((m) => m.id === "zdf")?.supportsStreaming).toBe(true);
     } finally {
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");

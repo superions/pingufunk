@@ -5,7 +5,13 @@ import { isGermanLanguageCode } from "@/lib/language-policy";
 import { classifyLanguageEdition } from "@/lib/language-editions";
 import type { ApiResultItem } from "@/types";
 import type { ResolvedStream, SourceAudioEvidence, SourceEnrichmentContext } from "./types";
-import { ardEdition, getArdMedia, isArdProgressiveMp4 } from "./ard";
+import {
+  ardEdition,
+  getArdMedia,
+  isArdHlsMediaEntry,
+  isArdHlsUrl,
+  isArdProgressiveMp4,
+} from "./ard";
 import { isArteProgressiveUrl, parseArteProgressiveEdition } from "./arte";
 import { srfSource } from "./srf";
 import { verifyYoutubeAudio, youtubeSource } from "./youtube";
@@ -72,12 +78,32 @@ export async function verifySourceAudio(
     }
     throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
   }
-  if (!isArdProgressiveMp4(url) || mediaSourceIdentity(url) !== expected.mediaIdentity)
+  const isMp4 = isArdProgressiveMp4(url);
+  const isHls = !isMp4 && isArdHlsUrl(url);
+  if ((!isMp4 && !isHls) || mediaSourceIdentity(url) !== expected.mediaIdentity)
     throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
-  const edition = ardEdition(await getArdMedia(expected.videoId, budget, signal), url);
-  if (!edition || edition.audioLanguage !== expected.language)
-    throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
-  return expected;
+  const media = await getArdMedia(expected.videoId, budget, signal);
+  const edition = ardEdition(media, url);
+  if (edition) {
+    if (edition.audioLanguage !== expected.language)
+      throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
+    return expected;
+  }
+  if (isHls && media.some((entry) => entry.url === url && isArdHlsMediaEntry(entry))) {
+    const stored = await getStoredEnrichments([url]);
+    const row = stored.get(urlIdentityHash(url));
+    if (
+      row &&
+      row.sourceModule === "ard" &&
+      row.status === "ok" &&
+      row.audioLanguage === expected.language &&
+      !row.audioDescription &&
+      !row.signLanguage
+    ) {
+      return expected;
+    }
+  }
+  throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
 }
 
 /** Generic HLS stream resolution dispatched across source modules implementing `resolveStream`. */
