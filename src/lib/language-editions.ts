@@ -88,7 +88,12 @@ function hasAudioDescriptionEvidence(item: ApiResultItem): boolean {
 }
 
 function hasSignLanguageEvidence(item: ApiResultItem): boolean {
-  return item.signLanguage === true || /\bgebärdensprache\b/i.test(item.title);
+  return (
+    item.signLanguage === true ||
+    /\bgebärdensprache\b/i.test(item.title) ||
+    /österreichische\s+gebärdensprache/i.test(item.title) ||
+    /(?:^|[\s([{._-])(?:ÖGS|OEGS|DGS)(?=$|[\s)\]},._:-])/i.test(item.title)
+  );
 }
 
 function hasClearSpeechEvidence(item: ApiResultItem): boolean {

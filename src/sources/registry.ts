@@ -14,6 +14,7 @@ import {
 } from "./ard";
 import { isArteProgressiveUrl, parseArteProgressiveEdition } from "./arte";
 import { srfSource } from "./srf";
+import { orfSource } from "./orf";
 import { verifyYoutubeAudio, youtubeSource } from "./youtube";
 import {
   clearEnrichmentMemoryState,
@@ -119,7 +120,7 @@ export async function resolveSourceStream(
   return null;
 }
 
-/** Dynamic status overview of all registered isolated source modules (ARD, ZDF, ARTE, SRF, YouTube, Generic). */
+/** Dynamic status overview of all registered isolated source modules (ARD, ZDF, ARTE, SRF, ORF, YouTube, Generic). */
 export async function getSourceModulesOverview() {
   return Promise.all(
     sourceModules.map(async (mod) => ({
@@ -132,13 +133,11 @@ export async function getSourceModulesOverview() {
   );
 }
 
-/** Compatibility bridge for GET /api/providers backed directly by the 5 source modules. */
+/** Compatibility bridge for GET /api/providers backed directly by the source modules. */
 export async function getProvidersOverview() {
-  const [mvEnabled, orfEnabled] = await Promise.all([
-    getSetting("provider.mediathekview.enabled").then((v) => v !== "false"),
-    getSetting("provider.orf.enabled").then((v) => v === "true"),
-  ]);
-  const [srfStatus, ytStatus] = await Promise.all([
+  const mvEnabled = await getSetting("provider.mediathekview.enabled").then((v) => v !== "false");
+  const [orfStatus, srfStatus, ytStatus] = await Promise.all([
+    orfSource.getStatus!(),
     srfSource.getStatus!(),
     youtubeSource.getStatus!(),
   ]);
@@ -157,7 +156,7 @@ export async function getProvidersOverview() {
     },
     {
       id: "orf",
-      name: "ORF ON (AT)",
+      name: orfSource.name,
       country: "AT",
       capabilities: {
         supportsHls: true,
@@ -165,7 +164,7 @@ export async function getProvidersOverview() {
         requiresProxy: true,
         hasOfficialApi: false,
       },
-      status: { enabled: orfEnabled, healthy: true },
+      status: orfStatus,
     },
     {
       id: "srf",

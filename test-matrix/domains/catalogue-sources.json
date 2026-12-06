@@ -8,7 +8,7 @@
       "tier_default": false,
       "replacement_notes": "Selected by --changed on catalogue/sources paths; excluded from --tier fast default because unit.all already runs all unit specs.",
       "owner_domain": "catalogue-sources",
-      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/catalogue/filmliste-parser.test.ts src/lib/hls-manifest.test.ts src/sources/sources.test.ts src/sources/zdf/zdf.test.ts src/sources/ard/ard-cdn-evidence.test.ts src/sources/arte/arte-consumer.test.ts src/sources/srf/srf.test.ts",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/catalogue/filmliste-parser.test.ts src/lib/hls-manifest.test.ts src/sources/sources.test.ts src/sources/zdf/zdf.test.ts src/sources/ard/ard-cdn-evidence.test.ts src/sources/arte/arte-consumer.test.ts src/sources/srf/srf.test.ts src/sources/orf/orf.test.ts",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": false,

@@ -582,12 +582,88 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       expect((await enrichSourceAudio([srfBlockedItem])).get(srfBlockedItem)).toEqual([]);
       expect(srfIlCalls).toBe(callsBeforeRepeat);
 
-      // 7. E1.2: GET /api/providers reports the new zdf module cleanly
+      // 6c. F1.3: ORF ON enrichment persists sourceModule="orf" (not downgraded to "generic") + HTTP 403 unavailable
+      await prisma.config.upsert({
+        where: { key: "provider.orf.enabled" },
+        create: { key: "provider.orf.enabled", value: "true" },
+        update: { value: "true" },
+      });
+      const { clearSettingsCache } = await import("../../src/lib/settings");
+      clearSettingsCache();
+
+      const orfSite = "https://on.orf.at/video/14289999/persist-orf";
+      const orfHls = "https://cdn-orf.fixture.invalid/orf/persist-master.m3u8";
+      const orfSub = "https://cdn-orf.fixture.invalid/orf/persist-de.ttml";
+      const orfGeoHls = "https://cdn-orf.fixture.invalid/orf/geoblocked.m3u8";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async (input) => {
+          const href = String(input);
+          if (href === orfSite) {
+            return new Response(
+              `<html><head><script type="application/ld+json">${JSON.stringify({
+                "@type": "VideoObject",
+                expires: "2099-08-01T00:00:00Z",
+              })}</script></head></html>`,
+              { status: 200 }
+            );
+          }
+          if (href === orfHls) {
+            return new Response(
+              `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=4700000,RESOLUTION=1920x1080\nhttps://cdn-orf.fixture.invalid/orf/v1080.m3u8\n`,
+              { status: 200 }
+            );
+          }
+          if (href === orfGeoHls) {
+            return new Response("Forbidden", { status: 403 });
+          }
+          return new Response("not found", { status: 404 });
+        })
+      );
+
+      const orfItem: ApiResultItem = {
+        channel: "ORF",
+        topic: "Universum",
+        title: "ORF Persistenztest",
+        description: "",
+        duration: 2700,
+        size: 0,
+        filmlisteTimestamp: 1_700_000_000,
+        url_website: orfSite,
+        url_video_hd: orfHls,
+        url_video: "",
+        url_video_low: "",
+        url_subtitle: orfSub,
+      };
+      const orfGeoItem: ApiResultItem = {
+        ...orfItem,
+        title: "ORF Geoblock",
+        url_website: "https://on.orf.at/video/14289998/geoblock",
+        url_video_hd: orfGeoHls,
+      };
+      const orfBatch = await enrichSourceAudio([orfItem, orfGeoItem]);
+      expect(orfBatch.get(orfItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        bandwidthBps: 4_700_000,
+        sourceVideoDimensions: [{ url: orfHls, width: 1920, height: 1080 }],
+        sourceSubtitleTracks: [{ url: orfSub, language: "deu", format: "ttml" }],
+      });
+      expect(orfBatch.get(orfGeoItem)).toEqual([]);
+
+      // Readback MUST keep sourceModule="orf" (never downgraded to "generic")
+      const storedOrf = await getStoredEnrichment(orfHls);
+      expect(storedOrf?.sourceModule).toBe("orf");
+      expect(storedOrf?.availableUntil?.toISOString()).toBe("2099-08-01T00:00:00.000Z");
+      const storedOrfGeo = await getStoredEnrichment(orfGeoHls);
+      expect(storedOrfGeo?.sourceModule).toBe("orf");
+      expect(storedOrfGeo?.status).toBe("unavailable");
+
+      // 7. E1.2/F1.3: GET /api/providers reports all 7 source modules including native orf
       const { GET: getProviders } = await import("../../src/app/api/providers/route");
       const providersRes = await getProviders();
       expect(providersRes.status).toBe(200);
       const providersBody = (await providersRes.json()) as {
-        providers: Array<{ id: string }>;
+        providers: Array<{ id: string; status: { enabled: boolean; healthy: boolean } }>;
         sourceModules: Array<{ id: string; supportsStreaming: boolean }>;
       };
       expect(providersBody.sourceModules.map((m) => m.id)).toEqual([
@@ -595,11 +671,17 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         "zdf",
         "arte",
         "srf",
+        "orf",
         "youtube",
         "generic",
       ]);
       expect(providersBody.sourceModules.find((m) => m.id === "ard")?.supportsStreaming).toBe(true);
       expect(providersBody.sourceModules.find((m) => m.id === "zdf")?.supportsStreaming).toBe(true);
+      expect(providersBody.sourceModules.find((m) => m.id === "orf")?.supportsStreaming).toBe(true);
+      expect(providersBody.providers.find((p) => p.id === "orf")?.status).toEqual({
+        enabled: true,
+        healthy: true,
+      });
     } finally {
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       if (pg) {

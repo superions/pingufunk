@@ -4,13 +4,13 @@ import type { ApiResultItem } from "@/types";
 import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
 
 /**
- * Fallback source module for remaining generic broadcasters (ORF, KiKA, Phoenix, etc.).
+ * Fallback source module for remaining generic broadcasters (KiKA, Phoenix, etc.).
  * Uses catalogue metadata plus optional bounded MP4 header probing (audio language + video dimensions).
  */
 export const genericSource: SourceModule = {
   id: "generic",
   name: "Mediathek Generic",
-  description: "ORF, KiKA, Phoenix und weitere generische Mediathek-Sender (MP4-Header-Probing)",
+  description: "KiKA, Phoenix und weitere generische Mediathek-Sender (MP4-Header-Probing)",
   supportsStreaming: false,
   matches(_item: ApiResultItem): boolean {
     return true;

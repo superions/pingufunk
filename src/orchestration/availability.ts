@@ -74,6 +74,7 @@ function sourceDisplayName(channel: string, sourceModule?: string): string {
   if (sourceModule === "youtube") return "YouTube";
   if (sourceModule === "arte" || /^arte/i.test(channel)) return "ARTE";
   if (sourceModule === "srf" || /^srf/i.test(channel)) return "SRF";
+  if (sourceModule === "orf" || /^orf/i.test(channel)) return channel || "ORF";
   if (sourceModule === "zdf") return channel || "ZDF";
   if (sourceModule === "ard") return channel || "ARD";
   return channel || "Mediathek";

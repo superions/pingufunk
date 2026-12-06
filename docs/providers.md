@@ -2,9 +2,9 @@
 
 Pingufunk trennt **Metadaten-/Bestandsquellen** (TVDB, TMDB, Sonarr, Radarr,
 `data/shows.json`) strikt von **Download-/Katalogquellen** (lokaler
-Mediathek-Katalog + 6 isolierte Sendermodule).
+Mediathek-Katalog + 7 isolierte Sendermodule).
 
-## 6 isolierte Sendermodule (`src/sources/`)
+## 7 isolierte Sendermodule (`src/sources/`)
 
 Alle Sendermodule implementieren dasselbe minimale Interface (`id`, `matches`,
 `enrich`, optional `resolveStream`) hinter einer gemeinsamen Fehler-Firewall
@@ -50,11 +50,19 @@ Treffer unberührt weiterlaufen.
    **ohne OAuth-Credentials** (inkl. `?urn=urn:srf:video:<id>` aus Filmlisten-`url_website`).
    Die optionale Live-Suche (`searchSrfItems`) bleibt über `isSrfEnabled()` strikt
    an konfigurierte SRG-SSR-OAuth-Credentials gekoppelt.
-5. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
+5. **`src/sources/orf/`:** Natives, salt-freies ORF-ON-Sendermodul (aktiv bei
+   `provider.orf.enabled === "true"`). Dreistufig ohne fest einkodierte
+   API-Secrets: (1) strikt SSRF-gesichertes öffentliches `on.orf.at`-JSON-LD
+   (`VideoObject.expires` → `availableUntil`, fail-closed bei
+   `"is_drm_protected":true`), (2) HLS-Manifest-Inspektion über
+   `src/lib/hls-manifest.ts` (`width`/`height`, `bandwidthBps`, Untertitel-Sprachen
+   inkl. HoH-Flag, HTTP-`403`-Geoblock → `unavailable`), (3) Graceful Degradation
+   auf HLS + direkte Filmlisten-Untertitel sowie Unicode-sichere `(ÖGS)`-Erkennung.
+6. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
    Format-/Audio-Fakten; nutzt ausschließlich `src/metadata/` (Säule 1) für
    Serien-/Film-Zuordnung und `SourceEnrichment` für persistente Fakten.
-6. **`src/sources/generic/`:** Fallback für verbleibende generische Sender
-   (ORF, KiKA, Phoenix usw.) über Katalog-Metadaten und optionales begrenztes
+7. **`src/sources/generic/`:** Fallback für verbleibende generische Sender
+   (KiKA, Phoenix usw.) über Katalog-Metadaten und optionales begrenztes
    MP4-Header-Probing.
 
 ## Persistenter Enrichment-Speicher & Sprachpolitik

@@ -261,7 +261,7 @@ strukturierte Untertitel, Geoblock-/Sperrflags, HLS-Auflösung/Bitrate,
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`.
 
-- [ ] **F1.3 — Natives ORF-ON-Sendermodul (`src/sources/orf/`) & `(ÖGS)`-Gebärdensprache-Erkennung.**
+- [x] **F1.3 — Natives ORF-ON-Sendermodul (`src/sources/orf/`) & `(ÖGS)`-Gebärdensprache-Erkennung.** _(Umgesetzt: `src/sources/orf/{media,index,orf.test}.ts`, kanonisches `SOURCE_MODULE_IDS` inkl. `"orf"`, Unicode-sichere `(ÖGS)`-Erkennung & -Bereinigung, 7-Modul-Verdrahtung, Matrix & Doku inkl. `AGENTS.md`/`README`; `pf check`, `fast`/`contract` und `database.postgresql` grün.)_
 
   - **Voraussetzung:** keine (parallel zu `F1.1`/`F1.2` startbar).
   - **Owner:** `src/sources/orf/index.ts` (neu), `src/sources/orf/orf.test.ts`

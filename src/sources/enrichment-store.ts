@@ -5,7 +5,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { logger } from "@/lib/logger";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/youtube-source";
-import type { SourceFacts, SourceModuleId } from "./types";
+import { SOURCE_MODULE_IDS, type SourceFacts, type SourceModuleId } from "./types";
 
 const DEFAULT_ENRICHMENT_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 const UNAVAILABLE_ENRICHMENT_TTL_SECONDS = 900; // 15 minutes negative cache
@@ -84,7 +84,7 @@ function mapRow(row: {
 }): StoredEnrichmentRow {
   return {
     ...row,
-    sourceModule: (["ard", "zdf", "arte", "srf", "youtube", "generic"].includes(row.sourceModule)
+    sourceModule: ((SOURCE_MODULE_IDS as readonly string[]).includes(row.sourceModule)
       ? row.sourceModule
       : "generic") as SourceModuleId,
     status: (["ok", "unavailable", "error"].includes(row.status) ? row.status : "ok") as

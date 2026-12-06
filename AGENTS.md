@@ -32,8 +32,8 @@ request determines scope; a plan or skill never supplies deployment permission.
     Sonarr/Radarr inventory (`ArrSeries`, `ArrEpisode`, `ArrMovie`). Sonarr and
     Radarr remain the sole source of truth for ownership and monitoring.
   - Pillar 3 (`src/catalogue/` + `src/sources/*`): backend-native local
-    Mediathek catalogue (`Filmliste-akt.xz` / `Filmliste-diff.xz`), 6 isolated
-    source modules (`ard`, `zdf`, `arte`, `srf`, `youtube`, `generic`) behind a
+    Mediathek catalogue (`Filmliste-akt.xz` / `Filmliste-diff.xz`), 7 isolated
+    source modules (`ard`, `zdf`, `arte`, `srf`, `orf`, `youtube`, `generic`) behind a
     shared error firewall, persistent `SourceEnrichment`, and demand-driven enrichment.
   - Pillar 4 (`src/matching/`, `src/protocol/`, `src/downloads/`,
     `src/orchestration/`, `src/app/api/`, `src/transports/*`): linear

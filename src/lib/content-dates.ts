@@ -12,7 +12,7 @@ export type SourceAvailability =
   | { state: "unknown" }
   | {
       state: "declared_rights";
-      provenance: "arte_player" | "ard_player" | "zdf_player" | "srf_il";
+      provenance: "arte_player" | "ard_player" | "zdf_player" | "srf_il" | "orf_on";
       checkedAt: number;
       beginsAt: number | null;
       endsAt: number | null;
@@ -86,7 +86,9 @@ export function sourceAvailabilityState(
   if (!availability || availability.state === "unknown") return "unknown";
   if (
     availability.state !== "declared_rights" ||
-    !["arte_player", "ard_player", "zdf_player", "srf_il"].includes(availability.provenance) ||
+    !["arte_player", "ard_player", "zdf_player", "srf_il", "orf_on"].includes(
+      availability.provenance
+    ) ||
     sourceEpoch(availability.checkedAt) === undefined ||
     availability.checkedAt > now ||
     !Array.isArray(availability.urls) ||

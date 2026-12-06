@@ -19,7 +19,17 @@ export type SourceAudioEvidence =
       selection: YoutubeSelection;
     };
 
-export type SourceModuleId = "ard" | "zdf" | "arte" | "srf" | "youtube" | "generic";
+export const SOURCE_MODULE_IDS = [
+  "ard",
+  "zdf",
+  "arte",
+  "srf",
+  "orf",
+  "youtube",
+  "generic",
+] as const;
+
+export type SourceModuleId = (typeof SOURCE_MODULE_IDS)[number];
 
 export type SourceSubtitleFormat = "vtt" | "ttml" | "xml" | "srt" | "hls";
 
