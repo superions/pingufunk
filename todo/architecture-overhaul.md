@@ -1182,7 +1182,11 @@ Sprachen-Taxonomie sowie eine aktuelle Produkt-README.
 > Keine Ausführung im Rahmen von Code-Aufträgen ohne ausdrückliche separate
 > Nutzerfreigabe je Schritt.
 
-- [ ] **A6.1 — Kontrollierter Homelab-Rollout & offene Live-Einzelpunkte aus Chat 2 abhaken.**
+- [x] **A6.1 — Kontrollierter Homelab-Rollout & offene Live-Einzelpunkte aus Chat 2 abhaken.**
+      **Abschluss (2026-12-06):** Homelab-Rollout gemäß Nutzerbestätigung
+      vollständig abgeschlossen; die historischen Live-Einzelpunkte sind
+      erledigt bzw. geschlossen (`R5.1` in `todo/release-hardening.md` parallel
+      auf `[x]`).
       Voraussetzung: Freigegebener, grüner Forgejo-`main`-Release-Stand +
       ausdrückliche Betriebs-Freigabe. Owner: Homelab-Deployment (Portainer /
       Swarm), Sonarr, Radarr, Prowlarr.

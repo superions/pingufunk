@@ -96,16 +96,18 @@ Alle Zugangsdaten verbleiben strikt serverseitig und werden in Logs, Diagnosen u
 
 ```text
 src/
-├── metadata/     # Säule 1: TVDB, TMDB, shows.json & Arr-Metadaten-Fassade
-├── inventory/    # Säule 2: Read-Only Arr-Snapshots & abgeleitete Verfügbarkeit
-├── catalogue/    # Säule 3a: Lokaler Filmlisten-Parser, Sync & SQLite/PG-Stores
-├── sources/      # Säule 3b: 6 isolierte Sendermodule (ard, zdf, arte, srf, youtube, generic) + SourceEnrichment
-├── matching/     # Säule 4a: Lineare Serien- & Film-Matching-Pipeline
-├── transports/   # Säule 4b: Protokoll-Transporte (mp4, hls, youtube)
-├── services/     # Newznab-XML, Release-Titel, SAB-API, Rulesets & Arr-Clients
-├── server/       # Download-Worker, Enrichment-Worker, Aktivitäts-Ringpuffer, ffmpeg & yt-dlp-Binary
-├── lib/          # DB-Client, flaches JobSpec, auto-redaktierender Logger, Settings & Sprachpolitik
-└── app/          # Next.js App Router UI & API-Routen
+├── metadata/      # Säule 1: TVDB, TMDB, shows.json & Arr-Metadaten-Fassade
+├── inventory/     # Säule 2: Read-Only Arr-Snapshots & Arr-Clients
+├── catalogue/     # Säule 3a: Lokaler Filmlisten-Parser, Sync & SQLite/PG-Stores
+├── sources/       # Säule 3b: 6 isolierte Sendermodule (ard, zdf, arte, srf, youtube, generic) + SourceEnrichment
+├── matching/      # Säule 4a: Lineare Serien- & Film-Matching-Pipeline, Rulesets & Match-Debugger
+├── protocol/      # Säule 4b: Newznab-XML, NZB-Releases & SABnzbd-API
+├── downloads/     # Säule 4c: Queue-, History-, Kategorien- & Job-Diagnose-Services
+├── orchestration/ # Säule 4d: Quellensuche, YouTube-Orchestrierung & Bestands-Verfügbarkeit
+├── transports/    # Säule 4e: Protokoll-Transporte (mp4, hls, youtube)
+├── server/        # Download-Worker, Enrichment-Worker, Untertitel, ffmpeg & yt-dlp-Binary
+├── lib/           # DB-Client, flaches JobSpec, Logger, Activity-Ringpuffer, SSE, Auth & Webhooks
+└── app/           # Next.js App Router UI & API-Routen
 ```
 
 ## Dokumentation & Mitwirkung

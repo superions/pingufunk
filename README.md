@@ -96,16 +96,18 @@ All secrets are stored strictly server-side and automatically redacted from logs
 
 ```text
 src/
-├── metadata/     # Pillar 1: TVDB, TMDB, shows.json & Arr metadata facade
-├── inventory/    # Pillar 2: Read-only Arr snapshots & derived availability
-├── catalogue/    # Pillar 3a: Local Filmliste parser, sync & SQLite/PG stores
-├── sources/      # Pillar 3b: 6 isolated broadcaster modules (ard, zdf, arte, srf, youtube, generic) + SourceEnrichment
-├── matching/     # Pillar 4a: Linear series & movie matching pipeline
-├── transports/   # Pillar 4b: Protocol transports (mp4, hls, youtube)
-├── services/     # Newznab XML, release titles, SAB API, rulesets & Arr clients
-├── server/       # Download workers, enrichment worker, activity ring buffer, ffmpeg & yt-dlp binary
-├── lib/          # DB client, flat JobSpec, auto-redacting logger, settings & language policy
-└── app/          # Next.js App Router UI & API routes
+├── metadata/      # Pillar 1: TVDB, TMDB, shows.json & Arr metadata facade
+├── inventory/     # Pillar 2: Read-only Arr snapshots & Arr clients
+├── catalogue/     # Pillar 3a: Local Filmliste parser, sync & SQLite/PG stores
+├── sources/       # Pillar 3b: 6 isolated broadcaster modules (ard, zdf, arte, srf, youtube, generic) + SourceEnrichment
+├── matching/      # Pillar 4a: Linear series & movie matching pipeline, rulesets & match debugger
+├── protocol/      # Pillar 4b: Newznab XML, NZB releases & SABnzbd API
+├── downloads/     # Pillar 4c: Queue, history, categories & job diagnostics services
+├── orchestration/ # Pillar 4d: Content search, YouTube orchestration & inventory availability
+├── transports/    # Pillar 4e: Protocol transports (mp4, hls, youtube)
+├── server/        # Download workers, enrichment worker, subtitles, ffmpeg & yt-dlp binary
+├── lib/           # DB client, flat JobSpec, logger, activity ring buffer, SSE, auth & webhooks
+└── app/           # Next.js App Router UI & API routes
 ```
 
 ## Documentation & Contributing

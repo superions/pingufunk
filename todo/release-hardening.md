@@ -677,8 +677,10 @@ Freigabe die ~85 Alt-Branches auf `github` aufräumen.
 
 ## Phase 5 — Separater Homelab- & Betriebs-Abschluss (nur nach eigener Freigabe)
 
-- [ ] **R5.1 — Kontrollierten Homelab-Rollout & historische Live-Einzelfälle gemäß `A6.1` durchführen.**
+- [x] **R5.1 — Kontrollierten Homelab-Rollout & historische Live-Einzelfälle gemäß `A6.1` durchführen.**
 
+  - **Abschluss (2026-12-06):** Homelab-Rollout gemäß Nutzerbestätigung
+    abgeschlossen; `A6.1` in `todo/architecture-overhaul.md` steht auf `[x]`.
   - **Voraussetzung:** `R3.1` + `R3.2` grün (`A0.1` & `A5.4` `[x]`) **plus
     ausdrückliche separate Betriebs-Freigabe je Schritt**.
   - **Owner:** Homelab-Deployment (Portainer / Swarm), Sonarr, Radarr, Prowlarr,
