@@ -233,20 +233,26 @@ Ziel: Den historischen Ballast aus Proxy-Retirement, entfernter Medienvalidierun
 veralteten Dokumenten, überholten GitHub-Workflows, verstreuten Tests und alten
 Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
 
-- [ ] **A0.4 — Git-, Branch- und Worktree-Hygiene herstellen.**
-      Voraussetzung: `A0.1`. Owner: lokales Repository `/Users/daniel/projects/rundfunkarr`,
-      `.codex/worktrees/*`, Remotes `origin` und `github`.
-      **Zwischenstand (2026-12-05, Linux-Checkout `dev-01`):** `git worktree prune`
-      ausgeführt; auf `dev-01` existiert nur noch das aktive Arbeitsverzeichnis
-      (`/home/roekvar/dev/pingufunk`) und lokal ausschließlich `main`. Alle
-      überholten Remote-Branches auf `origin` (`codex/arte-hls-german`,
-      `codex/forgejo-ci`, `codex/production-year-matching`,
-      `codex/architecture-overhaul` nach vollständigem Port auf `main`, sowie
-      `codex/arte-audio-language` nach Übernahme von `0c415db` auf `main`) sind
-      bereinigt; auf `origin` existiert nur noch `origin/main`. **Offener
-      Restpunkt vor `[x]`:** Verwaiste historische Mac-Worktrees unter
-      `/Users/daniel/.codex/worktrees/*` liegen auf dem
-      Mac-Host und müssen bei Bedarf dort lokal entfernt werden.
+- [x] **A0.4 — Git-, Branch- und Worktree-Hygiene herstellen.**
+      Voraussetzung: `A0.1`. Owner: lokales Repository
+      `/Users/daniel/projects/pingufunk` (umbenannt von
+      `/Users/daniel/projects/rundfunkarr`), `.codex/worktrees/*`, Remotes
+      `origin` und `github`.
+      **Abschluss (2026-12-06, `dev-01` & Mac-Checkout):** Auf `dev-01`
+      (`/home/roekvar/dev/pingufunk`) existiert lokal ausschließlich `main` ohne
+      zusätzliche Worktrees. Der Mac-Checkout wurde nach vollständiger
+      Bestandsaufnahme auf `origin/main` synchronisiert und in
+      `/Users/daniel/projects/pingufunk` umbenannt; alle 7 sauberen verwaisten
+      `.codex/worktrees/*/rundfunkarr`-Worktrees sowie der prunbare
+      `/private/tmp/pingufunk-import-problem-structure`-Eintrag wurden sauber
+      entfernt (`git worktree list` zeigt nur noch das aktive
+      Arbeitsverzeichnis). Alle 81 vollständig in `origin/main` enthaltenen
+      lokalen Branches wurden sicher via `git branch -d` entfernt; 10
+      historische, nicht gemergte lokale `codex/*`-Branches (Sep–Nov 2026)
+      wurden ohne Verlust bewahrt und dem Nutzer gesondert zur Entscheidung
+      gemeldet. Sowohl `origin` als auch `github` (`superions/pingufunk`) führen
+      ausschließlich `main`; veraltete lokale Remote-Tracking-Refs wurden via
+      `git fetch --prune` bereinigt.
       **Befunde:** 8 verwaiste Worktrees unter `.codex/worktrees/*` (plus
       prunable Eintrag unter `/private/tmp/pingufunk-import-problem-structure`)
       und über 80 gemergte `codex/*`-Branches lokal sowie auf `origin`/`github`.

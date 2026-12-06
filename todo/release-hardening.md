@@ -623,17 +623,26 @@ bestehende `.codex/worktrees/*` + 1 prunbarer Eintrag unter `/private/tmp/...`,
 ~92 lokale Branches) sauber auf `origin/main` überführen und nach ausdrücklicher
 Freigabe die ~85 Alt-Branches auf `github` aufräumen.
 
-- [ ] **R4.1 — Mac-Checkout (`/Users/daniel/projects/rundfunkarr`) auf `origin/main` synchronisieren, Worktrees/Branches bereinigen & `A0.4` abschließen.**
+- [x] **R4.1 — Mac-Checkout (`/Users/daniel/projects/pingufunk`, ehem. `rundfunkarr`) auf `origin/main` synchronisieren, Worktrees/Branches bereinigen & `A0.4` abschließen.**
 
-  - **Zwischenstand (2026-12-05, `superions/pingufunk`):** 80/80 nachweislich
-    vollständig in `main` enthaltene Alt-Branches auf `github` gelöscht.
-    Offen bleiben (a) 10 historische Pre-Overhaul-Branches auf `github` (Aug–Nov
-    2026, auf `origin` bereits entfernt, 0 offene PRs) zur finalen Lösch-Freigabe
-    sowie (b) die lokale Mac-Checkout-/Worktree-Bereinigung am Mac-Host.
+  - **Abschluss (2026-12-06):** Auf `origin` und `github` (`superions/pingufunk`)
+    existiert jeweils nur noch `main`; veraltete lokale Remote-Tracking-Refs
+    wurden via `git fetch --prune` entfernt. Im Mac-Checkout wurden nach
+    vollständiger Audit-Prüfung (0 Stashes, alle 7 `.codex/worktrees/*` ohne
+    ungesicherte Änderungen) der prunbare `/private/tmp/...`-Eintrag und alle 7
+    verwaisten `.codex/worktrees/*/rundfunkarr`-Worktrees entfernt, der
+    Checkout per Fast-Forward auf `origin/main` synchronisiert, das
+    Verzeichnis in `/Users/daniel/projects/pingufunk` umbenannt und alle 81
+    vollständig in `origin/main` enthaltenen lokalen Branches sicher per
+    `git branch -d` gelöscht. 10 historische, nicht gemergte lokale
+    `codex/*`-Branches (Sep–Nov 2026) wurden unverändert bewahrt und dem Nutzer
+    gesondert zur Entscheidung vorgelegt. `A0.4` in
+    `todo/architecture-overhaul.md` steht auf `[x]`.
 
   - **Voraussetzung:** lokal jederzeit startbar (für Schritt 4 explizites
     Remote-Lösch-Freigabegate).
-  - **Owner:** lokales Mac-Repository `/Users/daniel/projects/rundfunkarr`,
+  - **Owner:** lokales Mac-Repository `/Users/daniel/projects/pingufunk`
+    (ehem. `/Users/daniel/projects/rundfunkarr`),
     Worktrees unter `/Users/daniel/.codex/worktrees/*/rundfunkarr`, Remote
     `github` (`superions/pingufunk`), `todo/architecture-overhaul.md` (`A0.4`).
   - **Umsetzung:**
@@ -659,9 +668,10 @@ Freigabe die ~85 Alt-Branches auf `github` aufräumen.
     5. Nach Erfüllung von (1)–(4) `A0.4` in `todo/architecture-overhaul.md` auf
        `[x]` setzen.
   - **Abnahme:** `git worktree list` auf dem Mac zeigt ausschließlich
-    `/Users/daniel/projects/rundfunkarr` auf `main` (`origin/main` = `main`),
-    `git branch` enthält nur `main` (und ggf. bewusst gemeldete ungemergte
-    Branches), kein ungemergter Commit ging verloren, und `A0.4` steht auf `[x]`.
+    `/Users/daniel/projects/pingufunk` (ehem. `rundfunkarr`) auf `main`
+    (`origin/main` = `main`), `git branch` enthält nur `main` (und ggf.
+    bewusst gemeldete ungemergte Branches), kein ungemergter Commit ging
+    verloren, und `A0.4` steht auf `[x]`.
 
 ---
 
