@@ -227,4 +227,40 @@ describe("ORF ON source module & (ÖGS) sign-language detection (F1.3)", () => {
       status: "ok",
     });
   });
+
+  it("blocks private/loopback ORF media URLs and preserves non-German OV language in resolveStream", async () => {
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const target = String(input);
+      if (target === "https://cdn-orf.example.invalid/orf/ov.m3u8") {
+        return new Response(
+          `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="https://cdn-orf.example.invalid/orf/audio-en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1280x720,AUDIO="aud"
+https://cdn-orf.example.invalid/orf/v720.m3u8
+`,
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected SSRF fetch to ${target}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    expect(
+      await orfSource.resolveStream!("https://127.0.0.1/orf/master.m3u8", {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const ovResolved = await orfSource.resolveStream!(
+      "https://cdn-orf.example.invalid/orf/ov.m3u8",
+      { budget: new HttpRequestBudget(4, 5_000) }
+    );
+    expect(ovResolved).toMatchObject({
+      videoUrl: "https://cdn-orf.example.invalid/orf/v720.m3u8",
+      audioUrl: "https://cdn-orf.example.invalid/orf/audio-en.m3u8",
+      language: "en",
+      originalVersion: true,
+    });
+  });
 });

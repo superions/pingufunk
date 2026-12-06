@@ -94,12 +94,14 @@ function hasCatastrophicQuantifierRisk(pattern: string): boolean {
         if (q.repeating && frame) {
           if (frame.hasRepeatingQuantifier || frame.hasAlternation) return true;
           if (stack.length > 0) stack[stack.length - 1].hasRepeatingQuantifier = true;
-        } else if (frame && stack.length > 0 && frame.hasRepeatingQuantifier) {
-          stack[stack.length - 1].hasRepeatingQuantifier = true;
+        } else if (frame && stack.length > 0) {
+          if (frame.hasRepeatingQuantifier) stack[stack.length - 1].hasRepeatingQuantifier = true;
+          if (frame.hasAlternation) stack[stack.length - 1].hasAlternation = true;
         }
         i = q.end;
-      } else if (frame && stack.length > 0 && frame.hasRepeatingQuantifier) {
-        stack[stack.length - 1].hasRepeatingQuantifier = true;
+      } else if (frame && stack.length > 0) {
+        if (frame.hasRepeatingQuantifier) stack[stack.length - 1].hasRepeatingQuantifier = true;
+        if (frame.hasAlternation) stack[stack.length - 1].hasAlternation = true;
       }
       continue;
     }

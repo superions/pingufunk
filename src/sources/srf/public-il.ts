@@ -2,9 +2,11 @@ import { z } from "zod";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson, readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
+import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
 import type {
   SourceAudioKind,
@@ -100,7 +102,14 @@ export function isSafeSrfHttpsUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash;
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname)
+    );
   } catch {
     return false;
   }
@@ -114,12 +123,13 @@ export function isHlsPlaylistUrl(raw: string): boolean {
 /** Strictly parse `srgssr:urn:srf:video:<id>`, `/play/tv/redirect/detail/<id>`, or `?urn=urn:srf:video:<id>`. */
 export function srfUrnFromReference(raw: string): string | null {
   if (!raw || /\s/.test(raw)) return null;
-  const trimmed = raw.trim().split("#")[0];
-  if (trimmed.startsWith("srgssr:")) {
-    const candidate = trimmed.slice("srgssr:".length);
+  const trimmed = raw.trim();
+  const clean = getStreamHeight(trimmed) !== undefined ? trimmed.split("#")[0] : trimmed;
+  if (clean.startsWith("srgssr:")) {
+    const candidate = clean.slice("srgssr:".length);
     return SRF_WEBSITE_URN_PATTERN.test(candidate) ? candidate : null;
   }
-  return srfUrnFromWebsite(trimmed);
+  return srfUrnFromWebsite(clean);
 }
 
 /** Strictly parse `/play/tv/redirect/detail/<id>` or `?urn=urn:srf:video:<id>` from `https://www.srf.ch/play/tv/...`. */

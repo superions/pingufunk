@@ -1,5 +1,6 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
+import { getStreamHeight } from "@/lib/stream-url";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
@@ -439,18 +440,25 @@ export const zdfSource: SourceModule = {
   },
 
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
-    if (!isZdfHlsUrl(url)) return null;
-    const matchedByHint = hasZdfHlsHint(url);
+    const hashHeight = getStreamHeight(url);
+    const cleanUrl = hashHeight !== undefined ? url.split("#")[0] : url;
+    if (!isZdfHlsUrl(cleanUrl)) return null;
+    const matchedByHint = hasZdfHlsHint(cleanUrl);
     if (!matchedByHint) {
-      const stored = await getStoredEnrichment(url);
+      const stored = await getStoredEnrichment(cleanUrl);
       if (stored?.sourceModule !== "zdf") return null;
     }
-    const resolved = await resolveZdfHls(url, ctx.budget, ctx.signal, ctx.maxHeight);
+    const resolved = await resolveZdfHls(
+      cleanUrl,
+      ctx.budget,
+      ctx.signal,
+      ctx.maxHeight ?? hashHeight
+    );
     if (!resolved) return null;
     return {
       videoUrl: resolved.videoUrl,
       ...(resolved.audioUrl ? { audioUrl: resolved.audioUrl } : {}),
-      ...(resolved.language === "de" ? { language: "de" as const } : {}),
+      ...(resolved.language ? { language: resolved.language } : {}),
       ...(resolved.width !== null ? { width: resolved.width } : {}),
       ...(resolved.height !== null ? { height: resolved.height } : {}),
       originalVersion: resolved.originalVersion,

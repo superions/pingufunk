@@ -253,11 +253,13 @@ export async function resolveZdfHls(
   masterUrl: string,
   budget = new HttpRequestBudget(),
   signal?: AbortSignal,
-  maximumHeight: number | undefined = getStreamHeight(masterUrl)
+  maximumHeight?: number
 ): Promise<ZdfHlsResolution | null> {
-  if (!isZdfHlsUrl(masterUrl)) return null;
+  const hashHeight = getStreamHeight(masterUrl);
+  const cleanUrl = hashHeight !== undefined ? masterUrl.split("#")[0] : masterUrl;
+  if (!isZdfHlsUrl(cleanUrl)) return null;
   const response = await fetchWithRetry(
-    masterUrl.split("#")[0],
+    cleanUrl,
     { signal },
     { requestBudget: budget, maxRetries: 0 }
   );
@@ -266,5 +268,5 @@ export async function resolveZdfHls(
     return null;
   }
   const text = await readBoundedProviderText(response, budget.deadlineAt, 1024 * 1024, signal);
-  return inspectZdfHlsManifest(text, masterUrl, maximumHeight);
+  return inspectZdfHlsManifest(text, cleanUrl, maximumHeight ?? hashHeight);
 }

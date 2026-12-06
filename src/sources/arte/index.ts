@@ -25,6 +25,7 @@ import { fetchWithRetry } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { stableUrlIdentity } from "@/lib/language-editions";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
 
 export {
@@ -49,6 +50,7 @@ function isSafeDirectSubtitleUrl(raw: string): boolean {
       !url.username &&
       !url.password &&
       !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname) &&
       !/\.m3u8$/i.test(url.pathname)
     );
   } catch {

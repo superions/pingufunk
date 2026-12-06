@@ -206,8 +206,10 @@ async function handleSearchRequest(request: NextRequest) {
         : new Map<ApiResultItem, ApiResultItem[]>();
 
       // Zero-latency read-only SourceEnrichment hydration (0 external calls).
+      // ARTE items already received fresh edition facts above; exclude them from storedMap lookup.
       const lookupUrls: string[] = [];
       for (const item of window.items) {
+        if (arteVideoId(item.url_website)) continue;
         for (const url of itemSlotUrls(item)) lookupUrls.push(url);
       }
       const storedMap =
@@ -270,7 +272,7 @@ async function handleSearchRequest(request: NextRequest) {
           item,
           hlsEnabled,
           providerForm,
-          findStoredRow(item)?.row,
+          arteVideoId(item.url_website) ? undefined : findStoredRow(item)?.row,
           nowMs,
           categories.get(item.topic)
         )

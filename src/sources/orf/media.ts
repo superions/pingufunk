@@ -2,6 +2,7 @@ import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { sourceInstant } from "@/lib/content-dates";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import { getStreamHeight } from "@/lib/stream-url";
@@ -42,7 +43,14 @@ function isSafeOrfMediaUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash;
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname)
+    );
   } catch {
     return false;
   }

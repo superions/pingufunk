@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
 import { prisma } from "@/lib/db";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { writesEnabled } from "@/lib/write-gate";
@@ -11,6 +12,7 @@ import {
 } from "@/lib/config-backup";
 import { YOUTUBE_REGISTRY_KEY } from "@/lib/youtube-catalogue";
 import { describeError, logger } from "@/lib/logger";
+import { loadGeneratedRulesets } from "@/matching/rulesets";
 
 export const dynamic = "force-dynamic";
 
@@ -139,6 +141,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     clearSettingsCache();
+    if (validated.data.rulesets.length > 0) {
+      await loadGeneratedRulesets();
+      rulesetsCache.clear();
+      clearMetadataCaches();
+    }
     return NextResponse.json(
       { ok: true, dryRun: false, diff },
       { headers: { "Cache-Control": "no-store" } }

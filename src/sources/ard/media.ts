@@ -1,3 +1,4 @@
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import {
   lookupLanguage,
@@ -27,7 +28,14 @@ export function isSafeArdHttpsUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash;
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname)
+    );
   } catch {
     return false;
   }

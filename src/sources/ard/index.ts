@@ -440,7 +440,7 @@ export const ardSource: SourceModule = {
     return {
       videoUrl: resolved.videoUrl,
       ...(resolved.audioUrl ? { audioUrl: resolved.audioUrl } : {}),
-      ...(resolved.language === "de" ? { language: "de" as const } : {}),
+      ...(resolved.language ? { language: resolved.language } : {}),
       ...(resolved.width !== null ? { width: resolved.width } : {}),
       ...(resolved.height !== null ? { height: resolved.height } : {}),
       originalVersion: resolved.originalVersion,

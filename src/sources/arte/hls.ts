@@ -2,6 +2,7 @@ import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { getStreamHeight } from "@/lib/stream-url";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import type { SourceSubtitleTrack } from "../types";
@@ -37,6 +38,7 @@ export function isArteProgressiveUrl(raw: string): boolean {
       !url.username &&
       !url.password &&
       !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname) &&
       /\.mp4$/i.test(url.pathname) &&
       /\/\d{6}-\d{3}-[A-Z]_/.test(url.pathname)
     );
@@ -113,7 +115,14 @@ export function arteHlsAudioMetadata(language: string | undefined, characteristi
 export function isArteHls(value: string, programmeId?: string): boolean {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      isPrivateOrLoopbackHostname(url.hostname)
+    )
+      return false;
     const match = url.pathname.match(/(\d{6}-\d{3})-[A-Z]\.m3u8$/i);
     if (!match) return false;
     const isArteHostOrPath =

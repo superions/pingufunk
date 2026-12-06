@@ -244,13 +244,65 @@ describe("config-backup (pingufunk_config_v1)", () => {
     expect(validateSafeRegex("(?:Staffel\\s+\\d+)?\\s*Folge\\s+(\\d+)").ok).toBe(true);
     expect(validateSafeRegex("(\\d+)\\s*(?:\\(\\d+\\/\\d+\\))?").ok).toBe(true);
     expect(validateSafeRegex("([a+])+").ok).toBe(true);
+    expect(validateSafeRegex("^(?:Folge|Episode)\\s+(\\d+)").ok).toBe(true);
+    expect(validateSafeRegex("(?:(?:S|Staffel)\\s*\\d+)?").ok).toBe(true);
 
-    // Multi-level nested quantifiers and repeated alternations must be rejected
+    // Multi-level nested quantifiers and repeated/nested alternations must be rejected
     expect(validateSafeRegex("(a+)+").ok).toBe(false);
     expect(validateSafeRegex("((a+))+").ok).toBe(false);
     expect(validateSafeRegex("(a|aa)+").ok).toBe(false);
+    expect(validateSafeRegex("((a|aa))+").ok).toBe(false);
+    expect(validateSafeRegex("((?:a|ab)?)+").ok).toBe(false);
     expect(validateSafeRegex("([a-z]+){2,}").ok).toBe(false);
     expect(validateSafeRegex("(.*a)+").ok).toBe(false);
+
+    // Backup import must reject ReDoS regexes across seasonRegex, episodeRegex, filters and titleRegexRules
+    const makeBackupWithRule = (overrides: Record<string, unknown>) => ({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {},
+      rulesets: [
+        {
+          topic: "Tatort",
+          tvdbId: 83214,
+          showName: "Tatort",
+          germanName: "Tatort",
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: "[]",
+          episodeRegex: "(\\d+)",
+          seasonRegex: "(\\d+)",
+          titleRegexRules: "[]",
+          ...overrides,
+        },
+      ],
+      youtube: null,
+    });
+    expect(parseConfigBackup(makeBackupWithRule({ episodeRegex: "((a|aa))+" })).ok).toBe(false);
+    expect(parseConfigBackup(makeBackupWithRule({ seasonRegex: "(a+)+" })).ok).toBe(false);
+    expect(
+      parseConfigBackup(
+        makeBackupWithRule({
+          filters: JSON.stringify([{ attribute: "title", type: "Regex", value: "(a+)+" }]),
+        })
+      ).ok
+    ).toBe(false);
+    expect(
+      parseConfigBackup(
+        makeBackupWithRule({
+          titleRegexRules: JSON.stringify([{ type: "regex", field: "title", pattern: "((a+))+" }]),
+        })
+      ).ok
+    ).toBe(false);
+    expect(
+      parseConfigBackup(
+        makeBackupWithRule({
+          episodeRegex: "(?:Staffel\\s+\\d+)?\\s*Folge\\s+(\\d+)",
+          filters: JSON.stringify([
+            { attribute: "title", type: "Regex", value: "^Tatort\\s+\\d+" },
+          ]),
+        })
+      ).ok
+    ).toBe(true);
 
     // SSRF private/loopback hostname guard
     expect(isPrivateOrLoopbackHostname("localhost")).toBe(true);

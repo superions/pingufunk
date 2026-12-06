@@ -1046,6 +1046,35 @@ for (const provider of backends) {
     expect(restoredSettings["download.historyRetentionDays"]).toBe("14");
     expect(restoredSettings["download.historyMaxEntries"]).toBe("250");
 
+    // Reject config-backup import containing ReDoS regexes in rulesets before touching DB.
+    const unsafeImportRes = await importSettingsRoute(
+      new NextRequest("http://localhost:3000/api/settings/import", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ...exportedBackup,
+          rulesets: [
+            {
+              topic: "UnsafeRegexTopic",
+              tvdbId: 999999,
+              showName: "Unsafe",
+              germanName: null,
+              matchingStrategy: "SeasonAndEpisodeNumber",
+              filters: "[]",
+              episodeRegex: "((a|aa))+",
+              seasonRegex: "(\\d+)",
+              titleRegexRules: "[]",
+            },
+          ],
+        }),
+      })
+    );
+    expect(unsafeImportRes.status).toBe(400);
+
     // --- F3.4: Repeated sync failure escalation (>= 3 consecutive, daily dedup, reset, redaction) ---
     await POST(
       new NextRequest("http://localhost:3000/api/settings", {

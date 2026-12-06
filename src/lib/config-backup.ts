@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_REGEX_LENGTH, validateSafeRegex } from "./safe-regex";
 import {
   DEFAULT_PRODUCT_SETTINGS,
   isWritableSettingKey,
@@ -18,16 +19,74 @@ export const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
 const FORBIDDEN_SECRET_KEY_PATTERN =
   /(?:^internal\.|database_url|secret|password|token|api_?key|proxyurl)/i;
 
-const rulesetJsonArrayString = z
+const optionalSafeBackupRegex = z
+  .string()
+  .max(MAX_REGEX_LENGTH)
+  .superRefine((value, ctx) => {
+    if (value === "") return;
+    const check = validateSafeRegex(value);
+    if (!check.ok) {
+      ctx.addIssue({ code: "custom", message: check.error });
+    }
+  });
+
+const rulesetFiltersJsonString = z
   .string()
   .max(64 * 1024)
-  .refine((raw) => {
+  .superRefine((raw, ctx) => {
+    let parsed: unknown;
     try {
-      return Array.isArray(JSON.parse(raw));
+      parsed = JSON.parse(raw);
     } catch {
-      return false;
+      ctx.addIssue({ code: "custom", message: "Ruleset-Feld muss ein gültiges JSON-Array sein." });
+      return;
     }
-  }, "Ruleset-Feld muss ein gültiges JSON-Array sein.");
+    if (!Array.isArray(parsed)) {
+      ctx.addIssue({ code: "custom", message: "Ruleset-Feld muss ein gültiges JSON-Array sein." });
+      return;
+    }
+    for (const entry of parsed) {
+      if (entry && typeof entry === "object" && Reflect.get(entry, "type") === "Regex") {
+        const value = Reflect.get(entry, "value");
+        const check = validateSafeRegex(typeof value === "string" ? value : String(value ?? ""));
+        if (!check.ok) {
+          ctx.addIssue({ code: "custom", message: check.error });
+          return;
+        }
+      }
+    }
+  });
+
+const rulesetTitleRegexJsonString = z
+  .string()
+  .max(64 * 1024)
+  .superRefine((raw, ctx) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Ruleset-Feld muss ein gültiges JSON-Array sein." });
+      return;
+    }
+    if (!Array.isArray(parsed)) {
+      ctx.addIssue({ code: "custom", message: "Ruleset-Feld muss ein gültiges JSON-Array sein." });
+      return;
+    }
+    for (const entry of parsed) {
+      if (entry && typeof entry === "object" && Reflect.get(entry, "type") === "regex") {
+        const pattern = Reflect.get(entry, "pattern");
+        if (typeof pattern !== "string" || pattern.length === 0) {
+          ctx.addIssue({ code: "custom", message: "Ungültiges Regex-Muster in titleRegexRules." });
+          return;
+        }
+        const check = validateSafeRegex(pattern);
+        if (!check.ok) {
+          ctx.addIssue({ code: "custom", message: check.error });
+          return;
+        }
+      }
+    }
+  });
 
 export const configBackupRulesetSchema = z
   .object({
@@ -45,10 +104,10 @@ export const configBackupRulesetSchema = z
         "ByAirDate",
       ])
       .transform((value) => (value === "ByAirDate" ? "ItemTitleEqualsAirdate" : value)),
-    filters: rulesetJsonArrayString,
-    episodeRegex: z.string().max(512),
-    seasonRegex: z.string().max(512),
-    titleRegexRules: rulesetJsonArrayString,
+    filters: rulesetFiltersJsonString,
+    episodeRegex: optionalSafeBackupRegex,
+    seasonRegex: optionalSafeBackupRegex,
+    titleRegexRules: rulesetTitleRegexJsonString,
   })
   .strict();
 

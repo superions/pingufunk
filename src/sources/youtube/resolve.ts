@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readYoutubeMediaMetadata } from "./metadata";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { resolutionBucket, resolutionRank } from "@/lib/rendition-quality";
@@ -125,9 +126,11 @@ function isValidEditorialSubtitleUrl(raw: string | undefined): raw is string {
     const url = new URL(raw);
     return (
       url.protocol === "https:" &&
+      !url.port &&
       !url.username &&
       !url.password &&
       !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname) &&
       !/\.m3u8$/i.test(url.pathname)
     );
   } catch {

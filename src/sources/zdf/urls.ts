@@ -1,3 +1,4 @@
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import type { ZdfChannelBrand, ZdfNormalizedWebsite } from "./types";
 
 const ZDF_CHANNELS = new Set(["zdf", "zdfneo", "zdfinfo", "zdftivi", "3sat"]);
@@ -116,7 +117,14 @@ export function isSafeHttpsMediaUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    return url.protocol === "https:" && !url.port && !url.username && !url.password && !url.hash;
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname)
+    );
   } catch {
     return false;
   }

@@ -1,5 +1,5 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { withStreamQuality, srfUrnFromUrl } from "@/lib/stream-url";
+import { getStreamHeight, withStreamQuality, srfUrnFromUrl } from "@/lib/stream-url";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
@@ -244,7 +244,7 @@ export const srfSource: SourceModule = {
       status: "ok",
     };
   },
-  async resolveStream(url: string, ctx: SourceEnrichmentContext): Promise<ResolvedStream | null> {
+  async resolveStream(url, ctx): Promise<ResolvedStream | null> {
     const urn = srfUrnFromUrl(url) ?? srfUrnFromReference(url);
     if (!urn) return null;
     if (!(await isSrfPublicEnrichmentEnabled())) return null;
@@ -271,7 +271,14 @@ export const srfSource: SourceModule = {
     if (!(await isSrfEnabled())) return null;
     const composition = await getMediaComposition(urn);
     if (!composition) return null;
-    const resolved = getBestStreamUrl(composition);
+    const effectiveHeight = ctx.maxHeight ?? getStreamHeight(url);
+    const preferredQuality =
+      effectiveHeight !== undefined && effectiveHeight <= 480
+        ? "low"
+        : effectiveHeight !== undefined && effectiveHeight <= 720
+          ? "standard"
+          : "high";
+    const resolved = getBestStreamUrl(composition, preferredQuality);
     return resolved ? { videoUrl: resolved } : null;
   },
   isEnabled: isSrfPublicEnrichmentEnabled,

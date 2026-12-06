@@ -535,4 +535,37 @@ https://mcdn.daserste.de/daserste/de/v720.m3u8
       budget: new HttpRequestBudget(4, 5_000),
     })
   ).toBeNull();
+
+  // Private/loopback HLS URLs must be rejected before any network fetch.
+  fetchMock.mockClear();
+  expect(
+    await ardSource.resolveStream!("https://127.0.0.1/daserste/de/master.m3u8", {
+      budget: new HttpRequestBudget(4, 5_000),
+    })
+  ).toBeNull();
+  expect(fetchMock).not.toHaveBeenCalled();
+
+  // OV-only ARD HLS manifest preserves its real language ("fr") rather than omitting or stamping "de".
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(
+          `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Originalton",LANGUAGE="fr",DEFAULT=YES,URI="https://mcdn.daserste.de/daserste/fr/audio-fr.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,AUDIO="aud"
+https://mcdn.daserste.de/daserste/fr/v720.m3u8
+`,
+          { status: 200 }
+        )
+    )
+  );
+  const ovResolved = await ardSource.resolveStream!(masterUrl, {
+    budget: new HttpRequestBudget(4, 5_000),
+  });
+  expect(ovResolved).toMatchObject({
+    language: "fr",
+    originalVersion: true,
+    audioUrl: "https://mcdn.daserste.de/daserste/fr/audio-fr.m3u8",
+  });
 });

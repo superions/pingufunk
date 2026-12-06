@@ -228,7 +228,7 @@ export const orfSource: SourceModule = {
     return {
       videoUrl: inspected.videoUrl,
       ...(inspected.audioUrl ? { audioUrl: inspected.audioUrl } : {}),
-      ...(inspected.audioLanguage === "de" ? { language: "de" as const } : {}),
+      ...(inspected.audioLanguage ? { language: inspected.audioLanguage } : {}),
       ...(inspected.width !== null ? { width: inspected.width } : {}),
       ...(inspected.height !== null ? { height: inspected.height } : {}),
       originalVersion: inspected.originalVersion,

@@ -89,7 +89,7 @@ export interface SourceEnrichmentContext {
 export interface ResolvedStream {
   videoUrl: string;
   audioUrl?: string;
-  language?: "de";
+  language?: string;
   width?: number;
   height?: number;
   originalVersion?: boolean;

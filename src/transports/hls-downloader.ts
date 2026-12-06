@@ -215,7 +215,7 @@ export async function downloadHlsStream(
   _container: "mkv" | "mp4" = "mkv",
   maxHeight?: 480 | 720 | 1080,
   signal?: AbortSignal,
-  selectedAudio?: { url: string; language: "de" },
+  selectedAudio?: { url: string; language?: string },
   secondaryAudio?: { url: string; language: string; title?: string },
   mkvMetadata?: MkvContainerMetadata,
   limitRateKbps?: number
@@ -319,7 +319,7 @@ export async function downloadHlsStream(
               selectedAudio?.language,
               withSecondary
             )
-          : selectedAudio
+          : selectedAudio?.language
             ? mergeVideoAudio(
                 videoOutputPath,
                 audioOutputPath,

@@ -52,6 +52,7 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     });
     const includeOriginalAudio =
       container === "mkv" &&
+      !resolvedStream?.originalVersion &&
       Boolean(resolvedStream?.secondaryAudio) &&
       (await isOriginalAudioEnabled());
     const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
@@ -63,7 +64,10 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       maxHeight,
       context.signal,
       resolvedStream?.audioUrl
-        ? { url: resolvedStream.audioUrl, language: "de" as const }
+        ? {
+            url: resolvedStream.audioUrl,
+            ...(resolvedStream.language ? { language: resolvedStream.language } : {}),
+          }
         : undefined,
       includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
       context.mkvMetadata,

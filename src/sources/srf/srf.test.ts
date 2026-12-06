@@ -276,4 +276,67 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
       status: "ok",
     });
   });
+
+  it("blocks private/loopback SRF media & subtitle URLs and rejects arbitrary hashes in resolveStream", async () => {
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
+      const target = String(input);
+      if (target.startsWith("https://il.srgssr.ch/integrationlayer/2.0/srf/mediaComposition/")) {
+        return Response.json({
+          chapterUrn: VALID_URN,
+          chapterList: [
+            {
+              urn: VALID_URN,
+              validTo: "2099-05-01T00:00:00Z",
+              resourceList: [
+                { url: "https://127.0.0.1/srf/master.m3u8", quality: "HD", protocol: "HLS" },
+              ],
+              subtitleList: [
+                {
+                  locale: "de",
+                  format: "VTT",
+                  url: "https://169.254.169.254/latest/meta-data.vtt",
+                },
+              ],
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected SSRF fetch to ${target}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const facts = await srfSource.enrich(makeSrfItem({ url_video_hd: "", url_video: "" }), {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(facts?.status).toBe("ok");
+    expect(facts?.subtitleTracks).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Arbitrary hashes are rejected while #rundfunkarr-height=720 is accepted cleanly.
+    expect(
+      await srfSource.resolveStream!(`srgssr:${VALID_URN}#arbitrary`, {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).toBeNull();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({
+          chapterUrn: VALID_URN,
+          chapterList: [
+            {
+              urn: VALID_URN,
+              validTo: "2099-05-01T00:00:00Z",
+              resourceList: [{ url: HLS_MASTER_URL, quality: "HD", protocol: "HLS" }],
+            },
+          ],
+        })
+      )
+    );
+    expect(
+      await srfSource.resolveStream!(`srgssr:${VALID_URN}#rundfunkarr-height=720`, {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).toEqual({ videoUrl: HLS_MASTER_URL });
+  });
 });

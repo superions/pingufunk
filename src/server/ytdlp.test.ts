@@ -417,3 +417,31 @@ it("falls back to single-track primary audio mux when optional dual-audio HLS me
   expect(mergeVideoAudio.mock.calls[1][6]).toBeUndefined();
   expect(unlink).toHaveBeenCalledWith("/tmp/fallback.mkv");
 });
+
+it("forwards non-German selectedAudio language to mergeVideoAudio without coercing to de", async () => {
+  mergeVideoAudio.mockResolvedValueOnce({ success: true, outputPath: "/tmp/ov.mkv" });
+  const done = downloadHlsStream(
+    "https://example.org/video.m3u8",
+    "/tmp/ov.mkv",
+    undefined,
+    "mkv",
+    undefined,
+    undefined,
+    { url: "https://example.org/en.m3u8", language: "en" }
+  );
+
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  child.emit("close", 0);
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  child.emit("close", 0);
+
+  expect(await done).toEqual({ success: true, outputPath: "/tmp/ov.mkv" });
+  expect(mergeVideoAudio).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(String),
+    "/tmp/ov.mkv",
+    undefined,
+    true,
+    "en"
+  );
+});
