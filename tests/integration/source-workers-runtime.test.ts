@@ -1119,7 +1119,7 @@ process.stdout.write(JSON.stringify({
           { key: "download.path", value: path.join(root, "complete") },
           { key: "download.convertToMkv", value: "true" },
           { key: "download.includeSubtitles", value: "true" },
-          { key: "download.maxConcurrent", value: "1" },
+          { key: "download.parallel.youtube", value: "1" },
         ],
       });
       clearSettingsCache();
@@ -1493,7 +1493,7 @@ process.stdout.write(JSON.stringify({
           { key: "download.convertToMkv", value: "true" },
           { key: "download.includeSubtitles", value: "true" },
           { key: "download.includeOriginalAudio", value: "false" },
-          { key: "download.maxConcurrent", value: "1" },
+          { key: "download.parallel.mp4", value: "1" },
         ],
       });
       clearSettingsCache();
@@ -1577,7 +1577,7 @@ process.stdout.write(JSON.stringify({
       const fallbackProbe = probeFile(fallbackDone.filePath!);
       expect(fallbackProbe.streams.filter((s) => s.codec_type === "audio")).toHaveLength(1);
       expect(fallbackProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
-      expect(ovRequests).toEqual(["/small-ov-fr.mp4", "/missing-ov-fr.mp4"]);
+      expect([...ovRequests].sort()).toEqual(["/missing-ov-fr.mp4", "/small-ov-fr.mp4"]);
 
       // Verify zero temp OV files remain anywhere in incomplete staging
       const tempEntries = await readdir(path.join(root, "incomplete")).catch(() => []);

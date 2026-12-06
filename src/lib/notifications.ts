@@ -371,6 +371,8 @@ const SYNC_SOURCE_LABELS: Record<SyncFailureSource, string> = {
   radarr: "Radarr",
 };
 
+const inFlightSyncFailureKeys = new Set<string>();
+
 function redactSyncError(raw: string): string {
   return redactText(raw)
     .replace(/\bhttps?:\/\/\S+/gi, "[url-redacted]")
@@ -388,17 +390,22 @@ export async function notifySyncFailure(
   input: { source: SyncFailureSource; consecutiveFailures: number; error: string },
   options?: { nowMs?: number; fetchImpl?: typeof fetch }
 ): Promise<boolean> {
+  if (!writesEnabled()) return false;
+  if (input.consecutiveFailures < SYNC_FAILURE_ALERT_THRESHOLD) return false;
+
+  const nowMs = options?.nowMs ?? Date.now();
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+  const dedupKey = `sync.failed:${input.source}@${dayKey}`;
+  // Claim synchronously before the first await so rapid consecutive fire-and-forget
+  // sync failures cannot race past the persisted Config dedup check.
+  if (inFlightSyncFailureKeys.has(dedupKey)) return false;
+  inFlightSyncFailureKeys.add(dedupKey);
+
   try {
-    if (!writesEnabled()) return false;
-    if (input.consecutiveFailures < SYNC_FAILURE_ALERT_THRESHOLD) return false;
     const enabled = (await getSetting("notifications.onSyncFailed")) === "true";
     if (!enabled) return false;
     const config = await getWebhookConfig();
     if (config.state !== "enabled") return false;
-
-    const nowMs = options?.nowMs ?? Date.now();
-    const dayKey = new Date(nowMs).toISOString().slice(0, 10);
-    const dedupKey = `sync.failed:${input.source}@${dayKey}`;
 
     const row = await prisma.config.findUnique({
       where: { key: SENT_DEDUP_CONFIG_KEY },
@@ -450,5 +457,7 @@ export async function notifySyncFailure(
       ...describeError(error),
     });
     return false;
+  } finally {
+    inFlightSyncFailureKeys.delete(dedupKey);
   }
 }
