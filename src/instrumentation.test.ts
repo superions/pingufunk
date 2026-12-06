@@ -6,12 +6,16 @@ const {
   recoverInterruptedDownloads,
   startDownloadProcessing,
   installWorkerShutdownHandlers,
+  startHistoryRetentionScheduler,
+  stopHistoryRetentionScheduler,
 } = vi.hoisted(() => ({
   initCacheTTL: vi.fn().mockResolvedValue(undefined),
   hydrateQueuePausedFromDb: vi.fn().mockResolvedValue(false),
   recoverInterruptedDownloads: vi.fn().mockResolvedValue(0),
   startDownloadProcessing: vi.fn().mockResolvedValue(undefined),
   installWorkerShutdownHandlers: vi.fn(),
+  startHistoryRetentionScheduler: vi.fn(),
+  stopHistoryRetentionScheduler: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/lib/cache", () => ({ initCacheTTL }));
 const catalogue = vi.hoisted(() => ({
@@ -39,6 +43,8 @@ vi.mock("@/server/download-manager", () => ({
   recoverInterruptedDownloads,
   startDownloadProcessing,
   installWorkerShutdownHandlers,
+  startHistoryRetentionScheduler,
+  stopHistoryRetentionScheduler,
 }));
 
 import { register } from "./instrumentation";
@@ -72,6 +78,7 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   expect(hydrateQueuePausedFromDb.mock.invocationCallOrder[0]).toBeLessThan(
     startDownloadProcessing.mock.invocationCallOrder[0]
   );
+  expect(startHistoryRetentionScheduler).toHaveBeenCalledOnce();
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
   expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
@@ -80,6 +87,7 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   const shutdownHook = installWorkerShutdownHandlers.mock.calls[0]?.[0];
   expect(typeof shutdownHook).toBe("function");
   await shutdownHook();
+  expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();

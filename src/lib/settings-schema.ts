@@ -50,6 +50,8 @@ export const SETTING_DEFINITIONS = {
   "download.parallel.hls": integer(1, 1, 16, undefined),
   "download.parallel.youtube": integer(1, 1, 16, undefined),
   "download.categories": { kind: "category-list", defaultValue: "" },
+  "download.historyRetentionDays": integer(0, 0, 365, "days"),
+  "download.historyMaxEntries": integer(0, 0, 10000, undefined),
   // Retained for stored-setting compatibility; HLS no longer needs an opt-in.
   "download.enableHLS": bool(true),
   "provider.mediathekview.enabled": bool(true),

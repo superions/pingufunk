@@ -14,8 +14,13 @@ export async function register() {
     ) {
       bootQueueStarted = true;
       try {
-        const { hydrateQueuePausedFromDb, startDownloadProcessing, installWorkerShutdownHandlers } =
-          await import("@/server/download-manager");
+        const {
+          hydrateQueuePausedFromDb,
+          startDownloadProcessing,
+          installWorkerShutdownHandlers,
+          startHistoryRetentionScheduler,
+          stopHistoryRetentionScheduler,
+        } = await import("@/server/download-manager");
         const { startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh } =
           await import("@/orchestration/youtube/registry-store");
         const { startInventorySync, stopInventorySync } = await import("@/inventory/sync");
@@ -23,11 +28,13 @@ export async function register() {
         const { startEnrichmentWorker, stopEnrichmentWorker } =
           await import("@/server/enrichment-worker");
         installWorkerShutdownHandlers(async () => {
+          await stopHistoryRetentionScheduler();
           await stopEnrichmentWorker();
           stopInventorySync();
           await stopCatalogueSync();
           await stopYoutubeCatalogueRefresh();
         });
+        startHistoryRetentionScheduler();
         startYoutubeCatalogueRefresh();
         startInventorySync();
         startCatalogueSync();

@@ -25,6 +25,8 @@ interface Settings {
   "download.parallel.hls": string;
   "download.parallel.youtube": string;
   "download.categories": string;
+  "download.historyRetentionDays": string;
+  "download.historyMaxEntries": string;
 
   // API Keys
   "api.tvdb.key": string;

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Bell, Loader2, Save, Send } from "lucide-react";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "./use-settings-form";
+import { HistoryRetentionCard } from "./history-retention-card";
 
 interface GeneralSettingsProps {
   form: ReturnType<typeof useSettingsForm>;
@@ -219,6 +220,8 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
           </Button>
         </CardContent>
       </Card>
+
+      <HistoryRetentionCard form={form} />
 
       <Card>
         <CardHeader>

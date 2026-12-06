@@ -47,6 +47,90 @@ async function removeEmptyJobDirectory(filePath: string, localBasePath: string):
   });
 }
 
+async function removeJobSidecarSubtitles(
+  videoLocalPath: string,
+  localBasePath: string,
+  ownerJobId: string
+): Promise<void> {
+  const ext = path.extname(videoLocalPath).toLowerCase();
+  if (ext !== ".mp4" && ext !== ".mkv") return;
+
+  const jobDir = path.dirname(videoLocalPath);
+  const resolvedBase = path.resolve(localBasePath);
+  const resolvedJobDir = path.resolve(jobDir);
+  const relative = path.relative(resolvedBase, resolvedJobDir);
+  // Require at least `<category>/<jobDir>` depth (analogous to removeEmptyJobDirectory)
+  // so flat legacy category folders are never scanned for sidecars.
+  const segments = relative.split(path.sep).filter(Boolean);
+  if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length < 2) return;
+
+  let dirStat;
+  try {
+    dirStat = await fs.lstat(resolvedJobDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) return;
+
+  let entries: string[];
+  try {
+    entries = await fs.readdir(resolvedJobDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+
+  const baseName = path.basename(videoLocalPath, path.extname(videoLocalPath));
+  const prefix = `${baseName}.`;
+  for (const entry of entries) {
+    if (!entry.startsWith(prefix)) continue;
+    if (!entry.toLowerCase().endsWith(".srt")) continue;
+    // Match `<base>.<tag>.srt` (require non-empty tag between `<base>.` and `.srt`).
+    if (entry.length <= prefix.length + 4) continue;
+
+    const candidatePath = path.join(resolvedJobDir, entry);
+    let stat;
+    try {
+      stat = await fs.lstat(candidatePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) continue;
+
+    let safe = false;
+    try {
+      safe = await assertLocalFileSafeForRemoval(candidatePath, localBasePath);
+    } catch (error) {
+      if (error instanceof UnsafeDownloadPathError) continue;
+      throw error;
+    }
+    if (!safe) continue;
+
+    const mappedCandidate = process.env.DOWNLOAD_FOLDER_PATH_MAPPING
+      ? path.join(
+          process.env.DOWNLOAD_FOLDER_PATH_MAPPING,
+          path.relative(resolvedBase, candidatePath)
+        )
+      : candidatePath;
+    const otherOwner = await prisma.download.findFirst({
+      where: {
+        id: { not: ownerJobId },
+        filePath: { in: [...new Set([candidatePath, mappedCandidate])] },
+      },
+      select: { id: true },
+    });
+    if (otherOwner) continue;
+
+    try {
+      await fs.unlink(candidatePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+}
+
 export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promise<boolean> {
   assertWritesEnabled();
   const download = await prisma.download.findUnique({
@@ -88,6 +172,7 @@ export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promi
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
+      await removeJobSidecarSubtitles(localPath, localBasePath, nzoId);
       await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
     }
   }

@@ -12,3 +12,8 @@ export {
   shutdownDownloadProcessing,
   startDownloadProcessing,
 } from "./worker/supervisor";
+export {
+  pruneDownloadHistory,
+  startHistoryRetentionScheduler,
+  stopHistoryRetentionScheduler,
+} from "./history-retention";

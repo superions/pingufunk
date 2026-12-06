@@ -963,6 +963,88 @@ for (const provider of backends) {
     ).toBe(404);
     await resetCatalogueStore();
 
+    // --- F3.1: History retention settings validation + config-backup export/import roundtrip ---
+    const invalidRetentionRes = await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ "download.historyRetentionDays": "366" }),
+      })
+    );
+    expect(invalidRetentionRes.status).toBe(400);
+
+    const invalidMaxEntriesRes = await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ "download.historyMaxEntries": "10001" }),
+      })
+    );
+    expect(invalidMaxEntriesRes.status).toBe(400);
+
+    const saveRetentionRes = await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          "download.historyRetentionDays": "14",
+          "download.historyMaxEntries": "250",
+        }),
+      })
+    );
+    expect(saveRetentionRes.status).toBe(200);
+
+    const { GET: exportSettingsRoute } = await import("../../src/app/api/settings/export/route");
+    const { POST: importSettingsRoute } = await import("../../src/app/api/settings/import/route");
+    const exportedBackup = await (await exportSettingsRoute()).json();
+    expect(exportedBackup.settings["download.historyRetentionDays"]).toBe("14");
+    expect(exportedBackup.settings["download.historyMaxEntries"]).toBe("250");
+
+    // Mutate to different values, then restore via config-backup import and confirm readback.
+    await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          "download.historyRetentionDays": "0",
+          "download.historyMaxEntries": "0",
+        }),
+      })
+    );
+    const restoreRes = await importSettingsRoute(
+      new NextRequest("http://localhost:3000/api/settings/import", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(exportedBackup),
+      })
+    );
+    expect(restoreRes.status).toBe(200);
+    const restoredSettings = await (
+      await GET(new NextRequest("http://localhost:3000/api/settings"))
+    ).json();
+    expect(restoredSettings["download.historyRetentionDays"]).toBe("14");
+    expect(restoredSettings["download.historyMaxEntries"]).toBe("250");
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();

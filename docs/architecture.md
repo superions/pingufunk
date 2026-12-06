@@ -70,11 +70,14 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      - Dedizierte interne Web-UI-Download-API (`/api/downloads`, entkoppelt von
        `PINGUFUNK_API_KEY`) inkl. bestätigter History-Bulk-Aktionen
        (`deleteHistoryItemsDetailed` für Status-Filter `completed`/`failed`/`all`
-       mit standardmäßigem `delFiles=false` & Shared-File-Isolation sowie
-       `retryFailedDownloads` / `action: "retry_failed"`) sowie Live-Event-Stream
-       (`/api/events`, SSE via `src/lib/live-events.ts` mit 1-s-Drosselung,
-       20-s-Heartbeat und 32-Client-Cap) für Queue-Steuerung, Diskspace-Anzeige
-       und Echtzeit-Updates in `/`, `/downloads` und `/logs`.
+       mit standardmäßigem `delFiles=false` & Shared-File-Isolation, Sidecar-`.srt`-
+       Cleanup bei Job-Ordner-Löschung sowie `retryFailedDownloads` / `action: "retry_failed"`),
+       optionaler DB-only-History-Retention (`src/server/history-retention.ts` mit
+       `download.historyRetentionDays` / `download.historyMaxEntries`, exklusivem
+       `WorkerLease`, Post-Drain-Aufruf und 6-Stunden-Scheduler — niemals Dateilöschung)
+       sowie Live-Event-Stream (`/api/events`, SSE via `src/lib/live-events.ts` mit
+       1-s-Drosselung, 20-s-Heartbeat und 32-Client-Cap) für Queue-Steuerung,
+       Diskspace-Anzeige und Echtzeit-Updates in `/`, `/downloads` und `/logs`.
      - Auto-redaktierender Logger (`src/lib/logger.ts`), Live-Diagnose-Ringpuffer
        und streng schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
        `POST /api/diagnostics/match-explain`, Tab _Match-Diagnose_ auf `/logs`).

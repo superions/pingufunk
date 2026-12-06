@@ -594,7 +594,7 @@ Ziel: Saubere Dateisystem- und Datenbank-Hygiene (ohne blindes Löschen),
 wertigere MKV-Container-Metadaten über alle Transporte und proaktive Warnungen
 bei wiederholten Hintergrund-Sync-Ausfällen.
 
-- [ ] **F3.1 — Sidecar-`.srt`-Cleanup-Fix & konfigurierbare DB-History-Retention.**
+- [x] **F3.1 — Sidecar-`.srt`-Cleanup-Fix & konfigurierbare DB-History-Retention.** _(Abgeschlossen: `deleteHistoryItem(..., true)` entfernt in eigenen Job-Ordnern nun auch zugehörige `<base>.*.srt`-Sidecars strikt ohne Symlink-Verfolgung und gegen DB-Referenzen abgesichert vor `removeEmptyJobDirectory`; neues zyklenfreies Leaf-Modul `src/server/history-retention.ts` mit `pruneDownloadHistory(lease?)` & 6h-Scheduler in `supervisor.ts`/`download-manager.ts`/`instrumentation.ts` (strikt DB-only unter `WorkerLease` + `writesEnabled()`); neue Settings `download.historyRetentionDays`/`download.historyMaxEntries` inkl. `HistoryRetentionCard` & `config-backup`-Roundtrip; Dual-Backend-Tests SQLite + PG 18, `pf check`, `fast`/`contract`, `pf build` und Desktop-Visual-QA auf `/settings` ohne Konsolen-/Netzwerkfehler grün.)_
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/downloads/history.ts`, `src/server/history-retention.ts`

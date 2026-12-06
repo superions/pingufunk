@@ -6,6 +6,7 @@ import { getSetting } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
 import { downloadSourceFamilies, downloadWorkerFamily } from "@/transports/dispatch";
 import { acquireWorkerLease, type WorkerLease } from "../worker-lease";
+import { pruneDownloadHistory } from "../history-retention";
 import {
   hydrateQueuePausedFromDb,
   markAsFailed,
@@ -176,6 +177,13 @@ async function processQueue(): Promise<void> {
         wake = undefined;
         clearTimeout(timer);
       }
+    }
+    if (!runtime.shuttingDown && writesEnabled()) {
+      await pruneDownloadHistory(lease).catch((error: unknown) => {
+        logger.warn("Download", "Post-drain history retention failed", {
+          ...describeError(error),
+        });
+      });
     }
   } finally {
     if (active.size) lease.abort();

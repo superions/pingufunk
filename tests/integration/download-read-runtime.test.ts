@@ -1,5 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -572,6 +580,251 @@ for (const provider of backends) {
           OR: [{ id: { startsWith: prefix } }, { id: { in: retriedIds } }],
         },
       });
+    }
+  }, 30000);
+
+  it(`cleans up sidecar .srt files safely and prunes history rows without touching disk or queue on real ${provider}`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-f31-hygiene-"));
+    let url = `file:${path.join(directory, "database.sqlite")}`;
+    if (provider === "postgresql") {
+      const target = new URL(pgUrl!);
+      target.searchParams.set("schema", "p15_reads");
+      url = target.href;
+    }
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+    vi.resetModules();
+    const { prisma } = await import("@/lib/db");
+    disconnect = () => prisma.$disconnect();
+
+    const { clearSettingsCache } = await import("@/lib/settings");
+    const { jobDirectoryName, safeReleaseName } = await import("@/lib/download-paths");
+    const { deleteHistoryItem } = await import("@/downloads/download");
+    const { pruneDownloadHistory } = await import("@/server/history-retention");
+
+    const prefix = `f31-${randomUUID()}`;
+    const cleanId = `${prefix}-sidecar-clean`;
+    const guardedId = `${prefix}-sidecar-guarded`;
+    const cleanTitle = "Sidecar.S01E01.1080p.WEB.h264-MED";
+    const guardedTitle = "Guarded.S01E02.1080p.WEB.h264-MED";
+    const retentionFileTitle = "RetainedOnDisk.S01E03.1080p.WEB.h264-MED";
+
+    const cleanDir = path.join(directory, "sonarr", jobDirectoryName(cleanTitle, cleanId));
+    const cleanBase = safeReleaseName(cleanTitle);
+    const cleanVideo = path.join(cleanDir, `${cleanBase}.mp4`);
+    const cleanSrtDe = path.join(cleanDir, `${cleanBase}.deu.srt`);
+    const cleanSrtSdh = path.join(cleanDir, `${cleanBase}.deu.sdh.srt`);
+    mkdirSync(cleanDir, { recursive: true });
+    writeFileSync(cleanVideo, "video-bytes");
+    writeFileSync(cleanSrtDe, "1\n00:00:01,000 --> 00:00:02,000\nHallo\n");
+    writeFileSync(cleanSrtSdh, "1\n00:00:01,000 --> 00:00:02,000\n[Musik]\n");
+
+    const outsideSecret = path.join(directory, "outside-secret.txt");
+    writeFileSync(outsideSecret, "do-not-delete");
+    const guardedDir = path.join(directory, "sonarr", jobDirectoryName(guardedTitle, guardedId));
+    const guardedBase = safeReleaseName(guardedTitle);
+    const guardedVideo = path.join(guardedDir, `${guardedBase}.mp4`);
+    const guardedSymlinkSrt = path.join(guardedDir, `${guardedBase}.deu.srt`);
+    const guardedForeign = path.join(guardedDir, "foreign-notes.txt");
+    mkdirSync(guardedDir, { recursive: true });
+    writeFileSync(guardedVideo, "video-bytes");
+    symlinkSync(outsideSecret, guardedSymlinkSrt);
+    writeFileSync(guardedForeign, "keep-foreign");
+
+    const oldCompletedId1 = `${prefix}-old-comp-1`;
+    const oldCompletedId2 = `${prefix}-old-comp-2`;
+    const oldFailedId = `${prefix}-old-fail`;
+    const recentId1 = `${prefix}-recent-1`;
+    const recentId2 = `${prefix}-recent-2`;
+    const recentId3 = `${prefix}-recent-3`;
+    const oldQueuedId = `${prefix}-old-queued`;
+
+    const retainedFileDir = path.join(
+      directory,
+      "sonarr",
+      jobDirectoryName(retentionFileTitle, oldCompletedId1)
+    );
+    const retainedFile = path.join(retainedFileDir, `${safeReleaseName(retentionFileTitle)}.mkv`);
+    mkdirSync(retainedFileDir, { recursive: true });
+    writeFileSync(retainedFile, "must-remain-on-disk-after-db-prune");
+
+    try {
+      await prisma.config.upsert({
+        where: { key: "download.path" },
+        create: { key: "download.path", value: directory },
+        update: { value: directory },
+      });
+
+      const now = Date.now();
+      const daysAgo = (d: number) => new Date(now - d * 86_400_000);
+
+      await prisma.download.createMany({
+        data: [
+          {
+            id: cleanId,
+            title: cleanTitle,
+            url: "https://example.invalid/clean.mp4",
+            category: "sonarr",
+            status: "completed",
+            completedAt: daysAgo(1),
+            filePath: cleanVideo,
+          },
+          {
+            id: guardedId,
+            title: guardedTitle,
+            url: "https://example.invalid/guarded.mp4",
+            category: "sonarr",
+            status: "completed",
+            completedAt: daysAgo(1),
+            filePath: guardedVideo,
+          },
+        ],
+      });
+
+      // (a) Sidecar .srt cleanup removes MP4 + matching .srt sidecars + empty job dir.
+      expect(await deleteHistoryItem(cleanId, true)).toBe(true);
+      expect(existsSync(cleanVideo)).toBe(false);
+      expect(existsSync(cleanSrtDe)).toBe(false);
+      expect(existsSync(cleanSrtSdh)).toBe(false);
+      expect(existsSync(cleanDir)).toBe(false);
+
+      // Symlink sidecar and foreign files must NEVER be deleted.
+      expect(await deleteHistoryItem(guardedId, true)).toBe(true);
+      expect(existsSync(guardedVideo)).toBe(false);
+      expect(lstatSync(guardedSymlinkSrt).isSymbolicLink()).toBe(true);
+      expect(existsSync(outsideSecret)).toBe(true);
+      expect(existsSync(guardedForeign)).toBe(true);
+      expect(existsSync(guardedDir)).toBe(true);
+
+      // (b) DB-only history retention: respects RetentionDays + MaxEntries, never touches queue/disk.
+      await prisma.download.createMany({
+        data: [
+          {
+            id: oldCompletedId1,
+            title: retentionFileTitle,
+            url: "https://example.invalid/old1.mp4",
+            category: "sonarr",
+            status: "completed",
+            createdAt: daysAgo(25),
+            completedAt: daysAgo(20),
+            filePath: retainedFile,
+          },
+          {
+            id: oldCompletedId2,
+            title: "Old.S01E02.1080p.WEB.h264-MED",
+            url: "https://example.invalid/old2.mp4",
+            category: "sonarr",
+            status: "completed",
+            createdAt: daysAgo(22),
+            completedAt: daysAgo(18),
+          },
+          {
+            id: oldFailedId,
+            title: "OldFail.S01E03.1080p.WEB.h264-MED",
+            url: "https://example.invalid/oldfail.mp4",
+            category: "sonarr",
+            status: "failed",
+            createdAt: daysAgo(16),
+            completedAt: null,
+          },
+          {
+            id: recentId1,
+            title: "Recent.S01E01.1080p.WEB.h264-MED",
+            url: "https://example.invalid/r1.mp4",
+            category: "sonarr",
+            status: "completed",
+            createdAt: daysAgo(5),
+            completedAt: daysAgo(5),
+          },
+          {
+            id: recentId2,
+            title: "Recent.S01E02.1080p.WEB.h264-MED",
+            url: "https://example.invalid/r2.mp4",
+            category: "sonarr",
+            status: "completed",
+            createdAt: daysAgo(2),
+            completedAt: daysAgo(2),
+          },
+          {
+            id: recentId3,
+            title: "Recent.S01E03.1080p.WEB.h264-MED",
+            url: "https://example.invalid/r3.mp4",
+            category: "sonarr",
+            status: "completed",
+            createdAt: daysAgo(1),
+            completedAt: daysAgo(1),
+          },
+          {
+            id: oldQueuedId,
+            title: "ActiveQueued.S01E01.1080p.WEB.h264-MED",
+            url: "https://example.invalid/queued.mp4",
+            category: "sonarr",
+            status: "queued",
+            createdAt: daysAgo(30),
+          },
+        ],
+      });
+
+      // Default 0 / 0 -> disabled no-op.
+      clearSettingsCache();
+      const disabledResult = await pruneDownloadHistory();
+      expect(disabledResult).toMatchObject({ deletedTotal: 0, skippedReason: "disabled" });
+
+      await prisma.config.upsert({
+        where: { key: "download.historyRetentionDays" },
+        create: { key: "download.historyRetentionDays", value: "10" },
+        update: { value: "10" },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.historyMaxEntries" },
+        create: { key: "download.historyMaxEntries", value: "2" },
+        update: { value: "2" },
+      });
+      clearSettingsCache();
+
+      // Under PINGUFUNK_WRITES_ENABLED=0 -> strict no-op.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      const maintResult = await pruneDownloadHistory();
+      expect(maintResult).toMatchObject({ deletedTotal: 0, skippedReason: "writes_disabled" });
+      expect(await prisma.download.count({ where: { id: { startsWith: prefix } } })).toBe(7);
+
+      // Re-enable writes -> prunes 3 by age (>10d) + 1 by maxEntries (3 recent -> keep 2 newest).
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      const pruned = await pruneDownloadHistory();
+      expect(pruned).toEqual({ deletedByAge: 3, deletedByCap: 1, deletedTotal: 4 });
+
+      // Remaining rows: recentId2, recentId3, and active oldQueuedId.
+      const remaining = await prisma.download.findMany({
+        where: { id: { startsWith: prefix } },
+        select: { id: true },
+      });
+      expect(remaining.map((r) => r.id).sort()).toEqual([oldQueuedId, recentId2, recentId3].sort());
+
+      // Pruned DB row's file on disk MUST remain untouched!
+      expect(existsSync(retainedFile)).toBe(true);
+    } finally {
+      await prisma.config.deleteMany({
+        where: {
+          key: {
+            in: [
+              "download.historyRetentionDays",
+              "download.historyMaxEntries",
+              "internal.workerLease.v1",
+            ],
+          },
+        },
+      });
+      await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
+      clearSettingsCache();
     }
   }, 30000);
 }
