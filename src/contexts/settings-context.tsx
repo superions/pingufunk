@@ -47,6 +47,7 @@ interface Settings {
   "notifications.format": string;
   "notifications.onDownloadFailed": string;
   "notifications.onExpiringSoon": string;
+  "notifications.onSyncFailed": string;
   "notifications.expiringDays": string;
 
   // System

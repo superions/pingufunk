@@ -173,15 +173,19 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
   `/api/auth/*` bleiben von der UI-Auth ausgenommen; außerhalb eines
   vertrauenswürdigen LANs stets **beide** Secrets (`PINGUFUNK_API_KEY_FILE` und
   `PINGUFUNK_UI_PASSWORD_FILE`) konfigurieren.
-- **Optionale SSRF-geschützte Benachrichtigungs-Webhooks (`src/lib/notifications.ts`):**
+- **Optionale SSRF-geschützte Benachrichtigungs-Webhooks (`src/lib/notifications.ts`, `src/lib/notification-formats.ts`):**
   Ziel-URL und optionales Token ausschließlich serverseitig über
   `PINGUFUNK_WEBHOOK_URL_FILE` (oder `PINGUFUNK_WEBHOOK_URL`) und
   `PINGUFUNK_WEBHOOK_TOKEN_FILE`. Unterstützt `generic` (JSON), `ntfy` und
-  `gotify` mit striktem 5-s-Timeout, `redirect: "error"` (keine 3xx-Weiterleitungen)
-  und automatischer Secret-Redaktion. Feuert optional und rauschfrei bei
-  dauerhaft fehlgeschlagenen Downloads sowie (dedupliziert über
-  `Config["internal.notifications.sent"]`) bei bald ablaufenden überwachten
-  Titeln, inkl. manuellem Test über `POST /api/notifications/test`.
+  `gotify` (konfigurierbar über `NotificationsSettingsCard` auf `/settings`) mit
+  striktem 5-s-Timeout, `redirect: "error"` (keine 3xx-Weiterleitungen) und
+  automatischer Secret-Redaktion. Feuert optional und rauschfrei bei dauerhaft
+  fehlgeschlagenen Downloads (`download.failed`), bei wiederholten Katalog-,
+  Sonarr- oder Radarr-Sync-Störungen (`sync.failed`, ab ≥ 3 aufeinanderfolgenden
+  Fehlern, tagesweise pro Quelle dedupliziert, ohne URLs/API-Keys) sowie
+  (dedupliziert über `Config["internal.notifications.sent"]`) bei bald
+  ablaufenden überwachten Titeln, inkl. manuellem Test über
+  `POST /api/notifications/test`.
 
 ## Worker-Ownership, Readiness & Einstellungen
 

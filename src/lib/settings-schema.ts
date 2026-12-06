@@ -90,6 +90,7 @@ export const SETTING_DEFINITIONS = {
   },
   "notifications.onDownloadFailed": bool(false),
   "notifications.onExpiringSoon": bool(false),
+  "notifications.onSyncFailed": bool(false),
   "notifications.expiringDays": integer(3, 1, 14, "days"),
   "system.setupComplete": bool(false),
 } satisfies Record<string, Definition>;

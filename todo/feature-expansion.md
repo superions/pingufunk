@@ -755,7 +755,7 @@ bei wiederholten Hintergrund-Sync-Ausfällen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`.
 
-- [ ] **F3.4 — Webhook-Alarm bei wiederholten Katalog-/Arr-Sync-Störungen.**
+- [x] **F3.4 — Webhook-Alarm bei wiederholten Katalog-/Arr-Sync-Störungen.** _(Abgeschlossen: `NotificationsSettingsCard` nach `src/app/settings/notifications-settings-card.tsx` und pure Request-Formatter nach `src/lib/notification-formats.ts` ausgelagert; neues Setting `notifications.onSyncFailed` inkl. UI-Toggle; `sync.failed`-Event & `notifySyncFailure` mit ≥ 3-Fehler-Schwelle, Tages-/Quellen-Deduplizierung in `Config["internal.notifications.sent"]`, URL-/Secret-Redaktion und automatischem Zähler-Reset bei Erfolg oder Deaktivierung in `catalogue/sync.ts` & `inventory/sync.ts`; Matrix-Einbindung in `test-matrix/domains/matching-protocol.json`; Unit- & Dual-Backend-Tests SQLite + PG 18, `pf check`, `fast`/`contract`, `pf build` und Desktop-Visual-QA ohne Konsolen-/Netzwerkfehler grün.)_
 
   - **Voraussetzung:** keine (unabhängig startbar).
   - **Owner:** `src/lib/settings-schema.ts`, `src/contexts/settings-context.tsx`,

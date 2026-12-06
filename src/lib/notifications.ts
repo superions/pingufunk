@@ -1,19 +1,18 @@
 import { prisma } from "./db";
 import { CredentialConfigurationError, externalCredential } from "./credential-settings";
 import { describeError, logger, redactText } from "./logger";
+import {
+  formatWebhookRequest,
+  type NotificationFormat,
+  type NotificationPayload,
+} from "./notification-formats";
 import { getSetting } from "./settings";
 import { writesEnabled } from "./write-gate";
 
-export type NotificationFormat = "generic" | "ntfy" | "gotify";
+export { formatWebhookRequest, type NotificationFormat, type NotificationPayload };
 export type WebhookStatus = "present" | "missing" | "invalid";
-
-export interface NotificationPayload {
-  event: "download.failed" | "inventory.expiring" | "notification.test";
-  title: string;
-  message: string;
-  severity: "info" | "warning" | "error";
-  details?: Record<string, string | number | boolean | null>;
-}
+export type SyncFailureSource = "catalogue" | "sonarr" | "radarr";
+export const SYNC_FAILURE_ALERT_THRESHOLD = 3;
 
 export interface ExpiringNotificationItem {
   /** Stable deduplication key (e.g. `series:12345` or `movie:67890`). */
@@ -82,100 +81,6 @@ export async function getWebhookStatus(): Promise<WebhookStatus> {
   if (config.state === "enabled") return "present";
   if (config.state === "misconfigured") return "invalid";
   return "missing";
-}
-
-function sanitizeHeaderValue(value: string): string {
-  // HTTP headers must not contain CR/LF or non-ASCII characters (ntfy Title header compatibility).
-  return value
-    .replace(/[\r\n]+/g, " ")
-    .replace(/[^\x20-\x7E]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 200);
-}
-
-function redactDetails(
-  details?: Record<string, string | number | boolean | null>
-): Record<string, string | number | boolean | null> {
-  if (!details) return {};
-  return Object.fromEntries(
-    Object.entries(details).map(([key, value]) => [
-      key,
-      typeof value === "string" ? redactText(value) : value,
-    ])
-  );
-}
-
-/** Build the wire request (headers + serialized body) for generic JSON, ntfy, or Gotify. */
-export function formatWebhookRequest(
-  format: NotificationFormat,
-  payload: NotificationPayload,
-  token: string | null,
-  timestamp = new Date().toISOString()
-): { headers: Record<string, string>; body: string } {
-  const safeTitle = redactText(payload.title);
-  const safeMessage = redactText(payload.message);
-  const safeDetails = redactDetails(payload.details);
-
-  if (format === "ntfy") {
-    const priority =
-      payload.severity === "error" ? "high" : payload.severity === "warning" ? "default" : "low";
-    const tags =
-      payload.event === "download.failed"
-        ? "warning,pingufunk"
-        : payload.event === "inventory.expiring"
-          ? "hourglass,pingufunk"
-          : "white_check_mark,pingufunk";
-    return {
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        Title: sanitizeHeaderValue(safeTitle) || "Pingufunk",
-        Priority: priority,
-        Tags: tags,
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: safeMessage,
-    };
-  }
-
-  if (format === "gotify") {
-    const priority = payload.severity === "error" ? 8 : payload.severity === "warning" ? 5 : 3;
-    return {
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        ...(token ? { "X-Gotify-Key": token } : {}),
-      },
-      body: JSON.stringify({
-        title: safeTitle,
-        message: safeMessage,
-        priority,
-        extras: {
-          pingufunk: {
-            event: payload.event,
-            severity: payload.severity,
-            timestamp,
-            ...safeDetails,
-          },
-        },
-      }),
-    };
-  }
-
-  return {
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({
-      source: "pingufunk",
-      event: payload.event,
-      severity: payload.severity,
-      title: safeTitle,
-      message: safeMessage,
-      timestamp,
-      details: safeDetails,
-    }),
-  };
 }
 
 async function resolveNotificationFormat(): Promise<NotificationFormat> {
@@ -440,5 +345,93 @@ export async function notifyExpiringSoonItems(
       ...describeError(error),
     });
     return { sentCount: 0, skippedDuplicates: 0 };
+  }
+}
+
+const SYNC_SOURCE_LABELS: Record<SyncFailureSource, string> = {
+  catalogue: "Mediathek-Katalog",
+  sonarr: "Sonarr",
+  radarr: "Radarr",
+};
+
+function redactSyncError(raw: string): string {
+  return redactText(raw)
+    .replace(/\bhttps?:\/\/\S+/gi, "[url-redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+}
+
+/**
+ * Fire-and-forget alert for repeated background sync failures (>= 3 consecutive failures).
+ * Deduplicated per source and UTC calendar day in Config["internal.notifications.sent"].
+ * Never throws and never includes raw URLs or API keys in the webhook payload.
+ */
+export async function notifySyncFailure(
+  input: { source: SyncFailureSource; consecutiveFailures: number; error: string },
+  options?: { nowMs?: number; fetchImpl?: typeof fetch }
+): Promise<boolean> {
+  try {
+    if (!writesEnabled()) return false;
+    if (input.consecutiveFailures < SYNC_FAILURE_ALERT_THRESHOLD) return false;
+    const enabled = (await getSetting("notifications.onSyncFailed")) === "true";
+    if (!enabled) return false;
+    const config = await getWebhookConfig();
+    if (config.state !== "enabled") return false;
+
+    const nowMs = options?.nowMs ?? Date.now();
+    const dayKey = new Date(nowMs).toISOString().slice(0, 10);
+    const dedupKey = `sync.failed:${input.source}@${dayKey}`;
+
+    const row = await prisma.config.findUnique({
+      where: { key: SENT_DEDUP_CONFIG_KEY },
+      select: { value: true },
+    });
+    const sentMap = parseSentMap(row?.value, nowMs);
+    if (Object.hasOwn(sentMap, dedupKey)) {
+      return false;
+    }
+
+    const label = SYNC_SOURCE_LABELS[input.source];
+    const safeError = redactSyncError(input.error) || "Unbekannter Fehler";
+    const result = await sendWebhookNotification(
+      {
+        event: "sync.failed",
+        title: `Sync-Störung: ${label}`,
+        message: `${label}-Synchronisation ist ${input.consecutiveFailures}× in Folge fehlgeschlagen.\nUrsache: ${safeError}`,
+        severity: "error",
+        details: {
+          source: input.source,
+          consecutiveFailures: input.consecutiveFailures,
+          error: safeError,
+        },
+      },
+      { fetchImpl: options?.fetchImpl }
+    );
+
+    if (result.ok) {
+      sentMap[dedupKey] = nowMs;
+      const serialized = JSON.stringify(trimSentMap(sentMap));
+      await prisma.config.upsert({
+        where: { key: SENT_DEDUP_CONFIG_KEY },
+        update: { value: serialized },
+        create: { key: SENT_DEDUP_CONFIG_KEY, value: serialized },
+      });
+      return true;
+    }
+
+    logger.warn("Notifications", "Sync-failed webhook delivery failed", {
+      source: input.source,
+      format: result.format,
+      status: result.status ?? null,
+      reason: result.error ?? "unknown",
+    });
+    return false;
+  } catch (error) {
+    logger.warn("Notifications", "Unexpected error while sending sync-failed webhook", {
+      source: input.source,
+      ...describeError(error),
+    });
+    return false;
   }
 }

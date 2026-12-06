@@ -155,4 +155,38 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     expect(req.headers.Title).not.toMatch(/[\r\n]/);
     expect(/^[\x20-\x7E]+$/.test(req.headers.Title)).toBe(true);
   });
+
+  it("formats sync.failed notifications with redaction and distinct ntfy tags", () => {
+    const req = formatWebhookRequest(
+      "ntfy",
+      {
+        event: "sync.failed",
+        title: "Sync-Störung: Sonarr",
+        message: "Sonarr-Synchronisation ist 3× in Folge fehlgeschlagen.",
+        severity: "error",
+        details: { source: "sonarr", consecutiveFailures: 3, error: "apikey=super-secret-123" },
+      },
+      "tok-1"
+    );
+    expect(req.headers.Tags).toBe("rotating_light,pingufunk");
+    expect(req.headers.Priority).toBe("high");
+
+    const generic = formatWebhookRequest(
+      "generic",
+      {
+        event: "sync.failed",
+        title: "Sync-Störung: Radarr",
+        message: "Fehler mit apikey=secret-radarr-key",
+        severity: "error",
+        details: { source: "radarr", consecutiveFailures: 3, error: "apikey=secret-radarr-key" },
+      },
+      null
+    );
+    expect(generic.body).not.toContain("secret-radarr-key");
+    expect(JSON.parse(generic.body)).toMatchObject({
+      event: "sync.failed",
+      severity: "error",
+      details: { source: "radarr", consecutiveFailures: 3 },
+    });
+  });
 });

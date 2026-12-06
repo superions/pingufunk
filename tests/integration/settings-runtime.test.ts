@@ -1046,6 +1046,182 @@ for (const provider of backends) {
     expect(restoredSettings["download.historyRetentionDays"]).toBe("14");
     expect(restoredSettings["download.historyMaxEntries"]).toBe("250");
 
+    // --- F3.4: Repeated sync failure escalation (>= 3 consecutive, daily dedup, reset, redaction) ---
+    await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          "notifications.format": "generic",
+          "notifications.onSyncFailed": "true",
+        }),
+      })
+    );
+
+    const { syncLocalCatalogue, resetCatalogueSyncFailureCounter } =
+      await import("../../src/catalogue/sync");
+    const { notifySyncFailure } = await import("../../src/lib/notifications");
+    const { syncArrInventory, resetInventorySyncFailureCounters } =
+      await import("../../src/inventory/sync");
+
+    const capturedWebhooks: Array<{ url: string; body: string }> = [];
+    const origFetchF34 = globalThis.fetch;
+    try {
+      process.env.PINGUFUNK_WEBHOOK_URL = "http://127.0.0.1:19999/sync-hook";
+      process.env.PINGUFUNK_WEBHOOK_TOKEN = "sync-webhook-secret";
+      await prisma.config.deleteMany({ where: { key: "internal.notifications.sent" } });
+      resetCatalogueSyncFailureCounter();
+      resetInventorySyncFailureCounters();
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const target = typeof input === "string" ? input : input.toString();
+        if (target === "http://127.0.0.1:19999/sync-hook") {
+          capturedWebhooks.push({ url: target, body: String(init?.body ?? "") });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response("Upstream down", { status: 503 });
+      }) as typeof fetch;
+
+      const stubStore = {
+        backend: provider,
+        replaceAll: async () => ({ itemCount: 0, durationMs: 0 }),
+        applyDiff: async () => ({ upsertedCount: 0, itemCount: 0, durationMs: 0 }),
+        touchSyncTimestamp: async () => {},
+        recordSyncError: async () => {},
+        search: async () => [],
+        recent: async () => [],
+        findDownloadMetadataByVideoUrl: async () => null,
+        findSubtitleUrlByVideoUrl: async () => null,
+        status: async () => ({
+          backend: provider,
+          itemCount: 10,
+          lastFullSyncAt: new Date().toISOString(),
+          lastDiffSyncAt: null,
+          fullEtag: null,
+          fullLastModified: null,
+          diffEtag: null,
+          diffLastModified: null,
+          lastError: null,
+          updatedAt: null,
+        }),
+        close: async () => {},
+      };
+      const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+      const failingFetch = (async () =>
+        new Response("Mirror failure at https://internal.host:8989/api?apikey=SECRET123", {
+          status: 502,
+        })) as typeof fetch;
+
+      // (a) 1st and 2nd transient catalogue failures emit 0 webhooks.
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(capturedWebhooks).toHaveLength(0);
+
+      // (b) 3rd consecutive failure fires exactly 1 redacted sync.failed webhook; 4th & 5th same-day deduplicate.
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await vi.waitFor(() => expect(capturedWebhooks).toHaveLength(1), { timeout: 2000 });
+
+      const firstWebhook = JSON.parse(capturedWebhooks[0].body) as {
+        event: string;
+        details: { source: string; consecutiveFailures: number; error: string };
+      };
+      expect(firstWebhook.event).toBe("sync.failed");
+      expect(firstWebhook.details.source).toBe("catalogue");
+      expect(firstWebhook.details.consecutiveFailures).toBe(3);
+      expect(capturedWebhooks[0].body).not.toContain("SECRET123");
+      expect(capturedWebhooks[0].body).not.toContain("internal.host");
+
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(capturedWebhooks).toHaveLength(1);
+
+      // (c) Successful sync (304) resets counter to 0; next 2 failures emit 0 webhooks even if dedup cleared.
+      const ok304Fetch = (async () => new Response(null, { status: 304 })) as typeof fetch;
+      await syncLocalCatalogue({
+        store: stubStore,
+        fetchImpl: ok304Fetch,
+        lookupHost: publicLookup,
+      });
+      await prisma.config.deleteMany({ where: { key: "internal.notifications.sent" } });
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await expect(
+        syncLocalCatalogue({ store: stubStore, fetchImpl: failingFetch, lookupHost: publicLookup })
+      ).rejects.toThrow();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(capturedWebhooks).toHaveLength(1);
+
+      // Verify Radarr integration failure escalation & reset upon disabling integration.
+      await prisma.config.upsert({
+        where: { key: "integration.radarr.enabled" },
+        create: { key: "integration.radarr.enabled", value: "true" },
+        update: { value: "true" },
+      });
+      await prisma.config.upsert({
+        where: { key: "integration.radarr.url" },
+        create: { key: "integration.radarr.url", value: "http://127.0.0.1:17878" },
+        update: { value: "http://127.0.0.1:17878" },
+      });
+      process.env.PINGUFUNK_RADARR_API_KEY = "radarr-top-secret-key";
+      clearSettingsCache();
+
+      await syncArrInventory();
+      await syncArrInventory();
+      await new Promise((r) => setTimeout(r, 50));
+      expect(capturedWebhooks).toHaveLength(1);
+
+      await syncArrInventory();
+      await vi.waitFor(() => expect(capturedWebhooks).toHaveLength(2), { timeout: 2000 });
+      expect(capturedWebhooks[1].body).toContain('"source":"radarr"');
+      expect(capturedWebhooks[1].body).not.toContain("radarr-top-secret-key");
+      expect(capturedWebhooks[1].body).not.toContain("127.0.0.1:17878");
+
+      // Disabling Radarr resets its counter to 0; direct notifySyncFailure redacts URLs too.
+      await prisma.config.upsert({
+        where: { key: "integration.radarr.enabled" },
+        create: { key: "integration.radarr.enabled", value: "false" },
+        update: { value: "false" },
+      });
+      clearSettingsCache();
+      await syncArrInventory();
+      const nextDaySent = await notifySyncFailure(
+        {
+          source: "sonarr",
+          consecutiveFailures: 3,
+          error: "GET https://sonarr.lan/api?apikey=leakme999 failed",
+        },
+        { nowMs: Date.now() + 86_400_000 }
+      );
+      expect(nextDaySent).toBe(true);
+      expect(capturedWebhooks[2].body).not.toContain("leakme999");
+      expect(capturedWebhooks[2].body).not.toContain("sonarr.lan");
+    } finally {
+      globalThis.fetch = origFetchF34;
+      delete process.env.PINGUFUNK_WEBHOOK_URL;
+      delete process.env.PINGUFUNK_WEBHOOK_TOKEN;
+      delete process.env.PINGUFUNK_RADARR_API_KEY;
+      resetCatalogueSyncFailureCounter();
+      resetInventorySyncFailureCounters();
+      clearSettingsCache();
+    }
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();

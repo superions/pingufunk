@@ -6,6 +6,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
+import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { openSonarrSession } from "@/inventory/sonarr-provider";
 import { getRadarrLibrarySnapshot } from "@/inventory/radarr-provider";
 import "./arr-metadata-bridge";
@@ -30,6 +31,8 @@ const globalState = globalThis as typeof globalThis & {
     schedulerGeneration: number;
     sonarrLastError: string | null;
     radarrLastError: string | null;
+    sonarrConsecutiveFailures: number;
+    radarrConsecutiveFailures: number;
     hooks: Set<SyncHook>;
   };
 };
@@ -42,10 +45,19 @@ function state() {
       schedulerGeneration: 0,
       sonarrLastError: null,
       radarrLastError: null,
+      sonarrConsecutiveFailures: 0,
+      radarrConsecutiveFailures: 0,
       hooks: new Set(),
     };
   }
   return globalState.__pingufunkInventorySync;
+}
+
+/** Reset consecutive Sonarr/Radarr failure counters (for isolated tests). */
+export function resetInventorySyncFailureCounters(): void {
+  const current = state();
+  current.sonarrConsecutiveFailures = 0;
+  current.radarrConsecutiveFailures = 0;
 }
 
 /** Register a post-sync listener (e.g. demand-driven enrichment worker). */
@@ -102,6 +114,7 @@ async function runSonarrSync(): Promise<boolean> {
   await reconcileUrlIdentity(SONARR_URL_HASH_KEY, enabled, url, clearSonarrSnapshot);
   if (!enabled) {
     state().sonarrLastError = null;
+    state().sonarrConsecutiveFailures = 0;
     return false;
   }
   const startedAt = Date.now();
@@ -128,6 +141,7 @@ async function runSonarrSync(): Promise<boolean> {
       throw new Error("All Sonarr episode fetches failed; retaining previous snapshot");
     }
     await replaceSonarrSnapshot(items, new Date(), { retainTvdbIds: failedTvdbIds });
+    state().sonarrConsecutiveFailures = 0;
     state().sonarrLastError =
       failedTvdbIds.length > 0 ? `partial_episodes:${failedTvdbIds.length}` : null;
     recordActivity({
@@ -143,6 +157,14 @@ async function runSonarrSync(): Promise<boolean> {
   } catch (error) {
     const summary = describeError(error);
     state().sonarrLastError = summary.code ?? summary.errorName;
+    state().sonarrConsecutiveFailures += 1;
+    if (state().sonarrConsecutiveFailures >= SYNC_FAILURE_ALERT_THRESHOLD) {
+      void notifySyncFailure({
+        source: "sonarr",
+        consecutiveFailures: state().sonarrConsecutiveFailures,
+        error: summary.message ?? summary.code ?? summary.errorName,
+      });
+    }
     logger.warn("Inventory", "Sonarr inventory sync failed; retaining previous snapshot", {
       provider: "sonarr",
       ...summary,
@@ -165,6 +187,7 @@ async function runRadarrSync(): Promise<boolean> {
   await reconcileUrlIdentity(RADARR_URL_HASH_KEY, enabled, url, clearRadarrSnapshot);
   if (!enabled) {
     state().radarrLastError = null;
+    state().radarrConsecutiveFailures = 0;
     return false;
   }
   const startedAt = Date.now();
@@ -172,6 +195,7 @@ async function runRadarrSync(): Promise<boolean> {
     const budget = new HttpRequestBudget(4, 15_000);
     const movies = await getRadarrLibrarySnapshot(budget);
     await replaceRadarrSnapshot(movies);
+    state().radarrConsecutiveFailures = 0;
     state().radarrLastError = null;
     recordActivity({
       category: "sync",
@@ -185,6 +209,14 @@ async function runRadarrSync(): Promise<boolean> {
   } catch (error) {
     const summary = describeError(error);
     state().radarrLastError = summary.code ?? summary.errorName;
+    state().radarrConsecutiveFailures += 1;
+    if (state().radarrConsecutiveFailures >= SYNC_FAILURE_ALERT_THRESHOLD) {
+      void notifySyncFailure({
+        source: "radarr",
+        consecutiveFailures: state().radarrConsecutiveFailures,
+        error: summary.message ?? summary.code ?? summary.errorName,
+      });
+    }
     logger.warn("Inventory", "Radarr inventory sync failed; retaining previous snapshot", {
       provider: "radarr",
       ...summary,

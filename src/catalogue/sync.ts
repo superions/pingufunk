@@ -6,6 +6,7 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { writesEnabled } from "@/lib/write-gate";
 import { recordActivity } from "@/lib/activity-log";
+import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { getCatalogueStore } from "./store";
 import { parseFilmlisteXzStream, type FilmlisteParseStats } from "./filmliste-parser";
 import type { CatalogueStatus, CatalogueStore } from "./types";
@@ -244,9 +245,15 @@ async function* boundedResponseStream(
 
 let inFlightSync: Promise<CatalogueSyncRunResult> | null = null;
 let activeSyncCount = 0;
+let consecutiveCatalogueFailures = 0;
 
 export function isCatalogueSyncRunning(): boolean {
   return activeSyncCount > 0;
+}
+
+/** Reset consecutive catalogue sync failure counter (for isolated tests). */
+export function resetCatalogueSyncFailureCounter(): void {
+  consecutiveCatalogueFailures = 0;
 }
 
 async function resolveMinDurationSeconds(override?: number): Promise<number> {
@@ -313,6 +320,7 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
     if (response.status === 304) {
       void response.body?.cancel().catch(() => {});
       await store.touchSyncTimestamp(effectiveMode, new Date()).catch(() => {});
+      consecutiveCatalogueFailures = 0;
       const result: CatalogueSyncRunResult = {
         mode: "not_modified",
         itemCount: status.itemCount,
@@ -386,6 +394,7 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       };
     }
 
+    consecutiveCatalogueFailures = 0;
     logger.info("Catalogue", "Local catalogue sync completed", {
       mode: result.mode,
       itemCount: result.itemCount,
@@ -419,6 +428,14 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       ...details,
     });
     await store.recordSyncError(message).catch(() => {});
+    consecutiveCatalogueFailures += 1;
+    if (consecutiveCatalogueFailures >= SYNC_FAILURE_ALERT_THRESHOLD) {
+      void notifySyncFailure({
+        source: "catalogue",
+        consecutiveFailures: consecutiveCatalogueFailures,
+        error: message,
+      });
+    }
     recordActivity({
       category: "sync",
       type: `catalogue.${effectiveMode}`,
