@@ -245,7 +245,8 @@ export async function convertMp4ToMkv(
   onProgress?: (percent: number) => void,
   signal?: AbortSignal,
   subtitles: StagedSubtitleTrack[] = [],
-  mkvMetadata?: MkvContainerMetadata
+  mkvMetadata?: MkvContainerMetadata,
+  secondaryAudio?: SecondaryAudioInput
 ): Promise<ConversionResult> {
   // Ensure FFmpeg exists
   const ffmpegExists = await ensureFfmpegExists();
@@ -265,9 +266,9 @@ export async function convertMp4ToMkv(
       resolve({ success: false, error: "Conversion interrupted" });
       return;
     }
-    // Stream copy preserves source tracks without re-encoding; optional subtitles
-    // and sanitized MKV container tags are muxed in the same pass.
-    const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata);
+    // Stream copy preserves source tracks without re-encoding; optional secondary audio,
+    // subtitles, and sanitized MKV container tags are muxed in the same pass.
+    const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata, secondaryAudio);
 
     console.log(`[FFmpeg] Starting conversion: ${mp4Path} -> ${mkvPath}`);
     const proc = spawn(getFfmpegPath(), args, {

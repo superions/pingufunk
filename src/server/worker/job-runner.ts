@@ -24,6 +24,7 @@ import type { MkvContainerMetadata } from "@/types/provider";
 import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "../worker-lease";
 import { assertSufficientDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
+import { convertMp4ToMkvWithOptionalDualAudio } from "../secondary-audio";
 import { SourceDownloadError } from "../download-failure";
 import { completeDownload, moveIntoJobDir } from "../download-completion";
 import { correctAudioLanguage } from "../audio-language";
@@ -258,34 +259,18 @@ export async function processOwnedDownload(
           return;
         }
         emitQueueUpdated("converting");
-        const { convertMp4ToMkv } = await import("../ffmpeg");
-        let conversion = await convertMp4ToMkv(
+        const conversion = await convertMp4ToMkvWithOptionalDualAudio({
+          downloadId,
+          downloadUrl: download.url,
+          stagingDir: tempJobDir,
+          filename,
           stagedPath,
           convertedPath,
-          undefined,
-          jobSignal,
-          stagedSubtitles,
-          mkvMetadata
-        );
-        // If muxing optional subtitles failed, fall back cleanly to video+audio MKV without losing the video.
-        if (!conversion.success && stagedSubtitles.length > 0 && !isCancelled()) {
-          logger.warn(
-            "Subtitles",
-            "MKV subtitle mux failed; retrying MKV conversion without subtitles",
-            {
-              jobId: downloadId,
-            }
-          );
-          await fs.unlink(convertedPath).catch(() => {});
-          conversion = await convertMp4ToMkv(
-            stagedPath,
-            convertedPath,
-            undefined,
-            jobSignal,
-            [],
-            mkvMetadata
-          );
-        }
+          subtitles: stagedSubtitles,
+          mkvMetadata,
+          signal: jobSignal,
+          isCancelled,
+        });
         if (isCancelled()) {
           await cleanupCancelledStagingDir(tempJobDir);
           return;

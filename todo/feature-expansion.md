@@ -1019,7 +1019,7 @@ umsetzen.
     `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F4.4 — ARD-Dual-Audio (Deutsch + Originalton via kleinste OV-MP4-Rendition).**
+- [x] **F4.4 — ARD-Dual-Audio (Deutsch + Originalton via kleinste OV-MP4-Rendition).** _(Umgesetzt: `extractArdOriginalAudioTrack` in `src/sources/ard/media.ts` wählt deterministisch die kleinste Standard-OV-MP4 — strikt ohne AD/Klare Sprache/DGS — und persistiert sie über `SourceAudioTrack` in `SourceEnrichment.extraJson.audioTracks`; `src/server/secondary-audio.ts` (`stageSecondaryMp4Audio` + `convertMp4ToMkvWithOptionalDualAudio`, hält `job-runner.ts` unter 450 LOC) lädt die kleine OV-MP4 gedrosselt ins Staging, muxt über `convertMp4ToMkv` in einem verlustfreien Durchgang Video `0:v:0` + `deu` default + OV non-default + Untertitel ab Input `2` + MKV-Metadaten, fällt bei OV-404/Mux-Fehler sauber auf einspuriges DE-MKV zurück und räumt Temp-Dateien im `finally` zuverlässig auf; Toggle-Beschreibung in `GeneralSettingsCards` um ARD erweitert. Verifiziert über `ard-cdn-evidence.test.ts`, duale SQLite/PostgreSQL-18-Tests mit echtem `ffmpeg`/`ffprobe`, `pf check`, `fast`/`contract`, `database.postgresql`, `pf build` sowie Desktop-Visual-QA auf `/settings` mit 0 Konsolen-/Netzwerkfehlern.)_
 
   - **Voraussetzung:** `F1.1`, `F3.3`, `F4.1`.
   - **Owner:** `src/sources/ard/media.ts`, `src/sources/ard/index.ts`,

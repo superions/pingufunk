@@ -1242,4 +1242,362 @@ process.stdout.write(JSON.stringify({
       await rm(root, { recursive: true, force: true });
     }
   }, 45000);
+
+  it(`muxes ARD dual-audio MKV (deu default + fra non-default + subtitles + tags), skips when disabled, and falls back on OV 404 on ${provider}`, async () => {
+    const http = await import("node:http");
+    const { readdir } = await import("node:fs/promises");
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-f44-ard-dualaudio-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    // Main DE MP4 (320x180) vs tiny OV MP4 (160x90) so we prove video keeps main resolution.
+    const mainDeMp4 = path.join(root, "ard-main-de.mp4");
+    const smallOvMp4 = path.join(root, "ard-small-fr.mp4");
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=320x180:rate=5",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100",
+          "-t",
+          "0.6",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-c:a",
+          "aac",
+          mainDeMp4,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=160x90:rate=5",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=660:sample_rate=44100",
+          "-t",
+          "0.6",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-c:a",
+          "aac",
+          smallOvMp4,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+
+    const mainBytes = await readFile(mainDeMp4);
+    const ovBytes = await readFile(smallOvMp4);
+    const ovRequests: string[] = [];
+    const server = http.createServer((req, res) => {
+      if (
+        req.url === "/main-de.mp4" ||
+        req.url === "/main-de-no-ov.mp4" ||
+        req.url === "/main-de-404-ov.mp4"
+      ) {
+        res.writeHead(200, {
+          "content-type": "video/mp4",
+          "content-length": String(mainBytes.length),
+        });
+        res.end(mainBytes);
+        return;
+      }
+      if (req.url === "/small-ov-fr.mp4") {
+        ovRequests.push(req.url);
+        res.writeHead(200, {
+          "content-type": "video/mp4",
+          "content-length": String(ovBytes.length),
+        });
+        res.end(ovBytes);
+        return;
+      }
+      if (req.url === "/missing-ov-fr.mp4") {
+        ovRequests.push(req.url);
+        res.writeHead(404);
+        res.end("Not Found");
+        return;
+      }
+      if (req.url === "/sub-de.vtt") {
+        res.writeHead(200, { "content-type": "text/vtt; charset=utf-8" });
+        res.end("WEBVTT\n\n00:00:00.100 --> 00:00:00.500\nARD Untertitel\n");
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const base = `http://127.0.0.1:${port}`;
+    const mainUrl = `${base}/main-de.mp4`;
+    const mainNoOvUrl = `${base}/main-de-no-ov.mp4`;
+    const main404OvUrl = `${base}/main-de-404-ov.mp4`;
+    const ovOkUrl = `${base}/small-ov-fr.mp4`;
+    const ovMissingUrl = `${base}/missing-ov-fr.mp4`;
+    const subUrl = `${base}/sub-de.vtt`;
+
+    const { prisma } = await import("../../src/lib/db");
+    const { clearSettingsCache } = await import("../../src/lib/settings");
+    const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
+    const { getCatalogueStore, resetCatalogueStore } = await import("../../src/catalogue/store");
+    const { catalogueEntryId } = await import("../../src/catalogue/types");
+    const { serializeJobSpec } = await import("../../src/lib/job-spec");
+    const manager = await import("../../src/server/download-manager");
+    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+
+    const probeFile = (filePath: string) => {
+      const res = spawnSync(
+        "/usr/bin/ffprobe",
+        ["-v", "error", "-show_format", "-show_streams", "-print_format", "json", filePath],
+        { encoding: "utf8", timeout: 10000 }
+      );
+      expect(res.status).toBe(0);
+      const parsed = JSON.parse(res.stdout) as {
+        format: { tags?: Record<string, string> };
+        streams: Array<{
+          codec_type: string;
+          codec_name: string;
+          width?: number;
+          height?: number;
+          disposition?: { default?: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+      return {
+        tags: Object.fromEntries(
+          Object.entries(parsed.format.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+        ),
+        streams: parsed.streams,
+      };
+    };
+
+    try {
+      await prisma.config.deleteMany();
+      await prisma.download.deleteMany();
+      await prisma.sourceEnrichment.deleteMany();
+      await resetCatalogueStore();
+      const store = getCatalogueStore();
+      const ardEntry = {
+        channel: "ARD",
+        topic: "Spielfilm",
+        title: "Klassiker",
+        description: "Synthetic ARD film",
+        duration: 5400,
+        size: mainBytes.length,
+        broadcastAt: Math.floor(Date.parse("2025-11-10T20:15:00Z") / 1000),
+        catalogueUpdatedAt: Math.floor(Date.parse("2025-11-11T00:00:00Z") / 1000),
+        urlWebsite: "https://www.ardmediathek.de/video/synthetic",
+        urlVideo: mainUrl,
+        urlVideoHd: mainUrl,
+        urlVideoLow: "",
+        urlSubtitle: subUrl,
+        isNew: false,
+      };
+      await store.replaceAll([{ ...ardEntry, id: catalogueEntryId(ardEntry) }]);
+
+      await saveStoredEnrichment(mainUrl, {
+        sourceModule: "ard",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        subtitleTracks: [{ url: subUrl, language: "deu", format: "vtt" }],
+        audioTracks: [
+          { language: "fr", kind: "original", url: ovOkUrl, label: "Originalton (Französisch)" },
+        ],
+        status: "ok",
+      });
+      await saveStoredEnrichment(mainNoOvUrl, {
+        sourceModule: "ard",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        audioTracks: [
+          { language: "fr", kind: "original", url: ovOkUrl, label: "Originalton (Französisch)" },
+        ],
+        status: "ok",
+      });
+      await saveStoredEnrichment(main404OvUrl, {
+        sourceModule: "ard",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        subtitleTracks: [{ url: subUrl, language: "deu", format: "vtt" }],
+        audioTracks: [
+          {
+            language: "fr",
+            kind: "original",
+            url: ovMissingUrl,
+            label: "Originalton (Französisch)",
+          },
+        ],
+        status: "ok",
+      });
+
+      const deSpec = serializeJobSpec(
+        createJobSpec({ url: mainUrl, transport: "mp4", audioLanguage: "de" })
+      );
+
+      // (c) includeOriginalAudio = false -> zero OV download requests
+      await prisma.config.createMany({
+        data: [
+          { key: "download.path", value: path.join(root, "complete") },
+          { key: "download.convertToMkv", value: "true" },
+          { key: "download.includeSubtitles", value: "true" },
+          { key: "download.includeOriginalAudio", value: "false" },
+          { key: "download.maxConcurrent", value: "1" },
+        ],
+      });
+      clearSettingsCache();
+      await prisma.download.create({
+        data: {
+          id: "f44-disabled-job",
+          title: "ARD.Film.NoOV.2025.1080p.WEB.h264-MED",
+          url: mainNoOvUrl,
+          category: "radarr",
+          status: "queued",
+          mediaExpectations: deSpec,
+        },
+      });
+      await manager.startDownloadProcessing();
+      const disabledDone = await prisma.download.findUniqueOrThrow({
+        where: { id: "f44-disabled-job" },
+      });
+      expect(disabledDone.status).toBe("completed");
+      expect(ovRequests).toHaveLength(0);
+      expect(
+        probeFile(disabledDone.filePath!).streams.filter((s) => s.codec_type === "audio")
+      ).toHaveLength(1);
+
+      // (b) + (d) includeOriginalAudio = true -> dual-audio MKV on OK OV, graceful DE MKV fallback on 404 OV
+      await prisma.config.update({
+        where: { key: "download.includeOriginalAudio" },
+        data: { value: "true" },
+      });
+      clearSettingsCache();
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "f44-dual-ok",
+            title: "ARD.Film.DualAudio.2025.1080p.WEB.h264-MED",
+            url: mainUrl,
+            category: "radarr",
+            status: "queued",
+            mediaExpectations: deSpec,
+            createdAt: new Date(100),
+          },
+          {
+            id: "f44-dual-404",
+            title: "ARD.Film.Fallback404.2025.1080p.WEB.h264-MED",
+            url: main404OvUrl,
+            category: "radarr",
+            status: "queued",
+            mediaExpectations: deSpec,
+            createdAt: new Date(200),
+          },
+        ],
+      });
+      await manager.startDownloadProcessing();
+
+      const dualDone = await prisma.download.findUniqueOrThrow({ where: { id: "f44-dual-ok" } });
+      expect(dualDone.status).toBe("completed");
+      expect(dualDone.filePath?.endsWith(".mkv")).toBe(true);
+      const dualProbe = probeFile(dualDone.filePath!);
+      const videoStream = dualProbe.streams.find((s) => s.codec_type === "video");
+      const audioStreams = dualProbe.streams.filter((s) => s.codec_type === "audio");
+      const subStream = dualProbe.streams.find((s) => s.codec_type === "subtitle");
+      // Video comes from main MP4 (320x180), NOT tiny OV MP4 (160x90)
+      expect(videoStream?.width).toBe(320);
+      expect(videoStream?.height).toBe(180);
+      expect(audioStreams).toHaveLength(2);
+      expect(audioStreams[0].tags?.language).toBe("deu");
+      expect(audioStreams[0].tags?.title).toBe("Deutsch");
+      expect(audioStreams[0].disposition?.default).toBe(1);
+      expect(audioStreams[1].tags?.language).toBe("fra");
+      expect(audioStreams[1].disposition?.default).toBe(0);
+      expect(subStream?.codec_name).toBe("subrip");
+      expect(subStream?.tags?.language).toBe("deu");
+      expect(dualProbe.tags.title).toBe("ARD.Film.DualAudio.2025.1080p.WEB.h264-MED");
+      expect(dualProbe.tags.date).toBe("2025-11-10");
+      expect(dualProbe.tags.comment).toBe("Sender: ARD");
+
+      // (d) 404 OV fallback still produces valid single-track German MKV with subtitles and no leftover temp files
+      const fallbackDone = await prisma.download.findUniqueOrThrow({
+        where: { id: "f44-dual-404" },
+      });
+      expect(fallbackDone.status).toBe("completed");
+      const fallbackProbe = probeFile(fallbackDone.filePath!);
+      expect(fallbackProbe.streams.filter((s) => s.codec_type === "audio")).toHaveLength(1);
+      expect(fallbackProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
+      expect(ovRequests).toEqual(["/small-ov-fr.mp4", "/missing-ov-fr.mp4"]);
+
+      // Verify zero temp OV files remain anywhere in incomplete staging
+      const tempEntries = await readdir(path.join(root, "incomplete")).catch(() => []);
+      expect(tempEntries).toEqual([]);
+    } finally {
+      await manager.shutdownDownloadProcessing();
+      getDownloadWorkerState().shuttingDown = false;
+      getDownloadWorkerState().drainRequested = false;
+      await resetCatalogueStore();
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
+        await prisma.sourceEnrichment.deleteMany();
+        await prisma.$executeRawUnsafe('DELETE FROM "CatalogueItem"');
+        await prisma.$executeRawUnsafe('DELETE FROM "CatalogueSyncState"');
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 45000);
 }

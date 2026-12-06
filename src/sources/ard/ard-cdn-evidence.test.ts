@@ -377,3 +377,131 @@ https://rbb-hls.ard-mcdn.de/synthetic/video-1080.m3u8
     },
   });
 });
+
+it("selects deterministically the smallest standard ARD OV-MP4 track and excludes AD, speech-optimized, DGS, and DE productions (F4.4)", async () => {
+  const id = Buffer.from("crid://ard.de/f44-ov-audio-test").toString("base64url");
+  const website = `https://www.ardmediathek.de/video/${id}`;
+  const mainDe1080 = "https://cdn.ard-synthetic.invalid/film-de-1080p.mp4";
+  const ovFr1080 = "https://cdn.ard-synthetic.invalid/film-fr-1080p.mp4";
+  const ovFr720 = "https://cdn.ard-synthetic.invalid/film-fr-720p.mp4";
+  const ovFr360 = "https://cdn.ard-synthetic.invalid/film-fr-360p.mp4";
+  const ovFrAd240 = "https://cdn.ard-synthetic.invalid/film-fr-ad-240p.mp4";
+  const ovFrKs240 = "https://cdn.ard-synthetic.invalid/film-fr-ks-240p.mp4";
+  const ovFrDgs240 = "https://cdn.ard-synthetic.invalid/film-fr-dgs-240p.mp4";
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            id,
+            type: "player_ondemand",
+            availableTo: "2099-06-01T00:00:00Z",
+            mediaCollection: {
+              embedded: {
+                meta: { ovLanguageCode: "fr" },
+                subtitles: [],
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      {
+                        url: mainDe1080,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 1080,
+                        audios: [{ languageCode: "de", kind: "standard" }],
+                      },
+                      {
+                        url: ovFr1080,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 1080,
+                        audios: [{ languageCode: "fr", kind: "standard" }],
+                      },
+                      {
+                        url: ovFr720,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1280,
+                        maxVResolutionPx: 720,
+                        audios: [{ languageCode: "fr", kind: "standard" }],
+                      },
+                      {
+                        url: ovFr360,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 640,
+                        maxVResolutionPx: 360,
+                        audios: [{ languageCode: "fr", kind: "standard" }],
+                      },
+                      // Smaller AD, speech-optimized and DGS tracks must NEVER be selected
+                      {
+                        url: ovFrAd240,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 426,
+                        maxVResolutionPx: 240,
+                        audios: [{ languageCode: "fr", kind: "audio-description" }],
+                      },
+                      {
+                        url: ovFrKs240,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 426,
+                        maxVResolutionPx: 240,
+                        audios: [{ languageCode: "fr", kind: "speech-optimized" }],
+                      },
+                      {
+                        url: ovFrDgs240,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 426,
+                        maxVResolutionPx: 240,
+                        audios: [{ languageCode: "fr", kind: "standard" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+
+  const item: ApiResultItem = {
+    channel: "ARD",
+    topic: "Spielfilm",
+    title: "Französischer Klassiker",
+    description: "Synthetic ARD OV dual-audio test",
+    filmlisteTimestamp: 1_700_000_000,
+    duration: 5400,
+    size: 1_200_000_000,
+    url_website: website,
+    url_video_hd: mainDe1080,
+    url_video: "",
+    url_video_low: "",
+  };
+
+  const facts = await ardSource.enrich(item, { budget: new HttpRequestBudget(6, 5_000) });
+  expect(facts).not.toBeNull();
+  expect(facts!.audioLanguage).toBe("de");
+  expect(facts!.audioTracks).toEqual([
+    {
+      language: "fr",
+      kind: "original",
+      url: ovFr360,
+      label: "Originalton (Französisch)",
+    },
+  ]);
+  expect(JSON.parse(facts!.extraJson ?? "{}").audioTracks).toEqual(facts!.audioTracks);
+
+  // enrichRenditions attaches the same smallest OV-MP4 track to German standard slot only
+  const expanded = await ardSource.enrichRenditions!(
+    { ...item, url_video: ovFr720 },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(expanded).toHaveLength(2);
+  expect(expanded![0].audioLanguage).toBe("de");
+  expect(expanded![0].sourceAudioTracks).toEqual(facts!.audioTracks);
+  expect(expanded![1].audioLanguage).toBe("fr");
+  expect(expanded![1].sourceAudioTracks).toBeUndefined();
+});

@@ -19,7 +19,10 @@ Treffer unberührt weiterlaufen.
    CDN-Host-Allowlists, klare Trennung von Standard, Audiodeskription und Klarer
    Sprache (`origLang=de` wird nicht als `OV` markiert), strukturierte
    Page-Gateway-Untertitel (`webvtt`/`ebutt`, HoH/SDH-Kennzeichnung, dedupliziert
-   mit `url_subtitle`-Fallback) sowie schlanker HLS-Fallback über den gemeinsamen
+   mit `url_subtitle`-Fallback), deterministische Auswahl der kleinsten
+   Standard-OV-MP4-Rendition (`SourceAudioTrack`, niemals AD/KS/DGS) für
+   verlustfreies Single-Pass-Dual-Audio-MKV (`download.includeOriginalAudio`)
+   sowie schlanker HLS-Fallback über den gemeinsamen
    RFC-8216-Parser (`src/lib/hls-manifest.ts`) inkl. `supportsStreaming`,
    `resolveStream` und `verifySourceAudio`-Unterstützung für verifizierte ARD-HLS-URLs.
 2. **`src/sources/zdf/`:** ZDF-Familie (`ZDF`, `ZDFneo`, `ZDFinfo`, `ZDFtivi`)

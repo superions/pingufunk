@@ -20,12 +20,14 @@ import {
   ardDimensions,
   ardEdition,
   ardSubtitleLanguageCodes,
+  extractArdOriginalAudioTrack,
   extractArdSubtitles,
   fallbackArdCatalogueSubtitle,
   hasArdHlsHint,
   isArdHlsMediaEntry,
   isArdHlsUrl,
   isArdProgressiveMp4,
+  mergeArdAudioTracks,
   mergeArdSubtitleTracks,
   normalizeArdLanguage,
 } from "./media";
@@ -311,13 +313,19 @@ export const ardSource: SourceModule = {
       merged.audioDescription,
       merged.signLanguage
     );
+    const audioTracks = mergeArdAudioTracks(
+      hlsFacts?.audioTracks,
+      extractArdOriginalAudioTrack(source.media),
+      primaryUrl,
+      merged
+    );
 
     const extraPayload: Record<string, unknown> = {};
     if (hlsFacts?.bandwidthBps && hlsFacts.bandwidthBps > 0) {
       extraPayload.bandwidthBps = hlsFacts.bandwidthBps;
     }
     if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
-    if (hlsFacts?.audioTracks.length) extraPayload.audioTracks = hlsFacts.audioTracks;
+    if (audioTracks.length > 0) extraPayload.audioTracks = audioTracks;
 
     return {
       sourceModule: "ard",
@@ -325,7 +333,7 @@ export const ardSource: SourceModule = {
       ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
       ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
       ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
-      ...(hlsFacts?.audioTracks.length ? { audioTracks: hlsFacts.audioTracks } : {}),
+      ...(audioTracks.length > 0 ? { audioTracks } : {}),
       originalVersion: merged.originalVersion,
       audioDescription: merged.audioDescription,
       signLanguage: merged.signLanguage,
@@ -357,6 +365,7 @@ export const ardSource: SourceModule = {
       source.subtitleTracks,
       fallbackArdCatalogueSubtitle(item)
     );
+    const ovAudioTrack = extractArdOriginalAudioTrack(source.media);
     const output: ApiResultItem[] = [];
     for (const slot of slots) {
       const url = item[slot];
@@ -386,6 +395,7 @@ export const ardSource: SourceModule = {
         merged.audioDescription,
         merged.signLanguage
       );
+      const audioTracks = mergeArdAudioTracks(hlsFacts?.audioTracks, ovAudioTrack, url, merged);
       output.push({
         ...item,
         url_video_hd: slot === "url_video_hd" ? url : "",
@@ -406,7 +416,7 @@ export const ardSource: SourceModule = {
         ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
         ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
         ...(subtitleTracks.length > 0 ? { sourceSubtitleTracks: subtitleTracks } : {}),
-        ...(hlsFacts?.audioTracks.length ? { sourceAudioTracks: hlsFacts.audioTracks } : {}),
+        ...(audioTracks.length > 0 ? { sourceAudioTracks: audioTracks } : {}),
         sourceAvailability: source.availability,
       });
     }

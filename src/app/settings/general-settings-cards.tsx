@@ -103,8 +103,8 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
                 Originalton als zweite Tonspur beibehalten
               </span>
               <span className="block text-xs text-muted-foreground mt-1">
-                ARTE &amp; ZDF/3sat (nur bei mehrspurigen HLS-Streams mit MKV): behält neben Deutsch
-                (Standard) eine verifizierte Originaltonspur bei — niemals Audiodeskription.
+                ARD (MP4→MKV), ARTE &amp; ZDF/3sat (HLS→MKV): behält neben Deutsch (Standard) eine
+                verifizierte Originaltonspur bei — niemals Audiodeskription.
               </span>
             </span>
             <input

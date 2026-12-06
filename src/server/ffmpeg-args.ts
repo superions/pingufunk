@@ -89,9 +89,47 @@ export function buildConvertMp4ToMkvArgs(
   mp4Path: string,
   mkvPath: string,
   subtitles: StagedSubtitleTrack[] = [],
-  mkvMetadata?: MkvContainerMetadata
+  mkvMetadata?: MkvContainerMetadata,
+  secondaryAudio?: SecondaryAudioInput
 ): string[] {
-  const subArgs = buildSubtitleMuxArgs(subtitles, 1);
+  const subArgs = buildSubtitleMuxArgs(subtitles, secondaryAudio ? 2 : 1);
+  if (secondaryAudio) {
+    const secondaryLang =
+      normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language;
+    const secondaryTitle = sanitizeMkvTagValue(secondaryAudio.title) ?? secondaryLang;
+    return [
+      "-nostdin",
+      "-i",
+      mp4Path,
+      "-i",
+      secondaryAudio.path,
+      ...subArgs.inputs,
+      "-map",
+      "0:v:0",
+      "-map",
+      "0:a:0",
+      "-map",
+      "1:a:0",
+      ...subArgs.maps,
+      ...(subtitles.length > 0 ? ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"] : ["-c", "copy"]),
+      "-metadata:s:a:0",
+      "language=deu",
+      "-metadata:s:a:0",
+      "title=Deutsch",
+      "-disposition:a:0",
+      "default",
+      "-metadata:s:a:1",
+      `language=${secondaryLang}`,
+      "-metadata:s:a:1",
+      `title=${secondaryTitle}`,
+      "-disposition:a:1",
+      "0",
+      ...subArgs.metadata,
+      ...buildMkvMetadataArgs(mkvMetadata),
+      "-n", // Never overwrite another output, even on a stale-owner race.
+      mkvPath,
+    ];
+  }
   return [
     "-nostdin",
     "-i",

@@ -1,7 +1,11 @@
 import { stableUrlIdentity } from "@/lib/language-editions";
-import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
+import {
+  lookupLanguage,
+  normalizeLanguageIso639_1,
+  normalizeLanguageIso639_2,
+} from "@/lib/languages";
 import type { ApiResultItem } from "@/types";
-import type { SourceSubtitleFormat, SourceSubtitleTrack } from "../types";
+import type { SourceAudioTrack, SourceSubtitleFormat, SourceSubtitleTrack } from "../types";
 
 export interface ArdMediaLike {
   url: string;
@@ -243,4 +247,75 @@ export function ardSubtitleLanguageCodes(
     if (iso1 && iso1 !== "und" && iso1 !== "multi") codes.add(iso1);
   }
   return [...codes];
+}
+
+/**
+ * Pick deterministically the smallest progressive MP4 rendition carrying the verified
+ * non-German original audio track (`audios[0].kind === "standard"`, never AD/KS/DGS).
+ */
+export function extractArdOriginalAudioTrack(media: ArdMediaLike[]): SourceAudioTrack | null {
+  const ovLang = media.find((entry) => entry.originalLanguage)?.originalLanguage ?? null;
+  if (!ovLang || ovLang === "de") return null;
+
+  const candidates = media
+    .filter((entry) => {
+      if (entry.mimeType !== "video/mp4" || !isArdProgressiveMp4(entry.url)) return false;
+      if (/(?:^|[/_.-])(?:dgs|gebaerdensprache)(?:[/_.-]|$)/i.test(entry.url)) return false;
+      if (entry.audios.length !== 1) return false;
+      const audio = entry.audios[0];
+      if (audio.kind !== "standard") return false;
+      return normalizeArdLanguage(audio.languageCode) === ovLang;
+    })
+    .map((entry) => {
+      const dim = validDimension(entry.maxHResolutionPx, entry.maxVResolutionPx);
+      return {
+        url: entry.url,
+        pixels: dim ? dim.width * dim.height : Number.MAX_SAFE_INTEGER,
+      };
+    })
+    .sort((a, b) => a.pixels - b.pixels || a.url.localeCompare(b.url));
+
+  const smallest = candidates[0];
+  if (!smallest) return null;
+  const langEntry = lookupLanguage(ovLang);
+  return {
+    language: ovLang,
+    kind: "original",
+    url: smallest.url,
+    label: langEntry
+      ? `Originalton (${langEntry.germanName})`
+      : `Originalton (${ovLang.toUpperCase()})`,
+  };
+}
+
+/** Merge HLS audio tracks with an optional ARD progressive OV MP4 track for German standard renditions. */
+export function mergeArdAudioTracks(
+  hlsTracks: SourceAudioTrack[] | undefined,
+  ovTrack: SourceAudioTrack | null,
+  mainUrl: string,
+  edition: {
+    audioLanguage: string | null;
+    originalVersion: boolean;
+    audioDescription: boolean;
+    signLanguage: boolean;
+  }
+): SourceAudioTrack[] {
+  const result: SourceAudioTrack[] = [...(hlsTracks ?? [])];
+  if (
+    ovTrack?.url &&
+    edition.audioLanguage === "de" &&
+    !edition.originalVersion &&
+    !edition.audioDescription &&
+    !edition.signLanguage &&
+    stableUrlIdentity(ovTrack.url) !== stableUrlIdentity(mainUrl) &&
+    !result.some(
+      (t) =>
+        t.kind === "original" &&
+        t.url &&
+        stableUrlIdentity(t.url) === stableUrlIdentity(ovTrack.url!)
+    )
+  ) {
+    result.push(ovTrack);
+  }
+  return result;
 }
