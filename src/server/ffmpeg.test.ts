@@ -332,5 +332,31 @@ describe("FFmpeg language metadata", () => {
         "comment=Sender: YouTube",
       ])
     );
+
+    // Dual-audio merge defaults primary audio language to `deu` even when selectedAudioLanguage is omitted
+    state.calls.length = 0;
+    await mergeVideoAudio(
+      "/synthetic/v.mp4",
+      "/synthetic/a.mp4",
+      "/synthetic/dual-default-lang.mkv",
+      undefined,
+      false,
+      undefined,
+      { path: "/synthetic/ov.mp4", language: "en", title: "Originalton (EN)" }
+    );
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-metadata:s:a:0",
+        "language=deu",
+        "-metadata:s:a:0",
+        "title=Deutsch",
+        "-disposition:a:0",
+        "default",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-disposition:a:1",
+        "0",
+      ])
+    );
   });
 });

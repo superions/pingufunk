@@ -246,11 +246,13 @@ export async function resolveArdHls(
   masterUrl: string,
   budget = new HttpRequestBudget(),
   signal?: AbortSignal,
-  maximumHeight: number | undefined = getStreamHeight(masterUrl)
+  maximumHeight?: number
 ): Promise<ArdHlsResolution | null> {
-  if (!isArdHlsUrl(masterUrl)) return null;
+  const hashHeight = getStreamHeight(masterUrl);
+  const cleanUrl = hashHeight !== undefined ? masterUrl.split("#")[0] : masterUrl;
+  if (!isArdHlsUrl(cleanUrl)) return null;
   const response = await fetchWithRetry(
-    masterUrl,
+    cleanUrl,
     { signal },
     { requestBudget: budget, maxRetries: 0 }
   );
@@ -259,5 +261,5 @@ export async function resolveArdHls(
     return null;
   }
   const text = await readBoundedProviderText(response, budget.deadlineAt, 1024 * 1024, signal);
-  return inspectArdHlsManifest(text, masterUrl, maximumHeight);
+  return inspectArdHlsManifest(text, cleanUrl, maximumHeight ?? hashHeight);
 }

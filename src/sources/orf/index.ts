@@ -209,18 +209,20 @@ export const orfSource: SourceModule = {
   },
 
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
-    if (!isOrfHlsUrl(url)) return null;
+    const hashHeight = getStreamHeight(url);
+    const cleanUrl = hashHeight !== undefined ? url.split("#")[0] : url;
+    if (!isOrfHlsUrl(cleanUrl)) return null;
     if (!(await isOrfEnabled())) return null;
-    const stored = await getStoredEnrichment(url);
+    const stored = await getStoredEnrichment(cleanUrl);
     if (stored && stored.sourceModule !== "orf") return null;
-    if (!stored && !hasOrfHlsHint(url)) return null;
+    if (!stored && !hasOrfHlsHint(cleanUrl)) return null;
 
     const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
     const inspected = await inspectOrfHls(
-      url,
+      cleanUrl,
       budget,
       ctx.signal,
-      ctx.maxHeight ?? getStreamHeight(url)
+      ctx.maxHeight ?? hashHeight
     );
     if (!inspected || inspected.geoblocked || !inspected.videoUrl) return null;
     return {

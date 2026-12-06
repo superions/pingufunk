@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { sourceEpoch } from "@/lib/content-dates";
 import { parseGermanDate } from "@/lib/german-date";
+import { MAX_REGEX_LENGTH, validateSafeRegex } from "@/lib/safe-regex";
 import type { ApiResultItem, Filter, MatchType, TitleRegexRule, TitleRegexRuleType } from "@/types";
+
+export { MAX_REGEX_LENGTH, validateSafeRegex };
 
 export const CANONICAL_MATCHING_STRATEGIES = [
   "SeasonAndEpisodeNumber",
@@ -34,44 +37,6 @@ export const RULESET_MATCH_TYPES = [
   "GreaterThan",
   "LessThan",
 ] as const;
-
-export const MAX_REGEX_LENGTH = 512;
-
-/**
- * Reject syntactically invalid, overly long (> 512 chars), or nested-quantifier ReDoS patterns.
- * Prevents catastrophic backtracking in user-supplied rulesets.
- */
-export function validateSafeRegex(pattern: string): { ok: true } | { ok: false; error: string } {
-  if (pattern.length > MAX_REGEX_LENGTH) {
-    return {
-      ok: false,
-      error: `Regex überschreitet das Limit von ${MAX_REGEX_LENGTH} Zeichen.`,
-    };
-  }
-  // Detect nested quantifiers such as (a+)+, (a*)*, ([a-z]+){2,}, (a|aa)+, (.*a)+
-  const nestedQuantifier =
-    /\((?:[^()\\]|\\.)*(?:[+*]|\{\d+,\d*\})(?:[^()\\]|\\.)*\)\s*(?:[+*?]|\{\d+,\d*\})/;
-  const overlappingAlternationQuantifier =
-    /\((?:[^()\\|]|\\.)+\|(?:[^()\\]|\\.)+\)\s*(?:[+*]|\{\d{2,}|\{\d+,\d*\})/;
-  const repeatedWildcardGroup = /\((?:[^()\\]|\\.)*\.\*(?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d+,\d*\})/;
-  if (
-    nestedQuantifier.test(pattern) ||
-    overlappingAlternationQuantifier.test(pattern) ||
-    repeatedWildcardGroup.test(pattern)
-  ) {
-    return {
-      ok: false,
-      error: "Regex enthält verschachtelte Quantifier (ReDoS-Risiko) und wurde abgelehnt.",
-    };
-  }
-  try {
-    // Compile once to verify valid ECMAScript RegExp syntax.
-    void new RegExp(pattern);
-    return { ok: true };
-  } catch {
-    return { ok: false, error: "Ungültige Regex-Syntax." };
-  }
-}
 
 const safeRegexString = z.string().superRefine((value, ctx) => {
   if (value === "") return;

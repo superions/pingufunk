@@ -172,10 +172,18 @@ export async function processOwnedDownload(
           /* Catalogue lookup is optional; never delay or fail a download. */
         }
       }
-      const broadcastDate =
-        catalogueMeta && catalogueMeta.broadcastAt > 0
-          ? new Date(catalogueMeta.broadcastAt * 1000).toISOString().slice(0, 10)
-          : undefined;
+      const broadcastDate = (() => {
+        if (
+          !catalogueMeta ||
+          !Number.isFinite(catalogueMeta.broadcastAt) ||
+          catalogueMeta.broadcastAt <= 0 ||
+          catalogueMeta.broadcastAt > 2_147_483_647
+        ) {
+          return undefined;
+        }
+        const date = new Date(catalogueMeta.broadcastAt * 1000);
+        return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : undefined;
+      })();
       const mkvMetadata: MkvContainerMetadata = {
         title: download.title,
         ...(broadcastDate ? { date: broadcastDate } : {}),

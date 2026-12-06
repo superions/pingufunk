@@ -87,6 +87,14 @@ describe("ORF ON source module & (ÖGS) sign-language detection (F1.3)", () => {
 
     const formattedOegs = applyLanguageEdition("ZIB.1.OeGS.720p.WEB.h264-MEDiATHEK", stdItem);
     expect(formattedOegs).toBe("ZIB.1.720p.WEB.h264-MEDiATHEK");
+
+    // Bracketed [ÖGS] and {ÖGS} must not leave dangling brackets
+    expect(applyLanguageEdition("ZIB.1.[ÖGS].720p.WEB.h264-MEDiATHEK", stdItem)).toBe(
+      "ZIB.1.720p.WEB.h264-MEDiATHEK"
+    );
+    expect(applyLanguageEdition("ZIB.1.{DGS}.720p.WEB.h264-MEDiATHEK", stdItem)).toBe(
+      "ZIB.1.720p.WEB.h264-MEDiATHEK"
+    );
   });
 
   it("enforces strict on.orf.at SSRF boundaries and returns null with zero fetches when disabled", async () => {
@@ -152,6 +160,20 @@ describe("ORF ON source module & (ÖGS) sign-language detection (F1.3)", () => {
       width: 1280,
       height: 720,
     });
+
+    // Hash-encoded quality hint (#rundfunkarr-height=720) strips hash before fetch; arbitrary #evil is rejected.
+    const resolvedByHash = await orfSource.resolveStream!(`${ORF_HLS_URL}#rundfunkarr-height=720`, {
+      budget: new HttpRequestBudget(4, 5_000),
+    });
+    expect(resolvedByHash).toMatchObject({
+      videoUrl: "https://cdn-orf.example.invalid/orf/v720.m3u8",
+      height: 720,
+    });
+    expect(
+      await orfSource.resolveStream!(`${ORF_HLS_URL}#evil`, {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).toBeNull();
   });
 
   it("marks DRM-protected pages and HTTP 403 geoblocked streams as fail-closed unavailable", async () => {

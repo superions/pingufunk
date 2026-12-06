@@ -54,7 +54,11 @@ const MAX_GUI_RESULTS = 100;
 const itemProvider = contentProviderForItem;
 
 function itemSlotUrls(item: ApiResultItem): string[] {
-  return [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
+  const urls = [item.url_video_hd, item.url_video, item.url_video_low];
+  if (item.sourceRef || item.sourceProviderId === "youtube") {
+    urls.push(item.url_website);
+  }
+  return urls.filter(Boolean);
 }
 
 function resolveAvailableUntilIso(
@@ -201,15 +205,14 @@ async function handleSearchRequest(request: NextRequest) {
         ? await enrichSourceAudio(arteSources, requestBudget)
         : new Map<ApiResultItem, ApiResultItem[]>();
 
-      // Zero-latency read-only SourceEnrichment hydration for all non-ARTE items (0 external calls).
-      const nonArteUrls: string[] = [];
+      // Zero-latency read-only SourceEnrichment hydration (0 external calls).
+      const lookupUrls: string[] = [];
       for (const item of window.items) {
-        if (arteVideoId(item.url_website)) continue;
-        for (const url of itemSlotUrls(item)) nonArteUrls.push(url);
+        for (const url of itemSlotUrls(item)) lookupUrls.push(url);
       }
       const storedMap =
-        nonArteUrls.length > 0
-          ? await getStoredEnrichments(nonArteUrls)
+        lookupUrls.length > 0
+          ? await getStoredEnrichments(lookupUrls)
           : new Map<string, StoredEnrichmentRow>();
 
       const findStoredRow = (item: ApiResultItem) => {

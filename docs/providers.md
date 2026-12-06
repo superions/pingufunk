@@ -78,7 +78,7 @@ Treffer unberührt weiterlaufen.
    & Untertitel: `resolveYoutubeMedia` bevorzugt deutsche Tonspuren, löst aber
    ohne Deutsch auch verifizierte fremdsprachige Originaltonspuren (ISO 639-1,
    niemals `und`/`mul`/`zxx`/AD/DRC) ehrlich mit `originalVersion: true` auf und
-   extrahierte ausschließlich redaktionelle `raw.subtitles`-VTT-Spuren (niemals
+   extrahiert ausschließlich redaktionelle `raw.subtitles`-VTT-Spuren (niemals
    `automatic_captions`, max. 6 HTTPS-Spuren) in `SourceEnrichment`, sodass
    `selectLanguageVariants` (`includeOriginalAudio` / `includeGermanSubtitleOnly`)
    live aus dem Cache wirkt und `youtubeDownloadAdapter` + Worker den echten

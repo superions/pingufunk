@@ -318,5 +318,3 @@ export async function applyRulesetFilters(
 
   return { matchedEpisodes, unmatchedItems };
 }
-
-// ---------- Stage 4: Neutral Raw Candidates & Search Context Helpers ----------

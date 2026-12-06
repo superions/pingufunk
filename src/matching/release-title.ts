@@ -80,7 +80,10 @@ export function applyLanguageEdition(title: string, item: ApiResultItem): string
     .replace(/\b(?:originalversion|originalfassung|originalton|ov|omu|omdu)\b/gi, "")
     .replace(/\b(?:deutsche[nrs]?|german)\s+untertitel\b|\buntertitel\s+(?:auf\s+)?deutsch\b/gi, "")
     .replace(/österreichische\s+gebärdensprache/gi, "")
-    .replace(/\(\s*(?:ÖGS|OEGS|DGS)\s*\)/gi, "")
+    .replace(
+      /(?:\(\s*(?:ÖGS|OEGS|DGS)\s*\)|\[\s*(?:ÖGS|OEGS|DGS)\s*\]|\{\s*(?:ÖGS|OEGS|DGS)\s*\})/gi,
+      ""
+    )
     .replace(/(^|[\s([{._-])(?:ÖGS|OEGS|DGS)(?=$|[\s)\]},._:-])/gi, "$1")
     .replace(
       /\b(?:audiodeskription|hörfassung|hoerfassung|gebärdensprache|klare\s+sprache)\b/gi,

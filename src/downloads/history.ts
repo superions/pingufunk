@@ -166,15 +166,18 @@ export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promi
     if (otherOwner) {
       throw new UnsafeDownloadPathError("Download file is also referenced by another job");
     }
+    // Symlinks or root escapes throw UnsafeDownloadPathError inside assertLocalFileSafeForRemoval.
+    // A false return means the primary video is already gone (e.g. imported by Sonarr/Radarr), so
+    // any remaining job-owned sidecar .srt files and the empty job folder still get cleaned up.
     if (await assertLocalFileSafeForRemoval(localPath, localBasePath)) {
       try {
         await fs.unlink(localPath);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
-      await removeJobSidecarSubtitles(localPath, localBasePath, nzoId);
-      await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
     }
+    await removeJobSidecarSubtitles(localPath, localBasePath, nzoId);
+    await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
   }
 
   await prisma.download.delete({

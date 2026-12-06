@@ -196,7 +196,9 @@ export function buildMergeVideoAudioArgs(
 ): string[] {
   const primaryLang = selectedAudioLanguage
     ? normalizeLanguageIso639_2(selectedAudioLanguage)
-    : null;
+    : secondaryAudio
+      ? "deu"
+      : null;
   const secondaryLang = secondaryAudio
     ? (normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language)
     : undefined;

@@ -505,3 +505,34 @@ it("selects deterministically the smallest standard ARD OV-MP4 track and exclude
   expect(expanded![1].audioLanguage).toBe("fr");
   expect(expanded![1].sourceAudioTracks).toBeUndefined();
 });
+
+it("handles #rundfunkarr-height fragments cleanly in ardSource.resolveStream while rejecting arbitrary hashes", async () => {
+  const masterUrl = "https://mcdn.daserste.de/daserste/de/master.m3u8";
+  const manifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch",LANGUAGE="de",DEFAULT=YES,URI="https://mcdn.daserste.de/daserste/de/audio-de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="aud"
+https://mcdn.daserste.de/daserste/de/v1080.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=2800000,RESOLUTION=1280x720,AUDIO="aud"
+https://mcdn.daserste.de/daserste/de/v720.m3u8
+`;
+  const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
+    expect(String(input)).toBe(masterUrl);
+    return new Response(manifest, { status: 200 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  const resolved = await ardSource.resolveStream!(`${masterUrl}#rundfunkarr-height=720`, {
+    budget: new HttpRequestBudget(4, 5_000),
+  });
+  expect(resolved).toMatchObject({
+    videoUrl: "https://mcdn.daserste.de/daserste/de/v720.m3u8",
+    audioUrl: "https://mcdn.daserste.de/daserste/de/audio-de.m3u8",
+    height: 720,
+  });
+
+  expect(
+    await ardSource.resolveStream!(`${masterUrl}#arbitrary`, {
+      budget: new HttpRequestBudget(4, 5_000),
+    })
+  ).toBeNull();
+});

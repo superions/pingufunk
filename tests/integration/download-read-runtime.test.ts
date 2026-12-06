@@ -706,6 +706,30 @@ for (const provider of backends) {
       expect(existsSync(guardedForeign)).toBe(true);
       expect(existsSync(guardedDir)).toBe(true);
 
+      // Sidecar .srt and empty job dir are still cleaned when Sonarr/Radarr already moved the primary video.
+      const movedId = `${prefix}-sidecar-moved`;
+      const movedTitle = "Imported.By.Arr.S01E03.1080p.WEB.h264-MED";
+      const movedBase = safeReleaseName(movedTitle);
+      const movedDir = path.join(directory, "sonarr", jobDirectoryName(movedTitle, movedId));
+      const movedVideo = path.join(movedDir, `${movedBase}.mp4`);
+      const movedSrt = path.join(movedDir, `${movedBase}.deu.srt`);
+      mkdirSync(movedDir, { recursive: true });
+      writeFileSync(movedSrt, "1\n00:00:01,000 --> 00:00:02,000\nRest-UT\n");
+      await prisma.download.create({
+        data: {
+          id: movedId,
+          title: movedTitle,
+          url: "https://example.invalid/moved.mp4",
+          category: "sonarr",
+          status: "completed",
+          completedAt: daysAgo(1),
+          filePath: movedVideo,
+        },
+      });
+      expect(await deleteHistoryItem(movedId, true)).toBe(true);
+      expect(existsSync(movedSrt)).toBe(false);
+      expect(existsSync(movedDir)).toBe(false);
+
       // (b) DB-only history retention: respects RetentionDays + MaxEntries, never touches queue/disk.
       await prisma.download.createMany({
         data: [

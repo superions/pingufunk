@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -31,7 +32,9 @@ function isSafeSecondaryMp4Url(raw: string, mainDownloadUrl: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:" && !isLoopbackTestHttpUrl(url)) return false;
+    const loopbackTest = isLoopbackTestHttpUrl(url);
+    if (url.protocol !== "https:" && !loopbackTest) return false;
+    if (!loopbackTest && isPrivateOrLoopbackHostname(url.hostname)) return false;
     if (url.username || url.password || url.hash) return false;
     if (!/\.mp4$/i.test(url.pathname)) return false;
     return stableUrlIdentity(raw) !== stableUrlIdentity(mainDownloadUrl);

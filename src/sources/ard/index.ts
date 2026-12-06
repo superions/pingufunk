@@ -7,6 +7,7 @@ import {
   type SourceAvailability,
 } from "@/lib/content-dates";
 import { describeError, logger } from "@/lib/logger";
+import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
 import type {
   ResolvedStream,
@@ -423,11 +424,18 @@ export const ardSource: SourceModule = {
     return output.length ? output : null;
   },
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
-    if (!isArdHlsUrl(url)) return null;
-    const stored = await getStoredEnrichment(url);
+    const hashHeight = getStreamHeight(url);
+    const cleanUrl = hashHeight !== undefined ? url.split("#")[0] : url;
+    if (!isArdHlsUrl(cleanUrl)) return null;
+    const stored = await getStoredEnrichment(cleanUrl);
     if (stored && stored.sourceModule !== "ard") return null;
-    if (!stored && !hasArdHlsHint(url)) return null;
-    const resolved = await resolveArdHls(url, ctx.budget, ctx.signal, ctx.maxHeight);
+    if (!stored && !hasArdHlsHint(cleanUrl)) return null;
+    const resolved = await resolveArdHls(
+      cleanUrl,
+      ctx.budget,
+      ctx.signal,
+      ctx.maxHeight ?? hashHeight
+    );
     if (!resolved) return null;
     return {
       videoUrl: resolved.videoUrl,

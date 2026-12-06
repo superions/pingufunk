@@ -4,6 +4,7 @@ import { sourceInstant } from "@/lib/content-dates";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
+import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
 import type {
   SourceAudioKind,
@@ -206,9 +207,12 @@ export async function inspectOrfHls(
   signal?: AbortSignal,
   maximumHeight?: number
 ): Promise<OrfHlsInspection | null> {
-  if (!isOrfHlsUrl(masterUrl)) return null;
+  const hashHeight = getStreamHeight(masterUrl);
+  const cleanUrl = hashHeight !== undefined ? masterUrl.split("#")[0] : masterUrl;
+  const effectiveMaxHeight = maximumHeight ?? hashHeight;
+  if (!isOrfHlsUrl(cleanUrl)) return null;
   const response = await fetchWithRetry(
-    masterUrl,
+    cleanUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
     { requestBudget: budget, maxRetries: 0 }
   );
@@ -242,11 +246,11 @@ export async function inspectOrfHls(
     MAX_ORF_HLS_BYTES,
     signal
   );
-  const manifest = parseHlsMasterManifest(text, masterUrl);
+  const manifest = parseHlsMasterManifest(text, cleanUrl);
   if (manifest.variants.length === 0 && manifest.audioTracks.length === 0) {
     return {
       geoblocked: false,
-      videoUrl: masterUrl,
+      videoUrl: cleanUrl,
       width: null,
       height: null,
       bandwidthBps: null,
@@ -265,7 +269,9 @@ export async function inspectOrfHls(
   const eligibleVariants = manifest.variants
     .filter(
       (variant) =>
-        maximumHeight === undefined || variant.height === null || variant.height <= maximumHeight
+        effectiveMaxHeight === undefined ||
+        variant.height === null ||
+        variant.height <= effectiveMaxHeight
     )
     .sort((a, b) => {
       const hDiff = (b.height ?? 0) - (a.height ?? 0);

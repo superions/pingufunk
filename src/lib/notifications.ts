@@ -1,10 +1,11 @@
-import { prisma } from "./db";
 import { CredentialConfigurationError, externalCredential } from "./credential-settings";
-import { describeError, logger, redactText } from "./logger";
+import { describeError, logger, redactText, registerRuntimeSecret } from "./logger";
+import { loadSentNotificationMap, mergeSentNotificationKeys } from "./notification-dedup";
 import {
   formatWebhookRequest,
   NOTIFICATION_FORMATS,
   NotificationFormatError,
+  parsePushoverCredentials,
   type NotificationFormat,
   type NotificationPayload,
 } from "./notification-formats";
@@ -31,9 +32,6 @@ export type WebhookConfig =
   | { state: "enabled"; url: string; token: string | null };
 
 const WEBHOOK_TIMEOUT_MS = 5_000;
-const SENT_DEDUP_CONFIG_KEY = "internal.notifications.sent";
-const SENT_DEDUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-const SENT_DEDUP_MAX_ENTRIES = 500;
 
 function parseWebhookUrl(raw: string): string | null {
   if (!raw || raw.length > 2048 || /[\r\n\0\s]/.test(raw)) return null;
@@ -118,6 +116,13 @@ export async function sendWebhookNotification(
 
   let request: { headers: Record<string, string>; body: string };
   try {
+    if (format === "pushover" && config.token) {
+      const creds = parsePushoverCredentials(config.token);
+      if (creds) {
+        registerRuntimeSecret(creds.token);
+        registerRuntimeSecret(creds.user);
+      }
+    }
     request = formatWebhookRequest(format, payload, config.token, undefined, { telegramChatId });
   } catch (error) {
     if (error instanceof NotificationFormatError) {
@@ -246,34 +251,6 @@ export async function notifyDownloadFailed(
   }
 }
 
-function parseSentMap(raw: string | null | undefined, nowMs: number): Record<string, number> {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const result: Record<string, number> = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (
-        typeof value === "number" &&
-        Number.isFinite(value) &&
-        nowMs - value < SENT_DEDUP_RETENTION_MS
-      ) {
-        result[key] = value;
-      }
-    }
-    return result;
-  } catch {
-    return {};
-  }
-}
-
-function trimSentMap(entries: Record<string, number>): Record<string, number> {
-  const pairs = Object.entries(entries);
-  if (pairs.length <= SENT_DEDUP_MAX_ENTRIES) return entries;
-  pairs.sort((a, b) => b[1] - a[1]);
-  return Object.fromEntries(pairs.slice(0, SENT_DEDUP_MAX_ENTRIES));
-}
-
 /**
  * Send deduplicated expiry warnings for monitored missing inventory items expiring soon.
  * Persists sent keys in Config["internal.notifications.sent"] (hidden from /api/settings & backup).
@@ -293,11 +270,8 @@ export async function notifyExpiringSoonItems(
     if (config.state !== "enabled") return { sentCount: 0, skippedDuplicates: 0 };
 
     const nowMs = options?.nowMs ?? Date.now();
-    const row = await prisma.config.findUnique({
-      where: { key: SENT_DEDUP_CONFIG_KEY },
-      select: { value: true },
-    });
-    const sentMap = parseSentMap(row?.value, nowMs);
+    const sentMap = await loadSentNotificationMap(nowMs);
+    const newlySent: Record<string, number> = {};
 
     const unsent: Array<{ item: ExpiringNotificationItem; compositeKey: string }> = [];
     let skippedDuplicates = 0;
@@ -336,7 +310,7 @@ export async function notifyExpiringSoonItems(
         { fetchImpl: options?.fetchImpl }
       );
       if (result.ok) {
-        sentMap[compositeKey] = nowMs;
+        newlySent[compositeKey] = nowMs;
         sentCount += 1;
       } else {
         logger.warn("Notifications", "Expiring-soon webhook delivery failed", {
@@ -348,12 +322,7 @@ export async function notifyExpiringSoonItems(
     }
 
     if (sentCount > 0) {
-      const serialized = JSON.stringify(trimSentMap(sentMap));
-      await prisma.config.upsert({
-        where: { key: SENT_DEDUP_CONFIG_KEY },
-        update: { value: serialized },
-        create: { key: SENT_DEDUP_CONFIG_KEY, value: serialized },
-      });
+      await mergeSentNotificationKeys(newlySent, nowMs);
     }
 
     return { sentCount, skippedDuplicates };
@@ -407,11 +376,7 @@ export async function notifySyncFailure(
     const config = await getWebhookConfig();
     if (config.state !== "enabled") return false;
 
-    const row = await prisma.config.findUnique({
-      where: { key: SENT_DEDUP_CONFIG_KEY },
-      select: { value: true },
-    });
-    const sentMap = parseSentMap(row?.value, nowMs);
+    const sentMap = await loadSentNotificationMap(nowMs);
     if (Object.hasOwn(sentMap, dedupKey)) {
       return false;
     }
@@ -434,13 +399,7 @@ export async function notifySyncFailure(
     );
 
     if (result.ok) {
-      sentMap[dedupKey] = nowMs;
-      const serialized = JSON.stringify(trimSentMap(sentMap));
-      await prisma.config.upsert({
-        where: { key: SENT_DEDUP_CONFIG_KEY },
-        update: { value: serialized },
-        create: { key: SENT_DEDUP_CONFIG_KEY, value: serialized },
-      });
+      await mergeSentNotificationKeys({ [dedupKey]: nowMs }, nowMs);
       return true;
     }
 

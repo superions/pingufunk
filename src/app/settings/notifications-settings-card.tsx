@@ -39,9 +39,12 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
   const selectedFormat = getFieldValue("notifications.format") || "generic";
   const telegramChatIdValue = getFieldValue("notifications.telegramChatId");
   const telegramChatIdInvalid =
-    telegramChatIdValue.trim().length > 0 && !isValidTelegramChatId(telegramChatIdValue);
+    selectedFormat === "telegram" &&
+    telegramChatIdValue.trim().length > 0 &&
+    !isValidTelegramChatId(telegramChatIdValue);
   const telegramChatIdFormError =
-    telegramChatIdInvalid || form.formError(["notifications.telegramChatId"]);
+    telegramChatIdInvalid ||
+    (selectedFormat === "telegram" && form.formError(["notifications.telegramChatId"]));
 
   const handleTestWebhook = async () => {
     if (testingWebhook) return;
@@ -238,16 +241,20 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            onClick={() =>
+            onClick={() => {
+              const includeChatId =
+                selectedFormat === "telegram" ||
+                telegramChatIdValue.trim() === "" ||
+                isValidTelegramChatId(telegramChatIdValue);
               void handleSave([
                 "notifications.format",
-                "notifications.telegramChatId",
+                ...(includeChatId ? ["notifications.telegramChatId"] : []),
                 "notifications.onDownloadFailed",
                 "notifications.onSyncFailed",
                 "notifications.onExpiringSoon",
                 "notifications.expiringDays",
-              ])
-            }
+              ]);
+            }}
             disabled={telegramChatIdFormError}
             aria-disabled={isSaving || telegramChatIdFormError}
             aria-busy={isSaving}

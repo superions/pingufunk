@@ -3,6 +3,7 @@ import { withStreamQuality, srfUrnFromUrl } from "@/lib/stream-url";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { classifyLanguageEdition } from "@/lib/language-editions";
 import { describeError, logger } from "@/lib/logger";
 import {
   searchVideos,
@@ -199,21 +200,16 @@ export const srfSource: SourceModule = {
     }
     const subtitleLanguages = [...subtitleLanguageSet];
 
-    const audioLanguage = hlsFacts?.hasExplicitAudio
-      ? hlsFacts.audioLanguage
-      : (item.audioLanguage ?? (urn.startsWith("urn:srf:") ? "de" : null));
+    const titleEdition = classifyLanguageEdition(item);
+    const signLanguage = Boolean(hlsFacts?.signLanguage || titleEdition.signLanguage);
+    const audioDescription = Boolean(hlsFacts?.audioDescription || titleEdition.audioDescription);
+    const clearSpeech = Boolean(hlsFacts?.clearSpeech || titleEdition.clearSpeech);
     const originalVersion = hlsFacts?.hasExplicitAudio
       ? hlsFacts.originalVersion
-      : (item.originalVersion ?? false);
-    const audioDescription = hlsFacts?.hasExplicitAudio
-      ? hlsFacts.audioDescription
-      : (item.audioDescription ?? false);
-    const signLanguage = hlsFacts?.hasExplicitAudio
-      ? hlsFacts.signLanguage
-      : (item.signLanguage ?? false);
-    const clearSpeech = hlsFacts?.hasExplicitAudio
-      ? hlsFacts.clearSpeech
-      : (item.clearSpeech ?? false);
+      : titleEdition.originalVersion;
+    const audioLanguage = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.audioLanguage
+      : (item.audioLanguage ?? (originalVersion ? null : urn.startsWith("urn:srf:") ? "de" : null));
 
     const primaryUrl = itemUrls[0] ?? hlsUrl ?? "";
     const videoDimensions =

@@ -60,7 +60,10 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
       undefined,
       mkvMetadata
     );
-    if (!mux.success) throw new SourceDownloadError("YouTube media mux failed");
+    if (!mux.success) {
+      await fs.unlink(output).catch(() => {});
+      throw new SourceDownloadError("YouTube media mux failed");
+    }
     await fs.unlink(video);
     await fs.unlink(audio);
     return { path: output, extension };

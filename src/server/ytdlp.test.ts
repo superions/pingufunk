@@ -9,7 +9,8 @@ const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, getSetting } = v
     async (
       _video: string,
       _audio: string,
-      outputPath: string
+      outputPath: string,
+      ..._rest: unknown[]
     ): Promise<{ success: boolean; outputPath?: string; error?: string }> => ({
       success: true,
       outputPath,
@@ -385,4 +386,34 @@ it("clears the download timeout after a process error", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("falls back to single-track primary audio mux when optional dual-audio HLS merge fails", async () => {
+  mergeVideoAudio
+    .mockResolvedValueOnce({ success: false, error: "FFmpeg exited with code 1" })
+    .mockResolvedValueOnce({ success: true, outputPath: "/tmp/fallback.mkv" });
+
+  const done = downloadHlsStream(
+    "https://example.org/video.m3u8",
+    "/tmp/fallback.mkv",
+    undefined,
+    "mkv",
+    undefined,
+    undefined,
+    { url: "https://example.org/de.m3u8", language: "de" },
+    { url: "https://example.org/fr.m3u8", language: "fra", title: "Français" }
+  );
+
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  child.emit("close", 0);
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  child.emit("close", 0);
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3));
+  child.emit("close", 0);
+
+  expect(await done).toEqual({ success: true, outputPath: "/tmp/fallback.mkv" });
+  expect(mergeVideoAudio).toHaveBeenCalledTimes(2);
+  expect(mergeVideoAudio.mock.calls[0][6]).toMatchObject({ language: "fra" });
+  expect(mergeVideoAudio.mock.calls[1][6]).toBeUndefined();
+  expect(unlink).toHaveBeenCalledWith("/tmp/fallback.mkv");
 });

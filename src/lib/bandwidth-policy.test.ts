@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { TokenBucketPacer } from "@/server/bandwidth-pacer";
 import {
   computeHlsPerSlotLimitKbps,
   isWithinScheduleWindow,
@@ -94,6 +95,30 @@ describe("bandwidth-policy (F4.1)", () => {
 
     for (const bad of ["", "  ", "-5", "50%", "0%", "1.5M", "1000001", "1000M", "fast", null]) {
       expect(parseSabSpeedLimitInput(bad)).toBeNull();
+    }
+  });
+
+  it("shortens an active TokenBucketPacer wait within one 250ms slice when the rate limit is raised live", async () => {
+    vi.useFakeTimers();
+    try {
+      let currentRateBytesPerSec = 10_000; // 10 KB/s
+      const pacer = new TokenBucketPacer(async () => currentRateBytesPerSec);
+
+      // 100 KB at 10 KB/s starts with ~9s debt (> 35 slices)
+      let done = false;
+      const pending = pacer.consume(100_000).then(() => {
+        done = true;
+      });
+
+      // Raise limit to 10 MB/s right after the first 250ms slice
+      await vi.advanceTimersByTimeAsync(100);
+      expect(done).toBe(false);
+      currentRateBytesPerSec = 10_000_000;
+      await vi.advanceTimersByTimeAsync(200);
+      await pending;
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

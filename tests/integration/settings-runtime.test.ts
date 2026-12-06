@@ -1212,6 +1212,28 @@ for (const provider of backends) {
       expect(nextDaySent).toBe(true);
       expect(capturedWebhooks[2].body).not.toContain("leakme999");
       expect(capturedWebhooks[2].body).not.toContain("sonarr.lan");
+
+      // Concurrent alerts across different sources must both persist without lost-update overwrite
+      const dayAfterTomorrow = Date.now() + 2 * 86_400_000;
+      const [sonarrConcurrent, radarrConcurrent] = await Promise.all([
+        notifySyncFailure(
+          { source: "sonarr", consecutiveFailures: 3, error: "Sonarr timeout" },
+          { nowMs: dayAfterTomorrow }
+        ),
+        notifySyncFailure(
+          { source: "radarr", consecutiveFailures: 3, error: "Radarr timeout" },
+          { nowMs: dayAfterTomorrow }
+        ),
+      ]);
+      expect(sonarrConcurrent).toBe(true);
+      expect(radarrConcurrent).toBe(true);
+      const sentRow = await prisma.config.findUnique({
+        where: { key: "internal.notifications.sent" },
+      });
+      const sentKeys = Object.keys(JSON.parse(sentRow?.value ?? "{}") as Record<string, number>);
+      const dayTag = new Date(dayAfterTomorrow).toISOString().slice(0, 10);
+      expect(sentKeys).toContain(`sync.failed:sonarr@${dayTag}`);
+      expect(sentKeys).toContain(`sync.failed:radarr@${dayTag}`);
     } finally {
       globalThis.fetch = origFetchF34;
       delete process.env.PINGUFUNK_WEBHOOK_URL;

@@ -297,37 +297,49 @@ export async function downloadHlsStream(
     }
 
     const { mergeVideoAudio } = await import("@/server/ffmpeg");
-    const mergeResult = mkvMetadata
-      ? await mergeVideoAudio(
-          videoOutputPath,
-          audioOutputPath,
-          outputPath,
-          signal,
-          true,
-          selectedAudio?.language,
-          secondaryMuxInput,
-          mkvMetadata
-        )
-      : secondaryMuxInput
-        ? await mergeVideoAudio(
+    const runMerge = (withSecondary: typeof secondaryMuxInput) =>
+      mkvMetadata
+        ? mergeVideoAudio(
             videoOutputPath,
             audioOutputPath,
             outputPath,
             signal,
             true,
             selectedAudio?.language,
-            secondaryMuxInput
+            withSecondary,
+            mkvMetadata
           )
-        : selectedAudio
-          ? await mergeVideoAudio(
+        : withSecondary
+          ? mergeVideoAudio(
               videoOutputPath,
               audioOutputPath,
               outputPath,
               signal,
               true,
-              selectedAudio.language
+              selectedAudio?.language,
+              withSecondary
             )
-          : await mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
+          : selectedAudio
+            ? mergeVideoAudio(
+                videoOutputPath,
+                audioOutputPath,
+                outputPath,
+                signal,
+                true,
+                selectedAudio.language
+              )
+            : mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
+
+    let mergeResult = await runMerge(secondaryMuxInput);
+    if (!mergeResult.success && secondaryMuxInput && !signal?.aborted) {
+      logger.warn(
+        "HLS",
+        "Optional dual-audio HLS mux failed; retrying single-track primary audio mux",
+        { language: secondaryMuxInput.language }
+      );
+      await fs.unlink(outputPath).catch(() => {});
+      mergeResult = await runMerge(undefined);
+    }
     if (!mergeResult.success) {
       await fs.unlink(outputPath).catch(() => {});
       return { success: false, error: mergeResult.error };

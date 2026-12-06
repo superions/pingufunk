@@ -117,7 +117,8 @@ export class TokenBucketPacer {
     this.tokens -= bytes;
     if (this.tokens >= 0) return;
 
-    let remainingWaitMs = Math.ceil((-this.tokens / rate) * 1000);
+    let activeRate = rate;
+    let remainingWaitMs = Math.ceil((-this.tokens / activeRate) * 1000);
     while (remainingWaitMs > 0) {
       signal?.throwIfAborted();
       const slice = Math.min(remainingWaitMs, MAX_SLEEP_SLICE_MS);
@@ -130,6 +131,10 @@ export class TokenBucketPacer {
           this.tokens = 0;
           this.lastRefillMs = null;
           return;
+        }
+        if (latestRate > activeRate) {
+          remainingWaitMs = Math.ceil((remainingWaitMs * activeRate) / latestRate);
+          activeRate = latestRate;
         }
       }
     }

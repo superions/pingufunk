@@ -87,7 +87,9 @@ export default function SearchPage() {
         const cats = data.categories.filter(
           (entry): entry is string => typeof entry === "string" && entry.trim().length > 0
         );
-        if (cats.length > 0) setAvailableCategories(cats);
+        if (cats.length > 0) {
+          setAvailableCategories([...new Set([...cats, "default"])]);
+        }
       })
       .catch(() => {
         /* Fallback default categories already active. */

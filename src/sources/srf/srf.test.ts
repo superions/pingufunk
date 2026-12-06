@@ -65,6 +65,11 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
         `https://www.srf.ch/play/tv/dok/video/test?urn=${VALID_URN}&utm_source=mediathek`
       )
     ).toBe(VALID_URN);
+    expect(
+      srfUrnFromWebsite(
+        "https://www.srf.ch/play/tv/redirect/detail/11111111-2222-3333-4444-555555555555"
+      )
+    ).toBe(VALID_URN);
     expect(srfUrnFromWebsite(`http://www.srf.ch/play/tv/dok?urn=${VALID_URN}`)).toBeNull();
     expect(srfUrnFromWebsite(`https://evil.invalid/play/tv/dok?urn=${VALID_URN}`)).toBeNull();
     expect(
@@ -218,5 +223,57 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
     await expect(fetchPublicSrfComposition(VALID_URN, new HttpRequestBudget())).rejects.toThrow(
       /Provider request failed/i
     );
+  });
+
+  it("preserves title edition markers (AD/OV/DGS/KS) on muxed SRF HLS without stamping OV as German", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const target = String(input);
+        if (target.startsWith("https://il.srgssr.ch/integrationlayer/2.0/srf/mediaComposition/")) {
+          return Response.json({
+            chapterUrn: VALID_URN,
+            chapterList: [
+              {
+                urn: VALID_URN,
+                validTo: "2099-05-01T00:00:00Z",
+                resourceList: [{ url: HLS_MASTER_URL, quality: "HD", protocol: "HLS" }],
+              },
+            ],
+          });
+        }
+        if (target === HLS_MASTER_URL) return new Response(HLS_MASTER, { status: 200 });
+        return new Response("not found", { status: 404 });
+      })
+    );
+
+    const adFacts = await srfSource.enrich(makeSrfItem({ title: "Tatort (Audiodeskription)" }), {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(adFacts).toMatchObject({
+      audioDescription: true,
+      originalVersion: false,
+      audioLanguage: "de",
+      status: "ok",
+    });
+
+    const ovFacts = await srfSource.enrich(makeSrfItem({ title: "Spielfilm (Originalversion)" }), {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(ovFacts).toMatchObject({
+      originalVersion: true,
+      audioDescription: false,
+      audioLanguage: null,
+      status: "ok",
+    });
+
+    const dgsFacts = await srfSource.enrich(
+      makeSrfItem({ title: "Tagesschau (Gebärdensprache)" }),
+      { budget: new HttpRequestBudget(6, 5_000) }
+    );
+    expect(dgsFacts).toMatchObject({
+      signLanguage: true,
+      status: "ok",
+    });
   });
 });

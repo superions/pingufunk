@@ -17,9 +17,9 @@ const BEARER_PATTERN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 const URL_USERINFO_PATTERN =
   /\b((?:https?|postgres(?:ql)?(?:\+[a-z0-9]+)?|socks5h?):\/\/)([^@/\s]+)@/gi;
 
-const TELEGRAM_BOT_PATH_PATTERN = /(\/bot)\d+:[A-Za-z0-9_-]{20,}/gi;
+const TELEGRAM_BOT_PATH_PATTERN = /(\/bot)\d+:[A-Za-z0-9_-]{12,}/gi;
 
-const DISCORD_WEBHOOK_PATH_PATTERN = /(\/api\/webhooks\/\d+\/)[A-Za-z0-9_-]+/gi;
+const DISCORD_WEBHOOK_PATH_PATTERN = /(\/api(?:\/v\d+)?\/webhooks\/\d+\/)[A-Za-z0-9._-]+/gi;
 
 const MAX_REGISTERED_SECRETS = 64;
 const registeredSecrets = new Set<string>();
@@ -37,7 +37,14 @@ export function registerRuntimeSecret(value: string): void {
 
 function collectRuntimeSecrets(): string[] {
   const secrets = new Set<string>(registeredSecrets);
-  const names = [...Object.values(CREDENTIAL_ENV), "DATABASE_URL", "PINGUFUNK_STREAMING_PROXY_URL"];
+  const names = [
+    ...Object.values(CREDENTIAL_ENV),
+    "DATABASE_URL",
+    "PINGUFUNK_STREAMING_PROXY_URL",
+    "PINGUFUNK_WEBHOOK_URL",
+    "PINGUFUNK_WEBHOOK_TOKEN",
+    "PINGUFUNK_UI_PASSWORD",
+  ];
   for (const name of names) {
     const value = process.env[name]?.trim();
     if (value && value.length >= 4) secrets.add(value);

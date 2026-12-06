@@ -355,5 +355,19 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     );
     expect(discordLeaked).not.toContain("Secret_Discord-WebhookToken999");
     expect(discordLeaked).toContain("/api/webhooks/123456789012345678/[REDACTED]");
+
+    // Versioned Discord webhooks (/api/v10/webhooks/...) and Pushover split credentials are also redacted
+    const discordV10 = redactText(
+      "POST https://discord.com/api/v10/webhooks/123456789012345678/Secret.V10-Token failed"
+    );
+    expect(discordV10).not.toContain("Secret.V10-Token");
+    expect(discordV10).toContain("/api/v10/webhooks/123456789012345678/[REDACTED]");
+
+    process.env.PINGUFUNK_WEBHOOK_TOKEN = "pushoverAppTok99:pushoverUserKey88";
+    const poOk = await sendWebhookNotification(payload, { format: "pushover" });
+    expect(poOk.ok).toBe(true);
+    expect(redactText("err pushoverAppTok99 and pushoverUserKey88")).toBe(
+      "err [REDACTED] and [REDACTED]"
+    );
   });
 });

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { isPrivateOrLoopbackHostname } from "./ip-safety";
+import { validateSafeRegex } from "./safe-regex";
 import {
   buildConfigBackupExport,
   computeConfigBackupDiff,
@@ -235,5 +237,28 @@ describe("config-backup (pingufunk_config_v1)", () => {
         settings: { "notifications.telegramChatId": "@ab" },
       }).ok
     ).toBe(false);
+  });
+
+  it("validates ReDoS safety accurately without rejecting benign optional groups and blocks private hostnames", () => {
+    // Benign optional groups and character classes with literal '+' must be accepted
+    expect(validateSafeRegex("(?:Staffel\\s+\\d+)?\\s*Folge\\s+(\\d+)").ok).toBe(true);
+    expect(validateSafeRegex("(\\d+)\\s*(?:\\(\\d+\\/\\d+\\))?").ok).toBe(true);
+    expect(validateSafeRegex("([a+])+").ok).toBe(true);
+
+    // Multi-level nested quantifiers and repeated alternations must be rejected
+    expect(validateSafeRegex("(a+)+").ok).toBe(false);
+    expect(validateSafeRegex("((a+))+").ok).toBe(false);
+    expect(validateSafeRegex("(a|aa)+").ok).toBe(false);
+    expect(validateSafeRegex("([a-z]+){2,}").ok).toBe(false);
+    expect(validateSafeRegex("(.*a)+").ok).toBe(false);
+
+    // SSRF private/loopback hostname guard
+    expect(isPrivateOrLoopbackHostname("localhost")).toBe(true);
+    expect(isPrivateOrLoopbackHostname("foo.localhost")).toBe(true);
+    expect(isPrivateOrLoopbackHostname("127.0.0.1")).toBe(true);
+    expect(isPrivateOrLoopbackHostname("169.254.169.254")).toBe(true);
+    expect(isPrivateOrLoopbackHostname("[::1]")).toBe(true);
+    expect(isPrivateOrLoopbackHostname("10.0.0.5")).toBe(true);
+    expect(isPrivateOrLoopbackHostname("cdn.ardmediathek.de")).toBe(false);
   });
 });

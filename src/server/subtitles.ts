@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { getCatalogueStore } from "@/catalogue/store";
 import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
 import { convertSubtitleToSrt, MAX_SUBTITLE_BYTES } from "@/lib/subtitle-convert";
@@ -24,7 +25,9 @@ function isSafeSubtitleUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
-    if (url.protocol !== "https:" && !isLoopbackTestHttpUrl(url)) return false;
+    const loopbackTest = isLoopbackTestHttpUrl(url);
+    if (url.protocol !== "https:" && !loopbackTest) return false;
+    if (!loopbackTest && isPrivateOrLoopbackHostname(url.hostname)) return false;
     return !url.username && !url.password && !url.hash && !/\.m3u8$/i.test(url.pathname);
   } catch {
     return false;

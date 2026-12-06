@@ -122,7 +122,7 @@ export function srfUrnFromReference(raw: string): string | null {
   return srfUrnFromWebsite(trimmed);
 }
 
-/** Strictly parse `?urn=urn:srf:video:<id>` from `https://www.srf.ch/play/tv/...`. */
+/** Strictly parse `/play/tv/redirect/detail/<id>` or `?urn=urn:srf:video:<id>` from `https://www.srf.ch/play/tv/...`. */
 export function srfUrnFromWebsite(website: string): string | null {
   if (!website || /\s/.test(website)) return null;
   try {
@@ -137,6 +137,10 @@ export function srfUrnFromWebsite(website: string): string | null {
     ) {
       return null;
     }
+    const redirectMatch = url.pathname.match(
+      /^\/play\/tv\/redirect\/detail\/([A-Za-z0-9-]{4,128})\/?$/
+    );
+    if (redirectMatch) return `urn:srf:video:${redirectMatch[1]}`;
     const urn = url.searchParams.get("urn")?.trim();
     return urn && SRF_WEBSITE_URN_PATTERN.test(urn) ? urn : null;
   } catch {
