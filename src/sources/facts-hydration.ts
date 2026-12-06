@@ -75,7 +75,7 @@ export function applyStoredFacts(
             provider: "youtube" as const,
             videoId: ytRef.videoId,
             channelId: ytRef.channelId,
-            language: "de" as const,
+            language: ytRef.selection.language,
             mediaIdentity: extra?.fingerprint ?? mediaSourceIdentity(item.url_website, ytRef),
             selection: ytRef.selection,
           },

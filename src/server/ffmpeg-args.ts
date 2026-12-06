@@ -152,10 +152,13 @@ export function buildMergeVideoAudioArgs(
   videoPath: string,
   audioPath: string,
   outputPath: string,
-  selectedAudioLanguage?: "de",
+  selectedAudioLanguage?: string,
   secondaryAudio?: SecondaryAudioInput,
   mkvMetadata?: MkvContainerMetadata
 ): string[] {
+  const primaryLang = selectedAudioLanguage
+    ? normalizeLanguageIso639_2(selectedAudioLanguage)
+    : null;
   const secondaryLang = secondaryAudio
     ? (normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language)
     : undefined;
@@ -165,7 +168,7 @@ export function buildMergeVideoAudioArgs(
   const containerMetaArgs = outputPath.toLowerCase().endsWith(".mkv")
     ? buildMkvMetadataArgs(mkvMetadata)
     : [];
-  // Only a provider-selected German playlist may supply a language label.
+  // Tag primary audio with its verified ISO-639-2/T language code (never `und`).
   // When dual-audio is active, tag 0:a:0 as default German and 0:a:1 as non-default original.
   return [
     "-nostdin",
@@ -181,7 +184,7 @@ export function buildMergeVideoAudioArgs(
     ...(secondaryAudio ? ["-map", "2:a:0"] : []),
     "-c",
     "copy",
-    ...(selectedAudioLanguage === "de" ? ["-metadata:s:a:0", "language=deu"] : []),
+    ...(primaryLang ? ["-metadata:s:a:0", `language=${primaryLang}`] : []),
     ...(secondaryAudio
       ? [
           "-disposition:a:0",

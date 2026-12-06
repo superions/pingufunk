@@ -140,7 +140,7 @@ function buildSourceBadges(
         ? resolutionBucket(enriched.width, enriched.height)
         : null;
     const resLabel = resolution && resolution !== "UNKNOWN" ? resolution : null;
-    const audioLanguage = enriched?.audioLanguage ?? (isYoutube ? "de" : null);
+    const audioLanguage = enriched?.audioLanguage ?? item.audioLanguage ?? null;
     const isAdOrOvOnly = Boolean(
       enriched &&
       (enriched.audioDescription ||

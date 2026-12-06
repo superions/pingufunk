@@ -108,7 +108,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      getrennt von `src/server/worker/{supervisor,job-runner,recovery}.ts`,
      `src/server/ytdlp-binary.ts` und `src/sources/youtube/metadata.ts`). Wählt ein
      YouTube-Job `vp9`, `av1` oder `opus`, erzwingt `youtubeDownloadAdapter`
-     verlustfreies `.mkv`-Muxing auch bei deaktiviertem `download.convertToMkv`.
+     verlustfreies `.mkv`-Muxing auch bei deaktiviertem `download.convertToMkv`;
+     `mergeVideoAudio` setzt den verifizierten ISO-639-2/T-Sprachtag (`deu`,
+     `eng`, `fra`, …) der ausgewählten Tonspur, und redaktionelle YouTube-VTT-
+     Untertitel aus `SourceEnrichment` werden über den normalen Worker-Pfad ins
+     MKV gemuxt.
 
 ## Download-Abschluss, Audio-Tagging & Job-Diagnose
 

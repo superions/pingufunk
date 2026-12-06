@@ -133,7 +133,7 @@ function adaptLegacyExpectations(
     const candidate = jobSpecSchema.safeParse({
       schema: "job_spec_v1",
       transport: "youtube",
-      audioLanguage: audioLanguage ?? "de",
+      audioLanguage: audioLanguage ?? parsedRef.data.selection.language,
       youtubeRef: parsedRef.data,
     });
     return candidate.success ? candidate.data : null;
@@ -256,7 +256,7 @@ export function buildReleaseJobSpec(
     return createJobSpec({
       url,
       transport: "youtube",
-      audioLanguage: audioLanguage ?? "de",
+      audioLanguage: audioLanguage ?? item.sourceRef.selection.language,
       youtubeRef: item.sourceRef,
     });
   }

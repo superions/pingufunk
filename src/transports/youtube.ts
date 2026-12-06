@@ -56,7 +56,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
       output,
       context.signal,
       false,
-      undefined,
+      resolved.selection.language,
       undefined,
       mkvMetadata
     );

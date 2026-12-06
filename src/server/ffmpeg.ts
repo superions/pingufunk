@@ -377,7 +377,7 @@ export async function mergeVideoAudio(
   outputPath: string,
   signal?: AbortSignal,
   allowInstall = true,
-  selectedAudioLanguage?: "de",
+  selectedAudioLanguage?: string,
   secondaryAudio?: SecondaryAudioInput,
   mkvMetadata?: MkvContainerMetadata
 ): Promise<ConversionResult> {

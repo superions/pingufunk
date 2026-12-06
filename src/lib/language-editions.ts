@@ -74,6 +74,7 @@ function hasOriginalVersionMarker(title: string): boolean {
 function hasGermanSubtitleEvidence(item: ApiResultItem): boolean {
   return (
     isGermanLanguageCode(item.subtitleLanguage) ||
+    (item.subtitleLanguages?.some((lang) => isGermanLanguageCode(lang)) ?? false) ||
     /\b(?:deutsche[nrs]?|german)\s+untertitel\b|\buntertitel\s+(?:auf\s+)?deutsch\b/i.test(
       item.title
     )

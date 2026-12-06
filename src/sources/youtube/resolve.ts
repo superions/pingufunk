@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { readYoutubeMediaMetadata } from "./metadata";
 import { isGermanLanguageCode } from "@/lib/language-policy";
+import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { resolutionBucket, resolutionRank } from "@/lib/rendition-quality";
 import { youtubeChannelId, youtubeVideoId } from "@/lib/youtube-catalogue";
 import {
@@ -9,6 +10,7 @@ import {
   type YoutubeSelection,
   type YoutubeVideoCodec,
 } from "@/lib/youtube-source";
+import type { SourceSubtitleTrack } from "../types";
 
 export class YoutubeResolutionError extends Error {
   constructor() {
@@ -32,6 +34,11 @@ const format = z.object({
   abr: z.number().finite().nonnegative().nullish(),
   fps: z.number().finite().nonnegative().nullish(),
 });
+const subtitleEntry = z.object({
+  ext: z.string().max(20).optional(),
+  url: z.string().max(16384).optional(),
+  name: z.string().max(120).optional(),
+});
 const metadata = z.object({
   id: youtubeVideoId,
   channel_id: youtubeChannelId,
@@ -41,6 +48,8 @@ const metadata = z.object({
   age_limit: z.number().int().nonnegative().optional(),
   availability: z.string().max(40).optional(),
   formats: z.array(format).min(1).max(1000),
+  // Strictly editorial `subtitles` only — `automatic_captions` are intentionally never read.
+  subtitles: z.record(z.string().max(35), z.array(subtitleEntry)).optional(),
 });
 /** Only HTTPS media on YouTube's own CDN; redirects and arbitrary extractor URLs are not transfers. */
 export function youtubeCdnUrl(raw: string): string {
@@ -97,6 +106,80 @@ function videoCodecRank(codec: YoutubeVideoCodec): number {
 function audioCodecRank(codec: YoutubeAudioCodec): number {
   return codec === "aac" ? 2 : 1;
 }
+
+/** Accept only explicit ISO-639-1 audio/subtitle language codes; never `und`, `mul`, `zxx`, or `multi`. */
+function normalizeYoutubeLanguage(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  const primary = trimmed.split(/[-_]/, 1)[0];
+  if (["und", "mul", "zxx", "multi"].includes(primary)) return null;
+  const canonical = normalizeLanguageIso639_1(trimmed);
+  if (!canonical || !/^[a-z]{2}$/.test(canonical)) return null;
+  return canonical;
+}
+
+function isValidEditorialSubtitleUrl(raw: string | undefined): raw is string {
+  if (!raw || /\s/.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !/\.m3u8$/i.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+const MAX_YOUTUBE_SUBTITLE_TRACKS = 6;
+
+/** Extract up to 6 editorial VTT subtitle tracks (`raw.subtitles` only; German and audio language first). */
+function extractEditorialYoutubeSubtitles(
+  rawSubtitles: z.infer<typeof metadata>["subtitles"],
+  selectedAudioLanguage: string
+): SourceSubtitleTrack[] {
+  if (!rawSubtitles) return [];
+  const byLanguage = new Map<string, SourceSubtitleTrack>();
+  for (const [rawLang, entries] of Object.entries(rawSubtitles)) {
+    const lang = normalizeYoutubeLanguage(rawLang);
+    if (!lang) continue;
+    for (const entry of entries) {
+      if (entry.ext?.toLowerCase() !== "vtt") continue;
+      if (!isValidEditorialSubtitleUrl(entry.url)) continue;
+      const hearingImpaired =
+        /\b(?:sdh|cc|closed caption|hörgeschädigt|hoergesch|hard of hearing)\b/i.test(
+          entry.name ?? ""
+        );
+      const track: SourceSubtitleTrack = {
+        url: entry.url,
+        language: lang,
+        format: "vtt",
+        ...(hearingImpaired ? { hearingImpaired: true } : {}),
+        ...(entry.name?.trim() ? { label: entry.name.trim() } : {}),
+      };
+      const existing = byLanguage.get(lang);
+      // Prefer standard non-SDH editorial track when multiple VTT entries exist for the same language.
+      if (!existing || (existing.hearingImpaired && !track.hearingImpaired)) {
+        byLanguage.set(lang, track);
+      }
+    }
+  }
+  const priority = (lang: string): number => {
+    if (lang === "de") return 0;
+    if (lang === selectedAudioLanguage) return 1;
+    return 2;
+  };
+  return [...byLanguage.values()]
+    .sort(
+      (a, b) => priority(a.language) - priority(b.language) || a.language.localeCompare(b.language)
+    )
+    .slice(0, MAX_YOUTUBE_SUBTITLE_TRACKS);
+}
+
 /** One resolver for background facts and accepted transfers. Selection never falls back after rotation. */
 export async function resolveYoutubeMedia(
   identity: { videoId: string; channelId: string },
@@ -105,6 +188,8 @@ export async function resolveYoutubeMedia(
 ): Promise<{
   selection: YoutubeSelection;
   selections?: YoutubeSelection[];
+  originalVersion: boolean;
+  subtitleTracks: SourceSubtitleTrack[];
   videoUrl: string;
   audioUrl: string;
   size: number;
@@ -141,8 +226,7 @@ export async function resolveYoutubeMedia(
       (row) =>
         row.vcodec === "none" &&
         normalizeYoutubeAudioCodec(row.acodec!) !== null &&
-        row.language &&
-        isGermanLanguageCode(row.language) &&
+        normalizeYoutubeLanguage(row.language) !== null &&
         row.audio_channels &&
         !/\b(?:audio description|descriptive|audiodeskription|drc)\b/i.test(row.format_note ?? "")
     );
@@ -154,18 +238,22 @@ export async function resolveYoutubeMedia(
         row.height &&
         resolutionBucket(row.width, row.height) !== "UNKNOWN"
     );
+    const sortAudios = (list: typeof audios) =>
+      [...list].sort(
+        (a, b) =>
+          (b.language_preference ?? 0) - (a.language_preference ?? 0) ||
+          audioCodecRank(normalizeYoutubeAudioCodec(b.acodec!)!) -
+            audioCodecRank(normalizeYoutubeAudioCodec(a.acodec!)!) ||
+          (b.abr ?? 0) - (a.abr ?? 0) ||
+          a.format_id.localeCompare(b.format_id)
+      );
+    const germanAudios = audios.filter((row) => isGermanLanguageCode(row.language));
     const audio = expected
       ? audios.find(
           (row) =>
             row.format_id === expected.audioFormat && trackIdentity(row) === expected.audioTrack
         )
-      : audios.sort(
-          (a, b) =>
-            audioCodecRank(normalizeYoutubeAudioCodec(b.acodec!)!) -
-              audioCodecRank(normalizeYoutubeAudioCodec(a.acodec!)!) ||
-            (b.abr ?? 0) - (a.abr ?? 0) ||
-            a.format_id.localeCompare(b.format_id)
-        )[0];
+      : sortAudios(germanAudios.length > 0 ? germanAudios : audios)[0];
     const video = expected
       ? videos.find((row) => row.format_id === expected.videoFormat)
       : videos.sort(
@@ -180,13 +268,15 @@ export async function resolveYoutubeMedia(
             a.format_id.localeCompare(b.format_id)
         )[0];
     if (!audio || !video) throw Error();
+    const resolvedLanguage = normalizeYoutubeLanguage(audio.language);
+    if (!resolvedLanguage) throw Error();
     const resolvedVcodec = normalizeYoutubeVideoCodec(video.vcodec!)!;
     const resolvedAcodec = normalizeYoutubeAudioCodec(audio.acodec!)!;
     const selection = youtubeSelectionSchema.parse({
       videoFormat: video.format_id,
       audioFormat: audio.format_id,
       audioTrack: trackIdentity(audio),
-      language: "de",
+      language: resolvedLanguage,
       width: video.width,
       height: video.height,
       duration: raw.duration,
@@ -208,6 +298,8 @@ export async function resolveYoutubeMedia(
       throw Error();
     const videoUrl = youtubeCdnUrl(video.url),
       audioUrl = youtubeCdnUrl(audio.url);
+    const subtitleTracks = extractEditorialYoutubeSubtitles(raw.subtitles, selection.language);
+    const originalVersion = !isGermanLanguageCode(selection.language);
     const selections: YoutubeSelection[] = [selection];
     if (!expected) {
       // One bounded extractor reply supplies each measured resolution bucket (max 5).
@@ -238,6 +330,8 @@ export async function resolveYoutubeMedia(
     return {
       selection,
       ...(expected ? {} : { selections }),
+      originalVersion,
+      subtitleTracks,
       videoUrl,
       audioUrl,
       size: (video.filesize ?? 0) + (audio.filesize ?? 0),

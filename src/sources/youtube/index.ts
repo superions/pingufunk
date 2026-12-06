@@ -33,10 +33,20 @@ export const youtubeSource: SourceModule = {
         selection,
       }));
       const fingerprint = mediaSourceIdentity(item.url_website, sourceRef);
+      const subtitleLanguages = [
+        ...new Set(resolved.subtitleTracks.map((track) => track.language)),
+      ];
       return {
         sourceModule: "youtube",
         audioLanguage: resolved.selection.language,
-        originalVersion: false,
+        ...(subtitleLanguages.length > 0
+          ? {
+              subtitleLanguage: subtitleLanguages[0],
+              subtitleLanguages,
+              subtitleTracks: resolved.subtitleTracks,
+            }
+          : {}),
+        originalVersion: resolved.originalVersion,
         audioDescription: false,
         signLanguage: false,
         clearSpeech: false,
@@ -53,7 +63,7 @@ export const youtubeSource: SourceModule = {
           provider: "youtube",
           videoId: sourceRef.videoId,
           channelId: sourceRef.channelId,
-          language: "de",
+          language: resolved.selection.language,
           mediaIdentity: fingerprint,
           selection: sourceRef.selection,
         },
@@ -62,6 +72,9 @@ export const youtubeSource: SourceModule = {
           renditions,
           fingerprint,
           duration: resolved.selection.duration,
+          ...(resolved.subtitleTracks.length > 0
+            ? { subtitleTracks: resolved.subtitleTracks }
+            : {}),
         }),
         status: "ok",
       };

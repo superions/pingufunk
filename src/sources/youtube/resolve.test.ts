@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EpisodeType, type ApiResultItem, type MatchedEpisodeInfo } from "@/types";
-import { parseJobSpec, serializeJobSpec } from "@/lib/job-spec";
+import { buildReleaseJobSpec, parseJobSpec, serializeJobSpec } from "@/lib/job-spec";
+import { selectLanguageVariants } from "@/lib/language-editions";
+import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { itemForRendition, renditionSelector, selectRenditions } from "@/lib/rendition-quality";
 import { youtubeSelectionSchema, youtubeWatchUrl } from "@/lib/youtube-source";
 import { generateMovieTitle, generateTitle, renditionSuffix } from "@/matching/release-title";
@@ -11,6 +13,7 @@ import {
 } from "@/protocol/newznab/item-builder";
 import { createUiNzbDownloads } from "@/protocol/ui-nzb";
 import { parseNzbContent } from "@/protocol/nzb-release";
+import { applyLiveFacts, applyStoredFacts } from "@/sources/facts-hydration";
 import { syntheticYoutubeExpectations, syntheticYoutubeSource } from "@/../tests/fixtures/youtube";
 
 const readYoutubeMediaMetadataMock = vi.hoisted(() => vi.fn());
@@ -20,6 +23,7 @@ vi.mock("./metadata", () => ({
 
 import { resolveYoutubeMedia, YoutubeResolutionError } from "./resolve";
 import { verifyYoutubeAudio, youtubeMediaIdentity } from "./audio";
+import { youtubeSource } from "./index";
 
 const VIDEO_ID = "abcdefghijk";
 const CHANNEL_ID = "UCaaaaaaaaaaaaaaaaaaaaaa";
@@ -498,6 +502,272 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
     });
     await expect(
       verifyYoutubeAudio(legacyEvidence, youtubeWatchUrl(legacyRef))
+    ).rejects.toBeInstanceOf(YoutubeResolutionError);
+  });
+});
+
+describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", () => {
+  it("resolves non-German original audio honestly, enforces LanguagePolicy, and extracts only editorial VTT subtitles", async () => {
+    readYoutubeMediaMetadataMock.mockResolvedValueOnce({
+      id: VIDEO_ID,
+      channel_id: CHANNEL_ID,
+      duration: 1500,
+      availability: "public",
+      formats: [
+        {
+          format_id: "140-en",
+          url: cdnUrl("140-en"),
+          protocol: "https",
+          vcodec: "none",
+          acodec: "mp4a.40.2",
+          language: "en-US",
+          language_preference: 10,
+          audio_channels: 2,
+          abr: 128,
+        },
+        {
+          format_id: "140-es",
+          url: cdnUrl("140-es"),
+          protocol: "https",
+          vcodec: "none",
+          acodec: "mp4a.40.2",
+          language: "es",
+          language_preference: -1,
+          audio_channels: 2,
+          abr: 128,
+        },
+        {
+          format_id: "137",
+          url: cdnUrl("137"),
+          protocol: "https",
+          vcodec: "avc1.640028",
+          acodec: "none",
+          width: 1920,
+          height: 1080,
+          fps: 25,
+        },
+      ],
+      subtitles: {
+        fr: [{ ext: "vtt", url: "https://timedtext.example.invalid/fr.vtt", name: "Français" }],
+        de: [{ ext: "vtt", url: "https://timedtext.example.invalid/de.vtt", name: "Deutsch" }],
+        en: [{ ext: "vtt", url: "https://timedtext.example.invalid/en.vtt", name: "English" }],
+        es: [{ ext: "vtt", url: "https://timedtext.example.invalid/es.vtt", name: "Español" }],
+        it: [{ ext: "vtt", url: "https://timedtext.example.invalid/it.vtt", name: "Italiano" }],
+        nl: [{ ext: "vtt", url: "https://timedtext.example.invalid/nl.vtt", name: "Nederlands" }],
+        pt: [{ ext: "vtt", url: "https://timedtext.example.invalid/pt.vtt", name: "Português" }],
+        ja: [{ ext: "vtt", url: "http://insecure.example.invalid/ja.vtt", name: "Insecure" }],
+        und: [{ ext: "vtt", url: "https://timedtext.example.invalid/und.vtt", name: "Unknown" }],
+      },
+      automatic_captions: {
+        de: [{ ext: "vtt", url: "https://timedtext.example.invalid/auto-de.vtt", name: "Auto" }],
+        ko: [{ ext: "vtt", url: "https://timedtext.example.invalid/auto-ko.vtt", name: "Auto" }],
+      },
+    });
+
+    const baseIdentity = {
+      version: 1 as const,
+      family: "youtube" as const,
+      videoId: VIDEO_ID,
+      channelId: CHANNEL_ID,
+      playlistId: "PLsynthetic123456",
+      mappingRevision: "a".repeat(64),
+      programme: { kind: "series" as const, targetId: 42, season: 1, episode: 1 },
+      originalTitle: "English Original Episode",
+    };
+    const watchUrl = youtubeWatchUrl(baseIdentity);
+    const rawItem: ApiResultItem = {
+      channel: "YouTube",
+      topic: "International Series",
+      title: "Staffel 1, Folge 1: Pilot",
+      description: "Synthetic English YouTube episode",
+      filmlisteTimestamp: 1_700_000_000,
+      duration: 1500,
+      size: 0,
+      sourceProviderId: "youtube",
+      sourceRef: baseIdentity,
+      url_website: watchUrl,
+      url_video: "",
+      url_video_low: "",
+      url_video_hd: "",
+    };
+
+    const facts = await youtubeSource.enrich(rawItem, {});
+    expect(facts).not.toBeNull();
+    expect(facts!.audioLanguage).toBe("en");
+    expect(facts!.originalVersion).toBe(true);
+    expect(facts!.sourceAudioEvidence?.language).toBe("en");
+    expect(facts!.subtitleTracks).toHaveLength(6);
+    expect(facts!.subtitleTracks!.map((t) => t.language)).toEqual([
+      "de",
+      "en",
+      "es",
+      "fr",
+      "it",
+      "nl",
+    ]);
+    expect(facts!.subtitleTracks!.every((t) => !t.url.includes("auto-"))).toBe(true);
+    expect(facts!.subtitleLanguages).toEqual(["de", "en", "es", "fr", "it", "nl"]);
+
+    const hydrated = applyLiveFacts(rawItem, facts!);
+    // English OV with German editorial VTT subtitles: rejected by default, allowed by includeGermanSubtitleOnly
+    expect(selectLanguageVariants([hydrated], DEFAULT_LANGUAGE_POLICY)).toHaveLength(0);
+    const allowedBySubs = selectLanguageVariants([hydrated], {
+      ...DEFAULT_LANGUAGE_POLICY,
+      includeGermanSubtitleOnly: true,
+    });
+    expect(allowedBySubs).toHaveLength(1);
+    expect(allowedBySubs[0].audioLanguage).toBe("en");
+    expect(allowedBySubs[0].originalVersion).toBe(true);
+
+    // Pure English OV without German subtitles: rejected by default and includeGermanSubtitleOnly, allowed by includeOriginalAudio
+    const ovWithoutGermanSubs: ApiResultItem = {
+      ...hydrated,
+      subtitleLanguage: undefined,
+      subtitleLanguages: ["en"],
+      sourceSubtitleTracks: hydrated.sourceSubtitleTracks?.filter((t) => t.language !== "de"),
+    };
+    expect(selectLanguageVariants([ovWithoutGermanSubs], DEFAULT_LANGUAGE_POLICY)).toHaveLength(0);
+    expect(
+      selectLanguageVariants([ovWithoutGermanSubs], {
+        ...DEFAULT_LANGUAGE_POLICY,
+        includeGermanSubtitleOnly: true,
+      })
+    ).toHaveLength(0);
+    const allowedByOv = selectLanguageVariants([ovWithoutGermanSubs], {
+      ...DEFAULT_LANGUAGE_POLICY,
+      includeOriginalAudio: true,
+    });
+    expect(allowedByOv).toHaveLength(1);
+    expect(allowedByOv[0].audioLanguage).toBe("en");
+    expect(allowedByOv[0].originalVersion).toBe(true);
+
+    const [rss] = generateGenericRssItems(hydrated, "all", false, "tv");
+    expect(rss.title).toContain(".OV.");
+    expect(rss.title).not.toContain("GERMAN");
+    expect(rss.attributes).toContainEqual({ name: "language", value: "English" });
+    expect(rss.attributes).toContainEqual({
+      name: "subs",
+      value: "German,English,Spanish,French,Italian,Dutch",
+    });
+
+    const spec = buildReleaseJobSpec(hydrated, watchUrl);
+    expect(spec.audioLanguage).toBe("en");
+    expect(spec.youtubeRef?.selection.language).toBe("en");
+
+    const rehydrated = applyStoredFacts(
+      rawItem,
+      {
+        urlHash: "0".repeat(64),
+        sourceModule: "youtube",
+        audioLanguage: facts!.audioLanguage,
+        subtitleLanguagesJson: JSON.stringify(facts!.subtitleLanguages),
+        originalVersion: facts!.originalVersion,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: facts!.width ?? null,
+        height: facts!.height ?? null,
+        availableUntil: null,
+        extraJson: facts!.extraJson ?? null,
+        status: "ok",
+        enrichedAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+      watchUrl
+    );
+    expect(rehydrated.sourceAudioEvidence?.language).toBe("en");
+    const [rendition] = selectRenditions(rehydrated, "best", false);
+    const narrowed = itemForRendition(rehydrated, rendition);
+    expect(narrowed.sourceAudioEvidence?.language).toBe("en");
+  });
+
+  it("ignores automatic_captions completely and rejects und/mul/zxx audio tracks fail-closed", async () => {
+    readYoutubeMediaMetadataMock.mockResolvedValueOnce({
+      id: VIDEO_ID,
+      channel_id: CHANNEL_ID,
+      duration: 900,
+      availability: "public",
+      formats: [
+        {
+          format_id: "140-en",
+          url: cdnUrl("140-en"),
+          protocol: "https",
+          vcodec: "none",
+          acodec: "mp4a.40.2",
+          language: "en",
+          audio_channels: 2,
+          abr: 128,
+        },
+        {
+          format_id: "137",
+          url: cdnUrl("137"),
+          protocol: "https",
+          vcodec: "avc1.640028",
+          acodec: "none",
+          width: 1920,
+          height: 1080,
+        },
+      ],
+      automatic_captions: {
+        de: [
+          {
+            ext: "vtt",
+            url: "https://timedtext.example.invalid/auto-de.vtt",
+            name: "German (auto)",
+          },
+        ],
+      },
+    });
+
+    const autoOnly = await resolveYoutubeMedia(
+      { videoId: VIDEO_ID, channelId: CHANNEL_ID },
+      new AbortController().signal
+    );
+    expect(autoOnly.selection.language).toBe("en");
+    expect(autoOnly.originalVersion).toBe(true);
+    expect(autoOnly.subtitleTracks).toEqual([]);
+
+    const autoItem = makeYtItem(autoOnly.selection);
+    autoItem.originalVersion = true;
+    expect(
+      selectLanguageVariants([autoItem], {
+        ...DEFAULT_LANGUAGE_POLICY,
+        includeGermanSubtitleOnly: true,
+      })
+    ).toHaveLength(0);
+
+    readYoutubeMediaMetadataMock.mockResolvedValueOnce({
+      id: VIDEO_ID,
+      channel_id: CHANNEL_ID,
+      duration: 900,
+      availability: "public",
+      formats: [
+        {
+          format_id: "140-und",
+          url: cdnUrl("140-und"),
+          protocol: "https",
+          vcodec: "none",
+          acodec: "mp4a.40.2",
+          language: "und",
+          audio_channels: 2,
+          abr: 128,
+        },
+        {
+          format_id: "137",
+          url: cdnUrl("137"),
+          protocol: "https",
+          vcodec: "avc1.640028",
+          acodec: "none",
+          width: 1920,
+          height: 1080,
+        },
+      ],
+    });
+    await expect(
+      resolveYoutubeMedia(
+        { videoId: VIDEO_ID, channelId: CHANNEL_ID },
+        new AbortController().signal
+      )
     ).rejects.toBeInstanceOf(YoutubeResolutionError);
   });
 });

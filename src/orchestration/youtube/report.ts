@@ -160,7 +160,13 @@ export async function youtubeMappingReport(key: string, page: number): Promise<Y
               : { kind: "movie", targetId: mapping.targetId },
         });
         const stored = await getStoredEnrichment(youtubeWatchUrl(identity));
-        if (stored && stored.status === "ok" && stored.width && stored.height) {
+        if (
+          stored &&
+          stored.status === "ok" &&
+          stored.width &&
+          stored.height &&
+          stored.audioLanguage
+        ) {
           let duration = 0;
           if (stored.extraJson) {
             try {
@@ -171,7 +177,7 @@ export async function youtubeMappingReport(key: string, page: number): Promise<Y
             }
           }
           source.media = {
-            language: "de",
+            language: stored.audioLanguage,
             width: stored.width,
             height: stored.height,
             duration,

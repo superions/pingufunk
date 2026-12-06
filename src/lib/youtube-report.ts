@@ -10,7 +10,10 @@ const sourceSchema = z
     availability: z.enum(["listed", "unavailable"]),
     media: z
       .object({
-        language: z.literal("de"),
+        language: z
+          .string()
+          .regex(/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/)
+          .refine((value) => !["und", "mul", "zxx"].includes(value.split("-")[0])),
         width: coordinate.max(65536),
         height: coordinate.max(65536),
         duration: z.number().finite().positive().max(86400),

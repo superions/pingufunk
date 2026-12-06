@@ -246,7 +246,7 @@ export function itemForRendition(
       provider: "youtube",
       videoId: selected.videoId,
       channelId: selected.channelId,
-      language: "de",
+      language: selected.selection.language,
       mediaIdentity: youtubeRenditionFingerprint(selected),
       selection: selected.selection,
     },

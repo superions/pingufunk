@@ -979,4 +979,267 @@ process.stdout.write(JSON.stringify({
       await rm(root, { recursive: true, force: true });
     }
   }, 45000);
+
+  it(`persists YouTube OV + editorial VTT subtitles in SourceEnrichment, serves LanguagePolicy live, and muxes eng audio + deu SRT into MKV on ${provider}`, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-f43-yt-lang-sub-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    // Build tiny real H264 video-only + AAC audio-only fixtures via local ffmpeg.
+    const fixtureVideo = path.join(root, "yt-en-video.mp4");
+    const fixtureAudio = path.join(root, "yt-en-audio.m4a");
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=160x90:rate=5",
+          "-t",
+          "0.6",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          fixtureVideo,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+    expect(
+      spawnSync(
+        "/usr/bin/ffmpeg",
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100",
+          "-t",
+          "0.6",
+          "-c:a",
+          "aac",
+          fixtureAudio,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+
+    const expire = Math.floor(Date.now() / 1000) + 3600;
+    const videoCdn = `https://rr1---sn-synthetic.googlevideo.com/videoplayback?expire=${expire}&itag=137`;
+    const audioCdn = `https://rr1---sn-synthetic.googlevideo.com/videoplayback?expire=${expire}&itag=140-en`;
+    const editorialDeVttUrl = "https://timedtext.example.invalid/editorial-de.vtt";
+    const autoDeVttUrl = "https://timedtext.example.invalid/auto-de.vtt";
+    const fakeYtdlp = path.join(root, "synthetic-ytdlp");
+    await writeFile(
+      fakeYtdlp,
+      `#!${process.execPath}
+process.stdout.write(JSON.stringify({
+  id: "abcdefghijk",
+  channel_id: "UCaaaaaaaaaaaaaaaaaaaaaa",
+  duration: 120,
+  availability: "public",
+  formats: [
+    { format_id: "137", url: ${JSON.stringify(videoCdn)}, protocol: "https", vcodec: "avc1.640028", acodec: "none", width: 1920, height: 1080, fps: 25, filesize: 20000 },
+    { format_id: "140-en", url: ${JSON.stringify(audioCdn)}, protocol: "https", vcodec: "none", acodec: "mp4a.40.2", language: "en", audio_channels: 2, abr: 128, filesize: 8000 }
+  ],
+  subtitles: {
+    de: [{ ext: "vtt", url: ${JSON.stringify(editorialDeVttUrl)}, name: "Deutsch" }]
+  },
+  automatic_captions: {
+    de: [{ ext: "vtt", url: ${JSON.stringify(autoDeVttUrl)}, name: "Deutsch (automatisch)" }]
+  }
+}));
+`,
+      { mode: 0o755 }
+    );
+
+    const { prisma } = await import("../../src/lib/db");
+    const { clearSettingsCache } = await import("../../src/lib/settings");
+    const { youtubeSource } = await import("../../src/sources/youtube");
+    const { getStoredEnrichment, saveStoredEnrichment } =
+      await import("../../src/sources/enrichment-store");
+    const { applyStoredFacts } = await import("../../src/sources/facts-hydration");
+    const { selectLanguageVariants } = await import("../../src/lib/language-editions");
+    const { DEFAULT_LANGUAGE_POLICY } = await import("../../src/lib/language-policy");
+    const { buildReleaseJobSpec, serializeJobSpec } = await import("../../src/lib/job-spec");
+    const { youtubeWatchUrl } = await import("../../src/lib/youtube-source");
+    const downloadTransfer = await import("../../src/server/download-transfer");
+    const manager = await import("../../src/server/download-manager");
+    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const target = String(input);
+      if (target === editorialDeVttUrl) {
+        return new Response(
+          "WEBVTT\n\n00:00:00.100 --> 00:00:00.500\nRedaktioneller Untertitel\n",
+          {
+            status: 200,
+            headers: { "content-type": "text/vtt; charset=utf-8" },
+          }
+        );
+      }
+      throw new Error(`Unexpected fetch URL: ${target}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    try {
+      await prisma.config.deleteMany();
+      await prisma.download.deleteMany();
+      await prisma.sourceEnrichment.deleteMany();
+      await prisma.config.createMany({
+        data: [
+          { key: "download.ytdlpPath", value: fakeYtdlp },
+          { key: "download.path", value: path.join(root, "complete") },
+          { key: "download.convertToMkv", value: "true" },
+          { key: "download.includeSubtitles", value: "true" },
+          { key: "download.maxConcurrent", value: "1" },
+        ],
+      });
+      clearSettingsCache();
+
+      const baseIdentity = {
+        version: 1 as const,
+        family: "youtube" as const,
+        videoId: "abcdefghijk",
+        channelId: "UCaaaaaaaaaaaaaaaaaaaaaa",
+        playlistId: "PLsynthetic123456",
+        mappingRevision: "a".repeat(64),
+        programme: { kind: "series" as const, targetId: 42, season: 1, episode: 1 },
+        originalTitle: "English Docu S01E01",
+      };
+      const watchUrl = youtubeWatchUrl(baseIdentity);
+      const rawItem = {
+        channel: "YouTube",
+        topic: "English Docu",
+        title: "English Docu S01E01",
+        description: "Synthetic English YouTube episode with editorial German VTT",
+        filmlisteTimestamp: 1_700_000_000,
+        duration: 120,
+        size: 0,
+        sourceProviderId: "youtube" as const,
+        sourceRef: baseIdentity,
+        url_website: watchUrl,
+        url_video: "",
+        url_video_low: "",
+        url_video_hd: "",
+      };
+
+      // 1. Enrich + persist in SourceEnrichment (never poisoned as unavailable)
+      const facts = await youtubeSource.enrich(rawItem, {});
+      expect(facts).not.toBeNull();
+      expect(facts!.status).toBe("ok");
+      expect(facts!.audioLanguage).toBe("en");
+      expect(facts!.originalVersion).toBe(true);
+      await saveStoredEnrichment(watchUrl, facts!);
+
+      const stored = await getStoredEnrichment(watchUrl);
+      expect(stored).not.toBeNull();
+      expect(stored!.status).toBe("ok");
+      expect(stored!.audioLanguage).toBe("en");
+      expect(stored!.originalVersion).toBe(true);
+      expect(stored!.subtitleLanguagesJson).toBe('["de"]');
+      expect(stored!.extraJson).toContain(editorialDeVttUrl);
+      expect(stored!.extraJson).not.toContain(autoDeVttUrl);
+
+      // 2. Live LanguagePolicy switching works immediately from warm SourceEnrichment cache
+      const hydrated = applyStoredFacts(rawItem, stored!, watchUrl);
+      expect(selectLanguageVariants([hydrated], DEFAULT_LANGUAGE_POLICY)).toHaveLength(0);
+      expect(
+        selectLanguageVariants([hydrated], {
+          ...DEFAULT_LANGUAGE_POLICY,
+          includeGermanSubtitleOnly: true,
+        })
+      ).toHaveLength(1);
+      // Pure OV without German subtitles is controlled by includeOriginalAudio
+      const pureOv = { ...hydrated, subtitleLanguage: undefined, subtitleLanguages: undefined };
+      expect(selectLanguageVariants([pureOv], DEFAULT_LANGUAGE_POLICY)).toHaveLength(0);
+      expect(
+        selectLanguageVariants([pureOv], {
+          ...DEFAULT_LANGUAGE_POLICY,
+          includeOriginalAudio: true,
+        })
+      ).toHaveLength(1);
+
+      // 3. Real worker download muxes eng audio + editorial deu SRT into final MKV
+      vi.spyOn(downloadTransfer, "downloadFile").mockImplementation(async (url, destPath) => {
+        const src = url === videoCdn ? fixtureVideo : fixtureAudio;
+        await writeFile(destPath, await readFile(src));
+        return null;
+      });
+      const jobSpec = buildReleaseJobSpec(hydrated, watchUrl);
+      expect(jobSpec.audioLanguage).toBe("en");
+      await prisma.download.create({
+        data: {
+          id: "f43-yt-en-sub",
+          title: "English.Docu.S01E01.OV.1080p.WEB.h264-MEDiATHEK",
+          url: watchUrl,
+          category: "sonarr",
+          status: "queued",
+          mediaExpectations: serializeJobSpec(jobSpec),
+        },
+      });
+
+      await manager.startDownloadProcessing();
+
+      const done = await prisma.download.findUniqueOrThrow({ where: { id: "f43-yt-en-sub" } });
+      expect(done.status).toBe("completed");
+      expect(done.filePath?.endsWith(".mkv")).toBe(true);
+      expect(fetchMock).toHaveBeenCalledWith(editorialDeVttUrl, expect.anything());
+      expect(fetchMock).not.toHaveBeenCalledWith(autoDeVttUrl, expect.anything());
+
+      const probe = spawnSync(
+        "/usr/bin/ffprobe",
+        ["-v", "error", "-show_streams", "-print_format", "json", done.filePath!],
+        { encoding: "utf8", timeout: 10000 }
+      );
+      expect(probe.status).toBe(0);
+      const { streams } = JSON.parse(probe.stdout) as {
+        streams: Array<{ codec_type: string; codec_name: string; tags?: Record<string, string> }>;
+      };
+      const audioStream = streams.find((s) => s.codec_type === "audio");
+      const subStream = streams.find((s) => s.codec_type === "subtitle");
+      expect(audioStream?.tags?.language).toBe("eng");
+      expect(subStream?.codec_name).toBe("subrip");
+      expect(subStream?.tags?.language).toBe("deu");
+    } finally {
+      await manager.shutdownDownloadProcessing();
+      getDownloadWorkerState().shuttingDown = false;
+      getDownloadWorkerState().drainRequested = false;
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
+        await prisma.sourceEnrichment.deleteMany();
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 45000);
 }

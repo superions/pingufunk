@@ -954,7 +954,7 @@ umsetzen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F4.3 — YouTube Sprach- & Untertitel-Parität: `LanguagePolicy`-Integration & redaktionelle VTT-Untertitel.**
+- [x] **F4.3 — YouTube Sprach- & Untertitel-Parität: `LanguagePolicy`-Integration & redaktionelle VTT-Untertitel.** _(Umgesetzt: Alle harten `"de"`-Annahmen in `resolve.ts`, `youtube/index.ts`, `facts-hydration.ts`, `rendition-quality.ts`, `job-spec.ts`, `availability.ts` sowie `youtube-report.ts`/`report.ts` durch die echte verifizierte ISO-639-1-Sprache ersetzt; `resolveYoutubeMedia` bevorzugt Deutsch, löst bei fehlendem Deutsch verifizierte Originaltonspuren ehrlich mit `originalVersion: true` auf und extrahiert ausschließlich redaktionelle `raw.subtitles`-VTT-Spuren — niemals `automatic_captions`, max. 6 HTTPS-Spuren, DE & Tonsprache zuerst — in `SourceEnrichment`; `mergeVideoAudio` (`ffmpeg-args.ts`, `ffmpeg.ts`) und `youtubeDownloadAdapter` taggen beliebige verifizierte ISO-639-2/T-Sprachen (`eng`, `fra`, `deu`). Verifiziert über `resolve.test.ts`, duale SQLite/PostgreSQL-18-Tests mit echtem `ffmpeg`/`ffprobe`, `pf check`, `fast`/`contract`, `database.postgresql` und `pf build`.)_
 
   - **Voraussetzung:** `F4.2` (baut direkt auf dem aktualisierten `resolveYoutubeMedia` auf).
   - **Owner:** `src/sources/youtube/resolve.ts`, `src/sources/youtube/index.ts`,

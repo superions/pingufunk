@@ -71,7 +71,15 @@ Treffer unberührt weiterlaufen.
    ehrlichem Release-Tag (`.h264-`/`.VP9-`/`.AV1-`), faktischen Newznab-`video`/
    `audio`-Attributen und erzwungenem verlustfreiem `.mkv`-Muxing unterstützt
    (bei identischem Bucket bleibt `h264` + `aac` bevorzugt; historische
-   `job_spec_v1`-Jobs ohne Codec-Felder gelten als `h264`/`aac`).
+   `job_spec_v1`-Jobs ohne Codec-Felder gelten als `h264`/`aac`). Sprachpolitik
+   & Untertitel: `resolveYoutubeMedia` bevorzugt deutsche Tonspuren, löst aber
+   ohne Deutsch auch verifizierte fremdsprachige Originaltonspuren (ISO 639-1,
+   niemals `und`/`mul`/`zxx`/AD/DRC) ehrlich mit `originalVersion: true` auf und
+   extrahierte ausschließlich redaktionelle `raw.subtitles`-VTT-Spuren (niemals
+   `automatic_captions`, max. 6 HTTPS-Spuren) in `SourceEnrichment`, sodass
+   `selectLanguageVariants` (`includeOriginalAudio` / `includeGermanSubtitleOnly`)
+   live aus dem Cache wirkt und `youtubeDownloadAdapter` + Worker den echten
+   Container-Sprachtag (`deu`/`eng`/`fra`) samt SRT-Untertiteln ins MKV muxen.
 7. **`src/sources/generic/`:** Fallback für verbleibende generische Sender
    (KiKA, Phoenix usw.) über Katalog-Metadaten und optionales begrenztes
    MP4-Header-Probing.
