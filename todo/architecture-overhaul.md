@@ -247,10 +247,10 @@ Branches/Worktrees beseitigen, bevor die 4-Säulen-Architektur aufgebaut wird.
       `/private/tmp/pingufunk-import-problem-structure`-Eintrag wurden sauber
       entfernt (`git worktree list` zeigt nur noch das aktive
       Arbeitsverzeichnis). Alle 81 vollständig in `origin/main` enthaltenen
-      lokalen Branches wurden sicher via `git branch -d` entfernt; 10
-      historische, nicht gemergte lokale `codex/*`-Branches (Sep–Nov 2026)
-      wurden ohne Verlust bewahrt und dem Nutzer gesondert zur Entscheidung
-      gemeldet. Sowohl `origin` als auch `github` (`superions/pingufunk`) führen
+      lokalen Branches wurden sicher via `git branch -d` entfernt; auch die 10
+      zuletzt noch bewahrten historischen lokalen `codex/*`-Branches
+      (Sep–Nov 2026) wurden nach Nutzerfreigabe gelöscht, sodass lokal
+      ausschließlich `main` existiert. Sowohl `origin` als auch `github` (`superions/pingufunk`) führen
       ausschließlich `main`; veraltete lokale Remote-Tracking-Refs wurden via
       `git fetch --prune` bereinigt.
       **Befunde:** 8 verwaiste Worktrees unter `.codex/worktrees/*` (plus
@@ -611,8 +611,8 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       SQLite→PG-Migration ausgenommen) **ohne** DB-Trigger. Für die deutsche
       Volltextsuche (`GIN (to_tsvector('german', ...))`) die strikte
       Expression-Index-Ablehnung in `scripts/check-postgresql-schema.mjs`
-      (Zeilen 144 & 199–203) gezielt für deklarierte, valide (`indisvalid &&
-  indisready`) Katalog-Volltextindizes öffnen und `GRANT` in
+      (Zeilen 144 & 199–203) gezielt für deklarierte, valide (`indisvalid && indisready`)
+      Katalog-Volltextindizes öffnen und `GRANT` in
       `scripts/ci-postgresql.sh` ergänzen.
       **Umsetzung:** 1. Einheitliches `CatalogueStore`-Interface: `replaceAll(stream)`,
       `applyDiff(stream)`, `search(query)`, `recent(options)`, `status()`,
@@ -703,8 +703,9 @@ Vorwärmung sowie eine transparente Quellen-Verfügbarkeitsübersicht.
       `ArrInventory` (`monitored=true, hasFile=false`) — automatisch
       angestoßen über die Hooks `onCatalogueSynced` (`A4.2`) und
       `onInventorySynced` (`A2.2`) sowie periodisch; strikt rate-limitiert
-      pro Sendermodul, unter `PINGUFUNK_BOOT_QUEUE === "1" &&
-     PINGUFUNK_WRITES_ENABLED === "1"` und `installWorkerShutdownHandlers`. - **Bestands- & Quellen-Verfügbarkeitsansicht:** `src/inventory/availability.ts`
+      pro Sendermodul, unter
+      `PINGUFUNK_BOOT_QUEUE === "1" && PINGUFUNK_WRITES_ENABLED === "1"` und
+      `installWorkerShutdownHandlers`. - **Bestands- & Quellen-Verfügbarkeitsansicht:** `src/inventory/availability.ts`
       leitet aus `ArrInventory` × `CatalogueStore` (+ YouTube/SRF) ×
       `SourceEnrichment` je überwachtem fehlendem Eintrag ab, in welchen
       Quellen er verfügbar ist (z. B. _ARD 1080p DE_, _ARTE 720p DE_, _YouTube_,

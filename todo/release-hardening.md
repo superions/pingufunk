@@ -634,9 +634,9 @@ Freigabe die ~85 Alt-Branches auf `github` aufräumen.
     Checkout per Fast-Forward auf `origin/main` synchronisiert, das
     Verzeichnis in `/Users/daniel/projects/pingufunk` umbenannt und alle 81
     vollständig in `origin/main` enthaltenen lokalen Branches sicher per
-    `git branch -d` gelöscht. 10 historische, nicht gemergte lokale
-    `codex/*`-Branches (Sep–Nov 2026) wurden unverändert bewahrt und dem Nutzer
-    gesondert zur Entscheidung vorgelegt. `A0.4` in
+    `git branch -d` gelöscht. Auch die 10 zuletzt noch bewahrten historischen
+    lokalen `codex/*`-Branches (Sep–Nov 2026) wurden nach Nutzerfreigabe
+    gelöscht, sodass lokal ausschließlich `main` existiert. `A0.4` in
     `todo/architecture-overhaul.md` steht auf `[x]`.
 
   - **Voraussetzung:** lokal jederzeit startbar (für Schritt 4 explizites
