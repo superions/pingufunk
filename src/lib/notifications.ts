@@ -3,6 +3,8 @@ import { CredentialConfigurationError, externalCredential } from "./credential-s
 import { describeError, logger, redactText } from "./logger";
 import {
   formatWebhookRequest,
+  NOTIFICATION_FORMATS,
+  NotificationFormatError,
   type NotificationFormat,
   type NotificationPayload,
 } from "./notification-formats";
@@ -85,18 +87,20 @@ export async function getWebhookStatus(): Promise<WebhookStatus> {
 
 async function resolveNotificationFormat(): Promise<NotificationFormat> {
   const raw = (await getSetting("notifications.format")) ?? "generic";
-  return raw === "ntfy" || raw === "gotify" ? raw : "generic";
+  return (NOTIFICATION_FORMATS as readonly string[]).includes(raw)
+    ? (raw as NotificationFormat)
+    : "generic";
 }
 
 /**
  * Deliver one webhook notification with strict SSRF boundaries:
  * - `redirect: "error"` refuses all 3xx redirects fail-closed.
  * - Strict 5 s timeout via AbortSignal.timeout.
- * - Never logs the target URL or bearer/Gotify token.
+ * - Never logs the target URL or bearer/Gotify/Telegram/Discord/Pushover secrets.
  */
 export async function sendWebhookNotification(
   payload: NotificationPayload,
-  options?: { format?: NotificationFormat; fetchImpl?: typeof fetch }
+  options?: { format?: NotificationFormat; telegramChatId?: string; fetchImpl?: typeof fetch }
 ): Promise<{ ok: boolean; status?: number; format: NotificationFormat; error?: string }> {
   const format = options?.format ?? (await resolveNotificationFormat());
   const config = await getWebhookConfig();
@@ -107,7 +111,20 @@ export async function sendWebhookNotification(
     return { ok: false, format, error: "Webhook configuration is invalid" };
   }
 
-  const request = formatWebhookRequest(format, payload, config.token);
+  const telegramChatId =
+    format === "telegram"
+      ? (options?.telegramChatId ?? (await getSetting("notifications.telegramChatId")) ?? "")
+      : undefined;
+
+  let request: { headers: Record<string, string>; body: string };
+  try {
+    request = formatWebhookRequest(format, payload, config.token, undefined, { telegramChatId });
+  } catch (error) {
+    if (error instanceof NotificationFormatError) {
+      return { ok: false, format, error: error.message };
+    }
+    throw error;
+  }
   const fetchFn = options?.fetchImpl ?? fetch;
 
   try {

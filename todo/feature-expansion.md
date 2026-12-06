@@ -1082,7 +1082,7 @@ umsetzen.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F4.5 — Erweiterte Webhook-Presets (Discord, Telegram & Pushover).**
+- [x] **F4.5 — Erweiterte Webhook-Presets (Discord, Telegram & Pushover).** _(Umgesetzt: `NotificationFormat`, `resolveNotificationFormat()` und `notifications.format` um `discord` (farbcodierte `embeds` + `fields`), `telegram` (`sendMessage` mit nicht-geheimem Setting `notifications.telegramChatId`, `kind: "telegram-chat-id"`, `config-backup`-fähig, Pre-Fetch-Fail-Closed ohne gültige `chat_id`) und `pushover` (`messages.json` mit `<app_token>:<user_key>` aus `PINGUFUNK_WEBHOOK_TOKEN_FILE`, Severity-Priority `-1`/`0`/`1`, Pre-Fetch-Fail-Closed bei ungültigem Paar) erweitert; `redactText` in `src/lib/logger.ts` maskiert Telegram-`/bot<id>:<secret>`- und Discord-`/api/webhooks/<id>/<token>`-Pfade; `NotificationsSettingsCard` auf `/settings` bietet alle 6 Presets, kontextabhängige Secret-Hinweise und validiertes Chat-ID-Feld. Verifiziert über `notifications.test.ts`, `config-backup.test.ts`, duale SQLite/PostgreSQL-18-Tests (`settings-runtime.test.ts`), `pf check`, `fast`/`contract`, `database.postgresql`, `pf build` sowie Desktop-Visual-QA auf `/settings` mit 0 Konsolen-/Netzwerkfehlern.)_
 
   - **Voraussetzung:** `F3.4` (baut auf `notification-formats.ts`,
     `notifications-settings-card.tsx` und allen 4 Event-Typen inkl. `sync.failed` auf).

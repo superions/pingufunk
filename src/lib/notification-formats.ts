@@ -1,6 +1,15 @@
 import { redactText } from "./logger";
 
-export type NotificationFormat = "generic" | "ntfy" | "gotify";
+export const NOTIFICATION_FORMATS = [
+  "generic",
+  "ntfy",
+  "gotify",
+  "discord",
+  "telegram",
+  "pushover",
+] as const;
+
+export type NotificationFormat = (typeof NOTIFICATION_FORMATS)[number];
 
 export interface NotificationPayload {
   event: "download.failed" | "inventory.expiring" | "sync.failed" | "notification.test";
@@ -8,6 +17,34 @@ export interface NotificationPayload {
   message: string;
   severity: "info" | "warning" | "error";
   details?: Record<string, string | number | boolean | null>;
+}
+
+export interface WebhookFormatOptions {
+  telegramChatId?: string | null;
+}
+
+export class NotificationFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotificationFormatError";
+  }
+}
+
+const TELEGRAM_CHAT_ID_PATTERN = /^-?\d{1,20}$|^@[A-Za-z0-9_]{5,64}$/;
+const PUSHOVER_PAIR_PATTERN = /^([A-Za-z0-9_-]{8,64}):([A-Za-z0-9_-]{8,64})$/;
+
+export function isValidTelegramChatId(value: string | null | undefined): boolean {
+  if (!value) return false;
+  return TELEGRAM_CHAT_ID_PATTERN.test(value.trim());
+}
+
+export function parsePushoverCredentials(
+  token: string | null | undefined
+): { token: string; user: string } | null {
+  if (!token) return null;
+  const match = PUSHOVER_PAIR_PATTERN.exec(token.trim());
+  if (!match) return null;
+  return { token: match[1], user: match[2] };
 }
 
 function sanitizeHeaderValue(value: string): string {
@@ -32,12 +69,13 @@ function redactDetails(
   );
 }
 
-/** Build the wire request (headers + serialized body) for generic JSON, ntfy, or Gotify. */
+/** Build the wire request (headers + serialized body) for all supported webhook presets. */
 export function formatWebhookRequest(
   format: NotificationFormat,
   payload: NotificationPayload,
   token: string | null,
-  timestamp = new Date().toISOString()
+  timestamp = new Date().toISOString(),
+  options?: WebhookFormatOptions
 ): { headers: Record<string, string>; body: string } {
   const safeTitle = redactText(payload.title);
   const safeMessage = redactText(payload.message);
@@ -85,6 +123,82 @@ export function formatWebhookRequest(
             ...safeDetails,
           },
         },
+      }),
+    };
+  }
+
+  if (format === "discord") {
+    const color =
+      payload.severity === "error"
+        ? 0xdc2626
+        : payload.severity === "warning"
+          ? 0xd97706
+          : 0x2563eb;
+    const fields = Object.entries(safeDetails)
+      .filter(([, value]) => value !== null && String(value).trim().length > 0)
+      .slice(0, 10)
+      .map(([name, value]) => ({
+        name: name.slice(0, 256),
+        value: String(value).slice(0, 1024),
+        inline: true,
+      }));
+    return {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({
+        embeds: [
+          {
+            title: safeTitle.slice(0, 256),
+            description: safeMessage.slice(0, 4096),
+            color,
+            timestamp,
+            footer: { text: `Pingufunk • ${payload.event}` },
+            ...(fields.length > 0 ? { fields } : {}),
+          },
+        ],
+      }),
+    };
+  }
+
+  if (format === "telegram") {
+    const chatId = options?.telegramChatId?.trim() ?? "";
+    if (!isValidTelegramChatId(chatId)) {
+      throw new NotificationFormatError("Telegram Chat-ID fehlt oder ist ungültig.");
+    }
+    const text = `${safeTitle}\n\n${safeMessage}`.slice(0, 4096);
+    return {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        disable_web_page_preview: true,
+      }),
+    };
+  }
+
+  if (format === "pushover") {
+    const creds = parsePushoverCredentials(token);
+    if (!creds) {
+      throw new NotificationFormatError(
+        "Pushover-Zugangsdaten fehlen oder sind ungültig (erwartet <app_token>:<user_key> in PINGUFUNK_WEBHOOK_TOKEN_FILE)."
+      );
+    }
+    const priority = payload.severity === "error" ? 1 : payload.severity === "warning" ? 0 : -1;
+    const unixSeconds = Math.floor(Date.parse(timestamp) / 1000);
+    return {
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({
+        token: creds.token,
+        user: creds.user,
+        title: safeTitle.slice(0, 250),
+        message: safeMessage.slice(0, 1024),
+        priority,
+        ...(Number.isFinite(unixSeconds) && unixSeconds > 0 ? { timestamp: unixSeconds } : {}),
       }),
     };
   }

@@ -57,24 +57,24 @@ Normal application startups never initialize or migrate databases automatically;
 
 ### Key Environment Variables
 
-| Variable                             | Description                                                                   | Default                            |
-| ------------------------------------ | ----------------------------------------------------------------------------- | ---------------------------------- |
-| `PUID` / `PGID`                      | User / group ID for file permissions in the container                         | `1001`                             |
-| `DOWNLOAD_FOLDER_PATH`               | Completed downloads directory                                                 | `/downloads`                       |
-| `DOWNLOAD_TEMP_PATH`                 | Incomplete transfer directory                                                 | `$DOWNLOAD_FOLDER_PATH/incomplete` |
-| `DATABASE_URL_FILE`                  | Absolute path to mounted secret file containing the DB connection URL         | unset                              |
-| `DATABASE_URL`                       | `file:...` (SQLite) or `postgresql://...` (PostgreSQL)                        | local SQLite file                  |
-| `PINGUFUNK_WRITES_ENABLED`           | Explicit write gate (`0` = strict read-only maintenance mode)                 | SQLite `1`, PostgreSQL `0`         |
-| `PINGUFUNK_API_KEY_FILE`             | Optional server-side secret file (`PINGUFUNK_API_KEY` env) for Newznab & SAB  | unset (open on LAN)                |
-| `PINGUFUNK_UI_PASSWORD_FILE`         | Optional server-side password (`PINGUFUNK_UI_PASSWORD` env) for Web UI login  | unset (open / Forward-Auth)        |
-| `PINGUFUNK_WEBHOOK_URL_FILE`         | Optional webhook target URL (`generic`/`ntfy`/`gotify`, no 3xx redirects)     | unset                              |
-| `PINGUFUNK_WEBHOOK_TOKEN_FILE`       | Optional Bearer / `X-Gotify-Key` token for webhook delivery                   | unset                              |
-| `PINGUFUNK_TVDB_KEY_FILE`            | Server-side secret file for TVDB API key (`PINGUFUNK_TVDB_PIN_FILE` optional) | unset                              |
-| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Server-side secret file for TMDB Read Access Token                            | unset                              |
-| `PINGUFUNK_SONARR_API_KEY_FILE`      | Server-side secret file for read-only Sonarr integration                      | unset                              |
-| `PINGUFUNK_RADARR_API_KEY_FILE`      | Server-side secret file for read-only Radarr integration                      | unset                              |
-| `PINGUFUNK_SRGSSR_*_FILE`            | Server-side secret files for SRG-SSR Consumer Key & Secret (SRF)              | unset                              |
-| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optional proxy URL for `yt-dlp` HLS/SRF streams (no embedded credentials)     | unset                              |
+| Variable                             | Description                                                                              | Default                            |
+| ------------------------------------ | ---------------------------------------------------------------------------------------- | ---------------------------------- |
+| `PUID` / `PGID`                      | User / group ID for file permissions in the container                                    | `1001`                             |
+| `DOWNLOAD_FOLDER_PATH`               | Completed downloads directory                                                            | `/downloads`                       |
+| `DOWNLOAD_TEMP_PATH`                 | Incomplete transfer directory                                                            | `$DOWNLOAD_FOLDER_PATH/incomplete` |
+| `DATABASE_URL_FILE`                  | Absolute path to mounted secret file containing the DB connection URL                    | unset                              |
+| `DATABASE_URL`                       | `file:...` (SQLite) or `postgresql://...` (PostgreSQL)                                   | local SQLite file                  |
+| `PINGUFUNK_WRITES_ENABLED`           | Explicit write gate (`0` = strict read-only maintenance mode)                            | SQLite `1`, PostgreSQL `0`         |
+| `PINGUFUNK_API_KEY_FILE`             | Optional server-side secret file (`PINGUFUNK_API_KEY` env) for Newznab & SAB             | unset (open on LAN)                |
+| `PINGUFUNK_UI_PASSWORD_FILE`         | Optional server-side password (`PINGUFUNK_UI_PASSWORD` env) for Web UI login             | unset (open / Forward-Auth)        |
+| `PINGUFUNK_WEBHOOK_URL_FILE`         | Optional webhook URL (`generic`/`ntfy`/`gotify`/`discord`/`telegram`/`pushover`, no 3xx) | unset                              |
+| `PINGUFUNK_WEBHOOK_TOKEN_FILE`       | Optional Bearer / `X-Gotify-Key` / Pushover `<app_token>:<user_key>` webhook token       | unset                              |
+| `PINGUFUNK_TVDB_KEY_FILE`            | Server-side secret file for TVDB API key (`PINGUFUNK_TVDB_PIN_FILE` optional)            | unset                              |
+| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Server-side secret file for TMDB Read Access Token                                       | unset                              |
+| `PINGUFUNK_SONARR_API_KEY_FILE`      | Server-side secret file for read-only Sonarr integration                                 | unset                              |
+| `PINGUFUNK_RADARR_API_KEY_FILE`      | Server-side secret file for read-only Radarr integration                                 | unset                              |
+| `PINGUFUNK_SRGSSR_*_FILE`            | Server-side secret files for SRG-SSR Consumer Key & Secret (SRF)                         | unset                              |
+| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optional proxy URL for `yt-dlp` HLS/SRF streams (no embedded credentials)                | unset                              |
 
 All secrets are stored strictly server-side and automatically redacted from logs, diagnostics, and UI responses. Mutating Web-UI APIs enforce an Origin/Host CSRF guard by default. For Reverse-Proxy Forward-Auth (Authelia, Authentik, Traefik), leave `PINGUFUNK_UI_PASSWORD_FILE` unset; outside a trusted LAN without Forward-Auth, always configure **both** `PINGUFUNK_API_KEY_FILE` and `PINGUFUNK_UI_PASSWORD_FILE`.
 

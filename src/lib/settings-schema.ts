@@ -18,7 +18,8 @@ type Definition = {
     | "arr-url"
     | "language-policy"
     | "category-list"
-    | "time-hhmm";
+    | "time-hhmm"
+    | "telegram-chat-id";
   unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB" | "KB/s";
   min?: number;
   max?: number;
@@ -92,8 +93,9 @@ export const SETTING_DEFINITIONS = {
   "notifications.format": {
     kind: "enum",
     defaultValue: "generic",
-    choices: ["generic", "ntfy", "gotify"],
+    choices: ["generic", "ntfy", "gotify", "discord", "telegram", "pushover"],
   },
+  "notifications.telegramChatId": { kind: "telegram-chat-id", defaultValue: "" },
   "notifications.onDownloadFailed": bool(false),
   "notifications.onExpiringSoon": bool(false),
   "notifications.onSyncFailed": bool(false),
@@ -177,6 +179,11 @@ export function normalizeSetting(key: string, value: unknown): string | null | u
     }
     case "time-hhmm":
       return /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : null;
+    case "telegram-chat-id": {
+      const trimmed = value.trim();
+      if (trimmed === "") return "";
+      return /^-?\d{1,20}$|^@[A-Za-z0-9_]{5,64}$/.test(trimmed) ? trimmed : null;
+    }
   }
 }
 

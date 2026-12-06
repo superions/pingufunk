@@ -50,6 +50,7 @@ interface Settings {
 
   // Notifications
   "notifications.format": string;
+  "notifications.telegramChatId": string;
   "notifications.onDownloadFailed": string;
   "notifications.onExpiringSoon": string;
   "notifications.onSyncFailed": string;

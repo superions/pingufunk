@@ -7,7 +7,22 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Bell, Loader2, Save, Send } from "lucide-react";
 import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
+import { isValidTelegramChatId } from "@/lib/notification-formats";
 import type { useSettingsForm } from "./use-settings-form";
+
+const FORMAT_HINTS: Record<string, string> = {
+  generic:
+    "Generic JSON: Ziel-URL über PINGUFUNK_WEBHOOK_URL_FILE, optionales Bearer-Token über PINGUFUNK_WEBHOOK_TOKEN_FILE.",
+  ntfy: "ntfy: Topic-URL über PINGUFUNK_WEBHOOK_URL_FILE, optionales Bearer-Token über PINGUFUNK_WEBHOOK_TOKEN_FILE.",
+  gotify:
+    "Gotify: Message-Endpoint über PINGUFUNK_WEBHOOK_URL_FILE, App-Token (X-Gotify-Key) über PINGUFUNK_WEBHOOK_TOKEN_FILE.",
+  discord:
+    "Discord: Vollständige Webhook-URL (https://discord.com/api/webhooks/...) über PINGUFUNK_WEBHOOK_URL_FILE setzen.",
+  telegram:
+    "Telegram: Bot-API-URL (https://api.telegram.org/bot<TOKEN>/sendMessage) über PINGUFUNK_WEBHOOK_URL_FILE setzen und Chat-ID unten eintragen.",
+  pushover:
+    "Pushover: Endpoint (https://api.pushover.net/1/messages.json) über PINGUFUNK_WEBHOOK_URL_FILE und <app_token>:<user_key> über PINGUFUNK_WEBHOOK_TOKEN_FILE setzen.",
+};
 
 interface NotificationsSettingsCardProps {
   form: ReturnType<typeof useSettingsForm>;
@@ -21,6 +36,12 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
     ok: boolean;
     message: string;
   } | null>(null);
+  const selectedFormat = getFieldValue("notifications.format") || "generic";
+  const telegramChatIdValue = getFieldValue("notifications.telegramChatId");
+  const telegramChatIdInvalid =
+    telegramChatIdValue.trim().length > 0 && !isValidTelegramChatId(telegramChatIdValue);
+  const telegramChatIdFormError =
+    telegramChatIdInvalid || form.formError(["notifications.telegramChatId"]);
 
   const handleTestWebhook = async () => {
     if (testingWebhook) return;
@@ -88,15 +109,49 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
           </label>
           <select
             id="notifications-format"
-            value={getFieldValue("notifications.format") || "generic"}
+            value={selectedFormat}
             onChange={(event) => setFieldValue("notifications.format", event.target.value)}
             className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
             <option value="generic">Generic JSON (Standard)</option>
             <option value="ntfy">ntfy</option>
             <option value="gotify">Gotify</option>
+            <option value="discord">Discord</option>
+            <option value="telegram">Telegram</option>
+            <option value="pushover">Pushover</option>
           </select>
+          <p className="text-xs text-muted-foreground mt-1">
+            {FORMAT_HINTS[selectedFormat] ?? FORMAT_HINTS.generic}
+          </p>
         </div>
+        {selectedFormat === "telegram" && (
+          <div>
+            <label htmlFor="notifications-telegram-chat-id" className="text-sm font-medium block">
+              Telegram Chat-ID
+            </label>
+            <Input
+              id="notifications-telegram-chat-id"
+              value={telegramChatIdValue}
+              onChange={(event) =>
+                setFieldValue("notifications.telegramChatId", event.target.value)
+              }
+              placeholder="-1001234567890 oder @mein_kanal"
+              aria-invalid={telegramChatIdFormError}
+              className="mt-1"
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              Numerische Chat-/Gruppen-ID (z. B. <code>-1001234567890</code>) oder öffentlicher
+              Kanalname (z. B. <code>@mein_kanal</code>). Nicht geheim; Bot-Token bleibt strikt in{" "}
+              <code>PINGUFUNK_WEBHOOK_URL_FILE</code>.
+            </p>
+            {telegramChatIdFormError && (
+              <p role="alert" className="text-sm text-destructive mt-1">
+                Ungültige Telegram Chat-ID: erwartet eine Ganzzahl (optional mit „-“) oder einen
+                Kanalnamen beginnend mit „@“ (5–64 Zeichen).
+              </p>
+            )}
+          </div>
+        )}
         <label
           htmlFor="notifications-on-download-failed"
           className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
@@ -186,13 +241,15 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
             onClick={() =>
               void handleSave([
                 "notifications.format",
+                "notifications.telegramChatId",
                 "notifications.onDownloadFailed",
                 "notifications.onSyncFailed",
                 "notifications.onExpiringSoon",
                 "notifications.expiringDays",
               ])
             }
-            aria-disabled={isSaving}
+            disabled={telegramChatIdFormError}
+            aria-disabled={isSaving || telegramChatIdFormError}
             aria-busy={isSaving}
           >
             {isSaving ? (

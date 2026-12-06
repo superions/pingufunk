@@ -1222,6 +1222,109 @@ for (const provider of backends) {
       clearSettingsCache();
     }
 
+    // F4.5: Extended webhook presets (Discord, Telegram & Pushover) via /api/settings and /api/notifications/test
+    {
+      const http = await import("node:http");
+      const settingsRoute = await import("../../src/app/api/settings/route");
+      const testWebhookRoute = await import("../../src/app/api/notifications/test/route");
+      const { clearSettingsCache } = await import("../../src/lib/settings");
+
+      const captured: Array<{ body: string; contentType: string | undefined }> = [];
+      const server = http.createServer((req, res) => {
+        const chunks: Buffer[] = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          captured.push({
+            body: Buffer.concat(chunks).toString("utf8"),
+            contentType: req.headers["content-type"],
+          });
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify({ ok: true }));
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const { port } = server.address() as { port: number };
+      const webhookUrl = `http://127.0.0.1:${port}/api/webhooks/123456/SecretToken`;
+
+      const postSettingsF45 = (body: Record<string, string>) =>
+        settingsRoute.POST(
+          new NextRequest("http://localhost/api/settings", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        );
+      const postWebhookTest = () =>
+        testWebhookRoute.POST(
+          new NextRequest("http://localhost/api/notifications/test", { method: "POST" })
+        );
+
+      try {
+        await prisma.config.deleteMany();
+        process.env.PINGUFUNK_WEBHOOK_URL = webhookUrl;
+        process.env.PINGUFUNK_WEBHOOK_TOKEN = "appToken123456:userKey987654";
+        clearSettingsCache();
+
+        const badChat = await postSettingsF45({
+          "notifications.format": "telegram",
+          "notifications.telegramChatId": "invalid chat!",
+        });
+        expect(badChat.status).toBe(400);
+
+        expect((await postSettingsF45({ "notifications.format": "discord" })).status).toBe(200);
+        const discordRes = await postWebhookTest();
+        expect(discordRes.status).toBe(200);
+        expect(await discordRes.json()).toMatchObject({ ok: true, format: "discord" });
+        expect(JSON.parse(captured[0].body).embeds[0].title).toContain("Pingufunk");
+
+        expect(
+          (
+            await postSettingsF45({
+              "notifications.format": "telegram",
+              "notifications.telegramChatId": "",
+            })
+          ).status
+        ).toBe(200);
+        const tgFailRes = await postWebhookTest();
+        expect(tgFailRes.status).toBe(400);
+        expect(captured).toHaveLength(1);
+
+        expect(
+          (
+            await postSettingsF45({
+              "notifications.format": "telegram",
+              "notifications.telegramChatId": "-1001234567890",
+            })
+          ).status
+        ).toBe(200);
+        const tgOkRes = await postWebhookTest();
+        expect(tgOkRes.status).toBe(200);
+        expect(JSON.parse(captured[1].body)).toMatchObject({ chat_id: "-1001234567890" });
+
+        expect((await postSettingsF45({ "notifications.format": "pushover" })).status).toBe(200);
+        const poOkRes = await postWebhookTest();
+        expect(poOkRes.status).toBe(200);
+        expect(JSON.parse(captured[2].body)).toMatchObject({
+          token: "appToken123456",
+          user: "userKey987654",
+          priority: -1,
+        });
+
+        process.env.PINGUFUNK_WEBHOOK_TOKEN = "not-a-pair";
+        const poFailRes = await postWebhookTest();
+        expect(poFailRes.status).toBe(400);
+        expect(captured).toHaveLength(3);
+      } finally {
+        delete process.env.PINGUFUNK_WEBHOOK_URL;
+        delete process.env.PINGUFUNK_WEBHOOK_TOKEN;
+        clearSettingsCache();
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        });
+      }
+    }
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();

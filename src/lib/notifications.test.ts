@@ -6,7 +6,10 @@ import {
   getWebhookConfig,
   getWebhookStatus,
   sendWebhookNotification,
+  type NotificationFormat,
+  type NotificationPayload,
 } from "./notifications";
+import { redactText } from "./logger";
 
 interface CapturedRequest {
   method: string | undefined;
@@ -188,5 +191,169 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
       severity: "error",
       details: { source: "radarr", consecutiveFailures: 3 },
     });
+  });
+
+  it("delivers all 6 formats across all 4 events to a local mock receiver and blocks 3xx redirects for every preset (F4.5)", async () => {
+    const received: CapturedRequest[] = [];
+    const receiver = await startMockReceiver((req, body, res) => {
+      received.push({ method: req.method, url: req.url, headers: req.headers, body });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    closers.push(receiver.close);
+
+    process.env.PINGUFUNK_WEBHOOK_URL = receiver.url;
+    process.env.PINGUFUNK_WEBHOOK_TOKEN = "appToken123456:userKey987654";
+
+    const events: NotificationPayload[] = [
+      {
+        event: "download.failed",
+        title: "Download fehlgeschlagen: Tatort",
+        message:
+          "Ursache: HTTP 404 bei https://api.telegram.org/bot123456:AAFakeSecretBotTokenValue123456789/sendMessage",
+        severity: "error",
+        details: { category: "tv", source: "ard" },
+      },
+      {
+        event: "inventory.expiring",
+        title: "Mediathek-Ablauf: Doku",
+        message: "Läuft in 2 Tagen aus",
+        severity: "warning",
+        details: { remainingDays: 2 },
+      },
+      {
+        event: "sync.failed",
+        title: "Sync-Störung: Sonarr",
+        message: "3× in Folge fehlgeschlagen",
+        severity: "error",
+        details: { source: "sonarr", consecutiveFailures: 3 },
+      },
+      {
+        event: "notification.test",
+        title: "Pingufunk Test",
+        message: "Alles ok",
+        severity: "info",
+        details: { test: true },
+      },
+    ];
+    const formats: NotificationFormat[] = [
+      "generic",
+      "ntfy",
+      "gotify",
+      "discord",
+      "telegram",
+      "pushover",
+    ];
+
+    for (const format of formats) {
+      for (const payload of events) {
+        const res = await sendWebhookNotification(payload, {
+          format,
+          telegramChatId: "-1001234567890",
+        });
+        expect(res.ok).toBe(true);
+        expect(res.format).toBe(format);
+      }
+    }
+    expect(received).toHaveLength(24);
+
+    // Discord embeds (indices 12..15): color-coded + fields + redacted Telegram token
+    const discordErr = JSON.parse(received[12].body);
+    expect(discordErr.embeds).toHaveLength(1);
+    expect(discordErr.embeds[0].color).toBe(0xdc2626);
+    expect(discordErr.embeds[0].description).not.toContain("AAFakeSecretBotTokenValue123456789");
+    expect(discordErr.embeds[0].fields).toContainEqual({
+      name: "category",
+      value: "tv",
+      inline: true,
+    });
+    expect(JSON.parse(received[13].body).embeds[0].color).toBe(0xd97706);
+    expect(JSON.parse(received[15].body).embeds[0].color).toBe(0x2563eb);
+
+    // Telegram sendMessage (indices 16..19): chat_id + text
+    const tgErr = JSON.parse(received[16].body);
+    expect(tgErr.chat_id).toBe("-1001234567890");
+    expect(tgErr.text).toContain("Download fehlgeschlagen: Tatort");
+    expect(tgErr.text).not.toContain("AAFakeSecretBotTokenValue123456789");
+
+    // Pushover messages.json (indices 20..23): token + user + severity->priority (-1/0/1)
+    const poErr = JSON.parse(received[20].body);
+    expect(poErr).toMatchObject({ token: "appToken123456", user: "userKey987654", priority: 1 });
+    expect(JSON.parse(received[21].body).priority).toBe(0);
+    expect(JSON.parse(received[23].body).priority).toBe(-1);
+
+    // Redirect blocking holds for every format (discord, telegram, pushover, ...)
+    let redirectTargetHit = false;
+    const target = await startMockReceiver((_req, _body, res) => {
+      redirectTargetHit = true;
+      res.writeHead(200).end("ok");
+    });
+    closers.push(target.close);
+    const redirector = await startMockReceiver((_req, _body, res) => {
+      res.writeHead(302, { Location: target.url }).end();
+    });
+    closers.push(redirector.close);
+    process.env.PINGUFUNK_WEBHOOK_URL = redirector.url;
+
+    for (const format of formats) {
+      const blocked = await sendWebhookNotification(events[3], {
+        format,
+        telegramChatId: "@pingufunk_channel",
+      });
+      expect(blocked.ok).toBe(false);
+      expect(blocked.error?.toLowerCase()).toContain("redirect");
+    }
+    expect(redirectTargetHit).toBe(false);
+  });
+
+  it("fails closed before fetch on missing/invalid Telegram chat_id or Pushover token pair and redacts webhook paths (F4.5)", async () => {
+    let fetchHits = 0;
+    const receiver = await startMockReceiver((_req, _body, res) => {
+      fetchHits += 1;
+      res.writeHead(200).end("ok");
+    });
+    closers.push(receiver.close);
+    process.env.PINGUFUNK_WEBHOOK_URL = receiver.url;
+
+    const payload: NotificationPayload = {
+      event: "notification.test",
+      title: "Test",
+      message: "Check",
+      severity: "info",
+    };
+
+    // Telegram without chat_id or with malformed chat_id -> zero network calls
+    const tgMissing = await sendWebhookNotification(payload, {
+      format: "telegram",
+      telegramChatId: "",
+    });
+    expect(tgMissing.ok).toBe(false);
+    const tgInvalid = await sendWebhookNotification(payload, {
+      format: "telegram",
+      telegramChatId: "not valid!",
+    });
+    expect(tgInvalid.ok).toBe(false);
+
+    // Pushover without token or with malformed pair -> zero network calls
+    delete process.env.PINGUFUNK_WEBHOOK_TOKEN;
+    const poMissing = await sendWebhookNotification(payload, { format: "pushover" });
+    expect(poMissing.ok).toBe(false);
+    process.env.PINGUFUNK_WEBHOOK_TOKEN = "single-token-without-colon";
+    const poMalformed = await sendWebhookNotification(payload, { format: "pushover" });
+    expect(poMalformed.ok).toBe(false);
+    expect(fetchHits).toBe(0);
+
+    // Logger redactText masks Telegram /bot<id>:<secret> and Discord /api/webhooks/<id>/<token> paths
+    const tgLeaked = redactText(
+      "POST https://api.telegram.org/bot987654321:AAFakeSecretBotToken_0123456789/sendMessage failed"
+    );
+    expect(tgLeaked).not.toContain("987654321:AAFakeSecretBotToken_0123456789");
+    expect(tgLeaked).toContain("/bot[REDACTED]/sendMessage");
+
+    const discordLeaked = redactText(
+      "POST https://discord.com/api/webhooks/123456789012345678/Secret_Discord-WebhookToken999 failed"
+    );
+    expect(discordLeaked).not.toContain("Secret_Discord-WebhookToken999");
+    expect(discordLeaked).toContain("/api/webhooks/123456789012345678/[REDACTED]");
   });
 });

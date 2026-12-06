@@ -195,4 +195,45 @@ describe("config-backup (pingufunk_config_v1)", () => {
       }).ok
     ).toBe(false);
   });
+
+  it("roundtrips extended webhook formats and notifications.telegramChatId and rejects malformed chat IDs (F4.5)", () => {
+    const exported = buildConfigBackupExport({
+      configRows: [
+        { key: "notifications.format", value: "telegram" },
+        { key: "notifications.telegramChatId", value: "-1001234567890" },
+      ],
+      rulesets: [],
+    });
+    const parsed = parseConfigBackup(exported);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.data.settings).toEqual({
+        "notifications.format": "telegram",
+        "notifications.telegramChatId": "-1001234567890",
+      });
+    }
+
+    expect(
+      parseConfigBackup({
+        ...exported,
+        settings: {
+          "notifications.format": "pushover",
+          "notifications.telegramChatId": "@pingufunk_alerts",
+        },
+      }).ok
+    ).toBe(true);
+
+    expect(
+      parseConfigBackup({
+        ...exported,
+        settings: { "notifications.telegramChatId": "invalid chat id" },
+      }).ok
+    ).toBe(false);
+    expect(
+      parseConfigBackup({
+        ...exported,
+        settings: { "notifications.telegramChatId": "@ab" },
+      }).ok
+    ).toBe(false);
+  });
 });

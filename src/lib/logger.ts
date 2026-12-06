@@ -17,6 +17,10 @@ const BEARER_PATTERN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 const URL_USERINFO_PATTERN =
   /\b((?:https?|postgres(?:ql)?(?:\+[a-z0-9]+)?|socks5h?):\/\/)([^@/\s]+)@/gi;
 
+const TELEGRAM_BOT_PATH_PATTERN = /(\/bot)\d+:[A-Za-z0-9_-]{20,}/gi;
+
+const DISCORD_WEBHOOK_PATH_PATTERN = /(\/api\/webhooks\/\d+\/)[A-Za-z0-9_-]+/gi;
+
 const MAX_REGISTERED_SECRETS = 64;
 const registeredSecrets = new Set<string>();
 
@@ -51,6 +55,8 @@ export function redactText(input: string): string {
     }
   }
   output = output.replace(URL_USERINFO_PATTERN, `$1${REDACTED}@`);
+  output = output.replace(TELEGRAM_BOT_PATH_PATTERN, `$1${REDACTED}`);
+  output = output.replace(DISCORD_WEBHOOK_PATH_PATTERN, `$1${REDACTED}`);
   output = output.replace(QUERY_SECRET_PATTERN, `$1${REDACTED}`);
   output = output.replace(HEADER_SECRET_PATTERN, `$1${REDACTED}`);
   output = output.replace(BEARER_PATTERN, `$1${REDACTED}`);

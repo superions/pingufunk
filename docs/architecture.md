@@ -193,16 +193,22 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 - **Optionale SSRF-geschützte Benachrichtigungs-Webhooks (`src/lib/notifications.ts`, `src/lib/notification-formats.ts`):**
   Ziel-URL und optionales Token ausschließlich serverseitig über
   `PINGUFUNK_WEBHOOK_URL_FILE` (oder `PINGUFUNK_WEBHOOK_URL`) und
-  `PINGUFUNK_WEBHOOK_TOKEN_FILE`. Unterstützt `generic` (JSON), `ntfy` und
-  `gotify` (konfigurierbar über `NotificationsSettingsCard` auf `/settings`) mit
-  striktem 5-s-Timeout, `redirect: "error"` (keine 3xx-Weiterleitungen) und
-  automatischer Secret-Redaktion. Feuert optional und rauschfrei bei dauerhaft
-  fehlgeschlagenen Downloads (`download.failed`), bei wiederholten Katalog-,
-  Sonarr- oder Radarr-Sync-Störungen (`sync.failed`, ab ≥ 3 aufeinanderfolgenden
-  Fehlern, tagesweise pro Quelle dedupliziert, ohne URLs/API-Keys) sowie
-  (dedupliziert über `Config["internal.notifications.sent"]`) bei bald
-  ablaufenden überwachten Titeln, inkl. manuellem Test über
-  `POST /api/notifications/test`.
+  `PINGUFUNK_WEBHOOK_TOKEN_FILE`. Unterstützt `generic` (JSON), `ntfy`,
+  `gotify`, `discord` (farbcodierte `embeds`), `telegram` (`sendMessage` mit
+  nicht-geheimer `notifications.telegramChatId`, Bot-Token strikt in
+  `PINGUFUNK_WEBHOOK_URL_FILE`) und `pushover` (`messages.json` mit
+  `<app_token>:<user_key>` in `PINGUFUNK_WEBHOOK_TOKEN_FILE`) über
+  `NotificationsSettingsCard` auf `/settings` mit striktem 5-s-Timeout,
+  `redirect: "error"` (keine 3xx-Weiterleitungen), Pre-Fetch-Fail-Closed bei
+  fehlender `chat_id` bzw. ungültigem Pushover-Paar und automatischer
+  Secret-Redaktion (inkl. Telegram-`/bot<id>:<secret>`- und
+  Discord-`/api/webhooks/<id>/<token>`-Pfaden in `src/lib/logger.ts`). Feuert
+  optional und rauschfrei bei dauerhaft fehlgeschlagenen Downloads
+  (`download.failed`), bei wiederholten Katalog-, Sonarr- oder Radarr-Sync-Störungen
+  (`sync.failed`, ab ≥ 3 aufeinanderfolgenden Fehlern, tagesweise pro Quelle
+  dedupliziert, ohne URLs/API-Keys) sowie (dedupliziert über
+  `Config["internal.notifications.sent"]`) bei bald ablaufenden überwachten
+  Titeln, inkl. manuellem Test über `POST /api/notifications/test`.
 
 ## Worker-Ownership, Readiness & Einstellungen
 
