@@ -334,7 +334,7 @@ strukturierte Untertitel, Geoblock-/Sperrflags, HLS-Auflösung/Bitrate,
     `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`.
 
-- [ ] **F1.4 — ARTE-Sendermodul: HLS-Faktenparität (`bandwidthBps`, `subtitleLanguages`) & Entfernung der toten `mediathekviewweb.de`-Altlast.**
+- [x] **F1.4 — ARTE-Sendermodul: HLS-Faktenparität (`bandwidthBps`, `subtitleLanguages`) & Entfernung der toten `mediathekviewweb.de`-Altlast.** _(Umgesetzt: `src/sources/arte/{hls,index,player}.ts`, `src/sources/sources.test.ts`, `docs/providers.md`; 0 `@/lib/mediathek-client`-Importe unter `src/sources/**`, 0 Knip-Findings, `pf check` und `fast`/`contract` grün.)_
 
   - **Voraussetzung:** keine (sofort parallel startbar).
   - **Owner:** `src/sources/arte/hls.ts`, `src/sources/arte/index.ts`,

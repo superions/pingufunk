@@ -3,7 +3,8 @@ import { getStreamHeight } from "@/lib/stream-url";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
-import { normalizeLanguageIso639_2 } from "@/lib/languages";
+import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
+import type { SourceSubtitleTrack } from "../types";
 
 const VIDEO_ID_PATTERN = /^\d{6}-\d{3}-[AF]$/;
 
@@ -195,12 +196,51 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
       videoUrl: variant.uri,
       width: variant.width!,
       height: variant.height!,
+      bandwidthBps: variant.averageBandwidth ?? variant.bandwidth,
     }))
     .sort(
-      (a, b) => b.height - a.height || b.width - a.width || a.videoUrl.localeCompare(b.videoUrl)
+      (a, b) =>
+        b.height - a.height ||
+        b.width - a.width ||
+        (b.bandwidthBps ?? 0) - (a.bandwidthBps ?? 0) ||
+        a.videoUrl.localeCompare(b.videoUrl)
     );
 
   if (!videos.length) throw Error("ARTE video rendition unavailable");
+
+  const subtitleLanguageSet = new Set<string>();
+  const hohSubtitleLanguages = new Set<string>();
+  const subtitleTracks: SourceSubtitleTrack[] = [];
+  const seenSubtitleUris = new Set<string>();
+  for (const sub of manifest.subtitleTracks) {
+    const rawLang = sub.language?.trim().toLowerCase();
+    const iso1 =
+      rawLang && !["und", "unknown", "zxx", "mul"].includes(rawLang)
+        ? normalizeLanguageIso639_1(rawLang)
+        : null;
+    if (iso1 && iso1 !== "und" && iso1 !== "multi") {
+      subtitleLanguageSet.add(iso1);
+    }
+    const hearingImpaired =
+      sub.transcribesSpokenDialog ||
+      sub.describesMusicAndSound ||
+      /hoh|sdh|h[öo]rgesch[äa]digt|sourd|malentendant/i.test(sub.name);
+    if (hearingImpaired && iso1 && iso1 !== "und" && iso1 !== "multi") {
+      hohSubtitleLanguages.add(iso1);
+    }
+    if (sub.uri && !seenSubtitleUris.has(sub.uri)) {
+      seenSubtitleUris.add(sub.uri);
+      const iso2 = (iso1 ? normalizeLanguageIso639_2(iso1) : null) ?? "deu";
+      subtitleTracks.push({
+        url: sub.uri,
+        language: iso2,
+        format: "hls",
+        ...(hearingImpaired ? { hearingImpaired: true } : {}),
+        ...(sub.forced ? { forced: true } : {}),
+        ...(sub.name ? { label: sub.name } : {}),
+      });
+    }
+  }
   const audioMeta = arteHlsAudioMetadata(
     chosenAudio.language ?? undefined,
     chosenAudio.characteristics.join(",")
@@ -240,6 +280,9 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
     audioUrl,
     originalVersion: audioMeta.originalVersion,
     clearSpeech: isClearSpeech(chosenAudio),
+    subtitleLanguages: [...subtitleLanguageSet],
+    hohSubtitleLanguages: [...hohSubtitleLanguages],
+    subtitleTracks,
     ...(secondaryCandidate?.uri && secondaryLang2
       ? {
           secondaryAudio: {

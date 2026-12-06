@@ -239,7 +239,9 @@ it("handles ARTE LANGUAGE='de' over voa-deu, VA-STA without SUBBED, multi-track 
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch 5.1",DEFAULT=NO,CHARACTERISTICS="tv.arte.audio.version.va-deu",URI="https://media.arte-edge.example/de-51.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="fr",NAME="Français AD",CHARACTERISTICS="tv.arte.audio.version.vfaud-fra,public.accessibility.describes-video",URI="https://media.arte-edge.example/fr-ad.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="fr",NAME="Français (OV)",CHARACTERISTICS="tv.arte.audio.version.vof-fra",URI="https://media.arte-edge.example/fr-ov.m3u8"
-#EXT-X-STREAM-INF:CODECS="hvc1.1.6.L120.90,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="aud"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="de",NAME="Deutsch (HoH)",CHARACTERISTICS="public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound",URI="https://media.arte-edge.example/sub-de.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="fr",NAME="Français",URI="https://media.arte-edge.example/sub-fr.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=6800000,AVERAGE-BANDWIDTH=5900000,CODECS="hvc1.1.6.L120.90,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="aud",SUBTITLES="subs"
 https://media.arte-edge.example/video-1080.m3u8
 `;
   const parsed = parseArteHls(manifest, master);
@@ -248,14 +250,57 @@ https://media.arte-edge.example/video-1080.m3u8
     audioUrl: "https://media.arte-edge.example/de-stereo.m3u8",
     width: 1920,
     height: 1080,
+    bandwidthBps: 5_900_000,
     originalVersion: false,
     clearSpeech: false,
+    subtitleLanguages: ["de", "fr"],
+    hohSubtitleLanguages: ["de"],
     secondaryAudio: {
       url: "https://media.arte-edge.example/fr-ov.m3u8",
       language: "fra",
       title: "Français (OV)",
     },
   });
+  expect(parsed.subtitleTracks).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        url: "https://media.arte-edge.example/sub-de.m3u8",
+        language: "deu",
+        format: "hls",
+        hearingImpaired: true,
+      }),
+    ])
+  );
+
+  // 3b. F1.4: arteSource.enrich & enrichRenditions forward bandwidthBps, subtitleLanguages and direct url_subtitle with 0 extra HTTP requests
+  const directVtt = "https://media.arte-edge.example/sub-de.vtt";
+  const fetchHls = vi.fn<typeof globalThis.fetch>(
+    async () => new Response(manifest, { status: 200 })
+  );
+  vi.stubGlobal("fetch", fetchHls);
+  const arteHlsItem = makeItem({
+    channel: "ARTE.DE",
+    url_website: "https://www.arte.tv/de/videos/123456-001-A/example/",
+    url_video_hd: master,
+    url_video: "",
+    url_video_low: "",
+    url_subtitle: directVtt,
+  });
+  const hlsRenditions = await arteSource.enrichRenditions!(arteHlsItem, {
+    budget: new HttpRequestBudget(4, 5_000),
+  });
+  expect(fetchHls).toHaveBeenCalledTimes(1);
+  expect(hlsRenditions).toHaveLength(1);
+  expect(hlsRenditions![0]).toMatchObject({
+    audioLanguage: "de",
+    bandwidthBps: 5_900_000,
+    subtitleLanguage: "de",
+    subtitleLanguages: ["de", "fr"],
+    sourceSubtitleTracks: [
+      { url: directVtt, language: "deu", format: "vtt", hearingImpaired: true },
+    ],
+  });
+  expect(hlsRenditions![0].sourceSubtitleTracks?.some((t) => t.url.endsWith(".m3u8"))).toBe(false);
 
   // 4. 404 returns null cleanly
   vi.stubGlobal(

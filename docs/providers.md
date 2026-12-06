@@ -41,8 +41,11 @@ Treffer unberührt weiterlaufen.
    mehrspur-tolerant (Standard > Klare Sprache, AD ausgeschlossen; bei
    aktivem `download.includeOriginalAudio` optionale fremdsprachige
    Originalton-Zweitspur für Dual-Audio-MKV, niemals AD), keine
-   Akamai-Host-Allowlist und keine `avc1.`-Verengung. Der alte HbbTV-OPA-v3-Pfad
-   entfällt.
+   Akamai-Host-Allowlist und keine `avc1.`-Verengung. Liefert ohne Zusatz-Request
+   `bandwidthBps`, `subtitleLanguages` (inkl. HoH-Metadaten) sowie direkte
+   Filmlisten-Untertitel (`url_subtitle`, ohne `.m3u8`-Weiterleitung an den
+   SRT-Konverter). Der alte HbbTV-OPA-v3-Pfad und `findArteCatalogueEditions`
+   (`mediathekviewweb.de`) sind vollständig entfernt.
 4. **`src/sources/srf/`:** Öffentliches `SourceEnrichment` (`validTo`,
    `blockReason`, direkte `VTT`/`TTML`-Untertitel aus `subtitleList` inkl.
    HLS-HoH-Abgleich, `1920×1080`-HLS-Auflösung und `bandwidthBps`) sowie

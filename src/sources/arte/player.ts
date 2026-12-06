@@ -8,7 +8,6 @@ import {
 } from "@/lib/content-dates";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { stableUrlIdentity } from "@/lib/language-editions";
-import { queryMediathekView, MEDIATHEK_VIEW_MAX_PAGE_SIZE } from "@/lib/mediathek-client";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { mediaSourceIdentity } from "../enrichment-store";
 import type { ApiResultItem, TvdbData } from "@/types";
@@ -180,31 +179,4 @@ export async function resolveArteSeriesEditions(
   } catch {
     return null;
   }
-}
-
-/** Query supplementary ARTE titles for shared-topic series when catalogue rows are French-only. */
-export async function findArteCatalogueEditions(
-  items: ApiResultItem[],
-  budget: HttpRequestBudget
-): Promise<ApiResultItem[] | null> {
-  const needsLookup = items.filter((item) => {
-    const id = arteVideoId(item.url_website);
-    return id && isSharedSeriesTopic(item.topic) && /\/fr\/videos\//i.test(item.url_website);
-  });
-  if (!needsLookup.length) return items;
-  const titles = [...new Set(needsLookup.map((item) => item.title.trim()).filter(Boolean))].slice(
-    0,
-    5
-  );
-  const extra: ApiResultItem[] = [];
-  for (const title of titles) {
-    const page = await queryMediathekView(
-      [{ fields: ["title"], query: title }],
-      MEDIATHEK_VIEW_MAX_PAGE_SIZE,
-      { requestBudget: budget }
-    );
-    if (page === null) return null;
-    extra.push(...page);
-  }
-  return [...items, ...extra];
 }

@@ -1,7 +1,14 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
-import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import type {
+  ResolvedStream,
+  SourceEnrichmentContext,
+  SourceFacts,
+  SourceModule,
+  SourceSubtitleFormat,
+  SourceSubtitleTrack,
+} from "../types";
 import { mediaSourceIdentity } from "../enrichment-store";
 import {
   arteHlsAudioMetadata,
@@ -13,15 +20,12 @@ import {
   parseArteVersion,
   resolveArteHls,
 } from "./hls";
-import {
-  artePlayerSchema as playerSchema,
-  findArteCatalogueEditions,
-  resolveArteSeriesEditions,
-} from "./player";
+import { artePlayerSchema as playerSchema, resolveArteSeriesEditions } from "./player";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { stableUrlIdentity } from "@/lib/language-editions";
+import { normalizeLanguageIso639_1 } from "@/lib/languages";
 
 export {
   arteVideoId,
@@ -33,8 +37,70 @@ export {
   parseArteHls,
   resolveArteHls,
   resolveArteSeriesEditions,
-  findArteCatalogueEditions,
 };
+
+function isSafeDirectSubtitleUrl(raw: string): boolean {
+  if (!raw || /\s/.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !/\.m3u8$/i.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function inferDirectSubtitleFormat(url: string): SourceSubtitleFormat {
+  const lower = url.toLowerCase();
+  if (lower.includes(".vtt")) return "vtt";
+  if (lower.includes(".srt")) return "srt";
+  if (lower.includes(".ttml") || lower.includes("ttml")) return "ttml";
+  return "xml";
+}
+
+function extractDirectArteSubtitle(
+  item: ApiResultItem,
+  hohLanguages: string[] = []
+): SourceSubtitleTrack[] {
+  const url = item.url_subtitle?.trim();
+  if (!url || !isSafeDirectSubtitleUrl(url)) return [];
+  const hearingImpaired = hohLanguages.includes("de");
+  return [
+    {
+      url,
+      language: "deu",
+      format: inferDirectSubtitleFormat(url),
+      ...(hearingImpaired ? { hearingImpaired: true } : {}),
+    },
+  ];
+}
+
+function mergeSubtitleLanguages(
+  declared: string[],
+  directTracks: SourceSubtitleTrack[],
+  extraSingle?: string | null
+): string[] {
+  const set = new Set<string>();
+  for (const lang of declared) {
+    const iso1 = normalizeLanguageIso639_1(lang);
+    if (iso1 && iso1 !== "und" && iso1 !== "multi") set.add(iso1);
+  }
+  for (const track of directTracks) {
+    const iso1 = normalizeLanguageIso639_1(track.language);
+    if (iso1 && iso1 !== "und" && iso1 !== "multi") set.add(iso1);
+  }
+  if (extraSingle) {
+    const iso1 = normalizeLanguageIso639_1(extraSingle);
+    if (iso1 && iso1 !== "und" && iso1 !== "multi") set.add(iso1);
+  }
+  return [...set];
+}
 
 export const arteSource: SourceModule = {
   id: "arte",
@@ -53,9 +119,21 @@ export const arteSource: SourceModule = {
     if (hlsUrl) {
       const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
       const parsed = await resolveArteHls(hlsUrl, budget, ctx.signal);
+      const directSubtitles = extractDirectArteSubtitle(item, parsed.hohSubtitleLanguages);
+      const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, directSubtitles);
+      const extraPayload: Record<string, unknown> = {};
+      if (parsed.bandwidthBps && parsed.bandwidthBps > 0) {
+        extraPayload.bandwidthBps = parsed.bandwidthBps;
+      }
+      if (directSubtitles.length > 0) {
+        extraPayload.subtitleTracks = directSubtitles;
+      }
       return {
         sourceModule: "arte",
         audioLanguage: "de",
+        ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
+        ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+        ...(directSubtitles.length > 0 ? { subtitleTracks: directSubtitles } : {}),
         originalVersion: parsed.originalVersion,
         audioDescription: false,
         signLanguage: false,
@@ -64,6 +142,9 @@ export const arteSource: SourceModule = {
         height: parsed.height,
         videoDimensions: [{ url: hlsUrl, width: parsed.width, height: parsed.height }],
         arteVerifiedVideoId: id ?? undefined,
+        ...(Object.keys(extraPayload).length > 0
+          ? { extraJson: JSON.stringify(extraPayload) }
+          : {}),
         status: "ok",
       };
     }
@@ -177,11 +258,27 @@ export const arteSource: SourceModule = {
     if (activeSlots.some((slot) => isArteHls(item[slot], id) || isArteProgressiveUrl(item[slot]))) {
       const facts = await arteSource.enrich(item, ctx);
       if (!facts) return null;
+      let bandwidthBps: number | undefined;
+      if (facts.extraJson) {
+        try {
+          const parsedExtra = JSON.parse(facts.extraJson) as { bandwidthBps?: unknown };
+          if (typeof parsedExtra.bandwidthBps === "number" && parsedExtra.bandwidthBps > 0) {
+            bandwidthBps = parsedExtra.bandwidthBps;
+          }
+        } catch {
+          bandwidthBps = undefined;
+        }
+      }
       return [
         {
           ...item,
           ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
           ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
+          ...(facts.subtitleLanguages?.length
+            ? { subtitleLanguages: facts.subtitleLanguages }
+            : {}),
+          ...(facts.subtitleTracks?.length ? { sourceSubtitleTracks: facts.subtitleTracks } : {}),
+          ...(bandwidthBps ? { bandwidthBps } : {}),
           ...(facts.originalVersion !== undefined
             ? { originalVersion: facts.originalVersion }
             : {}),
@@ -310,6 +407,7 @@ export const arteSource: SourceModule = {
       originalVersion: resolved.originalVersion,
       clearSpeech: resolved.clearSpeech,
       ...(resolved.secondaryAudio ? { secondaryAudio: resolved.secondaryAudio } : {}),
+      ...(resolved.subtitleTracks.length > 0 ? { subtitleTracks: resolved.subtitleTracks } : {}),
     };
   },
   async isEnabled() {
