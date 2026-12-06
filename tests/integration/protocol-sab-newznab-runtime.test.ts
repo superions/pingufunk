@@ -1043,5 +1043,144 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
 
       await resetCatalogueStore();
     }, 30_000);
+
+    it(`hydrates zero-latency SourceEnrichment facts and enforces channel filter validation on /api/search on ${provider}`, async () => {
+      const { prisma } = await setupRuntime(provider);
+      await prisma.config.upsert({
+        where: { key: "provider.orf.enabled" },
+        create: { key: "provider.orf.enabled", value: "true" },
+        update: { value: "true" },
+      });
+      const { clearSettingsCache } = await import("@/lib/settings");
+      clearSettingsCache();
+      const { getCatalogueStore, resetCatalogueStore } = await import("@/catalogue/store");
+      const { saveStoredEnrichment, clearEnrichmentMemoryState } =
+        await import("@/sources/enrichment-store");
+      clearEnrichmentMemoryState();
+      const { GET: searchGet } = await import("@/app/api/search/route");
+
+      const zdfUrl = "https://cdn.example.invalid/zdf/search-doku-1080.mp4";
+      const orfUrl = "https://cdn.example.invalid/orf/search-doku-720.m3u8";
+      const inFourDays = new Date(Date.now() + 4 * 86_400_000);
+
+      await getCatalogueStore().replaceAll(
+        [
+          {
+            id: "search-zdf-1",
+            channel: "ZDF",
+            topic: "Alpenblick",
+            title: "Alpenblick Folge 1",
+            description: "ZDF Doku",
+            duration: 2700,
+            size: 500_000_000,
+            broadcastAt: 1_760_000_200,
+            catalogueUpdatedAt: 1_760_000_200,
+            urlWebsite: "https://www.zdf.de/video/alpenblick-1",
+            urlVideo: zdfUrl,
+            urlVideoHd: zdfUrl,
+            urlVideoLow: "",
+            urlSubtitle: "",
+            isNew: true,
+          },
+          {
+            id: "search-orf-1",
+            channel: "ORF",
+            topic: "Alpenblick",
+            title: "Alpenblick Spezial",
+            description: "ORF Doku",
+            duration: 2700,
+            size: 0,
+            broadcastAt: 1_760_000_100,
+            catalogueUpdatedAt: 1_760_000_100,
+            urlWebsite: "https://on.orf.at/video/14281001/alpenblick",
+            urlVideo: orfUrl,
+            urlVideoHd: orfUrl,
+            urlVideoLow: "",
+            urlSubtitle: "",
+            isNew: true,
+          },
+        ],
+        { syncedAt: new Date("2026-10-08T10:00:00Z") }
+      );
+
+      await saveStoredEnrichment(zdfUrl, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        subtitleLanguages: ["de", "fr"],
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: 1920,
+        height: 1080,
+        availableUntil: inFourDays,
+        status: "ok",
+      });
+      await saveStoredEnrichment(orfUrl, {
+        sourceModule: "orf",
+        audioLanguage: "de",
+        subtitleLanguages: ["de"],
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: 1280,
+        height: 720,
+        status: "ok",
+      });
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const allResp = await searchGet(new NextRequest("http://localhost/api/search?q=Alpenblick"));
+      expect(allResp.status).toBe(200);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      const allBody = (await allResp.json()) as {
+        channels: string[];
+        results: Array<{
+          channel: string;
+          resolution?: string;
+          audioLanguage?: string;
+          subtitleLanguages?: string[];
+          availableUntil?: string;
+        }>;
+      };
+      expect(allBody.channels).toEqual(["ORF", "ZDF"]);
+      expect(allBody.results).toHaveLength(2);
+      expect(allBody.results.find((r) => r.channel === "ZDF")).toMatchObject({
+        resolution: "1080p",
+        audioLanguage: "de",
+        subtitleLanguages: ["de", "fr"],
+        availableUntil: inFourDays.toISOString(),
+      });
+      expect(allBody.results.find((r) => r.channel === "ORF")).toMatchObject({
+        resolution: "720p",
+        audioLanguage: "de",
+        subtitleLanguages: ["de"],
+      });
+
+      // Exact channel filter keeps full channels[] list while narrowing results
+      const zdfOnly = await searchGet(
+        new NextRequest("http://localhost/api/search?q=Alpenblick&channel=ZDF")
+      );
+      expect(zdfOnly.status).toBe(200);
+      const zdfBody = (await zdfOnly.json()) as {
+        channels: string[];
+        results: Array<{ channel: string }>;
+      };
+      expect(zdfBody.channels).toEqual(["ORF", "ZDF"]);
+      expect(zdfBody.results.map((r) => r.channel)).toEqual(["ZDF"]);
+
+      // Invalid & duplicate channel params fail closed with HTTP 400
+      for (const badUrl of [
+        `http://localhost/api/search?q=Alpenblick&channel=${"A".repeat(65)}`,
+        "http://localhost/api/search?q=Alpenblick&channel=ZDF%0AEvil",
+        "http://localhost/api/search?q=Alpenblick&channel=ZDF&channel=ARD",
+      ]) {
+        const badResp = await searchGet(new NextRequest(badUrl));
+        expect(badResp.status).toBe(400);
+      }
+
+      fetchSpy.mockRestore();
+      await resetCatalogueStore();
+    }, 30_000);
   }
 });

@@ -7,8 +7,9 @@ import { type DecisionReport } from "@/lib/decision-diagnostics";
 import { rememberUiDiagnosis } from "@/lib/ui-diagnostics";
 
 /** UI transport only: matching and release authorship remain on the server. */
-export function useContentSearch<T>(type?: "all" | "movie" | "series") {
+export function useContentSearch<T>(type?: "all" | "movie" | "series", channel?: string) {
   const [results, setResults] = useState<T[]>([]);
+  const [channels, setChannels] = useState<string[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -18,11 +19,23 @@ export function useContentSearch<T>(type?: "all" | "movie" | "series") {
 
   useEffect(() => () => active.current?.abort(), []);
 
-  const search = async (query: string, overrideType?: "all" | "movie" | "series") => {
-    // Keyboard submissions must obey the same in-flight guard as the button.
-    if (!query.trim() || active.current) return;
+  const search = async (
+    query: string,
+    overrideType?: "all" | "movie" | "series",
+    overrideChannel?: string
+  ) => {
+    const isFilterChange = overrideType !== undefined || overrideChannel !== undefined;
+    // Keyboard submissions must obey the same in-flight guard as the button;
+    // explicit filter switches abort the stale request cleanly.
+    if (!query.trim()) return;
+    if (active.current) {
+      if (!isFilterChange) return;
+      active.current.abort();
+      active.current = null;
+    }
     if (query.trim().length < 2) {
       setResults([]);
+      setChannels([]);
       setCoverage(null);
       setDiagnostics(rememberUiDiagnosis(null));
       setError("Bitte mindestens zwei Zeichen für die Suche eingeben.");
@@ -38,8 +51,10 @@ export function useContentSearch<T>(type?: "all" | "movie" | "series") {
     setIsSearching(true);
     try {
       const effectiveType = overrideType ?? type;
+      const effectiveChannel = (overrideChannel ?? channel ?? "").trim();
       const params = new URLSearchParams({ q: query, limit: "50" });
       if (effectiveType && effectiveType !== "all") params.set("type", effectiveType);
+      if (effectiveChannel) params.set("channel", effectiveChannel);
       const response = await fetch(`/api/search?${params}`, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });
@@ -51,6 +66,11 @@ export function useContentSearch<T>(type?: "all" | "movie" | "series") {
       if (!confirmedCoverage) throw new Error("Invalid search coverage");
       if (!controller.signal.aborted) {
         setResults(data.results);
+        setChannels(
+          Array.isArray(data.channels)
+            ? data.channels.filter((entry: unknown): entry is string => typeof entry === "string")
+            : []
+        );
         setCoverage(confirmedCoverage);
       }
     } catch {
@@ -58,10 +78,10 @@ export function useContentSearch<T>(type?: "all" | "movie" | "series") {
         setError("Die Suche ist fehlgeschlagen. Bitte erneut versuchen.");
       }
     } finally {
-      active.current = null;
+      if (active.current === controller) active.current = null;
       if (!controller.signal.aborted) setIsSearching(false);
     }
   };
 
-  return { results, isSearching, submittedQuery, error, coverage, diagnostics, search };
+  return { results, channels, isSearching, submittedQuery, error, coverage, diagnostics, search };
 }

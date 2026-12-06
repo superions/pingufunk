@@ -81,6 +81,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        `src/app/shows/wanted-series-table.tsx`) und 1-Klick-Deep-Link
        (`matchExplainHref`) in den Dry-Run-Match-Debugger auf `/logs` sowie
        konsolidierte Navigation (`/movies` leitet schlank auf `/search?type=movies` um).
+     - Web-UI-Suche (`/search`, `/api/search`) hydriert gecachte
+       `SourceEnrichment`-Fakten (Auflösung, Ton-/Untertitelsprachen, Ablaufdatum)
+       rein lesend ohne externe Live-Abrufe, unterstützt einen validierten
+       `channel`-Filter inkl. `channels[]`-Übersicht und erlaubt eine explizite
+       Ziel-Kategorie-Auswahl für manuelle Downloads (`movies`/`tv`/`default` +
+       benutzerdefinierte Kategorien).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube}.ts`,

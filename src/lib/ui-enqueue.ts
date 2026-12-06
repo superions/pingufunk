@@ -3,10 +3,11 @@ import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "./enqueue-request";
 const STORAGE_KEY = "pingufunk.enqueue.v1";
 const CAPACITY = 64;
 const active = new Set<string>();
+const CATEGORY_KEY_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export interface UiEnqueueRequest {
   nzb: string;
   fingerprint: string;
-  category: "movie" | "tv" | "default";
+  category: string;
 }
 export class UiEnqueueError extends Error {}
 type Registry = Record<string, string>;
@@ -29,7 +30,7 @@ function load(storage: Storage): Registry {
     throw new UiEnqueueError("Gespeicherte Auftragsbestätigung ist ungültig. Queue prüfen.");
   for (const [key, intent] of Object.entries(value)) {
     if (
-      !/^[a-f\d]{64}:(movie|tv|default)$/.test(key) ||
+      !/^[a-f\d]{64}:[A-Za-z0-9._-]{1,64}$/.test(key) ||
       typeof intent !== "string" ||
       !/^[a-f\d-]{36}:\d{13}$/i.test(intent)
     )
@@ -58,6 +59,8 @@ export async function enqueueUiNzb(
 ): Promise<string> {
   if (!/^[a-f\d]{64}$/.test(request.fingerprint))
     throw new UiEnqueueError("Auftragsdaten fehlen. Bitte die Suche erneut laden.");
+  if (!CATEGORY_KEY_PATTERN.test(request.category))
+    throw new UiEnqueueError("Ungültige Ziel-Kategorie.");
   const identity = `${request.fingerprint}:${request.category}`;
   if (active.has(identity))
     throw new UiEnqueueError("Dieser Auftrag wartet bereits auf Bestätigung.");

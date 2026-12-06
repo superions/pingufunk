@@ -437,7 +437,7 @@ Bulk-Aktionen in der Download-History.
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`, `./scripts/pf build`.
 
-- [ ] **F2.2 — `/search`: Zero-Latency-`SourceEnrichment`-Badges, Sender-Filter & Ziel-Kategorie-Auswahl.**
+- [x] **F2.2 — `/search`: Zero-Latency-`SourceEnrichment`-Badges, Sender-Filter & Ziel-Kategorie-Auswahl.** _(Umgesetzt: `src/app/api/search/route.ts`, `src/hooks/use-content-search.ts`, `src/app/search/page.tsx`, `src/lib/ui-enqueue.ts`, `tests/integration/protocol-sab-newznab-runtime.test.ts`, `docs/architecture.md`; `pf check`, `fast`/`contract`, `database.postgresql`, `pf build` sowie Desktop-Visual-QA auf `/search` mit 0 Konsolen-/Netzwerkfehlern grün.)_
 
   - **Voraussetzung:** keine (profitiert direkt von `F1.1`–`F1.4`).
   - **Owner:** `src/app/api/search/route.ts`, `src/hooks/use-content-search.ts`,

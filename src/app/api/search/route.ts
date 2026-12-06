@@ -11,8 +11,14 @@ import {
 } from "@/orchestration/content-search";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { enrichSourceAudio } from "@/sources/registry";
+import {
+  getStoredEnrichments,
+  urlIdentityHash,
+  type StoredEnrichmentRow,
+} from "@/sources/enrichment-store";
+import { applyStoredFacts } from "@/sources/facts-hydration";
 import { arteVideoId } from "@/sources/arte";
-import { eligibleRenditionItem, selectRenditions } from "@/lib/rendition-quality";
+import { eligibleRenditionItem, resolutionBucket, selectRenditions } from "@/lib/rendition-quality";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
 import type { ApiResultItem, UiNzbDownloads, UiSearchCoverage } from "@/types";
 import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
@@ -33,24 +39,73 @@ export interface SearchResult extends CatalogueMetadata {
   url_website: string;
   category?: CategoryType;
   providerId?: SearchProviderId;
+  resolution?: string | null;
+  subtitleLanguages?: string[];
+  availableUntil?: string | null;
   nzbDownloads: UiNzbDownloads;
   nzbFingerprints: UiNzbDownloads;
 }
 
 const PROVIDERS = SEARCH_PROVIDER_IDS;
 const MAX_QUERY_LENGTH = 256;
+const MAX_CHANNEL_LENGTH = 64;
 const MAX_GUI_RESULTS = 100;
 
 const itemProvider = contentProviderForItem;
+
+function itemSlotUrls(item: ApiResultItem): string[] {
+  return [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
+}
+
+function resolveAvailableUntilIso(
+  item: ApiResultItem,
+  storedRow: StoredEnrichmentRow | undefined,
+  nowMs: number
+): string | null {
+  if (storedRow?.availableUntil) {
+    const t = storedRow.availableUntil.getTime();
+    if (Number.isFinite(t) && t > nowMs) return storedRow.availableUntil.toISOString();
+  }
+  if (
+    item.sourceAvailability?.state === "declared_rights" &&
+    item.sourceAvailability.endsAt !== null
+  ) {
+    const t = item.sourceAvailability.endsAt * 1000;
+    if (Number.isFinite(t) && t > nowMs) return new Date(t).toISOString();
+  }
+  return null;
+}
+
+function resolveItemResolution(
+  item: ApiResultItem,
+  storedRow: StoredEnrichmentRow | undefined
+): string | null {
+  const dim = item.sourceVideoDimensions?.[0];
+  const width = dim?.width ?? storedRow?.width ?? null;
+  const height = dim?.height ?? storedRow?.height ?? null;
+  if (!width || !height) return null;
+  const bucket = resolutionBucket(width, height);
+  return bucket && bucket !== "UNKNOWN" ? bucket : null;
+}
 
 function searchResult(
   item: ApiResultItem,
   hlsEnabled: boolean,
   providerForm: boolean,
+  storedRow: StoredEnrichmentRow | undefined,
+  nowMs: number,
   category?: CategoryType
 ): SearchResult {
   const defaultId = `${item.channel}-${item.topic}-${item.title}-${item.filmlisteTimestamp}`;
   const nzbDownloads = createUiNzbDownloads(item, hlsEnabled);
+  const resolution = resolveItemResolution(item, storedRow);
+  const availableUntil = resolveAvailableUntilIso(item, storedRow, nowMs);
+  const subtitleLanguages =
+    item.subtitleLanguages && item.subtitleLanguages.length > 0
+      ? [...new Set(item.subtitleLanguages)]
+      : item.subtitleLanguage
+        ? [item.subtitleLanguage]
+        : undefined;
   return {
     // The two shipped forms retain their IDs; neither source-row hashes nor
     // better rendition facts manufacture a new GUI identity.
@@ -67,6 +122,9 @@ function searchResult(
     url_video_low: item.url_video_low,
     url_website: item.url_website,
     ...catalogueMetadata(item),
+    ...(resolution ? { resolution } : {}),
+    ...(subtitleLanguages ? { subtitleLanguages } : {}),
+    ...(availableUntil ? { availableUntil } : {}),
     category,
     ...(providerForm ? { providerId: itemProvider(item) } : {}),
     nzbDownloads,
@@ -95,14 +153,20 @@ async function handleSearchRequest(request: NextRequest) {
   const type = params.get("type");
   const provider = params.get("provider");
   const rawProviders = params.get("providers");
+  const rawChannel = params.get("channel");
+  const channelFilter = rawChannel?.trim() ?? "";
   if (!q || q.length < 2) {
     recordDecision("request", "request_invalid", "conflicting");
-    return NextResponse.json({ results: [], error: "Query too short" });
+    return NextResponse.json({ results: [], channels: [], error: "Query too short" });
   }
   if (
     q.length > MAX_QUERY_LENGTH ||
     /[\x00-\x1f\x7f]/.test(params.get("q") ?? "") ||
-    ["q", "limit", "type", "provider", "providers"].some((key) => params.getAll(key).length > 1) ||
+    (rawChannel !== null &&
+      (rawChannel.length > MAX_CHANNEL_LENGTH || /[\x00-\x1f\x7f]/.test(rawChannel))) ||
+    ["q", "limit", "type", "provider", "providers", "channel"].some(
+      (key) => params.getAll(key).length > 1
+    ) ||
     !/^\d{1,3}$/.test(rawLimit) ||
     Number(rawLimit) < 1 ||
     Number(rawLimit) > MAX_GUI_RESULTS ||
@@ -111,7 +175,10 @@ async function handleSearchRequest(request: NextRequest) {
     (rawProviders !== null && rawProviders !== "true" && rawProviders !== "false")
   ) {
     recordDecision("request", "request_invalid", "conflicting");
-    return NextResponse.json({ results: [], error: "Invalid search parameters" }, { status: 400 });
+    return NextResponse.json(
+      { results: [], channels: [], error: "Invalid search parameters" },
+      { status: 400 }
+    );
   }
   try {
     return await withSettingsSnapshot(async () => {
@@ -133,9 +200,38 @@ async function handleSearchRequest(request: NextRequest) {
       const arteEditions = arteSources.length
         ? await enrichSourceAudio(arteSources, requestBudget)
         : new Map<ApiResultItem, ApiResultItem[]>();
-      const eligible = selectLanguageVariants(
-        window.items
-          .flatMap((item) => arteEditions.get(item) ?? [item])
+
+      // Zero-latency read-only SourceEnrichment hydration for all non-ARTE items (0 external calls).
+      const nonArteUrls: string[] = [];
+      for (const item of window.items) {
+        if (arteVideoId(item.url_website)) continue;
+        for (const url of itemSlotUrls(item)) nonArteUrls.push(url);
+      }
+      const storedMap =
+        nonArteUrls.length > 0
+          ? await getStoredEnrichments(nonArteUrls)
+          : new Map<string, StoredEnrichmentRow>();
+
+      const findStoredRow = (item: ApiResultItem) => {
+        for (const url of itemSlotUrls(item)) {
+          const row = storedMap.get(urlIdentityHash(url));
+          if (row) return { url, row };
+        }
+        return null;
+      };
+
+      const hydratedItems = window.items.flatMap((item) => {
+        if (arteVideoId(item.url_website)) {
+          return arteEditions.get(item) ?? [item];
+        }
+        const hit = findStoredRow(item);
+        if (!hit) return [item];
+        if (hit.row.status === "unavailable") return [];
+        return [applyStoredFacts(item, hit.row, hit.url)];
+      });
+
+      const eligibleAll = selectLanguageVariants(
+        hydratedItems
           .map((item) => eligibleRenditionItem(item, hlsEnabled))
           .filter(
             (item) =>
@@ -143,6 +239,17 @@ async function handleSearchRequest(request: NextRequest) {
           ),
         await getConfiguredLanguagePolicy()
       ).sort((a, b) => b.filmlisteTimestamp - a.filmlisteTimestamp);
+
+      const channels = [
+        ...new Set(eligibleAll.map((item) => item.channel.trim()).filter(Boolean)),
+      ].sort((a, b) => a.localeCompare(b, "de"));
+
+      const eligible = channelFilter
+        ? eligibleAll.filter(
+            (item) => item.channel.trim().toLowerCase() === channelFilter.toLowerCase()
+          )
+        : eligibleAll;
+
       const coverage: UiSearchCoverage = {
         ...window.coverage,
         eligibleCount: eligible.length,
@@ -154,8 +261,16 @@ async function handleSearchRequest(request: NextRequest) {
         ...new Set(selected.map((item) => item.topic)),
       ]);
       const providerForm = rawProviders === "true" || provider !== null;
+      const nowMs = Date.now();
       const results = selected.map((item) =>
-        searchResult(item, hlsEnabled, providerForm, categories.get(item.topic))
+        searchResult(
+          item,
+          hlsEnabled,
+          providerForm,
+          findStoredRow(item)?.row,
+          nowMs,
+          categories.get(item.topic)
+        )
       );
       const errors = window.coverage.sources
         .filter((source) => source.state === "failed")
@@ -165,6 +280,7 @@ async function handleSearchRequest(request: NextRequest) {
       return NextResponse.json(
         {
           results,
+          channels,
           coverage,
           ...(providerForm
             ? {
