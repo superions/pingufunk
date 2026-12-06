@@ -8,6 +8,8 @@ import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/you
 import type { SourceFacts, SourceModuleId } from "./types";
 
 const DEFAULT_ENRICHMENT_TTL_SECONDS = 6 * 60 * 60; // 6 hours
+const UNAVAILABLE_ENRICHMENT_TTL_SECONDS = 900; // 15 minutes negative cache
+const MIN_ENRICHMENT_TTL_SECONDS = 60;
 const NEGATIVE_COOLDOWN_MS = 60_000;
 
 const negativeCooldowns = new Map<string, number>();
@@ -94,8 +96,12 @@ export async function getStoredEnrichment(url: string): Promise<StoredEnrichment
   if (!url) return null;
   const hash = urlIdentityHash(url);
   try {
+    const nowMs = Date.now();
     const row = await prisma.sourceEnrichment.findUnique({ where: { urlHash: hash } });
-    if (!row || row.expiresAt.getTime() <= Date.now()) return null;
+    if (!row || row.expiresAt.getTime() <= nowMs) return null;
+    if (row.status === "ok" && row.availableUntil && row.availableUntil.getTime() <= nowMs) {
+      return null;
+    }
     return mapRow(row);
   } catch {
     return null;
@@ -110,6 +116,7 @@ export async function getStoredEnrichments(
   if (uniqueHashes.length === 0) return result;
   try {
     const now = new Date();
+    const nowMs = now.getTime();
     // Chunk IN queries to stay well below SQLite's bind-parameter limit on large Arr libraries.
     const chunkSize = 500;
     for (let i = 0; i < uniqueHashes.length; i += chunkSize) {
@@ -121,6 +128,9 @@ export async function getStoredEnrichments(
         },
       });
       for (const row of rows) {
+        if (row.status === "ok" && row.availableUntil && row.availableUntil.getTime() <= nowMs) {
+          continue;
+        }
         result.set(row.urlHash, mapRow(row));
       }
     }
@@ -134,21 +144,32 @@ export async function getStoredEnrichments(
 export async function saveStoredEnrichment(
   url: string,
   facts: SourceFacts,
-  ttlSeconds = DEFAULT_ENRICHMENT_TTL_SECONDS
+  ttlSeconds?: number
 ): Promise<void> {
   if (!writesEnabled() || !url) return;
   const urlHash = urlIdentityHash(url);
   const now = new Date();
-  const defaultExpiresAt = new Date(now.getTime() + Math.max(60, ttlSeconds) * 1000);
-  // Clamp cache expiry to the broadcaster's declared availableUntil window when earlier.
+  const nowMs = now.getTime();
+  const baseTtlSeconds =
+    ttlSeconds ??
+    (facts.status === "unavailable"
+      ? UNAVAILABLE_ENRICHMENT_TTL_SECONDS
+      : DEFAULT_ENRICHMENT_TTL_SECONDS);
+  const minExpiresAtMs = nowMs + MIN_ENRICHMENT_TTL_SECONDS * 1000;
+  const defaultExpiresAtMs = nowMs + Math.max(MIN_ENRICHMENT_TTL_SECONDS, baseTtlSeconds) * 1000;
+  // Clamp cache expiry to future availableUntil for active items, but never clamp into the past
+  // or shorten negative-cache TTL for unavailable rows (prevents immediate refetch loops).
   const availableUntilMs =
     facts.availableUntil instanceof Date && Number.isFinite(facts.availableUntil.getTime())
       ? facts.availableUntil.getTime()
       : null;
   const expiresAt =
-    availableUntilMs !== null && availableUntilMs < defaultExpiresAt.getTime()
-      ? new Date(availableUntilMs)
-      : defaultExpiresAt;
+    facts.status !== "unavailable" &&
+    availableUntilMs !== null &&
+    availableUntilMs > nowMs &&
+    availableUntilMs < defaultExpiresAtMs
+      ? new Date(Math.max(minExpiresAtMs, availableUntilMs))
+      : new Date(defaultExpiresAtMs);
   const subtitleLanguagesJson =
     facts.subtitleLanguages && facts.subtitleLanguages.length > 0
       ? JSON.stringify([...new Set(facts.subtitleLanguages)])

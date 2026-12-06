@@ -1,6 +1,9 @@
+import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { withStreamQuality, srfUrnFromUrl } from "@/lib/stream-url";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
-import { sourceEpoch } from "@/lib/content-dates";
+import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/content-dates";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { describeError, logger } from "@/lib/logger";
 import {
   searchVideos,
   getLatestVideos,
@@ -13,8 +16,29 @@ import {
 import type { ApiResultItem } from "@/types";
 import type { ProviderSearchQuery } from "@/types/provider";
 import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import {
+  BLOCKING_REASONS,
+  extractDirectSubtitles,
+  fetchPublicSrfComposition,
+  inspectSrfHls,
+  isHlsPlaylistUrl,
+  normalizeSrfIso1,
+  pickBestPublicHlsUrl,
+  srfUrnFromReference,
+  srfUrnFromWebsite,
+  type SrfHlsInspection,
+} from "./public-il";
 
-export { clearTokenCache };
+export { clearTokenCache, srfUrnFromWebsite };
+
+function extractSrfUrn(item: ApiResultItem): string | null {
+  for (const url of [item.url_video_hd, item.url_video, item.url_video_low]) {
+    if (!url) continue;
+    const fromSlot = srfUrnFromUrl(url) ?? srfUrnFromReference(url);
+    if (fromSlot) return fromSlot;
+  }
+  return srfUrnFromUrl(item.url_website) ?? srfUrnFromWebsite(item.url_website);
+}
 
 function srfItemToApiResult(item: SrgssrMediaItem): ApiResultItem {
   const durationSec = Math.floor((item.duration || 0) / 1000);
@@ -39,8 +63,14 @@ function srfItemToApiResult(item: SrgssrMediaItem): ApiResultItem {
   };
 }
 
+/** Public il.srgssr.ch enrichment & stream resolution requires only provider.srf.enabled !== "false". */
+async function isSrfPublicEnrichmentEnabled(): Promise<boolean> {
+  return (await getSetting("provider.srf.enabled")) !== "false";
+}
+
+/** OAuth live search strictly requires provider.srf.enabled !== "false" AND SRG-SSR OAuth credentials. */
 export async function isSrfEnabled(): Promise<boolean> {
-  if ((await getSetting("provider.srf.enabled")) === "false") return false;
+  if (!(await isSrfPublicEnrichmentEnabled())) return false;
   const consumerKey = await getSetting("api.srgssr.consumerKey");
   const consumerSecret = await getSetting("api.srgssr.consumerSecret");
   return Boolean(consumerKey?.trim() && consumerSecret?.trim());
@@ -71,42 +101,200 @@ export async function searchSrfItems(query: ProviderSearchQuery): Promise<ApiRes
 export const srfSource: SourceModule = {
   id: "srf",
   name: "SRF Play (CH)",
-  description: "Schweizer Radio und Fernsehen über SRG-SSR API (HLS)",
+  description: "Schweizer Radio und Fernsehen über öffentliches il.srgssr.ch & SRG-SSR API (HLS)",
   supportsStreaming: true,
   matches(item: ApiResultItem): boolean {
     if (item.sourceProviderId === "srf" || /^SRF\b/i.test(item.channel)) return true;
-    const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
-    return urls.some((url) => srfUrnFromUrl(url) !== null);
+    return extractSrfUrn(item) !== null;
   },
-  async enrich(item: ApiResultItem): Promise<SourceFacts | null> {
+  async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
     if (!this.matches(item)) return null;
-    // Only persist explicit SRF metadata; return null for progressive MP4s or unenriched
-    // srgssr: URNs so enrichSourceAudio can fall back to generic MP4 header probing instead
-    // of caching an empty status="ok" row.
-    if (!item.audioLanguage) return null;
+    if (!(await isSrfPublicEnrichmentEnabled())) return null;
+
+    const urn = extractSrfUrn(item);
+    if (!urn) {
+      if (!item.audioLanguage) return null;
+      return {
+        sourceModule: "srf",
+        audioLanguage: item.audioLanguage,
+        originalVersion: item.originalVersion ?? false,
+        audioDescription: item.audioDescription ?? false,
+        signLanguage: item.signLanguage ?? false,
+        clearSpeech: item.clearSpeech ?? false,
+        status: "ok",
+      };
+    }
+
+    const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
+    const composition = await fetchPublicSrfComposition(urn, budget, ctx.signal);
+    if (!composition) return null;
+
+    const chapter =
+      composition.chapterList.find((entry) => entry.urn === composition.chapterUrn) ??
+      composition.chapterList[0];
+    if (!chapter) return null;
+
+    const validFromEpoch = sourceInstant(chapter.validFrom);
+    const validToEpoch = sourceInstant(chapter.validTo);
+    const availableUntil = validToEpoch !== null ? new Date(validToEpoch * 1000) : null;
+    const itemUrls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
+    const allUrls = [...new Set([...itemUrls, ...chapter.resourceList.map((r) => r.url)])].filter(
+      Boolean
+    );
+    const sourceAvailability: SourceAvailability | undefined =
+      (validFromEpoch !== null || validToEpoch !== null) && allUrls.length > 0
+        ? {
+            state: "declared_rights",
+            provenance: "srf_il",
+            checkedAt: Date.now() / 1000,
+            beginsAt: validFromEpoch,
+            endsAt: validToEpoch,
+            urls: allUrls.slice(0, 200),
+          }
+        : undefined;
+
+    const blockReason = chapter.blockReason?.trim().toUpperCase() ?? null;
+    const isExpired = validToEpoch !== null && validToEpoch <= Date.now() / 1000;
+    if ((blockReason && BLOCKING_REASONS.has(blockReason)) || isExpired) {
+      recordDecision("availability", "rights_expired", "unavailable");
+      return {
+        sourceModule: "srf",
+        audioLanguage: null,
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        availableUntil,
+        ...(sourceAvailability ? { sourceAvailability } : {}),
+        status: "unavailable",
+      };
+    }
+
+    const hlsUrl = pickBestPublicHlsUrl(chapter) ?? itemUrls.find(isHlsPlaylistUrl) ?? null;
+    let hlsFacts: SrfHlsInspection | null = null;
+    if (hlsUrl) {
+      try {
+        hlsFacts = await inspectSrfHls(hlsUrl, budget, ctx.signal);
+      } catch (error) {
+        logger.warn("SRF", "HLS master manifest inspection failed; keeping composition facts", {
+          ...describeError(error),
+        });
+      }
+    }
+
+    const subtitleTracks = extractDirectSubtitles(chapter, item).map((track) => {
+      const iso1 = normalizeSrfIso1(track.language);
+      if (iso1 && hlsFacts?.hohSubtitleLanguages.has(iso1)) {
+        return { ...track, hearingImpaired: true };
+      }
+      return track;
+    });
+    const subtitleLanguageSet = new Set<string>();
+    for (const track of subtitleTracks) {
+      const iso1 = normalizeSrfIso1(track.language);
+      if (iso1) subtitleLanguageSet.add(iso1);
+    }
+    for (const code of hlsFacts?.subtitleLanguages ?? []) {
+      subtitleLanguageSet.add(code);
+    }
+    const subtitleLanguages = [...subtitleLanguageSet];
+
+    const audioLanguage = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.audioLanguage
+      : (item.audioLanguage ?? (urn.startsWith("urn:srf:") ? "de" : null));
+    const originalVersion = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.originalVersion
+      : (item.originalVersion ?? false);
+    const audioDescription = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.audioDescription
+      : (item.audioDescription ?? false);
+    const signLanguage = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.signLanguage
+      : (item.signLanguage ?? false);
+    const clearSpeech = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.clearSpeech
+      : (item.clearSpeech ?? false);
+
+    const primaryUrl = itemUrls[0] ?? hlsUrl ?? "";
+    const videoDimensions =
+      hlsFacts?.width && hlsFacts?.height && primaryUrl
+        ? [{ url: primaryUrl, width: hlsFacts.width, height: hlsFacts.height }]
+        : undefined;
+
+    const extraPayload: Record<string, unknown> = {};
+    if (hlsFacts?.bandwidthBps && hlsFacts.bandwidthBps > 0) {
+      extraPayload.bandwidthBps = hlsFacts.bandwidthBps;
+    }
+    if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
+    if (hlsFacts?.audioTracks.length) extraPayload.audioTracks = hlsFacts.audioTracks;
+
     return {
       sourceModule: "srf",
-      audioLanguage: item.audioLanguage,
-      originalVersion: item.originalVersion ?? false,
-      audioDescription: item.audioDescription ?? false,
-      signLanguage: item.signLanguage ?? false,
-      clearSpeech: item.clearSpeech ?? false,
+      audioLanguage,
+      ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
+      ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+      ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
+      ...(hlsFacts?.audioTracks.length ? { audioTracks: hlsFacts.audioTracks } : {}),
+      originalVersion,
+      audioDescription,
+      signLanguage,
+      clearSpeech,
+      width: hlsFacts?.width ?? null,
+      height: hlsFacts?.height ?? null,
+      ...(videoDimensions ? { videoDimensions } : {}),
+      availableUntil,
+      ...(sourceAvailability ? { sourceAvailability } : {}),
+      ...(Object.keys(extraPayload).length > 0 ? { extraJson: JSON.stringify(extraPayload) } : {}),
       status: "ok",
     };
   },
-  async resolveStream(url: string, _ctx: SourceEnrichmentContext): Promise<ResolvedStream | null> {
-    const urn = srfUrnFromUrl(url);
+  async resolveStream(url: string, ctx: SourceEnrichmentContext): Promise<ResolvedStream | null> {
+    const urn = srfUrnFromUrl(url) ?? srfUrnFromReference(url);
     if (!urn) return null;
+    if (!(await isSrfPublicEnrichmentEnabled())) return null;
+
+    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
+    const publicComp = await fetchPublicSrfComposition(urn, budget, ctx.signal);
+    if (publicComp) {
+      const chapter =
+        publicComp.chapterList.find((entry) => entry.urn === publicComp.chapterUrn) ??
+        publicComp.chapterList[0];
+      if (!chapter) return null;
+      const blockReason = chapter.blockReason?.trim().toUpperCase() ?? null;
+      const validToEpoch = sourceInstant(chapter.validTo);
+      if (
+        (blockReason && BLOCKING_REASONS.has(blockReason)) ||
+        (validToEpoch !== null && validToEpoch <= Date.now() / 1000)
+      ) {
+        return null;
+      }
+      const resolved = pickBestPublicHlsUrl(chapter);
+      return resolved ? { videoUrl: resolved } : null;
+    }
+
+    if (!(await isSrfEnabled())) return null;
     const composition = await getMediaComposition(urn);
     if (!composition) return null;
     const resolved = getBestStreamUrl(composition);
     return resolved ? { videoUrl: resolved } : null;
   },
-  isEnabled: isSrfEnabled,
+  isEnabled: isSrfPublicEnrichmentEnabled,
   async getStatus() {
-    const enabled = await isSrfEnabled();
-    if (!enabled) return { enabled: false, healthy: true, message: "Not configured or disabled" };
+    const publicEnabled = await isSrfPublicEnrichmentEnabled();
+    if (!publicEnabled) return { enabled: false, healthy: true, message: "Disabled" };
+    const oauthEnabled = await isSrfEnabled();
+    if (!oauthEnabled) {
+      return {
+        enabled: true,
+        healthy: true,
+        message: "Public il.srgssr.ch enrichment active; OAuth live search not configured",
+      };
+    }
     const status = await checkApiStatus();
-    return { enabled: true, healthy: status.working, message: status.error };
+    return {
+      enabled: true,
+      healthy: status.working,
+      message: status.error ?? "Public enrichment and OAuth live search active",
+    };
   },
 };

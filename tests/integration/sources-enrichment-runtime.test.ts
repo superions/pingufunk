@@ -489,6 +489,99 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         },
       });
 
+      // 6b. F1.2: SRF public enrichment via il.srgssr.ch without OAuth + stable negative cache
+      let srfIlCalls = 0;
+      const srfActiveUrn = "urn:srf:video:aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee";
+      const srfBlockedUrn = "urn:srf:video:bbbb2222-cccc-dddd-eeee-ffffffffffff";
+      const srfHlsMaster = "https://cdn-srf.fixture.invalid/srf/active-master.m3u8";
+      const srfSubVtt = "https://cdn-srf.fixture.invalid/srf/de.vtt";
+      const srfBlockedUrl = "https://cdn-srf.fixture.invalid/srf/blocked-master.m3u8";
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async (input) => {
+          const href = String(input);
+          if (href.includes("aaaa1111-bbbb-cccc-dddd-eeeeeeeeeeee")) {
+            srfIlCalls++;
+            return Response.json({
+              chapterUrn: srfActiveUrn,
+              chapterList: [
+                {
+                  urn: srfActiveUrn,
+                  validTo: "2099-07-01T00:00:00Z",
+                  subtitleList: [
+                    { locale: "de", language: "Deutsch", format: "VTT", url: srfSubVtt },
+                  ],
+                  resourceList: [{ url: srfHlsMaster, quality: "HD", protocol: "HLS" }],
+                },
+              ],
+            });
+          }
+          if (href.includes("bbbb2222-cccc-dddd-eeee-ffffffffffff")) {
+            srfIlCalls++;
+            return Response.json({
+              chapterUrn: srfBlockedUrn,
+              chapterList: [
+                {
+                  urn: srfBlockedUrn,
+                  validTo: "2020-01-01T00:00:00Z",
+                  blockReason: "ENDDATE",
+                  resourceList: [{ url: srfBlockedUrl, quality: "HD", protocol: "HLS" }],
+                },
+              ],
+            });
+          }
+          if (href === srfHlsMaster) {
+            return new Response(
+              `#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="Deutsch",LANGUAGE="de",CHARACTERISTICS="public.accessibility.transcribes-spoken-dialog",URI="https://cdn-srf.fixture.invalid/srf/sub.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080,SUBTITLES="s"\nhttps://cdn-srf.fixture.invalid/srf/v1080.m3u8\n`,
+              { status: 200 }
+            );
+          }
+          return new Response("not found", { status: 404 });
+        })
+      );
+
+      const srfActiveItem: ApiResultItem = {
+        channel: "SRF",
+        topic: "DOK",
+        title: "SRF Persistenztest",
+        description: "",
+        duration: 2400,
+        size: 0,
+        filmlisteTimestamp: 1_700_000_000,
+        url_website: `https://www.srf.ch/play/tv/dok/video/test?urn=${srfActiveUrn}`,
+        url_video_hd: srfHlsMaster,
+        url_video: "",
+        url_video_low: "",
+      };
+      const srfBlockedItem: ApiResultItem = {
+        ...srfActiveItem,
+        title: "SRF Abgelaufen",
+        url_website: `https://www.srf.ch/play/tv/dok/video/blocked?urn=${srfBlockedUrn}`,
+        url_video_hd: srfBlockedUrl,
+      };
+
+      const srfEnriched = await enrichSourceAudio([srfActiveItem, srfBlockedItem]);
+      expect(srfEnriched.get(srfActiveItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        bandwidthBps: 5_500_000,
+        sourceVideoDimensions: [{ url: srfHlsMaster, width: 1920, height: 1080 }],
+        sourceSubtitleTracks: [
+          { url: srfSubVtt, language: "deu", format: "vtt", hearingImpaired: true },
+        ],
+      });
+      expect(srfEnriched.get(srfBlockedItem)).toEqual([]);
+
+      // Negative cache for ENDDATE + past validTo must stay cached (>= 60s TTL) with 0 repeat calls
+      const storedBlocked = await getStoredEnrichment(srfBlockedUrl);
+      expect(storedBlocked).not.toBeNull();
+      expect(storedBlocked!.status).toBe("unavailable");
+      expect(storedBlocked!.expiresAt.getTime()).toBeGreaterThan(Date.now() + 50_000);
+      const callsBeforeRepeat = srfIlCalls;
+      clearEnrichmentMemoryState();
+      expect((await enrichSourceAudio([srfBlockedItem])).get(srfBlockedItem)).toEqual([]);
+      expect(srfIlCalls).toBe(callsBeforeRepeat);
+
       // 7. E1.2: GET /api/providers reports the new zdf module cleanly
       const { GET: getProviders } = await import("../../src/app/api/providers/route");
       const providersRes = await getProviders();

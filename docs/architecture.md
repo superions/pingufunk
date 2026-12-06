@@ -26,9 +26,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
    - **6 isolierte Sendermodule** (`ard/`, `zdf/`, `arte/`, `srf/`, `youtube/`, `generic/`)
      hinter einer gemeinsamen Fehler-Firewall inkl. gemeinsamem RFC-8216-HLS-Parser
      (`src/lib/hls-manifest.ts`) und generischem `resolveStream`-Dispatch.
-   - **Persistentes `SourceEnrichment`** + **Demand-Driven Enrichment-Worker**,
-     der lokal `ArrInventory` × `CatalogueStore` (+ SRF/YouTube) abgleicht und
-     gezielt nur relevante Treffer vorwärmt.
+   - **Persistentes `SourceEnrichment`** (inkl. stabilem Negativ-Cache mit
+     Mindest-TTL `>= 60 s` bzw. `900 s` Standard für `unavailable`, ohne
+     `expiresAt` bei vergangenem `availableUntil` in die Vergangenheit zu klemmen)
+     - **Demand-Driven Enrichment-Worker**, der lokal `ArrInventory` ×
+       `CatalogueStore` (+ SRF/YouTube) abgleicht und gezielt nur relevante Treffer
+       vorwärmt.
 4. **Säule 4 — Protokoll, Matching, Downloads, Orchestrierung & Transport (`src/matching/`, `src/protocol/`, `src/downloads/`, `src/orchestration/`, `src/transports/*`):**
    - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain}.ts`)
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.

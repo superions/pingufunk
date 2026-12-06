@@ -43,7 +43,13 @@ Treffer unberührt weiterlaufen.
    Originalton-Zweitspur für Dual-Audio-MKV, niemals AD), keine
    Akamai-Host-Allowlist und keine `avc1.`-Verengung. Der alte HbbTV-OPA-v3-Pfad
    entfällt.
-4. **`src/sources/srf/`:** SRG-SSR-Katalogsuche und URN→HLS-Auflösung.
+4. **`src/sources/srf/`:** Öffentliches `SourceEnrichment` (`validTo`,
+   `blockReason`, direkte `VTT`/`TTML`-Untertitel aus `subtitleList` inkl.
+   HLS-HoH-Abgleich, `1920×1080`-HLS-Auflösung und `bandwidthBps`) sowie
+   HLS-Stream-Auflösung über `https://il.srgssr.ch/integrationlayer/2.0/srf/mediaComposition/video/<id>.json?onlyChapters=true`
+   **ohne OAuth-Credentials** (inkl. `?urn=urn:srf:video:<id>` aus Filmlisten-`url_website`).
+   Die optionale Live-Suche (`searchSrfItems`) bleibt über `isSrfEnabled()` strikt
+   an konfigurierte SRG-SSR-OAuth-Credentials gekoppelt.
 5. **`src/sources/youtube/`:** YouTube-Katalog, Kanal-/Playlist-Zuordnung und
    Format-/Audio-Fakten; nutzt ausschließlich `src/metadata/` (Säule 1) für
    Serien-/Film-Zuordnung und `SourceEnrichment` für persistente Fakten.

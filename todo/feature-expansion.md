@@ -187,7 +187,7 @@ strukturierte Untertitel, Geoblock-/Sperrflags, HLS-Auflösung/Bitrate,
     `./scripts/pf test --tier fast --tier contract --strict`,
     `./scripts/pf test --suite database.postgresql --strict`.
 
-- [ ] **F1.2 — SRF-Sendermodul: Öffentliches `SourceEnrichment` (`validTo`, `blockReason`, `subtitleList`, 1080p-HLS) über `il.srgssr.ch`.**
+- [x] **F1.2 — SRF-Sendermodul: Öffentliches `SourceEnrichment` (`validTo`, `blockReason`, `subtitleList`, 1080p-HLS) über `il.srgssr.ch`.** _(Umgesetzt: `src/sources/srf/public-il.ts`, `src/sources/srf/client.ts`, `src/sources/srf/index.ts`, `src/sources/enrichment-store.ts`, `src/lib/content-dates.ts`, `src/sources/srf/srf.test.ts`, `test-matrix/domains/catalogue-sources.json`, `docs/providers.md`, `docs/architecture.md` sowie Dual-Backend-Tests; `pf check`, `fast`/`contract` und `database.postgresql` grün.)_
 
   - **Voraussetzung:** keine (parallel zu `F1.1` startbar).
   - **Owner:** `src/sources/srf/client.ts`, `src/sources/srf/index.ts`,

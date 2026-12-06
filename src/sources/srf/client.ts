@@ -13,9 +13,9 @@ import { createHash } from "node:crypto";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 
-// API Base URLs
+export { fetchPublicSrfComposition, isAllowedPublicSrfUrl } from "./public-il";
+
 const API_BASE_URL = "https://api.srgssr.ch";
-// https://developer.srgssr.ch/sites/default/files/swaggers/SRGSSRVideo-OpenApi3.yaml
 const VIDEO_API_BASE_URL = `${API_BASE_URL}/videometadata/v2`;
 const TOKEN_EXPIRY_BUFFER_MS = 60000;
 
