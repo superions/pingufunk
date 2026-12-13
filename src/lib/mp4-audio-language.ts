@@ -129,7 +129,7 @@ interface ProbeFlight {
 }
 const proofs = new LRUCache<string, AssetProof>({ max: 256 });
 const flights = new Map<string, ProbeFlight>();
-const PARSER_VERSION = "mp4-tracks-v2";
+const PARSER_VERSION = "mp4-tracks-v3";
 
 function strongEtag(value: string | null): string | null {
   // Last-Modified alone is not a strong validator: shared CDN clock provenance
@@ -227,10 +227,11 @@ export async function probeMp4MediaFacts(
 }
 
 /**
- * Four 1-MiB windows, seeking only by bounded, declared ISO-BMFF box sizes.
- * Sample tables can make moov/trak many MiB long: they are not language evidence
- * and need not be fetched. Every track header still has to be inspected, so a
- * fifth required window or an incomplete/conflicting track stays unknown.
+ * Up to six 1-MiB windows, seeking only by bounded, declared ISO-BMFF box sizes.
+ * Sample tables (`stts`/`ctts`/`stsz`/`stco`) can make moov/trak many MiB long:
+ * they are not language/dimension evidence and must not trigger extra seeks once
+ * `stsd` is inspected. Every track header still has to be inspected, so an
+ * incomplete/conflicting track or exceeding the bounded window cap stays unknown.
  */
 async function readMp4MediaFacts(
   url: string,
@@ -248,6 +249,11 @@ async function readMp4MediaFacts(
   const windows: Array<{ start: number; data: Buffer }> = [];
   let requests = 0;
   let boxes = 0;
+  function hasCachedRange(start: number, size: number): boolean {
+    return windows.some(
+      (window) => start >= window.start && start + size <= window.start + window.data.length
+    );
+  }
   async function read(start: number, size: number): Promise<Buffer> {
     if (Date.now() >= budget.deadlineAt) throw new FetchBudgetError();
     if (!Number.isSafeInteger(start) || start < 0 || size < 1 || size > MAX_BYTES)
@@ -257,7 +263,7 @@ async function readMp4MediaFacts(
     );
     if (cached) return cached.data.subarray(start - cached.start, start - cached.start + size);
     if (
-      requests >= 4 ||
+      requests >= 6 ||
       budget.remainingAttempts === 0 ||
       (total !== undefined && start + size > total)
     )
@@ -349,14 +355,26 @@ async function readMp4MediaFacts(
       if (minf.length !== 1) return null;
       const stbl = (await fields(minf[0].start, minf[0].end)).filter((b) => b.type === "stbl");
       if (stbl.length !== 1) return null;
-      const stsd = (await fields(stbl[0].start, stbl[0].end)).filter((b) => b.type === "stsd");
-      if (stsd.length !== 1 || stsd[0].end - stsd[0].start < 8) return null;
-      const description = await read(stsd[0].start, 8);
+      let stsdBox: Awaited<ReturnType<typeof headerAt>> | null = null;
+      for (let cursor = stbl[0].start; cursor < stbl[0].end;) {
+        // Sample tables (stts/ctts/stsz/stco) can span many MiB in feature-length MP4s.
+        // Once stsd is found, stop scanning further stbl siblings once they leave
+        // cached windows so subsequent audio trak headers are reached within budget.
+        if (stsdBox && !hasCachedRange(cursor, 8)) break;
+        const current = await headerAt(cursor, stbl[0].end);
+        cursor = current.end;
+        if (current.type === "stsd") {
+          if (stsdBox) return null;
+          stsdBox = current;
+        }
+      }
+      if (!stsdBox || stsdBox.end - stsdBox.start < 8) return null;
+      const description = await read(stsdBox.start, 8);
       // FullBox v0, one VisualSampleEntry. Multiple/changing descriptions are unknown.
       if (description.readUInt32BE(0) !== 0 || description.readUInt32BE(4) !== 1) return null;
-      const entry = await headerAt(stsd[0].start + 8, stsd[0].end);
+      const entry = await headerAt(stsdBox.start + 8, stsdBox.end);
       if (
-        entry.end !== stsd[0].end ||
+        entry.end !== stsdBox.end ||
         !["avc1", "avc3", "hvc1", "hev1", "vp09", "av01", "mp4v"].includes(entry.type) ||
         entry.end - entry.start < 78
       )

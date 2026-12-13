@@ -188,7 +188,7 @@ export async function enrichSourceAudio(
         output.set(item, [item]);
         continue;
       }
-      const scoped = createIsolatedItemBudget(budget, 6, timeoutMs);
+      const scoped = createIsolatedItemBudget(budget, 12, timeoutMs);
       if (!scoped) {
         output.set(item, [item]);
         continue;

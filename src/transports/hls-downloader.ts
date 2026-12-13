@@ -10,6 +10,31 @@ import type { MkvContainerMetadata } from "@/types/provider";
 export { isHlsUrl } from "@/lib/stream-url";
 
 const DOWNLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
+const MAX_STDOUT_LINE_BUFFER = 65_536;
+const YTDLP_PROGRESS_PERCENT =
+  /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+(?:~\s*)?(?:[\d.]+\s*[A-Za-z]+|N\/A|Unknown)/i;
+const YTDLP_PROGRESS_SPEED = /\bat\s+((?:[\d.]+\s*[A-Za-z]+\/s)|Unknown(?:\s+\S+)?)/i;
+const YTDLP_PROGRESS_ETA = /\bETA\s+(\d+:\d+(?::\d+)?|Unknown)/i;
+
+/**
+ * Parse yt-dlp `--progress --newline` status lines, including HLS fragment lines such as
+ * `[download]  12.3% of ~  1.45GiB at    3.21MiB/s ETA 05:12 (frag 45/365)`,
+ * `at Unknown B/s`, `ETA Unknown`, and `HH:MM:SS` ETAs.
+ */
+function parseYtdlpProgressLine(
+  line: string
+): { percent: number; speed: string; eta: string } | null {
+  const percentMatch = YTDLP_PROGRESS_PERCENT.exec(line);
+  if (!percentMatch) return null;
+  const percent = Number.parseFloat(percentMatch[1]);
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) return null;
+  const rawSpeed = YTDLP_PROGRESS_SPEED.exec(line)?.[1]?.trim() ?? "";
+  const speed = rawSpeed.toLowerCase().startsWith("unknown")
+    ? rawSpeed
+    : rawSpeed.replace(/\s+/g, "");
+  const eta = YTDLP_PROGRESS_ETA.exec(line)?.[1]?.trim() ?? "";
+  return { percent, speed, eta };
+}
 
 export interface YtdlpDownloadResult {
   success: boolean;
@@ -104,28 +129,33 @@ export async function downloadVideo(
     };
     resetStallTimer();
 
+    let stdoutBuffer = "";
+    const enqueueProgressLine = (line: string) => {
+      if (!options.onProgress) return;
+      const parsed = parseYtdlpProgressLine(line);
+      if (!parsed) return;
+      progressUpdates = progressUpdates
+        .then(() => options.onProgress?.(parsed.percent, parsed.speed, parsed.eta))
+        .catch(() => {
+          // Never kill a running yt-dlp transfer when progress persistence fails transiently.
+          const now = Date.now();
+          if (now - lastProgressWarnAt >= 10_000) {
+            lastProgressWarnAt = now;
+            console.warn("[yt-dlp] Progress callback failed; continuing stream download");
+          }
+        });
+    };
+
     proc.stdout.on("data", (data) => {
       if (ended) return;
       resetStallTimer();
-      const line = data.toString();
-      const progressMatch = line.match(
-        /\[download\]\s+(\d+(?:\.\d+)?%)\s+of\s+[~]?[\d.]+\w+\s+at\s+([\d.]+\w+\/s)\s+ETA\s+(\d+:\d+)/
-      );
-
-      if (progressMatch && options.onProgress) {
-        const percent = parseFloat(progressMatch[1]);
-        const speed = progressMatch[2];
-        const eta = progressMatch[3];
-        progressUpdates = progressUpdates
-          .then(() => options.onProgress?.(percent, speed, eta))
-          .catch(() => {
-            // Never kill a running yt-dlp transfer when progress persistence fails transiently.
-            const now = Date.now();
-            if (now - lastProgressWarnAt >= 10_000) {
-              lastProgressWarnAt = now;
-              console.warn("[yt-dlp] Progress callback failed; continuing stream download");
-            }
-          });
+      if (!options.onProgress) return;
+      stdoutBuffer += data.toString();
+      const lines = stdoutBuffer.split(/\r\n|\n|\r/);
+      stdoutBuffer = lines.pop() ?? "";
+      if (stdoutBuffer.length > MAX_STDOUT_LINE_BUFFER) stdoutBuffer = "";
+      for (const line of lines) {
+        enqueueProgressLine(line);
       }
     });
 
@@ -139,6 +169,10 @@ export async function downloadVideo(
         clearTimeout(stallTimer);
         if (ended) return;
         ended = true;
+        if (stdoutBuffer) {
+          enqueueProgressLine(stdoutBuffer);
+          stdoutBuffer = "";
+        }
         await progressUpdates;
         if (timedOut || options.signal?.aborted) {
           resolve({
@@ -185,7 +219,7 @@ export async function downloadVideo(
 }
 
 function parseYtdlpSpeed(speedStr: string): number {
-  const speedMatch = speedStr.match(/([\d.]+)(\w+)\/s/);
+  const speedMatch = speedStr.match(/([\d.]+)\s*(\w+)\/s/);
   if (!speedMatch) return 0;
   const value = parseFloat(speedMatch[1]);
   const unit = speedMatch[2].toLowerCase();

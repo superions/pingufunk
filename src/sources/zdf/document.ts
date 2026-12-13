@@ -9,6 +9,9 @@ const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_PTMD_BYTES = 1024 * 1024;
 const MAX_WALK_NODES = 4_096;
 const MAX_WALK_DEPTH = 16;
+const MAX_REDIRECT_HOPS = 3;
+const DEFAULT_ZDF_PLAYER_ID = "ngplayer_2_5";
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 interface ExtractedPageHints {
   title: string | null;
@@ -16,12 +19,41 @@ interface ExtractedPageHints {
   availableFromSec: number | null;
   availableUntilSec: number | null;
   ptmdUrl: string | null;
+  contentUrl: string | null;
   pageApiToken: string | null;
   canonicalId: string | null;
   geoblocked: boolean;
   fskBlocked: boolean;
   drmProtected: boolean;
   embeddedPtmd: unknown | null;
+}
+
+function emptyPageHints(): ExtractedPageHints {
+  return {
+    title: null,
+    durationSeconds: null,
+    availableFromSec: null,
+    availableUntilSec: null,
+    ptmdUrl: null,
+    contentUrl: null,
+    pageApiToken: null,
+    canonicalId: null,
+    geoblocked: false,
+    fskBlocked: false,
+    drmProtected: false,
+    embeddedPtmd: null,
+  };
+}
+
+/** Expand ZDF/3sat `{playerId}` PTMD template placeholders without permitting arbitrary placeholders. */
+function expandZdfPtmdTemplate(raw: string): string | null {
+  const expanded = raw
+    .trim()
+    .replaceAll("\\u007b", "{")
+    .replaceAll("\\u007d", "}")
+    .replace(/\{playerId\}|%7BplayerId%7D/gi, DEFAULT_ZDF_PLAYER_ID);
+  if (/[{}]/.test(expanded)) return null;
+  return expanded;
 }
 
 /** Parse ISO-8601 VideoObject duration (`PT1H23M45S`) into whole seconds. */
@@ -73,12 +105,29 @@ function walkStructuredObject(root: unknown, websiteUrl: string, hints: Extracte
       }
     }
 
-    for (const key of ["ptmd", "ptmdUrl", "ptmdTemplate", "content", "mainVideoContent"]) {
+    for (const key of [
+      "ptmd",
+      "ptmdUrl",
+      "ptmdTemplate",
+      "http://zdf.de/rels/streams/ptmd-template",
+      "content",
+      "mainVideoContent",
+    ]) {
       const candidate = record[key];
       if (!hints.ptmdUrl && typeof candidate === "string" && /\/tmd\/2\//i.test(candidate)) {
-        const safe = resolveSafeZdfMetadataUrl(candidate, websiteUrl);
+        const expanded = expandZdfPtmdTemplate(candidate);
+        const safe = expanded ? resolveSafeZdfMetadataUrl(expanded, websiteUrl) : null;
         if (safe) hints.ptmdUrl = safe;
       }
+    }
+
+    if (
+      !hints.contentUrl &&
+      typeof record.content === "string" &&
+      /\/content\/documents\//i.test(record.content)
+    ) {
+      const safe = resolveSafeZdfMetadataUrl(record.content, websiteUrl);
+      if (safe) hints.contentUrl = safe;
     }
 
     // Read a short-lived public page-embedded token ONLY if the fetched public HTML itself provides one.
@@ -134,25 +183,18 @@ function walkStructuredObject(root: unknown, websiteUrl: string, hints: Extracte
   }
 }
 
-/** Extract structured metadata (JSON-LD, __NEXT_DATA__, data-zdfplayer-jsb, PTMD URL) from public ZDF/3sat HTML. */
+/** Extract structured metadata (JSON-LD, __NEXT_DATA__, __next_f, data-zdfplayer-jsb, PTMD/content URL) from public ZDF/3sat HTML. */
 export function extractZdfPageDocument(
   html: string,
   websiteUrl: string,
   nowMs = Date.now()
-): { document: ZdfDocumentData | null; ptmdUrl: string | null; pageApiToken: string | null } {
-  const hints: ExtractedPageHints = {
-    title: null,
-    durationSeconds: null,
-    availableFromSec: null,
-    availableUntilSec: null,
-    ptmdUrl: null,
-    pageApiToken: null,
-    canonicalId: null,
-    geoblocked: false,
-    fskBlocked: false,
-    drmProtected: false,
-    embeddedPtmd: null,
-  };
+): {
+  document: ZdfDocumentData | null;
+  ptmdUrl: string | null;
+  contentUrl: string | null;
+  pageApiToken: string | null;
+} {
+  const hints = emptyPageHints();
 
   const jsonLdPattern =
     /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
@@ -195,11 +237,26 @@ export function extractZdfPageDocument(
 
   // Require a quote/whitespace delimiter before a relative path so a path suffix inside
   // an untrusted foreign URL (`https://attacker.example/tmd/2/...`) is never re-anchored.
+  // Supports Next.js App Router `self.__next_f` payloads embedding `{playerId}` PTMD templates and `apiToken`.
   if (!hints.ptmdUrl) {
     const ptmdInline =
-      /(?:^|["'\s(])((?:https:\/\/api\.(?:zdf|3sat)\.de)?\/tmd\/2\/[A-Za-z0-9._/-]+)/i.exec(html);
+      /(?:^|["'\s(])((?:https:\/\/api\.(?:zdf|3sat)\.de)?\/tmd\/2\/(?:ngplayer_[A-Za-z0-9._-]+|\{playerId\}|\\u007bplayerId\\u007d|[A-Za-z0-9._-]+)\/[A-Za-z0-9._/-]+)/i.exec(
+        html
+      );
     if (ptmdInline?.[1]) {
-      hints.ptmdUrl = resolveSafeZdfMetadataUrl(ptmdInline[1], websiteUrl);
+      const expanded = expandZdfPtmdTemplate(ptmdInline[1]);
+      if (expanded) {
+        hints.ptmdUrl = resolveSafeZdfMetadataUrl(expanded, websiteUrl);
+      }
+    }
+  }
+  if (!hints.pageApiToken) {
+    const tokenInline =
+      /(?:\\?"|')(?:apiToken|playerToken)(?:\\?"|')\s*:\s*(?:\\?"|')([A-Za-z0-9._-]{16,256})(?:\\?"|')/.exec(
+        html
+      );
+    if (tokenInline?.[1]) {
+      hints.pageApiToken = tokenInline[1];
     }
   }
 
@@ -224,6 +281,7 @@ export function extractZdfPageDocument(
           ptmdUrl: hints.ptmdUrl,
         },
         ptmdUrl: hints.ptmdUrl,
+        contentUrl: hints.contentUrl,
         pageApiToken: hints.pageApiToken,
       };
     }
@@ -239,7 +297,12 @@ export function extractZdfPageDocument(
     hints.title !== null;
 
   if (!hasAnyPageMetadata) {
-    return { document: null, ptmdUrl: null, pageApiToken: null };
+    return {
+      document: null,
+      ptmdUrl: null,
+      contentUrl: hints.contentUrl,
+      pageApiToken: hints.pageApiToken,
+    };
   }
 
   const nowSec = nowMs / 1000;
@@ -266,13 +329,63 @@ export function extractZdfPageDocument(
       availability: { state: "unknown" },
     },
     ptmdUrl: hints.ptmdUrl,
+    contentUrl: hints.contentUrl,
     pageApiToken: hints.pageApiToken,
   };
 }
 
 /**
- * Fetch and parse ZDF/3sat page metadata and optional PTMD v2 player metadata.
- * Enforces strict SSRF host boundaries, byte caps, and AbortSignal cancellation.
+ * Fetch an allowlisted ZDF/3sat metadata URL, following up to 3 redirects ONLY when every
+ * redirect target remains inside `ALLOWED_ZDF_METADATA_HOSTS` (e.g. ZDF `/video/...` -> `/filme/...` 308).
+ */
+async function fetchZdfMetadataResponse(
+  initialUrl: string,
+  headers: Record<string, string>,
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+): Promise<{ response: Response; finalUrl: string }> {
+  let currentUrl = initialUrl;
+  const initialHost = new URL(initialUrl).hostname.toLowerCase();
+  const visited = new Set<string>([currentUrl]);
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    if (!isAllowedZdfMetadataUrl(currentUrl)) {
+      throw new Error("ZDF/3sat URL rejected by metadata allowlist");
+    }
+    const activeHost = new URL(currentUrl).hostname.toLowerCase();
+    const requestHeaders =
+      activeHost === initialHost
+        ? headers
+        : Object.fromEntries(
+            Object.entries(headers).filter(([key]) => key.toLowerCase() !== "api-auth")
+          );
+    const response = await fetchWithRetry(
+      currentUrl,
+      { headers: requestHeaders, ...(signal ? { signal } : {}) },
+      { requestBudget: budget, maxRetries: 0, redirect: "manual" }
+    );
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      return { response, finalUrl: currentUrl };
+    }
+    const location = response.headers.get("location");
+    void response.body?.cancel().catch(() => {});
+    if (!location) {
+      throw new Error(`ZDF/3sat redirect HTTP ${response.status} missing Location header`);
+    }
+    const nextUrl = resolveSafeZdfMetadataUrl(location, currentUrl);
+    if (!nextUrl || visited.has(nextUrl)) {
+      throw new Error("ZDF/3sat redirect blocked by metadata allowlist");
+    }
+    visited.add(nextUrl);
+    currentUrl = nextUrl;
+  }
+
+  throw new Error("ZDF/3sat redirect limit exceeded");
+}
+
+/**
+ * Fetch and parse ZDF/3sat page metadata and optional content/PTMD v2 player metadata.
+ * Enforces strict SSRF host boundaries on every hop, byte caps, and AbortSignal cancellation.
  */
 export async function fetchZdfDocument(
   websiteUrl: string,
@@ -282,13 +395,11 @@ export async function fetchZdfDocument(
   const normalized = normalizeZdfWebsiteUrl(websiteUrl);
   if (!normalized || !isAllowedZdfMetadataUrl(normalized.url)) return null;
 
-  const pageResponse = await fetchWithRetry(
+  const { response: pageResponse, finalUrl } = await fetchZdfMetadataResponse(
     normalized.url,
-    {
-      headers: { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" },
-      ...(signal ? { signal } : {}),
-    },
-    { requestBudget: budget, maxRetries: 0 }
+    { Accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1" },
+    budget,
+    signal
   );
   if (pageResponse.status === 404 || pageResponse.status === 410) {
     void pageResponse.body?.cancel().catch(() => {});
@@ -305,22 +416,97 @@ export async function fetchZdfDocument(
     MAX_HTML_BYTES,
     signal
   );
-  const extracted = extractZdfPageDocument(html, normalized.url);
+  const extracted = extractZdfPageDocument(html, finalUrl);
   let doc = extracted.document;
+  let ptmdUrl = extracted.ptmdUrl;
+  let pageApiToken = extracted.pageApiToken;
 
+  // Classic 3sat pages embed a content document URL in `data-zdfplayer-jsb` whose JSON
+  // exposes `http://zdf.de/rels/streams/ptmd-template` and rights timestamps.
   if (
-    extracted.ptmdUrl &&
-    isAllowedZdfMetadataUrl(extracted.ptmdUrl) &&
+    !ptmdUrl &&
+    extracted.contentUrl &&
+    isAllowedZdfMetadataUrl(extracted.contentUrl) &&
     (!doc || doc.renditions.length === 0)
   ) {
-    const ptmdHeaders: Record<string, string> = { Accept: "application/json" };
-    if (extracted.pageApiToken) {
-      ptmdHeaders["Api-Auth"] = `Bearer ${extracted.pageApiToken}`;
+    const contentHeaders: Record<string, string> = { Accept: "application/json" };
+    if (pageApiToken) {
+      contentHeaders["Api-Auth"] = `Bearer ${pageApiToken}`;
     }
-    const ptmdResponse = await fetchWithRetry(
-      extracted.ptmdUrl,
-      { headers: ptmdHeaders, ...(signal ? { signal } : {}) },
-      { requestBudget: budget, maxRetries: 0 }
+    const { response: contentResponse, finalUrl: contentFinalUrl } = await fetchZdfMetadataResponse(
+      extracted.contentUrl,
+      contentHeaders,
+      budget,
+      signal
+    );
+    if (contentResponse.ok) {
+      const contentJson = await readBoundedProviderJson(
+        contentResponse,
+        budget.deadlineAt,
+        MAX_PTMD_BYTES,
+        signal
+      );
+      const contentHints = emptyPageHints();
+      walkStructuredObject(contentJson, contentFinalUrl, contentHints);
+      if (contentHints.ptmdUrl) ptmdUrl = contentHints.ptmdUrl;
+      if (!pageApiToken && contentHints.pageApiToken) pageApiToken = contentHints.pageApiToken;
+      if (
+        contentHints.availableFromSec !== null ||
+        contentHints.availableUntilSec !== null ||
+        contentHints.geoblocked ||
+        contentHints.fskBlocked ||
+        contentHints.drmProtected ||
+        contentHints.title !== null ||
+        contentHints.canonicalId !== null
+      ) {
+        const nowSec = Date.now() / 1000;
+        const availableFrom =
+          doc?.availableFrom ??
+          (contentHints.availableFromSec !== null
+            ? new Date(contentHints.availableFromSec * 1000)
+            : null);
+        const availableUntil =
+          doc?.availableUntil ??
+          (contentHints.availableUntilSec !== null
+            ? new Date(contentHints.availableUntilSec * 1000)
+            : null);
+        const expired =
+          (doc?.expired ?? false) ||
+          (contentHints.availableUntilSec !== null && contentHints.availableUntilSec < nowSec);
+        doc = {
+          canonicalId: doc?.canonicalId ?? contentHints.canonicalId ?? normalized.canonicalId,
+          websiteUrl: finalUrl,
+          title: doc?.title ?? contentHints.title,
+          durationSeconds: doc?.durationSeconds ?? contentHints.durationSeconds,
+          availableFrom,
+          availableUntil,
+          geoblocked: (doc?.geoblocked ?? false) || contentHints.geoblocked,
+          fskBlocked: (doc?.fskBlocked ?? false) || contentHints.fskBlocked,
+          drmProtected: (doc?.drmProtected ?? false) || contentHints.drmProtected,
+          expired,
+          ptmdUrl: ptmdUrl ?? doc?.ptmdUrl ?? null,
+          originalLanguage: doc?.originalLanguage ?? null,
+          renditions: doc?.renditions ?? [],
+          subtitleTracks: doc?.subtitleTracks ?? [],
+          audioTracks: doc?.audioTracks ?? [],
+          availability: doc?.availability ?? { state: "unknown" },
+        };
+      }
+    } else {
+      void contentResponse.body?.cancel().catch(() => {});
+    }
+  }
+
+  if (ptmdUrl && isAllowedZdfMetadataUrl(ptmdUrl) && (!doc || doc.renditions.length === 0)) {
+    const ptmdHeaders: Record<string, string> = { Accept: "application/json" };
+    if (pageApiToken) {
+      ptmdHeaders["Api-Auth"] = `Bearer ${pageApiToken}`;
+    }
+    const { response: ptmdResponse } = await fetchZdfMetadataResponse(
+      ptmdUrl,
+      ptmdHeaders,
+      budget,
+      signal
     );
     if (ptmdResponse.ok) {
       const json = await readBoundedProviderJson(
@@ -329,7 +515,7 @@ export async function fetchZdfDocument(
         MAX_PTMD_BYTES,
         signal
       );
-      const ptmdDoc = parseZdfPtmdPayload(json, normalized.url);
+      const ptmdDoc = parseZdfPtmdPayload(json, finalUrl);
       if (ptmdDoc) {
         doc = {
           ...ptmdDoc,
@@ -342,7 +528,7 @@ export async function fetchZdfDocument(
           fskBlocked: ptmdDoc.fskBlocked || (doc?.fskBlocked ?? false),
           drmProtected: ptmdDoc.drmProtected || (doc?.drmProtected ?? false),
           expired: ptmdDoc.expired || (doc?.expired ?? false),
-          ptmdUrl: extracted.ptmdUrl,
+          ptmdUrl,
         };
       }
     } else {

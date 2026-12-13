@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";
+import { probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
+import { mp4Box, mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import {
   extractZdfPageDocument,
+  fetchZdfDocument,
   inspectZdfHlsManifest,
   isAllowedZdfMetadataUrl,
   normalizeZdfWebsiteUrl,
@@ -60,6 +63,18 @@ describe("ZDF / 3sat URL normalization and SSRF boundaries", () => {
       canonicalId: "der-neue-fall-100",
       isLegacyHtml: true,
     });
+    expect(
+      normalizeZdfWebsiteUrl("https://www.zdf.de/filme/black-box-gefaehrliche-wahrheit-movie-100")
+    ).toEqual({
+      url: "https://www.zdf.de/filme/black-box-gefaehrliche-wahrheit-movie-100",
+      brand: "zdf",
+      host: "www.zdf.de",
+      slug: "black-box-gefaehrliche-wahrheit-movie-100",
+      canonicalId: "black-box-gefaehrliche-wahrheit-movie-100",
+      isLegacyHtml: false,
+    });
+    expect(normalizeZdfWebsiteUrl("https://www.zdf.de/filme")).toBeNull();
+    expect(normalizeZdfWebsiteUrl("https://www.zdf.de/impressum")).toBeNull();
     expect(
       normalizeZdfWebsiteUrl("https://www.3sat.de/kultur/kulturzeit/sendung-100.html")
     ).toEqual({
@@ -426,5 +441,462 @@ v720.m3u8
         format: "xml",
       },
     ]);
+  });
+});
+
+/** Build a synthetic feature-length MP4 with multi-MiB sample tables between stsd and trak[1] audio. */
+function syntheticFeatureLengthMp4(
+  width: number,
+  height: number,
+  audioCode: string,
+  sampleTablePaddingBytes: number
+): Buffer {
+  const handler = (type: string) => {
+    const data = Buffer.alloc(12);
+    data.write(type, 8);
+    return mp4Box("hdlr", data);
+  };
+  const sample = Buffer.alloc(78);
+  sample.writeUInt16BE(1, 6);
+  sample.writeUInt16BE(width, 24);
+  sample.writeUInt16BE(height, 26);
+  const description = Buffer.alloc(8);
+  description.writeUInt32BE(1, 4);
+  const stsd = mp4Box("stsd", Buffer.concat([description, mp4Box("avc1", sample)]));
+  const half = Math.floor(sampleTablePaddingBytes / 2);
+  const stbl = mp4Box(
+    "stbl",
+    Buffer.concat([stsd, mp4Box("ctts", Buffer.alloc(half)), mp4Box("stsz", Buffer.alloc(half))])
+  );
+  const video = mp4Box(
+    "trak",
+    mp4Box("mdia", Buffer.concat([handler("vide"), mp4Box("minf", stbl)]))
+  );
+  const mdhd = Buffer.alloc(24);
+  mdhd.writeUInt16BE(
+    [...audioCode].reduce((value, letter) => (value << 5) | (letter.charCodeAt(0) - 96), 0),
+    20
+  );
+  const audio = mp4Box(
+    "trak",
+    mp4Box("mdia", Buffer.concat([handler("soun"), mp4Box("mdhd", mdhd)]))
+  );
+  return mp4Box("moov", Buffer.concat([video, audio]));
+}
+
+describe("ZDF / 3sat production regressions (redirects, Next.js RSC, 3sat content chain, MP4 stbl & profile stems)", () => {
+  it("follows same-allowlist 308 redirects, parses Next.js __next_f {playerId} + apiToken + class=ot, and blocks cross-host SSRF redirects", async () => {
+    const token = "pub_token_0123456789abcdef_zdf";
+    const receivedAuthHeaders: Array<string | null> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        if (href === "https://www.zdf.de/video/filme/weekend-movie-100/weekend-100") {
+          expect(init?.redirect).toBe("manual");
+          return new Response(null, {
+            status: 308,
+            headers: { location: "/filme/weekend-movie-100" },
+          });
+        }
+        if (href === "https://www.zdf.de/filme/weekend-movie-100") {
+          return new Response(
+            `<html><body><script>self.__next_f.push([1,"{\\"apiToken\\":\\"${token}\\",\\"ptmdTemplate\\":\\"/tmd/2/{playerId}/vod/ptmd/mediathek/261207_weekend\\"}"])</script></body></html>`,
+            { status: 200 }
+          );
+        }
+        if (href === "https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/261207_weekend") {
+          receivedAuthHeaders.push(new Headers(init?.headers).get("api-auth"));
+          return Response.json({
+            documentId: "261207_weekend",
+            status: { statusCode: "ok" },
+            attributes: { endDate: "2099-01-01T00:00:00Z" },
+            priorityList: [
+              {
+                formitaeten: [
+                  {
+                    mimeType: "video/mp4",
+                    qualities: [
+                      {
+                        quality: "fhd",
+                        audio: {
+                          tracks: [
+                            {
+                              uri: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/261207_weekend/1/261207_weekend_a1a2_6628k_p61v17.mp4",
+                              language: "deu",
+                              class: "main",
+                            },
+                            {
+                              uri: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/261207_weekend/1/261207_weekend_a3a4_6628k_p61v17.mp4",
+                              language: "eng",
+                              class: "ot",
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            captions: [],
+          });
+        }
+        if (href === "https://www.zdf.de/video/filme/ssrf-redirect-100") {
+          return new Response(null, {
+            status: 308,
+            headers: { location: "https://evil.example/filme/steal" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const doc = await fetchZdfDocument(
+      "https://www.zdf.de/video/filme/weekend-movie-100/weekend-100",
+      new HttpRequestBudget(8, 5_000)
+    );
+    expect(doc).not.toBeNull();
+    expect(receivedAuthHeaders).toEqual([`Bearer ${token}`]);
+    expect(doc!.renditions).toHaveLength(2);
+    expect(doc!.renditions[0]).toMatchObject({ audioLanguage: "de", originalVersion: false });
+    expect(doc!.renditions[1]).toMatchObject({
+      audioLanguage: "en",
+      audioKind: "original",
+      originalVersion: true,
+    });
+
+    await expect(
+      fetchZdfDocument(
+        "https://www.zdf.de/video/filme/ssrf-redirect-100",
+        new HttpRequestBudget(6, 5_000)
+      )
+    ).rejects.toThrow("allowlist");
+  });
+
+  it("resolves classic 3sat data-zdfplayer-jsb content document -> ptmd-template -> PTMD chain", async () => {
+    const token = "three_sat_public_token_9876543210";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        const auth = new Headers(init?.headers).get("api-auth");
+        if (href === "https://www.3sat.de/film/spielfilm/klassiker-100.html") {
+          return new Response(
+            `<div data-zdfplayer-jsb="{&quot;content&quot;:&quot;https://api.3sat.de/content/documents/klassiker-100.json?profile=player2&quot;,&quot;apiToken&quot;:&quot;${token}&quot;}"></div>`,
+            { status: 200 }
+          );
+        }
+        if (href === "https://api.3sat.de/content/documents/klassiker-100.json?profile=player2") {
+          expect(auth).toBe(`Bearer ${token}`);
+          return Response.json({
+            basename: "klassiker-100",
+            visibleTo: "2099-05-01T00:00:00Z",
+            mainVideoContent: {
+              "http://zdf.de/rels/target": {
+                "http://zdf.de/rels/streams/ptmd-template":
+                  "/tmd/2/{playerId}/vod/ptmd/3sat/261201_klassiker",
+              },
+            },
+          });
+        }
+        if (href === "https://api.3sat.de/tmd/2/ngplayer_2_5/vod/ptmd/3sat/261201_klassiker") {
+          expect(auth).toBe(`Bearer ${token}`);
+          return Response.json({
+            documentId: "261201_klassiker",
+            status: { statusCode: "ok" },
+            attributes: { endDate: "2099-05-01T00:00:00Z" },
+            priorityList: [
+              {
+                formitaeten: [
+                  {
+                    mimeType: "video/mp4",
+                    qualities: [
+                      {
+                        quality: "fhd",
+                        audio: {
+                          tracks: [
+                            {
+                              uri: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/261201_klassiker/1/261201_klassiker_a1a2_6628k_p61v17.mp4",
+                              language: "deu",
+                              class: "main",
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            captions: [],
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const doc = await fetchZdfDocument(
+      "https://www.3sat.de/film/spielfilm/klassiker-100.html",
+      new HttpRequestBudget(8, 5_000)
+    );
+    expect(doc).not.toBeNull();
+    expect(doc!.canonicalId).toBe("261201_klassiker");
+    expect(doc!.availableUntil?.toISOString()).toBe("2099-05-01T00:00:00.000Z");
+    expect(doc!.renditions).toHaveLength(1);
+    expect(doc!.renditions[0].audioLanguage).toBe("de");
+  });
+
+  it("probes feature-length MP4s with multi-MiB stbl sample tables in <= 2 Range requests while keeping duplicate-stsd fail-closed", async () => {
+    const bigMp4 = syntheticFeatureLengthMp4(1920, 1080, "deu", 3 * 1024 * 1024);
+    const mp4Url = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/feature_a1a2_6660k_p37v17.mp4";
+    let rangeCalls = 0;
+
+    // Duplicate stsd inside a small cached stbl must still return videoDimensions: null.
+    const sample = Buffer.alloc(78);
+    sample.writeUInt16BE(1, 6);
+    sample.writeUInt16BE(1920, 24);
+    sample.writeUInt16BE(1080, 26);
+    const desc = Buffer.alloc(8);
+    desc.writeUInt32BE(1, 4);
+    const stsd = mp4Box("stsd", Buffer.concat([desc, mp4Box("avc1", sample)]));
+    const hdlr = (t: string) => {
+      const b = Buffer.alloc(12);
+      b.write(t, 8);
+      return mp4Box("hdlr", b);
+    };
+    const dupStsdMp4 = mp4Box(
+      "moov",
+      mp4Box(
+        "trak",
+        mp4Box(
+          "mdia",
+          Buffer.concat([hdlr("vide"), mp4Box("minf", mp4Box("stbl", Buffer.concat([stsd, stsd])))])
+        )
+      )
+    );
+    const dupUrl = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/dup_stsd_6660k_p37v17.mp4";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        if (href === mp4Url) {
+          rangeCalls++;
+          return mp4RangeResponse(bigMp4, init!);
+        }
+        if (href === dupUrl) {
+          return mp4RangeResponse(dupStsdMp4, init!);
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const facts = await probeMp4MediaFacts(mp4Url, new HttpRequestBudget(6, 5_000));
+    expect(facts).toEqual({
+      audioLanguage: "de",
+      videoDimensions: { width: 1920, height: 1080 },
+    });
+    expect(rangeCalls).toBeLessThanOrEqual(2);
+
+    const dupFacts = await probeMp4MediaFacts(dupUrl, new HttpRequestBudget(6, 5_000));
+    expect(dupFacts.videoDimensions).toBeNull();
+  });
+
+  it("preserves all Filmliste SmartTV slots (_p37v17/_p36v17/_p11v17) against Web PTMD (_p61v17), probes dimensions, never mislabels OV/AD, and fails closed on language conflict", async () => {
+    const hdDe =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a1a2_6660k_p37v17.mp4";
+    const sdDe =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a1a2_3360k_p36v17.mp4";
+    const lowDe =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a1a2_808k_p11v17.mp4";
+    const hdOvFr =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a3a4_6660k_p37v17.mp4";
+    const hdAdDe =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a5a6_6660k_p37v17.mp4";
+    const unmatchedFr =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/other_asset/1/other_asset_unmatched.mp4";
+    const conflictDeClaimFrBytes =
+      "https://rodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a1a2_3360k_p36v15.mp4";
+
+    const mp4ByUrl = new Map<string, Buffer>([
+      [hdDe, syntheticFeatureLengthMp4(1920, 1080, "deu", 2 * 1024 * 1024)],
+      [sdDe, syntheticMp4(1280, 720, ["deu"])],
+      [lowDe, syntheticMp4(640, 360, ["deu"])],
+      [hdOvFr, syntheticMp4(1920, 1080, ["fra"])],
+      [hdAdDe, syntheticMp4(1920, 1080, ["deu"])],
+      [unmatchedFr, syntheticMp4(1920, 1080, ["fra"])],
+      [conflictDeClaimFrBytes, syntheticMp4(1280, 720, ["fra"])],
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        const mp4 = mp4ByUrl.get(href);
+        if (mp4) return mp4RangeResponse(mp4, init!);
+        if (href === "https://www.zdf.de/filme/black-box-100") {
+          return new Response(
+            `<script>self.__next_f.push([1,"{\\"apiToken\\":\\"tok_0123456789abcdef\\",\\"ptmdTemplate\\":\\"/tmd/2/{playerId}/vod/ptmd/mediathek/film_spf\\"}"])</script>`,
+            { status: 200 }
+          );
+        }
+        if (href === "https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/film_spf") {
+          return Response.json({
+            documentId: "film_spf",
+            status: { statusCode: "ok" },
+            attributes: { endDate: "2099-01-01T00:00:00Z" },
+            priorityList: [
+              {
+                formitaeten: [
+                  {
+                    mimeType: "video/mp4",
+                    qualities: [
+                      {
+                        quality: "fhd",
+                        audio: {
+                          tracks: [
+                            {
+                              uri: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a1a2_6628k_p61v17.mp4",
+                              language: "deu",
+                              class: "main",
+                            },
+                            {
+                              uri: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a3a4_6628k_p61v17.mp4",
+                              language: "fra",
+                              class: "ot",
+                            },
+                            {
+                              uri: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/film_spf/1/film_spf_a5a6_6628k_p61v17.mp4",
+                              language: "deu",
+                              class: "ad",
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        quality: "high",
+                        audio: {
+                          tracks: [{ uri: lowDe, language: "deu", class: "main" }],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            captions: [
+              {
+                uri: "https://cdn-subs.example.invalid/de.vtt",
+                language: "deu",
+                format: "webvtt",
+                class: "main",
+              },
+            ],
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const germanItem = makeZdfItem({
+      url_website: "https://www.zdf.de/filme/black-box-100",
+      url_video_hd: hdDe,
+      url_video: sdDe,
+      url_video_low: lowDe,
+    });
+    const expandedDe = await zdfSource.enrichRenditions!(germanItem, {
+      budget: new HttpRequestBudget(12, 5_000),
+    });
+    expect(expandedDe).toHaveLength(3);
+    expect(expandedDe![0]).toMatchObject({
+      url_video_hd: hdDe,
+      audioLanguage: "de",
+      originalVersion: false,
+      sourceVideoDimensions: [{ url: hdDe, width: 1920, height: 1080 }],
+    });
+    expect(expandedDe![1]).toMatchObject({
+      url_video: sdDe,
+      audioLanguage: "de",
+      sourceVideoDimensions: [{ url: sdDe, width: 1280, height: 720 }],
+    });
+    expect(expandedDe![2]).toMatchObject({
+      url_video_low: lowDe,
+      audioLanguage: "de",
+      sourceVideoDimensions: [{ url: lowDe, width: 640, height: 360 }],
+    });
+
+    // French OV (_a3a4_) and German AD (_a5a6_) keep truthful edition flags and are filtered by default policy.
+    const ovFacts = await zdfSource.enrich(
+      makeZdfItem({
+        url_website: "https://www.zdf.de/filme/black-box-100",
+        url_video_hd: hdOvFr,
+      }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(ovFacts).toMatchObject({
+      audioLanguage: "fr",
+      originalVersion: true,
+      width: 1920,
+      height: 1080,
+    });
+
+    const adFacts = await zdfSource.enrich(
+      makeZdfItem({
+        url_website: "https://www.zdf.de/filme/black-box-100",
+        url_video_hd: hdAdDe,
+      }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(adFacts).toMatchObject({
+      audioLanguage: "de",
+      audioDescription: true,
+      width: 1920,
+      height: 1080,
+    });
+    expect(
+      selectLanguageVariants(
+        [
+          {
+            ...germanItem,
+            url_video_hd: hdOvFr,
+            audioLanguage: ovFacts!.audioLanguage!,
+            originalVersion: ovFacts!.originalVersion,
+          },
+          {
+            ...germanItem,
+            url_video_hd: hdAdDe,
+            audioLanguage: adFacts!.audioLanguage!,
+            audioDescription: adFacts!.audioDescription,
+          },
+        ],
+        DEFAULT_LANGUAGE_POLICY
+      )
+    ).toEqual([]);
+
+    // Unmatched URL must NEVER borrow PTMD's standard German rendition.
+    const unmatchedFacts = await zdfSource.enrich(
+      makeZdfItem({
+        url_website: "https://www.zdf.de/filme/black-box-100",
+        url_video_hd: unmatchedFr,
+      }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(unmatchedFacts).toMatchObject({
+      audioLanguage: "fr",
+      width: 1920,
+      height: 1080,
+    });
+
+    // Stem-matched PTMD language ("de") conflicting with actual MP4 audio ("fr") fails closed to null.
+    const conflictFacts = await zdfSource.enrich(
+      makeZdfItem({
+        url_website: "https://www.zdf.de/filme/black-box-100",
+        url_video_hd: conflictDeClaimFrBytes,
+      }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(conflictFacts?.audioLanguage).toBeNull();
+    expect(conflictFacts?.sourceAudioEvidence).toBeUndefined();
   });
 });

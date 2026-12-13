@@ -151,6 +151,7 @@ function classifyTrackEdition(
   const isGerman = isGermanLanguageCode(audioLanguage);
   const explicitOvClass =
     cls === "ov" ||
+    cls === "ot" ||
     cls === "original" ||
     cls === "omu" ||
     /\b(?:originalton|originalfassung|originalversion)\b/i.test(label);

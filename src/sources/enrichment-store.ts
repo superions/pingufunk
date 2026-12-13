@@ -92,6 +92,35 @@ function mapRow(row: {
   };
 }
 
+/**
+ * A `status="ok"` row with no verified audio language, video dimensions, expiry,
+ * or edition flags carries no enrichment facts (e.g. a fallback that only copied a
+ * Filmliste subtitle URL after a transient probe failure) and must not poison the cache.
+ */
+function isEmptyOkEnrichment(row: {
+  status: string;
+  audioLanguage: string | null;
+  width: number | null;
+  height: number | null;
+  availableUntil: Date | null;
+  originalVersion: boolean;
+  audioDescription: boolean;
+  signLanguage: boolean;
+  clearSpeech: boolean;
+}): boolean {
+  return (
+    row.status === "ok" &&
+    row.audioLanguage === null &&
+    row.width === null &&
+    row.height === null &&
+    row.availableUntil === null &&
+    !row.originalVersion &&
+    !row.audioDescription &&
+    !row.signLanguage &&
+    !row.clearSpeech
+  );
+}
+
 export async function getStoredEnrichment(url: string): Promise<StoredEnrichmentRow | null> {
   if (!url) return null;
   const hash = urlIdentityHash(url);
@@ -102,6 +131,7 @@ export async function getStoredEnrichment(url: string): Promise<StoredEnrichment
     if (row.status === "ok" && row.availableUntil && row.availableUntil.getTime() <= nowMs) {
       return null;
     }
+    if (isEmptyOkEnrichment(row)) return null;
     return mapRow(row);
   } catch {
     return null;
@@ -131,6 +161,7 @@ export async function getStoredEnrichments(
         if (row.status === "ok" && row.availableUntil && row.availableUntil.getTime() <= nowMs) {
           continue;
         }
+        if (isEmptyOkEnrichment(row)) continue;
         result.set(row.urlHash, mapRow(row));
       }
     }
@@ -147,6 +178,21 @@ export async function saveStoredEnrichment(
   ttlSeconds?: number
 ): Promise<void> {
   if (!writesEnabled() || !url) return;
+  if (
+    isEmptyOkEnrichment({
+      status: facts.status,
+      audioLanguage: facts.audioLanguage,
+      width: facts.width ?? null,
+      height: facts.height ?? null,
+      availableUntil: facts.availableUntil ?? null,
+      originalVersion: facts.originalVersion,
+      audioDescription: facts.audioDescription,
+      signLanguage: facts.signLanguage,
+      clearSpeech: facts.clearSpeech,
+    })
+  ) {
+    return;
+  }
   const urlHash = urlIdentityHash(url);
   const now = new Date();
   const nowMs = now.getTime();

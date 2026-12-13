@@ -44,9 +44,36 @@ export function isAllowedZdfMetadataUrl(raw: string): boolean {
   }
 }
 
+/** Top-level ZDF App Router content sections accepted in addition to legacy `*.html` and 3sat paths. */
+const RECOGNIZED_ZDF_SECTIONS = new Set([
+  "video",
+  "play",
+  "filme",
+  "serien",
+  "dokus",
+  "reportagen",
+  "shows",
+  "magazine",
+  "nachrichten",
+  "kinder",
+  "sport",
+  "comedy",
+  "kultur",
+  "gesellschaft",
+  "wissen",
+  "politik",
+  "wirtschaft",
+  "verbraucher",
+  "geschichte",
+  "dokumentation",
+  "spielfilm",
+]);
+
+const ZDF_AKAMAI_MIRRORS = new Set(["rodlzdf-a.akamaihd.net", "nrodlzdf-a.akamaihd.net"]);
+
 /**
- * Normalize modern ZDF (`/video/...`, `/play/...`), historical ZDF (`...-100.html`),
- * and 3sat website URLs into a canonical HTTPS metadata URL.
+ * Normalize modern ZDF (`/video/...`, `/play/...`, `/filme/...`, `/serien/...`, etc.),
+ * historical ZDF (`...-100.html`), and 3sat website URLs into a canonical HTTPS metadata URL.
  */
 export function normalizeZdfWebsiteUrl(raw: string): ZdfNormalizedWebsite | null {
   if (!raw || /\s/.test(raw)) return null;
@@ -72,12 +99,12 @@ export function normalizeZdfWebsiteUrl(raw: string): ZdfNormalizedWebsite | null
   const slug = isLegacyHtml ? lastSegment.replace(/\.html$/i, "") : lastSegment;
   if (!slug || !/^[A-Za-z0-9._-]+$/.test(slug)) return null;
 
-  // Accept modern `/video/...` & `/play/...`, legacy `-100.html` / `*.html`, and 3sat paths.
+  // Accept modern ZDF App Router section paths (`/video/...`, `/filme/...`, `/serien/...`, etc.),
+  // legacy `-100.html` / `*.html`, and 3sat paths.
   const isRecognizedZdfPath =
     mapped.brand === "3sat" ||
     isLegacyHtml ||
-    cleanPath.startsWith("/video/") ||
-    cleanPath.startsWith("/play/");
+    (segments.length >= 2 && RECOGNIZED_ZDF_SECTIONS.has(segments[0].toLowerCase()));
   if (!isRecognizedZdfPath) return null;
 
   // Canonical document ID is preserved for legacy `-100.html` URLs and ZDF slug identifiers.
@@ -133,6 +160,21 @@ export function isSafeHttpsMediaUrl(raw: string): boolean {
 export function isZdfProgressiveMp4(raw: string): boolean {
   if (!isSafeHttpsMediaUrl(raw)) return false;
   return /\.mp4$/i.test(new URL(raw).pathname);
+}
+
+/**
+ * Derive the canonical ZDF/3sat progressive MP4 audio-edition stem by stripping only the
+ * trailing bitrate/profile suffix (`_6660k_p37v17.mp4` vs `_6628k_p61v17.mp4`) while
+ * keeping the full asset path and audio-channel pair (`_a1a2`, `_a3a4`, `_a5a6`) intact.
+ */
+export function zdfAudioEditionStem(raw: string): string | null {
+  if (!isZdfProgressiveMp4(raw)) return null;
+  const url = new URL(raw);
+  const match = /^(.+?)_\d+k_p\d+v\d+\.mp4$/i.exec(url.pathname);
+  if (!match) return null;
+  const host = url.hostname.toLowerCase();
+  const canonicalHost = ZDF_AKAMAI_MIRRORS.has(host) ? "zdf-akamai" : host;
+  return `${canonicalHost}${match[1].toLowerCase()}`;
 }
 
 export function isZdfHlsUrl(raw: string): boolean {

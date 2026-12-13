@@ -445,3 +445,62 @@ it("forwards non-German selectedAudio language to mergeVideoAudio without coerci
     "en"
   );
 });
+
+it("reports live progress for yt-dlp HLS fragment lines with spaced approximate sizes, Unknown speed/ETA, HH:MM:SS ETA, and chunk boundaries", async () => {
+  const updates: Array<[number, string, string]> = [];
+  const done = downloadVideo("https://example.org/master.m3u8", {
+    outputPath: "/tmp/hls-progress.mkv",
+    onProgress: (percent, speed, eta) => {
+      updates.push([percent, speed, eta]);
+    },
+  });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+
+  child.stdout.emit(
+    "data",
+    Buffer.from(
+      "[download]   0.5% of ~  2.10GiB at  Unknown B/s ETA Unknown (frag 1/410)\n" +
+        "[download]  12.3% of ~  1.45GiB at    3.21MiB/s ETA 05:12 (frag 45/365)\n"
+    )
+  );
+  // Split a line across two stdout chunks and include an HH:MM:SS ETA.
+  child.stdout.emit("data", Buffer.from("[download]  67.8% of ~1.12GiB at "));
+  child.stdout.emit("data", Buffer.from("1.25MiB/s ETA 01:05:12 (frag 120/200)\n"));
+  child.emit("close", 0);
+
+  expect((await done).success).toBe(true);
+  expect(updates).toEqual([
+    [0.5, "Unknown B/s", "Unknown"],
+    [12.3, "3.21MiB/s", "05:12"],
+    [67.8, "1.25MiB/s", "01:05:12"],
+  ]);
+
+  // Verify downloadHlsStream forwards rising overall progress + parsed speed from HLS fragment output.
+  const overallUpdates: Array<[number, number]> = [];
+  const hlsDone = downloadHlsStream(
+    "https://example.org/master.m3u8",
+    "/tmp/hls-overall.mkv",
+    async (percent, _down, _total, speed) => {
+      overallUpdates.push([Number(percent.toFixed(2)), speed]);
+    }
+  );
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  child.stdout.emit(
+    "data",
+    Buffer.from("[download]  20.0% of ~  1.50GiB at    4.00MiB/s ETA 04:00 (frag 80/400)\n")
+  );
+  child.emit("close", 0);
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3));
+  child.stdout.emit(
+    "data",
+    Buffer.from("[download]  50.0% of ~  80.00MiB at    2.00MiB/s ETA 00:20 (frag 200/400)\n")
+  );
+  child.emit("close", 0);
+
+  expect((await hlsDone).success).toBe(true);
+  expect(overallUpdates).toEqual([
+    [17, 4 * 1024 * 1024],
+    [90, 2 * 1024 * 1024],
+    [100, 0],
+  ]);
+});

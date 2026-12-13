@@ -8,6 +8,11 @@ export interface RetryOptions {
   deadlineAt?: number;
   timeoutMs?: number;
   requestBudget?: HttpRequestBudget;
+  /**
+   * Default `"error"` rejects all redirects. `"manual"` returns 3xx responses so
+   * allowlisted callers can validate every redirect target explicitly (never `"follow"`).
+   */
+  redirect?: "error" | "manual";
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -136,8 +141,9 @@ export async function fetchWithRetry(
           reject(new FetchBudgetError());
         }, remaining);
       });
+      const redirectMode = options.redirect === "manual" ? "manual" : "error";
       const response = await Promise.race([
-        fetch(url, { ...init, redirect: "error", signal }),
+        fetch(url, { ...init, redirect: redirectMode, signal }),
         timeout,
       ]);
       if (response.ok || !isRetryable(response.status) || attempt === maxRetries) {

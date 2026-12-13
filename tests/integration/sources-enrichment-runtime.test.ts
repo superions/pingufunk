@@ -245,7 +245,7 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
 
       // 4. Cycle 3 regression: availableUntil clamps expiresAt so expired rights are not served as valid
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-      const { saveStoredEnrichment, getStoredEnrichment } =
+      const { saveStoredEnrichment, getStoredEnrichment, getStoredEnrichments, urlIdentityHash } =
         await import("../../src/sources/enrichment-store");
       const expiredUrl = "https://cdn-storage.br.de/synthetic/expired-item.mp4";
       await saveStoredEnrichment(expiredUrl, {
@@ -259,6 +259,49 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
         status: "ok",
       });
       expect(await getStoredEnrichment(expiredUrl)).toBeNull();
+
+      // 4b. Regression: poisoned status="ok" rows with no language/dimensions/expiry/edition flags
+      //     (e.g. subtitle-only fallback after a failed probe) must neither be persisted nor served as hits.
+      const emptyFallbackUrl = "https://nrodlzdf-a.akamaihd.net/synthetic/empty-fallback.mp4";
+      await saveStoredEnrichment(emptyFallbackUrl, {
+        sourceModule: "zdf",
+        audioLanguage: null,
+        subtitleLanguage: "de",
+        subtitleLanguages: ["de"],
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+      });
+      expect(
+        await prisma.sourceEnrichment.findUnique({
+          where: { urlHash: urlIdentityHash(emptyFallbackUrl) },
+        })
+      ).toBeNull();
+
+      const legacyPoisonedUrl = "https://nrodlzdf-a.akamaihd.net/synthetic/legacy-poisoned.mp4";
+      await prisma.sourceEnrichment.create({
+        data: {
+          urlHash: urlIdentityHash(legacyPoisonedUrl),
+          sourceModule: "zdf",
+          audioLanguage: null,
+          subtitleLanguagesJson: JSON.stringify(["de"]),
+          originalVersion: false,
+          audioDescription: false,
+          signLanguage: false,
+          clearSpeech: false,
+          width: null,
+          height: null,
+          availableUntil: null,
+          extraJson: null,
+          status: "ok",
+          enrichedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+      expect(await getStoredEnrichment(legacyPoisonedUrl)).toBeNull();
+      expect((await getStoredEnrichments([legacyPoisonedUrl])).size).toBe(0);
 
       // 5. E1.2: ZDF & 3sat items enrich deterministically via zdfSource, persist availableUntil,
       //    subtitleLanguages, subtitleTracks, audioTracks, preserve multi-slot cache separation,
