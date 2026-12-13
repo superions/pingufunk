@@ -88,29 +88,18 @@ export async function persistTmdbMovie(movie: TmdbMovieData): Promise<void> {
   }
 }
 
-async function defaultGetArrMovie(
-  tmdbId: number | null,
-  imdbId: string | null,
-  budget?: HttpRequestBudget
-): Promise<TmdbMovieData | null> {
-  // Prefer persistent read-only ArrInventory snapshot before live Radarr API calls.
-  const snapshot = await readArrMovieSnapshotForMetadata(tmdbId, imdbId);
-  if (snapshot) return snapshot;
-  // Once a persistent Radarr snapshot is populated, a miss means the movie is not
-  // in Radarr — fall through to TmdbMovie cache / TMDB without live Arr roundtrips.
+async function hasArrMovieSnapshot(): Promise<boolean> {
   try {
-    if ((await prisma.arrMovie.count()) > 0) return null;
+    return (await prisma.arrMovie.count()) > 0;
   } catch {
-    /* Fall back to live Radarr when DB table is unavailable in isolated unit tests. */
+    /* Treat DB unavailability in isolated unit tests as cold start. */
+    return false;
   }
-  if (!budget) return null;
-  const live = getLiveArrMetadataFallback();
-  return live ? live.getLiveMovie(tmdbId, imdbId, budget) : null;
 }
 
 /**
  * Source-agnostic movie resolution shared by ARD, ARTE, ZDF, SRF and YouTube.
- * Precedence: ArrInventory snapshot / Radarr -> persistent TmdbMovie DB cache -> TMDB API.
+ * Precedence: ArrInventory snapshot -> persistent TmdbMovie DB cache -> live Radarr fallback -> TMDB API.
  */
 export async function resolveMovie(
   input: MovieLookupInput,
@@ -121,17 +110,48 @@ export async function resolveMovie(
   const imdbId = input.imdbId ?? null;
   if (tmdbId === null && !imdbId) return null;
 
-  const fromArr = arrSource
-    ? await arrSource.getMovie(tmdbId, imdbId, budget)
-    : await defaultGetArrMovie(tmdbId, imdbId, budget);
-  if (fromArr) return fromArr;
+  if (arrSource) {
+    const fromArr = await arrSource.getMovie(tmdbId, imdbId, budget);
+    if (fromArr) return fromArr;
+  } else {
+    // Prefer persistent read-only ArrInventory snapshot before live Radarr API calls.
+    const snapshot = await readArrMovieSnapshotForMetadata(tmdbId, imdbId);
+    if (snapshot) return snapshot;
+  }
 
   const persisted = await readPersistentTmdbMovie(tmdbId, imdbId);
   if (persisted) return persisted;
 
+  // Snapshot misses happen immediately on Radarr "Add + Search" before the next periodic sync.
+  // Query live Radarr via the Pillar-2 bridge and cache hits in TmdbMovie for offline continuity.
+  if (!arrSource && budget) {
+    const live = getLiveArrMetadataFallback();
+    if (live) {
+      try {
+        const fromLiveArr = await live.getLiveMovie(tmdbId, imdbId, budget);
+        if (fromLiveArr) {
+          await persistTmdbMovie(fromLiveArr);
+          return fromLiveArr;
+        }
+      } catch (error) {
+        // On cold start (no persistent ArrMovie snapshot yet), fail closed immediately so
+        // an enabled Radarr outage is never camouflaged or bypassed via TMDB.
+        if (!(await hasArrMovieSnapshot())) throw error;
+        logger.warn("Metadata", "Live Radarr fallback failed after snapshot miss", {
+          tmdbId,
+          imdbId,
+        });
+      }
+    }
+  }
+
   let fetched: TmdbMovieData | null = null;
   if (tmdbId !== null) fetched = await getMovieInfoByTmdbId(tmdbId, budget);
   if (!fetched && imdbId) fetched = await getMovieInfoByImdbId(imdbId, budget);
-  if (fetched) await persistTmdbMovie(fetched);
-  return fetched;
+  if (fetched) {
+    await persistTmdbMovie(fetched);
+    return fetched;
+  }
+
+  return null;
 }

@@ -134,6 +134,16 @@ export function isArteHls(value: string, programmeId?: string): boolean {
   }
 }
 
+export interface ParseArteHlsOptions {
+  /**
+   * Allow inspecting manifests that lack a German standard/clear-speech audio track
+   * (e.g. French-only VOF or Audio-Description VAAUD manifests) so enrichment can
+   * persist truthful language/AD facts instead of failing into an untagged fallback.
+   * Stream resolution (`resolveArteHls` / `arteSource.resolveStream`) keeps this `false`.
+   */
+  allowFallbackAudio?: boolean;
+}
+
 /**
  * Parse an ARTE HLS master manifest via the shared RFC-8216 parser.
  * - Accepts any valid HTTPS rendition host (no Akamai lock)
@@ -141,7 +151,12 @@ export function isArteHls(value: string, programmeId?: string): boolean {
  * - Deterministic selection when multiple German audio tracks exist (Standard > Clear Speech, AD excluded)
  * - Video codecs are not restricted to avc1.*
  */
-export function parseArteHls(text: string, master: string, maximumHeight?: number) {
+export function parseArteHls(
+  text: string,
+  master: string,
+  maximumHeight?: number,
+  options?: ParseArteHlsOptions
+) {
   if (!isArteHls(master)) throw Error("Invalid ARTE manifest");
   let manifest;
   try {
@@ -152,29 +167,58 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
     throw Error("Invalid ARTE rendition");
   }
 
-  const germanAudio = manifest.audioTracks.filter((track) => {
-    if (!track.uri) return false;
-    const characteristics = track.characteristics.join(",");
-    const meta = arteHlsAudioMetadata(track.language ?? undefined, characteristics);
-    return (
-      isGermanLanguageCode(meta.audioLanguage) &&
-      !meta.audioDescription &&
-      !track.describesVideo &&
-      !/audiodeskription|hörfilm/i.test(`${characteristics},${track.name}`)
-    );
-  });
-
   const isClearSpeech = (track: HlsMediaTrack) =>
     track.enhancesSpeech ||
     /enhances-speech-intelligibility|klare\s+sprache/i.test(
       `${track.characteristics.join(",")},${track.name}`
     );
 
-  const standardAudio = germanAudio.filter((track) => !isClearSpeech(track));
-  const preferredPool = standardAudio.length ? standardAudio : germanAudio;
+  const isAudioDescription = (
+    track: HlsMediaTrack,
+    meta: ReturnType<typeof arteHlsAudioMetadata>,
+    characteristics: string
+  ) =>
+    meta.audioDescription ||
+    track.describesVideo ||
+    /audiodeskription|hörfilm|audio\s*description/i.test(`${characteristics},${track.name}`);
+
+  const audioCandidates = manifest.audioTracks
+    .filter((track) => Boolean(track.uri))
+    .map((track) => {
+      const characteristics = track.characteristics.join(",");
+      const meta = arteHlsAudioMetadata(track.language ?? undefined, characteristics);
+      return {
+        track,
+        meta,
+        isGerman: isGermanLanguageCode(meta.audioLanguage),
+        isAd: isAudioDescription(track, meta, characteristics),
+        isClear: isClearSpeech(track),
+      };
+    });
+
+  const germanStandard = audioCandidates
+    .filter((candidate) => candidate.isGerman && !candidate.isAd && !candidate.isClear)
+    .map((candidate) => candidate.track);
+  const germanClear = audioCandidates
+    .filter((candidate) => candidate.isGerman && !candidate.isAd && candidate.isClear)
+    .map((candidate) => candidate.track);
+
+  let preferredPool: HlsMediaTrack[] = germanStandard.length ? germanStandard : germanClear;
+  if (!preferredPool.length && options?.allowFallbackAudio) {
+    const germanAd = audioCandidates
+      .filter((candidate) => candidate.isGerman && candidate.isAd)
+      .map((candidate) => candidate.track);
+    const otherStandard = audioCandidates
+      .filter((candidate) => !candidate.isGerman && !candidate.isAd)
+      .map((candidate) => candidate.track);
+    const otherAd = audioCandidates
+      .filter((candidate) => !candidate.isGerman && candidate.isAd)
+      .map((candidate) => candidate.track);
+    preferredPool = germanAd.length ? germanAd : otherStandard.length ? otherStandard : otherAd;
+  }
   if (!preferredPool.length) throw Error("German standard audio unavailable");
 
-  // Deterministic choice across multiple German tracks (DEFAULT=YES first, then URI order).
+  // Deterministic choice across multiple tracks (DEFAULT=YES first, then URI order).
   const rankedAudio = [...preferredPool].sort((a, b) => {
     const defA = a.isDefault ? 0 : 1;
     const defB = b.isDefault ? 0 : 1;
@@ -250,31 +294,44 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
       });
     }
   }
-  const audioMeta = arteHlsAudioMetadata(
-    chosenAudio.language ?? undefined,
-    chosenAudio.characteristics.join(",")
-  );
+  const chosenCharacteristics = chosenAudio.characteristics.join(",");
+  const audioMeta = arteHlsAudioMetadata(chosenAudio.language ?? undefined, chosenCharacteristics);
+  const normalizedAudioLang = audioMeta.audioLanguage
+    ? normalizeLanguageIso639_1(audioMeta.audioLanguage)
+    : null;
+  const audioLanguage =
+    normalizedAudioLang && normalizedAudioLang !== "und" && normalizedAudioLang !== "multi"
+      ? normalizedAudioLang
+      : null;
+  const audioDescription = isAudioDescription(chosenAudio, audioMeta, chosenCharacteristics);
+  const primaryIsGermanStandard =
+    isGermanLanguageCode(audioMeta.audioLanguage) && !audioDescription;
+
   // Optional verified non-German original audio track for dual-audio MKV (E2.2); never AD/DGS.
-  const secondaryCandidate = manifest.audioTracks
-    .filter((track) => {
-      if (!track.uri || track.uri === audioUrl || track.describesVideo) return false;
-      const characteristics = track.characteristics.join(",");
-      const meta = arteHlsAudioMetadata(track.language ?? undefined, characteristics);
-      if (
-        !meta.audioLanguage ||
-        isGermanLanguageCode(meta.audioLanguage) ||
-        meta.audioDescription ||
-        /audiodeskription|hörfilm|gebärdensprache|\bdgs\b/i.test(`${characteristics},${track.name}`)
-      ) {
-        return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      const defA = a.isDefault ? 0 : 1;
-      const defB = b.isDefault ? 0 : 1;
-      return defA - defB || (a.uri ?? "").localeCompare(b.uri ?? "");
-    })[0];
+  const secondaryCandidate = primaryIsGermanStandard
+    ? manifest.audioTracks
+        .filter((track) => {
+          if (!track.uri || track.uri === audioUrl || track.describesVideo) return false;
+          const characteristics = track.characteristics.join(",");
+          const meta = arteHlsAudioMetadata(track.language ?? undefined, characteristics);
+          if (
+            !meta.audioLanguage ||
+            isGermanLanguageCode(meta.audioLanguage) ||
+            meta.audioDescription ||
+            /audiodeskription|hörfilm|gebärdensprache|\bdgs\b/i.test(
+              `${characteristics},${track.name}`
+            )
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => {
+          const defA = a.isDefault ? 0 : 1;
+          const defB = b.isDefault ? 0 : 1;
+          return defA - defB || (a.uri ?? "").localeCompare(b.uri ?? "");
+        })[0]
+    : undefined;
   const secondaryMeta = secondaryCandidate
     ? arteHlsAudioMetadata(
         secondaryCandidate.language ?? undefined,
@@ -287,6 +344,8 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
   return {
     ...videos[0],
     audioUrl,
+    audioLanguage,
+    audioDescription,
     originalVersion: audioMeta.originalVersion,
     clearSpeech: isClearSpeech(chosenAudio),
     subtitleLanguages: [...subtitleLanguageSet],
@@ -304,12 +363,11 @@ export function parseArteHls(text: string, master: string, maximumHeight?: numbe
   };
 }
 
-export async function resolveArteHls(
+async function fetchArteHlsManifest(
   master: string,
-  budget = new HttpRequestBudget(),
-  signal?: AbortSignal,
-  maximumHeight: number | undefined = getStreamHeight(master)
-) {
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+): Promise<string> {
   if (!isArteHls(master)) throw Error("Invalid ARTE manifest");
   const response = await fetchWithRetry(
     master.split("#")[0],
@@ -320,9 +378,26 @@ export async function resolveArteHls(
     void response.body?.cancel().catch(() => {});
     throw Error("ARTE manifest unavailable");
   }
-  return parseArteHls(
-    await readBoundedProviderText(response, budget.deadlineAt, 1024 * 1024, signal),
-    master,
-    maximumHeight
-  );
+  return readBoundedProviderText(response, budget.deadlineAt, 1024 * 1024, signal);
+}
+
+/** Inspect an ARTE HLS manifest for enrichment, returning truthful audio language/AD even on non-German or AD-only manifests. */
+export async function inspectArteHls(
+  master: string,
+  budget = new HttpRequestBudget(),
+  signal?: AbortSignal,
+  maximumHeight: number | undefined = getStreamHeight(master)
+) {
+  const text = await fetchArteHlsManifest(master, budget, signal);
+  return parseArteHls(text, master, maximumHeight, { allowFallbackAudio: true });
+}
+
+export async function resolveArteHls(
+  master: string,
+  budget = new HttpRequestBudget(),
+  signal?: AbortSignal,
+  maximumHeight: number | undefined = getStreamHeight(master)
+) {
+  const text = await fetchArteHlsManifest(master, budget, signal);
+  return parseArteHls(text, master, maximumHeight);
 }

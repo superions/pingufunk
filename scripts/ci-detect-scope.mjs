@@ -33,12 +33,12 @@ const DB_PATTERNS = [
   /^prisma\.config\./,
   /^yarn\.lock$/,
   /^src\/lib\/(?:prisma|database|db|write-gate)/,
-  /^src\/catalogue\/store-pg\.ts$/,
+  /^src\/catalogue\/(?:store-pg|types)\.ts$/,
   /^src\/server\/(?:worker-lease|runtime-readiness)\.ts$/,
   /^src\/server\/worker\//,
   /^scripts\/(?:create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-database-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,
   /^scripts\/test\/run-postgresql-suite\.sh$/,
-  /^tests\/integration\/(?:postgresql-|worker-lease-|enqueue-|settings-)/,
+  /^tests\/integration\/(?:postgresql-|worker-lease-|enqueue-|settings-|catalogue-runtime|metadata-inventory-runtime)/,
   /^test-matrix\/domains\/database\.json$/,
 ];
 

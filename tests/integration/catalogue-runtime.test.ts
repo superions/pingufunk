@@ -113,12 +113,28 @@ function makeSynthetic25kCatalogue(): CatalogueEntry[] {
       urlSubtitle: "",
       isNew: false,
     },
+    {
+      channel: "ZDF",
+      topic: "Spielfilm",
+      title: "Black Box - Gefährliche Wahrheit",
+      description: "Thriller aus Frankreich",
+      duration: 7497,
+      size: 2600 * 1024 * 1024,
+      broadcastAt: baseTs + 63000,
+      catalogueUpdatedAt: baseTs + 63000,
+      urlWebsite: "https://www.zdf.de/video/filme/black-box",
+      urlVideo: "https://cdn.zdf.example/black-box-720.mp4",
+      urlVideoHd: "https://cdn.zdf.example/black-box-1080.mp4",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: true,
+    },
   ];
   for (const t of targets) {
     entries.push({ ...t, id: catalogueEntryId(t) });
   }
   const channels = ["ARD", "ZDF", "BR", "NDR", "WDR", "SWR", "ARTE.DE", "3sat", "KiKA"];
-  for (let i = 0; i < 24_995; i++) {
+  for (let i = 0; i < 24_994; i++) {
     const channel = channels[i % channels.length];
     const base = {
       channel,
@@ -258,7 +274,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       expect(diffRes.upsertedCount).toBe(1);
       expect(diffRes.itemCount).toBe(25_001);
 
-      // Umlaut query (<100ms)
+      // Umlaut query (<100ms) and ASCII-stripped diacritic query parity on both backends
       const t1 = performance.now();
       const umlautHits = await store.search({
         queries: [{ fields: ["topic", "title"], query: "Münster" }],
@@ -269,6 +285,22 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       const umlautMs = performance.now() - t1;
       expect(umlautMs).toBeLessThan(100);
       expect(umlautHits.map((e) => e.title)).toEqual(["Münster-Nacht", "Münster-Komplott"]);
+
+      const t1b = performance.now();
+      const asciiUmlautHits = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Munster" }],
+        sortBy: "broadcastAt",
+        sortOrder: "desc",
+        limit: 20,
+      });
+      expect(performance.now() - t1b).toBeLessThan(100);
+      expect(asciiUmlautHits.map((e) => e.title)).toEqual(["Münster-Nacht", "Münster-Komplott"]);
+
+      const asciiMovieHits = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Black Box Gefahrliche Wahrheit" }],
+        limit: 10,
+      });
+      expect(asciiMovieHits.map((e) => e.title)).toEqual(["Black Box - Gefährliche Wahrheit"]);
 
       // Hyphen-normalized query (<100ms)
       const t2 = performance.now();
@@ -315,8 +347,37 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         expect(planText).toContain("CatalogueItem_fts_idx");
       }
 
-      // SQLite corrupt-file recovery must not affect main DB
+      // SQLite corrupt-file recovery and legacy remove_diacritics=0 FTS5 auto-upgrade
       if (backend === "sqlite") {
+        const { DatabaseSync } = await import("node:sqlite");
+        const { SqliteCatalogueStore } = await import("@/catalogue/store-sqlite");
+        const legacyPath = path.join(tempDir, "legacy-fts.sqlite");
+        const legacyDb = new DatabaseSync(legacyPath);
+        legacyDb.exec(`
+          CREATE TABLE items (
+            id TEXT PRIMARY KEY NOT NULL, channel TEXT NOT NULL, topic TEXT NOT NULL,
+            title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', duration INTEGER NOT NULL DEFAULT 0,
+            size INTEGER NOT NULL DEFAULT 0, broadcast_at INTEGER NOT NULL DEFAULT 0,
+            catalogue_updated_at INTEGER NOT NULL DEFAULT 0, url_website TEXT NOT NULL DEFAULT '',
+            url_video TEXT NOT NULL DEFAULT '', url_video_hd TEXT NOT NULL DEFAULT '',
+            url_video_low TEXT NOT NULL DEFAULT '', url_subtitle TEXT NOT NULL DEFAULT '',
+            is_new INTEGER NOT NULL DEFAULT 0
+          );
+          CREATE VIRTUAL TABLE items_fts USING fts5(
+            title, topic, channel, content='items', content_rowid='rowid',
+            tokenize='unicode61 remove_diacritics 0'
+          );
+          INSERT INTO items (id, channel, topic, title) VALUES ('legacy-1', 'ZDF', 'Spielfilm', 'Black Box - Gefährliche Wahrheit');
+          INSERT INTO items_fts(items_fts) VALUES('rebuild');
+        `);
+        legacyDb.close();
+        const upgradedStore = new SqliteCatalogueStore(legacyPath);
+        const upgradedHits = await upgradedStore.search({
+          queries: [{ fields: ["title"], query: "Black Box Gefahrliche Wahrheit" }],
+        });
+        expect(upgradedHits.map((e) => e.title)).toEqual(["Black Box - Gefährliche Wahrheit"]);
+        await upgradedStore.close();
+
         await store.close();
         writeFileSync(sqliteCataloguePath, "NOT A VALID SQLITE FILE");
         const recoveredStatus = await store.status();

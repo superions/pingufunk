@@ -57,7 +57,7 @@ function initCatalogueSchema(db: DatabaseSync): void {
       channel,
       content='items',
       content_rowid='rowid',
-      tokenize='unicode61 remove_diacritics 0'
+      tokenize='unicode61 remove_diacritics 2'
     );
 
     CREATE TABLE IF NOT EXISTS sync_state (
@@ -73,6 +73,26 @@ function initCatalogueSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Upgrade existing SQLite catalogue files created with `remove_diacritics 0` so
+  // ASCII-stripped German umlaut queries match with SQLite/PostgreSQL parity.
+  const ftsMeta = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items_fts'")
+    .get() as { sql?: string } | undefined;
+  if (ftsMeta?.sql && !ftsMeta.sql.includes("remove_diacritics 2")) {
+    db.exec(`
+      DROP TABLE items_fts;
+      CREATE VIRTUAL TABLE items_fts USING fts5(
+        title,
+        topic,
+        channel,
+        content='items',
+        content_rowid='rowid',
+        tokenize='unicode61 remove_diacritics 2'
+      );
+      INSERT INTO items_fts(items_fts) VALUES('rebuild');
+    `);
+  }
 }
 
 function removeDbFiles(filePath: string): void {

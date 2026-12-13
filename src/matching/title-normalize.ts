@@ -77,11 +77,19 @@ export function parseMultiPartNotation(title: string): { part: number; total: nu
   return null;
 }
 
-/** Strip trailing edition annotations and extract an explicit trailing release year from a film title. */
+const BROADCAST_FILM_FORMAT_SUFFIX =
+  /\s*[-–—]\s*(?:Spielfilm|Fernsehfilm|TV-Film|Dokumentarfilm|Kriminalfilm|Abenteuerfilm|Liebesfilm|Historienfilm|Science-Fiction-Film|Animationsfilm|Zeichentrickfilm)(?:,\s+(?:(?!\s[-–—]\s)[^()])+)?$/i;
+const BROADCAST_FILM_GENRE_COUNTRY_SUFFIX =
+  /\s*[-–—]\s*(?:Thriller|Drama|Komödie|Tragikomödie|Melodram|Western|Krimi),\s+(?:(?!\s[-–—]\s)[^()])+$/i;
+
+/**
+ * Strip trailing edition annotations and broadcaster film-descriptor suffixes
+ * (e.g. `- Spielfilm, Frankreich/Belgien 2021`) while extracting an explicit trailing release year.
+ */
 export function movieSourceTitle(value: string): { title: string; year: number | null } {
   let title = value.trim();
   let year: number | null = null;
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 5; pass++) {
     const edition =
       /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Audiodeskription|Hörfassung|Englisch|Französisch|Deutsch|OV|OmU)\)\s*$/i;
     if (edition.test(title)) {
@@ -95,6 +103,15 @@ export function movieSourceTitle(value: string): { title: string; year: number |
       year = found;
       title = title.slice(0, match.index).trim();
       continue;
+    }
+    const descriptorMatch =
+      BROADCAST_FILM_FORMAT_SUFFIX.exec(title) ?? BROADCAST_FILM_GENRE_COUNTRY_SUFFIX.exec(title);
+    if (descriptorMatch && descriptorMatch.index > 0) {
+      const stripped = title.slice(0, descriptorMatch.index).trim();
+      if (stripped.length > 0) {
+        title = stripped;
+        continue;
+      }
     }
     break;
   }

@@ -13,6 +13,7 @@ import { mediaSourceIdentity } from "../enrichment-store";
 import {
   arteHlsAudioMetadata,
   arteVideoId,
+  inspectArteHls,
   isArteHls,
   isArteProgressiveUrl,
   parseArteHls,
@@ -30,6 +31,7 @@ import { normalizeLanguageIso639_1 } from "@/lib/languages";
 
 export {
   arteVideoId,
+  inspectArteHls,
   isArteProgressiveUrl,
   parseArteVersion,
   parseArteProgressiveEdition,
@@ -120,7 +122,7 @@ export const arteSource: SourceModule = {
     const hlsUrl = urls.find((url) => isArteHls(url, id ?? undefined));
     if (hlsUrl) {
       const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
-      const parsed = await resolveArteHls(hlsUrl, budget, ctx.signal);
+      const parsed = await inspectArteHls(hlsUrl, budget, ctx.signal);
       const directSubtitles = extractDirectArteSubtitle(item, parsed.hohSubtitleLanguages);
       const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, directSubtitles);
       const extraPayload: Record<string, unknown> = {};
@@ -132,12 +134,12 @@ export const arteSource: SourceModule = {
       }
       return {
         sourceModule: "arte",
-        audioLanguage: "de",
+        audioLanguage: parsed.audioLanguage,
         ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
         ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
         ...(directSubtitles.length > 0 ? { subtitleTracks: directSubtitles } : {}),
         originalVersion: parsed.originalVersion,
-        audioDescription: false,
+        audioDescription: parsed.audioDescription,
         signLanguage: false,
         clearSpeech: parsed.clearSpeech,
         width: parsed.width,
@@ -251,13 +253,16 @@ export const arteSource: SourceModule = {
     ctx: SourceEnrichmentContext
   ): Promise<ApiResultItem[] | null> {
     const id = arteVideoId(item.url_website);
-    if (!id) return null;
     const slots = ["url_video_hd", "url_video", "url_video_low"] as const;
     const activeSlots = slots.filter((slot) => Boolean(item[slot]));
     if (activeSlots.length === 0) return null;
     // HLS manifests and filename-coded progressive MP4s are enriched via `arteSource.enrich`
-    // directly so single-slot ARTE items make at most one upstream call.
-    if (activeSlots.some((slot) => isArteHls(item[slot], id) || isArteProgressiveUrl(item[slot]))) {
+    // directly so single-slot ARTE items make at most one upstream call, even without a website ID.
+    if (
+      activeSlots.some(
+        (slot) => isArteHls(item[slot], id ?? undefined) || isArteProgressiveUrl(item[slot])
+      )
+    ) {
       const facts = await arteSource.enrich(item, ctx);
       if (!facts) return null;
       let bandwidthBps: number | undefined;
@@ -296,6 +301,8 @@ export const arteSource: SourceModule = {
         },
       ];
     }
+
+    if (!id) return null;
 
     const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
     const response = await fetchWithRetry(

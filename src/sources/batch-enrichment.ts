@@ -23,6 +23,37 @@ function primaryItemUrl(item: ApiResultItem): string {
   return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
 }
 
+class EnrichmentTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Source enrichment timeout after ${timeoutMs}ms`);
+    this.name = "EnrichmentTimeoutError";
+  }
+}
+
+/**
+ * Derive an isolated per-item HttpRequestBudget bounded by the parent operation's deadline.
+ * Prevents concurrent workers from exhausting a shared caller attempt counter while never
+ * extending past the parent request deadline.
+ */
+function createIsolatedItemBudget(
+  parentBudget: HttpRequestBudget | undefined,
+  attempts: number,
+  timeoutMs: number
+): { budget: HttpRequestBudget; timeoutMs: number } | null {
+  const remainingParentMs = parentBudget
+    ? parentBudget.deadlineAt - Date.now()
+    : Math.min(timeoutMs, 15_000);
+  if (remainingParentMs <= 0) return null;
+  const effectiveTimeoutMs = Math.max(
+    1,
+    Math.min(Math.trunc(timeoutMs), Math.trunc(remainingParentMs), 15_000)
+  );
+  return {
+    budget: new HttpRequestBudget(attempts, effectiveTimeoutMs),
+    timeoutMs: effectiveTimeoutMs,
+  };
+}
+
 async function withFirewallTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
@@ -40,7 +71,7 @@ async function withFirewallTimeout<T>(
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          reject(new Error(`Source enrichment timeout after ${timeoutMs}ms`));
+          reject(new EnrichmentTimeoutError(timeoutMs));
         }, timeoutMs);
       }),
     ]);
@@ -153,14 +184,23 @@ export async function enrichSourceAudio(
       if (!entry) break;
       const { item, url, hash } = entry;
       const mod = activeModules.find((candidate) => candidate.matches(item)) ?? genericSource;
+      if (options?.signal?.aborted) {
+        output.set(item, [item]);
+        continue;
+      }
+      const scoped = createIsolatedItemBudget(budget, 6, timeoutMs);
+      if (!scoped) {
+        output.set(item, [item]);
+        continue;
+      }
       try {
-        const itemBudget =
-          budget && budget.remainingAttempts > 0 && Date.now() < budget.deadlineAt
-            ? budget
-            : new HttpRequestBudget(6, Math.min(timeoutMs, 15_000));
         const enriched = await withFirewallTimeout(
           async (signal) => {
-            const ctx: SourceEnrichmentContext = { budget: itemBudget, signal, timeoutMs };
+            const ctx: SourceEnrichmentContext = {
+              budget: scoped.budget,
+              signal,
+              timeoutMs: scoped.timeoutMs,
+            };
             if (mod.enrichRenditions) {
               const expanded = await mod.enrichRenditions(item, ctx);
               if (expanded !== null) {
@@ -244,7 +284,7 @@ export async function enrichSourceAudio(
             if (facts.status === "unavailable") return [];
             return [applyLiveFacts(item, facts)];
           },
-          timeoutMs,
+          scoped.timeoutMs,
           options?.signal
         );
         output.set(item, enriched);
@@ -254,21 +294,30 @@ export async function enrichSourceAudio(
           sourceModule: mod.id,
           ...describeError(error),
         });
-        if (mod.id !== "generic") {
-          try {
-            const fallbackBudget = new HttpRequestBudget(4, Math.min(timeoutMs, 15_000));
-            const fallbackFacts = await withFirewallTimeout(
-              (signal) => genericSource.enrich(item, { budget: fallbackBudget, signal, timeoutMs }),
-              timeoutMs,
-              options?.signal
-            );
-            if (fallbackFacts) {
-              await saveStoredEnrichment(url, fallbackFacts);
-              output.set(item, [applyLiveFacts(item, fallbackFacts)]);
-              continue;
+        // Never compound a primary source timeout with a second full timeout in genericSource.
+        const timedOut = error instanceof EnrichmentTimeoutError;
+        if (mod.id !== "generic" && !timedOut && !options?.signal?.aborted) {
+          const fallbackScoped = createIsolatedItemBudget(budget, 4, timeoutMs);
+          if (fallbackScoped) {
+            try {
+              const fallbackFacts = await withFirewallTimeout(
+                (signal) =>
+                  genericSource.enrich(item, {
+                    budget: fallbackScoped.budget,
+                    signal,
+                    timeoutMs: fallbackScoped.timeoutMs,
+                  }),
+                fallbackScoped.timeoutMs,
+                options?.signal
+              );
+              if (fallbackFacts) {
+                await saveStoredEnrichment(url, fallbackFacts);
+                output.set(item, [applyLiveFacts(item, fallbackFacts)]);
+                continue;
+              }
+            } catch {
+              /* Generic fallback failure stays isolated and leaves item neutral. */
             }
-          } catch {
-            /* Generic fallback failure stays isolated and leaves item neutral. */
           }
         }
         output.set(item, [item]);

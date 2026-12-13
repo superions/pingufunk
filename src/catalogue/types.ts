@@ -151,6 +151,15 @@ export function normalizeCatalogueText(value: string): string {
     .trim();
 }
 
+/** Fold combining diacritics and German ß so ASCII-stripped Arr queries match umlaut catalogue entries. */
+export function foldCatalogueDiacritics(value: string): string {
+  return normalizeCatalogueText(value)
+    .replaceAll("ß", "ss")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .normalize("NFC");
+}
+
 /** Extract safe Unicode alphanumeric search tokens (preserving umlauts and ß). */
 export function extractSearchTokens(value: string): string[] {
   const normalized = value.normalize("NFC").toLocaleLowerCase("de-DE");
@@ -187,13 +196,19 @@ export function matchesCatalogueQueries(
     if (!raw) continue;
     const tokens = extractSearchTokens(raw);
     const normalizedNeedle = normalizeCatalogueText(raw);
+    const foldedNeedle = foldCatalogueDiacritics(raw);
+    const foldedTokens = extractSearchTokens(foldedNeedle);
     const fields = clause.fields.length > 0 ? clause.fields : ["topic", "title"];
     const matched = fields.some((field) => {
-      const hay = normalizeCatalogueText(fieldValue(entry, field));
+      const rawField = fieldValue(entry, field);
+      const hay = normalizeCatalogueText(rawField);
       if (!hay) return false;
       if (normalizedNeedle && hay.includes(normalizedNeedle)) return true;
-      if (tokens.length === 0) return false;
-      return tokens.every((token) => hay.includes(token));
+      if (tokens.length > 0 && tokens.every((token) => hay.includes(token))) return true;
+      const foldedHay = foldCatalogueDiacritics(rawField);
+      if (foldedNeedle && foldedHay.includes(foldedNeedle)) return true;
+      if (foldedTokens.length === 0) return false;
+      return foldedTokens.every((token) => foldedHay.includes(token));
     });
     if (!matched) return false;
   }

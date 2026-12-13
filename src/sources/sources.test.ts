@@ -454,3 +454,163 @@ it("splits ARTE Player v2 DE/FR rendition slots, drops conflicting dimensions, a
   expect(conflicting![0].audioLanguage).toBe("de");
   expect(conflicting![0].sourceVideoDimensions).toBeUndefined();
 });
+
+it("truthfully inspects non-German (VOF) and audio-description (VAAUD) ARTE HLS manifests without leaking through LanguagePolicy", async () => {
+  const { selectLanguageVariants } = await import("@/lib/language-editions");
+  const { DEFAULT_LANGUAGE_POLICY } = await import("@/lib/language-policy");
+  const masterDe =
+    "https://manifest-arte.akamaized.net/api/manifest/v1/Generate/de/007577-000-A.m3u8";
+  const masterFr =
+    "https://manifest-arte.akamaized.net/api/manifest/v1/Generate/fr/007577-000-F.m3u8";
+  const masterAd =
+    "https://manifest-arte.akamaized.net/api/manifest/v1/Generate/de/007577-000-B.m3u8";
+
+  const deManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.va-sta",URI="https://media.arte-edge.example/de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,AUDIO="aud"
+https://media.arte-edge.example/video-de.m3u8
+`;
+  const vofManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="fr",NAME="Français (OV)",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.vof-fra",URI="https://media.arte-edge.example/fr-vof.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,AUDIO="aud"
+https://media.arte-edge.example/video-fr.m3u8
+`;
+  const vaaudManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch AD",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.vaaud-deu,public.accessibility.describes-video",URI="https://media.arte-edge.example/de-ad.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,AUDIO="aud"
+https://media.arte-edge.example/video-ad.m3u8
+`;
+
+  // Strict stream resolution continues to reject non-German and AD-only manifests.
+  expect(() => parseArteHls(vofManifest, masterFr)).toThrow("German standard audio unavailable");
+  expect(() => parseArteHls(vaaudManifest, masterAd)).toThrow("German standard audio unavailable");
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = String(input);
+      if (url === masterDe) return new Response(deManifest, { status: 200 });
+      if (url === masterFr) return new Response(vofManifest, { status: 200 });
+      if (url === masterAd) return new Response(vaaudManifest, { status: 200 });
+      return new Response("Not Found", { status: 404 });
+    })
+  );
+
+  const deItem = makeItem({
+    channel: "ARTE.DE",
+    title: "Wahl der Waffen",
+    url_website: "https://www.arte.tv/de/videos/007577-000-A/wahl-der-waffen/",
+    url_video_hd: masterDe,
+    url_video: "",
+  });
+  const frItem = makeItem({
+    channel: "ARTE.FR",
+    title: "Le choix des armes",
+    url_website: "https://www.arte.tv/fr/videos/007577-000-F/le-choix-des-armes/",
+    url_video_hd: masterFr,
+    url_video: "",
+  });
+  const adItem = makeItem({
+    channel: "ARTE.DE",
+    title: "Wahl der Waffen",
+    url_website: "https://www.arte.tv/de/videos/007577-000-B/wahl-der-waffen-ad/",
+    url_video_hd: masterAd,
+    url_video: "",
+  });
+
+  const enrichedMap = await enrichSourceAudio([deItem, frItem, adItem], new HttpRequestBudget(), {
+    modules: [arteSource],
+  });
+  const expanded = [deItem, frItem, adItem].flatMap((item) => enrichedMap.get(item) ?? [item]);
+  expect(enrichedMap.get(frItem)?.[0]).toMatchObject({
+    audioLanguage: "fr",
+    originalVersion: true,
+  });
+  expect(enrichedMap.get(frItem)?.[0]?.audioDescription).toBeFalsy();
+  expect(enrichedMap.get(adItem)?.[0]).toMatchObject({
+    audioLanguage: "de",
+    audioDescription: true,
+  });
+
+  // Under default LanguagePolicy, only the verified German standard edition survives.
+  const selected = selectLanguageVariants(expanded, DEFAULT_LANGUAGE_POLICY);
+  expect(selected).toHaveLength(1);
+  expect(selected[0].url_video_hd).toBe(masterDe);
+});
+
+it("isolates per-item HTTP request budgets across concurrent workers and skips redundant generic fallback after timeout", async () => {
+  const multiAttemptModule: SourceModule = {
+    id: "zdf",
+    name: "MultiAttempt",
+    description: "",
+    matches: (item) => item.channel === "ZDF",
+    async enrich(_item, ctx) {
+      // 3 attempts per item across 6 items = 18 attempts (> caller's shared budget of 10).
+      ctx.budget?.takeAttempt();
+      ctx.budget?.takeAttempt();
+      ctx.budget?.takeAttempt();
+      return {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      };
+    },
+  };
+  const callerBudget = new HttpRequestBudget(10, 10_000);
+  const sixItems = Array.from({ length: 6 }, (_, i) =>
+    makeItem({
+      channel: "ZDF",
+      url_video: `https://cdn.zdf.example/item-${i}.mp4`,
+    })
+  );
+  const budgetResult = await enrichSourceAudio(sixItems, callerBudget, {
+    concurrency: 5,
+    modules: [multiAttemptModule],
+  });
+  for (const item of sixItems) {
+    expect(budgetResult.get(item)?.[0]).toMatchObject({ audioLanguage: "de" });
+  }
+  expect(callerBudget.remainingAttempts).toBe(10);
+
+  // Timeout in a primary source module must not invoke a second full timeout in genericSource.
+  const fallbackFetchSpy = vi.fn<typeof globalThis.fetch>(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return new Response(null, { status: 200 });
+  });
+  vi.stubGlobal("fetch", fallbackFetchSpy);
+  const hangingModule: SourceModule = {
+    id: "ard",
+    name: "Hanging",
+    description: "",
+    matches: () => true,
+    async enrich(_item, ctx) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(resolve, 500);
+        ctx.signal?.addEventListener("abort", () => {
+          clearTimeout(timer);
+          reject(new Error("Aborted"));
+        });
+      });
+      return null;
+    },
+  };
+  const slowItem = makeItem({
+    channel: "ARD",
+    url_video: "https://cdn.ard.example/stalled-item.mp4",
+  });
+  const started = Date.now();
+  const timeoutResult = await enrichSourceAudio([slowItem], new HttpRequestBudget(10, 10_000), {
+    timeoutMs: 60,
+    modules: [hangingModule],
+  });
+  const elapsedMs = Date.now() - started;
+  expect(timeoutResult.get(slowItem)).toEqual([slowItem]);
+  expect(fallbackFetchSpy).not.toHaveBeenCalled();
+  expect(elapsedMs).toBeLessThan(200);
+});

@@ -158,6 +158,7 @@ for (const dbPath of [
   "src/lib/db.ts",
   "src/lib/write-gate.ts",
   "src/catalogue/store-pg.ts",
+  "src/catalogue/types.ts",
   "src/server/worker-lease.ts",
   "src/server/worker/supervisor.ts",
   "src/server/runtime-readiness.ts",
@@ -165,6 +166,8 @@ for (const dbPath of [
   "scripts/check-database-schema.mjs",
   "scripts/test/run-postgresql-suite.sh",
   "tests/integration/postgresql-runtime.test.ts",
+  "tests/integration/catalogue-runtime.test.ts",
+  "tests/integration/metadata-inventory-runtime.test.ts",
   "test-matrix/domains/database.json",
 ]) {
   assert.equal(isDbPath(dbPath), true, `Expected DB tier for "${dbPath}"`);

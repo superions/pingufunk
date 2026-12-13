@@ -21,15 +21,20 @@ export function installLiveArrMetadataFallback(): void {
     async findLiveSeriesTvdbId(input, budget) {
       const session = await openSonarrSession();
       if (!session || !budget) return null;
-      const inventory = await session.inventory(budget);
       const canonicalImdb = normalizeImdb(input.imdbId);
-      const matched = inventory.find(
-        (s) =>
-          (canonicalImdb && s.imdbId === canonicalImdb) ||
-          (input.tmdbId && s.tmdbId === input.tmdbId) ||
-          (input.tvMazeId && s.tvMazeId === input.tvMazeId) ||
-          (input.tvRageId && s.tvRageId === input.tvRageId)
-      );
+      const findMatch = (inventory: Awaited<ReturnType<typeof session.inventory>>) =>
+        inventory.find(
+          (s) =>
+            (canonicalImdb && s.imdbId === canonicalImdb) ||
+            (input.tmdbId && s.tmdbId === input.tmdbId) ||
+            (input.tvMazeId && s.tvMazeId === input.tvMazeId) ||
+            (input.tvRageId && s.tvRageId === input.tvRageId)
+        );
+      let matched = findMatch(await session.inventory(budget));
+      if (!matched) {
+        // Refresh cached inventory once on miss so newly added series resolve before sync.
+        matched = findMatch(await session.inventory(budget, true));
+      }
       return matched?.tvdbId ?? null;
     },
     async getLiveMovie(tmdbId, imdbId, budget) {

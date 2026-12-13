@@ -160,6 +160,15 @@ export async function getBaseSeriesMetadata(
   return null;
 }
 
+async function hasArrSeriesSnapshot(): Promise<boolean> {
+  try {
+    return (await prisma.arrSeries.count()) > 0;
+  } catch {
+    /* Treat DB unavailability in isolated unit tests as cold start. */
+    return false;
+  }
+}
+
 async function defaultGetArrSeries(
   tvdbId: number,
   budget?: HttpRequestBudget
@@ -167,14 +176,20 @@ async function defaultGetArrSeries(
   // Prefer persistent read-only ArrInventory snapshot so searches survive Sonarr restarts.
   const snapshot = await readArrSeriesSnapshotForMetadata(tvdbId);
   if (snapshot) return snapshot;
-  try {
-    if ((await prisma.arrSeries.count()) > 0) return null;
-  } catch {
-    /* Fall back to live Sonarr when DB table is unavailable in isolated unit tests. */
-  }
 
+  // Snapshot misses happen immediately on Sonarr "Add + Search" before the next periodic sync.
   const live = getLiveArrMetadataFallback();
-  return live ? live.getLiveSeries(tvdbId, budget) : null;
+  if (!live) return null;
+  try {
+    return await live.getLiveSeries(tvdbId, budget);
+  } catch (error) {
+    // Keep offline continuity when a persistent snapshot exists; fail closed on cold start.
+    if (await hasArrSeriesSnapshot()) {
+      logger.warn("Metadata", "Live Sonarr fallback failed after snapshot miss", { tvdbId });
+      return null;
+    }
+    throw error;
+  }
 }
 
 async function resolveTvdbIdFromExternalIds(
@@ -190,19 +205,23 @@ async function resolveTvdbIdFromExternalIds(
   const snapshotTvdbId = await findArrSeriesTvdbIdByExternalId(input);
   if (snapshotTvdbId !== null) return snapshotTvdbId;
 
-  try {
-    if ((await prisma.arrSeries.count()) > 0) return null;
-  } catch {
-    /* Fall back to live Sonarr inventory when DB is unavailable in isolated unit tests. */
-  }
   const live = getLiveArrMetadataFallback();
-  return live ? live.findLiveSeriesTvdbId(input, budget) : null;
+  if (!live) return null;
+  try {
+    return await live.findLiveSeriesTvdbId(input, budget);
+  } catch (error) {
+    if (await hasArrSeriesSnapshot()) {
+      logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
+      return null;
+    }
+    throw error;
+  }
 }
 
 /**
  * Source-agnostic series resolution shared by ARD, ARTE, ZDF, SRF and YouTube.
  * Precedence: curated data/shows.json (mediathekProgrammes) + persistent TVDB/TMDB DB cache
- * + read-only ArrInventory snapshot (or live Sonarr fallback when cold).
+ * + read-only ArrInventory snapshot (with live Sonarr fallback on snapshot miss).
  */
 export async function resolveSeries(
   input: SeriesLookupInput,

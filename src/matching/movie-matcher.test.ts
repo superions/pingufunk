@@ -5,7 +5,7 @@ vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn().mockResolvedValue(null),
 }));
 
-import { matchMovieItems } from "@/matching/pipeline";
+import { matchMovieItems, movieSourceTitle } from "@/matching/pipeline";
 import { getSetting } from "@/lib/settings";
 import { withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
 
@@ -204,4 +204,54 @@ describe("source candidates are not canonical movie proof", () => {
       expect(await matchMovieItems([makeItem(duration, "invalid")], movie, 0)).toHaveLength(0);
     }
   );
+  it("strips German broadcaster film-descriptor suffixes while preserving explicit year verification", async () => {
+    expect(
+      movieSourceTitle("Black Box - Gefährliche Wahrheit - Spielfilm, Frankreich/Belgien 2021")
+    ).toEqual({ title: "Black Box - Gefährliche Wahrheit", year: 2021 });
+    expect(movieSourceTitle("Black Box - Spielfilm, Deutschland 2022 (Audiodeskription)")).toEqual({
+      title: "Black Box",
+      year: 2022,
+    });
+    expect(movieSourceTitle("Der Schatten - Thriller, Frankreich/Belgien 2023")).toEqual({
+      title: "Der Schatten",
+      year: 2023,
+    });
+    // Bare broad genre words without a country qualifier must not strip real movie subtitles.
+    expect(movieSourceTitle("Der Schatten - Drama")).toEqual({
+      title: "Der Schatten - Drama",
+      year: null,
+    });
+
+    const blackBox: TmdbMovieData = {
+      tmdbId: 663260,
+      imdbId: "tt10341034",
+      title: "Boîte noire",
+      germanTitle: "Black Box - Gefährliche Wahrheit",
+      runtime: 130,
+      productionYear: 2021,
+      releaseDate: "2021-09-08",
+    };
+    const matches = await matchMovieItems(
+      [
+        {
+          ...makeItem(7497, "3sat-exact"),
+          channel: "3Sat",
+          topic: "Spielfilm",
+          title: "Black Box - Gefährliche Wahrheit - Spielfilm, Frankreich/Belgien 2021",
+        },
+        {
+          ...makeItem(7497, "wrong-film"),
+          channel: "3Sat",
+          topic: "Spielfilm",
+          title: "Black Box - Spielfilm, Deutschland 2022 (Audiodeskription)",
+        },
+      ],
+      blackBox,
+      300
+    );
+    const verified = matches.find((m) => m.item.url_video.endsWith("/3sat-exact.mp4"));
+    const wrong = matches.find((m) => m.item.url_video.endsWith("/wrong-film.mp4"));
+    expect(verified?.identityVerified).toBe(true);
+    expect(wrong?.identityVerified ?? false).toBe(false);
+  });
 });

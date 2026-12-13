@@ -43,6 +43,27 @@ for (const provider of selectedTestBackends()) {
 
     let arrOnline = true;
     let tmdbCalls = 0;
+    let sonarrSeries: Array<{
+      id: number;
+      tvdbId: number;
+      imdbId?: string;
+      title: string;
+      monitored: boolean;
+    }> = [{ id: 10, tvdbId: 9001, title: "Snapshot Serie", monitored: true }];
+    let sonarrEpisodes = [
+      {
+        id: 900101,
+        seriesId: 10,
+        seasonNumber: 1,
+        episodeNumber: 1,
+        title: "Folge Eins",
+        airDate: "2026-01-10",
+        airDateUtc: "2026-01-10T19:15:00Z",
+        runtime: 45,
+        monitored: true,
+        hasFile: false,
+      },
+    ];
     let radarrMovies = [
       {
         id: 101,
@@ -89,30 +110,29 @@ for (const provider of selectedTestBackends()) {
         if (url.hostname === "sonarr.invalid") {
           if (!arrOnline) return new Response("Offline", { status: 503 });
           if (url.pathname === "/api/v3/series") {
-            return Response.json([
-              { id: 10, tvdbId: 9001, title: "Snapshot Serie", monitored: true },
-            ]);
+            const tvdbParam = url.searchParams.get("tvdbId");
+            if (tvdbParam !== null) {
+              return Response.json(sonarrSeries.filter((s) => s.tvdbId === Number(tvdbParam)));
+            }
+            return Response.json(sonarrSeries);
           }
           if (url.pathname === "/api/v3/episode") {
-            return Response.json([
-              {
-                id: 900101,
-                seriesId: 10,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Folge Eins",
-                airDate: "2026-01-10",
-                airDateUtc: "2026-01-10T19:15:00Z",
-                runtime: 45,
-                monitored: true,
-                hasFile: false,
-              },
-            ]);
+            const seriesParam = url.searchParams.get("seriesId");
+            if (seriesParam !== null) {
+              return Response.json(
+                sonarrEpisodes.filter((ep) => ep.seriesId === Number(seriesParam))
+              );
+            }
+            return Response.json(sonarrEpisodes);
           }
         }
         if (url.hostname === "radarr.invalid") {
           if (!arrOnline) return new Response("Offline", { status: 503 });
           if (url.pathname === "/api/v3/movie") {
+            const tmdbParam = url.searchParams.get("tmdbId");
+            if (tmdbParam !== null) {
+              return Response.json(radarrMovies.filter((m) => m.tmdbId === Number(tmdbParam)));
+            }
             return Response.json(radarrMovies);
           }
         }
@@ -450,6 +470,66 @@ for (const provider of selectedTestBackends()) {
         new NextRequest("http://localhost/api/inventory?expiringWithinDays=99")
       );
       expect(badParam.status).toBe(400);
+
+      // 5d. Live Radarr/Sonarr fallback on snapshot miss ("Add + Search" before periodic sync)
+      // must resolve newly added movies/series even with no TMDB API key, cache movie hits in
+      // TmdbMovie for offline continuity, and degrade cleanly to null when Arr is offline.
+      vi.stubEnv("PINGUFUNK_TMDB_READ_TOKEN", undefined);
+      clearSettingsCache();
+      radarrMovies = [
+        ...radarrMovies,
+        {
+          id: 103,
+          tmdbId: 888,
+          imdbId: "tt0000888",
+          title: "Eisgrab - Das Haus am Gletscher",
+          originalTitle: "Eisgrab - Das Haus am Gletscher",
+          year: 2026,
+          runtime: 88,
+          monitored: true,
+          hasFile: false,
+        },
+      ];
+      sonarrSeries = [
+        ...sonarrSeries,
+        { id: 11, tvdbId: 9002, imdbId: "tt0009002", title: "Neue Serie", monitored: true },
+      ];
+      sonarrEpisodes = [
+        ...sonarrEpisodes,
+        {
+          id: 900201,
+          seriesId: 11,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          title: "Pilot",
+          airDate: "2026-02-01",
+          airDateUtc: "2026-02-01T19:15:00Z",
+          runtime: 45,
+          monitored: true,
+          hasFile: false,
+        },
+      ];
+      const liveAddedMovie = await resolveMovie({ tmdbId: 888 }, new HttpRequestBudget());
+      expect(liveAddedMovie).toMatchObject({
+        tmdbId: 888,
+        germanTitle: "Eisgrab - Das Haus am Gletscher",
+        productionYear: 2026,
+        runtime: 88,
+      });
+      const liveAddedSeries = await resolveSeries({ imdbId: "tt0009002" }, new HttpRequestBudget());
+      expect(liveAddedSeries).toMatchObject({ id: 9002, name: "Neue Serie" });
+      expect(liveAddedSeries?.episodes).toHaveLength(1);
+
+      // Once cached from live Radarr, the newly added movie survives a subsequent Arr outage,
+      // while an uncached miss degrades cleanly to null instead of throwing.
+      arrOnline = false;
+      clearMetadataCaches();
+      expect((await resolveMovie({ tmdbId: 888 }, new HttpRequestBudget()))?.germanTitle).toBe(
+        "Eisgrab - Das Haus am Gletscher"
+      );
+      expect(await resolveMovie({ tmdbId: 99999 }, new HttpRequestBudget())).toBeNull();
+      expect(await resolveSeries({ tvdbId: 99999 }, new HttpRequestBudget())).toBeNull();
+      arrOnline = true;
 
       // 6. Disabling Radarr clears stale snapshot
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
