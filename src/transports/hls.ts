@@ -1,5 +1,6 @@
 import path from "node:path";
 import { assertNewOutputPath } from "@/lib/download-paths";
+import { assertSafePublicDownloadTarget } from "@/lib/ip-safety";
 import { getStreamHeight, srfUrnFromUrl, isStreamingUrl } from "@/lib/stream-url";
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/server/download-failure";
@@ -42,6 +43,13 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       : maxHeight
         ? source.url.split("#")[0]
         : source.url;
+    if (!urn) {
+      try {
+        await assertSafePublicDownloadTarget(streamUrl);
+      } catch {
+        throw new SourceDownloadError("Blocked download target");
+      }
+    }
     const container = await context.getContainer();
     const extension = `.${container}`;
     const outputPath = path.join(context.stagingDirectory, context.filename + extension);
@@ -50,14 +58,26 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       signal: context.signal,
       maxHeight,
     });
+    const finalVideoUrl = resolvedStream?.videoUrl ?? streamUrl;
     const includeOriginalAudio =
       container === "mkv" &&
       !resolvedStream?.originalVersion &&
       Boolean(resolvedStream?.secondaryAudio) &&
       (await isOriginalAudioEnabled());
+    try {
+      await assertSafePublicDownloadTarget(finalVideoUrl);
+      if (resolvedStream?.audioUrl) {
+        await assertSafePublicDownloadTarget(resolvedStream.audioUrl);
+      }
+      if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
+        await assertSafePublicDownloadTarget(resolvedStream.secondaryAudio.url);
+      }
+    } catch {
+      throw new SourceDownloadError("Blocked download target");
+    }
     const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
     const result = await downloadHlsStream(
-      resolvedStream?.videoUrl ?? streamUrl,
+      finalVideoUrl,
       outputPath,
       context.onProgress,
       container,

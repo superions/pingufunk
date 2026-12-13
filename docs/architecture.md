@@ -171,12 +171,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 ## Web-UI-Sicherheit & optionale Benachrichtigungs-Webhooks
 
 - **Standardmäßig aktiver CSRF-Origin-Guard (`src/lib/csrf-guard.ts`):** Alle
-  mutierenden Web-UI-API-Routen (`POST`/`PUT`/`PATCH`/`DELETE`) prüfen
-  `Sec-Fetch-Site`, `Origin` und `Referer` gegen Request-Host,
-  `X-Forwarded-Host` und optional `PINGUFUNK_PUBLIC_URL`. Cross-Site-Anfragen
-  werden mit `HTTP 403` abgelehnt; direkte CLI-/Server-Aufrufe ohne
-  Browser-Origin bleiben funktionsfähig. Externe Arr-Endpunkte (`/api/newznab*`,
-  `/api`, `/api/download`) bleiben davon unberührt.
+  mutierenden Web-UI-API-Routen (`POST`/`PUT`/`PATCH`/`DELETE`) sowie mutierende
+  SABnzbd-Endpunkte (`/api`, `/api/download`) prüfen `Sec-Fetch-Site`, `Origin`
+  und `Referer` gegen Request-Host, `X-Forwarded-Host` und optional
+  `PINGUFUNK_PUBLIC_URL`. Cross-Site-Anfragen werden mit `HTTP 403` abgelehnt;
+  direkte CLI-/Server-/Arr-Aufrufe ohne Browser-Origin bleiben funktionsfähig.
+  Der rein lesende Newznab-Endpunkt (`/api/newznab*`) bleibt davon unberührt.
 - **Optionale Web-UI-Authentifizierung (`src/lib/ui-auth.ts`, `src/proxy.ts`):**
   Serverseitig über `PINGUFUNK_UI_PASSWORD_FILE` (oder `PINGUFUNK_UI_PASSWORD`)
   aktivierbar; ohne Konfiguration bleibt die UI offen (volle Kompatibilität mit

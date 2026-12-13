@@ -62,7 +62,7 @@ vi.mock("@/downloads/download", async (importOriginal) => {
 });
 
 import { GET } from "./route";
-import { POST as addToQueue } from "../route";
+import { GET as sabGet, POST as addToQueue } from "../route";
 import { GET as getDiagnostics } from "../diagnostics/route";
 import { clearActivities } from "@/lib/activity-log";
 
@@ -1045,5 +1045,81 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
     expect(body).toContain('total="0"');
     expect(body).not.toContain("pingufunk-validation");
     expect(mediathekMocks.fetchSearchResultsForRssSync).not.toHaveBeenCalled();
+  });
+
+  it("blocks cross-site CSRF against SAB POST and mutating GET while rejecting legacy private/loopback NZB URLs (CWE-352, CWE-918)", async () => {
+    const { decodeReleaseToken, encodeReleaseToken } = await import("@/protocol/nzb-release");
+    const { releaseSourceAdmission } = await import("@/downloads/source-enqueue");
+
+    const publicNzb = `<?xml version="1.0"?><nzb><!-- ${Buffer.from("Public.Title").toString("base64")} --><!-- https://cdn.ardmediathek.de/video.mp4 --></nzb>`;
+
+    // 1. Cross-site text/plain form POST to SAB addfile is rejected with 403 before parsing/enqueueing.
+    const csrfPost = await addToQueue(
+      new NextRequest("http://pingufunk.lan:6767/api/download?mode=addfile&cat=sonarr", {
+        method: "POST",
+        headers: {
+          Host: "pingufunk.lan:6767",
+          "Content-Type": "text/plain",
+          Origin: "https://evil.example",
+          "Sec-Fetch-Site": "cross-site",
+        },
+        body: publicNzb,
+      })
+    );
+    expect(csrfPost.status).toBe(403);
+    expect(await csrfPost.json()).toMatchObject({ status: false });
+    expect(downloadMocks.addToQueue).not.toHaveBeenCalled();
+
+    // 2. Cross-site mutating SAB GET is blocked with 403 while read-only mode=version stays accessible.
+    const csrfGetPause = await sabGet(
+      new NextRequest("http://pingufunk.lan:6767/api?mode=pause", {
+        method: "GET",
+        headers: {
+          Host: "pingufunk.lan:6767",
+          "Sec-Fetch-Site": "cross-site",
+          Referer: "https://evil.example/attack",
+        },
+      })
+    );
+    expect(csrfGetPause.status).toBe(403);
+    const versionRes = await sabGet(
+      new NextRequest("http://pingufunk.lan:6767/api?mode=version", {
+        headers: { Host: "pingufunk.lan:6767", "Sec-Fetch-Site": "cross-site" },
+      })
+    );
+    expect(versionRes.status).toBe(200);
+
+    // 3. Legacy NZBs and release tokens targeting loopback/private/metadata/internal hosts fail closed in production mode.
+    vi.stubEnv("VITEST", "");
+    try {
+      for (const unsafeUrl of [
+        "http://127.0.0.1:8989/api/v3/system/status",
+        "http://localhost:6767/api/settings",
+        "http://[::1]:6767/",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.1/internal.mp4",
+        "http://sonarr:8989/feed",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "https://user:secret@cdn.ardmediathek.de/video.mp4",
+      ]) {
+        const legacyNzb = `<?xml version="1.0"?><nzb><!-- ${Buffer.from("Attack.S01E01").toString("base64")} --><!-- ${unsafeUrl} --></nzb>`;
+        expect(parseNzbContent(legacyNzb), unsafeUrl).toBeNull();
+        const encoded = encodeReleaseToken({ title: "Attack.S01E01", url: unsafeUrl });
+        expect(decodeReleaseToken(encoded), unsafeUrl).toBeNull();
+        expect(() => releaseSourceAdmission(unsafeUrl), unsafeUrl).toThrow(
+          "Unsupported or private download URL"
+        );
+        const res = await addToQueue(
+          new NextRequest("http://pingufunk.lan:6767/api/download?mode=addfile&cat=sonarr", {
+            method: "POST",
+            body: legacyNzb,
+          })
+        );
+        expect(res.status, unsafeUrl).toBe(400);
+      }
+      expect(downloadMocks.addToQueue).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -12,6 +12,7 @@ import {
 } from "@/lib/download-paths";
 import { JobSpecError } from "@/lib/job-spec";
 import { writesEnabled } from "@/lib/write-gate";
+import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
 import { verifyApiKey } from "@/lib/api-key-auth";
 import { decodeReleaseFromSearchParams } from "@/protocol/nzb-release";
@@ -45,7 +46,10 @@ const MAX_BULK_IDS = 100;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 function sabError(error: string, status: number): NextResponse {
-  return NextResponse.json({ status: false, error }, { status });
+  return NextResponse.json(
+    { status: false, error },
+    { status, headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 function parseSabIdList(value: string | null): string[] | "all" | null {
@@ -363,6 +367,18 @@ async function getResponse(request: NextRequest) {
     return NextResponse.json({ version: "4.3.3" });
   }
 
+  // Block cross-site browser CSRF against mutating SAB GET actions while keeping Arr/CLI clients untouched.
+  const isMutatingGet =
+    mode === "pause" ||
+    mode === "resume" ||
+    mode === "addurl" ||
+    mode === "config" ||
+    (mode === "queue" && Boolean(name)) ||
+    (mode === "history" && Boolean(name));
+  if (isMutatingGet && checkCsrfOrigin(request, { includeGet: true })) {
+    return sabError("Cross-origin request blocked", 403);
+  }
+
   // Optional secret API-key guard; bounded against frozen DB sockets and fail-closed on misconfiguration.
   const auth = await boundedRead(() => verifyApiKey(request));
   if (!auth.ok) {
@@ -486,6 +502,9 @@ async function getResponse(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (checkCsrfOrigin(request)) {
+    return sabError("Cross-origin request blocked", 403);
+  }
   if (!writesEnabled()) {
     return sabError("Maintenance: writes disabled", 503);
   }

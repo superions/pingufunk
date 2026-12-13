@@ -1,5 +1,6 @@
 import * as fs from "fs/promises";
 import { createWriteStream } from "fs";
+import { assertSafePublicDownloadTarget, type HostLookupFn } from "@/lib/ip-safety";
 import {
   safeTransferErrorCode,
   type TransferFailure,
@@ -12,6 +13,10 @@ import {
 // the phase instead of assuming that every timeout is a network stall.
 const STALL_TIMEOUT_MS = 60_000;
 const DEFAULT_CDN_RETRY_DELAYS_MS = [1_000, 3_000, 7_000] as const;
+/** Upper bound for a single media file transfer (32 GiB) to prevent disk exhaustion (CWE-400). */
+export const DEFAULT_MAX_TRANSFER_BYTES = 32 * 1024 * 1024 * 1024;
+/** Upper wall-clock bound for a single transfer (12 h) to prevent trickle-stream worker starvation. */
+export const DEFAULT_MAX_TRANSFER_DURATION_MS = 12 * 60 * 60 * 1000;
 
 const RETRYABLE_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const RETRYABLE_ERROR_CODES = new Set([
@@ -38,6 +43,12 @@ export interface DownloadFileOptions {
   retryDelaysMs?: readonly number[];
   /** Override inactivity stall timeout (ms) for tests; default 60s. */
   stallTimeoutMs?: number;
+  /** Maximum total bytes written to disk for one transfer; default 32 GiB. */
+  maxBytes?: number;
+  /** Maximum overall wall-clock duration (ms) across retries; default 12 hours. */
+  maxDurationMs?: number;
+  /** Optional DNS lookup override for deterministic SSRF/unit testing. */
+  lookupHost?: HostLookupFn;
   /** Optional cooperative bandwidth pacer called per written chunk (pauses stallTimer while pacing). */
   pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
 }
@@ -143,12 +154,15 @@ export async function downloadFile(
 ): Promise<TransferFailure | null> {
   const retryDelays = options?.retryDelaysMs ?? DEFAULT_CDN_RETRY_DELAYS_MS;
   const stallTimeoutMs = options?.stallTimeoutMs ?? STALL_TIMEOUT_MS;
+  const maxBytes = options?.maxBytes ?? DEFAULT_MAX_TRANSFER_BYTES;
+  const maxDurationMs = options?.maxDurationMs ?? DEFAULT_MAX_TRANSFER_DURATION_MS;
   const sidecarPath = `${destPath}.resume.json`;
 
   let fileStream: ReturnType<typeof createWriteStream> | undefined;
   let fileCreated = false;
   let completed = false;
   const startedAt = Date.now();
+  const deadlineAt = startedAt + maxDurationMs;
   let phase: TransferPhase = "request";
   let failure: TransferFailure | null = null;
   let fileError: unknown;
@@ -187,8 +201,12 @@ export async function downloadFile(
   try {
     const chunkSize = options?.chunkSize;
     if (
-      chunkSize !== undefined &&
-      (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || chunkSize > 10 * 1024 * 1024)
+      (chunkSize !== undefined &&
+        (!Number.isSafeInteger(chunkSize) || chunkSize < 1 || chunkSize > 10 * 1024 * 1024)) ||
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes < 1 ||
+      !Number.isFinite(maxDurationMs) ||
+      maxDurationMs <= 0
     ) {
       failure = {
         version: 1,
@@ -218,7 +236,22 @@ export async function downloadFile(
       if (parentSignal?.aborted) attemptAbort.abort();
 
       let timedOut = false;
+      let overallTimedOut = false;
       let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      let overallTimer: ReturnType<typeof setTimeout> | undefined;
+      const remainingDurationMs = deadlineAt - Date.now();
+      if (remainingDurationMs <= 0) {
+        overallTimedOut = true;
+        attemptAbort.abort();
+      } else {
+        overallTimer = setTimeout(
+          () => {
+            overallTimedOut = true;
+            attemptAbort.abort();
+          },
+          Math.min(remainingDurationMs, 2_147_483_647)
+        );
+      }
       const resetStallTimer = () => {
         if (stallTimer) clearTimeout(stallTimer);
         stallTimer = setTimeout(() => {
@@ -233,7 +266,12 @@ export async function downloadFile(
         failure = {
           version: 1,
           phase: fileError ? fileErrorPhase : phase,
-          reason: timedOut && !fileError ? "inactivity_timeout" : reason,
+          reason:
+            overallTimedOut && !fileError
+              ? "transfer_timeout"
+              : timedOut && !fileError
+                ? "inactivity_timeout"
+                : reason,
           code: safeTransferErrorCode(fileError ?? error),
           receivedBytes,
           writtenBytes: downloadedBytes,
@@ -285,6 +323,16 @@ export async function downloadFile(
               lastProgressUpdate = 0;
               expectedBytes = null;
             }
+          }
+
+          try {
+            await assertSafePublicDownloadTarget(
+              url,
+              options?.lookupHost ? { lookupHost: options.lookupHost } : undefined
+            );
+          } catch (targetError) {
+            attemptFailure = recordFailure("blocked_target", targetError);
+            break;
           }
 
           const response: Response = await fetch(url, {
@@ -339,6 +387,10 @@ export async function downloadFile(
               break;
             }
             expectedBytes = total;
+            if (total > maxBytes) {
+              attemptFailure = recordFailure("size_limit_exceeded");
+              break;
+            }
             if (offset === 0) entityTag = responseEtag;
             if (!fileStream) {
               await openFileStream(fileCreated ? "a" : "wx", attemptAbort);
@@ -391,6 +443,10 @@ export async function downloadFile(
                 break;
               }
               expectedBytes = total;
+              if (total > maxBytes) {
+                attemptFailure = recordFailure("size_limit_exceeded");
+                break;
+              }
               if (!fileStream) {
                 await openFileStream("a", attemptAbort);
               }
@@ -404,6 +460,10 @@ export async function downloadFile(
               receivedBytes = 0;
               lastProgressUpdate = 0;
               expectedBytes = reliableLength ? contentLength : null;
+              if (expectedBytes !== null && expectedBytes > maxBytes) {
+                attemptFailure = recordFailure("size_limit_exceeded");
+                break;
+              }
               await writeResumeSidecar(sidecarPath, {
                 etag: responseEtag,
                 lastModified: responseLastModified,
@@ -416,6 +476,10 @@ export async function downloadFile(
             }
           } else {
             expectedBytes = reliableLength ? contentLength : null;
+            if (expectedBytes !== null && expectedBytes > maxBytes) {
+              attemptFailure = recordFailure("size_limit_exceeded");
+              break;
+            }
             if (!chunkSize) {
               await writeResumeSidecar(sidecarPath, {
                 etag: responseEtag,
@@ -440,6 +504,10 @@ export async function downloadFile(
             responseBytes += value.length;
             if (reliableLength && responseBytes > contentLength) {
               attemptFailure = recordFailure("length_overflow");
+              break;
+            }
+            if (downloadedBytes + value.length > maxBytes) {
+              attemptFailure = recordFailure("size_limit_exceeded");
               break;
             }
 
@@ -511,6 +579,7 @@ export async function downloadFile(
         attemptFailure = recordFailure("exception", error);
       } finally {
         clearTimeout(stallTimer);
+        clearTimeout(overallTimer);
         parentSignal?.removeEventListener("abort", onParentAbort);
         if (reader) {
           await reader.cancel().catch(() => {});
@@ -538,11 +607,20 @@ export async function downloadFile(
           await closeStream(fileStream).catch(() => {});
           fileStream = undefined;
         }
-        const delayMs = retryDelays[retryCount++];
+        const remainingBeforeSleep = deadlineAt - Date.now();
+        if (remainingBeforeSleep <= 0) {
+          overallTimedOut = true;
+          return recordFailure("transfer_timeout");
+        }
+        const delayMs = Math.min(retryDelays[retryCount++], remainingBeforeSleep);
         const waited = await sleepWithAbort(delayMs, parentSignal);
         if (!waited) {
           failure = recordFailure("exception");
           return failure;
+        }
+        if (Date.now() >= deadlineAt) {
+          overallTimedOut = true;
+          return recordFailure("transfer_timeout");
         }
         continue attemptLoop;
       }

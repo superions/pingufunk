@@ -70,14 +70,18 @@ export function isAllowedOrigin(candidateUrl: string, request: NextRequest): boo
 }
 
 /**
- * Default-active CSRF origin guard for mutating Web-UI API routes.
+ * Default-active CSRF origin guard for mutating API routes (including SAB GET mutations when `includeGet` is set).
  * - Rejects `Sec-Fetch-Site: cross-site` immediately with 403.
  * - When `Origin` or `Referer` is present, requires an exact origin match against
  *   the request Host / X-Forwarded-Host / PINGUFUNK_PUBLIC_URL.
  * - Direct server/CLI calls without browser origin headers remain permitted.
  */
-export function checkCsrfOrigin(request: NextRequest): NextResponse | null {
-  if (!MUTATING_METHODS.has(request.method.toUpperCase())) {
+export function checkCsrfOrigin(
+  request: NextRequest,
+  options?: { includeGet?: boolean }
+): NextResponse | null {
+  const method = request.method.toUpperCase();
+  if (!MUTATING_METHODS.has(method) && !(options?.includeGet && method === "GET")) {
     return null;
   }
 

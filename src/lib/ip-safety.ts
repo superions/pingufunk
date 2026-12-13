@@ -1,3 +1,4 @@
+import dns from "node:dns/promises";
 import net from "node:net";
 
 function isPrivateIpv4(ip: string): boolean {
@@ -89,11 +90,128 @@ export function isPrivateOrLoopbackIp(address: string): boolean {
   return true;
 }
 
-/** Return true if a URL hostname is localhost, `.localhost`, or a private/loopback IP literal. */
+/**
+ * Return true if a URL hostname is localhost, single-label/internal (e.g. `.local`, `.internal`),
+ * or a private/loopback/link-local IP literal.
+ */
 export function isPrivateOrLoopbackHostname(rawHostname: string): boolean {
-  const hostname = rawHostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")) {
+  const hostname = rawHostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
+  if (!hostname) return true;
+  if (net.isIP(hostname) !== 0) return isPrivateOrLoopbackIp(hostname);
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal") ||
+    hostname.endsWith(".home.arpa") ||
+    !hostname.includes(".")
+  ) {
     return true;
   }
-  return net.isIP(hostname) !== 0 && isPrivateOrLoopbackIp(hostname);
+  return false;
+}
+
+/**
+ * Match the exact `--network none` container media-QA harness (`scripts/media-container-provider.mjs`)
+ * so disposable QA smoke containers can serve `/pingufunk-media-qa/*` without opening production.
+ */
+function isMediaQaContainerHarness(): boolean {
+  const owner = process.env.PINGUFUNK_MEDIA_QA_OWNER;
+  if (!/^\d+-\d+$/.test(owner ?? "")) return false;
+  const rawDb = process.env.DATABASE_URL ?? "";
+  try {
+    const db = new URL(rawDb);
+    return (
+      (db.protocol === "file:" && db.pathname === "/qa/database.sqlite") ||
+      (db.protocol === "postgresql:" &&
+        db.hostname === `pingufunk-media-pg-${owner}` &&
+        db.pathname === "/pingufunk_media_qa" &&
+        db.username === "pingufunk_media_qa")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Allow loopback HTTP strictly inside explicit Vitest suites or the disposable `--network none`
+ * container media-QA harness. Never active in normal production or development runtimes.
+ */
+export function isLoopbackTestHttpUrl(url: URL): boolean {
+  if (url.protocol !== "http:" || url.username !== "" || url.password !== "") return false;
+  if (process.env.VITEST === "true") {
+    return url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  }
+  return (
+    isMediaQaContainerHarness() &&
+    url.hostname === "127.0.0.1" &&
+    url.port === "6767" &&
+    url.pathname.startsWith("/pingufunk-media-qa/")
+  );
+}
+
+/**
+ * Static SSRF guard for download/release URLs at NZB parse, enqueue, and transport boundaries.
+ * Accepts only credential-free HTTP(S) URLs targeting public hostnames/IPs (plus scoped test loopback).
+ */
+export function isSafeDownloadUrl(rawUrl: string): boolean {
+  if (!rawUrl || /[\u0000-\u001f\u007f\s]/.test(rawUrl)) return false;
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  if (url.username !== "" || url.password !== "") return false;
+  if (isLoopbackTestHttpUrl(url)) return true;
+  return !isPrivateOrLoopbackHostname(url.hostname);
+}
+
+export type HostLookupFn = (
+  hostname: string
+) => Promise<Array<{ address: string; family: number }>>;
+
+/**
+ * Runtime SSRF + DNS-rebinding guard for outbound media downloads.
+ * Validates URL syntax/host statically and resolves DNS to ensure every target IP is public.
+ */
+export async function assertSafePublicDownloadTarget(
+  rawUrl: string,
+  options?: { lookupHost?: HostLookupFn }
+): Promise<URL> {
+  if (!isSafeDownloadUrl(rawUrl)) {
+    throw new Error("Blocked unsafe download target");
+  }
+  const url = new URL(rawUrl);
+  if (isLoopbackTestHttpUrl(url)) {
+    return url;
+  }
+  const hostname = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
+  if (net.isIP(hostname) !== 0) {
+    if (isPrivateOrLoopbackIp(hostname)) {
+      throw new Error("Blocked private or loopback download IP");
+    }
+    return url;
+  }
+  if (!options?.lookupHost && isMediaQaContainerHarness()) {
+    return url;
+  }
+  const lookup = options?.lookupHost ?? ((host: string) => dns.lookup(host, { all: true }));
+  const resolved = await lookup(hostname);
+  if (!resolved.length) {
+    throw new Error("Could not resolve download host");
+  }
+  for (const record of resolved) {
+    if (isPrivateOrLoopbackIp(record.address)) {
+      throw new Error("Blocked private or loopback download target");
+    }
+  }
+  return url;
 }

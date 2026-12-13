@@ -1,9 +1,6 @@
 import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { createWriteStream } from "fs";
-import { pipeline } from "stream/promises";
-import { writesEnabled } from "@/lib/write-gate";
 import type { MkvContainerMetadata } from "@/types/provider";
 import { bindOwnedProcessAbort } from "./owned-process";
 import type { StagedSubtitleTrack } from "./subtitles";
@@ -21,169 +18,26 @@ const APP_DIR = process.cwd();
 const FFMPEG_DIR = path.join(APP_DIR, "ffmpeg");
 const FFMPEG_PATH = path.join(FFMPEG_DIR, isWindows ? "ffmpeg.exe" : "ffmpeg");
 
-// FFmpeg download URLs
-const FFMPEG_WINDOWS_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
-const FFMPEG_LINUX_URL =
-  "https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz";
-
 export function getFfmpegPath(): string {
   return process.env.PINGUFUNK_FFMPEG_PATH || FFMPEG_PATH;
 }
 
+/**
+ * Verify that the configured FFmpeg binary is present locally.
+ * Never downloads unverified mutable remote archives at runtime (CWE-494); containers bundle
+ * FFmpeg at build time and native installations must provide `PINGUFUNK_FFMPEG_PATH` or `ffmpeg/ffmpeg`.
+ */
 export async function ensureFfmpegExists(): Promise<boolean> {
   const ffmpegPath = getFfmpegPath();
   try {
     await fs.access(ffmpegPath);
-    console.log(`[FFmpeg] Already exists at ${ffmpegPath}`);
     return true;
   } catch {
-    if (!writesEnabled()) return false;
-    // FFmpeg doesn't exist, need to download
-    console.log(`[FFmpeg] Not found at ${ffmpegPath}. Starting download...`);
-    return downloadFfmpeg();
-  }
-}
-
-async function downloadFfmpeg(): Promise<boolean> {
-  const downloadUrl = isWindows ? FFMPEG_WINDOWS_URL : FFMPEG_LINUX_URL;
-  const tempFileName = isWindows ? "ffmpeg.zip" : "ffmpeg.tar.xz";
-  const tempFilePath = path.join(APP_DIR, tempFileName);
-
-  try {
-    // Create ffmpeg directory
-    await fs.mkdir(FFMPEG_DIR, { recursive: true });
-
-    // Download FFmpeg
-    console.log(`[FFmpeg] Downloading from ${downloadUrl}`);
-    const response = await fetch(downloadUrl);
-
-    if (!response.ok || !response.body) {
-      throw new Error(`Failed to download FFmpeg: ${response.statusText}`);
-    }
-
-    // Save to temp file
-    const fileStream = createWriteStream(tempFilePath);
-    await pipeline(response.body, fileStream);
-    console.log(`[FFmpeg] Downloaded to ${tempFilePath}`);
-
-    // Extract based on OS
-    if (isWindows) {
-      await extractZip(tempFilePath, FFMPEG_DIR);
-    } else {
-      await extractTarXz(tempFilePath, FFMPEG_DIR);
-    }
-
-    // Verify FFmpeg exists
-    await fs.access(FFMPEG_PATH);
-    console.log(`[FFmpeg] Successfully installed at ${FFMPEG_PATH}`);
-
-    return true;
-  } catch {
-    console.error("[FFmpeg] Error during download/extraction");
+    console.error(
+      "[FFmpeg] Binary not found; install FFmpeg locally or set PINGUFUNK_FFMPEG_PATH (automatic unverified download is disabled)"
+    );
     return false;
-  } finally {
-    // Cleanup temp file
-    try {
-      await fs.unlink(tempFilePath);
-    } catch {
-      // Ignore cleanup errors
-    }
   }
-}
-
-async function extractZip(zipPath: string, destDir: string): Promise<void> {
-  // Use unzip command on Windows via PowerShell or use a library
-  // For simplicity, we'll use PowerShell's Expand-Archive
-  return new Promise((resolve, reject) => {
-    const extractDir = path.join(destDir, "extracted");
-
-    const proc = spawn("powershell", [
-      "-Command",
-      `Expand-Archive -Path "${zipPath}" -DestinationPath "${extractDir}" -Force`,
-    ]);
-
-    proc.on("close", (code) => {
-      void (async () => {
-        if (code !== 0) {
-          reject(new Error(`Unzip failed with code ${code}`));
-          return;
-        }
-
-        try {
-          // Find ffmpeg.exe in extracted files
-          const ffmpegExe = await findFile(extractDir, "ffmpeg.exe");
-          if (ffmpegExe) {
-            await fs.rename(ffmpegExe, FFMPEG_PATH);
-            console.log(`[FFmpeg] Moved to ${FFMPEG_PATH}`);
-          }
-
-          // Cleanup extracted directory
-          await fs.rm(extractDir, { recursive: true, force: true });
-          resolve();
-        } catch (err) {
-          reject(err);
-        }
-      })();
-    });
-
-    proc.on("error", reject);
-  });
-}
-
-async function extractTarXz(tarPath: string, destDir: string): Promise<void> {
-  const extractDir = path.join(destDir, "extracted");
-  await fs.mkdir(extractDir, { recursive: true });
-
-  return new Promise((resolve, reject) => {
-    const proc = spawn("tar", ["-xf", tarPath, "-C", extractDir]);
-
-    proc.on("close", (code) => {
-      void (async () => {
-        if (code !== 0) {
-          reject(new Error(`Tar extraction failed with code ${code}`));
-          return;
-        }
-
-        try {
-          // Find ffmpeg binary in extracted files
-          const ffmpegBin = await findFile(extractDir, "ffmpeg");
-          if (ffmpegBin) {
-            await fs.rename(ffmpegBin, FFMPEG_PATH);
-            console.log(`[FFmpeg] Moved to ${FFMPEG_PATH}`);
-
-            // Make executable
-            await fs.chmod(FFMPEG_PATH, 0o755);
-            console.log(`[FFmpeg] Set executable permissions`);
-          }
-
-          // Cleanup extracted directory
-          await fs.rm(extractDir, { recursive: true, force: true });
-          resolve();
-        } catch (err) {
-          reject(err);
-        }
-      })();
-    });
-
-    proc.on("error", reject);
-  });
-}
-
-async function findFile(dir: string, fileName: string): Promise<string | null> {
-  const entries = await fs.readdir(dir, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const fullPath = path.join(dir, entry.name);
-
-    if (entry.isDirectory()) {
-      const found = await findFile(fullPath, fileName);
-      if (found) return found;
-    } else if (entry.name === fileName) {
-      return fullPath;
-    }
-  }
-
-  return null;
 }
 
 export interface ConversionResult {

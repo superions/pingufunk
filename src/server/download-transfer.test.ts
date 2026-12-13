@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as http from "node:http";
@@ -228,5 +228,122 @@ describe("downloadFile bounded CDN retry and validated MP4 range resume", () => 
     const abortElapsed = Date.now() - abortStart;
     expect(abortFailure).not.toBeNull();
     expect(abortElapsed).toBeLessThan(1_000);
+  });
+
+  it("blocks private, loopback, internal, credentialed, and DNS-rebinding targets before any fetch (CWE-918)", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-ssrf-"));
+    cleanupDirs.push(dir);
+    vi.stubEnv("VITEST", "");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    try {
+      const blockedUrls = [
+        "http://127.0.0.1:8989/api/v3/system/status",
+        "http://localhost:6767/api/settings",
+        "http://[::1]:6767/api/settings",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5/internal.mp4",
+        "http://192.168.1.10/nas.mp4",
+        "http://sonarr:8989/secret.mp4",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "https://user:pass@cdn.ardmediathek.de/video.mp4",
+        "file:///etc/passwd",
+      ];
+      for (let i = 0; i < blockedUrls.length; i++) {
+        const dest = path.join(dir, `blocked-${i}.mp4`);
+        const failure = await downloadFile(blockedUrls[i], dest, undefined, undefined, {
+          retryDelaysMs: [5],
+        });
+        expect(failure?.reason, blockedUrls[i]).toBe("blocked_target");
+        await expect(fs.access(dest)).rejects.toThrow();
+      }
+
+      // DNS rebinding: public hostname resolving to loopback or cloud metadata IP is blocked fail-closed.
+      const rebindDest = path.join(dir, "rebind.mp4");
+      const rebindFailure = await downloadFile(
+        "https://rebind.attacker.example/video.mp4",
+        rebindDest,
+        undefined,
+        undefined,
+        {
+          retryDelaysMs: [5],
+          lookupHost: async () => [
+            { address: "93.184.216.34", family: 4 },
+            { address: "169.254.169.254", family: 4 },
+          ],
+        }
+      );
+      expect(rebindFailure?.reason).toBe("blocked_target");
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("enforces maxBytes on both Content-Length and unbounded chunked streams and cleans partial files (CWE-400)", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-limit-"));
+    cleanupDirs.push(dir);
+
+    // 1. Upfront rejection when declared Content-Length exceeds maxBytes (file never created).
+    const { url: declaredUrl } = await startTestServer((_req, res) => {
+      res.writeHead(200, { "Content-Length": "2048" });
+      res.end(Buffer.alloc(2048, 0xaa));
+    });
+    const declaredDest = path.join(dir, "declared.mp4");
+    const declaredFailure = await downloadFile(declaredUrl, declaredDest, undefined, undefined, {
+      retryDelaysMs: [5],
+      maxBytes: 1024,
+    });
+    expect(declaredFailure?.reason).toBe("size_limit_exceeded");
+    await expect(fs.access(declaredDest)).rejects.toThrow();
+
+    // 2. Mid-stream rejection on chunked response without Content-Length (partial file removed).
+    let streamRequests = 0;
+    const { url: chunkedUrl } = await startTestServer((_req, res) => {
+      streamRequests++;
+      res.writeHead(200, { "Transfer-Encoding": "chunked" });
+      for (let i = 0; i < 8; i++) res.write(Buffer.alloc(512, 0xbb));
+      res.end();
+    });
+    const chunkedDest = path.join(dir, "chunked.mp4");
+    const chunkedFailure = await downloadFile(chunkedUrl, chunkedDest, undefined, undefined, {
+      retryDelaysMs: [5],
+      maxBytes: 1024,
+    });
+    expect(chunkedFailure?.reason).toBe("size_limit_exceeded");
+    expect(streamRequests).toBe(1);
+    await expect(fs.access(chunkedDest)).rejects.toThrow();
+  });
+
+  it("aborts trickle streams that reset stallTimer once overall maxDurationMs elapses (CWE-400)", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-duration-"));
+    cleanupDirs.push(dir);
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const { url } = await startTestServer((_req, res) => {
+      res.writeHead(200, { "Transfer-Encoding": "chunked" });
+      res.flushHeaders();
+      interval = setInterval(() => {
+        if (!res.destroyed) res.write(Buffer.from("x"));
+      }, 25);
+      res.on("close", () => {
+        if (interval) clearInterval(interval);
+      });
+    });
+
+    const dest = path.join(dir, "trickle.mp4");
+    const started = Date.now();
+    try {
+      const failure = await downloadFile(url, dest, undefined, undefined, {
+        retryDelaysMs: [5],
+        stallTimeoutMs: 500,
+        maxDurationMs: 160,
+      });
+      expect(failure?.reason).toBe("transfer_timeout");
+      expect(Date.now() - started).toBeLessThan(1_000);
+      await expect(fs.access(dest)).rejects.toThrow();
+    } finally {
+      if (interval) clearInterval(interval);
+    }
   });
 });

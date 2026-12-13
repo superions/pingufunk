@@ -7,6 +7,9 @@ export interface TransferFailure {
   reason:
     | "exception"
     | "inactivity_timeout"
+    | "transfer_timeout"
+    | "blocked_target"
+    | "size_limit_exceeded"
     | "http_status"
     | "missing_body"
     | "invalid_length"

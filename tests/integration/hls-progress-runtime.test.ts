@@ -80,7 +80,7 @@ const timer = setInterval(() => {
           id: `hls-${i}`,
           title: `Synthetic.HLS.${i}`,
           category: "movies",
-          url: `https://synthetic.invalid/${i}.m3u8`,
+          url: `http://127.0.0.1:1/${i}.m3u8`,
         })),
       });
       running = manager.startDownloadProcessing().catch((error: unknown) => error);

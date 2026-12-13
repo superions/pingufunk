@@ -112,4 +112,33 @@ describe("CSRF origin guard (E5.1)", () => {
     });
     expect(checkCsrfOrigin(req)?.status).toBe(403);
   });
+
+  it("blocks cross-site GET mutations when includeGet is enabled while keeping headerless Arr GETs allowed", () => {
+    const crossSiteGet = new NextRequest("http://pingufunk.local:3000/api?mode=pause", {
+      method: "GET",
+      headers: {
+        Host: "pingufunk.local:3000",
+        "Sec-Fetch-Site": "cross-site",
+      },
+    });
+    expect(checkCsrfOrigin(crossSiteGet, { includeGet: true })?.status).toBe(403);
+
+    const foreignRefererGet = new NextRequest(
+      "http://pingufunk.local:3000/api?mode=queue&name=delete&value=all",
+      {
+        method: "GET",
+        headers: {
+          Host: "pingufunk.local:3000",
+          Referer: "https://evil.example/page.html",
+        },
+      }
+    );
+    expect(checkCsrfOrigin(foreignRefererGet, { includeGet: true })?.status).toBe(403);
+
+    const arrGet = new NextRequest("http://pingufunk.local:3000/api?mode=pause", {
+      method: "GET",
+      headers: { Host: "pingufunk.local:3000" },
+    });
+    expect(checkCsrfOrigin(arrGet, { includeGet: true })).toBeNull();
+  });
 });

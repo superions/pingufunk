@@ -1,6 +1,7 @@
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { indexerDownloadUrl } from "@/lib/indexer-url";
+import { isSafeDownloadUrl } from "@/lib/ip-safety";
 import { JobSpecError, parseJobSpec, serializeJobSpec, type JobSpec } from "@/lib/job-spec";
 
 /** Release identity shared by Newznab producers, NZB parsing, and the queue. */
@@ -79,7 +80,7 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
 
   // Older generators stored the release name in metadata or a filename subject.
   title ??= metadataTitle ?? filenameMatch?.[1] ?? null;
-  if (!url || !title?.trim()) {
+  if (!url || !isSafeDownloadUrl(url) || !title?.trim()) {
     return null;
   }
 
@@ -162,13 +163,7 @@ function isCleanControlFree(value: string): boolean {
 }
 
 function isValidHttpReleaseUrl(value: string): boolean {
-  if (!/^https?:\/\/\S+$/.test(value) || !isCleanControlFree(value)) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
+  return isSafeDownloadUrl(value);
 }
 
 export function decodeReleaseToken(token: string): NzbRelease | null {

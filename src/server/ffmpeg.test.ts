@@ -85,14 +85,17 @@ it("aborts a mux without claiming completion before close, even with exit code z
   expect((await work).success).toBe(false);
 });
 
-it("never installs a missing FFmpeg binary during maintenance", async () => {
-  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
-  vi.stubGlobal("fetch", vi.fn());
-  access.mockRejectedValueOnce(new Error("missing"));
+it("never downloads an unverified FFmpeg binary when missing (CWE-494)", async () => {
+  const fetchSpy = vi.fn();
+  vi.stubGlobal("fetch", fetchSpy);
   try {
-    expect(await ensureFfmpegExists()).toBe(false);
+    for (const writes of ["0", "1"]) {
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", writes);
+      access.mockRejectedValueOnce(new Error("missing"));
+      expect(await ensureFfmpegExists()).toBe(false);
+    }
     expect(mkdir).not.toHaveBeenCalled();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();

@@ -110,10 +110,16 @@ it("clamps and rounds progress updates to integer/BigInt values and lets MP4 tra
   const dest = path.join(dir, "video.mp4");
   try {
     let calls = 0;
-    const failure = await downloadFile("https://cdn.example.invalid/video.mp4", dest, async () => {
-      calls++;
-      throw new Error("Simulated transient DB failure");
-    });
+    const failure = await downloadFile(
+      "https://cdn.example.invalid/video.mp4",
+      dest,
+      async () => {
+        calls++;
+        throw new Error("Simulated transient DB failure");
+      },
+      undefined,
+      { lookupHost: async () => [{ address: "93.184.216.34", family: 4 }] }
+    );
     expect(failure).toBeNull();
     expect(calls).toBeGreaterThan(0);
     expect(await readFile(dest)).toEqual(payload);
