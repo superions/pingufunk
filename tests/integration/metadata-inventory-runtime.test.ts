@@ -188,7 +188,7 @@ for (const provider of selectedTestBackends()) {
 
       // 5b. Expiry Radar: earliestAvailableUntil, expiringSoonCount & expiringWithinDays filter
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-      const now = new Date("2026-12-05T12:00:00.000Z");
+      const now = new Date();
       const inTwoDays = new Date(now.getTime() + 2 * 86_400_000);
       const inTwentyDays = new Date(now.getTime() + 20 * 86_400_000);
       const expiredYesterday = new Date(now.getTime() - 86_400_000);
