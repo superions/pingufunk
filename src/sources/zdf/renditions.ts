@@ -1,6 +1,7 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { SourceAvailability } from "@/lib/content-dates";
-import { normalizeLanguageIso639_1 } from "@/lib/languages";
+import { isGermanLanguageCode } from "@/lib/language-policy";
+import { lookupLanguage, normalizeLanguageIso639_1 } from "@/lib/languages";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
@@ -12,9 +13,14 @@ import type {
   SourceFacts,
   SourceSubtitleTrack,
 } from "../types";
-import { buildZdfAvailability } from "./ptmd";
+import { buildEffectiveZdfAvailability } from "./ptmd";
 import type { ZdfDocumentData, ZdfMediaRendition } from "./types";
-import { isSafeHttpsMediaUrl, zdfAudioEditionStem } from "./urls";
+import {
+  isSafeHttpsMediaUrl,
+  isZdfProgressiveMp4,
+  zdfAudioEditionStem,
+  zdfFilenameBitrateKbps,
+} from "./urls";
 
 export type ZdfVideoSlot = "url_video_hd" | "url_video" | "url_video_low";
 
@@ -36,11 +42,7 @@ export interface ZdfMp4ProbeReconciliationInput {
   minRemainingAttempts?: number;
 }
 
-export interface ZdfEnrichedFactsInput {
-  doc: ZdfDocumentData | null;
-  urls: string[];
-  primaryUrl: string;
-  canonicalId: string | null | undefined;
+interface ZdfResolvedMediaFacts {
   audioLanguage: string | null;
   originalVersion: boolean;
   audioDescription: boolean;
@@ -54,18 +56,14 @@ export interface ZdfEnrichedFactsInput {
   audioTracks: SourceAudioTrack[];
 }
 
-export interface ZdfSlotItemFacts {
-  audioLanguage: string | null;
-  originalVersion: boolean;
-  audioDescription: boolean;
-  signLanguage: boolean;
-  clearSpeech: boolean;
-  width: number | null;
-  height: number | null;
-  bandwidthBps: number | null;
-  subtitleTracks: SourceSubtitleTrack[];
-  subtitleLanguages: string[];
-  audioTracks: SourceAudioTrack[];
+export interface ZdfEnrichedFactsInput extends ZdfResolvedMediaFacts {
+  doc: ZdfDocumentData | null;
+  urls: string[];
+  primaryUrl: string;
+  canonicalId: string | null | undefined;
+}
+
+export interface ZdfSlotItemFacts extends ZdfResolvedMediaFacts {
   effectiveAvailability: SourceAvailability | undefined;
   audioEvidence: SourceAudioEvidence | undefined;
 }
@@ -169,21 +167,6 @@ export function pickBestDocumentRendition(
   }
   // Never borrow an unrelated standard German rendition for an unmatched URL (e.g. OV/AD MP4).
   return null;
-}
-
-/** Preserve page-declared expiry and include Filmliste URLs alongside PTMD rendition URLs. */
-export function buildEffectiveZdfAvailability(
-  doc: ZdfDocumentData | null,
-  urls: string[]
-): SourceAvailability | undefined {
-  if (!doc) return undefined;
-  const beginsSec = doc.availableFrom ? doc.availableFrom.getTime() / 1000 : null;
-  const endsSec = doc.availableUntil ? doc.availableUntil.getTime() / 1000 : null;
-  if (beginsSec === null && endsSec === null) {
-    return doc.availability.state === "declared_rights" ? doc.availability : undefined;
-  }
-  const combinedUrls = [...doc.renditions.map((r) => r.url), ...urls];
-  return buildZdfAvailability(beginsSec, endsSec, combinedUrls, Date.now() / 1000);
 }
 
 /** Overlay resolved `SourceFacts` onto a Filmliste item, restoring positive `bandwidthBps` from `extraJson`. */
@@ -290,27 +273,20 @@ export async function probeFallbackFacts(
   const subtitleLanguages = subtitleLanguageCodes(subtitleTracks);
 
   const probeTarget = urls.find((url) => isProbeableMp4(url));
-  if (!probeTarget) {
-    if (subtitleTracks.length === 0) return null;
-    return {
-      sourceModule: "zdf",
-      audioLanguage: item.audioLanguage ?? null,
-      subtitleLanguage: subtitleLanguages[0] ?? null,
-      subtitleLanguages,
-      subtitleTracks,
-      originalVersion: item.originalVersion ?? false,
-      audioDescription: item.audioDescription ?? false,
-      signLanguage: item.signLanguage ?? false,
-      clearSpeech: item.clearSpeech ?? false,
-      status: "ok",
-    };
-  }
+  if (!probeTarget && subtitleTracks.length === 0) return null;
 
-  const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000);
-  const probed = await probeMp4MediaFacts(probeTarget, budget, true, undefined, ctx.signal);
-  const dim = probed.videoDimensions;
-  const audioLanguage = probed.audioLanguage ?? item.audioLanguage ?? null;
-  if (!audioLanguage && !dim && subtitleTracks.length === 0) return null;
+  const probed = probeTarget
+    ? await probeMp4MediaFacts(
+        probeTarget,
+        ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000),
+        true,
+        undefined,
+        ctx.signal
+      )
+    : null;
+  const dim = probed?.videoDimensions ?? null;
+  const audioLanguage = probed?.audioLanguage ?? item.audioLanguage ?? null;
+  if (probeTarget && !audioLanguage && !dim && subtitleTracks.length === 0) return null;
 
   return {
     sourceModule: "zdf",
@@ -322,63 +298,107 @@ export async function probeFallbackFacts(
     audioDescription: item.audioDescription ?? false,
     signLanguage: item.signLanguage ?? false,
     clearSpeech: item.clearSpeech ?? false,
-    width: dim?.width ?? null,
-    height: dim?.height ?? null,
-    ...(dim ? { videoDimensions: [{ url: probeTarget, ...dim }] } : {}),
+    ...(probeTarget ? { width: dim?.width ?? null, height: dim?.height ?? null } : {}),
+    ...(probeTarget && dim ? { videoDimensions: [{ url: probeTarget, ...dim }] } : {}),
     status: "ok",
   };
 }
 
+/**
+ * Pick deterministically the smallest progressive MP4 rendition carrying a verified
+ * non-German standard original audio track (`audioKind === "original"`, never AD/DGS/KS).
+ * Orders ascending by smallest data size: explicit `bandwidthBps` (fallback: filename
+ * `_(\d+)k_` bitrate in bps), explicit `bandwidthBps`, filename bitrate token,
+ * `width * height`, and `url.localeCompare` as stable tie-breaker.
+ */
+export function extractZdfOriginalAudioTrack(
+  renditions: ZdfMediaRendition[]
+): SourceAudioTrack | null {
+  const MAX = Number.MAX_SAFE_INTEGER;
+  const candidates = renditions
+    .flatMap((entry) => {
+      if (
+        entry.protocol !== "mp4" ||
+        !isZdfProgressiveMp4(entry.url) ||
+        entry.audioKind !== "original" ||
+        entry.audioDescription ||
+        entry.signLanguage ||
+        entry.clearSpeech ||
+        !entry.audioLanguage ||
+        isGermanLanguageCode(entry.audioLanguage)
+      ) {
+        return [];
+      }
+      const langEntry = lookupLanguage(entry.audioLanguage);
+      if (!langEntry || langEntry.iso639_1 === "und" || langEntry.iso639_1 === "multi") return [];
+      const explicitBps =
+        entry.bandwidthBps && Number.isFinite(entry.bandwidthBps) && entry.bandwidthBps > 0
+          ? entry.bandwidthBps
+          : MAX;
+      const tokenKbps = zdfFilenameBitrateKbps(entry.url) ?? MAX;
+      const effectiveBps =
+        explicitBps < MAX ? explicitBps : tokenKbps < MAX ? tokenKbps * 1000 : MAX;
+      const pixels =
+        entry.width && entry.height && entry.width > 0 && entry.height > 0
+          ? entry.width * entry.height
+          : MAX;
+      return [{ url: entry.url, langEntry, effectiveBps, explicitBps, tokenKbps, pixels }];
+    })
+    .sort(
+      (a, b) =>
+        a.effectiveBps - b.effectiveBps ||
+        a.explicitBps - b.explicitBps ||
+        a.tokenKbps - b.tokenKbps ||
+        a.pixels - b.pixels ||
+        a.url.localeCompare(b.url)
+    );
+
+  const smallest = candidates[0];
+  return smallest
+    ? {
+        language: smallest.langEntry.iso639_2t,
+        kind: "original",
+        url: smallest.url,
+        label: `Originalton (${smallest.langEntry.germanName})`,
+      }
+    : null;
+}
+
 /** Assemble Stage-1/Stage-2 ZDF `SourceFacts` with persisted extra payload, availability, and audio evidence. */
 export function buildZdfEnrichedFacts(input: ZdfEnrichedFactsInput): SourceFacts {
-  const {
-    doc,
-    urls,
-    primaryUrl,
-    canonicalId,
-    audioLanguage,
-    originalVersion,
-    audioDescription,
-    signLanguage,
-    clearSpeech,
-    width,
-    height,
-    bandwidthBps,
-    subtitleTracks,
-    subtitleLanguages,
-    audioTracks,
-  } = input;
   const videoDimensions =
-    width && height && primaryUrl ? [{ url: primaryUrl, width, height }] : undefined;
-  const effectiveAvailability = buildEffectiveZdfAvailability(doc, urls);
+    input.width && input.height && input.primaryUrl
+      ? [{ url: input.primaryUrl, width: input.width, height: input.height }]
+      : undefined;
+  const effectiveAvailability = buildEffectiveZdfAvailability(input.doc, input.urls);
 
   const extraPayload: Record<string, unknown> = {};
-  if (bandwidthBps && bandwidthBps > 0) extraPayload.bandwidthBps = bandwidthBps;
-  if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
-  if (audioTracks.length > 0) extraPayload.audioTracks = audioTracks;
+  if (input.bandwidthBps && input.bandwidthBps > 0) extraPayload.bandwidthBps = input.bandwidthBps;
+  if (input.subtitleTracks.length > 0) extraPayload.subtitleTracks = input.subtitleTracks;
+  if (input.audioTracks.length > 0) extraPayload.audioTracks = input.audioTracks;
 
   const audioEvidence = buildZdfAudioEvidence(
-    audioLanguage,
-    audioDescription,
-    signLanguage,
-    primaryUrl,
-    canonicalId
+    input.audioLanguage,
+    input.audioDescription,
+    input.signLanguage,
+    input.primaryUrl,
+    input.canonicalId
   );
   return {
     sourceModule: "zdf",
-    audioLanguage,
-    subtitleLanguage: subtitleLanguages[0] ?? null,
-    subtitleLanguages,
-    ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
-    ...(audioTracks.length > 0 ? { audioTracks } : {}),
-    originalVersion,
-    audioDescription,
-    signLanguage,
-    clearSpeech,
-    width,
-    height,
+    audioLanguage: input.audioLanguage,
+    subtitleLanguage: input.subtitleLanguages[0] ?? null,
+    subtitleLanguages: input.subtitleLanguages,
+    ...(input.subtitleTracks.length > 0 ? { subtitleTracks: input.subtitleTracks } : {}),
+    ...(input.audioTracks.length > 0 ? { audioTracks: input.audioTracks } : {}),
+    originalVersion: input.originalVersion,
+    audioDescription: input.audioDescription,
+    signLanguage: input.signLanguage,
+    clearSpeech: input.clearSpeech,
+    width: input.width,
+    height: input.height,
     ...(videoDimensions ? { videoDimensions } : {}),
-    availableUntil: doc?.availableUntil ?? null,
+    availableUntil: input.doc?.availableUntil ?? null,
     ...(effectiveAvailability ? { sourceAvailability: effectiveAvailability } : {}),
     ...(audioEvidence ? { sourceAudioEvidence: audioEvidence } : {}),
     ...(Object.keys(extraPayload).length > 0 ? { extraJson: JSON.stringify(extraPayload) } : {}),

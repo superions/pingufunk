@@ -1,18 +1,26 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { stableUrlIdentity } from "@/lib/language-editions";
 import { describeError, logger } from "@/lib/logger";
 import { getStreamHeight } from "@/lib/stream-url";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import type { ApiResultItem } from "@/types";
 import { getStoredEnrichment } from "../enrichment-store";
-import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import type {
+  ResolvedStream,
+  SourceAudioTrack,
+  SourceEnrichmentContext,
+  SourceFacts,
+  SourceModule,
+} from "../types";
 import { fetchZdfDocument } from "./document";
 import { resolveZdfHls } from "./hls";
+import { buildEffectiveZdfAvailability } from "./ptmd";
 import {
   applyFactsToItem,
-  buildEffectiveZdfAvailability,
   buildZdfAudioEvidence,
   buildZdfEnrichedFacts,
   buildZdfSlotItem,
+  extractZdfOriginalAudioTrack,
   fallbackCatalogueSubtitle,
   matchRenditionByUrl,
   mergeSubtitleTracks,
@@ -23,7 +31,13 @@ import {
   type ZdfVideoSlot,
 } from "./renditions";
 import type { ZdfDocumentData } from "./types";
-import { hasZdfHlsHint, isZdfChannel, isZdfHlsUrl, normalizeZdfWebsiteUrl } from "./urls";
+import {
+  hasZdfHlsHint,
+  isZdfChannel,
+  isZdfHlsUrl,
+  isZdfProgressiveMp4,
+  normalizeZdfWebsiteUrl,
+} from "./urls";
 
 export {
   hasZdfHlsHint,
@@ -36,9 +50,51 @@ export {
 } from "./urls";
 export { extractZdfPageDocument, fetchZdfDocument } from "./document";
 export { parseZdfPtmdPayload } from "./ptmd";
+export { extractZdfOriginalAudioTrack } from "./renditions";
 export { inspectZdfHlsManifest, resolveZdfHls } from "./hls";
 
 const ZDF_VIDEO_SLOTS: readonly ZdfVideoSlot[] = ["url_video_hd", "url_video", "url_video_low"];
+
+/**
+ * Merge optional HLS audio tracks with a verified progressive OV-MP4 track, attaching the
+ * OV-MP4 exclusively to verified progressive MP4 German standard slots (never HLS, OV, AD,
+ * DGS, Clear-Speech, or unverified slots).
+ */
+function mergeZdfAudioTracks(
+  hlsTracks: SourceAudioTrack[] | undefined,
+  ovTrack: SourceAudioTrack | null,
+  mainUrl: string,
+  edition: {
+    verified: boolean;
+    audioLanguage: string | null;
+    originalVersion: boolean;
+    audioDescription: boolean;
+    signLanguage: boolean;
+    clearSpeech: boolean;
+  }
+): SourceAudioTrack[] {
+  const result: SourceAudioTrack[] = [...(hlsTracks ?? [])];
+  if (
+    edition.verified &&
+    ovTrack?.url &&
+    isZdfProgressiveMp4(mainUrl) &&
+    edition.audioLanguage === "de" &&
+    !edition.originalVersion &&
+    !edition.audioDescription &&
+    !edition.signLanguage &&
+    !edition.clearSpeech &&
+    stableUrlIdentity(ovTrack.url) !== stableUrlIdentity(mainUrl) &&
+    !result.some(
+      (track) =>
+        track.kind === "original" &&
+        track.url &&
+        stableUrlIdentity(track.url) === stableUrlIdentity(ovTrack.url!)
+    )
+  ) {
+    result.push(ovTrack);
+  }
+  return result;
+}
 
 /**
  * Isolated ZDF / 3sat source module (ZDF, ZDFneo, ZDFinfo, ZDFtivi, 3sat).
@@ -114,8 +170,6 @@ export const zdfSource: SourceModule = {
 
     const mergedSubtitles = mergeSubtitleTracks(subtitleTracks, hlsFacts?.subtitleTracks ?? []);
     const subtitleLanguages = subtitleLanguageCodes(mergedSubtitles);
-    const audioTracks =
-      doc && doc.audioTracks.length > 0 ? doc.audioTracks : (hlsFacts?.audioTracks ?? []);
 
     if (doc || hlsFacts) {
       const primaryUrl = urls[0] ?? docRendition?.url ?? hlsUrl ?? "";
@@ -129,16 +183,39 @@ export const zdfSource: SourceModule = {
         signal: ctx.signal,
       });
 
+      const originalVersion = docRendition?.originalVersion ?? hlsFacts?.originalVersion ?? false;
+      const audioDescription =
+        docRendition?.audioDescription ?? hlsFacts?.audioDescription ?? false;
+      const signLanguage = docRendition?.signLanguage ?? hlsFacts?.signLanguage ?? false;
+      const clearSpeech = docRendition?.clearSpeech ?? hlsFacts?.clearSpeech ?? false;
+      const audioTracks = mergeZdfAudioTracks(
+        isZdfHlsUrl(primaryUrl)
+          ? hlsFacts?.audioTracks.length
+            ? hlsFacts.audioTracks
+            : doc?.audioTracks
+          : undefined,
+        doc ? extractZdfOriginalAudioTrack(doc.renditions) : null,
+        primaryUrl,
+        {
+          verified: docRendition !== null,
+          audioLanguage,
+          originalVersion,
+          audioDescription,
+          signLanguage,
+          clearSpeech,
+        }
+      );
+
       return buildZdfEnrichedFacts({
         doc,
         urls,
         primaryUrl,
         canonicalId: doc?.canonicalId ?? normalizedWebsite?.canonicalId,
         audioLanguage,
-        originalVersion: docRendition?.originalVersion ?? hlsFacts?.originalVersion ?? false,
-        audioDescription: docRendition?.audioDescription ?? hlsFacts?.audioDescription ?? false,
-        signLanguage: docRendition?.signLanguage ?? hlsFacts?.signLanguage ?? false,
-        clearSpeech: docRendition?.clearSpeech ?? hlsFacts?.clearSpeech ?? false,
+        originalVersion,
+        audioDescription,
+        signLanguage,
+        clearSpeech,
         width,
         height,
         bandwidthBps: docRendition?.bandwidthBps ?? hlsFacts?.bandwidthBps ?? null,
@@ -190,6 +267,7 @@ export const zdfSource: SourceModule = {
     const canonicalId = doc?.canonicalId ?? normalizedWebsite.canonicalId;
     const slotUrls = activeSlots.map((slot) => item[slot]);
     const effectiveAvailability = buildEffectiveZdfAvailability(doc, slotUrls);
+    const ovAudioTrack = doc ? extractZdfOriginalAudioTrack(doc.renditions) : null;
 
     const output: ApiResultItem[] = [];
     let anySlotVerified = false;
@@ -229,6 +307,19 @@ export const zdfSource: SourceModule = {
         url,
         canonicalId
       );
+      const audioTracks = mergeZdfAudioTracks(
+        isZdfHlsUrl(url) ? doc?.audioTracks : undefined,
+        ovAudioTrack,
+        url,
+        {
+          verified: matched !== null,
+          audioLanguage,
+          originalVersion,
+          audioDescription,
+          signLanguage,
+          clearSpeech,
+        }
+      );
       output.push(
         buildZdfSlotItem(item, slot, url, {
           audioLanguage,
@@ -241,7 +332,7 @@ export const zdfSource: SourceModule = {
           bandwidthBps: matched?.bandwidthBps ?? null,
           subtitleTracks,
           subtitleLanguages,
-          audioTracks: doc?.audioTracks ?? [],
+          audioTracks,
           effectiveAvailability,
           audioEvidence,
         })

@@ -177,6 +177,31 @@ export function zdfAudioEditionStem(raw: string): string | null {
   return `${canonicalHost}${match[1].toLowerCase()}`;
 }
 
+/**
+ * Extract a plausible kbps bitrate token (32–1_000_000 kbps) from a ZDF/3sat progressive MP4
+ * filename (`_808k_p11v17.mp4`, `_3328k_p36v17.mp4`, `_6628k_p61v17.mp4`).
+ * Prefers the trailing `_<kbps>k_p<profile>v<ver>.mp4` suffix and falls back to the last valid
+ * `_<kbps>k_` token via non-consuming lookahead so resolution tags like `_4k_` cannot shadow or
+ * masquerade as bitrates and `kbps * 1000` stays safely within integer range.
+ */
+export function zdfFilenameBitrateKbps(raw: string): number | null {
+  if (!isZdfProgressiveMp4(raw)) return null;
+  const pathname = new URL(raw).pathname;
+  const filename = pathname.slice(pathname.lastIndexOf("/") + 1);
+  const parseValidKbps = (token: string | undefined): number | null => {
+    if (!token) return null;
+    const kbps = Number(token);
+    return Number.isSafeInteger(kbps) && kbps >= 32 && kbps <= 1_000_000 ? kbps : null;
+  };
+  const profileMatch = /_(\d+)k_p\d+v\d+\.mp4$/i.exec(filename);
+  const profileKbps = parseValidKbps(profileMatch?.[1]);
+  if (profileKbps !== null) return profileKbps;
+  const fallbackCandidates = [...filename.matchAll(/_(\d+)k(?=_)/gi)]
+    .map((m) => parseValidKbps(m[1]))
+    .filter((v): v is number => v !== null);
+  return fallbackCandidates.at(-1) ?? null;
+}
+
 export function isZdfHlsUrl(raw: string): boolean {
   if (!isSafeHttpsMediaUrl(raw)) return false;
   return /\.m3u8$/i.test(new URL(raw).pathname);

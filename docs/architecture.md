@@ -141,10 +141,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
   MKV-Remux atomar als Sidecar-`.srt` neben der MP4 ab. Bei aktivem
   `download.includeOriginalAudio` (Standard `false`) muxt der HLS-Transport für
   mehrspurige ARTE- und ZDF/3sat-Streams sowie `src/server/secondary-audio.ts`
-  für progressive ARD-MP4-Downloads (via kleinste verifizierte Standard-OV-MP4
-  aus `SourceEnrichment.extraJson.audioTracks`, Single-Pass in `convertMp4ToMkv`
-  mit nahtlosem Fallback auf einspuriges DE-MKV) optional die verifizierte
-  Originaltonspur (niemals AD) als zweite, nicht-standardmäßige Tonspur ins MKV. Über
+  für progressive ARD- und ZDF/3sat-MP4-Downloads (via kleinste verifizierte
+  Standard-OV-MP4 aus `SourceEnrichment.extraJson.audioTracks`, Single-Pass in
+  `convertMp4ToMkv` mit nahtlosem Fallback auf einspuriges DE-MKV) optional die
+  verifizierte Originaltonspur (niemals AD) als zweite, nicht-standardmäßige
+  Tonspur ins MKV. Über
   `src/server/ffmpeg-args.ts` schreiben MP4-, HLS- und YouTube-Transporte zudem
   sanitisierte MKV-Container-Metadaten (`title`, `date`, `comment=Sender: ...`
   aus einem einmaligen lokalen `CatalogueStore.findDownloadMetadataByVideoUrl`-

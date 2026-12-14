@@ -41,8 +41,13 @@ Treffer unberührt weiterlaufen.
    API-Secrets und ohne CDN-Host-Allowlists: (1) strikt SSRF-geschützte
    Seiten-/JSON-LD-/Next.js-/PTMD-v2-Auflösung für echte Ablaufdaten
    (`availableUntil`), Sperrflags (`geoblocked`, `fsk`, `drm`, `expired`),
-   Fassungstrennung (`Standard`, `Klare Sprache`, `AD`, `DGS`, `OV`) und
-   strukturierte Untertitel (`vtt`/`ttml`/`xml`, `main` vs. `hoh`); (2)
+   Fassungstrennung (`Standard`, `Klare Sprache`, `AD`, `DGS`, `OV`),
+   strukturierte Untertitel (`vtt`/`ttml`/`xml`, `main` vs. `hoh`) sowie
+   deterministische Auswahl der kleinsten progressiven Standard-OV-MP4
+   (`extractZdfOriginalAudioTrack`, nach `bandwidthBps`, Bitrate-Token
+   `_(\d+)k_` und Auflösung, niemals AD/KS/DGS, ausschließlich an
+   verifizierten deutschen Standard-Slots) für verlustfreies
+   Single-Pass-Dual-Audio-MKV (`download.includeOriginalAudio`); (2)
    gemeinsamer RFC-8216-HLS-Master-Parser (`src/lib/hls-manifest.ts`) für
    mehrspurige HLS-Streams inkl. generischem `resolveStream`-Dispatch und
    optionalem Dual-Audio-MKV (`download.includeOriginalAudio`); (3)

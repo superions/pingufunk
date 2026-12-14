@@ -1605,4 +1605,452 @@ process.stdout.write(JSON.stringify({
       await rm(root, { recursive: true, force: true });
     }
   }, 45000);
+
+  it(`muxes ZDF progressive MP4 dual-audio MKV (deu default + eng non-default + subtitles + tags), skips when disabled, and falls back on OV 404 on ${provider}`, async () => {
+    const http = await import("node:http");
+    const { readdir } = await import("node:fs/promises");
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-o32-zdf-dualaudio-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
+    const { ffmpegPath, ffprobePath } = await resolveTestFfmpegTools(root);
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", ffmpegPath);
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", ffprobePath);
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    // Main ZDF DE MP4 (320x180) vs smallest OV MP4 (160x90) to prove video keeps main resolution.
+    const mainDeMp4 = path.join(root, "zdf-main-de.mp4");
+    const smallOvMp4 = path.join(root, "zdf-small-en.mp4");
+    expect(
+      spawnSync(
+        ffmpegPath,
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=320x180:rate=5",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100",
+          "-t",
+          "0.6",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-c:a",
+          "aac",
+          mainDeMp4,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+    expect(
+      spawnSync(
+        ffmpegPath,
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=160x90:rate=5",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=660:sample_rate=44100",
+          "-t",
+          "0.6",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-c:a",
+          "aac",
+          smallOvMp4,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+
+    const mainBytes = await readFile(mainDeMp4);
+    const ovBytes = await readFile(smallOvMp4);
+    const ovRequests: string[] = [];
+    const server = http.createServer((req, res) => {
+      if (
+        req.url === "/zdf_a1a2_6628k_p61v17.mp4" ||
+        req.url === "/zdf_a1a2_no_ov_6628k_p61v17.mp4" ||
+        req.url === "/zdf_a1a2_404_ov_6628k_p61v17.mp4"
+      ) {
+        res.writeHead(200, {
+          "content-type": "video/mp4",
+          "content-length": String(mainBytes.length),
+        });
+        res.end(mainBytes);
+        return;
+      }
+      if (req.url === "/zdf_a3a4_808k_p11v17.mp4") {
+        ovRequests.push(req.url);
+        res.writeHead(200, {
+          "content-type": "video/mp4",
+          "content-length": String(ovBytes.length),
+        });
+        res.end(ovBytes);
+        return;
+      }
+      if (req.url === "/zdf_a3a4_missing_808k_p11v17.mp4") {
+        ovRequests.push(req.url);
+        res.writeHead(404);
+        res.end("Not Found");
+        return;
+      }
+      if (req.url === "/zdf-sub-de.vtt") {
+        res.writeHead(200, { "content-type": "text/vtt; charset=utf-8" });
+        res.end("WEBVTT\n\n00:00:00.100 --> 00:00:00.500\nZDF Untertitel\n");
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const base = `http://127.0.0.1:${port}`;
+    const mainUrl = `${base}/zdf_a1a2_6628k_p61v17.mp4`;
+    const mainNoOvUrl = `${base}/zdf_a1a2_no_ov_6628k_p61v17.mp4`;
+    const main404OvUrl = `${base}/zdf_a1a2_404_ov_6628k_p61v17.mp4`;
+    const ovOkUrl = `${base}/zdf_a3a4_808k_p11v17.mp4`;
+    const ovMissingUrl = `${base}/zdf_a3a4_missing_808k_p11v17.mp4`;
+    const subUrl = `${base}/zdf-sub-de.vtt`;
+
+    const { prisma } = await import("../../src/lib/db");
+    const { clearSettingsCache } = await import("../../src/lib/settings");
+    const { zdfSource } = await import("../../src/sources/zdf");
+    const { getStoredEnrichment, saveStoredEnrichment } =
+      await import("../../src/sources/enrichment-store");
+    const { getCatalogueStore, resetCatalogueStore } = await import("../../src/catalogue/store");
+    const { catalogueEntryId } = await import("../../src/catalogue/types");
+    const { serializeJobSpec } = await import("../../src/lib/job-spec");
+    const manager = await import("../../src/server/download-manager");
+    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+
+    const probeFile = (filePath: string) => {
+      const res = spawnSync(
+        ffprobePath,
+        ["-v", "error", "-show_format", "-show_streams", "-print_format", "json", filePath],
+        { encoding: "utf8", timeout: 10000 }
+      );
+      expect(res.status).toBe(0);
+      const parsed = JSON.parse(res.stdout) as {
+        format: { tags?: Record<string, string> };
+        streams: Array<{
+          codec_type: string;
+          codec_name: string;
+          width?: number;
+          height?: number;
+          disposition?: { default?: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+      return {
+        tags: Object.fromEntries(
+          Object.entries(parsed.format.tags ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+        ),
+        streams: parsed.streams,
+      };
+    };
+
+    try {
+      await prisma.config.deleteMany();
+      await prisma.download.deleteMany();
+      await prisma.sourceEnrichment.deleteMany();
+      await resetCatalogueStore();
+
+      // 1. Real zdfSource.enrich -> SourceEnrichment DB persistence selects _808k_ OV (never _6628k_ or AD).
+      const zdfWebsite = "https://www.zdf.de/filme/london-thriller-100";
+      const zdfMainHttps =
+        "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/london/1/london_a1a2_6628k_p61v17.mp4";
+      const zdfOv6628Https =
+        "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/london/1/london_a3a4_6628k_p61v17.mp4";
+      const zdfOv808Https =
+        "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/london/1/london_a3a4_808k_p11v17.mp4";
+      const zdfAd400Https =
+        "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/london/1/london_a5a6_400k_p10v17.mp4";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async (input) => {
+          const href = String(input);
+          if (href === zdfWebsite) {
+            return new Response(
+              `<script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/london"}}</script>`,
+              { status: 200 }
+            );
+          }
+          return Response.json({
+            documentId: "london",
+            status: { statusCode: "ok" },
+            attributes: { endDate: "2099-01-01T00:00:00Z", originalLanguage: "eng" },
+            priorityList: [
+              {
+                formitaeten: [
+                  {
+                    mimeType: "video/mp4",
+                    qualities: [
+                      {
+                        width: 1920,
+                        height: 1080,
+                        audio: {
+                          tracks: [
+                            { uri: zdfMainHttps, language: "deu", class: "main" },
+                            { uri: zdfOv6628Https, language: "eng", class: "ot" },
+                          ],
+                        },
+                      },
+                      {
+                        width: 640,
+                        height: 360,
+                        audio: { tracks: [{ uri: zdfOv808Https, language: "eng", class: "ot" }] },
+                      },
+                      {
+                        width: 426,
+                        height: 240,
+                        audio: { tracks: [{ uri: zdfAd400Https, language: "deu", class: "ad" }] },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            captions: [],
+          });
+        })
+      );
+      const zdfFacts = await zdfSource.enrich(
+        {
+          channel: "ZDF",
+          topic: "Spielfilm",
+          title: "London Thriller",
+          description: "",
+          filmlisteTimestamp: 1_750_000_000,
+          duration: 5400,
+          size: 1_500_000_000,
+          url_website: zdfWebsite,
+          url_video_hd: zdfMainHttps,
+          url_video: "",
+          url_video_low: "",
+        },
+        {}
+      );
+      vi.unstubAllGlobals();
+      expect(zdfFacts).not.toBeNull();
+      expect(zdfFacts!.audioTracks).toEqual([
+        {
+          language: "eng",
+          kind: "original",
+          url: zdfOv808Https,
+          label: "Originalton (Englisch)",
+        },
+      ]);
+      await saveStoredEnrichment(zdfMainHttps, zdfFacts!);
+      const persistedZdf = await getStoredEnrichment(zdfMainHttps);
+      expect(JSON.parse(persistedZdf?.extraJson ?? "{}").audioTracks).toEqual(
+        zdfFacts!.audioTracks
+      );
+
+      // 2. End-to-end single-pass dual-audio MKV muxing through the real download worker.
+      const store = getCatalogueStore();
+      const zdfEntry = {
+        channel: "ZDF",
+        topic: "Spielfilm",
+        title: "London Thriller",
+        description: "Synthetic ZDF film",
+        duration: 5400,
+        size: mainBytes.length,
+        broadcastAt: Math.floor(Date.parse("2025-12-01T20:15:00Z") / 1000),
+        catalogueUpdatedAt: Math.floor(Date.parse("2025-12-02T00:00:00Z") / 1000),
+        urlWebsite: zdfWebsite,
+        urlVideo: mainUrl,
+        urlVideoHd: mainUrl,
+        urlVideoLow: "",
+        urlSubtitle: subUrl,
+        isNew: false,
+      };
+      await store.replaceAll([{ ...zdfEntry, id: catalogueEntryId(zdfEntry) }]);
+
+      const persistedTrack = zdfFacts!.audioTracks![0];
+      await saveStoredEnrichment(mainUrl, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        subtitleTracks: [{ url: subUrl, language: "deu", format: "vtt" }],
+        audioTracks: [{ ...persistedTrack, url: ovOkUrl }],
+        status: "ok",
+      });
+      await saveStoredEnrichment(mainNoOvUrl, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        audioTracks: [{ ...persistedTrack, url: ovOkUrl }],
+        status: "ok",
+      });
+      await saveStoredEnrichment(main404OvUrl, {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        subtitleTracks: [{ url: subUrl, language: "deu", format: "vtt" }],
+        audioTracks: [{ ...persistedTrack, url: ovMissingUrl }],
+        status: "ok",
+      });
+
+      const deSpec = serializeJobSpec(
+        createJobSpec({ url: mainUrl, transport: "mp4", audioLanguage: "de" })
+      );
+
+      // (a) download.includeOriginalAudio = false -> skip OV download completely.
+      await prisma.config.createMany({
+        data: [
+          { key: "download.path", value: path.join(root, "complete") },
+          { key: "download.convertToMkv", value: "true" },
+          { key: "download.includeSubtitles", value: "true" },
+          { key: "download.includeOriginalAudio", value: "false" },
+          { key: "download.parallel.mp4", value: "1" },
+        ],
+      });
+      clearSettingsCache();
+      await prisma.download.create({
+        data: {
+          id: "o32-zdf-disabled",
+          title: "ZDF.Film.NoOV.2025.1080p.WEB.h264-MED",
+          url: mainNoOvUrl,
+          category: "radarr",
+          status: "queued",
+          mediaExpectations: deSpec,
+        },
+      });
+      await manager.startDownloadProcessing();
+      const disabledDone = await prisma.download.findUniqueOrThrow({
+        where: { id: "o32-zdf-disabled" },
+      });
+      expect(disabledDone.status).toBe("completed");
+      expect(ovRequests).toHaveLength(0);
+      expect(
+        probeFile(disabledDone.filePath!).streams.filter((s) => s.codec_type === "audio")
+      ).toHaveLength(1);
+
+      // (b) + (c) download.includeOriginalAudio = true -> dual-audio MKV (deu default + eng non-default) & 404 fallback.
+      await prisma.config.update({
+        where: { key: "download.includeOriginalAudio" },
+        data: { value: "true" },
+      });
+      clearSettingsCache();
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "o32-zdf-dual-ok",
+            title: "ZDF.Film.DualAudio.2025.1080p.WEB.h264-MED",
+            url: mainUrl,
+            category: "radarr",
+            status: "queued",
+            mediaExpectations: deSpec,
+            createdAt: new Date(100),
+          },
+          {
+            id: "o32-zdf-dual-404",
+            title: "ZDF.Film.Fallback404.2025.1080p.WEB.h264-MED",
+            url: main404OvUrl,
+            category: "radarr",
+            status: "queued",
+            mediaExpectations: deSpec,
+            createdAt: new Date(200),
+          },
+        ],
+      });
+      await manager.startDownloadProcessing();
+
+      const dualDone = await prisma.download.findUniqueOrThrow({
+        where: { id: "o32-zdf-dual-ok" },
+      });
+      expect(dualDone.status).toBe("completed");
+      expect(dualDone.filePath?.endsWith(".mkv")).toBe(true);
+      const dualProbe = probeFile(dualDone.filePath!);
+      const videoStream = dualProbe.streams.find((s) => s.codec_type === "video");
+      const audioStreams = dualProbe.streams.filter((s) => s.codec_type === "audio");
+      const subStream = dualProbe.streams.find((s) => s.codec_type === "subtitle");
+      expect(videoStream?.width).toBe(320);
+      expect(videoStream?.height).toBe(180);
+      expect(audioStreams).toHaveLength(2);
+      expect(audioStreams[0].tags?.language).toBe("deu");
+      expect(audioStreams[0].tags?.title).toBe("Deutsch");
+      expect(audioStreams[0].disposition?.default).toBe(1);
+      expect(audioStreams[1].tags?.language).toBe("eng");
+      expect(audioStreams[1].tags?.title).toBe("Originalton (Englisch)");
+      expect(audioStreams[1].disposition?.default).toBe(0);
+      expect(subStream?.codec_name).toBe("subrip");
+      expect(subStream?.tags?.language).toBe("deu");
+      expect(dualProbe.tags.title).toBe("ZDF.Film.DualAudio.2025.1080p.WEB.h264-MED");
+      expect(dualProbe.tags.date).toBe("2025-12-01");
+      expect(dualProbe.tags.comment).toBe("Sender: ZDF");
+
+      const fallbackDone = await prisma.download.findUniqueOrThrow({
+        where: { id: "o32-zdf-dual-404" },
+      });
+      expect(fallbackDone.status).toBe("completed");
+      const fallbackProbe = probeFile(fallbackDone.filePath!);
+      expect(fallbackProbe.streams.filter((s) => s.codec_type === "audio")).toHaveLength(1);
+      expect(fallbackProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
+      expect([...ovRequests].sort()).toEqual([
+        "/zdf_a3a4_808k_p11v17.mp4",
+        "/zdf_a3a4_missing_808k_p11v17.mp4",
+      ]);
+
+      const tempEntries = await readdir(path.join(root, "incomplete")).catch(() => []);
+      expect(tempEntries).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      await manager.shutdownDownloadProcessing();
+      getDownloadWorkerState().shuttingDown = false;
+      getDownloadWorkerState().drainRequested = false;
+      await resetCatalogueStore();
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
+        await prisma.sourceEnrichment.deleteMany();
+        await prisma.$executeRawUnsafe('DELETE FROM "CatalogueItem"');
+        await prisma.$executeRawUnsafe('DELETE FROM "CatalogueSyncState"');
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 45000);
 }

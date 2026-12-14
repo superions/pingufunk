@@ -6,6 +6,7 @@ import { probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
 import { mp4Box, mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import {
+  extractZdfOriginalAudioTrack,
   extractZdfPageDocument,
   fetchZdfDocument,
   inspectZdfHlsManifest,
@@ -14,6 +15,8 @@ import {
   parseZdfPtmdPayload,
   zdfSource,
 } from "./index";
+import type { ZdfMediaRendition } from "./types";
+import { zdfFilenameBitrateKbps } from "./urls";
 
 function makeZdfItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
   return {
@@ -898,5 +901,522 @@ describe("ZDF / 3sat production regressions (redirects, Next.js RSC, 3sat conten
     );
     expect(conflictFacts?.audioLanguage).toBeNull();
     expect(conflictFacts?.sourceAudioEvidence).toBeUndefined();
+    expect(conflictFacts?.audioTracks).toBeUndefined();
+  });
+});
+
+describe("ZDF / 3sat progressive MP4 dual-audio OV track selection (O3.2)", () => {
+  it("selects the smallest progressive standard OV MP4 (_808k_) across _6628k_/_3328k_/_808k_ + AD (_a5a6_)/KS/DGS and attaches it exclusively to verified German standard slots", async () => {
+    const website = "https://www.zdf.de/filme/paris-story-100";
+    const hdDeSmartTv =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a1a2_6660k_p37v17.mp4";
+    const hdDeWeb =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a1a2_6628k_p61v17.mp4";
+    const ovFr6628 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a3a4_6628k_p61v17.mp4";
+    const ovFr3328 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a3a4_3328k_p36v17.mp4";
+    const ovFr808 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a3a4_808k_p11v17.mp4";
+    const adDe400 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a5a6_400k_p10v17.mp4";
+    const adFr400 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_a5a6_fr_400k_p10v17.mp4";
+    const ksFr400 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_ks_400k_p10v17.mp4";
+    const dgsFr400 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/paris_spf/1/paris_spf_dgs_400k_p10v17.mp4";
+    const unmatchedDe =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/other_asset/1/other_asset_unmatched.mp4";
+
+    const ptmdPayload = {
+      documentId: "paris_spf",
+      status: { statusCode: "ok" },
+      attributes: { endDate: "2099-01-01T00:00:00Z", originalLanguage: "fra" },
+      priorityList: [
+        {
+          formitaeten: [
+            {
+              mimeType: "video/mp4",
+              qualities: [
+                {
+                  quality: "fhd",
+                  width: 1920,
+                  height: 1080,
+                  audio: {
+                    tracks: [
+                      { uri: hdDeWeb, language: "deu", class: "main", label: "Deutsch" },
+                      { uri: ovFr6628, language: "fra", class: "ot", label: "Originalton" },
+                    ],
+                  },
+                },
+                {
+                  quality: "veryhigh",
+                  width: 1280,
+                  height: 720,
+                  audio: {
+                    tracks: [{ uri: ovFr3328, language: "fra", class: "ot" }],
+                  },
+                },
+                {
+                  quality: "med",
+                  width: 640,
+                  height: 360,
+                  audio: {
+                    tracks: [{ uri: ovFr808, language: "fra", class: "ot" }],
+                  },
+                },
+                {
+                  // Even smaller AD/KS/DGS tracks MUST NEVER be chosen as OV dual-audio.
+                  quality: "low",
+                  width: 426,
+                  height: 240,
+                  audio: {
+                    tracks: [
+                      { uri: adDe400, language: "deu", class: "ad" },
+                      { uri: adFr400, language: "fra", class: "ad" },
+                      { uri: ksFr400, language: "fra", class: "ks" },
+                      { uri: dgsFr400, language: "fra", class: "dgs" },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      captions: [],
+    };
+
+    // PTMD parsing itself must NOT leak the 1080p OV MP4 into `doc.audioTracks`.
+    const parsedDoc = parseZdfPtmdPayload(ptmdPayload, website);
+    expect(parsedDoc?.audioTracks).toEqual([]);
+
+    const mp4ByUrl = new Map<string, Buffer>([
+      [hdDeSmartTv, syntheticMp4(1920, 1080, ["deu"])],
+      [unmatchedDe, syntheticMp4(1920, 1080, ["deu"])],
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        const mp4 = mp4ByUrl.get(href);
+        if (mp4) return mp4RangeResponse(mp4, init!);
+        if (href === website) {
+          return new Response(
+            `<script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/paris_spf"}}</script>`,
+            { status: 200 }
+          );
+        }
+        if (href === "https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/paris_spf") {
+          return Response.json(ptmdPayload);
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const expectedOvTrack = [
+      {
+        language: "fra",
+        kind: "original" as const,
+        url: ovFr808,
+        label: "Originalton (Französisch)",
+      },
+    ];
+
+    const deFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: hdDeSmartTv }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(deFacts?.audioLanguage).toBe("de");
+    expect(deFacts?.audioTracks).toEqual(expectedOvTrack);
+    expect(JSON.parse(deFacts?.extraJson ?? "{}").audioTracks).toEqual(expectedOvTrack);
+
+    // Multi-slot enrichRenditions attaches _808k_ OV exclusively to verified German standard slot.
+    const expanded = await zdfSource.enrichRenditions!(
+      makeZdfItem({
+        url_website: website,
+        url_video_hd: hdDeSmartTv,
+        url_video: ovFr3328,
+        url_video_low: adDe400,
+      }),
+      { budget: new HttpRequestBudget(12, 5_000) }
+    );
+    expect(expanded).toHaveLength(3);
+    expect(expanded![0]).toMatchObject({
+      url_video_hd: hdDeSmartTv,
+      audioLanguage: "de",
+      sourceAudioTracks: expectedOvTrack,
+    });
+    expect(expanded![1]).toMatchObject({
+      url_video: ovFr3328,
+      audioLanguage: "fr",
+      originalVersion: true,
+    });
+    expect(expanded![1].sourceAudioTracks).toBeUndefined();
+    expect(expanded![2]).toMatchObject({
+      url_video_low: adDe400,
+      audioLanguage: "de",
+      audioDescription: true,
+    });
+    expect(expanded![2].sourceAudioTracks).toBeUndefined();
+
+    // DGS and unmatched MP4 slots must NEVER receive an OV dual-audio track.
+    const dgsFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: dgsFr400 }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(dgsFacts?.signLanguage).toBe(true);
+    expect(dgsFacts?.audioTracks).toBeUndefined();
+
+    const unmatchedFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: unmatchedDe }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(unmatchedFacts?.audioLanguage).toBe("de");
+    expect(unmatchedFacts?.audioTracks).toBeUndefined();
+  });
+
+  it("produces no OV audio track for German original productions without a foreign-language OV rendition", async () => {
+    const website = "https://www.zdf.de/serien/der-alte/eigenproduktion-100";
+    const deMain =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/eigen/1/eigen_a1a2_6628k_p61v17.mp4";
+    const deAd = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/eigen/1/eigen_a5a6_808k_p11v17.mp4";
+    const deKs = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/eigen/1/eigen_ks_808k_p11v17.mp4";
+    const deDgs = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/eigen/1/eigen_dgs_808k_p11v17.mp4";
+    const deTaggedOv =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/eigen/1/eigen_ov_808k_p11v17.mp4";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const href = String(input);
+        if (href === website) {
+          return new Response(
+            `<script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/eigen"}}</script>`,
+            { status: 200 }
+          );
+        }
+        return Response.json({
+          documentId: "eigen",
+          status: { statusCode: "ok" },
+          attributes: { endDate: "2099-01-01T00:00:00Z", originalLanguage: "deu" },
+          priorityList: [
+            {
+              formitaeten: [
+                {
+                  mimeType: "video/mp4",
+                  qualities: [
+                    {
+                      width: 1920,
+                      height: 1080,
+                      audio: {
+                        tracks: [
+                          { uri: deMain, language: "deu", class: "main" },
+                          { uri: deAd, language: "deu", class: "ad" },
+                          { uri: deKs, language: "deu", class: "ks" },
+                          { uri: deDgs, language: "deu", class: "dgs" },
+                          { uri: deTaggedOv, language: "deu", class: "ov" },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          captions: [],
+        });
+      })
+    );
+
+    const facts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: deMain }),
+      { budget: new HttpRequestBudget(8, 5_000) }
+    );
+    expect(facts?.audioLanguage).toBe("de");
+    expect(facts?.originalVersion).toBe(false);
+    expect(facts?.audioTracks).toBeUndefined();
+    expect(JSON.parse(facts?.extraJson ?? "{}").audioTracks).toBeUndefined();
+
+    const expanded = await zdfSource.enrichRenditions!(
+      makeZdfItem({ url_website: website, url_video_hd: deMain, url_video: deAd }),
+      { budget: new HttpRequestBudget(8, 5_000) }
+    );
+    expect(expanded).toHaveLength(2);
+    expect(expanded![0].sourceAudioTracks).toBeUndefined();
+    expect(expanded![1].sourceAudioTracks).toBeUndefined();
+  });
+
+  it("orders OV MP4 candidates deterministically by bandwidthBps, filename _(\\d+)k_ token, width*height, and url.localeCompare", () => {
+    const mk = (overrides: Partial<ZdfMediaRendition>): ZdfMediaRendition => ({
+      url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/doc/1/doc_a3a4_3328k_p36v17.mp4",
+      protocol: "mp4",
+      mimeType: "video/mp4",
+      width: null,
+      height: null,
+      bandwidthBps: null,
+      audioLanguage: "en",
+      audioKind: "original",
+      originalVersion: true,
+      audioDescription: false,
+      signLanguage: false,
+      clearSpeech: false,
+      subtitleLanguage: null,
+      ...overrides,
+    });
+
+    // 1. Explicit bandwidthBps ascending takes precedence over filename token, while mixed
+    //    explicit 6628k vs missing-bps _808k_ still picks the smaller _808k_ rendition.
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({
+          url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/doc_a3a4_808k_p11v17.mp4",
+          bandwidthBps: 900_000,
+        }),
+        mk({
+          url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/doc_a3a4_1628k_p13v17.mp4",
+          bandwidthBps: 500_000,
+        }),
+      ])?.url
+    ).toBe("https://nrodlzdf-a.akamaihd.net/de/zdf/26/doc_a3a4_1628k_p13v17.mp4");
+
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({
+          url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/doc_a3a4_6628k_p61v17.mp4",
+          bandwidthBps: 6_628_000,
+        }),
+        mk({
+          url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/doc_a3a4_808k_p11v17.mp4",
+          bandwidthBps: null,
+        }),
+      ])
+    ).toEqual({
+      language: "eng",
+      kind: "original",
+      url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/doc_a3a4_808k_p11v17.mp4",
+      label: "Originalton (Englisch)",
+    });
+
+    // 2. Filename bitrate token ignores title tokens like `_4k_` and orders 808 < 1628 < 3328 < 6628.
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({ url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/natur_4k_a3a4_6628k_p61v17.mp4" }),
+        mk({ url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/natur_4k_a3a4_1628k_p13v17.mp4" }),
+        mk({ url: "https://nrodlzdf-a.akamaihd.net/de/zdf/26/natur_4k_a3a4_808k_p11v17.mp4" }),
+      ])?.url
+    ).toBe("https://nrodlzdf-a.akamaihd.net/de/zdf/26/natur_4k_a3a4_808k_p11v17.mp4");
+
+    // 3. Resolution width*height fallback when neither bandwidthBps nor filename bitrate token is present.
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({
+          url: "https://cdn-zdf.example.invalid/ov-hd.mp4",
+          width: 1920,
+          height: 1080,
+        }),
+        mk({
+          url: "https://cdn-zdf.example.invalid/ov-sd.mp4",
+          width: 640,
+          height: 360,
+        }),
+      ])?.url
+    ).toBe("https://cdn-zdf.example.invalid/ov-sd.mp4");
+
+    // 4. Stable url.localeCompare tie-breaker regardless of input order; HLS-only returns null.
+    const urlA = "https://cdn-zdf.example.invalid/a-ov.mp4";
+    const urlB = "https://cdn-zdf.example.invalid/b-ov.mp4";
+    expect(extractZdfOriginalAudioTrack([mk({ url: urlB }), mk({ url: urlA })])?.url).toBe(urlA);
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({ protocol: "hls", url: "https://cdn-zdf.example.invalid/ov.m3u8" }),
+      ])
+    ).toBeNull();
+
+    // 5. Lookahead bitrate parsing + 32..1_000_000 kbps bounds prevent `_4k_` from shadowing or
+    //    impersonating a bitrate token and guard against oversized integer tokens.
+    expect(zdfFilenameBitrateKbps("https://cdn-zdf.example.invalid/film_4k_808k_ov.mp4")).toBe(808);
+    expect(zdfFilenameBitrateKbps("https://cdn-zdf.example.invalid/film_4k_ov.mp4")).toBeNull();
+    expect(
+      zdfFilenameBitrateKbps("https://cdn-zdf.example.invalid/film_999999999999999k_ov.mp4")
+    ).toBeNull();
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({
+          url: "https://cdn-zdf.example.invalid/film_4k_ov.mp4",
+          width: 3840,
+          height: 2160,
+        }),
+        mk({
+          url: "https://cdn-zdf.example.invalid/film_4k_808k_ov.mp4",
+          width: 640,
+          height: 360,
+        }),
+      ])?.url
+    ).toBe("https://cdn-zdf.example.invalid/film_4k_808k_ov.mp4");
+    expect(
+      extractZdfOriginalAudioTrack([
+        mk({
+          url: "https://cdn-zdf.example.invalid/film_4k_ov.mp4",
+          width: 3840,
+          height: 2160,
+        }),
+        mk({
+          url: "https://cdn-zdf.example.invalid/film_sd_ov.mp4",
+          width: 640,
+          height: 360,
+        }),
+      ])?.url
+    ).toBe("https://cdn-zdf.example.invalid/film_sd_ov.mp4");
+  });
+
+  it("never attaches progressive OV-MP4 to HLS slots, Clear-Speech slots, or unmatched/conflicting MP4s in mixed HLS+MP4 PTMD", async () => {
+    const website = "https://www.zdf.de/filme/mixed-hls-mp4-100";
+    const hlsMasterUrl = "https://zdf-hls-15.akamaized.net/hls/vod/mixed/master.m3u8";
+    const hdDe = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/mixed/1/mixed_a1a2_6628k_p61v17.mp4";
+    const ksDe = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/mixed/1/mixed_ks_6628k_p61v17.mp4";
+    const ovFr808 =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/mixed/1/mixed_a3a4_808k_p11v17.mp4";
+    const unmatchedDe =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/other/1/other_unmatched_a1a2_6628k_p61v17.mp4";
+    const stemConflictDeUrlFrBytes =
+      "https://nrodlzdf-a.akamaihd.net/de/zdf/26/12/mixed/1/mixed_a1a2_3328k_p36v17.mp4";
+
+    const hlsMasterManifest = [
+      "#EXTM3U",
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch",LANGUAGE="deu",DEFAULT=YES,AUTOSELECT=YES,URI="audio-de.m3u8"',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Originalton (Französisch)",LANGUAGE="fra",DEFAULT=NO,AUTOSELECT=NO,URI="audio-fr.m3u8"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080,AUDIO="aud"',
+      "video-1080p.m3u8",
+    ].join("\n");
+
+    const mixedPtmd = {
+      documentId: "mixed_doc",
+      status: { statusCode: "ok" },
+      attributes: { endDate: "2099-01-01T00:00:00Z", originalLanguage: "fra" },
+      priorityList: [
+        {
+          formitaeten: [
+            {
+              mimeType: "application/x-mpegURL",
+              qualities: [
+                {
+                  quality: "auto",
+                  audio: {
+                    tracks: [{ uri: hlsMasterUrl, language: "deu", class: "main" }],
+                  },
+                },
+              ],
+            },
+            {
+              mimeType: "video/mp4",
+              qualities: [
+                {
+                  quality: "fhd",
+                  width: 1920,
+                  height: 1080,
+                  audio: {
+                    tracks: [
+                      { uri: hdDe, language: "deu", class: "main" },
+                      { uri: ksDe, language: "deu", class: "ks" },
+                    ],
+                  },
+                },
+                {
+                  quality: "med",
+                  width: 640,
+                  height: 360,
+                  audio: {
+                    tracks: [{ uri: ovFr808, language: "fra", class: "ot" }],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      captions: [],
+    };
+
+    const mp4ByUrl = new Map<string, Buffer>([
+      [unmatchedDe, syntheticMp4(1920, 1080, ["deu"])],
+      [stemConflictDeUrlFrBytes, syntheticMp4(1280, 720, ["fra"])],
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        const mp4 = mp4ByUrl.get(href);
+        if (mp4) return mp4RangeResponse(mp4, init!);
+        if (href === website) {
+          return new Response(
+            `<script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/mixed_doc"}}</script>`,
+            { status: 200 }
+          );
+        }
+        if (href === "https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/mixed_doc") {
+          return Response.json(mixedPtmd);
+        }
+        if (href === hlsMasterUrl) {
+          return new Response(hlsMasterManifest, {
+            status: 200,
+            headers: { "content-type": "application/vnd.apple.mpegurl" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    // 1. HLS slot in mixed PTMD keeps HLS-native tracks only and must NEVER receive progressive .mp4 OV track.
+    const hlsFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: hlsMasterUrl }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(hlsFacts?.audioLanguage).toBe("de");
+    expect(hlsFacts?.audioTracks?.some((track) => track.url?.endsWith(".mp4"))).toBe(false);
+    expect(hlsFacts?.audioTracks?.some((track) => track.url?.endsWith("audio-fr.m3u8"))).toBe(true);
+
+    // Multi-slot HLS + German Clear-Speech ("ks"): neither receives progressive OV-MP4.
+    const expandedMixed = await zdfSource.enrichRenditions!(
+      makeZdfItem({ url_website: website, url_video_hd: hlsMasterUrl, url_video: ksDe }),
+      { budget: new HttpRequestBudget(12, 5_000) }
+    );
+    expect(expandedMixed).toHaveLength(2);
+    expect(
+      expandedMixed![0].sourceAudioTracks?.some((track) => track.url?.endsWith(".mp4")) ?? false
+    ).toBe(false);
+    expect(expandedMixed![1]).toMatchObject({
+      url_video: ksDe,
+      audioLanguage: "de",
+      clearSpeech: true,
+    });
+    expect(expandedMixed![1].sourceAudioTracks).toBeUndefined();
+
+    // 2. Single-slot German Clear-Speech ("ks") keeps audioTracks undefined.
+    const ksFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: ksDe }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(ksFacts?.clearSpeech).toBe(true);
+    expect(ksFacts?.audioTracks).toBeUndefined();
+
+    // 3. Unmatched MP4 in a mixed HLS+MP4 PTMD (where hlsFacts !== null) must NEVER be treated as verified.
+    const unmatchedMixedFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: unmatchedDe }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(unmatchedMixedFacts?.audioLanguage).toBe("de");
+    expect(unmatchedMixedFacts?.audioTracks).toBeUndefined();
+
+    // 4. Stem-matched MP4 whose probed bytes disagree ("fra" vs PTMD "de") fails closed with no OV track.
+    const conflictMixedFacts = await zdfSource.enrich(
+      makeZdfItem({ url_website: website, url_video_hd: stemConflictDeUrlFrBytes }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(conflictMixedFacts?.audioLanguage).toBeNull();
+    expect(conflictMixedFacts?.audioTracks).toBeUndefined();
   });
 });

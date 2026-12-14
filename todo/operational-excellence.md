@@ -493,7 +493,7 @@ HLS-Downloads mit echten MB-Fortschritten ausstatten.
     - Gates: `./scripts/pf check`,
       `./scripts/pf test --tier fast --tier contract --strict`.
 
-- [ ] **O3.2 — ZDF/3sat Progressive-MP4 Dual-Audio (`Deutsch + Originalton`) auf ARD-`F4.4`-Parität.**
+- [x] **O3.2 — ZDF/3sat Progressive-MP4 Dual-Audio (`Deutsch + Originalton`) auf ARD-`F4.4`-Parität.**
 
   - **Voraussetzung:** `O1.3` (`src/sources/zdf/renditions.ts` extrahiert).
   - **Owner:** `src/sources/zdf/renditions.ts`, `src/sources/zdf/index.ts`,

@@ -201,6 +201,21 @@ export function buildZdfAvailability(
   };
 }
 
+/** Preserve page-declared expiry and include Filmliste URLs alongside PTMD rendition URLs. */
+export function buildEffectiveZdfAvailability(
+  doc: ZdfDocumentData | null,
+  urls: string[]
+): SourceAvailability | undefined {
+  if (!doc) return undefined;
+  const beginsSec = doc.availableFrom ? doc.availableFrom.getTime() / 1000 : null;
+  const endsSec = doc.availableUntil ? doc.availableUntil.getTime() / 1000 : null;
+  if (beginsSec === null && endsSec === null) {
+    return doc.availability.state === "declared_rights" ? doc.availability : undefined;
+  }
+  const combinedUrls = [...doc.renditions.map((r) => r.url), ...urls];
+  return buildZdfAvailability(beginsSec, endsSec, combinedUrls, Date.now() / 1000);
+}
+
 /** Parse a validated ZDF/3sat PTMD v2 payload into structured renditions, captions, and rights. */
 export function parseZdfPtmdPayload(
   raw: unknown,
@@ -290,15 +305,20 @@ export function parseZdfPtmdPayload(
       subtitleLanguage: defaultSubtitleLang,
     });
 
-    const audioLang2 = normalizeLang2(edition.audioLanguage) ?? edition.audioLanguage ?? "und";
-    const trackKey = `${audioLang2}:${edition.audioKind}`;
-    if (!audioTracksMap.has(trackKey)) {
-      audioTracksMap.set(trackKey, {
-        language: audioLang2,
-        kind: edition.audioKind,
-        ...(label?.trim() ? { label: label.trim() } : {}),
-        url: uri,
-      });
+    // Record only HLS audio track declarations here; progressive OV-MP4 selection is handled
+    // deterministically by `extractZdfOriginalAudioTrack` (smallest bitrate/resolution) so
+    // PTMD never attaches a high-bitrate 1080p OV MP4 into `audioTracks` for progressive jobs.
+    if (isHls) {
+      const audioLang2 = normalizeLang2(edition.audioLanguage) ?? edition.audioLanguage ?? "und";
+      const trackKey = `${audioLang2}:${edition.audioKind}`;
+      if (!audioTracksMap.has(trackKey)) {
+        audioTracksMap.set(trackKey, {
+          language: audioLang2,
+          kind: edition.audioKind,
+          ...(label?.trim() ? { label: label.trim() } : {}),
+          url: uri,
+        });
+      }
     }
   };
 
