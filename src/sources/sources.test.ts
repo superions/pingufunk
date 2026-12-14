@@ -1030,3 +1030,15 @@ it("leaves items neutral without negative cooldown when parent budget is already
   expect(genuineRes.get(genuineSlowItem)).toEqual([genuineSlowItem]);
   expect(isInNegativeCooldown(urlIdentityHash(genuineSlowItem.url_video))).toBe(true);
 });
+
+it("shares enrichment negative cooldown state across module reloads via globalThis", async () => {
+  vi.resetModules();
+  const storeA = await import("./enrichment-store");
+  vi.resetModules();
+  const storeB = await import("./enrichment-store");
+
+  storeA.markNegativeCooldown("cross-bundle-cooldown-key", 60_000);
+  expect(storeB.isInNegativeCooldown("cross-bundle-cooldown-key")).toBe(true);
+  storeB.clearEnrichmentMemoryState();
+  expect(storeA.isInNegativeCooldown("cross-bundle-cooldown-key")).toBe(false);
+});

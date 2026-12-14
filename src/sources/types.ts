@@ -29,6 +29,11 @@ export const SOURCE_MODULE_IDS = [
 
 export type SourceModuleId = (typeof SOURCE_MODULE_IDS)[number];
 
+/** Runtime guard validating arbitrary input against the canonical broadcaster module list. */
+export function isSourceModuleId(value: string): value is SourceModuleId {
+  return (SOURCE_MODULE_IDS as readonly string[]).includes(value);
+}
+
 export interface SourceDimension {
   url: string;
   width: number;

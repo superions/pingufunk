@@ -23,6 +23,7 @@ import { GeneralSettingsCards } from "./general-settings-cards";
 import { ApiKeysCards } from "./api-keys-card";
 import { SystemInfoCard } from "./system-info-card";
 import { OrphanFilesCard } from "./orphan-files-card";
+import { EnrichmentCacheCard } from "./enrichment-cache-card";
 import {
   CatalogueSyncCard,
   ToleranceSettingsCard,
@@ -60,15 +61,7 @@ export default function SettingsPage() {
   };
   const [isClearing, setIsClearing] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [clearResult, setClearResult] = useState<{
-    show: boolean;
-    success: boolean;
-    message: string;
-  }>({
-    show: false,
-    success: false,
-    message: "",
-  });
+  const [clearResult, setClearResult] = useState({ show: false, success: false, message: "" });
   const [systemInfo, setSystemInfo] = useState<SystemInformation | null>(null);
   const [systemError, setSystemError] = useState<string | null>(null);
   const [isReadingSystem, setIsReadingSystem] = useState(false);
@@ -394,6 +387,8 @@ export default function SettingsPage() {
                   </p>
                 </CardContent>
               </Card>
+
+              <EnrichmentCacheCard />
             </TabsContent>
 
             {/* System Tab */}

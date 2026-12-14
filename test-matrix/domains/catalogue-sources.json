@@ -47,6 +47,7 @@
         "src/orchestration/mediathek-search.ts",
         "src/orchestration/content-search.ts",
         "src/orchestration/youtube/**",
+        "src/app/api/cache/**",
         "src/app/api/catalogue/**",
         "src/app/api/youtube/**",
         "src/lib/demand-enrichment-hook.ts",

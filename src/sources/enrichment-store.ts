@@ -1,38 +1,57 @@
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { registerCacheClearHook } from "@/lib/cache";
-import { writesEnabled } from "@/lib/write-gate";
+import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { logger } from "@/lib/logger";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/youtube-source";
-import { SOURCE_MODULE_IDS, type SourceFacts, type SourceModuleId } from "./types";
+import {
+  isSourceModuleId,
+  SOURCE_MODULE_IDS,
+  type SourceFacts,
+  type SourceModuleId,
+} from "./types";
 
 const DEFAULT_ENRICHMENT_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 const UNAVAILABLE_ENRICHMENT_TTL_SECONDS = 900; // 15 minutes negative cache
 const MIN_ENRICHMENT_TTL_SECONDS = 60;
 const NEGATIVE_COOLDOWN_MS = 60_000;
+const NEGATIVE_COOLDOWNS_KEY = Symbol.for("pingufunk.enrichment-negative-cooldowns.v1");
 
-const negativeCooldowns = new Map<string, number>();
+/**
+ * Share negative cooldowns across Next.js Turbopack server bundles via `globalThis` so
+ * `DELETE /api/cache?scope=enrichment` clears cooldowns visible to search routes & workers.
+ */
+function getNegativeCooldowns(): Map<string, number> {
+  const holder = globalThis as Record<PropertyKey, unknown>;
+  const existing = holder[NEGATIVE_COOLDOWNS_KEY] as Map<string, number> | undefined;
+  if (existing) return existing;
+  const created = new Map<string, number>();
+  holder[NEGATIVE_COOLDOWNS_KEY] = created;
+  return created;
+}
 
 export function clearEnrichmentMemoryState(): void {
-  negativeCooldowns.clear();
+  getNegativeCooldowns().clear();
 }
 
 registerCacheClearHook(clearEnrichmentMemoryState);
 
 export function isInNegativeCooldown(urlHash: string): boolean {
-  const until = negativeCooldowns.get(urlHash);
+  const map = getNegativeCooldowns();
+  const until = map.get(urlHash);
   if (!until) return false;
   if (Date.now() < until) return true;
-  negativeCooldowns.delete(urlHash);
+  map.delete(urlHash);
   return false;
 }
 
 export function markNegativeCooldown(urlHash: string, ms = NEGATIVE_COOLDOWN_MS): void {
-  negativeCooldowns.set(urlHash, Date.now() + ms);
-  if (negativeCooldowns.size > 2048) {
-    const oldest = negativeCooldowns.keys().next().value;
-    if (oldest) negativeCooldowns.delete(oldest);
+  const map = getNegativeCooldowns();
+  map.set(urlHash, Date.now() + ms);
+  if (map.size > 2048) {
+    const oldest = map.keys().next().value;
+    if (oldest) map.delete(oldest);
   }
 }
 
@@ -84,9 +103,7 @@ function mapRow(row: {
 }): StoredEnrichmentRow {
   return {
     ...row,
-    sourceModule: ((SOURCE_MODULE_IDS as readonly string[]).includes(row.sourceModule)
-      ? row.sourceModule
-      : "generic") as SourceModuleId,
+    sourceModule: isSourceModuleId(row.sourceModule) ? row.sourceModule : "generic",
     status: (["ok", "unavailable", "error"].includes(row.status) ? row.status : "ok") as
       "ok" | "unavailable" | "error",
   };
@@ -285,4 +302,109 @@ export async function saveStoredEnrichment(
       sourceModule: facts.sourceModule,
     });
   }
+}
+
+export interface EnrichmentHealthEntry {
+  sourceModule: SourceModuleId;
+  total: number;
+  okComplete: number;
+  okIncomplete: number;
+  unavailable: number;
+}
+
+export interface EnrichmentHealthSummary {
+  modules: EnrichmentHealthEntry[];
+  totals: {
+    total: number;
+    okComplete: number;
+    okIncomplete: number;
+    unavailable: number;
+  };
+}
+
+/**
+ * Aggregate active (`expiresAt > now`) SourceEnrichment rows per source module across SQLite
+ * and PostgreSQL. Keeps legacy or partially populated `status="ok"` rows visible under
+ * `okIncomplete` (missing non-empty `audioLanguage` or positive `width`/`height`) instead of
+ * hiding them behind read-time empty-row filtering.
+ */
+export async function getEnrichmentHealthSummary(
+  now: Date = new Date()
+): Promise<EnrichmentHealthSummary> {
+  const entries = new Map<SourceModuleId, EnrichmentHealthEntry>(
+    SOURCE_MODULE_IDS.map((sourceModule) => [
+      sourceModule,
+      { sourceModule, total: 0, okComplete: 0, okIncomplete: 0, unavailable: 0 },
+    ])
+  );
+  const totals = { total: 0, okComplete: 0, okIncomplete: 0, unavailable: 0 };
+
+  const rows = await prisma.sourceEnrichment.findMany({
+    where: { expiresAt: { gt: now } },
+    select: {
+      sourceModule: true,
+      status: true,
+      audioLanguage: true,
+      width: true,
+      height: true,
+    },
+  });
+
+  for (const row of rows) {
+    const moduleId: SourceModuleId = isSourceModuleId(row.sourceModule)
+      ? row.sourceModule
+      : "generic";
+    const entry = entries.get(moduleId)!;
+    entry.total += 1;
+    totals.total += 1;
+
+    if (row.status === "ok") {
+      const hasAudioLanguage = Boolean(row.audioLanguage?.trim());
+      const hasDimensions =
+        row.width !== null && row.width > 0 && row.height !== null && row.height > 0;
+      if (hasAudioLanguage && hasDimensions) {
+        entry.okComplete += 1;
+        totals.okComplete += 1;
+      } else {
+        entry.okIncomplete += 1;
+        totals.okIncomplete += 1;
+      }
+    } else if (row.status === "unavailable") {
+      entry.unavailable += 1;
+      totals.unavailable += 1;
+    } else {
+      // Count active "error" or legacy non-standard rows as incomplete so totals remain consistent.
+      entry.okIncomplete += 1;
+      totals.okIncomplete += 1;
+    }
+  }
+
+  return {
+    modules: SOURCE_MODULE_IDS.map((id) => entries.get(id)!),
+    totals,
+  };
+}
+
+const KNOWN_NON_GENERIC_MODULES = SOURCE_MODULE_IDS.filter((id) => id !== "generic");
+
+/**
+ * Delete persisted SourceEnrichment rows (all modules or one specific broadcaster) and clear
+ * in-memory negative cooldowns so subsequent searches probe fresh source facts.
+ * Clearing `"generic"` also deletes unrecognized/legacy `sourceModule` rows folded into `"generic"`
+ * by `getEnrichmentHealthSummary()`. Fails closed via `assertWritesEnabled()` before any mutation.
+ */
+export async function clearStoredEnrichments(
+  sourceModule?: SourceModuleId
+): Promise<{ deletedCount: number }> {
+  assertWritesEnabled();
+  const result = sourceModule
+    ? await prisma.sourceEnrichment.deleteMany({
+        where:
+          sourceModule === "generic"
+            ? { sourceModule: { notIn: KNOWN_NON_GENERIC_MODULES } }
+            : { sourceModule },
+      })
+    : await prisma.sourceEnrichment.deleteMany();
+  clearEnrichmentMemoryState();
+  return { deletedCount: result.count };
 }

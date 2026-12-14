@@ -890,6 +890,250 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         enabled: true,
         healthy: true,
       });
+
+      // 8. O4.2: getEnrichmentHealthSummary() & clearStoredEnrichments() dual-backend contract
+      const {
+        clearStoredEnrichments,
+        getEnrichmentHealthSummary,
+        isInNegativeCooldown,
+        markNegativeCooldown,
+      } = await import("../../src/sources/enrichment-store");
+      const { MaintenanceModeError } = await import("../../src/lib/write-gate");
+
+      await prisma.sourceEnrichment.deleteMany();
+      const now = new Date();
+      const future = new Date(now.getTime() + 60 * 60 * 1000);
+      const past = new Date(now.getTime() - 60 * 1000);
+
+      await prisma.sourceEnrichment.createMany({
+        data: [
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/ard-complete.mp4"),
+            sourceModule: "ard",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/ard-expired.mp4"),
+            sourceModule: "ard",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: past,
+            expiresAt: past,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/zdf-complete.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/zdf-missing-dims.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: "de",
+            width: null,
+            height: null,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/zdf-poisoned-empty.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: null,
+            width: null,
+            height: null,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/zdf-unavailable.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: null,
+            width: null,
+            height: null,
+            status: "unavailable",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/arte-zero-height.mp4"),
+            sourceModule: "arte",
+            audioLanguage: "fr",
+            width: 1920,
+            height: 0,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/arte-unavailable.mp4"),
+            sourceModule: "arte",
+            audioLanguage: null,
+            width: null,
+            height: null,
+            status: "unavailable",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/srf-error-status.mp4"),
+            sourceModule: "srf",
+            audioLanguage: "   ",
+            width: -10,
+            height: 720,
+            status: "error",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/srf-whitespace-lang.mp4"),
+            sourceModule: "srf",
+            audioLanguage: "   ",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42/legacy-unknown-module.mp4"),
+            sourceModule: "legacy_unknown",
+            audioLanguage: "de",
+            width: 1280,
+            height: 720,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+        ],
+      });
+
+      const summary = await getEnrichmentHealthSummary(now);
+      expect(summary.modules.map((m) => m.sourceModule)).toEqual([
+        "ard",
+        "zdf",
+        "arte",
+        "srf",
+        "orf",
+        "youtube",
+        "generic",
+      ]);
+      expect(summary.modules.find((m) => m.sourceModule === "ard")).toEqual({
+        sourceModule: "ard",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(summary.modules.find((m) => m.sourceModule === "zdf")).toEqual({
+        sourceModule: "zdf",
+        total: 4,
+        okComplete: 1,
+        okIncomplete: 2,
+        unavailable: 1,
+      });
+      expect(summary.modules.find((m) => m.sourceModule === "arte")).toEqual({
+        sourceModule: "arte",
+        total: 2,
+        okComplete: 0,
+        okIncomplete: 1,
+        unavailable: 1,
+      });
+      expect(summary.modules.find((m) => m.sourceModule === "srf")).toEqual({
+        sourceModule: "srf",
+        total: 2,
+        okComplete: 0,
+        okIncomplete: 2,
+        unavailable: 0,
+      });
+      expect(summary.modules.find((m) => m.sourceModule === "generic")).toEqual({
+        sourceModule: "generic",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(summary.totals).toEqual({
+        total: 10,
+        okComplete: 3,
+        okIncomplete: 5,
+        unavailable: 2,
+      });
+      // Sum invariant holds unconditionally across every module and totals
+      for (const m of summary.modules) {
+        expect(m.total).toBe(m.okComplete + m.okIncomplete + m.unavailable);
+      }
+
+      // Read-only guard must fail closed before touching DB or in-memory negative cooldowns
+      markNegativeCooldown("o42-cooldown-key", 60_000);
+      expect(isInNegativeCooldown("o42-cooldown-key")).toBe(true);
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      await expect(clearStoredEnrichments("zdf")).rejects.toBeInstanceOf(MaintenanceModeError);
+      await expect(clearStoredEnrichments()).rejects.toBeInstanceOf(MaintenanceModeError);
+      expect(await prisma.sourceEnrichment.count()).toBe(11);
+      expect(isInNegativeCooldown("o42-cooldown-key")).toBe(true);
+
+      // Selective reset deletes ONLY ZDF rows and clears negative cooldowns; ARD & ARTE stay intact
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      expect(await clearStoredEnrichments("zdf")).toEqual({ deletedCount: 4 });
+      expect(isInNegativeCooldown("o42-cooldown-key")).toBe(false);
+
+      // Clearing "generic" also clears legacy/unknown sourceModule rows folded into "generic"
+      expect(await clearStoredEnrichments("generic")).toEqual({ deletedCount: 1 });
+      expect(
+        (await getEnrichmentHealthSummary(now)).modules.find((m) => m.sourceModule === "generic")
+      ).toEqual({
+        sourceModule: "generic",
+        total: 0,
+        okComplete: 0,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+
+      const afterZdfClear = await getEnrichmentHealthSummary(now);
+      expect(afterZdfClear.modules.find((m) => m.sourceModule === "zdf")).toEqual({
+        sourceModule: "zdf",
+        total: 0,
+        okComplete: 0,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(afterZdfClear.modules.find((m) => m.sourceModule === "ard")).toEqual({
+        sourceModule: "ard",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(afterZdfClear.modules.find((m) => m.sourceModule === "arte")).toEqual({
+        sourceModule: "arte",
+        total: 2,
+        okComplete: 0,
+        okIncomplete: 1,
+        unavailable: 1,
+      });
+
+      // Full reset removes remaining active + expired rows (1 ard active + 1 ard expired + 2 arte + 2 srf)
+      expect(await clearStoredEnrichments()).toEqual({ deletedCount: 6 });
+      expect(await prisma.sourceEnrichment.count()).toBe(0);
+      expect((await getEnrichmentHealthSummary(now)).totals).toEqual({
+        total: 0,
+        okComplete: 0,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
     } finally {
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       if (pg) {

@@ -633,7 +633,7 @@ optionalen Canary erkennen.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **O4.2 — Enrichment-Health-Übersicht & selektiver Sender-Cache-Reset (`/settings` Tab _Cache_, `/api/cache`).**
+- [x] **O4.2 — Enrichment-Health-Übersicht & selektiver Sender-Cache-Reset (`/settings` Tab _Cache_, `/api/cache`).**
 
   - **Voraussetzung:** `O1.2` (`src/sources/enrichment-store.ts` und
     `src/app/api/cache/route.ts` liegen im CI-`db_changed`-Scope).

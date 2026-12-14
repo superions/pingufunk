@@ -28,7 +28,10 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      (`src/lib/hls-manifest.ts`) und generischem `resolveStream`-Dispatch.
    - **Persistentes `SourceEnrichment`** (inkl. stabilem Negativ-Cache mit
      Mindest-TTL `>= 60 s` bzw. `900 s` Standard für `unavailable`, ohne
-     `expiresAt` bei vergangenem `availableUntil` in die Vergangenheit zu klemmen)
+     `expiresAt` bei vergangenem `availableUntil` in die Vergangenheit zu klemmen,
+     sowie Single-Owner-Health-Aggregation `getEnrichmentHealthSummary()` und
+     selektivem Sender-Reset `clearStoredEnrichments()` über `GET`/`DELETE /api/cache?scope=enrichment`
+     und `EnrichmentCacheCard` im `/settings`-Tab _Cache_)
      - **Demand-Driven Enrichment-Worker**, der lokal `ArrInventory` ×
        `CatalogueStore` (+ SRF/YouTube) abgleicht und gezielt nur relevante Treffer
        vorwärmt.

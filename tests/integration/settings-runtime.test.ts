@@ -1376,6 +1376,258 @@ for (const provider of backends) {
       }
     }
 
+    // --- O4.2: /api/cache enrichment health summary & selective broadcaster reset ---
+    {
+      const { GET: getCacheRoute, DELETE: deleteCacheRoute } =
+        await import("../../src/app/api/cache/route");
+      const { urlIdentityHash } = await import("../../src/sources/enrichment-store");
+
+      await prisma.sourceEnrichment.deleteMany();
+      const now = new Date();
+      const future = new Date(now.getTime() + 60 * 60 * 1000);
+      const past = new Date(now.getTime() - 60 * 1000);
+
+      await prisma.sourceEnrichment.createMany({
+        data: [
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42-api/ard-ok.mp4"),
+            sourceModule: "ard",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42-api/zdf-ok.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42-api/zdf-incomplete.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: "de",
+            width: null,
+            height: null,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42-api/zdf-unavailable.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: null,
+            width: null,
+            height: null,
+            status: "unavailable",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42-api/zdf-expired.mp4"),
+            sourceModule: "zdf",
+            audioLanguage: "de",
+            width: 1280,
+            height: 720,
+            status: "ok",
+            enrichedAt: past,
+            expiresAt: past,
+          },
+          {
+            urlHash: urlIdentityHash("https://cdn.example/o42-api/arte-ok.mp4"),
+            sourceModule: "arte",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+        ],
+      });
+
+      const cacheStatsRes = await getCacheRoute();
+      expect(cacheStatsRes.status).toBe(200);
+      expect(cacheStatsRes.headers.get("Cache-Control")).toBe("no-store");
+      const cacheStats = (await cacheStatsRes.json()) as {
+        tvdbSeries: number;
+        tvdbEpisodes: number;
+        enrichmentHealth: {
+          modules: Array<{
+            sourceModule: string;
+            total: number;
+            okComplete: number;
+            okIncomplete: number;
+            unavailable: number;
+          }>;
+          totals: { total: number; okComplete: number; okIncomplete: number; unavailable: number };
+        };
+      };
+      expect(typeof cacheStats.tvdbSeries).toBe("number");
+      expect(typeof cacheStats.tvdbEpisodes).toBe("number");
+      expect(cacheStats.enrichmentHealth.modules.map((m) => m.sourceModule)).toEqual([
+        "ard",
+        "zdf",
+        "arte",
+        "srf",
+        "orf",
+        "youtube",
+        "generic",
+      ]);
+      expect(cacheStats.enrichmentHealth.modules.find((m) => m.sourceModule === "ard")).toEqual({
+        sourceModule: "ard",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(cacheStats.enrichmentHealth.modules.find((m) => m.sourceModule === "zdf")).toEqual({
+        sourceModule: "zdf",
+        total: 3,
+        okComplete: 1,
+        okIncomplete: 1,
+        unavailable: 1,
+      });
+      expect(cacheStats.enrichmentHealth.modules.find((m) => m.sourceModule === "arte")).toEqual({
+        sourceModule: "arte",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(cacheStats.enrichmentHealth.totals).toEqual({
+        total: 5,
+        okComplete: 3,
+        okIncomplete: 1,
+        unavailable: 1,
+      });
+
+      const makeCacheDelete = (query = "", headers: Record<string, string> = {}) =>
+        deleteCacheRoute(
+          new NextRequest(`http://localhost:3000/api/cache${query}`, {
+            method: "DELETE",
+            headers: {
+              Host: "localhost:3000",
+              Origin: "http://localhost:3000",
+              "Sec-Fetch-Site": "same-origin",
+              ...headers,
+            },
+          })
+        );
+
+      // CSRF blocks cross-site/cross-origin selective enrichment resets (403, 0 deletions)
+      expect(
+        (
+          await makeCacheDelete("?scope=enrichment&sourceModule=zdf", {
+            Origin: "https://evil.example",
+          })
+        ).status
+      ).toBe(403);
+      expect(
+        (
+          await makeCacheDelete("?scope=enrichment&sourceModule=zdf", {
+            "Sec-Fetch-Site": "cross-site",
+          })
+        ).status
+      ).toBe(403);
+
+      // Invalid, malformed, or duplicate scope/sourceModule rejected cleanly (400, 0 deletions)
+      for (const badQuery of [
+        "?scope=unknown",
+        "?scope=",
+        "?sourceModule=zdf",
+        "?scope=enrichment&sourceModule=rtlplus",
+        "?scope=enrichment&sourceModule=ZDF",
+        "?scope=enrichment&sourceModule=",
+        "?scope=enrichment&scope=bogus",
+        "?scope=enrichment&sourceModule=zdf&sourceModule=ard",
+        "?scope=enrichment&sourceModule=zdf&sourceModule=invalid",
+      ]) {
+        expect((await makeCacheDelete(badQuery)).status).toBe(400);
+      }
+      expect(await prisma.sourceEnrichment.count()).toBe(6);
+
+      // Maintenance mode (PINGUFUNK_WRITES_ENABLED=0): enrichment resets -> 503 with 0 deletions,
+      // while parameterless DELETE /api/cache stays 200 and preserves all DB rows.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      try {
+        expect((await makeCacheDelete("?scope=enrichment&sourceModule=zdf")).status).toBe(503);
+        expect((await makeCacheDelete("?scope=enrichment")).status).toBe(503);
+        expect(await prisma.sourceEnrichment.count()).toBe(6);
+
+        const readOnlyMemClear = await makeCacheDelete();
+        expect(readOnlyMemClear.status).toBe(200);
+        expect(await readOnlyMemClear.json()).toMatchObject({
+          success: true,
+          cleared: { legacyDatabaseRows: "preserved" },
+        });
+        expect(await prisma.sourceEnrichment.count()).toBe(6);
+      } finally {
+        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      }
+
+      // Parameterless DELETE /api/cache preserves DB rows when writes are enabled too
+      expect((await makeCacheDelete()).status).toBe(200);
+      expect(await prisma.sourceEnrichment.count()).toBe(6);
+
+      // Selective reset deletes ONLY ZDF rows (3 active + 1 expired), leaving ARD & ARTE untouched
+      const zdfDeleteRes = await makeCacheDelete("?scope=enrichment&sourceModule=zdf");
+      expect(zdfDeleteRes.status).toBe(200);
+      expect(await zdfDeleteRes.json()).toEqual({
+        success: true,
+        scope: "enrichment",
+        sourceModule: "zdf",
+        deletedCount: 4,
+      });
+
+      const afterZdfBody = (await (await getCacheRoute()).json()) as typeof cacheStats;
+      expect(afterZdfBody.enrichmentHealth.modules.find((m) => m.sourceModule === "zdf")).toEqual({
+        sourceModule: "zdf",
+        total: 0,
+        okComplete: 0,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(afterZdfBody.enrichmentHealth.modules.find((m) => m.sourceModule === "ard")).toEqual({
+        sourceModule: "ard",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+      expect(afterZdfBody.enrichmentHealth.modules.find((m) => m.sourceModule === "arte")).toEqual({
+        sourceModule: "arte",
+        total: 1,
+        okComplete: 1,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+
+      // Unscoped enrichment reset deletes all remaining rows across all modules
+      const allDeleteRes = await makeCacheDelete("?scope=enrichment");
+      expect(allDeleteRes.status).toBe(200);
+      expect(await allDeleteRes.json()).toEqual({
+        success: true,
+        scope: "enrichment",
+        sourceModule: "all",
+        deletedCount: 2,
+      });
+      expect(await prisma.sourceEnrichment.count()).toBe(0);
+      const afterAllBody = (await (await getCacheRoute()).json()) as typeof cacheStats;
+      expect(afterAllBody.enrichmentHealth.totals).toEqual({
+        total: 0,
+        okComplete: 0,
+        okIncomplete: 0,
+        unavailable: 0,
+      });
+    }
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();

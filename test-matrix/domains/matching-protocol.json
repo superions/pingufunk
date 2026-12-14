@@ -50,6 +50,7 @@
         "src/app/api/download/**",
         "src/app/api/downloads/**",
         "src/app/api/settings/**",
+        "src/app/api/cache/**",
         "src/app/api/diagnostics/**",
         "src/app/api/rulesets/**",
         "src/lib/config-backup.ts",
