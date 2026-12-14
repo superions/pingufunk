@@ -182,5 +182,6 @@ they do not depend on Myoxus scripts, hosts or a global skill installation.
 | Approved plans/raw findings into executable phased TODOs             | [pingufunk-agentic-todo-authoring](.agents/skills/pingufunk-agentic-todo-authoring/SKILL.md) |
 
 The adaptation rationale and exclusions are documented in
-[docs/agent-workflow.md](docs/agent-workflow.md). No subagent delegation is implied;
-delegate only when the active user/instructions authorize it.
+[docs/agent-workflow.md](docs/agent-workflow.md). Subagent delegation is
+explicitly permitted whenever parallel research, isolated implementation, or
+independent verification helps complete the task efficiently and cleanly.

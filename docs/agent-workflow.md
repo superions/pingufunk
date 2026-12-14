@@ -18,10 +18,11 @@ PostgreSQL ist zusätzlich eine ausdrückliche Pingufunk-Nutzerentscheidung;
 Myoxus' SQLx-Migrationssystem oder Runtime-Stack ist dafür keine Vorlage.
 Technische Referenz: [Datenbank-Architektur](database.md). Der aktive ausführbare
 Phasenvertrag liegt unter `todo/`:
-[todo/feature-expansion.md](../todo/feature-expansion.md) (abgeschlossene
+[todo/operational-excellence.md](../todo/operational-excellence.md) (abgeschlossene
 Vorgängerverträge: [todo/architecture-overhaul.md](../todo/architecture-overhaul.md),
 [todo/release-hardening.md](../todo/release-hardening.md),
-[todo/product-evolution.md](../todo/product-evolution.md)).
+[todo/product-evolution.md](../todo/product-evolution.md),
+[todo/feature-expansion.md](../todo/feature-expansion.md)).
 Die lebende Fachdokumentation umfasst fünf Dateien unter `docs/`:
 [architecture.md](architecture.md), [database.md](database.md),
 [ci-release.md](ci-release.md), [providers.md](providers.md) und
@@ -72,4 +73,5 @@ PostgreSQL-Unterstützung oder produktive Einsatzbereitschaft.
 
 Bei zukünftigen Änderungen vorhandene Skill-Checks und beobachtetes Verhalten
 nutzen; keine Wortlaut-/Header-Tests als Ersatz für fachliche Regressionen.
-Eine unabhängige Evaluation ist nur mit autorisierter Delegation sinnvoll.
+Subagent-Delegation (einschließlich paralleler Implementierung, Recherche und
+unabhängiger Prüfung/Review) ist ausdrücklich ohne Einschränkung zulässig.
