@@ -33,8 +33,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        `CatalogueStore` (+ SRF/YouTube) abgleicht und gezielt nur relevante Treffer
        vorwärmt.
 4. **Säule 4 — Protokoll, Matching, Downloads, Orchestrierung & Transport (`src/matching/`, `src/protocol/`, `src/downloads/`, `src/orchestration/`, `src/transports/*`):**
-   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain}.ts`)
+   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain,explain-common,explain-movie}.ts`)
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
+     Für Filme teilt `resolveMovieTitleMatch` (Single Owner für Live-Suche und
+     Dry-Run-Match-Debugger) das strikte Fail-Closed-Stripping dokumentierter
+     ÖR-Filmreihen- und `topic`-Präfixe bei unveränderten Laufzeit- und
+     Jahresbelegen.
    - Die historische Schatten-Schicht `src/services/` ist vollständig aufgelöst;
      `scripts/tooling/verify-architecture-boundaries.mjs` (`architecture.guard` in
      `./scripts/pf check` und CI) erzwingt vollständige gerichtete Schicht- und

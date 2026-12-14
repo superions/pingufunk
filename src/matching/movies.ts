@@ -4,9 +4,9 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
-import { movieSourceTitle, normalizeMovieTitle } from "./title-normalize";
+import { movieSourceTitle, normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
 
-export { movieSourceTitle, normalizeMovieTitle };
+export { movieSourceTitle, normalizeMovieTitle, resolveMovieTitleMatch };
 
 export interface MovieMatchResult {
   item: ApiResultItem;
@@ -15,6 +15,13 @@ export interface MovieMatchResult {
   durationDiff: number;
   /** Only this flag permits canonical naming/IDs, not the retrieval score. */
   identityVerified?: boolean;
+}
+
+export interface MovieMatchTolerances {
+  /** Override `matching.movie.tolerancePercent` without reading Prisma settings. */
+  tolerancePercent?: number;
+  /** Override `matching.movie.yearTolerance` without reading Prisma settings. */
+  yearTolerance?: number;
 }
 
 /**
@@ -26,24 +33,32 @@ export async function matchMovieItems(
   items: ApiResultItem[],
   movieData: TmdbMovieData,
   minDurationSeconds: number,
-  hlsEnabledOverride?: boolean
+  hlsEnabledOverride?: boolean,
+  tolerances?: MovieMatchTolerances
 ): Promise<MovieMatchResult[]> {
   const hlsEnabled = hlsEnabledOverride ?? true;
-  const tolerance = Number(
-    configuredSetting(
-      "matching.movie.tolerancePercent",
-      await getSetting("matching.movie.tolerancePercent")
-    )
-  );
-  const yearTolerance = Number(
-    configuredSetting(
-      "matching.movie.yearTolerance",
-      await getSetting("matching.movie.yearTolerance")
-    )
-  );
+  const tolerance =
+    tolerances?.tolerancePercent !== undefined
+      ? tolerances.tolerancePercent
+      : Number(
+          configuredSetting(
+            "matching.movie.tolerancePercent",
+            await getSetting("matching.movie.tolerancePercent")
+          )
+        );
+  const yearTolerance =
+    tolerances?.yearTolerance !== undefined
+      ? tolerances.yearTolerance
+      : Number(
+          configuredSetting(
+            "matching.movie.yearTolerance",
+            await getSetting("matching.movie.yearTolerance")
+          )
+        );
   const names = [movieData.title, movieData.germanTitle, ...(movieData.aliases ?? [])]
     .filter(Boolean)
-    .map(normalizeMovieTitle);
+    .map(normalizeMovieTitle)
+    .filter(Boolean);
   const year =
     movieData.productionYear ??
     (movieData.releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(movieData.releaseDate)
@@ -73,21 +88,7 @@ export async function matchMovieItems(
       recordDecision("rendition", "rendition_unavailable", "unavailable");
       continue;
     }
-    const source = movieSourceTitle(item.title);
-    const title = normalizeMovieTitle(source.title);
-    const topic = normalizeMovieTitle(item.topic);
-    const exact = names.includes(title);
-    const plausible =
-      exact ||
-      names.includes(topic) ||
-      names.some((name) => {
-        const words = name.split(" ").filter((word) => word.length >= 3);
-        const sourceWords = new Set(title.split(" "));
-        return (
-          words.length >= 2 &&
-          words.filter((word) => sourceWords.has(word)).length >= Math.ceil(words.length / 2)
-        );
-      });
+    const { source, exact, plausible } = resolveMovieTitleMatch(item.title, item.topic, names);
     if (!plausible) {
       recordDecision("identity", "alias_conflict", "conflicting");
       continue;

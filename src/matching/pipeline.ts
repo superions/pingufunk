@@ -14,6 +14,8 @@ export {
   parseMultiPartNotation,
   movieSourceTitle,
   normalizeMovieTitle,
+  resolveMovieTitleMatch,
+  type MovieTitleMatchResolution,
 } from "./title-normalize";
 
 export { matchMovieItems, type MovieMatchResult } from "./movies";

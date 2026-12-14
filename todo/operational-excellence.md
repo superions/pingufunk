@@ -445,7 +445,7 @@ Ziel: Reale Mediathek-Film-Treffer in Radarr verbessern ohne unsichere
 Titel-Raterei, ZDF/3sat progressive MP4s auf ARD-Dual-Audio-Parität heben und
 HLS-Downloads mit echten MB-Fortschritten ausstatten.
 
-- [ ] **O3.1 — Film-Matching: ÖR-Sendereihen- & `topic`-Präfixe streng fail-closed unterstützen.**
+- [x] **O3.1 — Film-Matching: ÖR-Sendereihen- & `topic`-Präfixe streng fail-closed unterstützen.**
 
   - **Voraussetzung:** keine (sofort unabhängig startbar).
   - **Owner:** `src/matching/title-normalize.ts`, `src/matching/movies.ts`,

@@ -83,10 +83,33 @@ const BROADCAST_FILM_GENRE_COUNTRY_SUFFIX =
   /\s*[-–—]\s*(?:Thriller|Drama|Komödie|Tragikomödie|Melodram|Western|Krimi),\s+(?:(?!\s[-–—]\s)[^()])+$/i;
 
 /**
- * Strip trailing edition annotations and broadcaster film-descriptor suffixes
- * (e.g. `- Spielfilm, Frankreich/Belgien 2021`) while extracting an explicit trailing release year.
+ * Explicit German public-broadcaster film-series prefixes stripped only when
+ * followed by a title separator (`:`, `–`, `—`, or whitespace-delimited `-`)
+ * and a non-empty remainder. ASCII `-` requires adjacent whitespace so compound
+ * words like `Spielfilm-Klassiker` are never split.
  */
-export function movieSourceTitle(value: string): { title: string; year: number | null } {
+const BROADCAST_FILM_SERIES_PREFIX =
+  /^(?:SommerKino\s+im\s+Ersten|FilmMittwoch\s+im\s+Ersten|FilmDienstag\s+im\s+Ersten|Fernsehfilm\s+der\s+Woche|Montagskino|Kino\s+im\s+Zweiten|arte(?:\s*[-–—\u2010\u2011]\s*|\s+)Kino|3sat(?:\s*[-–—\u2010\u2011]\s*|\s+)Film|Spielfilm)(?:\s*:\s*|\s*[–—]\s*|\s+-\s*|\s*-\s+)/i;
+
+const LEADING_TITLE_SEPARATOR = /^(?:\s*:\s*|\s*[–—]\s*|\s+-\s*|\s*-\s+)/;
+
+/** Generic episode/part markers that must never pass as exact movie titles after topic stripping. */
+const GENERIC_EPISODE_OR_PART_REMAINDER =
+  /^(?:(?:teil|folge|episode|part|kapitel|chapter)\s+(?:\d{1,4}|[ivxlcdm]{1,6})(?:\s*(?:von|of|\/)\s*\d{1,4})?|ep\.\s*\d{1,4}|ep\s+\d{1,4}|\d{1,4}\.?\s+(?:teil|folge|episode|part|kapitel|chapter)(?:\s*(?:von|of|\/)\s*\d{1,4})?|staffel\s+\d{1,3}(?:[\s,.-]+(?:folge|episode|teil)\s+\d{1,4})?|s\d{1,3}\s*e\d{1,4}|\(?\d{1,3}\s*(?:\/|von|of)\s*\d{1,3}\)?)$/i;
+
+function stripBroadcastFilmSeriesPrefixes(value: string): string {
+  let title = value.trim();
+  for (let pass = 0; pass < 2; pass++) {
+    const prefixMatch = BROADCAST_FILM_SERIES_PREFIX.exec(title);
+    if (!prefixMatch) break;
+    const stripped = title.slice(prefixMatch[0].length).trim();
+    if (stripped.length === 0 || normalizeMovieTitle(stripped).length === 0) break;
+    title = stripped;
+  }
+  return title;
+}
+
+function stripMovieSuffixesAndYear(value: string): { title: string; year: number | null } {
   let title = value.trim();
   let year: number | null = null;
   for (let pass = 0; pass < 5; pass++) {
@@ -118,6 +141,18 @@ export function movieSourceTitle(value: string): { title: string; year: number |
   return { title, year };
 }
 
+/**
+ * Strip trailing edition annotations, broadcaster film-descriptor suffixes, and
+ * leading documented public-broadcaster film-series prefixes while extracting an
+ * explicit trailing release year. Fails closed on conflicting years or empty remainders.
+ */
+export function movieSourceTitle(value: string): { title: string; year: number | null } {
+  const prePrefix = stripMovieSuffixesAndYear(value);
+  // Strip documented broadcaster slot prefixes after suffix/year removal so
+  // prefix-only titles like "SommerKino im Ersten: (2023)" never collapse to "".
+  return { title: stripBroadcastFilmSeriesPrefixes(prePrefix.title), year: prePrefix.year };
+}
+
 export function normalizeMovieTitle(title: string): string {
   return title
     .normalize("NFC")
@@ -126,4 +161,124 @@ export function normalizeMovieTitle(title: string): string {
     .replace(/[-–—]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function collapseMatchWhitespace(value: string): string {
+  return value.normalize("NFC").trim().replace(/\s+/g, " ");
+}
+
+/**
+ * Strip a leading `${itemTopic}` + separator (`:`, `–`, `—`, or whitespace-delimited `-`)
+ * from an already cleaned movie title using case-insensitive NFC comparison.
+ */
+function stripTopicPrefix(cleanedTitle: string, rawTopic: string): string | null {
+  const topic = collapseMatchWhitespace(rawTopic);
+  if (topic.length === 0) return null;
+  const titleLower = collapseMatchWhitespace(cleanedTitle).toLocaleLowerCase("de-DE");
+  const topicLower = topic.toLocaleLowerCase("de-DE");
+  if (!titleLower.startsWith(topicLower)) return null;
+  const sep = LEADING_TITLE_SEPARATOR.exec(titleLower.slice(topicLower.length));
+  if (!sep) return null;
+  const remainder = titleLower.slice(topicLower.length + sep[0].length).trim();
+  return remainder.length > 0 ? remainder : null;
+}
+
+/**
+ * Fail-closed gate for topic-stripped remainders: requires >= 2 characters,
+ * rejects purely numeric strings and generic episode/part markers so series
+ * instalments like `James Bond 007 - Teil 1` never masquerade as exact films.
+ */
+function isAllowedTopicPrefixRemainder(rawRemainder: string, normalizedRemainder: string): boolean {
+  if (rawRemainder.length < 2 || normalizedRemainder.length < 2) return false;
+  if (/^[\d\s.,/+-]+$/.test(rawRemainder) || /^[\d\s.]+$/.test(normalizedRemainder)) return false;
+  if (
+    GENERIC_EPISODE_OR_PART_REMAINDER.test(rawRemainder) ||
+    GENERIC_EPISODE_OR_PART_REMAINDER.test(normalizedRemainder) ||
+    GENERIC_EPISODE_OR_PART_REMAINDER.test(normalizeEpisodeTitleWithNumbers(rawRemainder))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export interface MovieTitleMatchResolution {
+  source: { title: string; year: number | null };
+  normalizedTitle: string;
+  normalizedTopic: string;
+  exact: boolean;
+  plausible: boolean;
+  matchedBy: "title" | "topic_prefix" | null;
+}
+
+/**
+ * Single shared movie title matcher for both live search (`src/matching/movies.ts`)
+ * and the dry-run match debugger (`src/matching/explain-movie.ts`).
+ *
+ * Precedence (strictly fail-closed):
+ *   1. Exact match after `movieSourceTitle` + `normalizeMovieTitle`.
+ *   2. Exact match on a validated remainder after stripping `${itemTopic}` + separator
+ *      (>= 2 chars, non-numeric, no generic `Teil`/`Folge`/`Episode`/`Part` marker).
+ *   3. Plausible fallback only (never sets `exact: true`).
+ */
+export function resolveMovieTitleMatch(
+  itemTitle: string,
+  itemTopic: string,
+  normalizedNames: readonly string[]
+): MovieTitleMatchResolution {
+  const prePrefix = stripMovieSuffixesAndYear(itemTitle);
+  const source = { title: stripBroadcastFilmSeriesPrefixes(prePrefix.title), year: prePrefix.year };
+  const normalizedTitle = normalizeMovieTitle(source.title);
+  const normalizedTopic = normalizeMovieTitle(itemTopic);
+  const validNames = normalizedNames.filter((name) => name.length > 0);
+
+  if (normalizedTitle.length > 0 && validNames.includes(normalizedTitle)) {
+    return {
+      source,
+      normalizedTitle,
+      normalizedTopic,
+      exact: true,
+      plausible: true,
+      matchedBy: "title",
+    };
+  }
+
+  const rawTopicRemainder =
+    stripTopicPrefix(source.title, itemTopic) ?? stripTopicPrefix(prePrefix.title, itemTopic);
+  if (rawTopicRemainder !== null) {
+    const topicRemainder = stripBroadcastFilmSeriesPrefixes(rawTopicRemainder);
+    const normalizedRemainder = normalizeMovieTitle(topicRemainder);
+    if (
+      isAllowedTopicPrefixRemainder(topicRemainder, normalizedRemainder) &&
+      validNames.includes(normalizedRemainder)
+    ) {
+      return {
+        source,
+        normalizedTitle: normalizedRemainder,
+        normalizedTopic,
+        exact: true,
+        plausible: true,
+        matchedBy: "topic_prefix",
+      };
+    }
+  }
+
+  const plausible =
+    (normalizedTopic.length > 0 && validNames.includes(normalizedTopic)) ||
+    validNames.some((name) => {
+      const words = name.split(" ").filter((word) => word.length >= 3);
+      const sourceWords = new Set(normalizedTitle.split(" "));
+      return (
+        words.length >= 2 &&
+        words.filter((word) => sourceWords.has(word)).length >= Math.ceil(words.length / 2)
+      );
+    });
+
+  return {
+    source,
+    normalizedTitle,
+    normalizedTopic,
+    exact: false,
+    plausible,
+    matchedBy: null,
+  };
 }

@@ -5,7 +5,8 @@ vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn().mockResolvedValue(null),
 }));
 
-import { matchMovieItems, movieSourceTitle } from "@/matching/pipeline";
+import { matchMovieItems, movieSourceTitle, resolveMovieTitleMatch } from "@/matching/pipeline";
+import { explainMovie } from "@/matching/explain-movie";
 import { getSetting } from "@/lib/settings";
 import { withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
 
@@ -253,5 +254,291 @@ describe("source candidates are not canonical movie proof", () => {
     const wrong = matches.find((m) => m.item.url_video.endsWith("/wrong-film.mp4"));
     expect(verified?.identityVerified).toBe(true);
     expect(wrong?.identityVerified ?? false).toBe(false);
+  });
+});
+
+describe("O3.1 – fail-closed public-broadcaster and topic movie prefix matching", () => {
+  const greenBorder: TmdbMovieData = {
+    tmdbId: 1094556,
+    imdbId: "tt27722543",
+    title: "Zielona granica",
+    germanTitle: "Green Border",
+    runtime: 152,
+    productionYear: 2023,
+    releaseDate: "2023-09-22",
+  };
+
+  const neverSayNeverAgain: TmdbMovieData = {
+    tmdbId: 36670,
+    imdbId: "tt0086006",
+    title: "Never Say Never Again",
+    germanTitle: "Sag niemals nie",
+    runtime: 134,
+    productionYear: 1983,
+    releaseDate: "1983-10-07",
+  };
+
+  it.each([
+    ["SommerKino im Ersten: Green Border (2023)", { title: "Green Border", year: 2023 }],
+    ["sommerkino im ersten – Green Border", { title: "Green Border", year: null }],
+    ["FilmMittwoch im Ersten - Der Schatten (2023)", { title: "Der Schatten", year: 2023 }],
+    ["FilmDienstag im Ersten — Die Welle", { title: "Die Welle", year: null }],
+    ["Fernsehfilm der Woche: Das Geheimnis (2022)", { title: "Das Geheimnis", year: 2022 }],
+    ["Montagskino: Sag niemals nie (1983)", { title: "Sag niemals nie", year: 1983 }],
+    ["Kino im Zweiten – Der Pianist (2002)", { title: "Der Pianist", year: 2002 }],
+    ["arte-Kino: Anatomie eines Falls (2023)", { title: "Anatomie eines Falls", year: 2023 }],
+    ["3sat-Film: Black Box (2021)", { title: "Black Box", year: 2021 }],
+    ["Spielfilm: Der Pate (1972)", { title: "Der Pate", year: 1972 }],
+    // Fail-closed: never strip when remainder would be empty or hyphen is intra-word.
+    ["SommerKino im Ersten:", { title: "SommerKino im Ersten:", year: null }],
+    ["SommerKino im Ersten: (2023)", { title: "SommerKino im Ersten:", year: 2023 }],
+    ["Spielfilm -   ", { title: "Spielfilm -", year: null }],
+    ["Spielfilm-Klassiker", { title: "Spielfilm-Klassiker", year: null }],
+  ])("parses documented broadcaster film-series prefix: %s", (input, expected) => {
+    expect(movieSourceTitle(input)).toEqual(expected);
+  });
+
+  it("verifies documented broadcaster-prefix and topic-prefix films identically in matchMovieItems and explainMovie", async () => {
+    const sommerKinoItem: ApiResultItem = {
+      ...makeItem(152 * 60, "green-border"),
+      channel: "ARD",
+      topic: "SommerKino im Ersten",
+      title: "SommerKino im Ersten: Green Border (2023)",
+    };
+    const bondItem: ApiResultItem = {
+      ...makeItem(134 * 60, "bond-exact"),
+      channel: "ZDF",
+      topic: "James Bond 007",
+      title: "James Bond 007 - Sag niemals nie",
+    };
+
+    const [greenMatch] = await matchMovieItems([sommerKinoItem], greenBorder, 300);
+    expect(greenMatch?.identityVerified).toBe(true);
+    expect(greenMatch?.titleMatch).toBe("exact");
+
+    const [greenExplained] = await explainMovie([sommerKinoItem], greenBorder, {
+      minDurationSeconds: 300,
+    });
+    expect(greenExplained.verdict).toBe("matched");
+    expect(greenExplained.rejectionStage).toBeNull();
+
+    const [bondMatch] = await matchMovieItems([bondItem], neverSayNeverAgain, 300);
+    expect(bondMatch?.identityVerified).toBe(true);
+    expect(bondMatch?.titleMatch).toBe("exact");
+
+    const [bondExplained] = await explainMovie([bondItem], neverSayNeverAgain, {
+      minDurationSeconds: 300,
+    });
+    expect(bondExplained.verdict).toBe("matched");
+    expect(bondExplained.rejectionStage).toBeNull();
+
+    // Also verifies when the stripped remainder matches an explicit TMDB alias.
+    const aliasOnlyMovie: TmdbMovieData = {
+      ...neverSayNeverAgain,
+      germanTitle: "Never Say Never Again",
+      aliases: ["Sag niemals nie"],
+    };
+    const [aliasMatch] = await matchMovieItems([bondItem], aliasOnlyMovie, 300);
+    expect(aliasMatch?.identityVerified).toBe(true);
+  });
+
+  it("fails closed on wrong duration, conflicting year, or non-exact remainder and reports exact conflict in explainMovie", async () => {
+    const wrongDurationBond: ApiResultItem = {
+      ...makeItem(90 * 60, "bond-wrong-duration"),
+      channel: "ZDF",
+      topic: "James Bond 007",
+      title: "James Bond 007 - Sag niemals nie",
+    };
+    const conflictingYearBond: ApiResultItem = {
+      ...makeItem(134 * 60, "bond-remake-year"),
+      channel: "ZDF",
+      topic: "James Bond 007",
+      title: "James Bond 007 - Sag niemals nie (1965)",
+    };
+    const nonExactBond: ApiResultItem = {
+      ...makeItem(134 * 60, "bond-making-of"),
+      channel: "ZDF",
+      topic: "James Bond 007",
+      title: "James Bond 007 - Sag niemals nie (Making Of)",
+    };
+    const conflictingYearGreen: ApiResultItem = {
+      ...makeItem(152 * 60, "green-wrong-year"),
+      channel: "ARD",
+      topic: "SommerKino im Ersten",
+      title: "SommerKino im Ersten: Green Border (2019)",
+    };
+    const nonExactGreen: ApiResultItem = {
+      ...makeItem(152 * 60, "green-non-exact"),
+      channel: "ARD",
+      topic: "SommerKino im Ersten",
+      title: "SommerKino im Ersten: Green Border - Making Of (2023)",
+    };
+
+    const bondMatches = await matchMovieItems(
+      [wrongDurationBond, conflictingYearBond, nonExactBond],
+      neverSayNeverAgain,
+      300
+    );
+    expect(bondMatches.every((m) => m.identityVerified === false)).toBe(true);
+
+    const [explainedDuration, explainedYear, explainedNonExact] = await explainMovie(
+      [wrongDurationBond, conflictingYearBond, nonExactBond],
+      neverSayNeverAgain,
+      { minDurationSeconds: 300 }
+    );
+    expect(explainedDuration.verdict).toBe("rejected");
+    expect(explainedDuration.rejectionStage).toBe("matching");
+    expect(explainedDuration.rejectionReason).toContain("Laufzeit außerhalb der Toleranz");
+
+    expect(explainedYear.verdict).toBe("rejected");
+    expect(explainedYear.rejectionStage).toBe("matching");
+    expect(explainedYear.rejectionReason).toContain("Erscheinungsjahr weicht ab");
+
+    expect(explainedNonExact.verdict).toBe("rejected");
+    expect(explainedNonExact.rejectionStage).toBe("matching");
+    expect(explainedNonExact.rejectionReason).toContain("Titel stimmt nicht ausreichend");
+
+    const greenMatches = await matchMovieItems(
+      [conflictingYearGreen, nonExactGreen],
+      greenBorder,
+      300
+    );
+    expect(greenMatches.every((m) => m.identityVerified === false)).toBe(true);
+
+    const [explainedGreenYear, explainedGreenNonExact] = await explainMovie(
+      [conflictingYearGreen, nonExactGreen],
+      greenBorder,
+      { minDurationSeconds: 300 }
+    );
+    expect(explainedGreenYear.rejectionReason).toContain("Erscheinungsjahr weicht ab");
+    expect(explainedGreenNonExact.rejectionReason).toContain("Titel stimmt nicht ausreichend");
+  });
+
+  it.each([
+    "James Bond 007 - Teil 1",
+    "James Bond 007 - Folge 2",
+    "James Bond 007: Episode 3",
+    "James Bond 007 – Part II",
+    "James Bond 007 - 1. Teil",
+    "James Bond 007 - 2. Folge",
+    "James Bond 007 - Erster Teil",
+    "James Bond 007 - Ep.4",
+    "James Bond 007: Spielfilm - Teil 1",
+    "James Bond 007 - 01",
+    "James Bond 007 - 2",
+    "James Bond 007 - X",
+  ])(
+    "never accepts generic part/episode, numeric, or 1-char topic remainder as exact: %s",
+    async (title) => {
+      const poisonedNames = [
+        "james bond 007",
+        "teil 1",
+        "folge 2",
+        "episode 3",
+        "part ii",
+        "1. teil",
+        "2. folge",
+        "erster teil",
+        "ep.4",
+        "01",
+        "2",
+        "x",
+      ];
+      const resolution = resolveMovieTitleMatch(title, "James Bond 007", poisonedNames);
+      expect(resolution.exact).toBe(false);
+      expect(resolution.matchedBy).toBeNull();
+
+      const item: ApiResultItem = {
+        ...makeItem(134 * 60, "generic-remainder"),
+        channel: "ZDF",
+        topic: "James Bond 007",
+        title,
+      };
+      const poisonedMovie: TmdbMovieData = {
+        ...neverSayNeverAgain,
+        aliases: [
+          "James Bond 007",
+          "Teil 1",
+          "Folge 2",
+          "Episode 3",
+          "Part II",
+          "1. Teil",
+          "2. Folge",
+          "Erster Teil",
+          "Ep.4",
+          "01",
+          "2",
+          "X",
+        ],
+      };
+      const matches = await matchMovieItems([item], poisonedMovie, 300);
+      expect(matches.every((m) => m.identityVerified === false && m.titleMatch !== "exact")).toBe(
+        true
+      );
+
+      const [explained] = await explainMovie([item], poisonedMovie, { minDurationSeconds: 300 });
+      expect(explained.verdict).toBe("rejected");
+      expect(explained.rejectionStage).toBe("matching");
+      expect(explained.rejectionReason).toContain("Titel stimmt nicht ausreichend");
+    }
+  );
+
+  it("handles ÖR prefix inside/after topic, special-char topics, empty names, and custom tolerances in explainMovie without drift", async () => {
+    // 1. ÖR prefix inside itemTopic & after itemTopic
+    expect(
+      resolveMovieTitleMatch(
+        "Montagskino: James Bond 007 - Sag niemals nie (1983)",
+        "Montagskino: James Bond 007",
+        ["", "sag niemals nie"]
+      )
+    ).toMatchObject({ exact: true, matchedBy: "topic_prefix", source: { year: 1983 } });
+    expect(
+      resolveMovieTitleMatch(
+        "James Bond 007: Spielfilm - Sag niemals nie (1983)",
+        "James Bond 007",
+        ["sag niemals nie"]
+      )
+    ).toMatchObject({ exact: true, matchedBy: "topic_prefix", source: { year: 1983 } });
+
+    // 2. Regex-special-char, whitespace, and diacritic topics
+    expect(
+      resolveMovieTitleMatch("James Bond (007) - Sag niemals nie", "  James   Bond (007) ", [
+        "sag niemals nie",
+      ])
+    ).toMatchObject({ exact: true, matchedBy: "topic_prefix" });
+    expect(resolveMovieTitleMatch("C++: Green Border", "C++", ["green border"])).toMatchObject({
+      exact: true,
+      matchedBy: "topic_prefix",
+    });
+    expect(
+      resolveMovieTitleMatch("Tatort: München – Der Fall", "Tatort: München", ["der fall"])
+    ).toMatchObject({ exact: true, matchedBy: "topic_prefix" });
+
+    // 3. Custom movieTolerance / movieYearTolerance forwarded cleanly to matchMovieItems (DB-free parity)
+    const twoYearsDeltaItem: ApiResultItem = {
+      ...makeItem(134 * 60, "year-delta-2"),
+      channel: "ZDF",
+      topic: "James Bond 007",
+      title: "James Bond 007 - Sag niemals nie (1985)",
+    };
+    const [matchedWithYear2] = await explainMovie([twoYearsDeltaItem], neverSayNeverAgain, {
+      minDurationSeconds: 300,
+      movieYearTolerance: 2,
+    });
+    expect(matchedWithYear2.verdict).toBe("matched");
+
+    const eightPercentOffItem: ApiResultItem = {
+      ...makeItem(Math.round(134 * 60 * 0.92), "runtime-off-8pct"),
+      channel: "ZDF",
+      topic: "James Bond 007",
+      title: "James Bond 007 - Sag niemals nie (1983)",
+    };
+    const [rejectedWithTol5] = await explainMovie([eightPercentOffItem], neverSayNeverAgain, {
+      minDurationSeconds: 300,
+      movieTolerance: 5,
+    });
+    expect(rejectedWithTol5.verdict).toBe("rejected");
+    expect(rejectedWithTol5.rejectionReason).toContain("Laufzeit außerhalb der Toleranz");
+    expect(rejectedWithTol5.rejectionReason).toContain("Toleranz 5 %");
   });
 });
