@@ -12,18 +12,42 @@ export { isHlsUrl } from "@/lib/stream-url";
 const DOWNLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
 const MAX_STDOUT_LINE_BUFFER = 65_536;
 const YTDLP_PROGRESS_PERCENT =
-  /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+(?:~\s*)?(?:[\d.]+\s*[A-Za-z]+|N\/A|Unknown)/i;
+  /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+(?:~\s*)?(?:(\d+(?:\.\d+)?)\s*([A-Za-z]\S*)|N\/A|Unknown)(?=\s|$)/i;
 const YTDLP_PROGRESS_SPEED = /\bat\s+((?:[\d.]+\s*[A-Za-z]+\/s)|Unknown(?:\s+\S+)?)/i;
 const YTDLP_PROGRESS_ETA = /\bETA\s+(\d+:\d+(?::\d+)?|Unknown)/i;
+const SIZE_PREFIX_POWER: Record<string, number> = { k: 1, m: 2, g: 3, t: 4 };
+
+export interface YtdlpProgressBytes {
+  downloadedBytes: number;
+  totalBytes: number;
+}
+
+function parseYtdlpSizeBytes(rawValue?: string, rawUnit?: string): number {
+  if (!rawValue || !rawUnit) return 0;
+  const value = Number.parseFloat(rawValue);
+  const unit = rawUnit.toLowerCase();
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const match = unit === "b" ? null : /^([kmgt])(i?)b$/.exec(unit);
+  if (unit !== "b" && !match) return 0;
+  const multiplier = match ? (match[2] ? 1024 : 1000) ** SIZE_PREFIX_POWER[match[1]] : 1;
+  const bytes = Math.round(value * multiplier);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : 0;
+}
 
 /**
  * Parse yt-dlp `--progress --newline` status lines, including HLS fragment lines such as
  * `[download]  12.3% of ~  1.45GiB at    3.21MiB/s ETA 05:12 (frag 45/365)`,
  * `at Unknown B/s`, `ETA Unknown`, and `HH:MM:SS` ETAs.
+ * Converts binary IEC (`KiB`–`TiB`, 1024^n) and decimal SI (`KB`–`TB`, 1000^n) sizes to integer
+ * bytes; returns `0`/`0` honestly for `N/A` or `Unknown` sizes without fabricating estimates.
  */
-function parseYtdlpProgressLine(
-  line: string
-): { percent: number; speed: string; eta: string } | null {
+export function parseYtdlpProgressLine(line: string): {
+  percent: number;
+  speed: string;
+  eta: string;
+  downloadedBytes: number;
+  totalBytes: number;
+} | null {
   const percentMatch = YTDLP_PROGRESS_PERCENT.exec(line);
   if (!percentMatch) return null;
   const percent = Number.parseFloat(percentMatch[1]);
@@ -33,7 +57,12 @@ function parseYtdlpProgressLine(
     ? rawSpeed
     : rawSpeed.replace(/\s+/g, "");
   const eta = YTDLP_PROGRESS_ETA.exec(line)?.[1]?.trim() ?? "";
-  return { percent, speed, eta };
+  const totalBytes = parseYtdlpSizeBytes(percentMatch[2], percentMatch[3]);
+  const downloadedBytes =
+    totalBytes > 0
+      ? Math.min(totalBytes, Math.max(0, Math.round((percent / 100) * totalBytes)))
+      : 0;
+  return { percent, speed, eta, downloadedBytes, totalBytes };
 }
 
 export interface YtdlpDownloadResult {
@@ -49,7 +78,13 @@ export interface YtdlpDownloadOptions {
   container?: "mkv" | "mp4";
   /** Optional yt-dlp `--limit-rate` cap in KB/s (minimum 64K when > 0). */
   limitRateKbps?: number;
-  onProgress?: (percent: number, speed: string, eta: string) => void | Promise<void>;
+  /** Optional 4th `bytes` argument carries parsed transfer sizes (`0`/`0` on `N/A` or `Unknown`). */
+  onProgress?: (
+    percent: number,
+    speed: string,
+    eta: string,
+    bytes?: YtdlpProgressBytes
+  ) => void | Promise<void>;
   signal?: AbortSignal;
 }
 
@@ -59,10 +94,7 @@ export async function downloadVideo(
   options: YtdlpDownloadOptions
 ): Promise<YtdlpDownloadResult> {
   if (options.signal?.aborted) return { success: false, error: "Stream download interrupted" };
-  const ytdlpExists = await ensureYtdlpExists();
-  if (!ytdlpExists) {
-    return { success: false, error: "yt-dlp not available" };
-  }
+  if (!(await ensureYtdlpExists())) return { success: false, error: "yt-dlp not available" };
 
   const { ensureFfmpegExists, getFfmpegPath } = await import("@/server/ffmpeg");
   if (!(await ensureFfmpegExists())) {
@@ -71,10 +103,9 @@ export async function downloadVideo(
 
   const ytdlpPath = await getConfiguredYtdlpPath();
   const proxyUrl = options.useProxy !== false ? await getYtdlpProxyUrl() : null;
+  await fs.mkdir(path.dirname(options.outputPath), { recursive: true });
 
-  const outputDir = path.dirname(options.outputPath);
-  await fs.mkdir(outputDir, { recursive: true });
-
+  const container = options.container || "mkv";
   const args = [
     "--ffmpeg-location",
     getFfmpegPath(),
@@ -84,19 +115,14 @@ export async function downloadVideo(
     "--no-warnings",
     "--progress",
     "--newline",
-  ];
-
-  args.push("-f", options.format || "bestvideo+bestaudio/best");
-  args.push(
+    "-f",
+    options.format || "bestvideo+bestaudio/best",
     "--merge-output-format",
-    options.container || "mkv",
+    container,
     "--remux-video",
-    options.container || "mkv"
-  );
-
-  if (proxyUrl) {
-    args.push("--proxy", proxyUrl);
-  }
+    container,
+  ];
+  if (proxyUrl) args.push("--proxy", proxyUrl);
   if (options.limitRateKbps && options.limitRateKbps > 0) {
     const rateKbps = Math.max(MIN_HLS_LIMIT_RATE_KBPS, Math.trunc(options.limitRateKbps));
     args.push("--limit-rate", `${rateKbps}K`);
@@ -135,7 +161,12 @@ export async function downloadVideo(
       const parsed = parseYtdlpProgressLine(line);
       if (!parsed) return;
       progressUpdates = progressUpdates
-        .then(() => options.onProgress?.(parsed.percent, parsed.speed, parsed.eta))
+        .then(() =>
+          options.onProgress?.(parsed.percent, parsed.speed, parsed.eta, {
+            downloadedBytes: parsed.downloadedBytes,
+            totalBytes: parsed.totalBytes,
+          })
+        )
         .catch(() => {
           // Never kill a running yt-dlp transfer when progress persistence fails transiently.
           const now = Date.now();
@@ -184,22 +215,21 @@ export async function downloadVideo(
           return;
         }
         if (code === 0) {
-          const expectedOutput = options.outputPath.replace(
-            /\.[^.]+$/,
-            `.${options.container || "mkv"}`
-          );
-          try {
-            await fs.access(expectedOutput);
-            console.log(`[yt-dlp] Download completed: ${expectedOutput}`);
-            resolve({ success: true, outputPath: expectedOutput });
-          } catch {
-            try {
-              await fs.access(options.outputPath);
-              console.log(`[yt-dlp] Download completed: ${options.outputPath}`);
-              resolve({ success: true, outputPath: options.outputPath });
-            } catch {
-              resolve({ success: false, error: "Output file not found after download" });
-            }
+          const expectedOutput = options.outputPath.replace(/\.[^.]+$/, `.${container}`);
+          const found =
+            (await fs.access(expectedOutput).then(
+              () => expectedOutput,
+              () => null
+            )) ??
+            (await fs.access(options.outputPath).then(
+              () => options.outputPath,
+              () => null
+            ));
+          if (found) {
+            console.log(`[yt-dlp] Download completed: ${found}`);
+            resolve({ success: true, outputPath: found });
+          } else {
+            resolve({ success: false, error: "Output file not found after download" });
           }
         } else {
           console.error(`[yt-dlp] Download failed with code ${code}`);
@@ -234,8 +264,20 @@ function parseYtdlpSpeed(speedStr: string): number {
   return Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : 0;
 }
 
+async function readFileSize(filePath: string): Promise<number> {
+  try {
+    const { size } = await fs.stat(filePath);
+    return Number.isSafeInteger(size) && size > 0 ? size : 0;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Download HLS stream by fetching video and audio halves separately and muxing locally with FFmpeg.
+ * Forwards monotonic `downloadedBytes` and refined cumulative `totalBytes` (>= `downloadedBytes`)
+ * across video (0–85%) and audio (85–95%) phases so SABnzbd `mb`/`mbleft` counts down realistically;
+ * keeps `0`/`0` when yt-dlp reports `N/A`/`Unknown`.
  */
 export async function downloadHlsStream(
   hlsUrl: string,
@@ -264,13 +306,27 @@ export async function downloadHlsStream(
   let secondaryAudioOutputPath: string | null = null;
 
   let lastOverallPercent = 0;
+  let lastDownloadedBytes = 0;
+  let lastTotalBytes = 0;
+  let videoCompletedBytes = 0;
   const forwardProgress =
-    (base: number, span: number) => async (percent: number, speedStr: string) => {
+    (base: number, span: number, phase: "video" | "audio") =>
+    async (percent: number, speedStr: string, _eta: string, bytes?: YtdlpProgressBytes) => {
       if (!onProgress) return;
       const overall = base + (percent / 100) * span;
       if (overall <= lastOverallPercent) return;
       lastOverallPercent = overall;
-      await onProgress(overall, 0, 0, parseYtdlpSpeed(speedStr));
+      const reportedTotal = bytes?.totalBytes ?? 0;
+      const reportedDownloaded = bytes?.downloadedBytes ?? 0;
+      if (reportedTotal > 0) {
+        const offset = phase === "audio" ? videoCompletedBytes : 0;
+        lastDownloadedBytes = Math.max(lastDownloadedBytes, offset + reportedDownloaded);
+        lastTotalBytes = Math.max(lastDownloadedBytes, offset + reportedTotal);
+      } else if (phase === "audio" && lastTotalBytes > 0) {
+        lastDownloadedBytes = Math.max(lastDownloadedBytes, videoCompletedBytes);
+        lastTotalBytes = Math.max(lastTotalBytes, lastDownloadedBytes);
+      }
+      await onProgress(overall, lastDownloadedBytes, lastTotalBytes, parseYtdlpSpeed(speedStr));
     };
 
   try {
@@ -281,12 +337,17 @@ export async function downloadHlsStream(
         ? `bestvideo[height<=${maxHeight}]/best[height<=${maxHeight}]`
         : "bestvideo/best",
       ...(limitRateKbps ? { limitRateKbps } : {}),
-      onProgress: forwardProgress(0, 85),
+      onProgress: forwardProgress(0, 85, "video"),
       signal,
     });
     videoOutputPath = videoResult.outputPath ?? videoTempPath;
-    if (!videoResult.success) {
-      return videoResult;
+    if (!videoResult.success) return videoResult;
+    if (onProgress) {
+      const actualVideoBytes = await readFileSize(videoOutputPath);
+      videoCompletedBytes =
+        actualVideoBytes > 0
+          ? Math.max(actualVideoBytes, lastDownloadedBytes)
+          : Math.max(lastTotalBytes, lastDownloadedBytes);
     }
 
     const audioResult = await downloadVideo(selectedAudio?.url ?? hlsUrl, {
@@ -294,13 +355,11 @@ export async function downloadHlsStream(
       container: "mp4",
       format: maxHeight ? `bestaudio/best[height<=${maxHeight}]` : "bestaudio/best",
       ...(limitRateKbps ? { limitRateKbps } : {}),
-      onProgress: forwardProgress(85, 10),
+      onProgress: forwardProgress(85, 10, "audio"),
       signal,
     });
     audioOutputPath = audioResult.outputPath ?? audioTempPath;
-    if (!audioResult.success) {
-      return audioResult;
-    }
+    if (!audioResult.success) return audioResult;
 
     // Optional original-language secondary track for dual-audio MKV; failures fall back cleanly to German.
     let secondaryMuxInput: { path: string; language: string; title?: string } | undefined;
@@ -323,46 +382,25 @@ export async function downloadHlsStream(
         logger.warn(
           "HLS",
           "Optional secondary original audio download failed; falling back to primary track",
-          {
-            language: secondaryAudio.language,
-          }
+          { language: secondaryAudio.language }
         );
       }
     }
 
     const { mergeVideoAudio } = await import("@/server/ffmpeg");
-    const runMerge = (withSecondary: typeof secondaryMuxInput) =>
-      mkvMetadata
-        ? mergeVideoAudio(
-            videoOutputPath,
-            audioOutputPath,
-            outputPath,
-            signal,
-            true,
-            selectedAudio?.language,
-            withSecondary,
-            mkvMetadata
-          )
-        : withSecondary
-          ? mergeVideoAudio(
-              videoOutputPath,
-              audioOutputPath,
-              outputPath,
-              signal,
-              true,
-              selectedAudio?.language,
-              withSecondary
-            )
-          : selectedAudio?.language
-            ? mergeVideoAudio(
-                videoOutputPath,
-                audioOutputPath,
-                outputPath,
-                signal,
-                true,
-                selectedAudio.language
-              )
-            : mergeVideoAudio(videoOutputPath, audioOutputPath, outputPath, signal);
+    const runMerge = (withSecondary: typeof secondaryMuxInput) => {
+      const base = [videoOutputPath, audioOutputPath, outputPath, signal] as const;
+      if (mkvMetadata) {
+        return mergeVideoAudio(...base, true, selectedAudio?.language, withSecondary, mkvMetadata);
+      }
+      if (withSecondary) {
+        return mergeVideoAudio(...base, true, selectedAudio?.language, withSecondary);
+      }
+      if (selectedAudio?.language) {
+        return mergeVideoAudio(...base, true, selectedAudio.language);
+      }
+      return mergeVideoAudio(...base);
+    };
 
     let mergeResult = await runMerge(secondaryMuxInput);
     if (!mergeResult.success && secondaryMuxInput && !signal?.aborted) {
@@ -380,7 +418,11 @@ export async function downloadHlsStream(
     }
 
     if (onProgress) {
-      await onProgress(100, 0, 0, 0).catch(() => {
+      const finalFileBytes =
+        lastTotalBytes > 0 ? await readFileSize(mergeResult.outputPath ?? outputPath) : 0;
+      const finalBytes =
+        lastTotalBytes > 0 ? Math.max(finalFileBytes, lastTotalBytes, lastDownloadedBytes) : 0;
+      await onProgress(100, finalBytes, finalBytes, 0).catch(() => {
         console.error("[downloadHlsStream] Failed to report final progress");
       });
     }

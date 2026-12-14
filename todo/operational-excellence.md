@@ -542,7 +542,7 @@ HLS-Downloads mit echten MB-Fortschritten ausstatten.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict`.
 
-- [ ] **O3.3 — Realistische MB- & Restgrößen-Fortschritte für HLS-Downloads (`hls-downloader.ts`).**
+- [x] **O3.3 — Realistische MB- & Restgrößen-Fortschritte für HLS-Downloads (`hls-downloader.ts`).**
 
   - **Voraussetzung:** keine (sofort unabhängig startbar).
   - **Owner:** `src/transports/hls-downloader.ts`, `src/server/ytdlp.test.ts`,

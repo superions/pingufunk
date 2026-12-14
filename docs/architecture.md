@@ -123,7 +123,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      `mergeVideoAudio` setzt den verifizierten ISO-639-2/T-Sprachtag (`deu`,
      `eng`, `fra`, …) der ausgewählten Tonspur, und redaktionelle YouTube-VTT-
      Untertitel aus `SourceEnrichment` werden über den normalen Worker-Pfad ins
-     MKV gemuxt.
+     MKV gemuxt. Der HLS-Downloader (`src/transports/hls-downloader.ts`) parst
+     `yt-dlp`-Größenangaben (`B`/`KiB`–`TiB` binär, `KB`–`TB` dezimal; bei
+     `N/A`/`Unknown` ehrlich `0`) und meldet monotone, kumulierte Byte-Fortschritte
+     über Video- (0–85 %) und Audio-Phase (85–95 %) bis zum Abschluss, sodass
+     `mb`/`mbleft` in SABnzbd und `/downloads` realistisch herunterzählen.
 
 ## Download-Abschluss, Audio-Tagging & Job-Diagnose
 
