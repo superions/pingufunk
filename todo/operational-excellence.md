@@ -703,7 +703,7 @@ optionalen Canary erkennen.
       `./scripts/pf test --suite database.postgresql --strict`,
       `./scripts/pf build`.
 
-- [ ] **O4.3 — 1-Klick-Brücke „Match-Diagnose → Ruleset-Entwurf“ (`/logs?tab=match` → `/rulesets`).**
+- [x] **O4.3 — 1-Klick-Brücke „Match-Diagnose → Ruleset-Entwurf“ (`/logs?tab=match` → `/rulesets`).**
 
   - **Voraussetzung:** keine (sofort unabhängig startbar).
   - **Owner:** `src/lib/ruleset-draft.ts` (neu, ~50 LOC reine

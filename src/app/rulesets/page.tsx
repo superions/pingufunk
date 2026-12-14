@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useCallback, useState, useEffect } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -25,6 +25,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RefreshCw, Search, Settings2, Trash2, ExternalLink, Pencil, Plus } from "lucide-react";
 import { RulesetEditorDialog, STRATEGY_LABELS, type RulesetRecord } from "./ruleset-editor-dialog";
+import {
+  parseRulesetDraftParams,
+  RULESET_DRAFT_QUERY_KEYS,
+  type RulesetDraft,
+} from "@/lib/ruleset-draft";
 import type { CanonicalMatchingStrategy } from "@/matching/ruleset-eval";
 
 export default function RulesetsPage() {
@@ -33,10 +38,19 @@ export default function RulesetsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [editorState, setEditorState] = useState<{ open: boolean; ruleset: RulesetRecord | null }>({
+  const [editorState, setEditorState] = useState<{
+    open: boolean;
+    ruleset: RulesetRecord | null;
+    draft: RulesetDraft | null;
+  }>({
     open: false,
     ruleset: null,
+    draft: null,
   });
+
+  const closeEditor = useCallback(() => {
+    setEditorState({ open: false, ruleset: null, draft: null });
+  }, []);
   const [deleteConfirm, setDeleteConfirm] = useState<{
     show: boolean;
     ruleset: RulesetRecord | null;
@@ -65,6 +79,22 @@ export default function RulesetsPage() {
 
   useEffect(() => {
     void fetchRulesets();
+  }, []);
+
+  // Read optional ?draft=1 params client-side (Next 16 static-build safe, zero writes).
+  useEffect(() => {
+    const draft = parseRulesetDraftParams(window.location.search);
+    if (!draft) return;
+    setEditorState({ open: true, ruleset: null, draft });
+    const nextParams = new URLSearchParams(window.location.search);
+    for (const key of RULESET_DRAFT_QUERY_KEYS) {
+      nextParams.delete(key);
+    }
+    const nextSearch = nextParams.toString();
+    const cleanUrl = nextSearch
+      ? `${window.location.pathname}?${nextSearch}`
+      : window.location.pathname;
+    window.history.replaceState(window.history.state, "", cleanUrl);
   }, []);
 
   useEffect(() => {
@@ -126,7 +156,7 @@ export default function RulesetsPage() {
           <p className="text-muted-foreground text-sm">Matching-Regeln für Shows</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button onClick={() => setEditorState({ open: true, ruleset: null })}>
+          <Button onClick={() => setEditorState({ open: true, ruleset: null, draft: null })}>
             <Plus className="w-4 h-4 mr-2" />
             Neues Ruleset
           </Button>
@@ -223,7 +253,7 @@ export default function RulesetsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            onClick={() => setEditorState({ open: true, ruleset: rs })}
+                            onClick={() => setEditorState({ open: true, ruleset: rs, draft: null })}
                             title="Bearbeiten"
                             aria-label={`Ruleset ${rs.topic} bearbeiten`}
                           >
@@ -252,7 +282,8 @@ export default function RulesetsPage() {
       <RulesetEditorDialog
         open={editorState.open}
         initial={editorState.ruleset}
-        onClose={() => setEditorState({ open: false, ruleset: null })}
+        draft={editorState.draft}
+        onClose={closeEditor}
         onSaved={fetchRulesets}
       />
 

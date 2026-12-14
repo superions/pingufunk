@@ -117,9 +117,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      - Interaktiver Ruleset-Editor (`/rulesets`, `POST/DELETE /api/rulesets`,
        schreibfreier Katalog-Dry-Run `POST /api/rulesets/test`) mit geteilter
        Filter-/Regex-Evaluation (`src/matching/ruleset-eval.ts`), ReDoS-Schutz
-       (Längenlimit 512, keine verschachtelten Quantifier) und durchgängiger
+       (Längenlimit 512, keine verschachtelten Quantifier), durchgängiger
        Angleichung aller 5 kanonischen `MatchingStrategy`-Werte inkl.
-       `config-backup.ts`-Roundtrip.
+       `config-backup.ts`-Roundtrip sowie schreibfreier 1-Klick-Entwurfsbrücke
+       von `/logs?tab=match` nach `/rulesets?draft=1&...` über
+       `src/lib/ruleset-draft.ts` (Erstell-Modus ohne Auto-Save).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube}.ts`,

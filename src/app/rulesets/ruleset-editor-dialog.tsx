@@ -10,6 +10,7 @@ import {
   type CanonicalMatchingStrategy,
   type RulesetDryRunCandidate,
 } from "@/matching/ruleset-eval";
+import type { RulesetDraft } from "@/lib/ruleset-draft";
 
 export interface RulesetRecord {
   id: string;
@@ -45,6 +46,7 @@ interface DryRunResponse {
 interface RulesetEditorDialogProps {
   open: boolean;
   initial: RulesetRecord | null;
+  draft?: RulesetDraft | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -57,7 +59,13 @@ function normalizeInitialStrategy(raw: string | undefined): CanonicalMatchingStr
   return "SeasonAndEpisodeNumber";
 }
 
-export function RulesetEditorDialog({ open, initial, onClose, onSaved }: RulesetEditorDialogProps) {
+export function RulesetEditorDialog({
+  open,
+  initial,
+  draft = null,
+  onClose,
+  onSaved,
+}: RulesetEditorDialogProps) {
   const [topic, setTopic] = useState("");
   const [tvdbId, setTvdbId] = useState("");
   const [showName, setShowName] = useState("");
@@ -74,20 +82,22 @@ export function RulesetEditorDialog({ open, initial, onClose, onSaved }: Ruleset
   const [formError, setFormError] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState<DryRunResponse | null>(null);
 
+  // Draft pre-fills create mode only (initial === null); never attaches an id or auto-saves.
   useEffect(() => {
     if (!open) return;
-    setTopic(initial?.topic ?? "");
-    setTvdbId(initial ? String(initial.tvdbId) : "");
-    setShowName(initial?.showName ?? "");
+    const source = initial ?? draft;
+    setTopic(source?.topic ?? "");
+    setTvdbId(source ? String(source.tvdbId) : "");
+    setShowName(source?.showName ?? "");
     setGermanName(initial?.germanName ?? "");
     setMatchingStrategy(normalizeInitialStrategy(initial?.matchingStrategy));
     setSeasonRegex(initial?.seasonRegex ?? "");
     setEpisodeRegex(initial?.episodeRegex ?? "");
-    setFilters(initial?.filters || "[]");
+    setFilters(initial ? initial.filters || "[]" : (draft?.filtersJson ?? "[]"));
     setTitleRegexRules(initial?.titleRegexRules || "[]");
     setFormError(null);
     setDryRun(null);
-  }, [open, initial]);
+  }, [open, initial, draft]);
 
   useEffect(() => {
     if (!open) return;

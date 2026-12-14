@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Play, CheckCircle2, XCircle } from "lucide-react";
+import Link from "next/link";
+import { Loader2, Play, CheckCircle2, XCircle, Settings2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import { buildRulesetDraftHref } from "@/lib/ruleset-draft";
 import type { MatchExplainResult } from "@/matching/explain";
 import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 
@@ -310,55 +312,92 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
                 Keine passenden Katalog-Kandidaten im lokalen Mediathek-Katalog gefunden.
               </p>
             ) : (
-              result.candidates.map((candidate, idx) => (
-                <div
-                  key={`${candidate.channel}-${candidate.title}-${idx}`}
-                  className="rounded-lg border p-3 space-y-2 text-sm"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      {candidate.verdict === "matched" ? (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                      ) : (
-                        <XCircle className="w-4 h-4 text-destructive shrink-0" />
-                      )}
-                      <Badge variant="outline">{candidate.channel}</Badge>
-                      <span className="font-medium truncate">{candidate.title}</span>
+              result.candidates.map((candidate, idx) => {
+                // Read-only link to pre-fill a new series ruleset draft when matching rejected a candidate.
+                const draftHref =
+                  result.query.kind === "series" &&
+                  candidate.verdict === "rejected" &&
+                  candidate.rejectionStage === "matching" &&
+                  candidate.topic.trim() !== "" &&
+                  result.target.title &&
+                  result.target.title.trim() !== ""
+                    ? buildRulesetDraftHref({
+                        tvdbId: result.query.tvdbId,
+                        topic: candidate.topic,
+                        showName: result.target.title,
+                        channel: candidate.channel,
+                      })
+                    : null;
+
+                return (
+                  <div
+                    key={`${candidate.channel}-${candidate.title}-${idx}`}
+                    className="rounded-lg border p-3 space-y-2 text-sm"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {candidate.verdict === "matched" ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                          <XCircle className="w-4 h-4 text-destructive shrink-0" />
+                        )}
+                        <Badge variant="outline">{candidate.channel}</Badge>
+                        <span className="font-medium truncate">{candidate.title}</span>
+                      </div>
+                      <Badge variant={candidate.verdict === "matched" ? "default" : "secondary"}>
+                        {candidate.verdict === "matched" ? "Akzeptiert" : "Abgelehnt"}
+                      </Badge>
                     </div>
-                    <Badge variant={candidate.verdict === "matched" ? "default" : "secondary"}>
-                      {candidate.verdict === "matched" ? "Akzeptiert" : "Abgelehnt"}
-                    </Badge>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-muted-foreground">
+                      <div>
+                        <strong>Enrichment:</strong>{" "}
+                        {candidate.enrichment.cached
+                          ? `${candidate.enrichment.sourceModule ?? "cache"} · Ton: ${candidate.enrichment.audioLanguage ?? "unbekannt"}${candidate.enrichment.resolution ? ` · ${candidate.enrichment.resolution}` : ""}`
+                          : "nicht im Cache"}
+                      </div>
+                      <div>
+                        <strong>Matching:</strong> {candidate.matching.detail}
+                      </div>
+                      <div>
+                        <strong>Sprachpolitik:</strong> {candidate.languagePolicy.reason}
+                      </div>
+                    </div>
+                    {candidate.releaseTitle && (
+                      <p className="text-xs">
+                        <strong>Release-Vorschau:</strong>{" "}
+                        <code className="bg-muted px-1.5 py-0.5 rounded">
+                          {candidate.releaseTitle}
+                        </code>
+                      </p>
+                    )}
+                    {(candidate.rejectionReason || draftHref) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {candidate.rejectionReason ? (
+                          <p className="text-xs text-destructive">
+                            <strong>Ablehnung ({candidate.rejectionStage}):</strong>{" "}
+                            {candidate.rejectionReason}
+                          </p>
+                        ) : (
+                          <span />
+                        )}
+                        {draftHref && (
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-xs shrink-0"
+                          >
+                            <Link href={draftHref}>
+                              <Settings2 className="w-3.5 h-3.5" />
+                              Ruleset-Entwurf erstellen
+                            </Link>
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-muted-foreground">
-                    <div>
-                      <strong>Enrichment:</strong>{" "}
-                      {candidate.enrichment.cached
-                        ? `${candidate.enrichment.sourceModule ?? "cache"} · Ton: ${candidate.enrichment.audioLanguage ?? "unbekannt"}${candidate.enrichment.resolution ? ` · ${candidate.enrichment.resolution}` : ""}`
-                        : "nicht im Cache"}
-                    </div>
-                    <div>
-                      <strong>Matching:</strong> {candidate.matching.detail}
-                    </div>
-                    <div>
-                      <strong>Sprachpolitik:</strong> {candidate.languagePolicy.reason}
-                    </div>
-                  </div>
-                  {candidate.releaseTitle && (
-                    <p className="text-xs">
-                      <strong>Release-Vorschau:</strong>{" "}
-                      <code className="bg-muted px-1.5 py-0.5 rounded">
-                        {candidate.releaseTitle}
-                      </code>
-                    </p>
-                  )}
-                  {candidate.rejectionReason && (
-                    <p className="text-xs text-destructive">
-                      <strong>Ablehnung ({candidate.rejectionStage}):</strong>{" "}
-                      {candidate.rejectionReason}
-                    </p>
-                  )}
-                </div>
-              ))
+                );
+              })
             )}
           </CardContent>
         </Card>
