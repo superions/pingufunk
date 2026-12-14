@@ -10,7 +10,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
 import { onInventorySynced } from "@/inventory/sync";
 import { getCatalogueStore } from "@/catalogue/store";
-import { catalogueEntryToApiItem, type CatalogueStore } from "@/catalogue/types";
+import type { CatalogueStore } from "@/catalogue/types";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { computeInventoryAvailability } from "@/orchestration/availability";
 import {
@@ -24,6 +24,11 @@ import {
   clearDemandEnrichmentHandler,
   registerDemandEnrichmentHandler,
 } from "@/lib/demand-enrichment-hook";
+import {
+  collectWantedMediathekCandidates,
+  collectWantedYoutubeCandidates,
+  MAX_WANTED_YOUTUBE_CANDIDATES_PER_RUN,
+} from "@/server/enrichment-warmup-youtube";
 import type { ApiResultItem } from "@/types";
 
 const MAX_DEMAND_QUEUE = 256;
@@ -137,32 +142,6 @@ async function enrichItemsInPartitionedChunks(
   return { processed, enriched };
 }
 
-async function collectCatalogueCandidates(
-  store: CatalogueStore,
-  terms: string[],
-  limit: number,
-  cap: number,
-  candidateByHash: Map<string, ApiResultItem>
-): Promise<void> {
-  for (const term of terms.slice(0, 2)) {
-    if (candidateByHash.size >= cap) break;
-    const entries = await store.search({
-      queries: [{ fields: ["topic", "title"], query: term }],
-      limit,
-      sortBy: "broadcastAt",
-      sortOrder: "desc",
-    });
-    for (const entry of entries) {
-      if (candidateByHash.size >= cap) break;
-      const apiItem = catalogueEntryToApiItem(entry);
-      const url = primaryUrl(apiItem);
-      if (!url) continue;
-      const hash = urlIdentityHash(url);
-      if (!candidateByHash.has(hash)) candidateByHash.set(hash, apiItem);
-    }
-  }
-}
-
 function scheduleDemandDrain(): void {
   if (demandTimer || !workerController || workerController.signal.aborted) return;
   demandTimer = setTimeout(() => {
@@ -246,8 +225,12 @@ export async function warmWantedInventoryEnrichment(options?: {
     const started = Date.now();
     try {
       const store = options?.store ?? getCatalogueStore();
-      const status = await store.status();
-      if (status.itemCount === 0) {
+      const [status, youtubeEnabledSetting] = await Promise.all([
+        store.status(),
+        getSetting("provider.youtube.enabled"),
+      ]);
+      const youtubeEnabled = youtubeEnabledSetting === "true";
+      if (status.itemCount === 0 && !youtubeEnabled) {
         lastWarmRunAt = new Date().toISOString();
         lastWarmCandidateCount = 0;
         lastWarmEnrichedCount = 0;
@@ -260,41 +243,21 @@ export async function warmWantedInventoryEnrichment(options?: {
         listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
       ]);
 
-      // Deduplicate series search terms (title + aliases) for series that have at least one wanted episode.
-      const seriesTerms = new Map<number, string[]>();
-      for (const { series } of wantedEpisodes) {
-        if (seriesTerms.has(series.tvdbId)) continue;
-        const terms = [
-          ...new Set([series.title, ...series.aliases].map((t) => t.trim()).filter(Boolean)),
-        ];
-        seriesTerms.set(series.tvdbId, terms);
-      }
-
-      const candidateByHash = new Map<string, ApiResultItem>();
       const cap = options?.maxCandidates ?? MAX_WANTED_CANDIDATES_PER_RUN;
       const effectiveSignal = options?.signal ?? workerController?.signal;
-
-      for (const terms of seriesTerms.values()) {
-        if (effectiveSignal?.aborted || candidateByHash.size >= cap) break;
-        await collectCatalogueCandidates(store, terms, 40, cap, candidateByHash);
-      }
-
-      for (const movie of wantedMovies) {
-        if (effectiveSignal?.aborted || candidateByHash.size >= cap) break;
-        const terms = [
-          ...new Set(
-            [movie.title, movie.originalTitle, ...movie.aliases]
-              .map((t) => t.trim())
-              .filter(Boolean)
-          ),
-        ];
-        await collectCatalogueCandidates(store, terms, 20, cap, candidateByHash);
-      }
-
-      const candidates = [...candidateByHash.values()];
-      const urls = candidates.map(primaryUrl).filter(Boolean);
+      const mediathekCandidates =
+        status.itemCount > 0
+          ? await collectWantedMediathekCandidates(
+              store,
+              wantedEpisodes,
+              wantedMovies,
+              cap,
+              effectiveSignal
+            )
+          : [];
+      const urls = mediathekCandidates.map(primaryUrl).filter(Boolean);
       const stored = await getStoredEnrichments(urls);
-      const unenriched = candidates.filter((item) => {
+      const unenrichedMediathek = mediathekCandidates.filter((item) => {
         const url = primaryUrl(item);
         if (!url) return false;
         const hash = urlIdentityHash(url);
@@ -303,20 +266,31 @@ export async function warmWantedInventoryEnrichment(options?: {
         return !row || row.status !== "ok";
       });
 
+      const youtubeWarmup = youtubeEnabled
+        ? await collectWantedYoutubeCandidates(
+            wantedEpisodes,
+            wantedMovies,
+            effectiveSignal,
+            Math.min(MAX_WANTED_YOUTUBE_CANDIDATES_PER_RUN, Math.max(0, cap))
+          )
+        : { matchedCount: 0, unenriched: [] };
+      const totalCandidates = mediathekCandidates.length + youtubeWarmup.matchedCount;
+      const unenriched = [...unenrichedMediathek, ...youtubeWarmup.unenriched];
+
       let enriched = 0;
       if (unenriched.length > 0 && !effectiveSignal?.aborted) {
         ({ enriched } = await enrichItemsInPartitionedChunks(unenriched, effectiveSignal));
       }
 
       lastWarmRunAt = new Date().toISOString();
-      lastWarmCandidateCount = candidates.length;
+      lastWarmCandidateCount = totalCandidates;
       lastWarmEnrichedCount = enriched;
       lastError = null;
 
       recordActivity({
         category: "sync",
         type: "enrichment.warm",
-        target: `${enriched}/${candidates.length} Kandidaten`,
+        target: `${enriched}/${totalCandidates} Kandidaten`,
         durationMs: Date.now() - started,
         resultCount: enriched,
         outcome: "ok",
@@ -324,7 +298,7 @@ export async function warmWantedInventoryEnrichment(options?: {
 
       await dispatchExpiringSoonNotifications(store);
 
-      return { candidates: candidates.length, enriched };
+      return { candidates: totalCandidates, enriched };
     } catch (error) {
       const details = describeError(error);
       lastError = details.message ?? "Enrichment failed";
@@ -374,12 +348,10 @@ async function dispatchExpiringSoonNotifications(store: CatalogueStore): Promise
       );
       items.push({ dedupKey, title, mediaType, availableUntil, remainingDays });
     };
-    for (const s of availability.series) {
+    for (const s of availability.series)
       pushExpiring(`series:${s.tvdbId}`, s.title, "series", s.earliestAvailableUntil);
-    }
-    for (const m of availability.movies) {
+    for (const m of availability.movies)
       pushExpiring(`movie:${m.tmdbId}`, m.title, "movie", m.earliestAvailableUntil);
-    }
     if (items.length > 0) await notifyExpiringSoonItems(items, { nowMs });
   } catch (error) {
     logger.warn("EnrichmentWorker", "Expiry notification dispatch failed", {

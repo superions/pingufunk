@@ -13,6 +13,8 @@ import {
   type YoutubeSave,
   type YoutubeSnapshot,
 } from "../../src/lib/youtube-catalogue";
+import type { CatalogueStore } from "../../src/catalogue/types";
+import type { ApiResultItem } from "../../src/types";
 import { selectedTestBackends } from "./backend-selection";
 
 const backends = selectedTestBackends();
@@ -37,8 +39,12 @@ afterEach(async () => {
   await disconnect?.();
   stop = undefined;
   disconnect = undefined;
+  vi.doUnmock("@/sources/youtube/resolve");
   delete (globalThis as { prisma?: unknown }).prisma;
   delete (globalThis as { youtubeCatalogueRuntime?: unknown }).youtubeCatalogueRuntime;
+  delete (globalThis as Record<symbol, unknown>)[
+    Symbol.for("pingufunk.demand-enrichment-handler.v1")
+  ];
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
@@ -776,3 +782,391 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     );
     await prisma.config.deleteMany();
   }, 90000);
+
+for (const provider of backends)
+  it(`caps foreground YouTube search at 8 uncached videos, serves warm DB cache with 0 resolver calls, stays fail-closed, and warms wanted YouTube episodes on real ${provider} (O2.2)`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-o22-yt-search-"));
+    let url = `file:${path.join(directory, "database.sqlite")}`;
+    if (provider === "postgresql") {
+      const target = new URL(pgUrl!);
+      target.searchParams.set("schema", "p17_catalogue");
+      url = target.href;
+    }
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    for (const key of Object.values(CREDENTIAL_ENV)) {
+      vi.stubEnv(key, undefined);
+      vi.stubEnv(`${key}_FILE`, undefined);
+    }
+    const migrated = spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+      env: process.env,
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    expect(migrated.status).toBe(0);
+
+    const channel = "UCbbbbbbbbbbbbbbbbbbbbbb";
+    const playlist = "PLo22decoupled123";
+    const tvdbId = 77220;
+    const showName = "O22 Weltraum Doku";
+    const episodeTitles = Array.from({ length: 25 }, (_, i) => `Sternenreise ${i + 1}`);
+    const videoIds = Array.from(
+      { length: 25 },
+      (_, i) => `ytO22Ep${String(i + 1).padStart(4, "0")}`
+    );
+
+    const failingVideos = new Set<string>();
+    const resolvedCalls: string[] = [];
+    vi.doMock("@/sources/youtube/resolve", () => ({
+      resolveYoutubeMedia: vi.fn(async (ref: { videoId: string; channelId: string }) => {
+        resolvedCalls.push(ref.videoId);
+        if (failingVideos.has(ref.videoId)) {
+          throw new Error(`Simulated yt-dlp timeout for ${ref.videoId}`);
+        }
+        const selection = {
+          videoFormat: "137",
+          audioFormat: "140-de",
+          audioTrack: "140-de",
+          width: 1920,
+          height: 1080,
+          duration: 2700,
+          language: "de",
+        };
+        return {
+          videoId: ref.videoId,
+          channelId: ref.channelId,
+          selection,
+          selections: [selection],
+          originalVersion: false,
+          subtitleTracks: [],
+        };
+      }),
+    }));
+
+    vi.resetModules();
+    const { prisma } = await import("../../src/lib/db");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw Error("No live network allowed in O2.2 integration test");
+      })
+    );
+    const registryStore = await import("@/orchestration/youtube/registry-store");
+    const api = await import("../../src/app/api/youtube/catalogue/route");
+    const { youtubeSearchAdapter } = await import("@/orchestration/youtube/search");
+    const { validateYoutubeEnqueue } = await import("@/orchestration/youtube/bindings");
+    const { clearDemandEnrichmentHandler, registerDemandEnrichmentHandler } =
+      await import("@/lib/demand-enrichment-hook");
+    const { clearEnrichmentMemoryState, urlIdentityHash } =
+      await import("@/sources/enrichment-store");
+    const { warmWantedInventoryEnrichment, stopEnrichmentWorker } =
+      await import("@/server/enrichment-worker");
+    const { clearSettingsCache } = await import("@/lib/settings");
+
+    stop = async () => {
+      clearDemandEnrichmentHandler();
+      await stopEnrichmentWorker();
+      await registryStore.stopYoutubeCatalogueRefresh();
+    };
+    disconnect = async () => {
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      await prisma.sourceEnrichment.deleteMany();
+      await prisma.arrEpisode.deleteMany();
+      await prisma.arrSeries.deleteMany();
+      await prisma.tvdbEpisode.deleteMany();
+      await prisma.tvdbSeries.deleteMany();
+      await prisma.config.deleteMany();
+      await prisma.$disconnect();
+    };
+
+    await prisma.config.deleteMany();
+    await prisma.sourceEnrichment.deleteMany();
+    await prisma.arrEpisode.deleteMany();
+    await prisma.arrSeries.deleteMany();
+    await prisma.arrMovie.deleteMany();
+    await prisma.tvdbEpisode.deleteMany();
+    await prisma.tvdbSeries.deleteMany();
+
+    const executable = path.join(directory, "synthetic-ytdlp-o22");
+    writeFileSync(
+      executable,
+      `#!${process.execPath}
+const entries = ${JSON.stringify(
+        episodeTitles.map((name, i) => ({
+          id: videoIds[i],
+          title: `${showName}, Staffel 1, Folge ${i + 1}: ${name}`,
+          channel_id: channel,
+          duration: 2700,
+          description: "Synthetic O2.2 episode",
+          upload_date: "20260301",
+        }))
+      )};
+process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_id: ${JSON.stringify(channel)}, channel: "O22 Channel", title: ${JSON.stringify(showName)}, entries }));
+`,
+      { mode: 0o755 }
+    );
+    await prisma.config.create({ data: { key: "download.ytdlpPath", value: executable } });
+    await prisma.tvdbSeries.create({
+      data: {
+        id: tvdbId,
+        name: showName,
+        germanName: showName,
+        aliases: "[]",
+        expiresAt: new Date(Date.now() + 86_400_000),
+        episodes: {
+          create: episodeTitles.map((name, i) => ({
+            seasonNumber: 1,
+            episodeNumber: i + 1,
+            name,
+            runtime: 45,
+          })),
+        },
+      },
+    });
+
+    const post = (body: unknown) =>
+      api.POST(
+        new NextRequest("http://localhost/api/youtube/catalogue", {
+          method: "POST",
+          headers: { "content-type": "application/json", "X-Pingufunk-Catalogue": "1" },
+          body: JSON.stringify(body),
+        })
+      );
+    const snapshot = async () => {
+      const res = await api.GET(new NextRequest("http://localhost/api/youtube/catalogue"));
+      expect(res.status).toBe(200);
+      return res.json() as Promise<YoutubeSnapshot>;
+    };
+    const initial = await snapshot();
+    const registry = structuredClone(initial.registry);
+    registry.channels.push({ id: channel, name: "O22 Channel", enabled: true });
+    registry.programMappings.push({
+      kind: "series",
+      channelId: channel,
+      sourceId: playlist,
+      name: showName,
+      targetId: tvdbId,
+      enabled: true,
+    });
+    const savePayload: YoutubeSave = {
+      action: "save",
+      revision: initial.revision,
+      enabled: true,
+      registry,
+    };
+    expect((await post(savePayload)).status).toBe(200);
+    const saved = await snapshot();
+    expect((await post({ action: "refresh", revision: saved.revision })).status).toBe(202);
+    for (let i = 0; i < 200; i++) {
+      if (!(await snapshot()).scan.state.includes("running")) break;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect((await snapshot()).scan.state).toBe("complete");
+
+    // (a) 25 uncached bound videos: foreground search calls resolver at most 8 times, hands
+    //     remaining 17 to demand hook, and reports honest candidateWindowLimited: true.
+    const deferredBatches: ApiResultItem[][] = [];
+    registerDemandEnrichmentHandler((items) => {
+      deferredBatches.push(items);
+      return items.length;
+    });
+    clearEnrichmentMemoryState();
+    const firstWindow = await youtubeSearchAdapter.searchWindow(
+      [{ fields: ["topic", "title"], query: showName }],
+      100,
+      { offset: 0 },
+      true,
+      "youtube"
+    );
+    expect(firstWindow.coverage.complete).toBe(true);
+    expect(firstWindow.coverage.candidateWindowLimited).toBe(true);
+    expect(resolvedCalls).toHaveLength(8);
+    expect(firstWindow.items).toHaveLength(8);
+    for (const item of firstWindow.items) {
+      expect(item.audioLanguage).toBe("de");
+      expect(item.sourceAudioEvidence?.provider).toBe("youtube");
+      expect(item.sourceRef && "selection" in item.sourceRef).toBe(true);
+    }
+    expect(deferredBatches).toHaveLength(1);
+    expect(deferredBatches[0]).toHaveLength(17);
+
+    // (b) Re-searching within the already-warmed window (size=8) makes 0 resolver calls from DB,
+    //     and preserves current mappingRevision after a stale SourceEnrichment row so validateYoutubeEnqueue passes!
+    resolvedCalls.length = 0;
+    deferredBatches.length = 0;
+    // Simulate a stale mappingRevision in SourceEnrichment for video 1 while current index moved on.
+    const firstHash = urlIdentityHash(`https://www.youtube.com/watch?v=${videoIds[0]}`);
+    const firstRow = await prisma.sourceEnrichment.findUniqueOrThrow({
+      where: { urlHash: firstHash },
+    });
+    const staleExtra = JSON.parse(firstRow.extraJson!);
+    staleExtra.sourceRef.mappingRevision = "0".repeat(64);
+    await prisma.sourceEnrichment.update({
+      where: { urlHash: firstHash },
+      data: { extraJson: JSON.stringify(staleExtra) },
+    });
+    clearEnrichmentMemoryState(); // Prove hits come from persisted SourceEnrichment rows in SQLite/PG.
+    const warmWindow = await youtubeSearchAdapter.searchWindow(
+      [{ fields: ["topic", "title"], query: showName }],
+      8,
+      { offset: 0 },
+      true,
+      "youtube"
+    );
+    expect(resolvedCalls).toHaveLength(0);
+    expect(warmWindow.items).toHaveLength(8);
+    expect(warmWindow.coverage.complete).toBe(true);
+    expect(warmWindow.coverage.candidateWindowLimited).toBe(true);
+    expect(deferredBatches[0]).toHaveLength(17);
+    const firstRef = warmWindow.items[0].sourceRef!;
+    expect("selection" in firstRef).toBe(true);
+    if ("selection" in firstRef) {
+      expect(firstRef.mappingRevision).not.toBe("0".repeat(64));
+      await expect(
+        validateYoutubeEnqueue(warmWindow.items[0].url_website, firstRef)
+      ).resolves.toBeDefined();
+    }
+
+    // size <= 0 short-circuits cleanly without resolver calls, demand triggers, or candidateWindowLimited.
+    resolvedCalls.length = 0;
+    deferredBatches.length = 0;
+    const zeroSizeWindow = await youtubeSearchAdapter.searchWindow(
+      [{ fields: ["topic", "title"], query: showName }],
+      0,
+      { offset: 0 },
+      true,
+      "youtube"
+    );
+    expect(zeroSizeWindow.items).toEqual([]);
+    expect(zeroSizeWindow.coverage.candidateWindowLimited).toBe(false);
+    expect(resolvedCalls).toHaveLength(0);
+    expect(deferredBatches).toHaveLength(0);
+
+    // Aborted signal skips foreground yt-dlp probes and demand deferral cleanly.
+    const abortCtrl = new AbortController();
+    abortCtrl.abort();
+    const abortedWindow = await youtubeSearchAdapter.searchWindow(
+      [{ fields: ["topic", "title"], query: showName }],
+      100,
+      { offset: 0, signal: abortCtrl.signal },
+      true,
+      "youtube"
+    );
+    expect(resolvedCalls).toHaveLength(0);
+    expect(deferredBatches).toHaveLength(0);
+    expect(abortedWindow.coverage.candidateWindowLimited).toBe(true);
+
+    // (c) Failing/unresolved videos receive NO fabricated audioLanguage/sourceAudioEvidence and
+    //     never abort search with complete: false.
+    failingVideos.add(videoIds[8]);
+    failingVideos.add(videoIds[9]);
+    resolvedCalls.length = 0;
+    deferredBatches.length = 0;
+    const partialFailWindow = await youtubeSearchAdapter.searchWindow(
+      [{ fields: ["topic", "title"], query: showName }],
+      100,
+      { offset: 0 },
+      true,
+      "youtube"
+    );
+    expect(partialFailWindow.coverage.complete).toBe(true);
+    expect(resolvedCalls).toHaveLength(8); // videos 9..16 (indices 8..15)
+    // 8 cached + 6 newly verified (2 failed are strictly excluded fail-closed).
+    expect(partialFailWindow.items).toHaveLength(14);
+    for (const item of partialFailWindow.items) {
+      expect(failingVideos.has(item.sourceRef?.videoId ?? "")).toBe(false);
+      expect(item.audioLanguage).toBe("de");
+      expect(item.sourceAudioEvidence?.provider).toBe("youtube");
+      expect(item.sourceRef && "selection" in item.sourceRef).toBe(true);
+    }
+    failingVideos.clear();
+
+    // (d) warmWantedInventoryEnrichment warms missing monitored YouTube episodes (up to 12/run),
+    //     and strictly no-ops when PINGUFUNK_WRITES_ENABLED=0 or provider.youtube.enabled !== "true".
+    await prisma.sourceEnrichment.deleteMany();
+    clearEnrichmentMemoryState();
+    await prisma.arrSeries.create({
+      data: {
+        tvdbId,
+        sonarrId: 1,
+        title: showName,
+        aliasesJson: "[]",
+        monitored: true,
+        episodes: {
+          create: episodeTitles.map((name, i) => ({
+            sonarrEpisodeId: 1000 + i,
+            seasonNumber: 1,
+            episodeNumber: i + 1,
+            title: name,
+            monitored: true,
+            // Episodes 1..10 already owned; episodes 11..25 (15 episodes) are missing/wanted.
+            hasFile: i < 10,
+          })),
+        },
+      },
+    });
+    const emptyMediathekStore = {
+      status: async () => ({
+        backend: provider,
+        itemCount: 0,
+        lastFullSyncAt: null,
+        lastDiffSyncAt: null,
+        lastSyncError: null,
+        filmlisteTimestamp: 0,
+        inProgress: false,
+      }),
+      search: async () => [],
+    } as unknown as CatalogueStore;
+
+    // Read-only write gate: 0 resolver calls, 0 DB writes.
+    resolvedCalls.length = 0;
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+    expect(await warmWantedInventoryEnrichment({ store: emptyMediathekStore })).toEqual({
+      candidates: 0,
+      enriched: 0,
+    });
+    expect(resolvedCalls).toHaveLength(0);
+
+    // Disabled YouTube provider: 0 resolver calls.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    await prisma.config.update({
+      where: { key: YOUTUBE_ENABLED_KEY },
+      data: { value: "false" },
+    });
+    clearSettingsCache();
+    expect(await warmWantedInventoryEnrichment({ store: emptyMediathekStore })).toEqual({
+      candidates: 0,
+      enriched: 0,
+    });
+    expect(resolvedCalls).toHaveLength(0);
+
+    // Enabled YouTube provider: respects caller maxCandidates when smaller than 12.
+    await prisma.config.update({
+      where: { key: YOUTUBE_ENABLED_KEY },
+      data: { value: "true" },
+    });
+    clearSettingsCache();
+    const cappedWarmRun = await warmWantedInventoryEnrichment({
+      store: emptyMediathekStore,
+      maxCandidates: 2,
+    });
+    expect(cappedWarmRun).toEqual({ candidates: 15, enriched: 2 });
+    expect(resolvedCalls).toEqual(videoIds.slice(10, 12));
+
+    // Next warmup run with default cap warms at most 12 of the remaining 13 wanted missing episodes.
+    resolvedCalls.length = 0;
+    const warmRun = await warmWantedInventoryEnrichment({ store: emptyMediathekStore });
+    expect(warmRun).toEqual({ candidates: 15, enriched: 12 });
+    expect(resolvedCalls).toHaveLength(12);
+    expect(resolvedCalls).toEqual(videoIds.slice(12, 24));
+    expect(await prisma.sourceEnrichment.count({ where: { sourceModule: "youtube" } })).toBe(14);
+
+    // Final warmup run picks up the last remaining uncached wanted episode (0 re-probes of cached 14).
+    resolvedCalls.length = 0;
+    const secondWarmRun = await warmWantedInventoryEnrichment({ store: emptyMediathekStore });
+    expect(secondWarmRun).toEqual({ candidates: 15, enriched: 1 });
+    expect(resolvedCalls).toEqual(videoIds.slice(24, 25));
+    expect(await prisma.sourceEnrichment.count({ where: { sourceModule: "youtube" } })).toBe(15);
+  }, 60000);

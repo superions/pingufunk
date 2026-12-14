@@ -6,7 +6,7 @@ import { selectRenditions, type QualityPreference } from "@/lib/rendition-qualit
 import type { ApiResultItem, MatchedEpisodeInfo } from "@/types";
 import { sourceModules } from "./modules";
 import { genericSource } from "./generic";
-import { applyLiveFacts, applyStoredFacts } from "./facts-hydration";
+import { applyLiveFacts, applyStoredFacts, isVerifiedYoutubeHydration } from "./facts-hydration";
 import {
   getStoredEnrichments,
   isInNegativeCooldown,
@@ -387,9 +387,16 @@ export async function enrichSourceAudio(
       }
     } else {
       const cached = hash ? storedByHash.get(hash) : undefined;
-      if (cached?.status === "unavailable" || cached?.status === "ok") {
-        output.set(item, cached.status === "ok" ? [applyStoredFacts(item, cached, url)] : []);
+      if (cached?.status === "unavailable") {
+        output.set(item, []);
         continue;
+      }
+      if (cached?.status === "ok") {
+        const hydrated = applyStoredFacts(item, cached, url);
+        if (mod.id !== "youtube" || isVerifiedYoutubeHydration(hydrated)) {
+          output.set(item, [hydrated]);
+          continue;
+        }
       }
     }
     if (!url || (hash && isInNegativeCooldown(hash))) {

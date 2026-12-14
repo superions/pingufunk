@@ -343,7 +343,7 @@ Live-Suchen, 105 ARD-Einträge mit `audioLanguage: null`).
     - Gates: `./scripts/pf check`,
       `./scripts/pf test --tier fast --tier contract --strict`.
 
-- [ ] **O2.2 — YouTube-Vordergrundsuche von synchronen `yt-dlp`-Massenspawns entkoppeln & an Warmup anbinden.**
+- [x] **O2.2 — YouTube-Vordergrundsuche von synchronen `yt-dlp`-Massenspawns entkoppeln & an Warmup anbinden.**
 
   - **Voraussetzung:** `O2.1` (getrenntes YouTube-Chunking & 10-s-/2-Worker-
     Subprozess-Profil im Enrichment-Worker und `batch-enrichment.ts`).

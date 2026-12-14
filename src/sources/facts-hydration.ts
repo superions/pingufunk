@@ -2,6 +2,16 @@ import type { ApiResultItem } from "@/types";
 import { mediaSourceIdentity, type StoredEnrichmentRow } from "./enrichment-store";
 import type { SourceAudioTrack, SourceFacts, SourceSubtitleTrack } from "./types";
 
+/** Fail-closed proof: true only when a hydrated YouTube item has verified selection & audio evidence. */
+export function isVerifiedYoutubeHydration(item: ApiResultItem): boolean {
+  return Boolean(
+    item.sourceRef &&
+    "selection" in item.sourceRef &&
+    item.sourceAudioEvidence?.provider === "youtube" &&
+    item.audioLanguage
+  );
+}
+
 export function applyStoredFacts(
   item: ApiResultItem,
   row: StoredEnrichmentRow,
@@ -39,7 +49,53 @@ export function applyStoredFacts(
       subtitleLanguages = undefined;
     }
   }
-  const ytRef = extra?.sourceRef && "selection" in extra.sourceRef ? extra.sourceRef : undefined;
+  const cachedRef =
+    extra?.sourceRef && "selection" in extra.sourceRef ? extra.sourceRef : undefined;
+  let ytRef:
+    | (ApiResultItem["sourceRef"] & { selection: NonNullable<typeof cachedRef>["selection"] })
+    | undefined;
+  let ytRenditions: ApiResultItem["sourceRenditions"] | undefined;
+  let ytFingerprint: string | undefined;
+  if (cachedRef) {
+    if (
+      item.sourceRef &&
+      (cachedRef.videoId !== item.sourceRef.videoId ||
+        cachedRef.channelId !== item.sourceRef.channelId)
+    ) {
+      // Fail closed: never leak scalar audio/subtitle/dimension facts from a mismatched channel/video row.
+      return item;
+    }
+    // Preserve the current bound YoutubeSourceIdentity (mappingRevision, programme, playlistId)
+    // while reusing the cached selection so playlist refreshes never fail validateYoutubeEnqueue.
+    const baseIdentity = item.sourceRef
+      ? (() => {
+          const { selection: _ignored, ...identity } = item.sourceRef as typeof cachedRef;
+          return identity;
+        })()
+      : (() => {
+          const { selection: _ignored, ...identity } = cachedRef;
+          return identity;
+        })();
+    ytRef = { ...baseIdentity, selection: cachedRef.selection };
+    try {
+      ytFingerprint = mediaSourceIdentity(item.url_website, ytRef);
+    } catch {
+      // Malformed or legacy cached selection: discard cache row cleanly so caller can re-probe.
+      return item;
+    }
+    if (Array.isArray(extra?.renditions)) {
+      const rebound = extra.renditions
+        .filter(
+          (r) =>
+            r &&
+            "selection" in r &&
+            r.videoId === ytRef!.videoId &&
+            r.channelId === ytRef!.channelId
+        )
+        .map((r) => ({ ...baseIdentity, selection: r.selection }));
+      if (rebound.length > 0) ytRenditions = rebound;
+    }
+  }
   return {
     ...item,
     ...(row.audioLanguage ? { audioLanguage: row.audioLanguage } : {}),
@@ -68,15 +124,15 @@ export function applyStoredFacts(
     ...(ytRef
       ? {
           sourceRef: ytRef,
-          ...(extra?.renditions ? { sourceRenditions: extra.renditions } : {}),
+          ...(ytRenditions ? { sourceRenditions: ytRenditions } : {}),
           ...(extra?.duration ? { duration: extra.duration } : {}),
-          ...(extra?.fingerprint ? { sourceAssetFingerprint: extra.fingerprint } : {}),
+          ...(ytFingerprint ? { sourceAssetFingerprint: ytFingerprint } : {}),
           sourceAudioEvidence: {
             provider: "youtube" as const,
             videoId: ytRef.videoId,
             channelId: ytRef.channelId,
             language: ytRef.selection.language,
-            mediaIdentity: extra?.fingerprint ?? mediaSourceIdentity(item.url_website, ytRef),
+            mediaIdentity: ytFingerprint!,
             selection: ytRef.selection,
           },
         }

@@ -770,4 +770,88 @@ describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", ()
       )
     ).rejects.toBeInstanceOf(YoutubeResolutionError);
   });
+
+  it("rebinds cached YouTube selection onto current mappingRevision/playlist identity and rejects channelId mismatch fail-closed (O2.2)", () => {
+    const staleRef = syntheticYoutubeSource();
+    const staleRow = {
+      urlHash: "stale-hash",
+      sourceModule: "youtube" as const,
+      audioLanguage: "de",
+      subtitleLanguage: null,
+      subtitleLanguagesJson: null,
+      originalVersion: false,
+      audioDescription: false,
+      signLanguage: false,
+      clearSpeech: false,
+      width: 1280,
+      height: 720,
+      availableUntil: null,
+      extraJson: JSON.stringify({
+        sourceRef: staleRef,
+        renditions: [staleRef],
+        duration: 120,
+      }),
+      status: "ok" as const,
+      enrichedAt: new Date(),
+      expiresAt: new Date(Date.now() + 3_600_000),
+    };
+    const url = youtubeWatchUrl(staleRef);
+    const freshIdentity = {
+      version: 1 as const,
+      family: "youtube" as const,
+      videoId: staleRef.videoId,
+      channelId: staleRef.channelId,
+      playlistId: "PLnewplaylist999",
+      mappingRevision: "b".repeat(64),
+      programme: { kind: "series" as const, targetId: 42, season: 2, episode: 9 },
+      originalTitle: "Synthetic series, Staffel 2, Folge 9: Updated title",
+    };
+    const freshItem: ApiResultItem = {
+      channel: "YouTube",
+      topic: "Synthetic series",
+      title: freshIdentity.originalTitle,
+      description: "",
+      filmlisteTimestamp: 1_700_000_000,
+      duration: 120,
+      size: 0,
+      url_website: url,
+      url_video: "",
+      url_video_low: "",
+      url_video_hd: "",
+      sourceProviderId: "youtube",
+      sourceRef: freshIdentity,
+    };
+
+    const hydrated = applyStoredFacts(freshItem, staleRow, url);
+    expect(hydrated.sourceRef).toEqual({ ...freshIdentity, selection: staleRef.selection });
+    expect(hydrated.sourceRenditions).toEqual([
+      { ...freshIdentity, selection: staleRef.selection },
+    ]);
+    expect(hydrated.sourceAudioEvidence).toMatchObject({
+      provider: "youtube",
+      videoId: staleRef.videoId,
+      channelId: staleRef.channelId,
+      language: "de",
+    });
+
+    // Mismatched channelId in stored row must return item completely untouched (0 leaked scalar facts).
+    const foreignItem: ApiResultItem = {
+      ...freshItem,
+      sourceRef: { ...freshIdentity, channelId: "UCzzzzzzzzzzzzzzzzzzzzzz" },
+    };
+    const rejected = applyStoredFacts(foreignItem, staleRow, url);
+    expect(rejected).toBe(foreignItem);
+    expect(rejected.audioLanguage).toBeUndefined();
+    expect(rejected.sourceAudioEvidence).toBeUndefined();
+    expect(rejected.sourceRenditions).toBeUndefined();
+
+    // Malformed legacy selection in extraJson must return item untouched instead of throwing ZodError.
+    const corruptRow = {
+      ...staleRow,
+      extraJson: JSON.stringify({
+        sourceRef: { ...staleRef, selection: { invalidField: true } },
+      }),
+    };
+    expect(applyStoredFacts(freshItem, corruptRow, url)).toBe(freshItem);
+  });
 });
