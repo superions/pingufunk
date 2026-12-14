@@ -393,7 +393,7 @@ Live-Suchen, 105 ARD-Einträge mit `audioLanguage: null`).
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict`.
 
-- [ ] **O2.3 — ARD `audioLanguage: null`-Lücke fail-closed schließen (`ard/media.ts`, `ard/index.ts`).**
+- [x] **O2.3 — ARD `audioLanguage: null`-Lücke fail-closed schließen (`ard/media.ts`, `ard/index.ts`).**
 
   - **Voraussetzung:** keine (sofort unabhängig startbar).
   - **Owner:** `src/sources/ard/media.ts`, `src/sources/ard/index.ts`,

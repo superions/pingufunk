@@ -101,21 +101,85 @@ function validDimension(width: unknown, height: unknown): { width: number; heigh
   return null;
 }
 
+export interface ArdEdition {
+  audioLanguage: string;
+  originalVersion: boolean;
+  audioDescription: boolean;
+  clearSpeech: boolean;
+}
+
+export type ArdAudioClassification =
+  | { status: "declared"; edition: ArdEdition }
+  | { status: "undeclared_mp4"; originalLanguage: string | null }
+  | { status: "unmatched" }
+  | { status: "conflict" };
+
 /**
- * Resolve audio edition for one exact ARD URL (progressive MP4 or declared HLS entry).
- * Separates standard, audio-description and speech-optimized tracks;
- * origLang=de on a German production is standard German, NOT OV.
+ * Match ARD Page-Gateway entries for a candidate URL: exact URL first, then
+ * `stableUrlIdentity` fallback (ignores short-lived query tokens while keeping
+ * unrecognized selectors like `&audio=other` separated). Unsafe URLs (fragments,
+ * credentials, non-HTTPS, private hosts) never match via the fallback path.
  */
-export function ardEdition(media: ArdMediaLike[], url: string) {
-  const matches = media.filter((entry) => entry.url === url);
-  if (
-    !matches.length ||
-    matches.some(
-      (entry) =>
-        (entry.mimeType !== "video/mp4" && !isArdHlsMediaEntry(entry)) || !entry.audios.length
-    )
-  )
-    return null;
+export function matchArdMediaEntries<T extends Pick<ArdMediaLike, "url">>(
+  media: readonly T[],
+  url: string
+): T[] {
+  const exact = media.filter((entry) => entry.url === url);
+  if (exact.length > 0) return exact;
+  if (!isSafeArdHttpsUrl(url)) return [];
+  const targetIdentity = stableUrlIdentity(url);
+  return media.filter(
+    (entry) => isSafeArdHttpsUrl(entry.url) && stableUrlIdentity(entry.url) === targetIdentity
+  );
+}
+
+function isUndeclaredArdAudioLanguage(value: string): boolean {
+  const cleaned = value.trim().toLowerCase();
+  return cleaned === "" || cleaned === "und" || cleaned === "unknown";
+}
+
+/** A German original production (`origLang=de`) is standard German audio, never an OV tag. */
+export function isArdOriginalVersion(
+  originalLanguage: string | null,
+  audioLanguage: string
+): boolean {
+  if (originalLanguage === null || originalLanguage === "de") return false;
+  return originalLanguage === audioLanguage;
+}
+
+/**
+ * Classify ARD Page-Gateway audio declarations for one candidate URL.
+ * Distinguishes an unambiguous declaration (`declared`) and a matched progressive MP4
+ * with absent/unknown standard-audio declarations (`undeclared_mp4`, eligible for
+ * bounded MP4 header probing) from `unmatched` URLs and fail-closed `conflict`s
+ * (mixed languages, `mul`/`zxx`, sign-language, non-standard kinds with unknown language,
+ * or conflicting entries sharing a `stableUrlIdentity`).
+ */
+export function classifyArdAudio(media: ArdMediaLike[], url: string): ArdAudioClassification {
+  const matches = matchArdMediaEntries(media, url);
+  if (!matches.length) return { status: "unmatched" };
+  if (matches.some((entry) => entry.mimeType !== "video/mp4" && !isArdHlsMediaEntry(entry))) {
+    return { status: "conflict" };
+  }
+
+  const allUndeclaredMp4 = matches.every(
+    (entry) =>
+      entry.mimeType === "video/mp4" &&
+      entry.audios.every(
+        (audio) =>
+          (audio.kind === "standard" || audio.kind === "") &&
+          isUndeclaredArdAudioLanguage(audio.languageCode)
+      )
+  );
+  if (allUndeclaredMp4) {
+    const origLang = matches[0].originalLanguage;
+    if (matches.some((entry) => entry.originalLanguage !== origLang)) {
+      return { status: "conflict" };
+    }
+    return { status: "undeclared_mp4", originalLanguage: origLang };
+  }
+
+  if (matches.some((entry) => !entry.audios.length)) return { status: "conflict" };
   const declarations = matches.flatMap((entry) =>
     entry.audios.map((audio) => ({
       language: normalizeArdLanguage(audio.languageCode),
@@ -123,31 +187,44 @@ export function ardEdition(media: ArdMediaLike[], url: string) {
       originalLanguage: entry.originalLanguage,
     }))
   );
+  const first = declarations[0];
   if (
+    !first?.language ||
     declarations.some(
       (entry) =>
         !entry.language ||
         !["standard", "audio-description", "speech-optimized"].includes(entry.kind) ||
-        JSON.stringify(entry) !== JSON.stringify(declarations[0])
+        entry.language !== first.language ||
+        entry.kind !== first.kind ||
+        entry.originalLanguage !== first.originalLanguage
     )
-  )
-    return null;
-  const first = declarations[0];
-  const isGermanProduction = first.originalLanguage === "de";
+  ) {
+    return { status: "conflict" };
+  }
+
   return {
-    audioLanguage: first.language!,
-    // A German original production (origLang=de) is standard German audio, not an OV tag.
-    originalVersion:
-      first.originalLanguage === null || isGermanProduction
-        ? false
-        : first.originalLanguage === first.language,
-    audioDescription: first.kind === "audio-description",
-    clearSpeech: first.kind === "speech-optimized",
+    status: "declared",
+    edition: {
+      audioLanguage: first.language,
+      originalVersion: isArdOriginalVersion(first.originalLanguage, first.language),
+      audioDescription: first.kind === "audio-description",
+      clearSpeech: first.kind === "speech-optimized",
+    },
   };
 }
 
+/**
+ * Resolve an unambiguous Page-Gateway audio edition for one ARD URL (progressive MP4 or
+ * declared HLS entry). Returns `null` for unmatched, undeclared, or conflicting tracks.
+ */
+export function ardEdition(media: ArdMediaLike[], url: string): ArdEdition | null {
+  const classified = classifyArdAudio(media, url);
+  return classified.status === "declared" ? classified.edition : null;
+}
+
+/** Resolve consistent Page-Gateway video dimensions for one ARD URL; fails closed on conflicts. */
 export function ardDimensions(media: ArdMediaLike[], url: string) {
-  const matches = media.filter((entry) => entry.url === url);
+  const matches = matchArdMediaEntries(media, url);
   const dims = matches
     .map((entry) => validDimension(entry.maxHResolutionPx, entry.maxVResolutionPx))
     .filter((entry): entry is { width: number; height: number } => entry !== null);

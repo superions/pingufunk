@@ -1,8 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { ApiResultItem } from "@/types";
+import { sourceAvailabilityState } from "@/lib/content-dates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { selectLanguageVariants } from "@/lib/language-editions";
+import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { isProbeableMp4 } from "@/lib/mp4-audio-language";
-import { ardSource, isArdHlsUrl, isArdProgressiveMp4 } from "@/sources/ard";
+import { eligibleRenditionItem } from "@/lib/rendition-quality";
+import {
+  ardEdition,
+  ardSource,
+  isArdHlsUrl,
+  isArdProgressiveMp4,
+  matchArdMediaEntries,
+} from "@/sources/ard";
+import { ardDimensions } from "./media";
+import { mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import {
   enrichSourceAudio,
   mediaSourceIdentity,
@@ -571,4 +583,519 @@ https://mcdn.daserste.de/daserste/fr/v720.m3u8
     originalVersion: true,
     audioUrl: "https://mcdn.daserste.de/daserste/fr/audio-fr.m3u8",
   });
+});
+
+it("matches rotated ARD query tokens via stableUrlIdentity while rejecting unknown selectors and conflicting entries (O2.3)", async () => {
+  const gatewayUrl =
+    "https://rbb-progressive.ard-mcdn.de/synthetic/film-1080.mp4?edition=standard&token=gateway-fresh";
+  const rotatedUrl =
+    "https://rbb-progressive.ard-mcdn.de/synthetic/film-1080.mp4?edition=standard&token=filmliste-stale";
+  const otherSelectorUrl =
+    "https://rbb-progressive.ard-mcdn.de/synthetic/film-1080.mp4?edition=standard&audio=other&token=filmliste-stale";
+
+  const tokenPage = page();
+  tokenPage.widgets[0].mediaCollection.embedded.streams[0].media = [
+    {
+      url: gatewayUrl,
+      mimeType: "video/mp4",
+      audios: [{ kind: "standard", languageCode: "deu" }],
+      maxHResolutionPx: 1920,
+      maxVResolutionPx: 1080,
+    },
+  ];
+  const media = tokenPage.widgets[0].mediaCollection.embedded.streams[0].media.map((entry) => ({
+    ...entry,
+    originalLanguage: "en" as string | null,
+  }));
+
+  expect(matchArdMediaEntries(media, rotatedUrl)).toHaveLength(1);
+  expect(ardEdition(media, rotatedUrl)).toEqual({
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+    clearSpeech: false,
+  });
+  expect(ardDimensions(media, rotatedUrl)).toEqual({ width: 1920, height: 1080 });
+
+  // Unrecognized selectors (&audio=other), unsafe fragments (#other), credentials, non-HTTPS,
+  // and private/loopback hosts stay strictly rejected.
+  expect(matchArdMediaEntries(media, otherSelectorUrl)).toEqual([]);
+  expect(matchArdMediaEntries(media, `${rotatedUrl}#other`)).toEqual([]);
+  expect(
+    matchArdMediaEntries(
+      media,
+      "https://user:pass@rbb-progressive.ard-mcdn.de/synthetic/film-1080.mp4?edition=standard&token=filmliste-stale"
+    )
+  ).toEqual([]);
+  expect(
+    matchArdMediaEntries(
+      media,
+      "http://rbb-progressive.ard-mcdn.de/synthetic/film-1080.mp4?edition=standard&token=filmliste-stale"
+    )
+  ).toEqual([]);
+  expect(
+    matchArdMediaEntries(
+      [
+        {
+          url: "https://127.0.0.1/synthetic/film-1080.mp4?edition=standard&token=gateway-fresh",
+          mimeType: "video/mp4",
+          audios: [{ kind: "standard", languageCode: "deu" }],
+          maxHResolutionPx: 1920,
+          maxVResolutionPx: 1080,
+          originalLanguage: "en",
+        },
+      ],
+      "https://127.0.0.1/synthetic/film-1080.mp4?edition=standard&token=filmliste-stale"
+    )
+  ).toEqual([]);
+  expect(ardEdition(media, otherSelectorUrl)).toBeNull();
+  expect(ardDimensions(media, otherSelectorUrl)).toBeNull();
+
+  // Conflicting Page-Gateway entries sharing one stableUrlIdentity remain fail-closed.
+  const conflictingMedia = [
+    ...media,
+    {
+      url: "https://rbb-progressive.ard-mcdn.de/synthetic/film-1080.mp4?edition=standard&token=gateway-alt",
+      mimeType: "video/mp4",
+      audios: [{ kind: "standard", languageCode: "fra" }],
+      maxHResolutionPx: 1280,
+      maxVResolutionPx: 720,
+      originalLanguage: "en" as string | null,
+    },
+  ];
+  expect(ardEdition(conflictingMedia, rotatedUrl)).toBeNull();
+  expect(ardDimensions(conflictingMedia, rotatedUrl)).toBeNull();
+
+  mock(tokenPage);
+  const rotatedItem: ApiResultItem = {
+    ...item,
+    url_video_hd: rotatedUrl,
+    url_video: "",
+    url_video_low: "",
+  };
+  const facts = await ardSource.enrich(rotatedItem, { budget: new HttpRequestBudget(6, 5_000) });
+  expect(facts).toMatchObject({
+    sourceModule: "ard",
+    audioLanguage: "de",
+    width: 1920,
+    height: 1080,
+    sourceAudioEvidence: {
+      provider: "ard_media",
+      videoId: id,
+      language: "de",
+      mediaIdentity: mediaSourceIdentity(rotatedUrl),
+    },
+  });
+
+  const expanded = await ardSource.enrichRenditions!(rotatedItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(expanded).toHaveLength(1);
+  expect(expanded![0]).toMatchObject({
+    audioLanguage: "de",
+    sourceVideoDimensions: [{ url: rotatedUrl, width: 1920, height: 1080 }],
+    sourceAudioEvidence: {
+      provider: "ard_media",
+      videoId: id,
+      language: "de",
+      mediaIdentity: mediaSourceIdentity(rotatedUrl),
+    },
+  });
+  // Rotated-token match must bind declared availability to the matched Filmliste URL (rights_current),
+  // and expired rotated-token items must evaluate to "expired" and be stripped by eligibleRenditionItem.
+  expect(sourceAvailabilityState(facts?.sourceAvailability, rotatedUrl)).toBe("rights_current");
+  expect(sourceAvailabilityState(expanded![0].sourceAvailability, rotatedUrl)).toBe(
+    "rights_current"
+  );
+  const expiredTokenPage = structuredClone(tokenPage);
+  expiredTokenPage.widgets[0].availableTo = "2020-01-01T00:00:00Z";
+  mock(expiredTokenPage);
+  const expiredFacts = await ardSource.enrich(rotatedItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(sourceAvailabilityState(expiredFacts?.sourceAvailability, rotatedUrl)).toBe("expired");
+  const expiredExpanded = await ardSource.enrichRenditions!(rotatedItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(expiredExpanded).toHaveLength(1);
+  expect(sourceAvailabilityState(expiredExpanded![0].sourceAvailability, rotatedUrl)).toBe(
+    "expired"
+  );
+  expect(eligibleRenditionItem(expiredExpanded![0], true).url_video_hd).toBe("");
+  mock(tokenPage);
+  await expect(
+    verifySourceAudio(expanded![0].sourceAudioEvidence!, rotatedUrl, new HttpRequestBudget())
+  ).resolves.toEqual(expanded![0].sourceAudioEvidence!);
+
+  // Unknown selector (&audio=other) never matches via enrich, enrichRenditions, or verifySourceAudio,
+  // and is never injected into sourceAvailability.urls.
+  const otherItem: ApiResultItem = {
+    ...item,
+    url_video_hd: otherSelectorUrl,
+    url_video: "",
+    url_video_low: "",
+  };
+  const otherFacts = await ardSource.enrich(otherItem, { budget: new HttpRequestBudget(6, 5_000) });
+  expect(otherFacts?.audioLanguage).toBeNull();
+  expect(otherFacts?.width).toBeNull();
+  expect(otherFacts?.height).toBeNull();
+  expect(otherFacts?.sourceAudioEvidence).toBeUndefined();
+  expect(sourceAvailabilityState(otherFacts?.sourceAvailability, otherSelectorUrl)).toBe("unknown");
+  expect(
+    await ardSource.enrichRenditions!(otherItem, { budget: new HttpRequestBudget(6, 5_000) })
+  ).toBeNull();
+  await expect(
+    verifySourceAudio(
+      {
+        provider: "ard_media",
+        videoId: id,
+        language: "de",
+        mediaIdentity: mediaSourceIdentity(otherSelectorUrl),
+      },
+      otherSelectorUrl,
+      new HttpRequestBudget()
+    )
+  ).rejects.toThrow("Source evidence mismatch");
+});
+
+it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.de MP4s while keeping mixed/conflicting audios fail-closed and preserving ard_media evidence contract (O2.3)", async () => {
+  const probeableUrl = "https://ctv-videos.daserste.de/synthetic/doku-1080.mp4?token=filmliste-old";
+  const probeableGatewayUrl =
+    "https://ctv-videos.daserste.de/synthetic/doku-1080.mp4?token=gateway-new";
+  const mixedUrl = "https://ctv-videos.daserste.de/synthetic/mixed-1080.mp4";
+  const adUndUrl = "https://ctv-videos.daserste.de/synthetic/ad-und.mp4";
+  const signUndUrl = "https://ctv-videos.daserste.de/synthetic/sign-und.mp4";
+  const mulUrl = "https://ctv-videos.daserste.de/synthetic/mul.mp4";
+  const nonProbeableUrl = "https://rbb-progressive.ard-mcdn.de/synthetic/undeclared-1080.mp4";
+
+  expect(isProbeableMp4(probeableUrl)).toBe(true);
+  expect(isProbeableMp4(nonProbeableUrl)).toBe(false);
+
+  const mp4De = syntheticMp4(1920, 1080, ["deu"]);
+  const mp4En = syntheticMp4(1920, 1080, ["eng"]);
+  let mp4Buffer = mp4De;
+  let rangeCalls = 0;
+
+  let currentPage: unknown = page();
+  const buildSingleEntryPage = (
+    mediaEntry: Record<string, unknown>,
+    ovLanguageCode: string | null = "deu"
+  ) => ({
+    widgets: [
+      {
+        id,
+        type: "player_ondemand",
+        blockedByLoginOnly: false,
+        blockedByFsk: false,
+        geoblocked: false,
+        availableTo: "2099-01-01T00:00:00Z",
+        mediaCollection: {
+          embedded: {
+            meta: { ovLanguageCode },
+            streams: [{ kind: "main", media: [mediaEntry] }],
+          },
+        },
+      },
+    ],
+  });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const target = String(input);
+      if (target.includes("/page-gateway/")) return Response.json(currentPage);
+      rangeCalls++;
+      return mp4RangeResponse(mp4Buffer, init!);
+    })
+  );
+
+  // 1. Matched progressive MP4 with audios: [] and missing dimensions on ctv-videos.daserste.de
+  //    resolves audioLanguage + dimensions via MP4 probe, WITHOUT synthesizing ard_media evidence.
+  currentPage = buildSingleEntryPage({
+    url: probeableGatewayUrl,
+    mimeType: "video/mp4",
+    audios: [],
+  });
+  const undeclaredItem: ApiResultItem = {
+    ...item,
+    url_video_hd: probeableUrl,
+    url_video: "",
+    url_video_low: "",
+  };
+
+  const enrichFacts = await ardSource.enrich(undeclaredItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(enrichFacts).toMatchObject({
+    sourceModule: "ard",
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+    signLanguage: false,
+    clearSpeech: false,
+    width: 1920,
+    height: 1080,
+    videoDimensions: [{ url: probeableUrl, width: 1920, height: 1080 }],
+  });
+  expect(enrichFacts?.sourceAudioEvidence).toBeUndefined();
+  expect(rangeCalls).toBeGreaterThanOrEqual(1);
+
+  rangeCalls = 0;
+  const expanded = await ardSource.enrichRenditions!(undeclaredItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(expanded).toHaveLength(1);
+  expect(expanded![0]).toMatchObject({
+    audioLanguage: "de",
+    originalVersion: false,
+    sourceVideoDimensions: [{ url: probeableUrl, width: 1920, height: 1080 }],
+  });
+  expect(expanded![0].sourceAudioEvidence).toBeUndefined();
+  expect(rangeCalls).toBeGreaterThanOrEqual(1);
+
+  // verifySourceAudio remains strictly tied to Page-Gateway declarations (rejects audios: []).
+  await expect(
+    verifySourceAudio(
+      {
+        provider: "ard_media",
+        videoId: id,
+        language: "de",
+        mediaIdentity: mediaSourceIdentity(probeableUrl),
+      },
+      probeableUrl,
+      new HttpRequestBudget()
+    )
+  ).rejects.toThrow("Source evidence mismatch");
+
+  // 2. audios: [{ kind: "standard", languageCode: "und" }] preserves Page-Gateway dims and probes audio.
+  rangeCalls = 0;
+  currentPage = buildSingleEntryPage({
+    url: probeableUrl,
+    mimeType: "video/mp4",
+    audios: [{ kind: "standard", languageCode: "und" }],
+    maxHResolutionPx: 1280,
+    maxVResolutionPx: 720,
+  });
+  const undFacts = await ardSource.enrich(undeclaredItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(undFacts).toMatchObject({
+    audioLanguage: "de",
+    width: 1280,
+    height: 720,
+  });
+  expect(undFacts?.sourceAudioEvidence).toBeUndefined();
+  expect(rangeCalls).toBeGreaterThanOrEqual(1);
+
+  // 3. audios: [{ kind: "standard", languageCode: "unknown" }] with ovLanguageCode="eng" + eng MP4 -> OV.
+  rangeCalls = 0;
+  mp4Buffer = mp4En;
+  currentPage = buildSingleEntryPage(
+    {
+      url: probeableUrl,
+      mimeType: "video/mp4",
+      audios: [{ kind: "standard", languageCode: "unknown" }],
+    },
+    "eng"
+  );
+  const ovFacts = await ardSource.enrich(undeclaredItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(ovFacts).toMatchObject({
+    audioLanguage: "en",
+    originalVersion: true,
+    width: 1920,
+    height: 1080,
+  });
+  expect(ovFacts?.sourceAudioEvidence).toBeUndefined();
+  mp4Buffer = mp4De;
+
+  // 4. Mixed deu + fra audios on ctv-videos.daserste.de stay strictly fail-closed with 0 MP4 probes
+  //    across enrich, enrichRenditions, AND batch enrichSourceAudio (no fallback to genericSource).
+  rangeCalls = 0;
+  currentPage = buildSingleEntryPage({
+    url: mixedUrl,
+    mimeType: "video/mp4",
+    audios: [
+      { kind: "standard", languageCode: "deu" },
+      { kind: "standard", languageCode: "fra" },
+    ],
+  });
+  const mixedItem: ApiResultItem = {
+    ...item,
+    url_video_hd: mixedUrl,
+    url_video: "",
+    url_video_low: "",
+  };
+  const mixedFacts = await ardSource.enrich(mixedItem, { budget: new HttpRequestBudget(6, 5_000) });
+  expect(mixedFacts?.audioLanguage).toBeNull();
+  expect(mixedFacts?.sourceAudioEvidence).toBeUndefined();
+  const mixedExpanded = await ardSource.enrichRenditions!(mixedItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(mixedExpanded).toHaveLength(1);
+  expect(mixedExpanded![0].audioLanguage).toBeUndefined();
+  expect(mixedExpanded![0].sourceAudioEvidence).toBeUndefined();
+  const mixedBatch = (await enrichSourceAudio([mixedItem], new HttpRequestBudget(6, 5_000))).get(
+    mixedItem
+  )!;
+  expect(mixedBatch).toHaveLength(1);
+  expect(mixedBatch[0].audioLanguage).toBeUndefined();
+  expect(mixedBatch[0].sourceAudioEvidence).toBeUndefined();
+  expect(rangeCalls).toBe(0);
+
+  // 5. Non-standard kinds with und, mul, and non-probeable RBB host with audios: [] never probe.
+  for (const [targetUrl, audios] of [
+    [adUndUrl, [{ kind: "audio-description", languageCode: "und" }]],
+    [signUndUrl, [{ kind: "sign-language", languageCode: "und" }]],
+    [mulUrl, [{ kind: "standard", languageCode: "mul" }]],
+    [nonProbeableUrl, []],
+  ] as const) {
+    rangeCalls = 0;
+    currentPage = buildSingleEntryPage({
+      url: targetUrl,
+      mimeType: "video/mp4",
+      audios: [...audios],
+    });
+    const candidate: ApiResultItem = {
+      ...item,
+      url_video_hd: targetUrl,
+      url_video: "",
+      url_video_low: "",
+    };
+    const facts = await ardSource.enrich(candidate, { budget: new HttpRequestBudget(6, 5_000) });
+    expect(facts?.audioLanguage).toBeNull();
+    expect(facts?.sourceAudioEvidence).toBeUndefined();
+    expect(rangeCalls).toBe(0);
+  }
+
+  // 6. Undeclared MP4 probe omits undeclared false track-kind flags on enrichRenditions so
+  //    title-based AD / Clear-Speech / OV filters remain active, and never attaches an OV MP4 track
+  //    even when extractArdOriginalAudioTrack yields a valid foreign OV MP4 track.
+  rangeCalls = 0;
+  const buildUndeclaredWithOvPage = (ovLanguageCode: string | null) => ({
+    widgets: [
+      {
+        id,
+        type: "player_ondemand",
+        blockedByLoginOnly: false,
+        blockedByFsk: false,
+        geoblocked: false,
+        availableTo: "2099-01-01T00:00:00Z",
+        mediaCollection: {
+          embedded: {
+            meta: { ovLanguageCode },
+            streams: [
+              {
+                kind: "main",
+                media: [
+                  {
+                    url: probeableGatewayUrl,
+                    mimeType: "video/mp4",
+                    audios: [],
+                  },
+                  {
+                    url: "https://ctv-videos.daserste.de/synthetic/doku-ov-360.mp4",
+                    mimeType: "video/mp4",
+                    audios: [{ kind: "standard", languageCode: "fra" }],
+                    maxHResolutionPx: 640,
+                    maxVResolutionPx: 360,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+  currentPage = buildUndeclaredWithOvPage("fra");
+  const adTitledItem: ApiResultItem = {
+    ...undeclaredItem,
+    title: "Synthetic Film (Audiodeskription)",
+  };
+  const clearTitledItem: ApiResultItem = {
+    ...undeclaredItem,
+    title: "Synthetic Film (Klare Sprache)",
+  };
+  const ovTitledItem: ApiResultItem = {
+    ...undeclaredItem,
+    title: "Synthetic Film (Originalversion)",
+  };
+  const adExpanded = (await ardSource.enrichRenditions!(adTitledItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  }))!;
+  expect(adExpanded).toHaveLength(1);
+  expect(adExpanded[0].audioLanguage).toBe("de");
+  expect(adExpanded[0].audioDescription).toBeUndefined();
+  expect(adExpanded[0].clearSpeech).toBeUndefined();
+  expect(adExpanded[0].sourceAudioTracks).toBeUndefined();
+  expect(selectLanguageVariants(adExpanded, DEFAULT_LANGUAGE_POLICY)).toEqual([]);
+
+  const clearExpanded = (await ardSource.enrichRenditions!(clearTitledItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  }))!;
+  expect(clearExpanded[0].clearSpeech).toBeUndefined();
+  expect(clearExpanded[0].sourceAudioTracks).toBeUndefined();
+  expect(
+    selectLanguageVariants(clearExpanded, { ...DEFAULT_LANGUAGE_POLICY, includeClearSpeech: false })
+  ).toEqual([]);
+
+  currentPage = buildUndeclaredWithOvPage(null);
+  mp4Buffer = mp4En;
+  const ovExpanded = (await ardSource.enrichRenditions!(ovTitledItem, {
+    budget: new HttpRequestBudget(6, 5_000),
+  }))!;
+  mp4Buffer = mp4De;
+  expect(ovExpanded[0].audioLanguage).toBe("en");
+  expect(ovExpanded[0].originalVersion).toBeUndefined();
+  expect(selectLanguageVariants(ovExpanded, DEFAULT_LANGUAGE_POLICY)).toEqual([]);
+  expect(
+    selectLanguageVariants(ovExpanded, { ...DEFAULT_LANGUAGE_POLICY, includeOriginalAudio: true })
+  ).toHaveLength(1);
+
+  // 7. Tight HttpRequestBudget(1, 5_000) consumed by Page-Gateway short-circuits MP4 probing cleanly
+  //    (0 Range calls) while preserving declared Page-Gateway dimensions.
+  rangeCalls = 0;
+  currentPage = buildSingleEntryPage({
+    url: probeableUrl,
+    mimeType: "video/mp4",
+    audios: [],
+    maxHResolutionPx: 1280,
+    maxVResolutionPx: 720,
+  });
+  const tightFacts = await ardSource.enrich(undeclaredItem, {
+    budget: new HttpRequestBudget(1, 5_000),
+  });
+  expect(tightFacts).toMatchObject({
+    audioLanguage: null,
+    width: 1280,
+    height: 720,
+  });
+  expect(rangeCalls).toBe(0);
+
+  // 8. HLS .m3u8 URL with audios: [] (even on a probeable host) never invokes MP4 Range probing.
+  const hlsOnProbeableHost = "https://ctv-videos.daserste.de/synthetic/master.m3u8";
+  rangeCalls = 0;
+  currentPage = buildSingleEntryPage({
+    url: hlsOnProbeableHost,
+    mimeType: "application/vnd.apple.mpegurl",
+    audios: [],
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const target = String(input);
+      if (target.includes("/page-gateway/")) return Response.json(currentPage);
+      if (target.endsWith(".m3u8")) return new Response("not-found", { status: 404 });
+      rangeCalls++;
+      return new Response("unexpected", { status: 500 });
+    })
+  );
+  const hlsFacts = await ardSource.enrich(
+    { ...item, url_video_hd: hlsOnProbeableHost, url_video: "", url_video_low: "" },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(hlsFacts?.audioLanguage).toBeNull();
+  expect(rangeCalls).toBe(0);
 });

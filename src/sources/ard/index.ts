@@ -1,16 +1,12 @@
-import { z } from "zod";
-import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
-import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
-import {
-  sourceInstant,
-  sourceAvailabilityState,
-  type SourceAvailability,
-} from "@/lib/content-dates";
+import type { SourceAvailability } from "@/lib/content-dates";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
+import { isProbeableMp4, probeMp4MediaFacts, type Mp4MediaFacts } from "@/lib/mp4-audio-language";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
 import type {
   ResolvedStream,
+  SourceAudioTrack,
   SourceEnrichmentContext,
   SourceFacts,
   SourceModule,
@@ -21,188 +17,37 @@ import {
   ardDimensions,
   ardEdition,
   ardSubtitleLanguageCodes,
+  classifyArdAudio,
   extractArdOriginalAudioTrack,
-  extractArdSubtitles,
   fallbackArdCatalogueSubtitle,
   hasArdHlsHint,
   isArdHlsMediaEntry,
   isArdHlsUrl,
+  isArdOriginalVersion,
   isArdProgressiveMp4,
+  matchArdMediaEntries,
   mergeArdAudioTracks,
   mergeArdSubtitleTracks,
-  normalizeArdLanguage,
+  type ArdAudioClassification,
+  type ArdEdition,
 } from "./media";
 import { resolveArdHls, type ArdHlsResolution } from "./hls";
+import { ardVideoId, getArdSource, type ArdMedia } from "./page-gateway";
 
-export { ardEdition, isArdHlsMediaEntry, isArdHlsUrl, isArdProgressiveMp4 } from "./media";
-
-/** Extract exact ARD Mediathek item ID (base64url-encoded crid://) from website URL. */
-export function ardVideoId(website: string): string | null {
-  try {
-    const url = new URL(website);
-    if (
-      url.protocol !== "https:" ||
-      url.hostname !== "www.ardmediathek.de" ||
-      url.port ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      return null;
-    if (!url.pathname.startsWith("/video/")) return null;
-    const id = url.pathname.split("/").filter(Boolean).at(-1);
-    if (!id || !/^[A-Za-z0-9_-]{16,2048}$/.test(id)) return null;
-    const decoded = Buffer.from(id, "base64url").toString("utf8");
-    return decoded.startsWith("crid://") && Buffer.from(decoded).toString("base64url") === id
-      ? id
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-const mediaSchema = z.object({
-  url: z.string().max(16_384),
-  mimeType: z.string(),
-  audios: z
-    .array(z.object({ languageCode: z.string().max(35), kind: z.string().max(64) }))
-    .max(16)
-    .default([]),
-  maxHResolutionPx: z.unknown().optional(),
-  maxVResolutionPx: z.unknown().optional(),
-});
-
-const subtitleSourceSchema = z.object({
-  kind: z.string().max(64).nullish(),
-  url: z.string().max(16_384),
-});
-
-const subtitleSchema = z.object({
-  kind: z.string().max(64).nullish(),
-  languageCode: z.string().max(35).nullish(),
-  sources: z.array(subtitleSourceSchema).max(16).default([]),
-});
-
-export type ArdMedia = z.infer<typeof mediaSchema> & { originalLanguage: string | null };
-
-// Tolerant schema: availableTo, mediaCollection and block flags may be null/missing without crashing.
-const widgetSchema = z.object({
-  id: z.string().max(2048),
-  type: z.literal("player_ondemand"),
-  blockedByLoginOnly: z.boolean().nullish(),
-  blockedByFsk: z.boolean().nullish(),
-  geoblocked: z.boolean().nullish(),
-  availableTo: z.string().nullish(),
-  mediaCollection: z
-    .object({
-      embedded: z
-        .object({
-          meta: z.object({ ovLanguageCode: z.string().max(35).nullish() }).nullish(),
-          subtitles: z.array(subtitleSchema).max(32).default([]),
-          streams: z
-            .array(
-              z.object({
-                kind: z.string().max(64).nullish(),
-                media: z.array(mediaSchema).max(200).default([]),
-              })
-            )
-            .max(16)
-            .default([]),
-        })
-        .nullish(),
-    })
-    .nullish(),
-});
-
-export interface ArdSourceData {
-  media: ArdMedia[];
-  subtitleTracks: SourceSubtitleTrack[];
-  availability: SourceAvailability;
-  availableUntil: Date | null;
-}
-
-/** Query ARD Page-Gateway tolerantly (handles availableTo: null, mediaCollection: null, block flags). */
-export async function getArdSource(
-  id: string,
-  budget: HttpRequestBudget,
-  signal?: AbortSignal
-): Promise<ArdSourceData | null> {
-  if (ardVideoId(`https://www.ardmediathek.de/video/${id}`) !== id)
-    throw new Error("Invalid source identity");
-  const response = await fetchWithRetry(
-    `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`,
-    { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0 }
-  );
-  if (response.status === 404 || response.status === 410) {
-    void response.body?.cancel().catch(() => {});
-    return null;
-  }
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new Error("Source evidence unavailable");
-  }
-  const page = z
-    .object({ widgets: z.array(z.unknown()).max(64) })
-    .safeParse(await readBoundedProviderJson(response, budget.deadlineAt, 1024 * 1024, signal));
-  if (!page.success) return null;
-
-  const players = page.data.widgets.filter(
-    (widget) =>
-      widget && typeof widget === "object" && Reflect.get(widget, "type") === "player_ondemand"
-  );
-  if (players.length !== 1) return null;
-
-  const parsed = widgetSchema.safeParse(players[0]);
-  if (!parsed.success) return null;
-  const player = parsed.data;
-  if (player.id !== id || player.blockedByLoginOnly || player.blockedByFsk || player.geoblocked)
-    return null;
-  if (!player.mediaCollection?.embedded) return null;
-
-  const until = sourceInstant(player.availableTo);
-  const originalLanguage = normalizeArdLanguage(
-    player.mediaCollection.embedded.meta?.ovLanguageCode
-  );
-  const media = player.mediaCollection.embedded.streams
-    .filter((stream) => stream.kind === "main")
-    .flatMap((stream) => stream.media)
-    .map((entry) => ({ ...entry, originalLanguage }));
-  const subtitleTracks = extractArdSubtitles(player.mediaCollection.embedded.subtitles);
-
-  return {
-    media,
-    subtitleTracks,
-    availableUntil: until !== null ? new Date(until * 1000) : null,
-    availability:
-      until === null || !media.length
-        ? { state: "unknown" }
-        : {
-            state: "declared_rights",
-            provenance: "ard_player",
-            checkedAt: Date.now() / 1000,
-            beginsAt: null,
-            endsAt: until,
-            urls: [...new Set(media.map((entry) => entry.url))],
-          },
-  };
-}
-
-export async function getArdMedia(
-  id: string,
-  budget: HttpRequestBudget,
-  signal?: AbortSignal
-): Promise<ArdMedia[]> {
-  const source = await getArdSource(id, budget, signal);
-  return (
-    source?.media.filter((entry) =>
-      ["unknown", "rights_current"].includes(
-        sourceAvailabilityState(source.availability, entry.url)
-      )
-    ) ?? []
-  );
-}
+export {
+  ardEdition,
+  isArdHlsMediaEntry,
+  isArdHlsUrl,
+  isArdProgressiveMp4,
+  matchArdMediaEntries,
+} from "./media";
+export {
+  ardVideoId,
+  getArdMedia,
+  getArdSource,
+  type ArdMedia,
+  type ArdSourceData,
+} from "./page-gateway";
 
 async function tryInspectDeclaredHls(
   media: ArdMedia[],
@@ -211,7 +56,10 @@ async function tryInspectDeclaredHls(
   signal?: AbortSignal
 ): Promise<ArdHlsResolution | null> {
   if (!isArdHlsUrl(url)) return null;
-  if (!media.some((entry) => entry.url === url && isArdHlsMediaEntry(entry))) return null;
+  if (signal?.aborted || budget.remainingAttempts <= 0 || Date.now() >= budget.deadlineAt) {
+    return null;
+  }
+  if (!matchArdMediaEntries(media, url).some((entry) => isArdHlsMediaEntry(entry))) return null;
   try {
     return await resolveArdHls(url, budget, signal);
   } catch (error) {
@@ -222,18 +70,79 @@ async function tryInspectDeclaredHls(
   }
 }
 
-function mergeArdEditionAndHls(
-  edition: ReturnType<typeof ardEdition>,
-  hlsFacts: ArdHlsResolution | null
+/**
+ * Bounded MP4 header fallback exclusively for matched progressive MP4s whose Page-Gateway
+ * entry lacks audio declarations (`undeclared_mp4`) on an allowlisted `isProbeableMp4` host.
+ * Conflicting, mixed-language, or sign-language entries never fall back to header probing.
+ */
+async function tryProbeUndeclaredMp4(
+  classified: ArdAudioClassification,
+  url: string,
+  includeDimensions: boolean,
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+): Promise<Mp4MediaFacts | null> {
+  if (classified.status !== "undeclared_mp4") return null;
+  if (!isArdProgressiveMp4(url) || !isProbeableMp4(url)) return null;
+  if (signal?.aborted || budget.remainingAttempts <= 0 || Date.now() >= budget.deadlineAt) {
+    return null;
+  }
+  try {
+    return await probeMp4MediaFacts(url, budget, includeDimensions, undefined, signal);
+  } catch (error) {
+    logger.warn("ARD", "MP4 header probe fallback failed; keeping Page-Gateway facts", {
+      ...describeError(error),
+    });
+    return null;
+  }
+}
+
+/**
+ * Bind declared Page-Gateway availability to the verified matched Filmliste slot URL(s)
+ * so rotated query tokens evaluate `rights_current` / `expired` accurately without exceeding
+ * the 200-URL cap or exposing unmatched URLs.
+ */
+function buildEffectiveArdAvailability(
+  availability: SourceAvailability,
+  matchedUrls: string[],
+  singleSlotOnly = false
+): SourceAvailability {
+  if (availability.state !== "declared_rights" || matchedUrls.length === 0) return availability;
+  const deduped = singleSlotOnly
+    ? [...new Set(matchedUrls)]
+    : [...new Set([...matchedUrls, ...availability.urls])].slice(0, 200);
+  return { ...availability, urls: deduped };
+}
+
+function mergeArdFacts(
+  classified: ArdAudioClassification,
+  hlsFacts: ArdHlsResolution | null,
+  mp4Facts: Mp4MediaFacts | null
 ) {
-  const audioLanguage = edition?.audioLanguage ?? hlsFacts?.language ?? null;
-  const originalVersion = edition?.originalVersion ?? hlsFacts?.originalVersion ?? false;
+  const edition = classified.status === "declared" ? classified.edition : null;
+  const hasDeclaredTrackKind = edition !== null || hlsFacts !== null;
+  const audioLanguage =
+    edition?.audioLanguage ?? hlsFacts?.language ?? mp4Facts?.audioLanguage ?? null;
+  const hasDeclaredOriginalVersion =
+    hasDeclaredTrackKind ||
+    (classified.status === "undeclared_mp4" &&
+      classified.originalLanguage !== null &&
+      mp4Facts?.audioLanguage != null);
+  const originalVersion =
+    edition?.originalVersion ??
+    hlsFacts?.originalVersion ??
+    (classified.status === "undeclared_mp4" && mp4Facts?.audioLanguage
+      ? isArdOriginalVersion(classified.originalLanguage, mp4Facts.audioLanguage)
+      : false);
   const audioDescription = edition?.audioDescription ?? hlsFacts?.audioDescription ?? false;
   const signLanguage = hlsFacts?.signLanguage ?? false;
   const clearSpeech = edition?.clearSpeech ?? hlsFacts?.clearSpeech ?? false;
   const hasEditionInfo =
     edition !== null || audioLanguage !== null || audioDescription || signLanguage || clearSpeech;
   return {
+    edition,
+    hasDeclaredTrackKind,
+    hasDeclaredOriginalVersion,
     audioLanguage,
     originalVersion,
     audioDescription,
@@ -243,19 +152,71 @@ function mergeArdEditionAndHls(
   };
 }
 
+/**
+ * Emit `ard_media` evidence only from an unambiguous ARD Page-Gateway declaration
+ * (`edition?.audioLanguage === "de"`), never synthesized from MP4 header probing alone.
+ */
 function buildArdAudioEvidence(
   id: string,
   url: string,
-  audioLanguage: string | null,
-  audioDescription: boolean,
+  edition: ArdEdition | null,
   signLanguage: boolean
 ) {
-  if (audioLanguage !== "de" || audioDescription || signLanguage) return undefined;
+  if (edition?.audioLanguage !== "de" || edition.audioDescription || signLanguage) return undefined;
   return {
     provider: "ard_media" as const,
     videoId: id,
     language: "de",
     mediaIdentity: mediaSourceIdentity(url),
+  };
+}
+
+async function resolveArdSlotFacts(
+  id: string,
+  media: ArdMedia[],
+  url: string,
+  subtitleTracks: SourceSubtitleTrack[],
+  ovAudioTrack: SourceAudioTrack | null,
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+) {
+  const classified = classifyArdAudio(media, url);
+  const declaredDim = ardDimensions(media, url);
+  const hlsFacts = await tryInspectDeclaredHls(media, url, budget, signal);
+  const mp4Facts = await tryProbeUndeclaredMp4(
+    classified,
+    url,
+    declaredDim === null,
+    budget,
+    signal
+  );
+  const merged = mergeArdFacts(classified, hlsFacts, mp4Facts);
+  const effectiveDim =
+    declaredDim ??
+    (hlsFacts?.width && hlsFacts?.height
+      ? { width: hlsFacts.width, height: hlsFacts.height }
+      : (mp4Facts?.videoDimensions ?? null));
+  const subtitleLanguages = ardSubtitleLanguageCodes(
+    subtitleTracks,
+    hlsFacts?.subtitleLanguages ?? []
+  );
+  const audioEvidence = buildArdAudioEvidence(id, url, merged.edition, merged.signLanguage);
+  // Only attach an OV MP4 dual-audio track when Page-Gateway or HLS explicitly proved track kind
+  // (never on an undeclared MP4 probe whose title could still denote AD or Clear Speech).
+  const audioTracks = mergeArdAudioTracks(
+    hlsFacts?.audioTracks,
+    merged.hasDeclaredTrackKind ? ovAudioTrack : null,
+    url,
+    merged
+  );
+  return {
+    classified,
+    ...merged,
+    effectiveDim,
+    bandwidthBps: hlsFacts?.bandwidthBps,
+    subtitleLanguages,
+    audioEvidence,
+    audioTracks,
   };
 }
 
@@ -276,13 +237,24 @@ export const ardSource: SourceModule = {
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
     const primaryUrl =
       urls.find((url) => ardEdition(source.media, url) !== null) ??
-      urls.find((url) => source.media.some((entry) => entry.url === url)) ??
+      urls.find((url) => matchArdMediaEntries(source.media, url).length > 0) ??
       urls[0];
     if (!primaryUrl) return null;
 
-    const edition = ardEdition(source.media, primaryUrl);
-    const hlsFacts = await tryInspectDeclaredHls(source.media, primaryUrl, budget, ctx.signal);
-    const merged = mergeArdEditionAndHls(edition, hlsFacts);
+    const subtitleTracks = mergeArdSubtitleTracks(
+      source.subtitleTracks,
+      fallbackArdCatalogueSubtitle(item)
+    );
+    const ovAudioTrack = extractArdOriginalAudioTrack(source.media);
+    const slot = await resolveArdSlotFacts(
+      id,
+      source.media,
+      primaryUrl,
+      subtitleTracks,
+      ovAudioTrack,
+      budget,
+      ctx.signal
+    );
 
     const videoDimensions = urls
       .map((url) => {
@@ -290,61 +262,41 @@ export const ardSource: SourceModule = {
         return dim ? { url, ...dim } : null;
       })
       .filter((entry): entry is { url: string; width: number; height: number } => entry !== null);
-    if (
-      hlsFacts?.width &&
-      hlsFacts?.height &&
-      !videoDimensions.some((entry) => entry.url === primaryUrl)
-    ) {
-      videoDimensions.push({ url: primaryUrl, width: hlsFacts.width, height: hlsFacts.height });
+    if (slot.effectiveDim && !videoDimensions.some((entry) => entry.url === primaryUrl)) {
+      videoDimensions.push({ url: primaryUrl, ...slot.effectiveDim });
     }
-
     const primaryDim = videoDimensions.find((d) => d.url === primaryUrl) ?? videoDimensions[0];
-    const subtitleTracks = mergeArdSubtitleTracks(
-      source.subtitleTracks,
-      fallbackArdCatalogueSubtitle(item)
+
+    const matchedSlotUrls = urls.filter(
+      (url) => matchArdMediaEntries(source.media, url).length > 0
     );
-    const subtitleLanguages = ardSubtitleLanguageCodes(
-      subtitleTracks,
-      hlsFacts?.subtitleLanguages ?? []
-    );
-    const audioEvidence = buildArdAudioEvidence(
-      id,
-      primaryUrl,
-      merged.audioLanguage,
-      merged.audioDescription,
-      merged.signLanguage
-    );
-    const audioTracks = mergeArdAudioTracks(
-      hlsFacts?.audioTracks,
-      extractArdOriginalAudioTrack(source.media),
-      primaryUrl,
-      merged
+    const effectiveAvailability = buildEffectiveArdAvailability(
+      source.availability,
+      matchedSlotUrls
     );
 
     const extraPayload: Record<string, unknown> = {};
-    if (hlsFacts?.bandwidthBps && hlsFacts.bandwidthBps > 0) {
-      extraPayload.bandwidthBps = hlsFacts.bandwidthBps;
-    }
+    if (slot.bandwidthBps && slot.bandwidthBps > 0) extraPayload.bandwidthBps = slot.bandwidthBps;
     if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
-    if (audioTracks.length > 0) extraPayload.audioTracks = audioTracks;
+    if (slot.audioTracks.length > 0) extraPayload.audioTracks = slot.audioTracks;
 
     return {
       sourceModule: "ard",
-      audioLanguage: merged.audioLanguage,
-      ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
-      ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+      audioLanguage: slot.audioLanguage,
+      ...(slot.subtitleLanguages[0] ? { subtitleLanguage: slot.subtitleLanguages[0] } : {}),
+      ...(slot.subtitleLanguages.length > 0 ? { subtitleLanguages: slot.subtitleLanguages } : {}),
       ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
-      ...(audioTracks.length > 0 ? { audioTracks } : {}),
-      originalVersion: merged.originalVersion,
-      audioDescription: merged.audioDescription,
-      signLanguage: merged.signLanguage,
-      clearSpeech: merged.clearSpeech,
+      ...(slot.audioTracks.length > 0 ? { audioTracks: slot.audioTracks } : {}),
+      originalVersion: slot.originalVersion,
+      audioDescription: slot.audioDescription,
+      signLanguage: slot.signLanguage,
+      clearSpeech: slot.clearSpeech,
       width: primaryDim?.width ?? null,
       height: primaryDim?.height ?? null,
       videoDimensions,
       availableUntil: source.availableUntil,
-      sourceAvailability: source.availability,
-      ...(audioEvidence ? { sourceAudioEvidence: audioEvidence } : {}),
+      sourceAvailability: effectiveAvailability,
+      ...(slot.audioEvidence ? { sourceAudioEvidence: slot.audioEvidence } : {}),
       ...(Object.keys(extraPayload).length > 0 ? { extraJson: JSON.stringify(extraPayload) } : {}),
       status: "ok",
     };
@@ -368,60 +320,69 @@ export const ardSource: SourceModule = {
     );
     const ovAudioTrack = extractArdOriginalAudioTrack(source.media);
     const output: ApiResultItem[] = [];
+    const conflictFallbacks: ApiResultItem[] = [];
     for (const slot of slots) {
       const url = item[slot];
       if (!url || !isSupportedSlot(url)) continue;
-      if (!source.media.some((entry) => entry.url === url)) continue;
+      if (!matchArdMediaEntries(source.media, url).length) continue;
 
-      const edition = ardEdition(source.media, url);
-      const declaredDim = ardDimensions(source.media, url);
-      const hlsFacts = await tryInspectDeclaredHls(source.media, url, budget, ctx.signal);
-      const merged = mergeArdEditionAndHls(edition, hlsFacts);
-
-      const effectiveDim =
-        declaredDim ??
-        (hlsFacts?.width && hlsFacts?.height
-          ? { width: hlsFacts.width, height: hlsFacts.height }
-          : null);
-      if (!merged.hasEditionInfo && !effectiveDim && !hlsFacts?.bandwidthBps) continue;
-
-      const subtitleLanguages = ardSubtitleLanguageCodes(
-        subtitleTracks,
-        hlsFacts?.subtitleLanguages ?? []
-      );
-      const audioEvidence = buildArdAudioEvidence(
+      const resolved = await resolveArdSlotFacts(
         id,
+        source.media,
         url,
-        merged.audioLanguage,
-        merged.audioDescription,
-        merged.signLanguage
+        subtitleTracks,
+        ovAudioTrack,
+        budget,
+        ctx.signal
       );
-      const audioTracks = mergeArdAudioTracks(hlsFacts?.audioTracks, ovAudioTrack, url, merged);
-      output.push({
+      const slotBase: ApiResultItem = {
         ...item,
         url_video_hd: slot === "url_video_hd" ? url : "",
         url_video: slot === "url_video" ? url : "",
         url_video_low: slot === "url_video_low" ? url : "",
-        ...(merged.hasEditionInfo
+        sourceAvailability: buildEffectiveArdAvailability(source.availability, [url], true),
+      };
+      if (!resolved.hasEditionInfo && !resolved.effectiveDim && !resolved.bandwidthBps) {
+        // Keep matched Page-Gateway conflicts fail-closed without falling through to generic MP4 probing.
+        if (resolved.classified.status === "conflict") conflictFallbacks.push(slotBase);
+        continue;
+      }
+
+      output.push({
+        ...slotBase,
+        ...(resolved.hasEditionInfo
           ? {
-              ...(merged.audioLanguage !== null ? { audioLanguage: merged.audioLanguage } : {}),
-              originalVersion: merged.originalVersion,
-              audioDescription: merged.audioDescription,
-              ...(merged.signLanguage ? { signLanguage: true } : {}),
-              clearSpeech: merged.clearSpeech,
-              ...(audioEvidence ? { sourceAudioEvidence: audioEvidence } : {}),
+              ...(resolved.audioLanguage !== null ? { audioLanguage: resolved.audioLanguage } : {}),
+              // Omit undeclared false track-kind flags so title-based AD/Clear-Speech/OV detection
+              // in classifyLanguageEdition stays active (matching warm DB hydration).
+              ...(resolved.hasDeclaredOriginalVersion || resolved.originalVersion
+                ? { originalVersion: resolved.originalVersion }
+                : {}),
+              ...(resolved.hasDeclaredTrackKind || resolved.audioDescription
+                ? { audioDescription: resolved.audioDescription }
+                : {}),
+              ...(resolved.signLanguage ? { signLanguage: true } : {}),
+              ...(resolved.hasDeclaredTrackKind || resolved.clearSpeech
+                ? { clearSpeech: resolved.clearSpeech }
+                : {}),
+              ...(resolved.audioEvidence ? { sourceAudioEvidence: resolved.audioEvidence } : {}),
             }
           : {}),
-        ...(effectiveDim ? { sourceVideoDimensions: [{ url, ...effectiveDim }] } : {}),
-        ...(hlsFacts?.bandwidthBps ? { bandwidthBps: hlsFacts.bandwidthBps } : {}),
-        ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
-        ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+        ...(resolved.effectiveDim
+          ? { sourceVideoDimensions: [{ url, ...resolved.effectiveDim }] }
+          : {}),
+        ...(resolved.bandwidthBps ? { bandwidthBps: resolved.bandwidthBps } : {}),
+        ...(resolved.subtitleLanguages[0]
+          ? { subtitleLanguage: resolved.subtitleLanguages[0] }
+          : {}),
+        ...(resolved.subtitleLanguages.length > 0
+          ? { subtitleLanguages: resolved.subtitleLanguages }
+          : {}),
         ...(subtitleTracks.length > 0 ? { sourceSubtitleTracks: subtitleTracks } : {}),
-        ...(audioTracks.length > 0 ? { sourceAudioTracks: audioTracks } : {}),
-        sourceAvailability: source.availability,
+        ...(resolved.audioTracks.length > 0 ? { sourceAudioTracks: resolved.audioTracks } : {}),
       });
     }
-    return output.length ? output : null;
+    return output.length ? output : conflictFallbacks.length ? conflictFallbacks : null;
   },
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
     const hashHeight = getStreamHeight(url);

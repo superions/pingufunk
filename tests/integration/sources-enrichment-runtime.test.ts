@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ApiResultItem } from "../../src/types";
+import { mp4RangeResponse, syntheticMp4 } from "../fixtures/mp4";
 import { selectedTestBackends } from "./backend-selection";
 
 const pgUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
@@ -43,6 +44,19 @@ for (const provider of selectedTestBackends()) {
     const ardSubEbutt = "https://api.ardmediathek.de/subtitle/synthetic/persist-de.xml";
     const ardHlsId = Buffer.from("crid://ard.de/synthetic/persist-hls").toString("base64url");
     const ardHlsUrl = "https://br-hls.ard-mcdn.de/synthetic/persist-master.m3u8";
+    const ardTokenId = Buffer.from("crid://ard.de/synthetic/persist-token").toString("base64url");
+    const ardTokenFilmlisteUrl =
+      "https://cdn-storage.br.de/synthetic/rotated-token-1080.mp4?edition=standard&token=filmliste-v1";
+    const ardTokenGatewayUrl =
+      "https://cdn-storage.br.de/synthetic/rotated-token-1080.mp4?edition=standard&token=gateway-v2";
+    const ardMp4FallbackId = Buffer.from("crid://ard.de/synthetic/persist-mp4-fallback").toString(
+      "base64url"
+    );
+    const ardMp4FallbackUrl =
+      "https://ctv-videos.daserste.de/synthetic/undeclared-1080.mp4?token=filmliste-v1";
+    const ardMp4FallbackGatewayUrl =
+      "https://ctv-videos.daserste.de/synthetic/undeclared-1080.mp4?token=gateway-v2";
+    const ardMp4FallbackBytes = syntheticMp4(1920, 1080, ["deu"]);
     const ardHlsMaster = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://br-hls.ard-mcdn.de/synthetic/de.m3u8"
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="Originalton",URI="https://br-hls.ard-mcdn.de/synthetic/en.m3u8"
@@ -50,15 +64,86 @@ for (const provider of selectedTestBackends()) {
 https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
 `;
     let apiCalls = 0;
+    let mp4RangeCalls = 0;
 
     vi.stubGlobal(
       "fetch",
-      vi.fn<typeof globalThis.fetch>(async (input) => {
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
         const href = String(input);
         if (href === ardHlsUrl) {
           return new Response(ardHlsMaster, { status: 200 });
         }
+        if (href.startsWith("https://ctv-videos.daserste.de/synthetic/undeclared-1080.mp4")) {
+          mp4RangeCalls++;
+          return mp4RangeResponse(ardMp4FallbackBytes, init!);
+        }
         apiCalls++;
+        if (href.includes(ardTokenId)) {
+          return Response.json({
+            widgets: [
+              {
+                id: ardTokenId,
+                type: "player_ondemand",
+                blockedByLoginOnly: false,
+                blockedByFsk: false,
+                geoblocked: false,
+                availableTo: "2099-04-01T00:00:00Z",
+                mediaCollection: {
+                  embedded: {
+                    meta: { ovLanguageCode: "deu" },
+                    subtitles: [],
+                    streams: [
+                      {
+                        kind: "main",
+                        media: [
+                          {
+                            url: ardTokenGatewayUrl,
+                            mimeType: "video/mp4",
+                            audios: [{ kind: "standard", languageCode: "deu" }],
+                            maxHResolutionPx: 1920,
+                            maxVResolutionPx: 1080,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          });
+        }
+        if (href.includes(ardMp4FallbackId)) {
+          return Response.json({
+            widgets: [
+              {
+                id: ardMp4FallbackId,
+                type: "player_ondemand",
+                blockedByLoginOnly: false,
+                blockedByFsk: false,
+                geoblocked: false,
+                availableTo: "2099-05-01T00:00:00Z",
+                mediaCollection: {
+                  embedded: {
+                    meta: { ovLanguageCode: "deu" },
+                    subtitles: [],
+                    streams: [
+                      {
+                        kind: "main",
+                        media: [
+                          {
+                            url: ardMp4FallbackGatewayUrl,
+                            mimeType: "video/mp4",
+                            audios: [],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          });
+        }
         if (href.includes(ardHlsId)) {
           return Response.json({
             widgets: [
@@ -235,6 +320,86 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
         width: 1920,
         height: 1080,
       });
+
+      // 2c. O2.3: ARD rotated query-token match and undeclared ctv-videos.daserste.de MP4 fallback
+      //     both persist cleanly into SourceEnrichment and serve warm with 0 API / 0 Range calls.
+      const { getStoredEnrichment: readStoredArd } =
+        await import("../../src/sources/enrichment-store");
+      const ardTokenItem: ApiResultItem = {
+        ...item,
+        url_website: `https://www.ardmediathek.de/video/${ardTokenId}`,
+        url_video_hd: ardTokenFilmlisteUrl,
+        url_video: "",
+        url_video_low: "",
+      };
+      const ardMp4FallbackItem: ApiResultItem = {
+        ...item,
+        channel: "ARD",
+        url_website: `https://www.ardmediathek.de/video/${ardMp4FallbackId}`,
+        url_video_hd: ardMp4FallbackUrl,
+        url_video: "",
+        url_video_low: "",
+      };
+      const o23Batch = await enrichSourceAudio([ardTokenItem, ardMp4FallbackItem]);
+      expect(o23Batch.get(ardTokenItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        sourceVideoDimensions: [{ url: ardTokenFilmlisteUrl, width: 1920, height: 1080 }],
+        sourceAudioEvidence: {
+          provider: "ard_media",
+          videoId: ardTokenId,
+          language: "de",
+          mediaIdentity: mediaSourceIdentity(ardTokenFilmlisteUrl),
+        },
+      });
+      expect(o23Batch.get(ardMp4FallbackItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        sourceVideoDimensions: [{ url: ardMp4FallbackUrl, width: 1920, height: 1080 }],
+      });
+      expect(o23Batch.get(ardMp4FallbackItem)![0].sourceAudioEvidence).toBeUndefined();
+      expect(mp4RangeCalls).toBe(1);
+
+      const storedTokenRow = await readStoredArd(ardTokenFilmlisteUrl);
+      expect(storedTokenRow).toMatchObject({
+        sourceModule: "ard",
+        audioLanguage: "de",
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      });
+      const storedFallbackRow = await readStoredArd(ardMp4FallbackUrl);
+      expect(storedFallbackRow).toMatchObject({
+        sourceModule: "ard",
+        audioLanguage: "de",
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      });
+      expect(storedFallbackRow?.availableUntil?.toISOString()).toBe("2099-05-01T00:00:00.000Z");
+
+      const callsAfterO23 = apiCalls;
+      clearEnrichmentMemoryState();
+      const warmTokenItem: ApiResultItem = {
+        ...ardTokenItem,
+        url_video_hd:
+          "https://cdn-storage.br.de/synthetic/rotated-token-1080.mp4?edition=standard&token=filmliste-v3",
+      };
+      const warmFallbackItem: ApiResultItem = {
+        ...ardMp4FallbackItem,
+        url_video_hd:
+          "https://ctv-videos.daserste.de/synthetic/undeclared-1080.mp4?token=filmliste-v3",
+      };
+      const warmO23 = await enrichSourceAudio([warmTokenItem, warmFallbackItem]);
+      expect(apiCalls).toBe(callsAfterO23);
+      expect(mp4RangeCalls).toBe(1);
+      expect(warmO23.get(warmTokenItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        sourceVideoDimensions: [{ url: warmTokenItem.url_video_hd, width: 1920, height: 1080 }],
+      });
+      expect(warmO23.get(warmFallbackItem)![0]).toMatchObject({
+        audioLanguage: "de",
+        sourceVideoDimensions: [{ url: warmFallbackItem.url_video_hd, width: 1920, height: 1080 }],
+      });
+
       const apiCallsAfterArdHls = apiCalls;
 
       // 3. Read-only mode (PINGUFUNK_WRITES_ENABLED=0) reads warm rows cleanly without DB write errors

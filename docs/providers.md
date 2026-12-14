@@ -16,12 +16,23 @@ Treffer unberührt weiterlaufen.
 1. **`src/sources/ard/`:** ARD Page-Gateway-API für den gesamten ARD-Verbund
    (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE …). Tolerantes Parsing
    (`availableTo: null`, `mediaCollection: null`, Block-Flags ohne Crash), keine
-   CDN-Host-Allowlists, klare Trennung von Standard, Audiodeskription und Klarer
-   Sprache (`origLang=de` wird nicht als `OV` markiert), strukturierte
-   Page-Gateway-Untertitel (`webvtt`/`ebutt`, HoH/SDH-Kennzeichnung, dedupliziert
-   mit `url_subtitle`-Fallback), deterministische Auswahl der kleinsten
-   Standard-OV-MP4-Rendition (`SourceAudioTrack`, niemals AD/KS/DGS) für
-   verlustfreies Single-Pass-Dual-Audio-MKV (`download.includeOriginalAudio`)
+   CDN-Host-Allowlists, `stableUrlIdentity`-basiertes URL-Matching
+   (`matchArdMediaEntries`: erst exakter URL-Treffer, bei Miss Abgleich über
+   `stableUrlIdentity` gegen rotierte Query-Tokens bei weiterhin strikter
+   Trennung unbekannter Selektoren wie `&audio=other` und Fail-Closed bei
+   widersprüchlichen Editionen/Maßen), klare Trennung von Standard,
+   Audiodeskription und Klarer Sprache (`origLang=de` wird nicht als `OV`
+   markiert), gezielter MP4-Header-Fallback (`probeMp4MediaFacts`) ausschließlich
+   für gematchte progressive MP4s mit fehlender Page-Gateway-Audiodeklaration
+   (`audios: []` oder `und`/`unknown`) auf allowlist-geprüften
+   `isProbeableMp4`-Hosts (z. B. `ctv-videos.daserste.de`, ohne Lockerung der
+   Host-Allowlist; gemischte Tonspuren, `mul`/`zxx`, `sign-language` und
+   blockierte Streams bleiben strikt fail-closed und `ard_media`-`sourceAudioEvidence`
+   bleibt ausschließlich an eindeutige Page-Gateway-Deklarationen gekoppelt),
+   strukturierte Page-Gateway-Untertitel (`webvtt`/`ebutt`, HoH/SDH-Kennzeichnung,
+   dedupliziert mit `url_subtitle`-Fallback), deterministische Auswahl der
+   kleinsten Standard-OV-MP4-Rendition (`SourceAudioTrack`, niemals AD/KS/DGS)
+   für verlustfreies Single-Pass-Dual-Audio-MKV (`download.includeOriginalAudio`)
    sowie schlanker HLS-Fallback über den gemeinsamen
    RFC-8216-Parser (`src/lib/hls-manifest.ts`) inkl. `supportsStreaming`,
    `resolveStream` und `verifySourceAudio`-Unterstützung für verifizierte ARD-HLS-URLs.
