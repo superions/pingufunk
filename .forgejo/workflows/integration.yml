@@ -12,6 +12,7 @@ on:
           - arr
           - media
           - database
+          - canary
 
 concurrency:
   group: pingufunk-integration-${{ github.ref }}
@@ -19,6 +20,7 @@ concurrency:
 
 jobs:
   container:
+    if: inputs.suite != 'canary'
     runs-on: [self-hosted, linux, x64, ci-build]
     timeout-minutes: 20
     env:
@@ -112,3 +114,24 @@ jobs:
           for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
             if docker image inspect "$image" >/dev/null 2>&1; then docker image rm "$image"; fi
           done
+
+  # Manual broadcaster contract canary only; never scheduled or coupled to container/release builds.
+  canary:
+    if: inputs.suite == 'canary'
+    runs-on: [self-hosted, linux, x64, ci-build]
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+
+      - name: Verify Node.js and Yarn toolchain
+        run: bash scripts/tooling/verify-toolchain.sh
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Run manual broadcaster contract canary
+        run: ./scripts/pf canary-sources

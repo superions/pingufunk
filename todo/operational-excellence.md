@@ -749,7 +749,7 @@ optionalen Canary erkennen.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **O4.4 — Manueller Sender-Contract-Canary (`./scripts/pf canary-sources`) & optionale CI-Dispatch-Option.**
+- [x] **O4.4 — Manueller Sender-Contract-Canary (`./scripts/pf canary-sources`) & optionale CI-Dispatch-Option.**
 
   - **Voraussetzung:** keine (sofort unabhängig startbar; profitiert von `O1.3`
     und `O2.3`).

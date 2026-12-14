@@ -89,10 +89,37 @@ if (
   );
 }
 
+if (ciContent.includes("canary-sources")) {
+  errors.push(".forgejo/workflows/ci.yml: must never run manual canary-sources in standard CI");
+}
+
 const integContent = readFileSync(path.join(workflowsDir, "integration.yml"), "utf8");
 if (!integContent.includes("bash scripts/run-integration-suites.sh")) {
   errors.push(
     ".forgejo/workflows/integration.yml: must run parallel suites via scripts/run-integration-suites.sh"
+  );
+}
+if (!/options:\s*\n(?:\s+-\s+\S+\n)*\s+-\s+canary\b/.test(integContent)) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: workflow_dispatch suite options must include canary"
+  );
+}
+if (!/container:\s*\n\s+if:\s+inputs\.suite != 'canary'/.test(integContent)) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: container job must guard against canary with if: inputs.suite != 'canary'"
+  );
+}
+if (
+  !/canary:\s*\n\s+if:\s+inputs\.suite == 'canary'/.test(integContent) ||
+  !integContent.includes("./scripts/pf canary-sources")
+) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: must define lightweight canary job gated on inputs.suite == 'canary' running ./scripts/pf canary-sources"
+  );
+}
+if (/^\s*schedule:/m.test(integContent)) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: must not activate an unauthorized schedule cron trigger"
   );
 }
 

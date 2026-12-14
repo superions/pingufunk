@@ -140,3 +140,23 @@ Treffer unberührt weiterlaufen.
   reine Lesekopie. Sonarr/Radarr bleiben alleinige _Source of Truth_.
 - **Regelsätze (`data/rulesets.json` & `GeneratedRuleset`):** Bundled Rulesets
   sind mit dem Image gepinnt; optionale externe Updates erfordern Opt-in.
+
+### Manueller Sender-Contract-Canary (`./scripts/pf canary-sources`)
+
+- **Zweck & Isolation:** Prüft bei Bedarf manuell, ob die echten Sendermodule
+  (`ard`, `zdf`, `3sat`, `arte`, `srf`, `orf`) weiterhin Sprache (`audioLanguage`)
+  und verifizierte Videomaße (`width × height`) aus öffentlichen Stichproben
+  extrahieren. Der reine Evaluator `src/sources/canary.ts` akzeptiert
+  Stichproben strikt per Dependency Injection (0 `@/lib/mediathek-client`-Importe
+  unter `src/sources/**`, 0 DB-Writes via `PINGUFUNK_WRITES_ENABLED=0`,
+  secret-freie Ausgabe ohne URLs/Tokens/Header).
+- **Aufruf:**
+  `./scripts/pf canary-sources [--source ard|zdf|3sat|arte|srf|orf] [--fixture <pfad.json>] [--strict] [--json]`
+  Ohne `--fixture` ermittelt ausschließlich der CLI-Wrapper
+  `scripts/tooling/canary-sources.mjs` je einen aktuellen öffentlichen Eintrag
+  (`>= 30 Min`) pro gewähltem Sender; mit `--fixture` läuft die Prüfung 100 %
+  offline gegen lokale JSON-Fixtures. Exit-Code `0` bei `pass` (ohne `--strict`
+  auch `degraded`), `1` bei `fail` (mit `--strict` auch bei `degraded`).
+- **Kein CI-Blocker:** Läuft niemals in `./scripts/pf check`, `--tier fast`,
+  `--tier contract` oder `ci.yml`, sondern nur lokal manuell oder per
+  `workflow_dispatch` (`suite=canary`) in `.forgejo/workflows/integration.yml`.

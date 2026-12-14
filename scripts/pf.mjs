@@ -18,13 +18,20 @@ Commands:
   guard               Run legacy tooling guard
   test [args]         Run Pingufunk domain test matrix (scripts/test/run.mjs)
   vitest [args]       Run scoped Vitest 5 diagnostic wrapper (scripts/test/run-vitest.mjs)
+  canary-sources      Run manual broadcaster contract canary (--source, --fixture, --strict, --json)
   db:migrate [args]   Run database migrations via scripts/database-migrate.mjs
   db:generate         Regenerate SQLite and PostgreSQL Prisma 7 clients and DMMF snapshots
   dev [args]          Start development server via application-entrypoint.mjs
   start [args]        Start production server via application-entrypoint.mjs
 `;
 
-async function runNodeScript(scriptRelPath, args = [], timeoutMs = 300_000, nodeFlags = []) {
+async function runNodeScript(
+  scriptRelPath,
+  args = [],
+  timeoutMs = 300_000,
+  nodeFlags = [],
+  extraEnv = {}
+) {
   const result = await runWithProcessTreeTimeout(
     process.execPath,
     [...nodeFlags, resolve(REPO_ROOT, scriptRelPath), ...args],
@@ -33,6 +40,7 @@ async function runNodeScript(scriptRelPath, args = [], timeoutMs = 300_000, node
       env: {
         ...process.env,
         NEXT_TELEMETRY_DISABLED: "1",
+        ...extraEnv,
       },
       stdio: "inherit",
       timeoutMs,
@@ -137,6 +145,21 @@ switch (command) {
 
   case "test":
     process.exit(await runNodeScript("scripts/test/run.mjs", restArgs, 1_800_000));
+
+  case "canary-sources":
+    process.exit(
+      await runNodeScript(
+        "scripts/tooling/canary-sources.mjs",
+        restArgs,
+        120_000,
+        [
+          "--disable-warning=MODULE_TYPELESS_PACKAGE_JSON",
+          "--import",
+          resolve(REPO_ROOT, "tests/fixtures/node-ts-alias-hook.mjs"),
+        ],
+        { PINGUFUNK_WRITES_ENABLED: "0" }
+      )
+    );
 
   default:
     console.error(`pf: unknown command "${command}"\n`);

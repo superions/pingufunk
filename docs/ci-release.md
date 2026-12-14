@@ -59,11 +59,15 @@ baut auf `alpine:3.25` entkoppelt von Node-Patch-Releases und `builder` erbt
 Die ausführlichen nativen Arr-, Qualitäts-, Cold-Search-, TLS-PostgreSQL-18- und
 SQLite-Container-Prüfungen laufen im manuell startbaren Workflow
 `Pingufunk extended integration` (`.forgejo/workflows/integration.yml`) mit
-wählbarem `suite`-Filter (`all`, `arr`, `media`, `database`) über einen
+wählbarem `suite`-Filter (`all`, `arr`, `media`, `database`, `canary`) über einen
 4-Slot-Parallel-Runner (`scripts/run-integration-suites.sh`): alle 8
 Rendition-/Audio-/TBA-/Konflikt-Varianten laufen auf einem gemeinsamen Arr-Stack
 ohne Cooldown-Wartezeit (`scripts/rendition-quality-arr-smoke.mjs`), und die
 DB- sowie Arr-Smokes laufen parallel (~2–3 Min komplett statt >25 Min seriell).
+Die optionale `canary`-Stufe führt ohne Docker-Build oder Arr-Images rein
+manuell `./scripts/pf canary-sources` gegen die Sender-Module aus (blockiert
+niemals `ci.yml` oder Releases; ein automatischer `schedule`-Cron ist bewusst
+nicht aktiviert und bedarf einer ausdrücklichen Nutzerfreigabe).
 
 Nach erfolgreichem Lauf eines aktuellen `main`-Commits führt die CI zwei Schritte
 aus:
