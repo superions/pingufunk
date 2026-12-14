@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
 import type { ApiResultItem } from "@/types";
 import { ardSource, ardEdition, getArdSource } from "./ard";
 import {
@@ -10,6 +10,7 @@ import {
   arteHlsAudioMetadata,
 } from "./arte";
 import { enrichSourceAudio, clearEnrichmentMemoryState, getProvidersOverview } from "./registry";
+import { isInNegativeCooldown, urlIdentityHash } from "./enrichment-store";
 import { genericSource } from "./generic";
 import { srfSource } from "./srf";
 import type { SourceModule } from "./types";
@@ -49,6 +50,8 @@ beforeEach(() => {
 
 afterEach(() => {
   clearEnrichmentMemoryState();
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
 });
 
@@ -613,4 +616,417 @@ it("isolates per-item HTTP request budgets across concurrent workers and skips r
   expect(timeoutResult.get(slowItem)).toEqual([slowItem]);
   expect(fallbackFetchSpy).not.toHaveBeenCalled();
   expect(elapsedMs).toBeLessThan(200);
+});
+
+it("enforces max 2 concurrent YouTube enrichments, applies 10s YouTube vs 4s HTTP defaults, and caps by parentBudget.deadlineAt", async () => {
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+
+  // 1. Concurrency cap: max 2 concurrent YouTube subprocess enrichments even when caller asks for 5.
+  let activeYt = 0;
+  let peakYt = 0;
+  const seenTimeouts: number[] = [];
+  const ytModule: SourceModule = {
+    id: "youtube",
+    name: "YouTube",
+    description: "",
+    matches: (item) => item.sourceProviderId === "youtube" || Boolean(item.sourceRef),
+    async enrich(_item, ctx) {
+      activeYt++;
+      peakYt = Math.max(peakYt, activeYt);
+      if (ctx.timeoutMs !== undefined) seenTimeouts.push(ctx.timeoutMs);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return {
+          sourceModule: "youtube",
+          audioLanguage: "de",
+          originalVersion: false,
+          audioDescription: false,
+          signLanguage: false,
+          clearSpeech: false,
+          width: 1920,
+          height: 1080,
+          status: "ok",
+        };
+      } finally {
+        activeYt--;
+      }
+    },
+  };
+
+  const ytItems = Array.from({ length: 5 }, (_, i) =>
+    makeItem({
+      channel: "YouTube",
+      sourceProviderId: "youtube",
+      url_website: `https://www.youtube.com/watch?v=semCap0000${i}`,
+      url_video: `https://www.youtube.com/watch?v=semCap0000${i}`,
+    })
+  );
+  const semResult = await enrichSourceAudio(ytItems, new HttpRequestBudget(10, 15_000), {
+    concurrency: 5,
+    modules: [ytModule],
+  });
+  expect(peakYt).toBe(2);
+  for (const item of ytItems) {
+    expect(semResult.get(item)?.[0]).toMatchObject({ audioLanguage: "de" });
+  }
+  expect(seenTimeouts).toHaveLength(5);
+  for (const timeout of seenTimeouts) {
+    expect(timeout).toBeGreaterThanOrEqual(9_000);
+    expect(timeout).toBeLessThanOrEqual(10_000);
+  }
+
+  // 1b. Cross-caller semaphore sharing via globalThis Symbol.for + waiter abort/deadline expiry
+  //     must never leak permits.
+  expect(
+    (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.youtube-enrichment-semaphore.v1")]
+  ).toBeDefined();
+  peakYt = 0;
+  activeYt = 0;
+  const crossA = ytItems.slice(0, 2).map((item, idx) => ({
+    ...item,
+    url_website: `https://www.youtube.com/watch?v=crossA0000${idx}`,
+    url_video: `https://www.youtube.com/watch?v=crossA0000${idx}`,
+  }));
+  const crossB = ytItems.slice(0, 2).map((item, idx) => ({
+    ...item,
+    url_website: `https://www.youtube.com/watch?v=crossB0000${idx}`,
+    url_video: `https://www.youtube.com/watch?v=crossB0000${idx}`,
+  }));
+  await Promise.all([
+    enrichSourceAudio(crossA, new HttpRequestBudget(10, 15_000), {
+      concurrency: 2,
+      modules: [ytModule],
+    }),
+    enrichSourceAudio(crossB, new HttpRequestBudget(10, 15_000), {
+      concurrency: 2,
+      modules: [ytModule],
+    }),
+  ]);
+  expect(peakYt).toBe(2);
+
+  // Hold both permits while two queued waiters exit via AbortSignal and short parent deadline,
+  // then confirm both permits are cleanly released for subsequent calls.
+  let enteredHolders = 0;
+  let notifyBothHeld!: () => void;
+  const bothHeld = new Promise<void>((resolve) => {
+    notifyBothHeld = resolve;
+  });
+  let releaseHolders!: () => void;
+  const holdGate = new Promise<void>((resolve) => {
+    releaseHolders = resolve;
+  });
+  const blockingYtModule: SourceModule = {
+    ...ytModule,
+    async enrich() {
+      enteredHolders++;
+      if (enteredHolders === 2) notifyBothHeld();
+      await holdGate;
+      return {
+        sourceModule: "youtube",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+      };
+    },
+  };
+  const holderItems = [0, 1].map((idx) =>
+    makeItem({
+      channel: "YouTube",
+      sourceProviderId: "youtube",
+      url_website: `https://www.youtube.com/watch?v=hold000000${idx}`,
+      url_video: `https://www.youtube.com/watch?v=hold000000${idx}`,
+    })
+  );
+  const waiterAbortItem = makeItem({
+    channel: "YouTube",
+    sourceProviderId: "youtube",
+    url_website: "https://www.youtube.com/watch?v=waitAbort01",
+    url_video: "https://www.youtube.com/watch?v=waitAbort01",
+  });
+  const waiterDeadlineItem = makeItem({
+    channel: "YouTube",
+    sourceProviderId: "youtube",
+    url_website: "https://www.youtube.com/watch?v=waitDeadl01",
+    url_video: "https://www.youtube.com/watch?v=waitDeadl01",
+  });
+  const holderPromise = enrichSourceAudio(holderItems, new HttpRequestBudget(10, 15_000), {
+    concurrency: 2,
+    modules: [blockingYtModule],
+  });
+  await bothHeld;
+  const abortCtrl = new AbortController();
+  const abortWaiter = enrichSourceAudio([waiterAbortItem], new HttpRequestBudget(4, 15_000), {
+    signal: abortCtrl.signal,
+    modules: [blockingYtModule],
+  });
+  const deadlineWaiter = enrichSourceAudio([waiterDeadlineItem], new HttpRequestBudget(4, 25), {
+    modules: [blockingYtModule],
+  });
+  // Yield briefly so abortWaiter enters the semaphore's waiters queue before aborting.
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  abortCtrl.abort();
+  const [abortedMap, deadlineMap] = await Promise.all([abortWaiter, deadlineWaiter]);
+  expect(abortedMap.get(waiterAbortItem)).toEqual([waiterAbortItem]);
+  expect(deadlineMap.get(waiterDeadlineItem)).toEqual([waiterDeadlineItem]);
+  releaseHolders();
+  await holderPromise;
+
+  peakYt = 0;
+  activeYt = 0;
+  const afterItems = [0, 1].map((idx) =>
+    makeItem({
+      channel: "YouTube",
+      sourceProviderId: "youtube",
+      url_website: `https://www.youtube.com/watch?v=afterLeak0${idx}`,
+      url_video: `https://www.youtube.com/watch?v=afterLeak0${idx}`,
+    })
+  );
+  const afterMap = await enrichSourceAudio(afterItems, new HttpRequestBudget(10, 15_000), {
+    concurrency: 2,
+    modules: [ytModule],
+  });
+  expect(peakYt).toBe(2);
+  for (const item of afterItems) {
+    expect(afterMap.get(item)?.[0]).toMatchObject({ audioLanguage: "de" });
+  }
+
+  // 1c. Unclipped FetchBudgetError from a primary module must not trigger genericSource fallback.
+  const genericFetchSpy = vi.spyOn(globalThis, "fetch");
+  const budgetErrItem = makeItem({
+    channel: "ZDF",
+    url_website: "https://www.zdf.de/video/budget-err-no-fallback",
+    url_video: "https://nrodlzdf-a.akamaihd.net/none/budget-err-no-fallback.mp4",
+  });
+  const budgetErrMod: SourceModule = {
+    id: "zdf",
+    name: "ZDF",
+    description: "",
+    matches: (item) => item === budgetErrItem,
+    async enrich() {
+      throw new FetchBudgetError();
+    },
+  };
+  const budgetErrResult = await enrichSourceAudio(
+    [budgetErrItem],
+    new HttpRequestBudget(24, 15_000),
+    { modules: [budgetErrMod] }
+  );
+  expect(budgetErrResult.get(budgetErrItem)).toEqual([budgetErrItem]);
+  expect(genericFetchSpy).not.toHaveBeenCalled();
+  genericFetchSpy.mockRestore();
+
+  // 2. Default timeout profile (4s HTTP vs 10s YouTube) and strict cap by parentBudget.deadlineAt.
+  vi.useFakeTimers();
+  let httpTimeoutSeen = 0;
+  let ytTimeoutSeen = 0;
+  let httpAborted = false;
+  let ytAborted = false;
+
+  const hangingHttpModule: SourceModule = {
+    id: "zdf",
+    name: "ZDF",
+    description: "",
+    matches: (item) => item.channel === "ZDF",
+    async enrich(_item, ctx) {
+      httpTimeoutSeen = ctx.timeoutMs ?? 0;
+      await new Promise<never>((_resolve, reject) => {
+        ctx.signal?.addEventListener(
+          "abort",
+          () => {
+            httpAborted = true;
+            reject(new Error("Aborted"));
+          },
+          { once: true }
+        );
+      });
+      return null;
+    },
+  };
+  const hangingYtModule: SourceModule = {
+    id: "youtube",
+    name: "YouTube",
+    description: "",
+    matches: (item) => item.sourceProviderId === "youtube",
+    async enrich(_item, ctx) {
+      ytTimeoutSeen = ctx.timeoutMs ?? 0;
+      await new Promise<never>((_resolve, reject) => {
+        ctx.signal?.addEventListener(
+          "abort",
+          () => {
+            ytAborted = true;
+            reject(new Error("Aborted"));
+          },
+          { once: true }
+        );
+      });
+      return null;
+    },
+  };
+
+  const httpItem = makeItem({
+    channel: "ZDF",
+    url_video: "https://cdn.zdf.example/profile-http-timeout.mp4",
+  });
+  const ytItem = makeItem({
+    channel: "YouTube",
+    sourceProviderId: "youtube",
+    url_website: "https://www.youtube.com/watch?v=profileYt10s",
+    url_video: "https://www.youtube.com/watch?v=profileYt10s",
+  });
+
+  const mixedPromise = enrichSourceAudio([httpItem, ytItem], new HttpRequestBudget(10, 15_000), {
+    modules: [hangingHttpModule, hangingYtModule],
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect(httpTimeoutSeen).toBe(4_000);
+  expect(ytTimeoutSeen).toBe(10_000);
+  expect(httpAborted).toBe(true);
+  expect(ytAborted).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(6_000);
+  expect(ytAborted).toBe(true);
+  await mixedPromise;
+
+  // 3. Tighter parentBudget.deadlineAt strictly caps YouTube's 10s default without negative cooldown.
+  let cappedTimeoutSeen = 0;
+  let cappedAborted = false;
+  const cappedYtItem = makeItem({
+    channel: "YouTube",
+    sourceProviderId: "youtube",
+    url_website: "https://www.youtube.com/watch?v=cappedParent6s",
+    url_video: "https://www.youtube.com/watch?v=cappedParent6s",
+  });
+  const cappedYtMod: SourceModule = {
+    ...hangingYtModule,
+    async enrich(_item, ctx) {
+      cappedTimeoutSeen = ctx.timeoutMs ?? 0;
+      await new Promise<never>((_resolve, reject) => {
+        ctx.signal?.addEventListener(
+          "abort",
+          () => {
+            cappedAborted = true;
+            reject(new Error("Aborted"));
+          },
+          { once: true }
+        );
+      });
+      return null;
+    },
+  };
+  const cappedPromise = enrichSourceAudio([cappedYtItem], new HttpRequestBudget(10, 6_000), {
+    modules: [cappedYtMod],
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(6_000);
+  const cappedResult = await cappedPromise;
+  expect(cappedTimeoutSeen).toBe(6_000);
+  expect(cappedAborted).toBe(true);
+  expect(cappedResult.get(cappedYtItem)).toEqual([cappedYtItem]);
+  expect(isInNegativeCooldown(urlIdentityHash(cappedYtItem.url_video))).toBe(false);
+});
+
+it("leaves items neutral without negative cooldown when parent budget is already exhausted or clipped", async () => {
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+  vi.useFakeTimers();
+
+  let enrichCalls = 0;
+  const healthyMod: SourceModule = {
+    id: "zdf",
+    name: "HealthyZdf",
+    description: "",
+    matches: () => true,
+    async enrich() {
+      enrichCalls++;
+      return {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      };
+    },
+  };
+  const hangingMod: SourceModule = {
+    id: "zdf",
+    name: "HangingZdf",
+    description: "",
+    matches: () => true,
+    async enrich(_item, ctx) {
+      await new Promise<never>((_resolve, reject) => {
+        ctx.signal?.addEventListener("abort", () => reject(new Error("Aborted")), { once: true });
+      });
+      return null;
+    },
+  };
+
+  // A. Expired parent budget deadline leaves item neutral, runs 0 calls, and sets no cooldown.
+  const expiredItem = makeItem({
+    channel: "ZDF",
+    url_video: "https://cdn.zdf.example/expired-parent-budget.mp4",
+  });
+  const expiredBudget = new HttpRequestBudget(10, 1_000);
+  await vi.advanceTimersByTimeAsync(1_500);
+  const expiredRes = await enrichSourceAudio([expiredItem], expiredBudget, {
+    modules: [healthyMod],
+  });
+  expect(expiredRes.get(expiredItem)).toEqual([expiredItem]);
+  expect(enrichCalls).toBe(0);
+  expect(isInNegativeCooldown(urlIdentityHash(expiredItem.url_video))).toBe(false);
+
+  // Immediate retry with a fresh budget succeeds because no negative cooldown was set.
+  const retriedRes = await enrichSourceAudio([expiredItem], new HttpRequestBudget(10, 10_000), {
+    modules: [healthyMod],
+  });
+  expect(retriedRes.get(expiredItem)?.[0]).toMatchObject({ audioLanguage: "de" });
+  expect(enrichCalls).toBe(1);
+
+  // B. Parent budget with 0 remaining attempts also stays neutral without negative cooldown.
+  const depletedItem = makeItem({
+    channel: "ZDF",
+    url_video: "https://cdn.zdf.example/depleted-attempts-budget.mp4",
+  });
+  const depletedBudget = new HttpRequestBudget(1, 10_000);
+  depletedBudget.takeAttempt();
+  const depletedRes = await enrichSourceAudio([depletedItem], depletedBudget, {
+    modules: [healthyMod],
+  });
+  expect(depletedRes.get(depletedItem)).toEqual([depletedItem]);
+  expect(enrichCalls).toBe(1);
+  expect(isInNegativeCooldown(urlIdentityHash(depletedItem.url_video))).toBe(false);
+
+  // C. Parent deadline clipping a 4s HTTP item down to 500ms does NOT mark negative cooldown.
+  const clippedItem = makeItem({
+    channel: "ZDF",
+    url_video: "https://cdn.zdf.example/clipped-parent-budget.mp4",
+  });
+  const clippedPromise = enrichSourceAudio([clippedItem], new HttpRequestBudget(10, 500), {
+    modules: [hangingMod],
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(500);
+  const clippedRes = await clippedPromise;
+  expect(clippedRes.get(clippedItem)).toEqual([clippedItem]);
+  expect(isInNegativeCooldown(urlIdentityHash(clippedItem.url_video))).toBe(false);
+
+  // D. Control case: genuine full 4s source timeout under ample parent budget DOES set cooldown.
+  const genuineSlowItem = makeItem({
+    channel: "ZDF",
+    url_video: "https://cdn.zdf.example/genuine-4s-timeout.mp4",
+  });
+  const genuinePromise = enrichSourceAudio([genuineSlowItem], new HttpRequestBudget(10, 15_000), {
+    modules: [hangingMod],
+  });
+  await vi.advanceTimersByTimeAsync(0);
+  await vi.advanceTimersByTimeAsync(4_000);
+  const genuineRes = await genuinePromise;
+  expect(genuineRes.get(genuineSlowItem)).toEqual([genuineSlowItem]);
+  expect(isInNegativeCooldown(urlIdentityHash(genuineSlowItem.url_video))).toBe(true);
 });

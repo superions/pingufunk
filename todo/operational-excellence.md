@@ -298,7 +298,7 @@ Stabilitäts- und Vollständigkeitslücken ursächlich beheben (ZDF-Warmup-
 Deadline-Abrisse im Enrichment-Worker, YouTube-`yt-dlp`-Timeout-Kaskaden bei
 Live-Suchen, 105 ARD-Einträge mit `audioLanguage: null`).
 
-- [ ] **O2.1 — Hintergrund-Enrichment-Worker Chunking & Quellen-Firewall-Profil schärfen.**
+- [x] **O2.1 — Hintergrund-Enrichment-Worker Chunking & Quellen-Firewall-Profil schärfen.**
 
   - **Voraussetzung:** `O1.1` (Hook-Registrierung in
     `startEnrichmentWorker`/`stopEnrichmentWorker`).

@@ -1,0 +1,510 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { CatalogueEntry, CatalogueStore } from "@/catalogue/types";
+import type { InventoryEpisodeSnapshot, InventorySeriesSnapshot } from "@/inventory/types";
+import { logger } from "@/lib/logger";
+import {
+  clearEnrichmentMemoryState,
+  isInNegativeCooldown,
+  urlIdentityHash,
+} from "@/sources/enrichment-store";
+import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "@/sources/types";
+import type { ApiResultItem } from "@/types";
+
+interface ObservedChunkCall {
+  size: number;
+  hasYoutube: boolean;
+  hasMediathek: boolean;
+  concurrency?: number;
+  timeoutMs?: number;
+  budgetAttempts?: number;
+  budgetRemainingMs?: number;
+}
+
+const hoisted = vi.hoisted(() => {
+  const defaultOkFacts = (sourceModule: "zdf" | "youtube"): SourceFacts => ({
+    sourceModule,
+    audioLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+    signLanguage: false,
+    clearSpeech: false,
+    width: 1920,
+    height: 1080,
+    status: "ok",
+  });
+
+  const state = {
+    chunkCalls: [] as ObservedChunkCall[],
+    onAfterChunk: null as ((callIndex: number, call: ObservedChunkCall) => void) | null,
+    zdfHandler: async (
+      _item: ApiResultItem,
+      _ctx: SourceEnrichmentContext
+    ): Promise<SourceFacts | null> => defaultOkFacts("zdf"),
+    youtubeHandler: async (
+      _item: ApiResultItem,
+      _ctx: SourceEnrichmentContext
+    ): Promise<SourceFacts | null> => defaultOkFacts("youtube"),
+    wantedEpisodes: [] as Array<{
+      series: Omit<InventorySeriesSnapshot, "episodes">;
+      episode: InventoryEpisodeSnapshot;
+    }>,
+    cachedHashes: new Set<string>(),
+  };
+
+  const zdfModule: SourceModule = {
+    id: "zdf",
+    name: "ZDF Synthetic",
+    description: "",
+    matches: (item) => item.channel === "ZDF",
+    enrich: (item, ctx) => state.zdfHandler(item, ctx),
+  };
+
+  const youtubeModule: SourceModule = {
+    id: "youtube",
+    name: "YouTube Synthetic",
+    description: "",
+    matches: (item) => item.sourceProviderId === "youtube" || Boolean(item.sourceRef),
+    enrich: (item, ctx) => state.youtubeHandler(item, ctx),
+  };
+
+  const modules: readonly SourceModule[] = [youtubeModule, zdfModule];
+
+  return { state, defaultOkFacts, modules, zdfModule, youtubeModule };
+});
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    sourceEnrichment: {
+      findMany: async (args?: { where?: { urlHash?: { in?: string[] } } }) =>
+        (args?.where?.urlHash?.in ?? [])
+          .filter((hash) => hoisted.state.cachedHashes.has(hash))
+          .map((urlHash) => ({
+            urlHash,
+            sourceModule: "zdf",
+            audioLanguage: "de",
+            subtitleLanguage: null,
+            subtitleLanguagesJson: null,
+            originalVersion: false,
+            audioDescription: false,
+            signLanguage: false,
+            clearSpeech: false,
+            width: 1920,
+            height: 1080,
+            availableUntil: null,
+            extraJson: null,
+            status: "ok",
+            enrichedAt: new Date(),
+            expiresAt: new Date(Date.now() + 3_600_000),
+          })),
+      upsert: async () => ({}),
+    },
+  },
+}));
+
+vi.mock("@/lib/settings", () => ({
+  getSetting: async () => null,
+}));
+
+vi.mock("@/inventory/store", () => ({
+  listWantedArrEpisodes: async () => hoisted.state.wantedEpisodes,
+  listArrMovieSnapshots: async () => [],
+}));
+
+vi.mock("@/sources/modules", () => ({
+  sourceModules: hoisted.modules,
+  getSourceModule: (id: string) =>
+    hoisted.modules.find((mod) => mod.id === id) ?? hoisted.zdfModule,
+  selectSourceModule: (item: ApiResultItem) =>
+    hoisted.modules.find((mod) => mod.matches(item)) ?? hoisted.zdfModule,
+}));
+
+vi.mock("@/sources/registry", async () => {
+  const actual = await vi.importActual<typeof import("@/sources/registry")>("@/sources/registry");
+  return {
+    ...actual,
+    enrichSourceAudio: async (...args: Parameters<typeof actual.enrichSourceAudio>) => {
+      const [items, budget, options] = args;
+      const call: ObservedChunkCall = {
+        size: items.length,
+        hasYoutube: items.some(
+          (item) => item.sourceProviderId === "youtube" || Boolean(item.sourceRef)
+        ),
+        hasMediathek: items.some((item) => item.sourceProviderId !== "youtube" && !item.sourceRef),
+        concurrency: options?.concurrency,
+        timeoutMs: options?.timeoutMs,
+        budgetAttempts: budget?.remainingAttempts,
+        budgetRemainingMs: budget ? Math.round(budget.deadlineAt - Date.now()) : undefined,
+      };
+      const callIndex = hoisted.state.chunkCalls.length;
+      hoisted.state.chunkCalls.push(call);
+      const result = await actual.enrichSourceAudio(...args);
+      hoisted.state.onAfterChunk?.(callIndex, call);
+      return result;
+    },
+  };
+});
+
+import {
+  drainDemandQueue,
+  enqueueDemandEnrichment,
+  getEnrichmentWorkerStatus,
+  startEnrichmentWorker,
+  stopEnrichmentWorker,
+  warmWantedInventoryEnrichment,
+} from "./enrichment-worker";
+
+function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        reject(new Error("Aborted"));
+      },
+      { once: true }
+    );
+  });
+}
+
+function makeCatalogueEntry(index: number): CatalogueEntry {
+  return {
+    id: `cat-zdf-${index}`,
+    channel: "ZDF",
+    topic: "Terra X",
+    title: `Folge ${index}`,
+    description: "",
+    duration: 2700,
+    size: 500,
+    broadcastAt: 1_700_000_000 + index,
+    catalogueUpdatedAt: 1_700_000_000 + index,
+    urlWebsite: `https://www.zdf.de/dokumentation/terra-x/folge-${index}.html`,
+    urlVideo: `https://nrodlzdf-a.akamaihd.net/none/terra-x-${index}.mp4`,
+    urlVideoHd: "",
+    urlVideoLow: "",
+    urlSubtitle: "",
+    isNew: false,
+  };
+}
+
+function makeCatalogueStore(entries: CatalogueEntry[]): CatalogueStore {
+  return {
+    backend: "sqlite",
+    replaceAll: async () => ({ itemCount: entries.length, durationMs: 1 }),
+    applyDiff: async () => ({ upsertedCount: 0, itemCount: entries.length, durationMs: 1 }),
+    touchSyncTimestamp: async () => undefined,
+    recordSyncError: async () => undefined,
+    search: async () => entries,
+    recent: async () => entries,
+    findDownloadMetadataByVideoUrl: async () => null,
+    findSubtitleUrlByVideoUrl: async () => null,
+    status: async () => ({
+      backend: "sqlite",
+      itemCount: entries.length,
+      lastFullSyncAt: new Date().toISOString(),
+      lastDiffSyncAt: null,
+      fullEtag: null,
+      fullLastModified: null,
+      diffEtag: null,
+      diffLastModified: null,
+      lastError: null,
+      updatedAt: new Date().toISOString(),
+    }),
+    close: async () => undefined,
+  };
+}
+
+function makeMediathekItem(index: number): ApiResultItem {
+  return {
+    channel: "ZDF",
+    topic: "Terra X",
+    title: `Demand Episode ${index}`,
+    description: "",
+    filmlisteTimestamp: 1_700_000_000 + index,
+    duration: 2700,
+    size: 500,
+    url_website: `https://www.zdf.de/video/demand-${index}`,
+    url_video: `https://nrodlzdf-a.akamaihd.net/none/demand-${index}.mp4`,
+    url_video_hd: "",
+    url_video_low: "",
+  };
+}
+
+function makeYoutubeItem(index: number, viaSourceRef: boolean): ApiResultItem {
+  const videoId = `ytDemo${String(index).padStart(5, "0")}`;
+  return {
+    channel: "YouTube",
+    topic: "Science Channel",
+    title: `YouTube Video ${index}`,
+    description: "",
+    filmlisteTimestamp: 1_700_000_000 + index,
+    duration: 1800,
+    size: 0,
+    url_website: `https://www.youtube.com/watch?v=${videoId}`,
+    url_video: "",
+    url_video_hd: "",
+    url_video_low: "",
+    ...(viaSourceRef
+      ? {
+          sourceRef: {
+            version: 1 as const,
+            family: "youtube" as const,
+            videoId,
+            channelId: "UCsynthetic000000000001",
+            mappingRevision: "a".repeat(64),
+            programme: { kind: "movie" as const, targetId: 1000 + index },
+            originalTitle: `YouTube Video ${index}`,
+          },
+        }
+      : { sourceProviderId: "youtube" as const }),
+  };
+}
+
+describe("enrichment-worker chunking, lane isolation and cancellation", () => {
+  beforeEach(() => {
+    clearEnrichmentMemoryState();
+    hoisted.state.cachedHashes.clear();
+    hoisted.state.chunkCalls = [];
+    hoisted.state.onAfterChunk = null;
+    hoisted.state.zdfHandler = async () => hoisted.defaultOkFacts("zdf");
+    hoisted.state.youtubeHandler = async () => hoisted.defaultOkFacts("youtube");
+    hoisted.state.wantedEpisodes = [
+      {
+        series: {
+          tvdbId: 77001,
+          sonarrId: 1,
+          title: "Terra X",
+          aliases: [],
+          seriesType: "standard",
+          imdbId: null,
+          tmdbId: null,
+          tvMazeId: null,
+          tvRageId: null,
+          monitored: true,
+          syncedAt: new Date(1_700_000_000_000),
+        },
+        episode: {
+          sonarrEpisodeId: 101,
+          seriesTvdbId: 77001,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          title: "Folge 1",
+          airDate: null,
+          airDateUtc: null,
+          runtimeMinutes: 45,
+          monitored: true,
+          hasFile: false,
+          syncedAt: new Date(1_700_000_000_000),
+        },
+      },
+    ];
+  });
+
+  afterEach(async () => {
+    vi.useRealTimers();
+    await stopEnrichmentWorker();
+    clearEnrichmentMemoryState();
+  });
+
+  it("warms 15 simulated 2s Mediathek candidates in 6-item chunks (concurrency 3) without EnrichmentTimeoutError", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    try {
+      let active = 0;
+      let peakActive = 0;
+      const observedTimeouts: number[] = [];
+      hoisted.state.zdfHandler = async (_item, ctx) => {
+        active++;
+        peakActive = Math.max(peakActive, active);
+        if (ctx.timeoutMs !== undefined) observedTimeouts.push(ctx.timeoutMs);
+        try {
+          await delayWithAbort(2_000, ctx.signal);
+          return hoisted.defaultOkFacts("zdf");
+        } finally {
+          active--;
+        }
+      };
+
+      const entries = Array.from({ length: 15 }, (_, i) => makeCatalogueEntry(i));
+      const store = makeCatalogueStore(entries);
+
+      const warmPromise = warmWantedInventoryEnrichment({ store });
+      await vi.runAllTimersAsync();
+      const summary = await warmPromise;
+
+      expect(summary).toEqual({ candidates: 15, enriched: 15 });
+      expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([6, 6, 3]);
+      for (const call of hoisted.state.chunkCalls) {
+        expect(call.concurrency).toBe(3);
+        expect(call.timeoutMs).toBe(4_000);
+        expect(call.budgetAttempts).toBe(24);
+        expect(call.budgetRemainingMs).toBe(15_000);
+      }
+      expect(peakActive).toBe(3);
+      expect(observedTimeouts).toHaveLength(15);
+      expect(observedTimeouts.every((ms) => ms === 4_000)).toBe(true);
+      expect(warnSpy).not.toHaveBeenCalled();
+      for (const entry of entries) {
+        expect(isInNegativeCooldown(urlIdentityHash(entry.urlVideo))).toBe(false);
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("partitions YouTube items into isolated 2-item subprocess chunks in drainDemandQueue so yt-dlp never starves Mediathek HTTP items", async () => {
+    vi.useFakeTimers();
+    const completionOrder: string[] = [];
+
+    hoisted.state.zdfHandler = async (item) => {
+      completionOrder.push(`mediathek:${item.title}`);
+      return hoisted.defaultOkFacts("zdf");
+    };
+    hoisted.state.youtubeHandler = async (item, ctx) => {
+      await delayWithAbort(2_000, ctx.signal);
+      completionOrder.push(`youtube:${item.title}`);
+      return hoisted.defaultOkFacts("youtube");
+    };
+
+    // Interleave 8 Mediathek items with 3 YouTube items (both sourceProviderId and sourceRef forms).
+    const interleaved: ApiResultItem[] = [
+      makeYoutubeItem(0, false),
+      makeMediathekItem(0),
+      makeMediathekItem(1),
+      makeYoutubeItem(1, true),
+      makeMediathekItem(2),
+      makeMediathekItem(3),
+      makeMediathekItem(4),
+      makeYoutubeItem(2, true),
+      makeMediathekItem(5),
+      makeMediathekItem(6),
+      makeMediathekItem(7),
+    ];
+
+    expect(enqueueDemandEnrichment(interleaved)).toBe(11);
+    const drainPromise = drainDemandQueue();
+    await vi.runAllTimersAsync();
+    const processed = await drainPromise;
+
+    expect(processed).toBe(11);
+    expect(hoisted.state.chunkCalls).toHaveLength(4);
+    // Zero mixed chunks: Mediathek lane [6, 2] runs separately from YouTube lane [2, 1].
+    expect(hoisted.state.chunkCalls.every((c) => !(c.hasMediathek && c.hasYoutube))).toBe(true);
+
+    const mediathekChunks = hoisted.state.chunkCalls.filter((c) => c.hasMediathek);
+    const youtubeChunks = hoisted.state.chunkCalls.filter((c) => c.hasYoutube);
+    expect(mediathekChunks.map((c) => c.size)).toEqual([6, 2]);
+    for (const chunk of mediathekChunks) {
+      expect(chunk.concurrency).toBe(3);
+      expect(chunk.timeoutMs).toBe(4_000);
+      expect(chunk.budgetAttempts).toBe(24);
+      expect(chunk.budgetRemainingMs).toBe(15_000);
+    }
+    expect(youtubeChunks.map((c) => c.size)).toEqual([2, 1]);
+    for (const chunk of youtubeChunks) {
+      expect(chunk.concurrency).toBe(2);
+      expect(chunk.timeoutMs).toBe(10_000);
+      expect(chunk.budgetAttempts).toBe(8);
+      expect(chunk.budgetRemainingMs).toBe(15_000);
+    }
+
+    // All 8 Mediathek HTTP items completed before slow YouTube subprocesses ran.
+    const lastMediathekIdx = completionOrder.findLastIndex((entry) =>
+      entry.startsWith("mediathek:")
+    );
+    const firstYoutubeIdx = completionOrder.findIndex((entry) => entry.startsWith("youtube:"));
+    expect(lastMediathekIdx).toBe(7);
+    expect(firstYoutubeIdx).toBe(8);
+  });
+
+  it("stops chunk processing cleanly on AbortSignal between chunks in both warmup and demand queue", async () => {
+    // 1. Warmup: abort right after chunk 1 completes -> chunks 2 & 3 never start.
+    const warmController = new AbortController();
+    hoisted.state.onAfterChunk = (callIndex) => {
+      if (callIndex === 0) warmController.abort();
+    };
+    const entries = Array.from({ length: 15 }, (_, i) => makeCatalogueEntry(i));
+    const warmResult = await warmWantedInventoryEnrichment({
+      store: makeCatalogueStore(entries),
+      signal: warmController.signal,
+    });
+    expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([6]);
+    expect(warmResult).toEqual({ candidates: 15, enriched: 6 });
+
+    // 2. Demand queue: abort right after chunk 1 -> remaining Mediathek & YouTube chunks never start.
+    hoisted.state.chunkCalls = [];
+    const demandController = new AbortController();
+    hoisted.state.onAfterChunk = (callIndex) => {
+      if (callIndex === 0) demandController.abort();
+    };
+    const demandItems = [
+      ...Array.from({ length: 12 }, (_, i) => makeMediathekItem(100 + i)),
+      makeYoutubeItem(10, false),
+      makeYoutubeItem(11, true),
+    ];
+    expect(enqueueDemandEnrichment(demandItems)).toBe(14);
+    const processed = await drainDemandQueue(demandController.signal);
+    expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([6]);
+    expect(processed).toBe(6);
+
+    // 3. Mid-chunk abort cancels in-flight items promptly (< 200ms, never waiting 4s) without cooldown.
+    hoisted.state.chunkCalls = [];
+    hoisted.state.onAfterChunk = null;
+    const midController = new AbortController();
+    const midItems = Array.from({ length: 8 }, (_, i) => makeMediathekItem(200 + i));
+    let abortedSignalSeen = false;
+    hoisted.state.zdfHandler = async (_item, ctx) => {
+      midController.abort();
+      if (ctx.signal?.aborted) {
+        abortedSignalSeen = true;
+        throw new Error("Aborted");
+      }
+      await new Promise<never>((_resolve, reject) => {
+        ctx.signal?.addEventListener(
+          "abort",
+          () => {
+            abortedSignalSeen = true;
+            reject(new Error("Aborted"));
+          },
+          { once: true }
+        );
+      });
+      return null;
+    };
+    const started = Date.now();
+    expect(enqueueDemandEnrichment(midItems)).toBe(8);
+    await drainDemandQueue(midController.signal);
+    expect(Date.now() - started).toBeLessThan(250);
+    expect(abortedSignalSeen).toBe(true);
+    expect(hoisted.state.chunkCalls).toHaveLength(1);
+    for (const item of midItems) {
+      expect(isInNegativeCooldown(urlIdentityHash(item.url_video))).toBe(false);
+    }
+  });
+
+  it("reschedules remaining demandQueue items even when the first 32-item batch is already cached", async () => {
+    vi.useFakeTimers();
+    startEnrichmentWorker();
+    const cachedMediathek = Array.from({ length: 32 }, (_, i) => makeMediathekItem(300 + i));
+    for (const item of cachedMediathek) {
+      hoisted.state.cachedHashes.add(urlIdentityHash(item.url_video));
+    }
+    const trailingYoutube = [makeYoutubeItem(30, false), makeYoutubeItem(31, true)];
+    expect(enqueueDemandEnrichment([...cachedMediathek, ...trailingYoutube])).toBe(34);
+
+    // First 250ms tick pops the 32 already-cached items (pending=0) and must reschedule the tail.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(hoisted.state.chunkCalls).toHaveLength(0);
+    expect(getEnrichmentWorkerStatus().demandQueueSize).toBe(2);
+
+    // Next 250ms tick drains the 2 trailing YouTube items in their dedicated YouTube lane.
+    await vi.advanceTimersByTimeAsync(250);
+    expect(hoisted.state.chunkCalls).toHaveLength(1);
+    expect(hoisted.state.chunkCalls[0]).toMatchObject({
+      size: 2,
+      concurrency: 2,
+      timeoutMs: 10_000,
+    });
+    expect(getEnrichmentWorkerStatus().demandQueueSize).toBe(0);
+  });
+});
