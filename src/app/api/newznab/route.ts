@@ -13,12 +13,17 @@ import { resolveMovie, resolveSeries } from "@/metadata";
 import "@/inventory/arr-metadata-bridge";
 import {
   buildDetailsRss,
+  extractRssTotal,
   getCapabilitiesXml,
   getEmptyRssResult,
   getValidationRss,
   newznabErrorResponse,
+  parseNewznabBaseParams,
   parseNewznabCategoryIds,
+  parsePaginationParameter,
+  parseTvSearchContext,
   serializeRss,
+  summarizeSearchTarget,
 } from "@/protocol/newznab";
 import {
   decodeReleaseFromSearchParams,
@@ -41,130 +46,39 @@ import {
   MovieSearchContextError,
 } from "@/matching/movie-search-context";
 
-function normalizeEpisodeParameter(value: string | null): string | null {
-  const trimmed = value?.trim() || null;
-  if (trimmed === null) return null;
-  if (/^\d+$/.test(trimmed)) {
-    const numeric = Number(trimmed);
-    if (Number.isSafeInteger(numeric)) return String(numeric);
-  }
-  const daily = trimmed.match(/^(\d{1,2})\/(\d{1,2})$/);
-  return daily ? `${Number(daily[1])}/${Number(daily[2])}` : trimmed;
-}
-
-function normalizeSeasonParameter(value: string | null): string | null {
-  const trimmed = value?.trim() || null;
-  if (trimmed === null || !/^\d+$/.test(trimmed)) return trimmed;
-  const numeric = Number(trimmed);
-  return Number.isSafeInteger(numeric) ? String(numeric) : trimmed;
-}
-
-function parseOptionalPositiveInt(
-  searchParams: URLSearchParams,
-  key: string
-): { value: number | null; error: string | null } {
-  const values = searchParams.getAll(key);
-  if (values.length === 0) return { value: null, error: null };
-  if (values.length > 1) return { value: null, error: `Duplicate ${key} parameter` };
-  const raw = values[0].trim();
-  if (!raw) return { value: null, error: null };
-  const parsed = Number(raw);
-  if (
-    !/^\d+$/.test(raw) ||
-    !Number.isSafeInteger(parsed) ||
-    parsed <= 0 ||
-    parsed > 2_147_483_647
-  ) {
-    return { value: null, error: `Invalid ${key} parameter` };
-  }
-  return { value: parsed, error: null };
-}
-
-function parseOptionalImdbId(searchParams: URLSearchParams): {
-  value: string | null;
-  error: string | null;
-} {
-  const values = searchParams.getAll("imdbid");
-  if (values.length === 0) return { value: null, error: null };
-  if (values.length > 1) return { value: null, error: "Duplicate imdbid parameter" };
-  const raw = values[0].trim();
-  if (!raw) return { value: null, error: null };
-  if (!/^(?:tt)?\d{7,10}$/i.test(raw)) {
-    return { value: null, error: "Invalid imdbid parameter" };
-  }
-  const lower = raw.toLowerCase();
-  return { value: lower.startsWith("tt") ? lower : `tt${lower}`, error: null };
-}
-
-function parseTvSearchContext(searchParams: URLSearchParams): {
-  context: TvSearchContext | null;
-  error: string | null;
-} {
-  const shortEpisode = normalizeEpisodeParameter(searchParams.get("ep"));
-  const longEpisode = normalizeEpisodeParameter(searchParams.get("episode"));
-  if (shortEpisode !== null && longEpisode !== null && shortEpisode !== longEpisode) {
-    return { context: null, error: "Conflicting ep and episode parameters" };
-  }
-
-  const tvdb = parseOptionalPositiveInt(searchParams, "tvdbid");
-  if (tvdb.error) return { context: null, error: tvdb.error };
-  const tmdb = parseOptionalPositiveInt(searchParams, "tmdbid");
-  if (tmdb.error) return { context: null, error: tmdb.error };
-  const tvmaze = parseOptionalPositiveInt(searchParams, "tvmazeid");
-  if (tvmaze.error) return { context: null, error: tvmaze.error };
-  const rage = parseOptionalPositiveInt(searchParams, "rid");
-  if (rage.error) return { context: null, error: rage.error };
-  const imdb = parseOptionalImdbId(searchParams);
-  if (imdb.error) return { context: null, error: imdb.error };
-
-  return {
-    context: {
-      query: searchParams.get("q")?.trim() || null,
-      tvdbId: tvdb.value,
-      imdbId: imdb.value,
-      tmdbId: tmdb.value,
-      tvMazeId: tvmaze.value,
-      tvRageId: rage.value,
-      season: normalizeSeasonParameter(searchParams.get("season")),
-      episode: shortEpisode ?? longEpisode,
+function xmlResponse(body: string, cacheControl?: string): NextResponse {
+  return new NextResponse(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8",
+      ...(cacheControl ? { "Cache-Control": cacheControl } : {}),
     },
-    error: null,
-  };
+  });
+}
+
+function respondSearchXml(
+  type: string,
+  target: string,
+  startedAt: number,
+  body: string,
+  options?: { resultCount?: number; outcome?: "ok" | "partial"; errorCode?: string }
+): NextResponse {
+  recordActivity({
+    category: "search",
+    type,
+    target,
+    durationMs: Date.now() - startedAt,
+    resultCount: options?.resultCount ?? extractRssTotal(body),
+    outcome: options?.outcome ?? "ok",
+    ...(options?.errorCode ? { errorCode: options.errorCode } : {}),
+  });
+  return xmlResponse(body);
 }
 
 export async function GET(request: NextRequest) {
   const { result, report } = await withDecisionDiagnostics(() => handleIndexerRequest(request));
   result.headers.set("X-Pingufunk-Diagnostic-Id", report.correlationId);
   return result;
-}
-
-function extractRssTotal(xml: string): number {
-  const totalMatch = xml.match(/total="(\d+)"/);
-  if (totalMatch) return Number(totalMatch[1]);
-  const itemMatches = xml.match(/<item>/g);
-  return itemMatches ? itemMatches.length : 0;
-}
-
-function summarizeSearchTarget(searchParams: URLSearchParams): string {
-  const parts: string[] = [];
-  for (const key of [
-    "tvdbid",
-    "tmdbid",
-    "imdbid",
-    "tvmazeid",
-    "rid",
-    "q",
-    "season",
-    "ep",
-    "episode",
-    "year",
-    "genre",
-    "cat",
-  ]) {
-    const val = searchParams.get(key)?.trim();
-    if (val) parts.push(`${key}=${val}`);
-  }
-  return parts.length ? parts.join(" ") : "RSS";
 }
 
 async function handleIndexerRequest(request: NextRequest) {
@@ -188,33 +102,15 @@ async function handleIndexerRequest(request: NextRequest) {
 
 async function handleGet(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
-
-  if (searchParams.getAll("t").length > 1) {
-    return newznabErrorResponse(201, "Incorrect parameter", 200);
+  const baseParams = parseNewznabBaseParams(searchParams);
+  if (!baseParams.ok) {
+    return newznabErrorResponse(201, baseParams.error, 200);
   }
-  const t = searchParams.get("t");
-
-  // Validate optional output format `o` (`xml` or omitted only) and `extended` (`0` or `1`).
-  const outputFormat = searchParams.get("o")?.trim().toLowerCase() ?? null;
-  if (outputFormat !== null && outputFormat !== "" && outputFormat !== "xml") {
-    return newznabErrorResponse(201, "Unsupported output format", 200);
-  }
-  const extendedParam = searchParams.get("extended")?.trim() ?? null;
-  if (
-    extendedParam !== null &&
-    extendedParam !== "" &&
-    extendedParam !== "0" &&
-    extendedParam !== "1"
-  ) {
-    return newznabErrorResponse(201, "Invalid extended parameter", 200);
-  }
+  const t = baseParams.action;
 
   // Handle capabilities request (publicly readable per Newznab spec)
   if (t === "caps") {
-    return new NextResponse(getCapabilitiesXml(), {
-      status: 200,
-      headers: { "Content-Type": "application/xml; charset=utf-8" },
-    });
+    return xmlResponse(getCapabilitiesXml());
   }
 
   // Optional secret API-key guard; misconfigured credentials fail closed with HTTP 503 <error code="900"/>.
@@ -241,13 +137,7 @@ async function handleGet(request: NextRequest) {
     if (t === "details") {
       const id = searchParams.get("id")?.trim() || searchParams.get("token")?.trim() || "details";
       const xml = withIndexerApiKey(auth.queryApiKey, () => buildDetailsRss(release, id));
-      return new NextResponse(xml, {
-        status: 200,
-        headers: {
-          "Content-Type": "application/xml; charset=utf-8",
-          "Cache-Control": "no-store",
-        },
-      });
+      return xmlResponse(xml, "no-store");
     }
     if (release.mediaExpectations?.programmeBinding) {
       try {
@@ -303,10 +193,7 @@ async function handleSearch(
     (scope.hasOther && !scope.hasMovie && !scope.hasTv) ||
     (t === "tvsearch" && categoryIds.length > 0 && !scope.hasTv)
   ) {
-    return new NextResponse(serializeRss(getEmptyRssResult(offset)), {
-      status: 200,
-      headers: { "Content-Type": "application/xml; charset=utf-8" },
-    });
+    return xmlResponse(serializeRss(getEmptyRssResult(offset)));
   }
 
   // Mixed Movie + TV category search (e.g. Prowlarr `t=search&cat=2000,5000`) serves BOTH domains.
@@ -319,24 +206,15 @@ async function handleSearch(
         ? await fetchMixedSearchByQuery(query, limit, offset, categoryIds)
         : await fetchMixedSearchForRssSync(limit, offset, categoryIds);
       const total = extractRssTotal(body);
-      recordActivity({
-        category: "search",
-        type: query ? "search.mixed" : "rss.mixed",
+      const responseBody =
+        !query && offset === 0 && total === 0 ? getValidationRss(categoryIds) : body;
+      return respondSearchXml(
+        query ? "search.mixed" : "rss.mixed",
         target,
-        durationMs: Date.now() - startedAt,
-        resultCount: total,
-        outcome: "ok",
-      });
-      if (!query && offset === 0 && total === 0) {
-        return new NextResponse(getValidationRss(categoryIds), {
-          status: 200,
-          headers: { "Content-Type": "application/xml; charset=utf-8" },
-        });
-      }
-      return new NextResponse(body, {
-        status: 200,
-        headers: { "Content-Type": "application/xml; charset=utf-8" },
-      });
+        startedAt,
+        responseBody,
+        { resultCount: total }
+      );
     } catch (error) {
       const summary = describeError(error);
       recordDecision("request", "request_failed", "unavailable");
@@ -372,18 +250,7 @@ async function handleSearch(
           new HttpRequestBudget(),
           categoryIds
         );
-        recordActivity({
-          category: "search",
-          type: "rss.movie",
-          target,
-          durationMs: Date.now() - startedAt,
-          resultCount: extractRssTotal(body),
-          outcome: "ok",
-        });
-        return new NextResponse(body, {
-          status: 200,
-          headers: { "Content-Type": "application/xml; charset=utf-8" },
-        });
+        return respondSearchXml("rss.movie", target, startedAt, body);
       }
       const budget = new HttpRequestBudget();
       let movie: TmdbMovieData | null = null;
@@ -412,18 +279,9 @@ async function handleSearch(
               categoryIds
             )
           : serializeRss(getEmptyRssResult(offset));
-      recordActivity({
-        category: "search",
-        type: "movie",
-        target,
-        durationMs: Date.now() - startedAt,
-        resultCount: extractRssTotal(body),
+      return respondSearchXml("movie", target, startedAt, body, {
         outcome: metadataPartial ? "partial" : "ok",
         ...(metadataPartial ? { errorCode: "movie_metadata_partial" } : {}),
-      });
-      return new NextResponse(body, {
-        status: 200,
-        headers: { "Content-Type": "application/xml; charset=utf-8" },
       });
     } catch (error) {
       const summary = describeError(error);
@@ -488,31 +346,15 @@ async function handleSearch(
             requestBudget,
             categoryIds
           );
-          recordActivity({
-            category: "search",
-            type: t ?? "tvsearch",
-            target,
-            durationMs: Date.now() - startedAt,
-            resultCount: extractRssTotal(fallbackResults),
-            outcome: "ok",
-          });
-          return new NextResponse(fallbackResults, {
-            status: 200,
-            headers: { "Content-Type": "application/xml; charset=utf-8" },
-          });
+          return respondSearchXml(t ?? "tvsearch", target, startedAt, fallbackResults);
         }
-        recordActivity({
-          category: "search",
-          type: t ?? "tvsearch",
+        return respondSearchXml(
+          t ?? "tvsearch",
           target,
-          durationMs: Date.now() - startedAt,
-          resultCount: 0,
-          outcome: "ok",
-        });
-        return new NextResponse(serializeRss(getEmptyRssResult(offset)), {
-          status: 200,
-          headers: { "Content-Type": "application/xml; charset=utf-8" },
-        });
+          startedAt,
+          serializeRss(getEmptyRssResult(offset)),
+          { resultCount: 0 }
+        );
       }
 
       const resolvedContext: TvSearchContext = { ...context, tvdbId: tvdbData.id };
@@ -524,44 +366,18 @@ async function handleSearch(
         requestBudget,
         categoryIds
       );
-      recordActivity({
-        category: "search",
-        type: t ?? "tvsearch",
-        target,
-        durationMs: Date.now() - startedAt,
-        resultCount: extractRssTotal(searchResults),
-        outcome: "ok",
-      });
-      return new NextResponse(searchResults, {
-        status: 200,
-        headers: { "Content-Type": "application/xml; charset=utf-8" },
-      });
+      return respondSearchXml(t ?? "tvsearch", target, startedAt, searchResults);
     }
 
     // RSS sync (no query or IDs) - validation item strictly ONLY on offset === 0 when empty
     if (!context.query && !context.season && !context.episode) {
       const searchResults = await fetchSearchResultsForRssSync(limit, offset, categoryIds);
       const total = extractRssTotal(searchResults);
-      recordActivity({
-        category: "search",
-        type: "rss",
-        target,
-        durationMs: Date.now() - startedAt,
-        resultCount: total,
-        outcome: "ok",
-      });
-
-      if (offset === 0 && total === 0 && (categoryIds.length === 0 || scope.hasTv)) {
-        return new NextResponse(getValidationRss(categoryIds), {
-          status: 200,
-          headers: { "Content-Type": "application/xml; charset=utf-8" },
-        });
-      }
-
-      return new NextResponse(searchResults, {
-        status: 200,
-        headers: { "Content-Type": "application/xml; charset=utf-8" },
-      });
+      const responseBody =
+        offset === 0 && total === 0 && (categoryIds.length === 0 || scope.hasTv)
+          ? getValidationRss(categoryIds)
+          : searchResults;
+      return respondSearchXml("rss", target, startedAt, responseBody, { resultCount: total });
     }
 
     // Search by query string
@@ -572,18 +388,7 @@ async function handleSearch(
       undefined,
       categoryIds
     );
-    recordActivity({
-      category: "search",
-      type: t ?? "tvsearch",
-      target,
-      durationMs: Date.now() - startedAt,
-      resultCount: extractRssTotal(searchResults),
-      outcome: "ok",
-    });
-    return new NextResponse(searchResults, {
-      status: 200,
-      headers: { "Content-Type": "application/xml; charset=utf-8" },
-    });
+    return respondSearchXml(t ?? "tvsearch", target, startedAt, searchResults);
   } catch (error) {
     const summary = describeError(error);
     recordDecision("request", "request_failed", "unavailable");
@@ -598,18 +403,4 @@ async function handleSearch(
     });
     return newznabErrorResponse(900, "Search temporarily unavailable", 503);
   }
-}
-
-function parsePaginationParameter(
-  params: URLSearchParams,
-  key: string,
-  fallback: number,
-  minimum: number,
-  maximum: number
-): number | null {
-  const values = params.getAll(key);
-  if (values.length === 0) return fallback;
-  if (values.length !== 1 || !/^\d+$/.test(values[0])) return null;
-  const value = Number(values[0]);
-  return Number.isSafeInteger(value) && value >= minimum && value <= maximum ? value : null;
 }

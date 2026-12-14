@@ -20,3 +20,15 @@ export {
   generateMatchedMovieRssItems,
   generateGenericRssItems,
 } from "./item-builder";
+export {
+  parseNewznabBaseParams,
+  normalizeEpisodeParameter,
+  normalizeSeasonParameter,
+  parseOptionalPositiveInt,
+  parseOptionalImdbId,
+  parseTvSearchContext,
+  parsePaginationParameter,
+  extractRssTotal,
+  summarizeSearchTarget,
+  type NewznabBaseParamsResult,
+} from "./request-params";

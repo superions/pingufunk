@@ -251,7 +251,7 @@ sauber entkoppeln.
       `./scripts/pf test --suite ci.workflows --strict`,
       `./scripts/pf test --tier fast --tier contract --strict`.
 
-- [ ] **O1.3 — Überwachsene Hotspots vor Weiterbau modular schneiden (`zdf/renditions.ts` & `protocol/newznab/request-params.ts`).**
+- [x] **O1.3 — Überwachsene Hotspots vor Weiterbau modular schneiden (`zdf/renditions.ts` & `protocol/newznab/request-params.ts`).**
 
   - **Voraussetzung:** keine (parallel zu `O1.1`/`O1.2` startbar).
   - **Owner:** `src/sources/zdf/index.ts`, `src/sources/zdf/renditions.ts` (neu),
