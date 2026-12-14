@@ -37,8 +37,15 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
    - Die historische Schatten-Schicht `src/services/` ist vollständig aufgelöst;
      `scripts/tooling/verify-architecture-boundaries.mjs` (`architecture.guard` in
-     `./scripts/pf check` und CI) erzwingt die gerichteten Schicht- und Säulengrenzen
-     zusammen mit Knip 6 (`code.dead-code`).
+     `./scripts/pf check` und CI) erzwingt vollständige gerichtete Schicht- und
+     Säulengrenzen zusammen mit Knip 6 (`code.dead-code`):
+     `types` und `lib` importieren nur `lib`/`types` (reine Quellen-Medienverträge
+     in `src/types/source-media.ts`, Prozessgruppen-Steuerung in
+     `src/lib/owned-process.ts`), `catalogue` hat keine `server`-Ausnahmen,
+     `sources` erlaubt als einzige `server`-Ausnahme `server/ytdlp-binary`,
+     `orchestration` bleibt zyklenfrei gegenüber `server`/`protocol`/`downloads`/`app`
+     (Demand-Enrichment-Kopplung über `src/lib/demand-enrichment-hook.ts`), und
+     `downloads` importiert niemals `protocol` oder `app`.
    - Vollständiges Newznab-/RSS- & SABnzbd-Interface:
      - Kanonische Newznab-Kategorie-Taxonomie (`1000`–`8000` in
        `src/lib/newznab-taxonomy.ts`) als alleinige `<caps>`- und

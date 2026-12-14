@@ -1,23 +1,21 @@
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { SourceAvailability } from "@/lib/content-dates";
-import type { YoutubeSelection } from "@/lib/youtube-source";
 import type { ApiResultItem } from "@/types";
+import type {
+  SourceAudioEvidence,
+  SourceAudioKind,
+  SourceAudioTrack,
+  SourceSubtitleFormat,
+  SourceSubtitleTrack,
+} from "@/types/source-media";
 
-export type SourceAudioEvidence =
-  | {
-      provider: "ard_media" | "arte_hbbtv" | "zdf_media";
-      videoId: string;
-      language: string;
-      mediaIdentity: string;
-    }
-  | {
-      provider: "youtube";
-      videoId: string;
-      channelId: string;
-      language: string;
-      mediaIdentity: string;
-      selection: YoutubeSelection;
-    };
+export type {
+  SourceAudioEvidence,
+  SourceAudioKind,
+  SourceAudioTrack,
+  SourceSubtitleFormat,
+  SourceSubtitleTrack,
+};
 
 export const SOURCE_MODULE_IDS = [
   "ard",
@@ -30,27 +28,6 @@ export const SOURCE_MODULE_IDS = [
 ] as const;
 
 export type SourceModuleId = (typeof SOURCE_MODULE_IDS)[number];
-
-export type SourceSubtitleFormat = "vtt" | "ttml" | "xml" | "srt" | "hls";
-
-export interface SourceSubtitleTrack {
-  url: string;
-  language: string;
-  format: SourceSubtitleFormat;
-  hearingImpaired?: boolean;
-  forced?: boolean;
-  label?: string;
-}
-
-export type SourceAudioKind =
-  "standard" | "clear-speech" | "audio-description" | "sign-language" | "original";
-
-export interface SourceAudioTrack {
-  language: string;
-  kind: SourceAudioKind;
-  label?: string;
-  url?: string;
-}
 
 export interface SourceDimension {
   url: string;

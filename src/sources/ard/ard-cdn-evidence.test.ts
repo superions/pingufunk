@@ -10,8 +10,11 @@ import {
   verifySourceAudio,
 } from "@/sources/registry";
 import { generateMovieRssItems } from "@/protocol/newznab";
-import { decodeReleaseFromSearchParams, generateFakeNzb } from "@/protocol/nzb-release";
-import { parseNzbContent } from "@/downloads/download";
+import {
+  decodeReleaseFromSearchParams,
+  generateFakeNzb,
+  parseNzbContent,
+} from "@/protocol/nzb-release";
 
 const id = Buffer.from("crid://example.invalid/synthetic/cdn-film").toString("base64url");
 const urls = ["1080", "720", "360"].map(

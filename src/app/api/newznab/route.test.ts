@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { parseNewznabXml } from "@/lib/xml";
 import type { ApiResultItem, TvSearchContext } from "@/types";
 import { convertItemsToRss, generateGenericRssItems, generateRssItems } from "@/protocol/newznab";
-import { parseNzbContent } from "@/downloads/download";
+import { parseNzbContent } from "@/protocol/nzb-release";
 import { GET as downloadNzb } from "./fake_nzb_download/route";
 import { GET as GETApiAlias } from "./api/route";
 

@@ -271,6 +271,49 @@ try {
     "Reintroduced src/services/ file must fail architecture boundary guard"
   );
   assert.match(legacyRes.stderr, /Forbidden legacy directory src\/services\//);
+
+  // Case D: tightened upward/cycle guards (types->sources, catalogue->server, orchestration->server, downloads->protocol)
+  const tightenedCases = [
+    {
+      name: "types-to-sources",
+      file: "src/types/bad.ts",
+      code: 'export type Bad = import("@/sources/types").SourceAudioEvidence;\n',
+      expected: /types\) illegally imports sources/,
+    },
+    {
+      name: "catalogue-to-server",
+      file: "src/catalogue/bad.ts",
+      code: 'import { bindOwnedProcessAbort } from "@/server/owned-process";\nexport const ref = bindOwnedProcessAbort;\n',
+      expected: /catalogue\) illegally imports server/,
+    },
+    {
+      name: "orchestration-to-server",
+      file: "src/orchestration/bad.ts",
+      code: 'import { enqueueDemandEnrichment } from "@/server/enrichment-worker";\nexport const ref = enqueueDemandEnrichment;\n',
+      expected: /orchestration\) illegally imports server/,
+    },
+    {
+      name: "downloads-to-protocol",
+      file: "src/downloads/bad.ts",
+      code: 'export { parseNzbContent } from "@/protocol/nzb-release";\n',
+      expected: /downloads\) illegally imports protocol/,
+    },
+  ];
+  for (const testCase of tightenedCases) {
+    const caseRoot = path.join(archTmp, testCase.name);
+    mkdirSync(path.dirname(path.join(caseRoot, testCase.file)), { recursive: true });
+    writeFileSync(path.join(caseRoot, testCase.file), testCase.code);
+    const res = spawnSync(process.execPath, [archGuardScript, "--root", caseRoot], {
+      encoding: "utf8",
+      timeout: 15_000,
+    });
+    assert.notEqual(
+      res.status,
+      0,
+      `Illegal ${testCase.name} import must fail architecture boundary guard`
+    );
+    assert.match(res.stderr, testCase.expected);
+  }
 } finally {
   rmSync(archTmp, { recursive: true, force: true });
 }

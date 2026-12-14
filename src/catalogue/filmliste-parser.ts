@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
-import { bindOwnedProcessAbort } from "@/server/owned-process";
+import { bindOwnedProcessAbort } from "@/lib/owned-process";
 import { logger } from "@/lib/logger";
 import { catalogueEntryId, type CatalogueEntry } from "./types";
 

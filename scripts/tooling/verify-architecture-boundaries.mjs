@@ -5,13 +5,16 @@
  * Enforces:
  * 1. Zero files under `src/services/` (permanently dissolved).
  * 2. Directed layer/pillar import boundaries across `src/**\/*.{ts,tsx}`:
- *    - `lib`        -> `lib`, `types`
- *    - `metadata`   -> `lib`, `types`, `metadata`
- *    - `inventory`  -> `lib`, `types`, `metadata`, `inventory`
- *    - `catalogue`  -> `lib`, `types`, `catalogue`, `server/owned-process`
- *    - `sources`    -> `lib`, `types`, `metadata`, `sources`, `server/owned-process`, `server/ytdlp-binary`
- *    - `transports` -> `lib`, `types`, `sources`, `server`, `transports`
- *    - `matching` / `protocol` / `downloads` / `orchestration` / `server` -> never `app`
+ *    - `types`         -> `lib`, `types`
+ *    - `lib`           -> `lib`, `types`
+ *    - `metadata`      -> `lib`, `types`, `metadata`
+ *    - `inventory`     -> `lib`, `types`, `metadata`, `inventory`
+ *    - `catalogue`     -> `lib`, `types`, `catalogue`
+ *    - `sources`       -> `lib`, `types`, `metadata`, `sources`, `server/ytdlp-binary`
+ *    - `transports`    -> `lib`, `types`, `sources`, `server`, `transports`
+ *    - `orchestration` -> `lib`, `types`, `metadata`, `inventory`, `catalogue`, `sources`, `matching`, `orchestration`
+ *    - `downloads`     -> `lib`, `types`, `inventory`, `matching`, `orchestration`, `server`, `downloads`
+ *    - `matching` / `protocol` / `server` -> never `app`
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -29,20 +32,40 @@ const ROOT = parseRootArg(process.argv.slice(2));
 const SRC_ROOT = path.join(ROOT, "src");
 
 const ALLOWED_TARGETS = {
+  types: new Set(["lib", "types"]),
   lib: new Set(["lib", "types"]),
   metadata: new Set(["lib", "types", "metadata"]),
   inventory: new Set(["lib", "types", "metadata", "inventory"]),
   catalogue: new Set(["lib", "types", "catalogue"]),
   sources: new Set(["lib", "types", "metadata", "sources"]),
   transports: new Set(["lib", "types", "sources", "server", "transports"]),
+  orchestration: new Set([
+    "lib",
+    "types",
+    "metadata",
+    "inventory",
+    "catalogue",
+    "sources",
+    "matching",
+    "orchestration",
+  ]),
+  downloads: new Set([
+    "lib",
+    "types",
+    "inventory",
+    "matching",
+    "orchestration",
+    "server",
+    "downloads",
+  ]),
 };
 
 const ALLOWED_EXACT_PATHS = {
-  catalogue: new Set(["server/owned-process"]),
-  sources: new Set(["server/owned-process", "server/ytdlp-binary"]),
+  sources: new Set(["server/ytdlp-binary"]),
 };
 
 const NO_APP_LAYERS = new Set([
+  "types",
   "lib",
   "metadata",
   "inventory",

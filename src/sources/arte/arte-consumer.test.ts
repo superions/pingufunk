@@ -29,7 +29,7 @@ vi.mock("@/metadata", () => ({
 vi.mock("@/metadata/category", () => ({ getCategoriesForTopics: vi.fn(async () => new Map()) }));
 import { fetchSearchResultsById, fetchSearchResultsForRssSync } from "@/matching/mediathek";
 import { GET as getNzb } from "@/app/api/newznab/fake_nzb_download/route";
-import { parseNzbContent } from "@/downloads/download";
+import { parseNzbContent } from "@/protocol/nzb-release";
 
 const topic = "Fernsehfilme und Serien - Serien";
 function makeShow(id: number, name: string): TvdbData {

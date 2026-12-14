@@ -1,4 +1,5 @@
 import type { RenditionSelector } from "@/lib/rendition-selector";
+import type { SourceAudioEvidence, SourceAudioTrack, SourceSubtitleTrack } from "./source-media";
 // Mediathek API Types
 /** Server-authored NZBs selected by rendition; clients treat the payload as opaque. */
 export type UiNzbDownloads = Partial<Record<RenditionSelector, string>>;
@@ -60,8 +61,8 @@ export interface ApiResultItem {
   audioLanguage?: string | null;
   subtitleLanguage?: string | null;
   subtitleLanguages?: string[];
-  sourceSubtitleTracks?: import("@/sources/types").SourceSubtitleTrack[];
-  sourceAudioTracks?: import("@/sources/types").SourceAudioTrack[];
+  sourceSubtitleTracks?: SourceSubtitleTrack[];
+  sourceAudioTracks?: SourceAudioTrack[];
   bandwidthBps?: number;
   originalVersion?: boolean;
   audioDescription?: boolean;
@@ -70,7 +71,7 @@ export interface ApiResultItem {
   /** Transient adapter proof, never accepted from raw MediathekView fields. */
   arteVerifiedVideoId?: string;
   /** Server-only exact-rendition proof; untrusted catalogue fields never supply this. */
-  sourceAudioEvidence?: import("@/sources/types").SourceAudioEvidence;
+  sourceAudioEvidence?: SourceAudioEvidence;
   /** Bounded MP4 metadata windows/version, never accepted from raw catalogue fields. */
   sourceAssetFingerprint?: string;
   /** Preserve shipped rendition identity when better evidence adds release labels. */

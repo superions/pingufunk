@@ -2,7 +2,7 @@ import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
 import type { MkvContainerMetadata } from "@/types/provider";
-import { bindOwnedProcessAbort } from "./owned-process";
+import { bindOwnedProcessAbort } from "@/lib/owned-process";
 import type { StagedSubtitleTrack } from "./subtitles";
 import {
   buildConvertMp4ToMkvArgs,

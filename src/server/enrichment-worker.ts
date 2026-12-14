@@ -20,6 +20,10 @@ import {
 } from "@/sources/enrichment-store";
 import { enrichSourceAudio } from "@/sources/registry";
 import { recordActivity } from "@/lib/activity-log";
+import {
+  clearDemandEnrichmentHandler,
+  registerDemandEnrichmentHandler,
+} from "@/lib/demand-enrichment-hook";
 import type { ApiResultItem } from "@/types";
 
 const MAX_DEMAND_QUEUE = 256;
@@ -374,6 +378,7 @@ export function getEnrichmentWorkerStatus(): EnrichmentWorkerStatus {
 export function startEnrichmentWorker(): void {
   if (workerController || !writesEnabled()) return;
   workerController = new AbortController();
+  registerDemandEnrichmentHandler(enqueueDemandEnrichment);
 
   unsubscribeCatalogue = onCatalogueSynced(() => {
     void warmWantedInventoryEnrichment({ signal: workerController?.signal });
@@ -389,6 +394,7 @@ export function startEnrichmentWorker(): void {
 }
 
 export async function stopEnrichmentWorker(): Promise<void> {
+  clearDemandEnrichmentHandler();
   if (demandTimer) {
     clearTimeout(demandTimer);
     demandTimer = null;

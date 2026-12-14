@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { bindOwnedProcessAbort } from "@/server/owned-process";
+import { bindOwnedProcessAbort } from "@/lib/owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
 import { logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";

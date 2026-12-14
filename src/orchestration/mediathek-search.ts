@@ -9,7 +9,7 @@ import { getSetting } from "@/lib/settings";
 import { isSrfEnabled, searchSrfItems } from "@/sources/srf";
 import { resolveArteSeriesEditions } from "@/sources/arte";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
-import { enqueueDemandEnrichment } from "@/server/enrichment-worker";
+import { triggerDemandEnrichment } from "@/lib/demand-enrichment-hook";
 import { logger, describeError } from "@/lib/logger";
 import { getCatalogueStore } from "@/catalogue/store";
 import { catalogueEntryToApiItem } from "@/catalogue/types";
@@ -99,7 +99,7 @@ async function queryLocalCatalogueIfReady(
       .map(catalogueEntryToApiItem)
       .filter((item) => (/^ORF\b/i.test(item.channel) ? orfEnabled : mvEnabled));
     // Non-blocking Priority 1 demand trigger for unenriched local hits.
-    enqueueDemandEnrichment(items.slice(0, 32));
+    triggerDemandEnrichment(items.slice(0, 32));
     return { items, limited };
   } catch (error) {
     logger.warn("CatalogueSearch", "Local catalogue read failed; falling back to cold-start API", {

@@ -137,7 +137,7 @@ die CI-`db_changed`-Erkennung für alle Prisma-Stores abdichten und die zwei
 `src/app/api/newznab/route.ts` mit 615 LOC) vor funktionalen Änderungen
 sauber entkoppeln.
 
-- [ ] **O1.1 — Schicht-Zyklen auflösen & `verify-architecture-boundaries.mjs` nachschärfen.**
+- [x] **O1.1 — Schicht-Zyklen auflösen & `verify-architecture-boundaries.mjs` nachschärfen.**
 
   - **Voraussetzung:** keine (sofort startbar).
   - **Owner:** `src/lib/owned-process.ts` (verschoben aus

@@ -15,7 +15,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
 import { verifyApiKey } from "@/lib/api-key-auth";
-import { decodeReleaseFromSearchParams } from "@/protocol/nzb-release";
+import { decodeReleaseFromSearchParams, parseNzbContent } from "@/protocol/nzb-release";
 import {
   ENQUEUE_KEY_HEADER,
   EnqueueConflictError,
@@ -35,7 +35,6 @@ import {
   getHistory,
   getQueue,
   normalizeSabPriority,
-  parseNzbContent,
   pauseQueueItems,
   resumeQueueItems,
   retryDownload,

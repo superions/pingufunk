@@ -19,6 +19,7 @@ import {
   EnqueueRequestError,
   parseEnqueueKey,
 } from "@/lib/enqueue-request";
+import { parseNzbContent } from "@/protocol/nzb-release";
 import {
   addToQueue,
   changeQueueCategory,
@@ -27,7 +28,6 @@ import {
   getAvailableCategories,
   getHistory,
   getQueue,
-  parseNzbContent,
   pauseQueueItems,
   resumeQueueItems,
   retryDownload,
