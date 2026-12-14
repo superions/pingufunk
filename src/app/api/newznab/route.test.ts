@@ -2,7 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { parseNewznabXml } from "@/lib/xml";
 import type { ApiResultItem, TvSearchContext } from "@/types";
-import { convertItemsToRss, generateGenericRssItems, generateRssItems } from "@/protocol/newznab";
+import {
+  convertItemsToRss,
+  extractRssReleaseTitles,
+  formatSearchDecisionDetail,
+  generateGenericRssItems,
+  generateRssItems,
+  getValidationRss,
+} from "@/protocol/newznab";
 import { parseNzbContent } from "@/protocol/nzb-release";
 import { GET as downloadNzb } from "./fake_nzb_download/route";
 import { GET as GETApiAlias } from "./api/route";
@@ -64,7 +71,13 @@ vi.mock("@/downloads/download", async (importOriginal) => {
 import { GET } from "./route";
 import { GET as sabGet, POST as addToQueue } from "../route";
 import { GET as getDiagnostics } from "../diagnostics/route";
-import { clearActivities } from "@/lib/activity-log";
+import { clearActivities, listActivities } from "@/lib/activity-log";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import {
+  resetLiveEventsForTests,
+  subscribeLiveEvents,
+  type LiveActivityEvent,
+} from "@/lib/live-events";
 
 const EMPTY_RSS = `<?xml version="1.0" encoding="UTF-8"?>
 <rss xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
@@ -74,6 +87,7 @@ const EMPTY_RSS = `<?xml version="1.0" encoding="UTF-8"?>
 beforeEach(() => {
   vi.clearAllMocks();
   clearActivities();
+  resetLiveEventsForTests();
   delete process.env.PINGUFUNK_API_KEY;
   delete process.env.PINGUFUNK_API_KEY_FILE;
   showMocks.resolveSeries.mockReset();
@@ -1120,6 +1134,199 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       expect(downloadMocks.addToQueue).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("O4.1 compact Newznab search/rejection activity log & SSE streaming", () => {
+  it("extracts up to 3 item titles without channel title or synthetic validation items and formats decision detail <= 240 chars", () => {
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+  <channel>
+    <title>Pingufunk</title>
+    <newznab:response offset="0" total="4"/>
+    <item><title>M&#228;rz &amp; &quot;Heute&quot; &#x27;26.S01E01.1080p-ARD</title></item>
+    <item><title><![CDATA[Show & Title <HD>.S01E02.1080p-ZDF]]></title></item>
+    <item><title>Literal &amp;quot;Entity&amp;quot;.S01E03.720p-ARTE</title></item>
+    <item><title>Fourth.Item.Ignored.S01E04.1080p-ARD</title></item>
+  </channel>
+</rss>`;
+
+    expect(extractRssReleaseTitles(sampleXml)).toEqual([
+      'März & "Heute" \'26.S01E01.1080p-ARD',
+      "Show & Title <HD>.S01E02.1080p-ZDF",
+      "Literal &quot;Entity&quot;.S01E03.720p-ARTE",
+    ]);
+    expect(extractRssReleaseTitles(sampleXml, 2)).toHaveLength(2);
+    expect(extractRssReleaseTitles(getValidationRss(["5000"]))).toEqual([]);
+    expect(extractRssReleaseTitles(EMPTY_RSS)).toEqual([]);
+
+    // Sanitizes direct output (stripping control XML entities, URLs and secrets), skips self-closing
+    // <item /> / <title /> tags, and backfills item 4 when an earlier item sanitizes to empty.
+    const trickyXml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"><channel>
+  <title>Pingufunk</title>
+  <item />
+  <item><title>https://cdn.example.invalid/only-url.mp4?apikey=drop1</title></item>
+  <item><title /><title>First&#x1b;&#7;.Release apikey=leak1&amp;token=leak2</title></item>
+  <item><title>Second.Release //cdn.example.invalid/stream.m3u8</title></item>
+  <item><title>Third.Release x-api-key=leak3</title></item>
+  <item><title>Fourth.Release.OverLimit</title></item>
+</channel></rss>`;
+    expect(extractRssReleaseTitles(trickyXml, 3)).toEqual([
+      "First.Release",
+      "Second.Release",
+      "Third.Release",
+    ]);
+
+    expect(formatSearchDecisionDetail([])).toBeUndefined();
+    expect(
+      formatSearchDecisionDetail([
+        { stage: "catalogue", reason: "catalogue_empty", evidence: "proven", count: 1 },
+        { stage: "identity", reason: "identity_missing", evidence: "missing", count: 1 },
+      ])
+    ).toBe("Katalog: 0 · identity_missing=1");
+
+    const overflowDetail = formatSearchDecisionDetail([
+      { stage: "catalogue", reason: "catalogue_candidates", evidence: "proven", count: 25 },
+      { stage: "identity", reason: "identity_verified", evidence: "proven", count: 3 },
+      { stage: "language", reason: "language_unknown", evidence: "missing", count: 6 },
+      { stage: "rendition", reason: "rendition_unverified", evidence: "missing", count: 4 },
+      { stage: "rendition", reason: "rendition_unverified", evidence: "conflicting", count: 2 },
+      { stage: "availability", reason: "rights_expired", evidence: "unavailable", count: 2 },
+      { stage: "identity", reason: "alias_conflict", evidence: "conflicting", count: 5 },
+      { stage: "identity", reason: "coordinate_conflict", evidence: "conflicting", count: 1 },
+      { stage: "identity", reason: "year_conflict", evidence: "conflicting", count: 1 },
+      { stage: "runtime", reason: "runtime_outside_tolerance", evidence: "conflicting", count: 3 },
+      { stage: "runtime", reason: "minimum_duration", evidence: "conflicting", count: 2 },
+      { stage: "catalogue", reason: "source_failed", evidence: "unavailable", count: 1 },
+      { stage: "catalogue", reason: "window_limited", evidence: "missing", count: 1 },
+      { stage: "request", reason: "budget_exhausted", evidence: "unavailable", count: 1 },
+      { stage: "language", reason: "language_verified", evidence: "proven", count: 9 },
+      { stage: "rendition", reason: "rendition_verified", evidence: "proven", count: 3 },
+    ]);
+    expect(overflowDetail).toBeDefined();
+    expect(overflowDetail!.length).toBeLessThanOrEqual(240);
+    expect(overflowDetail).toContain("Katalog: 25");
+    expect(overflowDetail).toContain("identity_verified=3");
+    expect(overflowDetail).toContain("language_unknown=6");
+    expect(overflowDetail).toContain("rendition_unverified=6");
+    expect(overflowDetail).toContain("rights_expired=2");
+    expect(overflowDetail).toMatch(/ · \+\d+$/);
+  });
+
+  it("records decision detail and capped releaseSample in the ring buffer and emits them over SSE without leaking apikey or validation items", async () => {
+    const secret = "newznab-activity-secret-8844";
+    process.env.PINGUFUNK_API_KEY = secret;
+    const sseEvents: LiveActivityEvent[] = [];
+    const unsubscribe = subscribeLiveEvents((event) => {
+      if (event.type === "activity.recorded") sseEvents.push(event.event);
+    });
+    expect(unsubscribe).not.toBeNull();
+
+    try {
+      const releases = [1, 2, 3, 4].flatMap((num) => {
+        const source: ApiResultItem = {
+          channel: "ARD",
+          topic: "Beispielserie",
+          title: `Staffel 1 (${num}/4)`,
+          description: `Synthetic episode ${num}`,
+          filmlisteTimestamp: 1_700_000_000 + num * 60,
+          duration: 2700,
+          size: 800_000_000,
+          audioLanguage: "deu",
+          sourceVideoDimensions: [
+            { url: `https://example.invalid/ep-${num}.mp4?quality=720p`, width: 1280, height: 720 },
+          ],
+          url_website: `https://example.invalid/ep-${num}`,
+          url_video: `https://example.invalid/ep-${num}.mp4?quality=720p`,
+          url_video_low: "",
+          url_video_hd: "",
+        };
+        return generateGenericRssItems(source, "720p", false, "tv");
+      });
+
+      showMocks.getShowInfoByTvdbId.mockResolvedValue({
+        id: 55123,
+        name: "Beispielserie",
+        germanName: "Beispielserie",
+        aliases: [],
+        episodes: [],
+      });
+      mediathekMocks.fetchSearchResultsById.mockImplementation(async () => {
+        recordDecision("catalogue", "catalogue_candidates", "proven", 14);
+        recordDecision("identity", "identity_verified", "proven", 4);
+        recordDecision("language", "language_unknown", "missing", 3);
+        recordDecision("rendition", "rendition_unverified", "missing", 2);
+        recordDecision("availability", "rights_expired", "unavailable", 1);
+        return convertItemsToRss(releases, 100, 0);
+      });
+
+      const response = await GET(
+        new NextRequest(
+          `http://localhost/api/newznab?t=tvsearch&tvdbid=55123&season=1&apikey=${secret}`
+        )
+      );
+      expect(response.status).toBe(200);
+      const xml = await response.text();
+      expect(xml).toContain(`apikey=${secret}`);
+
+      const ringEvents = listActivities({ filter: "search" });
+      expect(ringEvents).toHaveLength(1);
+      const recorded = ringEvents[0];
+      expect(recorded.resultCount).toBe(4);
+      expect(recorded.detail).toBe(
+        "Katalog: 14 · identity_verified=4 · language_unknown=3 · rendition_unverified=2 · rights_expired=1"
+      );
+      expect(recorded.releaseSample).toEqual(releases.slice(0, 3).map((item) => item.title));
+      expect(recorded.releaseSample).not.toContain("Pingufunk");
+      expect(recorded.releaseSample).not.toContain(releases[3].title);
+
+      expect(sseEvents).toHaveLength(1);
+      expect(sseEvents[0]).toMatchObject({
+        id: recorded.id,
+        detail: recorded.detail,
+        releaseSample: recorded.releaseSample,
+      });
+
+      const serialized = JSON.stringify({ ring: ringEvents, sse: sseEvents });
+      expect(serialized).not.toContain(secret);
+      expect(serialized).not.toContain("example.invalid");
+
+      // Empty RSS sync returns synthetic validation XML to caller, but never logs validation release in releaseSample.
+      mediathekMocks.fetchSearchResultsForRssSync.mockImplementation(async () => {
+        recordDecision("catalogue", "catalogue_empty", "proven", 1);
+        return EMPTY_RSS;
+      });
+      const validationResp = await GET(
+        new NextRequest(
+          `http://localhost/api/newznab?t=search&cat=5000&limit=100&offset=0&apikey=${secret}`
+        )
+      );
+      expect(validationResp.status).toBe(200);
+      expect(await validationResp.text()).toContain("Pingufunk.Validation");
+
+      const latest = listActivities({ filter: "search" })[0];
+      expect(latest.type).toBe("rss");
+      expect(latest.resultCount).toBe(0);
+      expect(latest.detail).toBe("Katalog: 0");
+      expect(latest.releaseSample).toBeUndefined();
+
+      // Failing search records decision detail including request_failed.
+      mediathekMocks.fetchSearchResultsByString.mockRejectedValue(
+        new Error(`upstream failure apikey=${secret}`)
+      );
+      const failedResp = await GET(
+        new NextRequest(`http://localhost/api/newznab?t=search&q=Broken&apikey=${secret}`)
+      );
+      expect(failedResp.status).toBe(503);
+      const failedEvent = listActivities({ filter: "search" })[0];
+      expect(failedEvent.outcome).toBe("error");
+      expect(failedEvent.detail).toContain("request_failed=1");
+      expect(JSON.stringify(failedEvent)).not.toContain(secret);
+    } finally {
+      unsubscribe?.();
+      delete process.env.PINGUFUNK_API_KEY;
     }
   });
 });

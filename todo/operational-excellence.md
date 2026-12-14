@@ -584,7 +584,7 @@ pro Sender gezielt neu anstoßen, fehlende Serien-Matches mit einem Klick als
 Ruleset-Entwurf übernehmen und Sender-Layout-Brüche frühzeitig über einen
 optionalen Canary erkennen.
 
-- [ ] **O4.1 — Kompaktes Newznab-Such- & Ablehnungsprotokoll im bestehenden Live-Ringpuffer (`/logs`).**
+- [x] **O4.1 — Kompaktes Newznab-Such- & Ablehnungsprotokoll im bestehenden Live-Ringpuffer (`/logs`).**
 
   - **Voraussetzung:** `O1.3` (`src/protocol/newznab/request-params.ts`
     extrahiert, sodass `src/app/api/newznab/route.ts` schlank bleibt).

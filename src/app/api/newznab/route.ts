@@ -13,7 +13,9 @@ import { resolveMovie, resolveSeries } from "@/metadata";
 import "@/inventory/arr-metadata-bridge";
 import {
   buildDetailsRss,
+  extractRssReleaseTitles,
   extractRssTotal,
+  formatSearchDecisionDetail,
   getCapabilitiesXml,
   getEmptyRssResult,
   getValidationRss,
@@ -37,7 +39,11 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 import { getSetting, withSettingsSnapshot } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
-import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
+import {
+  recordDecision,
+  snapshotCurrentDecisions,
+  withDecisionDiagnostics,
+} from "@/lib/decision-diagnostics-runtime";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
 import {
@@ -63,16 +69,40 @@ function respondSearchXml(
   body: string,
   options?: { resultCount?: number; outcome?: "ok" | "partial"; errorCode?: string }
 ): NextResponse {
+  const resultCount = options?.resultCount ?? extractRssTotal(body);
+  const detail = formatSearchDecisionDetail(snapshotCurrentDecisions());
+  // Only sample release titles when real results exist so total=0 validation RSS stays out of /logs.
+  const releaseSample = resultCount > 0 ? extractRssReleaseTitles(body) : undefined;
   recordActivity({
     category: "search",
     type,
     target,
     durationMs: Date.now() - startedAt,
-    resultCount: options?.resultCount ?? extractRssTotal(body),
+    resultCount,
     outcome: options?.outcome ?? "ok",
     ...(options?.errorCode ? { errorCode: options.errorCode } : {}),
+    ...(detail ? { detail } : {}),
+    ...(releaseSample?.length ? { releaseSample } : {}),
   });
   return xmlResponse(body);
+}
+
+function recordSearchError(
+  type: string,
+  target: string,
+  startedAt: number,
+  errorCode: string | undefined
+): void {
+  const detail = formatSearchDecisionDetail(snapshotCurrentDecisions());
+  recordActivity({
+    category: "search",
+    type,
+    target,
+    durationMs: Date.now() - startedAt,
+    outcome: "error",
+    errorCode,
+    ...(detail ? { detail } : {}),
+  });
 }
 
 export async function GET(request: NextRequest) {
@@ -88,14 +118,16 @@ async function handleIndexerRequest(request: NextRequest) {
     logger.error("Newznab", "Indexer configuration failed", {
       ...describeError(error),
     });
+    recordDecision("request", "request_failed", "unavailable");
+    const detail = formatSearchDecisionDetail(snapshotCurrentDecisions());
     recordActivity({
       category: "error",
       type: "newznab",
       target: summarizeSearchTarget(request.nextUrl.searchParams),
       outcome: "error",
       errorCode: describeError(error).errorName,
+      ...(detail ? { detail } : {}),
     });
-    recordDecision("request", "request_failed", "unavailable");
     return newznabErrorResponse(900, "Indexer configuration unavailable", 503);
   }
 }
@@ -219,14 +251,7 @@ async function handleSearch(
       const summary = describeError(error);
       recordDecision("request", "request_failed", "unavailable");
       logger.error("Newznab", "Mixed search failed", { provider: "mixed", ...summary });
-      recordActivity({
-        category: "search",
-        type: "search.mixed",
-        target,
-        durationMs: Date.now() - startedAt,
-        outcome: "error",
-        errorCode: summary.code ?? summary.errorName,
-      });
+      recordSearchError("search.mixed", target, startedAt, summary.code ?? summary.errorName);
       return newznabErrorResponse(900, "Search temporarily unavailable", 503);
     }
   }
@@ -285,20 +310,13 @@ async function handleSearch(
       });
     } catch (error) {
       const summary = describeError(error);
-      logger.error("Newznab", "Movie search failed", { provider: "movie", ...summary });
-      recordActivity({
-        category: "search",
-        type: "movie",
-        target,
-        durationMs: Date.now() - startedAt,
-        outcome: "error",
-        errorCode: summary.code ?? summary.errorName,
-      });
       recordDecision(
         "request",
         error instanceof MovieSearchContextError ? "request_invalid" : "request_failed",
         error instanceof MovieSearchContextError ? "conflicting" : "unavailable"
       );
+      logger.error("Newznab", "Movie search failed", { provider: "movie", ...summary });
+      recordSearchError("movie", target, startedAt, summary.code ?? summary.errorName);
       if (error instanceof MovieSearchContextError) {
         return newznabErrorResponse(201, error.message, 200);
       }
@@ -393,14 +411,7 @@ async function handleSearch(
     const summary = describeError(error);
     recordDecision("request", "request_failed", "unavailable");
     logger.error("Newznab", "TV search failed", { provider: "tv", type: t, ...summary });
-    recordActivity({
-      category: "search",
-      type: t ?? "tvsearch",
-      target,
-      durationMs: Date.now() - startedAt,
-      outcome: "error",
-      errorCode: summary.code ?? summary.errorName,
-    });
+    recordSearchError(t ?? "tvsearch", target, startedAt, summary.code ?? summary.errorName);
     return newznabErrorResponse(900, "Search temporarily unavailable", 503);
   }
 }

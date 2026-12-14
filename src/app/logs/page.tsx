@@ -10,23 +10,12 @@ import { Badge } from "@/components/ui/badge";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
+import type { LiveActivityEvent } from "@/lib/live-events";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import { MatchDebugger, type MatchDebuggerInitialTarget } from "./match-debugger";
 
 type FilterKey = "all" | "search" | "download" | "error";
-
-interface DiagnosticEvent {
-  id: string;
-  timestamp: string;
-  category: "search" | "download" | "sync" | "error";
-  type: string;
-  target: string;
-  durationMs?: number;
-  resultCount?: number;
-  enrichmentStatus?: string;
-  outcome: "ok" | "partial" | "error";
-  errorCode?: string;
-}
+type DiagnosticEvent = LiveActivityEvent;
 
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "all", label: "Alle" },
@@ -243,6 +232,14 @@ export default function LogsPage() {
                     <tbody className="divide-y">
                       {events.map((event) => {
                         const badge = OUTCOME_BADGE[event.outcome];
+                        const statusNote = [event.enrichmentStatus, event.errorCode]
+                          .filter(Boolean)
+                          .join(" · ");
+                        const releaseSample = Array.isArray(event.releaseSample)
+                          ? event.releaseSample.slice(0, 3)
+                          : [];
+                        const hasNote =
+                          Boolean(statusNote) || Boolean(event.detail) || releaseSample.length > 0;
                         return (
                           <tr key={event.id} className="align-top">
                             <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs text-muted-foreground">
@@ -251,7 +248,7 @@ export default function LogsPage() {
                             <td className="py-2 pr-3 whitespace-nowrap font-medium">
                               {event.type}
                             </td>
-                            <td className="py-2 pr-3 max-w-xs truncate" title={event.target}>
+                            <td className="py-2 pr-3 max-w-[14rem] truncate" title={event.target}>
                               {event.target}
                             </td>
                             <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
@@ -263,10 +260,43 @@ export default function LogsPage() {
                             <td className="py-2 pr-3 whitespace-nowrap">
                               <Badge variant={badge.variant}>{badge.label}</Badge>
                             </td>
-                            <td className="py-2 text-xs text-muted-foreground">
-                              {[event.enrichmentStatus, event.errorCode]
-                                .filter(Boolean)
-                                .join(" · ") || "–"}
+                            <td className="py-2 min-w-[16rem] max-w-md text-xs text-muted-foreground">
+                              {!hasNote ? (
+                                "–"
+                              ) : (
+                                <div className="max-w-md min-w-0 space-y-1">
+                                  {statusNote && (
+                                    <p
+                                      className={
+                                        event.detail || releaseSample.length > 0
+                                          ? "break-words font-medium text-foreground/85"
+                                          : "break-words"
+                                      }
+                                    >
+                                      {statusNote}
+                                    </p>
+                                  )}
+                                  {event.detail && (
+                                    <p className="break-words leading-snug text-muted-foreground">
+                                      {event.detail}
+                                    </p>
+                                  )}
+                                  {releaseSample.length > 0 && (
+                                    <div className="flex flex-wrap gap-1 pt-0.5">
+                                      {releaseSample.map((title, index) => (
+                                        <Badge
+                                          key={`${event.id}-rel-${index}`}
+                                          variant="outline"
+                                          className="max-w-full min-w-0 font-mono text-[11px] font-normal text-foreground/85"
+                                          title={title}
+                                        >
+                                          <span className="truncate">{title}</span>
+                                        </Badge>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           </tr>
                         );

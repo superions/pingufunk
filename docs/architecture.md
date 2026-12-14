@@ -93,7 +93,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        1-s-Drosselung, 20-s-Heartbeat und 32-Client-Cap) für Queue-Steuerung,
        Diskspace-Anzeige und Echtzeit-Updates in `/`, `/downloads` und `/logs`.
      - Auto-redaktierender Logger (`src/lib/logger.ts`), Live-Diagnose-Ringpuffer
-       und streng schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
+       (`src/lib/activity-log.ts` + SSE-Relay `src/lib/live-events.ts`, inkl.
+       kompakter Newznab-Such-/Ablehnungsbilanz `detail` aus
+       `snapshotCurrentDecisions()` sowie bis zu 3 URL-/API-Key-freien
+       `releaseSample`-Titeln im `/logs`-Tab _Live-Aktivität_) und streng
+       schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
        `POST /api/diagnostics/match-explain`, Tab _Match-Diagnose_ auf `/logs`).
      - Ablauf-Radar (`availableUntil`, `earliestAvailableUntil`, `expiringSoonCount`,
        `GET /api/inventory?expiringWithinDays=1..90`) in `/shows` und `/` inkl.

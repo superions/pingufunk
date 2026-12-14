@@ -13,14 +13,36 @@ import {
 const CAPACITY = 128;
 const EVENT_CAPACITY = 64;
 const TTL_MS = 5 * 60_000;
+const DIAGNOSTICS_STATE_KEY = Symbol.for("pingufunk.decision-diagnostics-runtime.v1");
+
 interface Context {
   events: Map<string, DecisionEvent>;
   overflow: boolean;
   closed: boolean;
 }
-const scope = new AsyncLocalStorage<Context>();
-const reports = new Map<string, { report: DecisionReport; expires: number }>();
-let active = 0;
+
+interface DecisionDiagnosticsRuntimeState {
+  scope: AsyncLocalStorage<Context>;
+  reports: Map<string, { report: DecisionReport; expires: number }>;
+  active: number;
+}
+
+/**
+ * Share ALS scope and report store across Next.js Turbopack server bundles via `globalThis`
+ * so route handlers and source/matching modules observe the same request diagnostic scope.
+ */
+function getRuntimeState(): DecisionDiagnosticsRuntimeState {
+  const holder = globalThis as Record<PropertyKey, unknown>;
+  const existing = holder[DIAGNOSTICS_STATE_KEY] as DecisionDiagnosticsRuntimeState | undefined;
+  if (existing) return existing;
+  const created: DecisionDiagnosticsRuntimeState = {
+    scope: new AsyncLocalStorage<Context>(),
+    reports: new Map(),
+    active: 0,
+  };
+  holder[DIAGNOSTICS_STATE_KEY] = created;
+  return created;
+}
 
 /** Preserve categorical evidence through safe exceptions and this request's report. */
 export function decisionFailure(
@@ -41,7 +63,7 @@ export function recordDecision(
   evidence: EvidenceStatus,
   count = 1
 ): void {
-  const context = scope.getStore();
+  const context = getRuntimeState().scope.getStore();
   if (!context || context.closed) return;
   const event = parseDecisionEvent({ stage, reason, evidence, count });
   if (!event) {
@@ -58,8 +80,19 @@ export function recordDecision(
   else context.overflow = true;
 }
 
-function expireReports() {
-  for (const [id, entry] of reports) if (entry.expires <= Date.now()) reports.delete(id);
+/**
+ * Return a defensive copy of categorical decision counters recorded so far in the
+ * active `withDecisionDiagnostics` scope (`[]` outside an active scope).
+ */
+export function snapshotCurrentDecisions(): DecisionEvent[] {
+  const context = getRuntimeState().scope.getStore();
+  if (!context || context.closed) return [];
+  return [...context.events.values()].map((event) => ({ ...event }));
+}
+
+function expireReports(state: DecisionDiagnosticsRuntimeState) {
+  for (const [id, entry] of state.reports)
+    if (entry.expires <= Date.now()) state.reports.delete(id);
 }
 
 /** New random correlation per operation; caller headers never select another report. */
@@ -67,39 +100,41 @@ export async function withDecisionDiagnostics<T>(operation: () => Promise<T>): P
   result: T;
   report: DecisionReport;
 }> {
+  const state = getRuntimeState();
   const id = randomUUID();
-  const context: Context = { events: new Map(), overflow: active >= CAPACITY, closed: false };
-  const enrolled = active < CAPACITY;
-  if (enrolled) active++;
-  let state: DecisionReport["state"] = "recorded";
+  const context: Context = { events: new Map(), overflow: state.active >= CAPACITY, closed: false };
+  const enrolled = state.active < CAPACITY;
+  if (enrolled) state.active++;
+  let stateLabel: DecisionReport["state"] = "recorded";
   let report!: DecisionReport;
   let result!: T;
   try {
-    result = await scope.run(enrolled ? context : { ...context, closed: true }, operation);
+    result = await state.scope.run(enrolled ? context : { ...context, closed: true }, operation);
   } catch (error) {
-    state = "failed";
+    stateLabel = "failed";
     throw error;
   } finally {
     context.closed = true;
-    if (enrolled) active--;
+    if (enrolled) state.active--;
     report = {
       version: 1,
       correlationId: id,
-      state,
+      state: stateLabel,
       events: [...context.events.values()],
       overflow: context.overflow,
     };
-    expireReports();
-    while (reports.size >= CAPACITY) reports.delete(reports.keys().next().value!);
-    reports.set(id, { report, expires: Date.now() + TTL_MS });
+    expireReports(state);
+    while (state.reports.size >= CAPACITY) state.reports.delete(state.reports.keys().next().value!);
+    state.reports.set(id, { report, expires: Date.now() + TTL_MS });
   }
   return { result, report: structuredClone(report) };
 }
 
 /** Internal lookup only. No HTTP reader is implicitly authorized by this owner. */
 export function readDecisionReport(id: string): DecisionReport | null {
-  expireReports();
+  const state = getRuntimeState();
+  expireReports(state);
   if (!/^[a-f\d-]{36}$/.test(id)) return null;
-  const report = reports.get(id)?.report;
+  const report = state.reports.get(id)?.report;
   return report ? structuredClone(report) : null;
 }

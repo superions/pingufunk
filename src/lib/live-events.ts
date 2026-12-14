@@ -12,6 +12,8 @@ export interface LiveActivityEvent {
   enrichmentStatus?: string;
   outcome: "ok" | "partial" | "error";
   errorCode?: string;
+  detail?: string;
+  releaseSample?: string[];
 }
 
 export type LiveEvent =
@@ -53,12 +55,23 @@ function getHub(): LiveEventHubState {
   return globalState.__pingufunkLiveEvents;
 }
 
+function cloneLiveEvent(event: LiveEvent): LiveEvent {
+  if (event.type !== "activity.recorded") return { ...event };
+  return {
+    ...event,
+    event: {
+      ...event.event,
+      ...(event.event.releaseSample ? { releaseSample: [...event.event.releaseSample] } : {}),
+    },
+  };
+}
+
 function broadcast(event: LiveEvent): void {
   const hub = getHub();
   if (hub.subscribers.size === 0) return;
   for (const listener of Array.from(hub.subscribers)) {
     try {
-      listener(event);
+      listener(cloneLiveEvent(event));
     } catch {
       /* Individual subscriber failure must not break other active SSE streams. */
     }
@@ -141,7 +154,10 @@ export function emitActivityRecorded(event: LiveActivityEvent): void {
   broadcast({
     type: "activity.recorded",
     timestamp: event.timestamp,
-    event: { ...event },
+    event: {
+      ...event,
+      ...(event.releaseSample ? { releaseSample: [...event.releaseSample] } : {}),
+    },
   });
 }
 

@@ -29,6 +29,8 @@ export {
   parseTvSearchContext,
   parsePaginationParameter,
   extractRssTotal,
+  extractRssReleaseTitles,
+  formatSearchDecisionDetail,
   summarizeSearchTarget,
   type NewznabBaseParamsResult,
 } from "./request-params";
