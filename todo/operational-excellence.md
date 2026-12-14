@@ -209,7 +209,7 @@ sauber entkoppeln.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **O1.2 — CI-`db_changed`-Scope für alle Prisma-Stores & Dual-Backend-Tests abdichten.**
+- [x] **O1.2 — CI-`db_changed`-Scope für alle Prisma-Stores & Dual-Backend-Tests abdichten.**
 
   - **Voraussetzung:** keine (parallel zu `O1.1` startbar).
   - **Owner:** `scripts/ci-detect-scope.mjs`,

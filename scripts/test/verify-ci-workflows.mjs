@@ -115,6 +115,7 @@ for (const fastRuntimeOnly of [
   "src/components/search-coverage-notice.tsx",
   "src/app/settings/page.tsx",
   "src/sources/arte/index.ts",
+  "src/sources/zdf/document.ts",
   "src/catalogue/filmliste-parser.ts",
   "src/server/ffmpeg.ts",
   "src/server/download-transfer.ts",
@@ -141,7 +142,7 @@ for (const coreOnly of [
   "src/matching/series.ts",
   "src/matching/mediathek.ts",
   "src/protocol/newznab-xml.ts",
-  "src/downloads/history.ts",
+  "src/downloads/sab-status.ts",
   "docker/media-tools/APKBUILD",
   "entrypoint.sh",
   "scripts/tv-delivery-arr-smoke.mjs",
@@ -159,19 +160,59 @@ for (const dbPath of [
   "src/lib/write-gate.ts",
   "src/catalogue/store-pg.ts",
   "src/catalogue/types.ts",
+  "src/sources/enrichment-store.ts",
+  "src/inventory/store.ts",
+  "src/inventory/sync.ts",
+  "src/metadata/series.ts",
+  "src/metadata/movies.ts",
+  "src/metadata/arr-bridge.ts",
+  "src/metadata/category.ts",
+  "src/downloads/queue-read.ts",
+  "src/downloads/queue-mutations.ts",
+  "src/downloads/history.ts",
+  "src/downloads/categories.ts",
+  "src/downloads/enqueue-intent.ts",
+  "src/downloads/job-diagnostics.ts",
+  "src/orchestration/youtube/registry-store.ts",
   "src/server/worker-lease.ts",
   "src/server/worker/supervisor.ts",
   "src/server/runtime-readiness.ts",
+  "src/server/history-retention.ts",
+  "src/app/api/cache/route.ts",
   "scripts/database-auto-migrate.mjs",
   "scripts/check-database-schema.mjs",
   "scripts/test/run-postgresql-suite.sh",
   "tests/integration/postgresql-runtime.test.ts",
   "tests/integration/catalogue-runtime.test.ts",
   "tests/integration/metadata-inventory-runtime.test.ts",
+  "tests/integration/sources-enrichment-runtime.test.ts",
+  "tests/integration/source-workers-runtime.test.ts",
+  "tests/integration/auto-migrate.test.ts",
+  "tests/integration/backend-selection.ts",
   "test-matrix/domains/database.json",
 ]) {
   assert.equal(isDbPath(dbPath), true, `Expected DB tier for "${dbPath}"`);
   assert.equal(isCoreContainerPath(dbPath), true, `Expected core tier for DB path "${dbPath}"`);
+}
+
+// Keep all PostgreSQL and dual-backend integration tests in DB tier while excluding sqlite-runtime.
+const integrationDir = path.join(repoRoot, "tests/integration");
+for (const fileName of readdirSync(integrationDir).sort()) {
+  if (!fileName.endsWith(".test.ts") && fileName !== "backend-selection.ts") continue;
+  const relPath = `tests/integration/${fileName}`;
+  if (fileName === "sqlite-runtime.test.ts") {
+    assert.equal(
+      isDbPath(relPath),
+      false,
+      `SQLite-only integration test must stay out of DB tier: "${relPath}"`
+    );
+  } else {
+    assert.equal(
+      isDbPath(relPath),
+      true,
+      `Dual-backend/PostgreSQL integration file must trigger DB tier: "${relPath}"`
+    );
+  }
 }
 
 const baseSha = "a".repeat(40);
@@ -196,7 +237,9 @@ const uiScope = await detectCiScope({
   gitDiffImpl: () => [
     "src/app/settings/page.tsx",
     "src/sources/arte/index.ts",
+    "src/sources/zdf/document.ts",
     "src/server/ffmpeg.ts",
+    "src/server/download-transfer.ts",
   ],
   verifyParentRunImpl: passParent,
 });
@@ -224,6 +267,21 @@ const dbScope = await detectCiScope({
 });
 assert.deepEqual(
   { r: dbScope.runtimeChanged, d: dbScope.dbChanged, c: dbScope.coreChanged },
+  { r: true, d: true, c: true }
+);
+
+const enrichmentStoreScope = await detectCiScope({
+  beforeSha: baseSha,
+  headSha,
+  gitDiffImpl: () => ["src/sources/enrichment-store.ts"],
+  verifyParentRunImpl: passParent,
+});
+assert.deepEqual(
+  {
+    r: enrichmentStoreScope.runtimeChanged,
+    d: enrichmentStoreScope.dbChanged,
+    c: enrichmentStoreScope.coreChanged,
+  },
   { r: true, d: true, c: true }
 );
 

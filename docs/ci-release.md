@@ -26,20 +26,30 @@ jeden Push fail-open in drei Stufen (`runtime_changed`, `db_changed`,
 - **Reine Doku-/Planungs-/Skill-Änderungen** (`runtime_changed=false`):
   nur `checks` und auf `main` `release` (ausschließlich GitHub-Export, ~55–60 s).
 - **Normale Runtime-/UI-/Container-Änderungen** (`runtime_changed=true`,
-  `db_changed=false`, inklusive `Dockerfile`, `ci.yml`, `package.json`-Skripte und
-  nicht-DB-`src/server/*`-Dateien wie `ffmpeg.ts`): `checks` und `container-build`
-  (Docker-Build, Tooling-Prüfung, 6-s-Auto-Migrate-/Download-/Restart-/`SIGTERM`-Smoke
-  über `scripts/ci-fast-container-smoke.sh`) laufen **parallel**; auf `main`
-  folgt danach nur noch `release` (GitHub-Export + lokaler GHCR-Publish der
-  exakt geprüften `tested_image_id` ohne 275-MB-Artifact-Transfer, ~60 s gesamt).
-- **Datenbank-/Prisma-/PG-Store-/Lockfile-Änderungen** (`db_changed=true`, u. a.
-  `prisma/**`, `yarn.lock`, `src/lib/db*`, `src/lib/write-gate.ts`,
-  `src/catalogue/store-pg.ts`, `src/server/worker/**`, `src/server/worker-lease.ts`,
-  `src/server/runtime-readiness.ts`, DB-/PG-Skripte & -Tests): zusätzlich läuft
-  `postgresql-integration` **parallel** zu `checks` und `container-build`;
-  `release` veröffentlicht erst nach erfolgreichem Abschluss aller drei Jobs und
-  räumt das temporäre Lauf-Image-Tag bei jedem Ausgang (auch bei Fehlschlag oder
-  Abbruch) sauber auf.
+  `db_changed=false`, inklusive `Dockerfile`, `ci.yml`, `package.json`-Skripte,
+  reine UI-Komponenten, Matching-Regeln, reine Source-Parser wie
+  `src/sources/arte/index.ts` oder `src/sources/zdf/document.ts`,
+  nicht-DB-`src/server/*`-Dateien wie `ffmpeg.ts` und `download-transfer.ts`
+  sowie den rein SQLite-spezifischen Test `tests/integration/sqlite-runtime.test.ts`):
+  `checks` und `container-build` (Docker-Build, Tooling-Prüfung,
+  6-s-Auto-Migrate-/Download-/Restart-/`SIGTERM`-Smoke über
+  `scripts/ci-fast-container-smoke.sh`) laufen **parallel**; auf `main` folgt
+  danach nur noch `release` (GitHub-Export + lokaler GHCR-Publish der exakt
+  geprüften `tested_image_id` ohne 275-MB-Artifact-Transfer, ~60 s gesamt).
+- **Datenbank-/Prisma-/Store-/Lockfile-Änderungen** (`db_changed=true`, u. a.
+  `prisma/**`, `prisma.config.*`, `yarn.lock`, `src/lib/{prisma,database,db,write-gate}*`,
+  `src/catalogue/{store-pg,types}.ts`, `src/sources/enrichment-store.ts`,
+  `src/inventory/{store,sync}.ts`, `src/metadata/{series,movies,arr-bridge,category}.ts`,
+  `src/downloads/{queue-read,queue-mutations,history,categories,enqueue-intent,job-diagnostics}.ts`,
+  `src/orchestration/youtube/registry-store.ts`, `src/server/worker/**`,
+  `src/server/{worker-lease,runtime-readiness,history-retention}.ts`,
+  `src/app/api/cache/route.ts`, DB-/PG-Skripte sowie alle PostgreSQL- und
+  Dual-Backend-Integrationstests unter `tests/integration/` außer
+  `sqlite-runtime.test.ts`): zusätzlich läuft `postgresql-integration`
+  **parallel** zu `checks` und `container-build`; `release` veröffentlicht erst
+  nach erfolgreichem Abschluss aller drei Jobs und räumt das temporäre
+  Lauf-Image-Tag bei jedem Ausgang (auch bei Fehlschlag oder Abbruch) sauber
+  auf.
 
 `container-build` kommt ohne separates Host-`yarn install` aus, `media-tools`
 baut auf `alpine:3.25` entkoppelt von Node-Patch-Releases und `builder` erbt
