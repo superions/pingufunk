@@ -85,6 +85,7 @@ function sanitizeDetail(value: string | undefined): string | undefined {
   const stripped = stripControlChars(redactText(value))
     .replace(URL_PATTERN, "")
     .replace(QUERY_STRING_PATTERN, "")
+    .replace(INLINE_SECRET_PARAM_PATTERN, "")
     .replace(/\s+/g, " ")
     .trim();
   if (!stripped) return undefined;

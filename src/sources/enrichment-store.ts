@@ -359,7 +359,10 @@ export async function getEnrichmentHealthSummary(
     totals.total += 1;
 
     if (row.status === "ok") {
-      const hasAudioLanguage = Boolean(row.audioLanguage?.trim());
+      const normalizedLang = row.audioLanguage?.trim().toLowerCase() ?? "";
+      const hasAudioLanguage =
+        normalizedLang.length > 0 &&
+        !["und", "unknown", "mul", "multi", "zxx"].includes(normalizedLang);
       const hasDimensions =
         row.width !== null && row.width > 0 && row.height !== null && row.height > 0;
       if (hasAudioLanguage && hasDimensions) {

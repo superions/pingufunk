@@ -49,6 +49,10 @@ const hoisted = vi.hoisted(() => {
       episode: InventoryEpisodeSnapshot;
     }>,
     cachedHashes: new Set<string>(),
+    cachedRows: new Map<
+      string,
+      { status: "ok" | "unavailable" | "error"; sourceModule?: string; extraJson?: string | null }
+    >(),
   };
 
   const zdfModule: SourceModule = {
@@ -77,25 +81,30 @@ vi.mock("@/lib/db", () => ({
     sourceEnrichment: {
       findMany: async (args?: { where?: { urlHash?: { in?: string[] } } }) =>
         (args?.where?.urlHash?.in ?? [])
-          .filter((hash) => hoisted.state.cachedHashes.has(hash))
-          .map((urlHash) => ({
-            urlHash,
-            sourceModule: "zdf",
-            audioLanguage: "de",
-            subtitleLanguage: null,
-            subtitleLanguagesJson: null,
-            originalVersion: false,
-            audioDescription: false,
-            signLanguage: false,
-            clearSpeech: false,
-            width: 1920,
-            height: 1080,
-            availableUntil: null,
-            extraJson: null,
-            status: "ok",
-            enrichedAt: new Date(),
-            expiresAt: new Date(Date.now() + 3_600_000),
-          })),
+          .filter(
+            (hash) => hoisted.state.cachedHashes.has(hash) || hoisted.state.cachedRows.has(hash)
+          )
+          .map((urlHash) => {
+            const custom = hoisted.state.cachedRows.get(urlHash);
+            return {
+              urlHash,
+              sourceModule: custom?.sourceModule ?? "zdf",
+              audioLanguage: custom?.status === "unavailable" ? null : "de",
+              subtitleLanguage: null,
+              subtitleLanguagesJson: null,
+              originalVersion: false,
+              audioDescription: false,
+              signLanguage: false,
+              clearSpeech: false,
+              width: custom?.status === "unavailable" ? null : 1920,
+              height: custom?.status === "unavailable" ? null : 1080,
+              availableUntil: null,
+              extraJson: custom?.extraJson ?? null,
+              status: custom?.status ?? "ok",
+              enrichedAt: new Date(),
+              expiresAt: new Date(Date.now() + 3_600_000),
+            };
+          }),
       upsert: async () => ({}),
     },
   },
@@ -264,6 +273,7 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
   beforeEach(() => {
     clearEnrichmentMemoryState();
     hoisted.state.cachedHashes.clear();
+    hoisted.state.cachedRows.clear();
     hoisted.state.chunkCalls = [];
     hoisted.state.onAfterChunk = null;
     hoisted.state.zdfHandler = async () => hoisted.defaultOkFacts("zdf");
@@ -506,5 +516,46 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
       timeoutMs: 10_000,
     });
     expect(getEnrichmentWorkerStatus().demandQueueSize).toBe(0);
+  });
+
+  it("skips negatively-cached unavailable rows without wasting chunks and re-enriches corrupt YouTube ok rows lacking verified selection", async () => {
+    const unavailableWarm = makeCatalogueEntry(901);
+    const freshWarm = makeCatalogueEntry(902);
+    hoisted.state.cachedRows.set(urlIdentityHash(unavailableWarm.urlVideo), {
+      status: "unavailable",
+      sourceModule: "zdf",
+    });
+
+    const warmRes = await warmWantedInventoryEnrichment({
+      store: makeCatalogueStore([unavailableWarm, freshWarm]),
+    });
+    expect(warmRes).toEqual({ candidates: 2, enriched: 1 });
+    expect(hoisted.state.chunkCalls).toHaveLength(1);
+    expect(hoisted.state.chunkCalls[0].size).toBe(1);
+
+    // Demand queue skips cached unavailable Mediathek rows, but re-probes a corrupt YouTube ok row
+    // whose extraJson lacks a verified selection instead of silently dropping it.
+    hoisted.state.chunkCalls = [];
+    const unavailableDemand = makeMediathekItem(903);
+    const corruptYoutube = makeYoutubeItem(904, true);
+    hoisted.state.cachedRows.set(urlIdentityHash(unavailableDemand.url_video), {
+      status: "unavailable",
+      sourceModule: "zdf",
+    });
+    hoisted.state.cachedRows.set(urlIdentityHash(corruptYoutube.url_website), {
+      status: "ok",
+      sourceModule: "youtube",
+      extraJson: null,
+    });
+
+    expect(enqueueDemandEnrichment([unavailableDemand, corruptYoutube])).toBe(2);
+    const processed = await drainDemandQueue();
+    expect(processed).toBe(1);
+    expect(hoisted.state.chunkCalls).toHaveLength(1);
+    expect(hoisted.state.chunkCalls[0]).toMatchObject({
+      size: 1,
+      hasYoutube: true,
+      hasMediathek: false,
+    });
   });
 });

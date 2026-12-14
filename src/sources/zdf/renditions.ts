@@ -157,11 +157,11 @@ export function matchRenditionByUrl(
 export function pickBestDocumentRendition(
   doc: ZdfDocumentData,
   urls: string[]
-): { rendition: ZdfMediaRendition; exactUrl: boolean } | null {
+): { rendition: ZdfMediaRendition; exactUrl: boolean; matchedUrl: string } | null {
   for (const url of urls) {
     const match = matchRenditionByUrl(doc.renditions, url);
     if (match.status === "matched") {
-      return { rendition: match.rendition, exactUrl: match.exactUrl };
+      return { rendition: match.rendition, exactUrl: match.exactUrl, matchedUrl: url };
     }
     if (match.status === "conflict") return null;
   }

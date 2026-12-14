@@ -341,7 +341,9 @@ describe("Broadcaster contract canary evaluator (O4.4)", () => {
             );
           }),
           arte: stubMod("arte", async () => {
-            throw new Error("Proxy socks5://user:pass@proxy.internal:1080 failed");
+            throw new Error(
+              "Proxy socks5://user:pass@proxy.internal:1080 failed via //cdn.private.internal/stream.m3u8"
+            );
           }),
           srf: stubMod("srf", async () => {
             throw new Error("Set-Cookie: a=1; b=SECOND_COOKIE_LEAK");
@@ -356,6 +358,7 @@ describe("Broadcaster contract canary evaluator (O4.4)", () => {
       "http://",
       "socks5://",
       "proxy.internal",
+      "cdn.private.internal",
       "secretpass",
       "private.internal",
       "tok123",

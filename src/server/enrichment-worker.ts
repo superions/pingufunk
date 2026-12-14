@@ -18,6 +18,7 @@ import {
   isInNegativeCooldown,
   urlIdentityHash,
 } from "@/sources/enrichment-store";
+import { isStoredEnrichmentSettled } from "@/sources/facts-hydration";
 import { enrichSourceAudio } from "@/sources/registry";
 import { recordActivity } from "@/lib/activity-log";
 import {
@@ -190,7 +191,7 @@ export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
       const url = primaryUrl(item);
       if (!url) return false;
       const row = stored.get(urlIdentityHash(url));
-      return !row || row.status !== "ok";
+      return !isStoredEnrichmentSettled(item, row, url);
     });
     const processed =
       pending.length > 0
@@ -263,7 +264,7 @@ export async function warmWantedInventoryEnrichment(options?: {
         const hash = urlIdentityHash(url);
         if (isInNegativeCooldown(hash)) return false;
         const row = stored.get(hash);
-        return !row || row.status !== "ok";
+        return !isStoredEnrichmentSettled(item, row, url);
       });
 
       const youtubeWarmup = youtubeEnabled

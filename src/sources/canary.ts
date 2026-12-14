@@ -44,7 +44,8 @@ export interface RunSourceCanaryOptions {
   modules?: Partial<Record<CanaryBroadcaster, SourceModule>>;
 }
 
-const URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+const URL_RE =
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+|(?:^|(?<=[\s"'(<]))\/\/[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:\/[^\s"'<>]*)?/gi;
 const QUERY_RE = /[?&][A-Za-z0-9_.-]+=[^\s"'<>]+/g;
 const AUTH_HEADER_RE =
   /\b((?:proxy-)?authorization|api-auth|x-api-key|x-auth-token|x-token)(\s*[:=]\s*)(?:(?:basic|bearer|token|digest)\s+)?[^\s,"';}]+/gi;

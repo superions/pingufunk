@@ -151,26 +151,30 @@ async function discoverLiveSamples(broadcasters) {
   const validators = { srfUrnFromWebsite, isAllowedOrfWebsiteUrl };
   const entries = await Promise.all(
     broadcasters.map(async (b) => {
-      const items = await queryMediathekView([{ fields: ["channel"], query: CHANNELS[b] }], 100, {
-        sortBy: "timestamp",
-        sortOrder: "desc",
-        future: false,
-        requestBudget: new HttpRequestBudget(4, 10_000),
-      });
-      const mod = getCanarySourceModule(b);
-      const ok = (items ?? []).filter(
-        (i) =>
-          i.duration >= 1800 &&
-          Boolean(i.url_video_hd || i.url_video || i.url_video_low) &&
-          hostOk(b, i, validators) &&
-          mod.matches(i)
-      );
-      const preferred =
-        b === "orf"
-          ? (ok.find((i) => hasHlsSlot(i) && !EDITION_RE.test(i.title)) ??
-            ok.find((i) => hasHlsSlot(i)))
-          : undefined;
-      return [b, preferred ?? ok.find((i) => !EDITION_RE.test(i.title)) ?? ok[0]];
+      try {
+        const items = await queryMediathekView([{ fields: ["channel"], query: CHANNELS[b] }], 100, {
+          sortBy: "timestamp",
+          sortOrder: "desc",
+          future: false,
+          requestBudget: new HttpRequestBudget(4, 10_000),
+        });
+        const mod = getCanarySourceModule(b);
+        const ok = (items ?? []).filter(
+          (i) =>
+            i.duration >= 1800 &&
+            Boolean(i.url_video_hd || i.url_video || i.url_video_low) &&
+            hostOk(b, i, validators) &&
+            mod.matches(i)
+        );
+        const preferred =
+          b === "orf"
+            ? (ok.find((i) => hasHlsSlot(i) && !EDITION_RE.test(i.title)) ??
+              ok.find((i) => hasHlsSlot(i)))
+            : undefined;
+        return [b, preferred ?? ok.find((i) => !EDITION_RE.test(i.title)) ?? ok[0]];
+      } catch {
+        return [b, undefined];
+      }
     })
   );
   return Object.fromEntries(entries.filter(([, item]) => item !== undefined));

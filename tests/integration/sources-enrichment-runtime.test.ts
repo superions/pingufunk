@@ -891,6 +891,83 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         healthy: true,
       });
 
+      // 7b. O2.3: verifySourceAudio ARD HLS fallback matches rotated tokens via matchArdMediaEntries
+      //     and continues to reject unknown selectors like &audio=other fail-closed.
+      {
+        const { mediaSourceIdentity, verifySourceAudio } =
+          await import("../../src/sources/registry");
+        const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
+        const { HttpRequestBudget } = await import("../../src/lib/fetch-retry");
+        const ardHlsId = Buffer.from("crid://ard.de/o23-hls-rotated-verify").toString("base64url");
+        const gatewayHlsUrl = "https://cdn-ard.fixture.invalid/hls/master.m3u8?token=old-sig-1";
+        const rotatedHlsUrl = "https://cdn-ard.fixture.invalid/hls/master.m3u8?token=new-sig-2";
+        const otherAudioHlsUrl =
+          "https://cdn-ard.fixture.invalid/hls/master.m3u8?token=new-sig-2&audio=other";
+
+        await saveStoredEnrichment(gatewayHlsUrl, {
+          sourceModule: "ard",
+          audioLanguage: "de",
+          originalVersion: false,
+          audioDescription: false,
+          signLanguage: false,
+          clearSpeech: false,
+          width: 1920,
+          height: 1080,
+          status: "ok",
+        });
+
+        vi.stubGlobal(
+          "fetch",
+          vi.fn<typeof globalThis.fetch>(async () =>
+            Response.json({
+              widgets: [
+                {
+                  id: ardHlsId,
+                  type: "player_ondemand",
+                  blockedByLoginOnly: false,
+                  blockedByFsk: false,
+                  geoblocked: false,
+                  availableTo: "2099-01-01T00:00:00Z",
+                  mediaCollection: {
+                    embedded: {
+                      streams: [
+                        {
+                          kind: "main",
+                          media: [
+                            {
+                              url: gatewayHlsUrl,
+                              mimeType: "application/vnd.apple.mpegurl",
+                              audios: [],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            })
+          )
+        );
+
+        const expectedEvidence = {
+          provider: "ard_media" as const,
+          videoId: ardHlsId,
+          language: "de",
+          mediaIdentity: mediaSourceIdentity(rotatedHlsUrl),
+        };
+        await expect(
+          verifySourceAudio(expectedEvidence, rotatedHlsUrl, new HttpRequestBudget())
+        ).resolves.toEqual(expectedEvidence);
+        await expect(
+          verifySourceAudio(
+            { ...expectedEvidence, mediaIdentity: mediaSourceIdentity(otherAudioHlsUrl) },
+            otherAudioHlsUrl,
+            new HttpRequestBudget()
+          )
+        ).rejects.toThrow("Source evidence mismatch");
+      }
+
       // 8. O4.2: getEnrichmentHealthSummary() & clearStoredEnrichments() dual-backend contract
       const {
         clearStoredEnrichments,
@@ -1008,6 +1085,16 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
             expiresAt: future,
           },
           {
+            urlHash: urlIdentityHash("https://cdn.example/o42/srf-und-sentinel.mp4"),
+            sourceModule: "srf",
+            audioLanguage: "und",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            enrichedAt: now,
+            expiresAt: future,
+          },
+          {
             urlHash: urlIdentityHash("https://cdn.example/o42/legacy-unknown-module.mp4"),
             sourceModule: "legacy_unknown",
             audioLanguage: "de",
@@ -1053,9 +1140,9 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       });
       expect(summary.modules.find((m) => m.sourceModule === "srf")).toEqual({
         sourceModule: "srf",
-        total: 2,
+        total: 3,
         okComplete: 0,
-        okIncomplete: 2,
+        okIncomplete: 3,
         unavailable: 0,
       });
       expect(summary.modules.find((m) => m.sourceModule === "generic")).toEqual({
@@ -1066,9 +1153,9 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         unavailable: 0,
       });
       expect(summary.totals).toEqual({
-        total: 10,
+        total: 11,
         okComplete: 3,
-        okIncomplete: 5,
+        okIncomplete: 6,
         unavailable: 2,
       });
       // Sum invariant holds unconditionally across every module and totals
@@ -1082,7 +1169,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       await expect(clearStoredEnrichments("zdf")).rejects.toBeInstanceOf(MaintenanceModeError);
       await expect(clearStoredEnrichments()).rejects.toBeInstanceOf(MaintenanceModeError);
-      expect(await prisma.sourceEnrichment.count()).toBe(11);
+      expect(await prisma.sourceEnrichment.count()).toBe(12);
       expect(isInNegativeCooldown("o42-cooldown-key")).toBe(true);
 
       // Selective reset deletes ONLY ZDF rows and clears negative cooldowns; ARD & ARTE stay intact
@@ -1125,8 +1212,8 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         unavailable: 1,
       });
 
-      // Full reset removes remaining active + expired rows (1 ard active + 1 ard expired + 2 arte + 2 srf)
-      expect(await clearStoredEnrichments()).toEqual({ deletedCount: 6 });
+      // Full reset removes remaining active + expired rows (1 ard active + 1 ard expired + 2 arte + 3 srf)
+      expect(await clearStoredEnrichments()).toEqual({ deletedCount: 7 });
       expect(await prisma.sourceEnrichment.count()).toBe(0);
       expect((await getEnrichmentHealthSummary(now)).totals).toEqual({
         total: 0,

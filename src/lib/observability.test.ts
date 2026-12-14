@@ -366,7 +366,7 @@ it("strips control characters, protocol-relative URLs, query strings and hyphena
       target: "clean",
       outcome: "ok",
       detail:
-        "Katalog: 5\u0000\u0007\u001b[31m\u007f\u0085 /api/newznab?t=get&id=tok //cdn.example.invalid/live.m3u8",
+        "Katalog: 5\u0000\u0007\u001b[31m\u007f\u0085 /api/newznab?t=get&id=tok //cdn.example.invalid/live.m3u8 api-key=h1 access-token=h2 x-token=h3",
       releaseSample: [
         "Title\u0000\u001b\u007f apikey=leak1&token=leak2",
         "Other.Title apikey=leak1&other=123 //cdn.example.invalid/v.mp4",
@@ -375,6 +375,9 @@ it("strips control characters, protocol-relative URLs, query strings and hyphena
     });
 
     expect(cleaned.detail).toBe("Katalog: 5[31m /api/newznab");
+    expect(cleaned.detail).not.toContain("h1");
+    expect(cleaned.detail).not.toContain("h2");
+    expect(cleaned.detail).not.toContain("h3");
     expect(cleaned.releaseSample).toEqual(["Title", "Other.Title", "Third.Title"]);
 
     // Subscriber B receives an independent clone unaffected by subscriber A's mutation.

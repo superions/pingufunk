@@ -14,6 +14,7 @@ import {
   isInNegativeCooldown,
   urlIdentityHash,
 } from "@/sources/enrichment-store";
+import { isStoredEnrichmentSettled } from "@/sources/facts-hydration";
 import type { ApiResultItem } from "@/types";
 
 export const MAX_WANTED_YOUTUBE_CANDIDATES_PER_RUN = 12;
@@ -182,7 +183,7 @@ export async function collectWantedYoutubeCandidates(
     const hash = urlIdentityHash(item.url_website);
     if (isInNegativeCooldown(hash)) continue;
     const row = stored.get(hash);
-    if (row && (row.status === "ok" || row.status === "unavailable")) continue;
+    if (isStoredEnrichmentSettled(item, row, item.url_website)) continue;
     unenriched.push(item);
   }
   return { matchedCount: matched.length, unenriched };

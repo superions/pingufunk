@@ -12,6 +12,26 @@ export function isVerifiedYoutubeHydration(item: ApiResultItem): boolean {
   );
 }
 
+/**
+ * Decide whether a cached `SourceEnrichment` row already settles background enrichment work:
+ * - `unavailable` (negative cache): settled so workers never waste chunk slots re-probing.
+ * - `ok`: settled for Mediathek items; for YouTube items only when `isVerifiedYoutubeHydration`
+ *   passes so legacy/corrupt rows lacking a valid `selection` self-heal instead of looping.
+ */
+export function isStoredEnrichmentSettled(
+  item: ApiResultItem,
+  row: StoredEnrichmentRow | undefined,
+  url: string
+): boolean {
+  if (!row) return false;
+  if (row.status === "unavailable") return true;
+  if (row.status !== "ok") return false;
+  if (item.sourceProviderId === "youtube" || Boolean(item.sourceRef)) {
+    return isVerifiedYoutubeHydration(applyStoredFacts(item, row, url));
+  }
+  return true;
+}
+
 export function applyStoredFacts(
   item: ApiResultItem,
   row: StoredEnrichmentRow,

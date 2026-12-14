@@ -172,7 +172,7 @@ export const zdfSource: SourceModule = {
     const subtitleLanguages = subtitleLanguageCodes(mergedSubtitles);
 
     if (doc || hlsFacts) {
-      const primaryUrl = urls[0] ?? docRendition?.url ?? hlsUrl ?? "";
+      const primaryUrl = docMatch?.matchedUrl ?? urls[0] ?? docRendition?.url ?? hlsUrl ?? "";
       const { width, height, audioLanguage } = await reconcileZdfMp4Probe({
         url: primaryUrl,
         width: docRendition?.width ?? hlsFacts?.width ?? null,

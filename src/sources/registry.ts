@@ -11,6 +11,7 @@ import {
   isArdHlsMediaEntry,
   isArdHlsUrl,
   isArdProgressiveMp4,
+  matchArdMediaEntries,
 } from "./ard";
 import { isArteProgressiveUrl, parseArteProgressiveEdition } from "./arte";
 import { srfSource } from "./srf";
@@ -90,7 +91,7 @@ export async function verifySourceAudio(
       throw decisionFailure("language", "source_evidence_mismatch", "conflicting");
     return expected;
   }
-  if (isHls && media.some((entry) => entry.url === url && isArdHlsMediaEntry(entry))) {
+  if (isHls && matchArdMediaEntries(media, url).some((entry) => isArdHlsMediaEntry(entry))) {
     const stored = await getStoredEnrichments([url]);
     const row = stored.get(urlIdentityHash(url));
     if (

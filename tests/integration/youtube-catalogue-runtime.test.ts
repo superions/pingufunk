@@ -1169,4 +1169,21 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
     expect(secondWarmRun).toEqual({ candidates: 15, enriched: 1 });
     expect(resolvedCalls).toEqual(videoIds.slice(24, 25));
     expect(await prisma.sourceEnrichment.count({ where: { sourceModule: "youtube" } })).toBe(15);
+
+    // Corrupt/legacy YouTube status="ok" row without verified extraJson.sourceRef.selection must be
+    // treated as unsettled and self-healed by warmWantedInventoryEnrichment instead of skipped.
+    const corruptHash = urlIdentityHash(`https://www.youtube.com/watch?v=${videoIds[10]}`);
+    await prisma.sourceEnrichment.update({
+      where: { urlHash: corruptHash },
+      data: { extraJson: null },
+    });
+    clearEnrichmentMemoryState();
+    resolvedCalls.length = 0;
+    const healWarmRun = await warmWantedInventoryEnrichment({ store: emptyMediathekStore });
+    expect(healWarmRun).toEqual({ candidates: 15, enriched: 1 });
+    expect(resolvedCalls).toEqual([videoIds[10]]);
+    const healedRow = await prisma.sourceEnrichment.findUniqueOrThrow({
+      where: { urlHash: corruptHash },
+    });
+    expect(healedRow.extraJson).toContain(videoIds[10]);
   }, 60000);

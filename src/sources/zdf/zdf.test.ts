@@ -4,6 +4,7 @@ import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
+import { mediaSourceIdentity } from "../enrichment-store";
 import { mp4Box, mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import {
   extractZdfOriginalAudioTrack,
@@ -1418,5 +1419,23 @@ describe("ZDF / 3sat progressive MP4 dual-audio OV track selection (O3.2)", () =
     );
     expect(conflictMixedFacts?.audioLanguage).toBeNull();
     expect(conflictMixedFacts?.audioTracks).toBeUndefined();
+
+    // 5. When url_video_hd is unmatched in PTMD and url_video matches, zdfSource.enrich binds
+    //    dimensions, zdf_media evidence, and OV audio strictly to the matched slot URL, never url_video_hd.
+    const matchedSdFacts = await zdfSource.enrich(
+      makeZdfItem({
+        url_website: website,
+        url_video_hd: unmatchedDe,
+        url_video: hdDe,
+      }),
+      { budget: new HttpRequestBudget(10, 5_000) }
+    );
+    expect(matchedSdFacts?.audioLanguage).toBe("de");
+    expect(matchedSdFacts?.videoDimensions).toEqual([{ url: hdDe, width: 1920, height: 1080 }]);
+    expect(matchedSdFacts?.sourceAudioEvidence?.mediaIdentity).toBe(mediaSourceIdentity(hdDe));
+    expect(matchedSdFacts?.sourceAudioEvidence?.mediaIdentity).not.toBe(
+      mediaSourceIdentity(unmatchedDe)
+    );
+    expect(matchedSdFacts?.audioTracks?.some((track) => track.url === ovFr808)).toBe(true);
   });
 });
