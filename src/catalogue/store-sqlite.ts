@@ -560,11 +560,13 @@ export class SqliteCatalogueStore implements CatalogueStore {
     if (!db) return [];
     const limit = Math.max(1, Math.min(query.limit ?? 100, 10_000));
     const offset = Math.max(0, query.offset ?? 0);
-    const sortCol =
-      resolveSortColumn(query.sortBy) === "broadcastAt"
-        ? "i.broadcast_at"
-        : "i.catalogue_updated_at";
+    const resolvedSort = resolveSortColumn(query.sortBy);
     const sortDir = query.sortOrder === "asc" ? "ASC" : "DESC";
+    // Break equal full-sync `catalogue_updated_at` header timestamps by `broadcast_at` instead of SHA-256 `id`.
+    const orderByClause =
+      resolvedSort === "broadcastAt"
+        ? `i.broadcast_at ${sortDir}, i.id ASC`
+        : `i.catalogue_updated_at ${sortDir}, i.broadcast_at ${sortDir}, i.id ASC`;
 
     const conditions: string[] = [];
     const params: Array<string | number> = [];
@@ -589,7 +591,10 @@ export class SqliteCatalogueStore implements CatalogueStore {
     }
 
     const ftsExpr = buildFtsMatchExpression(query.queries);
-    const fetchLimit = Math.min(limit * 4 + offset + 200, 20_000);
+    const hasQueryTerms = query.queries.some((clause) => clause.query.trim().length > 0);
+    const fetchLimit = hasQueryTerms
+      ? Math.min(limit * 4 + offset + 200, 20_000)
+      : Math.min(limit + offset, 20_000);
     let rows: Record<string, unknown>[];
     if (ftsExpr) {
       conditions.push("items_fts MATCH ?");
@@ -599,7 +604,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
         FROM items_fts
         JOIN items i ON i.rowid = items_fts.rowid
         WHERE ${conditions.join(" AND ")}
-        ORDER BY ${sortCol} ${sortDir}, i.id ASC
+        ORDER BY ${orderByClause}
         LIMIT ?
       `;
       rows = db.prepare(sql).all(...params, fetchLimit) as Record<string, unknown>[];
@@ -609,7 +614,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
         SELECT i.*
         FROM items i
         ${whereClause}
-        ORDER BY ${sortCol} ${sortDir}, i.id ASC
+        ORDER BY ${orderByClause}
         LIMIT ?
       `;
       rows = db.prepare(sql).all(...params, fetchLimit) as Record<string, unknown>[];
@@ -654,11 +659,13 @@ export class SqliteCatalogueStore implements CatalogueStore {
       params.push(...options.excludeChannels.map((c) => c.toLowerCase()));
     }
 
+    const orderByClause =
+      options.sortBy === "broadcastAt"
+        ? "broadcast_at DESC, id ASC"
+        : "catalogue_updated_at DESC, broadcast_at DESC, id ASC";
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
     const rows = db
-      .prepare(
-        `SELECT * FROM items ${whereClause} ORDER BY ${sortCol} DESC, id ASC LIMIT ? OFFSET ?`
-      )
+      .prepare(`SELECT * FROM items ${whereClause} ORDER BY ${orderByClause} LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as Record<string, unknown>[];
     return rows.map(mapSqliteRow);
   }

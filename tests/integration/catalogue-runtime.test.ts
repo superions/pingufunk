@@ -722,6 +722,147 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       const rssMatchesAmbiguous = await getSonarrRssMatches(async () => null);
       expect(rssMatchesAmbiguous).toHaveLength(0);
 
+      // Regression: full-sync rows share one `catalogueUpdatedAt` header timestamp -> ordering must
+      // break ties by `broadcastAt DESC` (never random SHA-256 `id`) and `getSonarrRssMatches` with
+      // pre-fetched `rssWindowItems` must match late-alphabet year-based series (`Tatort S2026E28`)
+      // immediately in memory without alphabetical starvation.
+      const sharedHeaderTs = 1_797_801_000;
+      const tieEntries = [
+        {
+          channel: "ARD",
+          topic: "Tatort",
+          title: "Archiv-Clip 2012",
+          description: "",
+          duration: 600,
+          size: 50_000_000,
+          broadcastAt: 1_344_124_800,
+          catalogueUpdatedAt: sharedHeaderTs,
+          urlWebsite: "https://www.ardmediathek.de/video/tatort/archiv-2012",
+          urlVideo: "https://cdn.ard.example/tatort-archiv-2012.mp4",
+          urlVideoHd: "",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: false,
+        },
+        {
+          channel: "HR",
+          topic: "Tatort",
+          title: "Murot und das Gespenst",
+          description: "",
+          duration: 5340,
+          size: 1_500_000_000,
+          broadcastAt: 1_797_796_500,
+          catalogueUpdatedAt: sharedHeaderTs,
+          urlWebsite: "https://www.ardmediathek.de/video/tatort/murot-gespenst",
+          urlVideo: "https://cdn.ard.example/tatort-murot-720.mp4",
+          urlVideoHd: "https://cdn.ard.example/tatort-murot-1080.mp4",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: false,
+        },
+        {
+          channel: "HR",
+          topic: "Tatort",
+          title: "4 Finger",
+          description: "",
+          duration: 5280,
+          size: 1_400_000_000,
+          broadcastAt: 1_795_377_300,
+          catalogueUpdatedAt: sharedHeaderTs,
+          urlWebsite: "https://www.ardmediathek.de/video/tatort/4-finger",
+          urlVideo: "https://cdn.ard.example/tatort-4-finger-720.mp4",
+          urlVideoHd: "https://cdn.ard.example/tatort-4-finger-1080.mp4",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: false,
+        },
+      ].map((row) => ({ ...row, id: catalogueEntryId(row) }));
+      await store.applyDiff(tieEntries, { etag: '"tie-test"' });
+
+      const tieSortedByCatalogueUpdatedAt = await store.search({
+        queries: [{ fields: ["topic"], query: "Tatort" }],
+        sortBy: "catalogueUpdatedAt",
+        sortOrder: "desc",
+        limit: 3,
+      });
+      expect(tieSortedByCatalogueUpdatedAt.map((e) => e.title)).toEqual([
+        "Murot und das Gespenst",
+        "4 Finger",
+        "Archiv-Clip 2012",
+      ]);
+
+      const defaultSortedQuery = await queryContent([{ fields: ["topic"], query: "Tatort" }], 2);
+      expect(defaultSortedQuery?.map((e) => e.title)).toEqual([
+        "Murot und das Gespenst",
+        "4 Finger",
+      ]);
+
+      // Populate 15 earlier alphabetical series plus Tatort at the end, then verify Phase A
+      // matches Tatort S2026E28 directly from `rssWindowItems` in memory.
+      const manySeries = [
+        ...Array.from({ length: 15 }, (_, idx) => ({
+          series: {
+            sonarrId: 200 + idx,
+            tvdbId: 70_000 + idx,
+            title: `Alpha Serie ${String(idx).padStart(2, "0")}`,
+            monitored: true,
+            aliases: [],
+          },
+          episodes: [
+            {
+              sonarrId: 20_000 + idx,
+              seriesId: 200 + idx,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              title: `Folge ${idx}`,
+              aired: new Date("2020-01-01T20:00:00Z"),
+              airedDay: "2020-01-01",
+              expectedRuntimeSeconds: 2700,
+              monitored: true,
+              hasFile: false,
+            },
+          ],
+        })),
+        {
+          series: {
+            sonarrId: 832,
+            tvdbId: 83214,
+            title: "Tatort",
+            monitored: true,
+            aliases: [],
+          },
+          episodes: [
+            {
+              sonarrId: 83228,
+              seriesId: 832,
+              seasonNumber: 2026,
+              episodeNumber: 28,
+              title: "Murot und das Gespenst",
+              aired: new Date("2026-12-20T19:15:00Z"),
+              airedDay: "2026-12-20",
+              expectedRuntimeSeconds: 5340,
+              monitored: true,
+              hasFile: false,
+            },
+          ],
+        },
+      ];
+      await replaceSonarrSnapshot(manySeries);
+      const { catalogueEntryToApiItem } = await import("@/catalogue/types");
+      const windowItems = tieEntries.map(catalogueEntryToApiItem);
+      const { HttpRequestBudget } = await import("@/lib/fetch-retry");
+      const windowMatches = await getSonarrRssMatches(
+        async () => null,
+        new HttpRequestBudget(6, 2_000),
+        windowItems
+      );
+      expect(
+        windowMatches.some(
+          (m) =>
+            m.tvdbId === 83214 && m.episode.seasonNumber === 2026 && m.episode.episodeNumber === 28
+        )
+      ).toBe(true);
+
       // Cycle 3 regression: partial SRF outage keeps local MediathekView queryContent() available
       await prisma.config.createMany({
         data: [

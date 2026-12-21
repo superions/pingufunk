@@ -81,10 +81,12 @@ async function queryLocalCatalogueIfReady(
       queries,
       limit: fetchLimit,
       offset: options.offset ?? 0,
+      // Local Filmliste full sync assigns one shared header timestamp to all ~600k rows;
+      // default to indexed per-item `broadcastAt` unless the caller explicitly requests `catalogueUpdatedAt`.
       sortBy:
-        options.sortBy === "timestamp" || options.sortBy === "filmlisteTimestamp"
-          ? options.sortBy
-          : "filmlisteTimestamp",
+        options.sortBy === "filmlisteTimestamp" || options.sortBy === "catalogueUpdatedAt"
+          ? "catalogueUpdatedAt"
+          : "broadcastAt",
       sortOrder: options.sortOrder,
       future: options.future ?? true,
       ...(!mvEnabled && orfEnabled

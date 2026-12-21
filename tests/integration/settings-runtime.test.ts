@@ -393,7 +393,7 @@ for (const provider of backends) {
               duration: 5400,
               size: 1_000_000_000,
               broadcastAt: 1_700_000_000,
-              catalogueUpdatedAt: 1_700_000_000,
+              catalogueUpdatedAt: 1_799_000_000,
               urlVideo: "https://cdn.example/diagnose-ok.mp4",
               urlVideoLow: "",
               urlVideoHd: "https://cdn.example/diagnose-ok-hd.mp4",
@@ -410,7 +410,7 @@ for (const provider of backends) {
               duration: 1800,
               size: 300_000_000,
               broadcastAt: 1_700_000_000,
-              catalogueUpdatedAt: 1_700_000_000,
+              catalogueUpdatedAt: 1_799_000_000,
               urlVideo: "https://cdn.example/diagnose-short.mp4",
               urlVideoLow: "",
               urlVideoHd: "",
@@ -427,7 +427,7 @@ for (const provider of backends) {
               duration: 5400,
               size: 1_000_000_000,
               broadcastAt: 1_700_000_000,
-              catalogueUpdatedAt: 1_700_000_000,
+              catalogueUpdatedAt: 1_799_000_000,
               urlVideo: "https://cdn.example/diagnose-ad.mp4",
               urlVideoLow: "",
               urlVideoHd: "",
@@ -456,6 +456,23 @@ for (const provider of backends) {
     expect(
       explained.candidates.find((c) => c.title.includes("Audiodeskription"))?.rejectionStage
     ).toBe("language_policy");
+    // Preview release title never duplicates GERMAN.GERMAN and exposes real broadcastAt.
+    const matchedExplain = explained.candidates.find((c) => c.verdict === "matched");
+    expect(matchedExplain?.releaseTitle).toContain(".GERMAN.");
+    expect(matchedExplain?.releaseTitle).not.toContain("GERMAN.GERMAN");
+    expect(matchedExplain?.broadcastAt).toBe(1_700_000_000);
+
+    // Match-explain HTTP route accepts year-based seasons like 2026 (e.g. Tatort S2026E28).
+    const { POST: matchExplainPost } =
+      await import("../../src/app/api/diagnostics/match-explain/route");
+    const yearSeasonRes = await matchExplainPost(
+      new NextRequest("http://localhost/api/diagnostics/match-explain", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost" },
+        body: JSON.stringify({ kind: "series", tvdbId: 83214, season: 2026, episode: 28 }),
+      })
+    );
+    expect(yearSeasonRes.status).toBe(200);
     process.env.PINGUFUNK_WRITES_ENABLED = "1";
 
     // --- E3.3: Connection test route (reachable, 401 auth error, CredentialConfigurationError) ---

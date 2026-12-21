@@ -58,7 +58,7 @@ async function fetchHydratedCatalogueCandidates(
   for (const term of searchTerms.slice(0, 3)) {
     const entries = await store.search({
       queries: [{ fields: ["topic", "title"], query: term }],
-      limit: 25,
+      limit: 50,
       sortBy: "broadcastAt",
       sortOrder: "desc",
     });

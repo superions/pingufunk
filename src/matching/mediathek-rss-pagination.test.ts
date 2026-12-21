@@ -167,4 +167,81 @@ describe("A5.6 RSS snapshot pagination", () => {
       else process.env.PINGUFUNK_PUBLIC_URL = prevPublic;
     }
   });
+
+  it("fetches the primary catalogue window before optional Sonarr RSS, passes an isolated sub-budget, and never fails with 503 when Sonarr RSS throws", async () => {
+    const callOrder: string[] = [];
+    const catalogueRow: ApiResultItem = {
+      channel: "HR",
+      topic: "Tatort",
+      title: "Murot und das Gespenst",
+      description: "",
+      filmlisteTimestamp: 1_797_801_000,
+      contentDates: { catalogueUpdatedAt: 1_797_801_000, broadcastAt: 1_797_796_500 },
+      duration: 5340,
+      size: 1_500_000_000,
+      url_website: "https://www.ardmediathek.de/video/tatort/murot",
+      url_video: "https://cdn.ard.example/murot.mp4",
+      url_video_low: "",
+      url_video_hd: "",
+      audioLanguage: "deu",
+    };
+    let observedParentDeadline = 0;
+    let observedSonarrDeadline = 0;
+    let observedWindowArg: readonly ApiResultItem[] | undefined;
+
+    mocks.queryContent.mockImplementation(async (_q, _limit, opts) => {
+      callOrder.push("catalogue");
+      observedParentDeadline = opts?.requestBudget?.deadlineAt ?? 0;
+      return [catalogueRow];
+    });
+    mocks.getSonarrRssMatches.mockImplementation(async (_loadBase, sonarrBudget, windowItems) => {
+      callOrder.push("sonarr");
+      observedSonarrDeadline = sonarrBudget?.deadlineAt ?? 0;
+      observedWindowArg = windowItems;
+      return [makeEpisode(1)];
+    });
+
+    const xml = await fetchSearchResultsForRssSync(10, 0);
+    expect(xml).toContain('total="1"');
+    expect(callOrder).toEqual(["catalogue", "sonarr"]);
+    expect(observedWindowArg).toEqual([catalogueRow]);
+    // Isolated sub-budget reserves at least 6s of enrichment headroom from the 15s parent budget.
+    expect(observedSonarrDeadline).toBeGreaterThan(0);
+    expect(observedParentDeadline - observedSonarrDeadline).toBeGreaterThanOrEqual(5_500);
+
+    // Throwing in optional Sonarr RSS must still serve healthy catalogue matches (never 503).
+    clearRssPageSnapshots();
+    mocks.applyRulesetFilters.mockResolvedValue({
+      matchedEpisodes: [makeEpisode(2)],
+      unmatchedItems: [],
+    });
+    mocks.getSonarrRssMatches.mockRejectedValue(new Error("Sonarr RSS budget exhausted"));
+    const fallbackXml = await fetchSearchResultsForRssSync(10, 0);
+    expect(fallbackXml).toContain('total="1"');
+    expect(fallbackXml).toContain("Folge.2");
+
+    // When primary catalogue work leaves less than the 6s enrichment reserve, computeTvRssItems
+    // passes a valid 1ms sub-budget (never throwing FetchBudgetError on invalid 0-attempt args).
+    clearRssPageSnapshots();
+    vi.useFakeTimers();
+    try {
+      mocks.queryContent.mockImplementation(async () => {
+        vi.advanceTimersByTime(10_500);
+        return [catalogueRow];
+      });
+      mocks.applyRulesetFilters.mockResolvedValue({ matchedEpisodes: [], unmatchedItems: [] });
+      let tightBudgetMs = -1;
+      mocks.getSonarrRssMatches.mockImplementation(async (_loadBase, sonarrBudget) => {
+        tightBudgetMs = sonarrBudget ? sonarrBudget.deadlineAt - Date.now() : -1;
+        return [makeEpisode(3)];
+      });
+      const tightXml = await fetchSearchResultsForRssSync(10, 0);
+      expect(tightXml).toContain('total="1"');
+      expect(tightXml).toContain("Folge.3");
+      expect(tightBudgetMs).toBeGreaterThanOrEqual(0);
+      expect(tightBudgetMs).toBeLessThanOrEqual(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

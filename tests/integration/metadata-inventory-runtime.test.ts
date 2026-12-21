@@ -458,6 +458,22 @@ for (const provider of selectedTestBackends()) {
         "/logs?tab=match&kind=series&tvdbId=9001&season=1&episode=3"
       );
 
+      // Long-running series (>50 missing episodes, e.g. Tatort 1970..2026) keep the newest 50 episodes.
+      const sixtyEpisodes = Array.from({ length: 60 }, (_, idx) => ({
+        seasonNumber: 1967 + idx,
+        episodeNumber: 1,
+        title: `Episode ${1967 + idx}`,
+        airDate: `${1967 + idx}-12-20`,
+      }));
+      const cappedBreakdown = computeSeriesEpisodeAvailability(83214, sixtyEpisodes, [], () => ({
+        status: "not_found",
+        badges: [],
+        earliestAvailableUntil: null,
+      }));
+      expect(cappedBreakdown).toHaveLength(50);
+      expect(cappedBreakdown[0]?.seasonNumber).toBe(1977);
+      expect(cappedBreakdown.at(-1)?.seasonNumber).toBe(2026);
+
       const expiring7 = await computeInventoryAvailability({
         store: fakeStore,
         expiringWithinDays: 7,

@@ -259,6 +259,9 @@ export function selectLanguageVariants(
     }
     const dateDiff = b.item.filmlisteTimestamp - a.item.filmlisteTimestamp;
     if (dateDiff !== 0) return dateDiff;
+    const broadcastDiff =
+      (b.item.contentDates?.broadcastAt ?? 0) - (a.item.contentDates?.broadcastAt ?? 0);
+    if (broadcastDiff !== 0) return broadcastDiff;
     const stableKey = (entry: (typeof selected)[number]) =>
       [
         entry.identity,

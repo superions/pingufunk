@@ -101,6 +101,23 @@ export async function queryContentWindow(
   try {
     const hlsEnabled = true;
     const policy = await getConfiguredLanguagePolicy();
+    // Isolate supplemental YouTube budget when running alongside MediathekView so slow yt-dlp
+    // probes can never deplete the caller's shared attempt counter or starve downstream enrichment.
+    const remainingBudgetMs = Math.trunc(deadlineAt - Date.now());
+    const youtubeOptions: ContentSearchOptions =
+      !providerId &&
+      options.requestBudget &&
+      options.requestBudget.remainingAttempts > 0 &&
+      remainingBudgetMs > 0
+        ? {
+            ...options,
+            deadlineAt: Math.min(deadlineAt, Date.now() + 5_000),
+            requestBudget: new HttpRequestBudget(
+              Math.max(1, Math.min(12, options.requestBudget.remainingAttempts)),
+              Math.max(1, Math.min(5_000, remainingBudgetMs))
+            ),
+          }
+        : { ...options, deadlineAt };
     const [base, supplemental] = await Promise.all([
       providerId === "youtube"
         ? null
@@ -113,13 +130,7 @@ export async function queryContentWindow(
           ),
       providerId && providerId !== "youtube"
         ? null
-        : youtubeSearchAdapter.searchWindow(
-            queries,
-            size,
-            { ...options, deadlineAt },
-            hlsEnabled,
-            providerId
-          ),
+        : youtubeSearchAdapter.searchWindow(queries, size, youtubeOptions, hlsEnabled, providerId),
     ]);
     const baseComplete = base ? (base.coverage.baseComplete ?? base.coverage.complete) : false;
     const failedSources = [

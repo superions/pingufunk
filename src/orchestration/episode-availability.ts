@@ -134,7 +134,8 @@ function matchesEpisode(
 
 /**
  * Derive per-episode availability strictly in-memory against already-loaded series candidates
- * (0 additional DB queries or external API calls), sorted by season/episode and capped at 50.
+ * (0 additional DB queries or external API calls), preserving ascending season/episode order
+ * and retaining the newest 50 missing episodes when a long-running series exceeds the cap.
  */
 export function computeSeriesEpisodeAvailability(
   tvdbId: number,
@@ -144,7 +145,7 @@ export function computeSeriesEpisodeAvailability(
 ): WantedEpisodeAvailability[] {
   const sortedEpisodes = [...episodes]
     .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber)
-    .slice(0, MAX_WANTED_EPISODES_PER_SERIES);
+    .slice(-MAX_WANTED_EPISODES_PER_SERIES);
 
   const parsedCandidates: ParsedCandidate[] = candidates.map((item) => {
     const parsed = parseEpisodeFromTitle(item.title);

@@ -101,13 +101,15 @@ Treffer unberührt weiterlaufen.
    Container-Sprachtag (`deu`/`eng`/`fra`) samt SRT-Untertiteln ins MKV muxen.
    Vordergrund- & Hintergrund-Entkopplung: `youtubeSearchAdapter` trennt
    gebundene Treffer zuerst gegen den warmen `SourceEnrichment`-DB-Cache
-   (0 `yt-dlp`-Spawns bei Cache-Hits), reichert im Vordergrund höchstens `8`
-   uncached Videos (gedeckelt auf `offset + size` und Budget) synchron an und
-   übergibt den Überhang nicht-blockierend via `triggerDemandEnrichment` an den
-   Hintergrund-Worker (ehrliches `coverage.candidateWindowLimited: true`,
-   ungelöste Kandidaten bleiben strikt fail-closed ausgeschlossen);
-   `warmWantedInventoryEnrichment` wärmt fehlende überwachte YouTube-Serien/-Filme
-   zusätzlich mit bis zu `12` uncached Videos je Lauf im getrennten 2er-Sub-Chunk vor.
+   (0 `yt-dlp`-Spawns bei Cache-Hits), reichert im Vordergrund ausschließlich bei
+   gezielten Suchen (`queries.length > 0` oder expliziter Serie) höchstens `8`
+   uncached Videos (mit isoliertem Teilbudget bei Mischsuchen neben MediathekView)
+   synchron an und übergibt ungefilterte RSS-/Bestands-Scans sowie Überhänge
+   nicht-blockierend via `triggerDemandEnrichment` an den Hintergrund-Worker
+   (ehrliches `coverage.candidateWindowLimited: true`, ungelöste Kandidaten bleiben
+   strikt fail-closed ausgeschlossen); `warmWantedInventoryEnrichment` wärmt
+   fehlende überwachte YouTube-Serien/-Filme zusätzlich mit bis zu `12` uncached
+   Videos je Lauf im getrennten 2er-Sub-Chunk vor.
 7. **`src/sources/generic/`:** Fallback für verbleibende generische Sender
    (KiKA, Phoenix usw.) über Katalog-Metadaten und optionales begrenztes
    MP4-Header-Probing.

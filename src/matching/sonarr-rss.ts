@@ -9,7 +9,9 @@ import {
   SonarrUnavailableError,
 } from "@/inventory/sonarr-provider";
 import { arrSeriesToSonarrShow, listArrSeriesSnapshots } from "@/inventory/store";
+import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { matchSonarrEpisodes } from "@/matching/pipeline";
+import { normalizeMatchText } from "@/matching/title-normalize";
 import { tvSearchQueries, verifiedRuleTopics } from "@/matching/tv-search-terms";
 import { getRulesetContext } from "@/matching/rulesets";
 import {
@@ -18,7 +20,8 @@ import {
   getConfiguredLanguagePolicy,
   RSS_SOURCE_WINDOW_ATTEMPTS,
 } from "@/orchestration/content-search";
-import type { MatchedEpisodeInfo, TvdbData } from "@/types";
+import { arteVideoId } from "@/sources/arte";
+import type { ApiResultItem, MatchedEpisodeInfo, TvdbData } from "@/types";
 
 interface Snapshot {
   shows: Array<{
@@ -30,14 +33,180 @@ interface Snapshot {
 }
 const snapshots = new LRUCache<string, Snapshot>({ max: 16 });
 const cursors = new LRUCache<string, number>({ max: 16 });
+const snapshotBackfillCursors = new LRUCache<string, number>({ max: 16 });
 const historicalCursors = new LRUCache<string, number>({ max: 256 });
 const historicalOwners = new LRUCache<string, number>({ max: 16 });
 const HISTORICAL_DISCOVERY_BATCH = 16;
+const SNAPSHOT_BACKFILL_BATCH = 6;
+const SNAPSHOT_BACKFILL_BUDGET_MS = 2_500;
+const BASE_LOAD_CONCURRENCY = 16;
 
-/** Pagination reuses 60s metadata goals, never media URLs/proof. A successful cold build advances its cursor. */
+interface IndexedRssWindow {
+  byTopic: Map<string, ApiResultItem[]>;
+  byYoutubeTvdbId: Map<number, ApiResultItem[]>;
+  sharedArteItems: ApiResultItem[];
+}
+
+function indexRssWindow(items: readonly ApiResultItem[]): IndexedRssWindow {
+  const byTopic = new Map<string, ApiResultItem[]>();
+  const byYoutubeTvdbId = new Map<number, ApiResultItem[]>();
+  const sharedArteItems: ApiResultItem[] = [];
+
+  for (const item of items) {
+    if (item.sourceRef) {
+      if (item.sourceRef.programme.kind === "series") {
+        const targetId = item.sourceRef.programme.targetId;
+        const bucket = byYoutubeTvdbId.get(targetId);
+        if (bucket) bucket.push(item);
+        else byYoutubeTvdbId.set(targetId, [item]);
+      }
+      continue;
+    }
+
+    const topicKey = normalizeMatchText(item.topic);
+    if (topicKey) {
+      const bucket = byTopic.get(topicKey);
+      if (bucket) bucket.push(item);
+      else byTopic.set(topicKey, [item]);
+    }
+
+    if (
+      isSharedSeriesTopic(item.topic) &&
+      item.arteVerifiedVideoId &&
+      item.arteVerifiedVideoId === arteVideoId(item.url_website)
+    ) {
+      sharedArteItems.push(item);
+    }
+  }
+
+  return { byTopic, byYoutubeTvdbId, sharedArteItems };
+}
+
+function collectWindowCandidatesForShow(
+  show: TvdbData,
+  ruleTopics: readonly string[],
+  indexed: IndexedRssWindow
+): ApiResultItem[] {
+  const seen = new Set<ApiResultItem>();
+  const topicKeys = new Set(
+    [show.name, show.germanName, ...show.aliases.map((a) => a.name), ...ruleTopics]
+      .filter((name): name is string => Boolean(name))
+      .map(normalizeMatchText)
+      .filter(Boolean)
+  );
+  for (const key of topicKeys) {
+    const bucket = indexed.byTopic.get(key);
+    if (bucket) {
+      for (const item of bucket) seen.add(item);
+    }
+  }
+  const ytItems = indexed.byYoutubeTvdbId.get(show.id);
+  if (ytItems) {
+    for (const item of ytItems) seen.add(item);
+  }
+  for (const arteItem of indexed.sharedArteItems) {
+    if (hasSharedTopicSeriesEvidence(arteItem, show)) seen.add(arteItem);
+  }
+  return [...seen];
+}
+
+function matchIdentityKey(match: MatchedEpisodeInfo): string {
+  const mediaUrl =
+    match.item.url_video_hd ||
+    match.item.url_video ||
+    match.item.url_video_low ||
+    match.item.url_website;
+  return `${match.tvdbId}:${match.episode.seasonNumber}:${match.episode.episodeNumber}:${mediaUrl}`;
+}
+
+async function loadBasesBounded(
+  tvdbIds: number[],
+  loadBase: (tvdbId: number) => Promise<TvdbData | null>,
+  deadlineAt: number
+): Promise<Map<number, TvdbData | null>> {
+  const results = new Map<number, TvdbData | null>();
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < tvdbIds.length) {
+      if (Date.now() >= deadlineAt) break;
+      const tvdbId = tvdbIds[cursor++];
+      if (tvdbId === undefined) break;
+      try {
+        results.set(tvdbId, await loadBase(tvdbId));
+      } catch {
+        // Supplemental base lookup failure for one series never blocks matching the ArrSnapshot.
+        results.set(tvdbId, null);
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(BASE_LOAD_CONCURRENCY, tvdbIds.length) }, worker)
+  );
+  return results;
+}
+
+interface PreparedSnapshotSeries {
+  merged: TvdbData;
+  missingCoordinates: Set<string>;
+  ruleTopics: string[];
+}
+
+async function matchSeriesViaCatalogueQueries(
+  entry: PreparedSnapshotSeries,
+  minimum: number,
+  tolerance: number,
+  languagePolicy: Awaited<ReturnType<typeof getConfiguredLanguagePolicy>>,
+  hlsEnabled: boolean,
+  deadlineAt: number,
+  perSeriesCapMs: number
+): Promise<MatchedEpisodeInfo[]> {
+  const remainingMs = Math.trunc(deadlineAt - Date.now());
+  if (remainingMs <= 0) return [];
+  const { merged, missingCoordinates, ruleTopics } = entry;
+  const searchQueries = tvSearchQueries(merged, merged.germanName || merged.name).slice(0, 2);
+  const seriesBudget = new HttpRequestBudget(
+    6,
+    Math.max(1, Math.min(15_000, Math.min(remainingMs, perSeriesCapMs)))
+  );
+  const candidates: ApiResultItem[] = [];
+  for (const query of searchQueries) {
+    if (Date.now() >= deadlineAt) break;
+    const page = await queryContent([query], 500, {
+      arteSeries: merged,
+      deferLanguageSelection: true,
+      requestBudget: seriesBudget,
+    });
+    if (page) candidates.push(...page);
+  }
+  if (candidates.length === 0) return [];
+  const uniqueCandidates = [
+    ...new Map(candidates.map((item) => [JSON.stringify(item), item])).values(),
+  ];
+  return matchSonarrEpisodes(
+    merged,
+    uniqueCandidates,
+    minimum,
+    tolerance,
+    languagePolicy,
+    hlsEnabled,
+    true,
+    ruleTopics
+  ).filter((match) =>
+    missingCoordinates.has(`${match.episode.seasonNumber}:${match.episode.episodeNumber}`)
+  );
+}
+
+/**
+ * Pagination reuses 60s metadata goals, never media URLs/proof.
+ * When `ArrInventory` is populated and `rssWindowItems` is supplied by RSS sync, ALL monitored
+ * series are matched in-memory in O(N + M) against the already-fetched RSS window (preventing
+ * alphabetical starvation and 15s budget timeouts), followed by a small rotating backfill slice
+ * for older republished episodes outside the window.
+ */
 export async function getSonarrRssMatches(
   loadBase: (tvdbId: number) => Promise<TvdbData | null>,
-  callerBudget?: HttpRequestBudget
+  callerBudget?: HttpRequestBudget,
+  rssWindowItems?: readonly ApiResultItem[]
 ): Promise<MatchedEpisodeInfo[]> {
   const tolerance = Number(
     configuredSetting(
@@ -57,50 +226,119 @@ export async function getSonarrRssMatches(
   });
   if (snapshotSeries.length > 0) {
     const deadlineAt = callerBudget?.deadlineAt ?? Date.now() + 20_000;
-    const matches: MatchedEpisodeInfo[] = [];
-    for (const seriesRow of snapshotSeries) {
-      if (Date.now() >= deadlineAt) break;
-      const missingCoordinates = new Set(
-        seriesRow.episodes
-          .filter((ep) => ep.monitored && !ep.hasFile)
-          .map((ep) => `${ep.seasonNumber}:${ep.episodeNumber}`)
-      );
-      if (missingCoordinates.size === 0) continue;
-      const base = await loadBase(seriesRow.tvdbId);
-      // Match against the COMPLETE episode list so repeated episode titles on already-owned
-      // episodes remain ambiguous instead of being mislabeled as a different missing episode.
-      const merged = mergeSonarrShow(base, arrSeriesToSonarrShow(seriesRow));
-      if (!merged) continue;
-      const searchQueries = tvSearchQueries(merged, merged.germanName || merged.name).slice(0, 2);
-      const remainingMs = Math.max(1_000, deadlineAt - Date.now());
-      const seriesBudget = new HttpRequestBudget(6, Math.min(remainingMs, 8_000));
-      const candidates = [];
-      for (const query of searchQueries) {
-        if (Date.now() >= deadlineAt) break;
-        const page = await queryContent([query], 500, {
-          arteSeries: merged,
-          deferLanguageSelection: true,
-          requestBudget: seriesBudget,
-        });
-        if (page) candidates.push(...page);
+    const wantedSeries = snapshotSeries
+      .map((seriesRow) => ({
+        seriesRow,
+        missingCoordinates: new Set(
+          seriesRow.episodes
+            .filter((ep) => ep.monitored && !ep.hasFile)
+            .map((ep) => `${ep.seasonNumber}:${ep.episodeNumber}`)
+        ),
+      }))
+      .filter((entry) => entry.missingCoordinates.size > 0);
+    if (wantedSeries.length === 0) return [];
+
+    const baseByTvdbId = await loadBasesBounded(
+      wantedSeries.map((entry) => entry.seriesRow.tvdbId),
+      loadBase,
+      deadlineAt
+    );
+
+    const prepared: PreparedSnapshotSeries[] = wantedSeries.flatMap(
+      ({ seriesRow, missingCoordinates }) => {
+        const base = baseByTvdbId.get(seriesRow.tvdbId) ?? null;
+        // Match against the COMPLETE episode list so repeated episode titles on already-owned
+        // episodes remain ambiguous instead of being mislabeled as a different missing episode.
+        const merged = mergeSonarrShow(base, arrSeriesToSonarrShow(seriesRow));
+        if (!merged) return [];
+        return [{ merged, missingCoordinates, ruleTopics: verifiedRuleTopics(merged) }];
       }
-      if (candidates.length === 0) continue;
-      const uniqueCandidates = [
-        ...new Map(candidates.map((item) => [JSON.stringify(item), item])).values(),
-      ];
-      const matched = matchSonarrEpisodes(
-        merged,
-        uniqueCandidates,
-        minimum,
-        tolerance,
-        languagePolicy,
-        hlsEnabled,
-        true,
-        verifiedRuleTopics(merged)
-      ).filter((match) =>
-        missingCoordinates.has(`${match.episode.seasonNumber}:${match.episode.episodeNumber}`)
+    );
+    if (prepared.length === 0) return [];
+
+    const matches: MatchedEpisodeInfo[] = [];
+    const seenMatches = new Set<string>();
+    const appendMatches = (list: MatchedEpisodeInfo[]) => {
+      for (const match of list) {
+        const key = matchIdentityKey(match);
+        if (!seenMatches.has(key)) {
+          seenMatches.add(key);
+          matches.push(match);
+        }
+      }
+    };
+
+    // Phase A: Zero-I/O in-memory match across ALL monitored series (A–Z) against the RSS window.
+    if (rssWindowItems !== undefined) {
+      if (rssWindowItems.length > 0) {
+        const indexed = indexRssWindow(rssWindowItems);
+        for (const { merged, missingCoordinates, ruleTopics } of prepared) {
+          const windowCandidates = collectWindowCandidatesForShow(merged, ruleTopics, indexed);
+          if (windowCandidates.length === 0) continue;
+          const matched = matchSonarrEpisodes(
+            merged,
+            windowCandidates,
+            minimum,
+            tolerance,
+            languagePolicy,
+            hlsEnabled,
+            true,
+            ruleTopics
+          ).filter((match) =>
+            missingCoordinates.has(`${match.episode.seasonNumber}:${match.episode.episodeNumber}`)
+          );
+          appendMatches(matched);
+        }
+      }
+
+      // Phase B: Small rotating historical backfill slice for older republished episodes outside
+      // the primary RSS window, strictly gated on remaining budget so enrichment headroom holds.
+      const backfillDeadlineAt = Math.min(deadlineAt, Date.now() + SNAPSHOT_BACKFILL_BUDGET_MS);
+      const hasBackfillBudget =
+        (callerBudget ? callerBudget.remainingAttempts > 0 : true) &&
+        backfillDeadlineAt - Date.now() >= 400;
+      if (hasBackfillBudget) {
+        const cursorKey = `epoch:${cacheContextEpoch()}`;
+        const start = (snapshotBackfillCursors.get(cursorKey) ?? 0) % prepared.length;
+        const sliceCount = Math.min(SNAPSHOT_BACKFILL_BATCH, prepared.length);
+        let examined = 0;
+        for (let offset = 0; offset < sliceCount; offset++) {
+          if (Date.now() >= backfillDeadlineAt) break;
+          const entry = prepared[(start + offset) % prepared.length];
+          examined++;
+          appendMatches(
+            await matchSeriesViaCatalogueQueries(
+              entry,
+              minimum,
+              tolerance,
+              languagePolicy,
+              hlsEnabled,
+              backfillDeadlineAt,
+              1_500
+            )
+          );
+        }
+        if (examined > 0) {
+          snapshotBackfillCursors.set(cursorKey, (start + examined) % prepared.length);
+        }
+      }
+      return matches;
+    }
+
+    // Standalone caller path (no pre-fetched RSS window): bounded direct catalogue queries.
+    for (const entry of prepared) {
+      if (Date.now() >= deadlineAt) break;
+      appendMatches(
+        await matchSeriesViaCatalogueQueries(
+          entry,
+          minimum,
+          tolerance,
+          languagePolicy,
+          hlsEnabled,
+          deadlineAt,
+          8_000
+        )
       );
-      matches.push(...matched);
     }
     return matches;
   }

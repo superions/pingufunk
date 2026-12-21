@@ -313,11 +313,13 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
   async search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]> {
     const limit = Math.max(1, Math.min(query.limit ?? 100, 10_000));
     const offset = Math.max(0, query.offset ?? 0);
-    const sortColumn =
-      resolveSortColumn(query.sortBy) === "broadcastAt"
-        ? Prisma.raw('"broadcastAt"')
-        : Prisma.raw('"catalogueUpdatedAt"');
+    const resolvedSort = resolveSortColumn(query.sortBy);
     const sortDir = query.sortOrder === "asc" ? Prisma.raw("ASC") : Prisma.raw("DESC");
+    // Break equal full-sync `catalogueUpdatedAt` header timestamps by `broadcastAt` instead of SHA-256 `id`.
+    const orderBySql =
+      resolvedSort === "broadcastAt"
+        ? Prisma.sql`ORDER BY "broadcastAt" ${sortDir}, "id" ASC`
+        : Prisma.sql`ORDER BY "catalogueUpdatedAt" ${sortDir}, "broadcastAt" ${sortDir}, "id" ASC`;
 
     const conditions: Prisma.Sql[] = [];
     if (query.minDurationSeconds && query.minDurationSeconds > 0) {
@@ -352,14 +354,17 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
 
     const whereSql =
       conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty;
-    const fetchLimit = Math.min(limit * 4 + offset + 200, 20_000);
+    const hasQueryTerms = query.queries.some((clause) => clause.query.trim().length > 0);
+    const fetchLimit = hasQueryTerms
+      ? Math.min(limit * 4 + offset + 200, 20_000)
+      : Math.min(limit + offset, 20_000);
     const rows = await prisma.$queryRaw<PgCatalogueRow[]>(Prisma.sql`
       SELECT "id", "channel", "topic", "title", "description", "duration", "size",
              "broadcastAt", "catalogueUpdatedAt", "urlWebsite", "urlVideo",
              "urlVideoHd", "urlVideoLow", "urlSubtitle", "isNew"
       FROM "CatalogueItem"
       ${whereSql}
-      ORDER BY ${sortColumn} ${sortDir}, "id" ASC
+      ${orderBySql}
       LIMIT ${fetchLimit}
     `);
 
@@ -398,6 +403,10 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
       conditions.push(Prisma.sql`LOWER("channel") NOT IN (${Prisma.join(lowered)})`);
     }
 
+    const orderBySql =
+      options.sortBy === "broadcastAt"
+        ? Prisma.sql`ORDER BY "broadcastAt" DESC, "id" ASC`
+        : Prisma.sql`ORDER BY "catalogueUpdatedAt" DESC, "broadcastAt" DESC, "id" ASC`;
     const whereSql =
       conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty;
     const rows = await prisma.$queryRaw<PgCatalogueRow[]>(Prisma.sql`
@@ -406,7 +415,7 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
              "urlVideoHd", "urlVideoLow", "urlSubtitle", "isNew"
       FROM "CatalogueItem"
       ${whereSql}
-      ORDER BY ${sortColumn} DESC, "id" ASC
+      ${orderBySql}
       LIMIT ${limit} OFFSET ${offset}
     `);
     return rows.map(mapPgRow);

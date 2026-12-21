@@ -1081,6 +1081,17 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
       expect(item.sourceAudioEvidence?.provider).toBe("youtube");
       expect(item.sourceRef && "selection" in item.sourceRef).toBe(true);
     }
+    // Unfiltered RSS/inventory scan (`queries = []`, no `arteSeries`) must return already-warm DB
+    // hits with 0 foreground yt-dlp spawns and defer uncached videos non-blockingly.
+    resolvedCalls.length = 0;
+    deferredBatches.length = 0;
+    const rssScanWindow = await youtubeSearchAdapter.searchWindow([], 500, { offset: 0 }, true);
+    expect(rssScanWindow.coverage.complete).toBe(true);
+    expect(resolvedCalls).toHaveLength(0);
+    expect(rssScanWindow.items).toHaveLength(14);
+    expect(deferredBatches).toHaveLength(1);
+    expect(deferredBatches[0].length).toBeGreaterThan(0);
+
     failingVideos.clear();
 
     // (d) warmWantedInventoryEnrichment warms missing monitored YouTube episodes (up to 12/run),

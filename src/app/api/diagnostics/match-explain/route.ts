@@ -10,7 +10,8 @@ const matchExplainSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("series"),
     tvdbId: z.number().int().positive(),
-    season: z.number().int().min(0).max(999).optional(),
+    // Year-based series (e.g. Tatort S2026E28) use 4-digit seasons.
+    season: z.number().int().min(0).max(2999).optional(),
     episode: z.number().int().min(0).max(9999).optional(),
   }),
   z.object({

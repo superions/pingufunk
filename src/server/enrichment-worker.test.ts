@@ -558,4 +558,123 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
       hasMediathek: false,
     });
   });
+
+  it("prioritizes recently aired wanted series and never lets already-cached series starve later series out of the warmup cap", async () => {
+    const oldSeriesEntries = Array.from({ length: 8 }, (_, i) => ({
+      ...makeCatalogueEntry(1000 + i),
+      topic: "Alte Serie",
+      title: `Alte Folge ${i}`,
+      urlVideo: `https://nrodlzdf-a.akamaihd.net/none/old-${i}.mp4`,
+    }));
+    const tatortEntries = [
+      {
+        ...makeCatalogueEntry(2001),
+        topic: "Tatort",
+        title: "Murot und das Gespenst",
+        urlVideo: "https://nrodlzdf-a.akamaihd.net/none/tatort-murot.mp4",
+      },
+      {
+        ...makeCatalogueEntry(2002),
+        topic: "Tatort",
+        title: "4 Finger",
+        urlVideo: "https://nrodlzdf-a.akamaihd.net/none/tatort-4-finger.mp4",
+      },
+    ];
+    // Mark all 8 entries of the older lower-tvdbId series as already cached.
+    for (const entry of oldSeriesEntries) {
+      hoisted.state.cachedHashes.add(urlIdentityHash(entry.urlVideo));
+    }
+
+    hoisted.state.wantedEpisodes = [
+      {
+        series: {
+          tvdbId: 100,
+          sonarrId: 1,
+          title: "Alte Serie",
+          aliases: [],
+          seriesType: "standard",
+          imdbId: null,
+          tmdbId: null,
+          tvMazeId: null,
+          tvRageId: null,
+          monitored: true,
+          syncedAt: new Date(),
+        },
+        episode: {
+          sonarrEpisodeId: 1001,
+          seriesTvdbId: 100,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          title: "Alte Folge",
+          airDate: "2020-01-01",
+          airDateUtc: new Date("2020-01-01T20:00:00Z"),
+          runtimeMinutes: 45,
+          monitored: true,
+          hasFile: false,
+          syncedAt: new Date(),
+        },
+      },
+      {
+        series: {
+          tvdbId: 83214,
+          sonarrId: 2,
+          title: "Tatort",
+          aliases: [],
+          seriesType: "standard",
+          imdbId: null,
+          tmdbId: null,
+          tvMazeId: null,
+          tvRageId: null,
+          monitored: true,
+          syncedAt: new Date(),
+        },
+        episode: {
+          sonarrEpisodeId: 2001,
+          seriesTvdbId: 83214,
+          seasonNumber: 2026,
+          episodeNumber: 28,
+          title: "Murot und das Gespenst",
+          airDate: "2026-12-20",
+          airDateUtc: new Date("2026-12-20T19:15:00Z"),
+          runtimeMinutes: 88,
+          monitored: true,
+          hasFile: false,
+          syncedAt: new Date(),
+        },
+      },
+    ];
+
+    const queriedOrder: string[] = [];
+    const perSeriesStore: CatalogueStore = {
+      ...makeCatalogueStore([]),
+      status: async () => ({
+        backend: "sqlite",
+        itemCount: oldSeriesEntries.length + tatortEntries.length,
+        lastFullSyncAt: new Date().toISOString(),
+        lastDiffSyncAt: null,
+        fullEtag: null,
+        fullLastModified: null,
+        diffEtag: null,
+        diffLastModified: null,
+        lastError: null,
+        updatedAt: new Date().toISOString(),
+      }),
+      search: async (q) => {
+        const term = q.queries[0]?.query ?? "";
+        queriedOrder.push(term);
+        return term === "Tatort" ? tatortEntries : oldSeriesEntries;
+      },
+    };
+
+    const result = await warmWantedInventoryEnrichment({
+      store: perSeriesStore,
+      maxCandidates: 4,
+    });
+    expect(queriedOrder[0]).toBe("Tatort");
+    expect(result).toEqual({ candidates: 10, enriched: 2 });
+    const status = getEnrichmentWorkerStatus();
+    expect(status.lastWarmRunAt).not.toBeNull();
+    expect(status.lastWarmCandidateCount).toBe(10);
+    expect(status.lastWarmEnrichedCount).toBe(2);
+  });
 });

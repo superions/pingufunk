@@ -203,11 +203,18 @@ export const youtubeSearchAdapter: ContentSearchAdapter = {
         else uncachedByHash.set(hash, [item]);
       }
 
-      // 2. Synchronously enrich at most 8 unique uncached videos bounded by window, budget, and signal.
+      // 2. Synchronously enrich at most 8 unique uncached videos ONLY on targeted searches
+      //    (non-empty query or explicit series scope). Unfiltered RSS/inventory scans return warm
+      //    DB hits immediately and hand uncached videos to the background enrichment worker so
+      //    yt-dlp subprocesses never stall RSS sync or /api/inventory into HTTP 503.
       const uncachedGroups = [...uncachedByHash.entries()];
       const remainingNeeded = Math.max(0, neededWindow - warmCount);
+      const isTargetedSearch = queries.length > 0 || Boolean(options.arteSeries);
       const hasBudget =
-        !options.signal?.aborted && budget.remainingAttempts > 0 && Date.now() < budget.deadlineAt;
+        isTargetedSearch &&
+        !options.signal?.aborted &&
+        budget.remainingAttempts > 0 &&
+        Date.now() < budget.deadlineAt;
       const foregroundCap = hasBudget
         ? Math.min(MAX_FOREGROUND_YOUTUBE_ENRICHMENTS, remainingNeeded)
         : 0;

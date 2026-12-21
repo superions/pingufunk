@@ -203,7 +203,7 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                           )}
                           {item.missingEpisodeCount > episodes.length && (
                             <p className="text-xs text-muted-foreground">
-                              Angezeigt werden die ersten {episodes.length} von{" "}
+                              Angezeigt werden die neuesten {episodes.length} von{" "}
                               {item.missingEpisodeCount} fehlenden Episoden.
                             </p>
                           )}

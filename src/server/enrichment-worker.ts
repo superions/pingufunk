@@ -63,20 +63,48 @@ export interface EnrichmentWorkerStatus {
   lastError: string | null;
 }
 
-const demandQueue = new Map<string, ApiResultItem>();
-let demandTimer: ReturnType<typeof setTimeout> | null = null;
-let periodicTimer: ReturnType<typeof setInterval> | null = null;
-let workerController: AbortController | null = null;
-let unsubscribeCatalogue: (() => void) | null = null;
-let unsubscribeInventory: (() => void) | null = null;
-let warmInFlight: Promise<{ candidates: number; enriched: number }> | null = null;
-let drainInFlight: Promise<number> | null = null;
-let isRunning = false;
+interface EnrichmentWorkerRuntimeState {
+  demandQueue: Map<string, ApiResultItem>;
+  demandTimer: ReturnType<typeof setTimeout> | null;
+  periodicTimer: ReturnType<typeof setInterval> | null;
+  workerController: AbortController | null;
+  unsubscribeCatalogue: (() => void) | null;
+  unsubscribeInventory: (() => void) | null;
+  warmInFlight: Promise<{ candidates: number; enriched: number }> | null;
+  drainInFlight: Promise<number> | null;
+  isRunning: boolean;
+  lastWarmRunAt: string | null;
+  lastWarmCandidateCount: number;
+  lastWarmEnrichedCount: number;
+  lastError: string | null;
+}
 
-let lastWarmRunAt: string | null = null;
-let lastWarmCandidateCount = 0;
-let lastWarmEnrichedCount = 0;
-let lastError: string | null = null;
+const WORKER_STATE_KEY = Symbol.for("pingufunk.enrichment-worker-state.v1");
+const workerGlobal = globalThis as typeof globalThis & {
+  [WORKER_STATE_KEY]?: EnrichmentWorkerRuntimeState;
+};
+
+/**
+ * Process-wide singleton state shared across Next.js server chunks so `instrumentation.ts`
+ * and `/api/system` always observe the same worker status and demand queue.
+ */
+function getWorkerState(): EnrichmentWorkerRuntimeState {
+  return (workerGlobal[WORKER_STATE_KEY] ??= {
+    demandQueue: new Map<string, ApiResultItem>(),
+    demandTimer: null,
+    periodicTimer: null,
+    workerController: null,
+    unsubscribeCatalogue: null,
+    unsubscribeInventory: null,
+    warmInFlight: null,
+    drainInFlight: null,
+    isRunning: false,
+    lastWarmRunAt: null,
+    lastWarmCandidateCount: 0,
+    lastWarmEnrichedCount: 0,
+    lastError: null,
+  });
+}
 
 function primaryUrl(item: ApiResultItem): string {
   return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
@@ -144,12 +172,13 @@ async function enrichItemsInPartitionedChunks(
 }
 
 function scheduleDemandDrain(): void {
-  if (demandTimer || !workerController || workerController.signal.aborted) return;
-  demandTimer = setTimeout(() => {
-    demandTimer = null;
+  const state = getWorkerState();
+  if (state.demandTimer || !state.workerController || state.workerController.signal.aborted) return;
+  state.demandTimer = setTimeout(() => {
+    state.demandTimer = null;
     void drainDemandQueue();
   }, DEMAND_FLUSH_DELAY_MS);
-  demandTimer.unref();
+  state.demandTimer.unref();
 }
 
 /**
@@ -157,15 +186,16 @@ function scheduleDemandDrain(): void {
  * Strictly no-ops when PINGUFUNK_WRITES_ENABLED=0.
  */
 export function enqueueDemandEnrichment(items: ApiResultItem[]): number {
+  const state = getWorkerState();
   if (!writesEnabled() || items.length === 0) return 0;
   let queued = 0;
   for (const item of items) {
-    if (demandQueue.size >= MAX_DEMAND_QUEUE) break;
+    if (state.demandQueue.size >= MAX_DEMAND_QUEUE) break;
     const url = primaryUrl(item);
     if (!url) continue;
     const hash = urlIdentityHash(url);
-    if (demandQueue.has(hash) || isInNegativeCooldown(hash)) continue;
-    demandQueue.set(hash, item);
+    if (state.demandQueue.has(hash) || isInNegativeCooldown(hash)) continue;
+    state.demandQueue.set(hash, item);
     queued++;
   }
   if (queued > 0) scheduleDemandDrain();
@@ -173,18 +203,19 @@ export function enqueueDemandEnrichment(items: ApiResultItem[]): number {
 }
 
 export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
-  if (!writesEnabled() || demandQueue.size === 0) {
-    demandQueue.clear();
+  const state = getWorkerState();
+  if (!writesEnabled() || state.demandQueue.size === 0) {
+    state.demandQueue.clear();
     return 0;
   }
-  const effectiveSignal = signal ?? workerController?.signal;
+  const effectiveSignal = signal ?? state.workerController?.signal;
   if (effectiveSignal?.aborted) return 0;
-  if (drainInFlight) return drainInFlight;
+  if (state.drainInFlight) return state.drainInFlight;
   const run = (async () => {
-    const batch = [...demandQueue.values()].slice(0, MAX_DEMAND_BATCH_SIZE);
+    const batch = [...state.demandQueue.values()].slice(0, MAX_DEMAND_BATCH_SIZE);
     for (const item of batch) {
       const url = primaryUrl(item);
-      if (url) demandQueue.delete(urlIdentityHash(url));
+      if (url) state.demandQueue.delete(urlIdentityHash(url));
     }
     const stored = await getStoredEnrichments(batch.map(primaryUrl).filter(Boolean));
     const pending = batch.filter((item) => {
@@ -199,10 +230,10 @@ export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
         : 0;
     return processed;
   })().finally(() => {
-    if (drainInFlight === run) drainInFlight = null;
-    if (demandQueue.size > 0 && !effectiveSignal?.aborted) scheduleDemandDrain();
+    if (state.drainInFlight === run) state.drainInFlight = null;
+    if (state.demandQueue.size > 0 && !effectiveSignal?.aborted) scheduleDemandDrain();
   });
-  drainInFlight = run;
+  state.drainInFlight = run;
   return run;
 }
 
@@ -215,14 +246,15 @@ export async function warmWantedInventoryEnrichment(options?: {
   maxCandidates?: number;
   signal?: AbortSignal;
 }): Promise<{ candidates: number; enriched: number }> {
+  const state = getWorkerState();
   if (!writesEnabled()) {
     return { candidates: 0, enriched: 0 };
   }
-  if (warmInFlight && !options?.store) return warmInFlight;
+  if (state.warmInFlight && !options?.store) return state.warmInFlight;
 
   let run!: Promise<{ candidates: number; enriched: number }>;
   run = (async () => {
-    isRunning = true;
+    state.isRunning = true;
     const started = Date.now();
     try {
       const store = options?.store ?? getCatalogueStore();
@@ -232,10 +264,10 @@ export async function warmWantedInventoryEnrichment(options?: {
       ]);
       const youtubeEnabled = youtubeEnabledSetting === "true";
       if (status.itemCount === 0 && !youtubeEnabled) {
-        lastWarmRunAt = new Date().toISOString();
-        lastWarmCandidateCount = 0;
-        lastWarmEnrichedCount = 0;
-        lastError = null;
+        state.lastWarmRunAt = new Date().toISOString();
+        state.lastWarmCandidateCount = 0;
+        state.lastWarmEnrichedCount = 0;
+        state.lastError = null;
         return { candidates: 0, enriched: 0 };
       }
 
@@ -245,8 +277,8 @@ export async function warmWantedInventoryEnrichment(options?: {
       ]);
 
       const cap = options?.maxCandidates ?? MAX_WANTED_CANDIDATES_PER_RUN;
-      const effectiveSignal = options?.signal ?? workerController?.signal;
-      const mediathekCandidates =
+      const effectiveSignal = options?.signal ?? state.workerController?.signal;
+      const mediathekWarmup =
         status.itemCount > 0
           ? await collectWantedMediathekCandidates(
               store,
@@ -255,17 +287,7 @@ export async function warmWantedInventoryEnrichment(options?: {
               cap,
               effectiveSignal
             )
-          : [];
-      const urls = mediathekCandidates.map(primaryUrl).filter(Boolean);
-      const stored = await getStoredEnrichments(urls);
-      const unenrichedMediathek = mediathekCandidates.filter((item) => {
-        const url = primaryUrl(item);
-        if (!url) return false;
-        const hash = urlIdentityHash(url);
-        if (isInNegativeCooldown(hash)) return false;
-        const row = stored.get(hash);
-        return !isStoredEnrichmentSettled(item, row, url);
-      });
+          : { matchedCount: 0, unenriched: [] };
 
       const youtubeWarmup = youtubeEnabled
         ? await collectWantedYoutubeCandidates(
@@ -275,18 +297,18 @@ export async function warmWantedInventoryEnrichment(options?: {
             Math.min(MAX_WANTED_YOUTUBE_CANDIDATES_PER_RUN, Math.max(0, cap))
           )
         : { matchedCount: 0, unenriched: [] };
-      const totalCandidates = mediathekCandidates.length + youtubeWarmup.matchedCount;
-      const unenriched = [...unenrichedMediathek, ...youtubeWarmup.unenriched];
+      const totalCandidates = mediathekWarmup.matchedCount + youtubeWarmup.matchedCount;
+      const unenriched = [...mediathekWarmup.unenriched, ...youtubeWarmup.unenriched];
 
       let enriched = 0;
       if (unenriched.length > 0 && !effectiveSignal?.aborted) {
         ({ enriched } = await enrichItemsInPartitionedChunks(unenriched, effectiveSignal));
       }
 
-      lastWarmRunAt = new Date().toISOString();
-      lastWarmCandidateCount = totalCandidates;
-      lastWarmEnrichedCount = enriched;
-      lastError = null;
+      state.lastWarmRunAt = new Date().toISOString();
+      state.lastWarmCandidateCount = totalCandidates;
+      state.lastWarmEnrichedCount = enriched;
+      state.lastError = null;
 
       recordActivity({
         category: "sync",
@@ -302,16 +324,16 @@ export async function warmWantedInventoryEnrichment(options?: {
       return { candidates: totalCandidates, enriched };
     } catch (error) {
       const details = describeError(error);
-      lastError = details.message ?? "Enrichment failed";
+      state.lastError = details.message ?? "Enrichment failed";
       logger.warn("EnrichmentWorker", "Wanted inventory pre-warm failed", { ...details });
       return { candidates: 0, enriched: 0 };
     } finally {
-      isRunning = false;
-      if (warmInFlight === run) warmInFlight = null;
+      state.isRunning = false;
+      if (state.warmInFlight === run) state.warmInFlight = null;
     }
   })();
 
-  if (!options?.store) warmInFlight = run;
+  if (!options?.store) state.warmInFlight = run;
   return run;
 }
 
@@ -362,13 +384,14 @@ async function dispatchExpiringSoonNotifications(store: CatalogueStore): Promise
 }
 
 export function getEnrichmentWorkerStatus(): EnrichmentWorkerStatus {
+  const state = getWorkerState();
   return {
-    running: isRunning,
-    demandQueueSize: demandQueue.size,
-    lastWarmRunAt,
-    lastWarmCandidateCount,
-    lastWarmEnrichedCount,
-    lastError,
+    running: state.isRunning,
+    demandQueueSize: state.demandQueue.size,
+    lastWarmRunAt: state.lastWarmRunAt,
+    lastWarmCandidateCount: state.lastWarmCandidateCount,
+    lastWarmEnrichedCount: state.lastWarmEnrichedCount,
+    lastError: state.lastError,
   };
 }
 
@@ -377,35 +400,37 @@ export function getEnrichmentWorkerStatus(): EnrichmentWorkerStatus {
  * Subscribes to onCatalogueSynced and onInventorySynced hooks; strictly gated by writesEnabled().
  */
 export function startEnrichmentWorker(): void {
-  if (workerController || !writesEnabled()) return;
-  workerController = new AbortController();
+  const state = getWorkerState();
+  if (state.workerController || !writesEnabled()) return;
+  state.workerController = new AbortController();
   registerDemandEnrichmentHandler(enqueueDemandEnrichment);
   const triggerWarm = () =>
-    void warmWantedInventoryEnrichment({ signal: workerController?.signal });
-  unsubscribeCatalogue = onCatalogueSynced(triggerWarm);
-  unsubscribeInventory = onInventorySynced(triggerWarm);
-  periodicTimer = setInterval(triggerWarm, PERIODIC_WARM_INTERVAL_MS);
-  periodicTimer.unref();
+    void warmWantedInventoryEnrichment({ signal: state.workerController?.signal });
+  state.unsubscribeCatalogue = onCatalogueSynced(triggerWarm);
+  state.unsubscribeInventory = onInventorySynced(triggerWarm);
+  state.periodicTimer = setInterval(triggerWarm, PERIODIC_WARM_INTERVAL_MS);
+  state.periodicTimer.unref();
 }
 
 export async function stopEnrichmentWorker(): Promise<void> {
+  const state = getWorkerState();
   clearDemandEnrichmentHandler();
-  if (demandTimer) {
-    clearTimeout(demandTimer);
-    demandTimer = null;
+  if (state.demandTimer) {
+    clearTimeout(state.demandTimer);
+    state.demandTimer = null;
   }
-  if (periodicTimer) {
-    clearInterval(periodicTimer);
-    periodicTimer = null;
+  if (state.periodicTimer) {
+    clearInterval(state.periodicTimer);
+    state.periodicTimer = null;
   }
-  unsubscribeCatalogue?.();
-  unsubscribeCatalogue = null;
-  unsubscribeInventory?.();
-  unsubscribeInventory = null;
-  workerController?.abort();
-  workerController = null;
-  demandQueue.clear();
-  const active = [warmInFlight, drainInFlight].filter(Boolean) as Promise<unknown>[];
+  state.unsubscribeCatalogue?.();
+  state.unsubscribeCatalogue = null;
+  state.unsubscribeInventory?.();
+  state.unsubscribeInventory = null;
+  state.workerController?.abort();
+  state.workerController = null;
+  state.demandQueue.clear();
+  const active = [state.warmInFlight, state.drainInFlight].filter(Boolean) as Promise<unknown>[];
   if (active.length > 0) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([

@@ -32,6 +32,11 @@ import {
 
 const RSS_SNAPSHOT_TTL_MS = 60_000;
 const RSS_SNAPSHOT_MAX_ENTRIES = 16;
+// Reserve wall-clock headroom for source enrichment (`enrichTvMatches`) so optional
+// Sonarr RSS work can never starve resolution/audio proof or turn healthy RSS into HTTP 503.
+const TV_RSS_ENRICHMENT_RESERVE_MS = 6_000;
+const TV_RSS_SONARR_MAX_BUDGET_MS = 4_000;
+const TV_RSS_SONARR_MIN_ATTEMPTS = 12;
 
 interface RssPageSnapshot {
   epoch: number;
@@ -75,27 +80,10 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
   const hlsEnabled = await isHlsEnabled();
-  // Ordinary RSS always reads fresh catalogue rows.
-  let supplementalMatches: MatchedEpisodeInfo[] = [];
-  try {
-    supplementalMatches = await getSonarrRssMatches(getBaseSeriesForRss, budget);
-  } catch (error) {
-    supplementalMatches = [];
-    logger.warn("Mediathek", "Optional Sonarr RSS enrichment failed; continuing with catalogue", {
-      provider: "sonarr",
-      ...describeError(error),
-    });
-    recordActivity({
-      category: "search",
-      type: "rss.partial",
-      target: "sonarr",
-      outcome: "partial",
-      errorCode: "sonarr_unavailable",
-    });
-    recordDecision("catalogue", "source_failed", "unavailable");
-  }
 
-  // total below counts verified matches in this bounded source window only.
+  // Fetch the primary catalogue window FIRST so optional Sonarr matching can never starve
+  // catalogue retrieval, ARTE resolution, or downstream source enrichment into HTTP 503.
+  // `total` below counts verified matches in this bounded source window only.
   let results = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
     requestBudget: budget,
     deferLanguageSelection: true,
@@ -113,6 +101,40 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
     null,
     budget
   );
+
+  // Give optional Sonarr matching an isolated sub-budget that preserves enrichment headroom.
+  // HttpRequestBudget requires attempts in 1..32 and timeoutMs in 1..15_000; when remaining time
+  // is already inside the enrichment reserve, a 1ms sub-budget lets pure in-memory Phase A matching
+  // finish while Phase B I/O backfill skips immediately.
+  const remainingBeforeEnrichment = Math.trunc(
+    budget.deadlineAt - Date.now() - TV_RSS_ENRICHMENT_RESERVE_MS
+  );
+  const sonarrBudget =
+    remainingBeforeEnrichment >= 400
+      ? new HttpRequestBudget(
+          Math.max(1, Math.min(32, Math.max(TV_RSS_SONARR_MIN_ATTEMPTS, budget.remainingAttempts))),
+          Math.min(TV_RSS_SONARR_MAX_BUDGET_MS, remainingBeforeEnrichment)
+        )
+      : new HttpRequestBudget(1, 1);
+  let supplementalMatches: MatchedEpisodeInfo[] = [];
+  try {
+    supplementalMatches = await getSonarrRssMatches(getBaseSeriesForRss, sonarrBudget, results);
+  } catch (error) {
+    supplementalMatches = [];
+    logger.warn("Mediathek", "Optional Sonarr RSS enrichment failed; continuing with catalogue", {
+      provider: "sonarr",
+      ...describeError(error),
+    });
+    recordActivity({
+      category: "search",
+      type: "rss.partial",
+      target: "sonarr",
+      outcome: "partial",
+      errorCode: "sonarr_unavailable",
+    });
+    recordDecision("catalogue", "source_failed", "unavailable");
+  }
+
   // Partial optional Sonarr outage never converts a healthy catalogue RSS into HTTP 503.
   const newznabItems = await assembleTvReleases(
     [...matchedEpisodes, ...supplementalMatches],

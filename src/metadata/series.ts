@@ -24,6 +24,9 @@ import {
 import type { ArrMetadataSource, SeriesLookupInput } from "./types";
 
 const baseShows = new LRUCache<string, TvdbData>({ max: 256, ttl: 600_000 });
+// Short-lived miss cache prevents repeated per-series Prisma lookups on every RSS poll for
+// ArrSeries rows that intentionally have no TvdbSeries or bundled shows.json entry.
+const baseShowMisses = new LRUCache<string, true>({ max: 512, ttl: 60_000 });
 
 async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData | null> {
   try {
@@ -239,7 +242,11 @@ export async function resolveSeries(
     budget?.assertAvailable();
     baseUnavailable = true;
   }
-  if (base) baseShows.set(metadataCacheKey("sonarr-base", tvdbId, null), structuredClone(base));
+  if (base) {
+    const cacheKey = metadataCacheKey("sonarr-base", tvdbId, null);
+    baseShowMisses.delete(cacheKey);
+    baseShows.set(cacheKey, structuredClone(base));
+  }
 
   try {
     const supplemental = arrSource
@@ -254,10 +261,17 @@ export async function resolveSeries(
 }
 
 export async function getBaseSeriesForRss(tvdbId: number): Promise<TvdbData | null> {
-  const cached = baseShows.get(metadataCacheKey("sonarr-base", tvdbId, null));
+  const cacheKey = metadataCacheKey("sonarr-base", tvdbId, null);
+  const cached = baseShows.get(cacheKey);
   if (cached) return structuredClone(cached);
+  if (baseShowMisses.has(cacheKey)) return null;
   const persisted = await readPersistentTvdbSeries(tvdbId);
   const local = await readBundledLocalShow(tvdbId);
-  if (persisted) return supplementLocalShow(local, persisted);
-  return local;
+  const resolved = persisted ? supplementLocalShow(local, persisted) : local;
+  if (resolved) {
+    baseShows.set(cacheKey, structuredClone(resolved));
+    return resolved;
+  }
+  baseShowMisses.set(cacheKey, true);
+  return null;
 }

@@ -23,15 +23,40 @@ function primaryUrl(item: ApiResultItem): string {
   return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
 }
 
-async function collectCatalogueCandidates(
+const RECENCY_LOOKAHEAD_MS = 7 * 86_400_000;
+
+export interface WantedMediathekWarmupResult {
+  /** Total distinct wanted Mediathek candidates inspected across series and movies. */
+  matchedCount: number;
+  /** Up to `cap` uncached, non-cooldown Mediathek candidates ready for chunked enrichment. */
+  unenriched: ApiResultItem[];
+}
+
+function episodeRecencyMs(
+  episode: { airDateUtc?: Date | null; airDate?: string | null } | undefined,
+  cutoffMs: number
+): number {
+  if (!episode) return -1;
+  const raw =
+    episode.airDateUtc instanceof Date
+      ? episode.airDateUtc.getTime()
+      : episode.airDate
+        ? Date.parse(`${episode.airDate}T00:00:00Z`)
+        : Number.NaN;
+  if (!Number.isFinite(raw) || raw > cutoffMs) return -1;
+  return raw;
+}
+
+async function collectUnsettledCatalogueCandidates(
   store: CatalogueStore,
   terms: string[],
   limit: number,
   cap: number,
-  candidateByHash: Map<string, ApiResultItem>
+  seenHashes: Set<string>,
+  unenriched: ApiResultItem[]
 ): Promise<void> {
+  const freshItems: Array<{ hash: string; url: string; item: ApiResultItem }> = [];
   for (const term of terms.slice(0, 2)) {
-    if (candidateByHash.size >= cap) break;
     const entries = await store.search({
       queries: [{ fields: ["topic", "title"], query: term }],
       limit,
@@ -39,37 +64,74 @@ async function collectCatalogueCandidates(
       sortOrder: "desc",
     });
     for (const entry of entries) {
-      if (candidateByHash.size >= cap) break;
       const apiItem = catalogueEntryToApiItem(entry);
       const url = primaryUrl(apiItem);
       if (!url) continue;
       const hash = urlIdentityHash(url);
-      if (!candidateByHash.has(hash)) candidateByHash.set(hash, apiItem);
+      if (seenHashes.has(hash)) continue;
+      seenHashes.add(hash);
+      if (!isInNegativeCooldown(hash)) {
+        freshItems.push({ hash, url, item: apiItem });
+      }
+    }
+  }
+  if (freshItems.length === 0 || unenriched.length >= cap) return;
+  const stored = await getStoredEnrichments(freshItems.map((entry) => entry.url));
+  for (const { hash, url, item } of freshItems) {
+    if (unenriched.length >= cap) break;
+    const row = stored.get(hash);
+    if (!isStoredEnrichmentSettled(item, row, url)) {
+      unenriched.push(item);
     }
   }
 }
 
-/** Collect wanted missing Mediathek candidates joined locally against CatalogueStore. */
+/**
+ * Collect wanted missing Mediathek candidates joined locally against CatalogueStore.
+ * Prioritizes series with the most recently aired missing episodes and only counts genuinely
+ * uncached items against `cap` so already-warm series never starve the rest of the library.
+ */
 export async function collectWantedMediathekCandidates(
   store: CatalogueStore,
-  wantedEpisodes: ReadonlyArray<{ series: { tvdbId: number; title: string; aliases: string[] } }>,
+  wantedEpisodes: ReadonlyArray<{
+    series: { tvdbId: number; title: string; aliases: string[] };
+    episode?: { airDateUtc?: Date | null; airDate?: string | null };
+  }>,
   wantedMovies: ReadonlyArray<{ title: string; originalTitle: string | null; aliases: string[] }>,
   cap: number,
   signal?: AbortSignal
-): Promise<ApiResultItem[]> {
-  const candidateByHash = new Map<string, ApiResultItem>();
-  const seenSeries = new Set<number>();
-  for (const { series } of wantedEpisodes) {
-    if (signal?.aborted || candidateByHash.size >= cap) break;
-    if (seenSeries.has(series.tvdbId)) continue;
-    seenSeries.add(series.tvdbId);
+): Promise<WantedMediathekWarmupResult> {
+  const seenHashes = new Set<string>();
+  const unenriched: ApiResultItem[] = [];
+  if (cap <= 0 || signal?.aborted) return { matchedCount: 0, unenriched };
+
+  const cutoffMs = Date.now() + RECENCY_LOOKAHEAD_MS;
+  const seriesByTvdbId = new Map<
+    number,
+    { series: { tvdbId: number; title: string; aliases: string[] }; latestAirMs: number }
+  >();
+  for (const { series, episode } of wantedEpisodes) {
+    const airMs = episodeRecencyMs(episode, cutoffMs);
+    const existing = seriesByTvdbId.get(series.tvdbId);
+    if (!existing) {
+      seriesByTvdbId.set(series.tvdbId, { series, latestAirMs: airMs });
+    } else if (airMs > existing.latestAirMs) {
+      existing.latestAirMs = airMs;
+    }
+  }
+  const orderedSeries = [...seriesByTvdbId.values()].sort(
+    (a, b) => b.latestAirMs - a.latestAirMs || a.series.tvdbId - b.series.tvdbId
+  );
+
+  for (const { series } of orderedSeries) {
+    if (signal?.aborted || unenriched.length >= cap) break;
     const terms = [
       ...new Set([series.title, ...series.aliases].map((t) => t.trim()).filter(Boolean)),
     ];
-    await collectCatalogueCandidates(store, terms, 40, cap, candidateByHash);
+    await collectUnsettledCatalogueCandidates(store, terms, 40, cap, seenHashes, unenriched);
   }
   for (const movie of wantedMovies) {
-    if (signal?.aborted || candidateByHash.size >= cap) break;
+    if (signal?.aborted || unenriched.length >= cap) break;
     const terms = [
       ...new Set(
         [movie.title, movie.originalTitle, ...movie.aliases]
@@ -77,9 +139,9 @@ export async function collectWantedMediathekCandidates(
           .filter(Boolean)
       ),
     ];
-    await collectCatalogueCandidates(store, terms, 20, cap, candidateByHash);
+    await collectUnsettledCatalogueCandidates(store, terms, 20, cap, seenHashes, unenriched);
   }
-  return [...candidateByHash.values()];
+  return { matchedCount: seenHashes.size, unenriched };
 }
 
 export interface WantedYoutubeWarmupResult {

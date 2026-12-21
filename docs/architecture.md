@@ -23,6 +23,10 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 3. **Säule 3 — Quellen-Katalog, Sendermodule & Enrichment (`src/catalogue/` + `src/sources/*`):**
    - **Lokaler Mediathek-Katalog** (`Filmliste-akt.xz` täglich + `Filmliste-diff.xz`
      stündlich im backend-nativen `CatalogueStore`, Standard-Mindestdauer `120 s`).
+     Lokale Suchen sortieren standardmäßig über den indexierten `broadcastAt`-Zeitstempel
+     (mit deterministischem `broadcastAt`-Tiebreaker bei identischen Full-Sync-`catalogueUpdatedAt`-
+     Werten auf SQLite und PostgreSQL sowie in `selectLanguageVariants`), sodass
+     aktuelle Sendungen auch direkt nach einem Full-Sync reproduzierbar vorn erscheinen.
    - **7 isolierte Sendermodule** (`ard/`, `zdf/`, `arte/`, `srf/`, `orf/`, `youtube/`, `generic/`)
      hinter einer gemeinsamen Fehler-Firewall inkl. gemeinsamem RFC-8216-HLS-Parser
      (`src/lib/hls-manifest.ts`) und generischem `resolveStream`-Dispatch.
@@ -32,9 +36,11 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      sowie Single-Owner-Health-Aggregation `getEnrichmentHealthSummary()` und
      selektivem Sender-Reset `clearStoredEnrichments()` über `GET`/`DELETE /api/cache?scope=enrichment`
      und `EnrichmentCacheCard` im `/settings`-Tab _Cache_)
-     - **Demand-Driven Enrichment-Worker**, der lokal `ArrInventory` ×
-       `CatalogueStore` (+ SRF/YouTube) abgleicht und gezielt nur relevante Treffer
-       vorwärmt.
+     - **Demand-Driven Enrichment-Worker** (prozessweiter `globalThis`-Status für
+       Next.js-Chunk-Konsistenz in `/api/system`), der lokal `ArrInventory` ×
+       `CatalogueStore` (+ SRF/YouTube) abgleicht, fehlende Serien nach neuestem
+       Ausstrahlungsdatum priorisiert und nur tatsächlich ungecachte Treffer gegen
+       das Vorwärm-Budget zählt.
 4. **Säule 4 — Protokoll, Matching, Downloads, Orchestrierung & Transport (`src/matching/`, `src/protocol/`, `src/downloads/`, `src/orchestration/`, `src/transports/*`):**
    - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain,explain-common,explain-movie}.ts`)
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
@@ -61,7 +67,12 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      - Vollständige Newznab-Suche (`tvsearch` inkl. `imdbid`/`tmdbid`/`tvmazeid`/`rid`,
        `movie` inkl. `genre`, gemischtes `cat=2000,5000`, realistische HLS-Größenschätzung,
        Daily-Shows via `ArrSeries.seriesType`, 60-s-RSS-Seiten-Snapshots ohne
-       Secret-/Origin-Kontamination, standardkonforme XML-Fehler
+       Secret-/Origin-Kontamination, budget-isolierter TV-RSS-Sync — lädt zuerst
+       das primäre Katalogfenster, matcht alle überwachten `ArrInventory`-Serien
+       in-memory in `O(N+M)` ohne alphabetische Benachteiligung, rotiert ältere
+       Wiederholungen in begrenzten Backfill-Slices und reserviert ≥ 6 s Budget
+       für `enrichTvMatches`, sodass Releases verlässlich mit Auflösung/Sprachtag
+       statt `UNKNOWN` und ohne HTTP-503-Kaskade erscheinen —, standardkonforme XML-Fehler
        `<error code="100|200|201|202|203|300|900"/>`, kompaktes zustandsloses
        `t=get`/`t=details` inkl. Release-Größe (`sz`) und vollständiger
        Kategorie-Taxonomie mit Deflate-Bomben-Limit, optionaler Query-`apikey`-Weitergabe
@@ -101,10 +112,13 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        `snapshotCurrentDecisions()` sowie bis zu 3 URL-/API-Key-freien
        `releaseSample`-Titeln im `/logs`-Tab _Live-Aktivität_) und streng
        schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
-       `POST /api/diagnostics/match-explain`, Tab _Match-Diagnose_ auf `/logs`).
+       `POST /api/diagnostics/match-explain` inkl. jahresbasierter Staffeln bis
+       `2999`, echtem `broadcastAt` und bis zu 50 Katalog-Kandidaten je Begriff,
+       Tab _Match-Diagnose_ auf `/logs`).
      - Ablauf-Radar (`availableUntil`, `earliestAvailableUntil`, `expiringSoonCount`,
        `GET /api/inventory?expiringWithinDays=1..90`) in `/shows` und `/` inkl.
-       aufklappbarer Episoden-Verfügbarkeit (`src/orchestration/episode-availability.ts`,
+       aufklappbarer Episoden-Verfügbarkeit der neuesten bis zu 50 fehlenden
+       Episoden (`src/orchestration/episode-availability.ts`,
        `src/app/shows/wanted-series-table.tsx`) und 1-Klick-Deep-Link
        (`matchExplainHref`) in den Dry-Run-Match-Debugger auf `/logs` sowie
        konsolidierte Navigation (`/movies` leitet schlank auf `/search?type=movies` um).

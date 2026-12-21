@@ -235,6 +235,8 @@ async function handleSearchRequest(request: NextRequest) {
         return [applyStoredFacts(item, hit.row, hit.url)];
       });
 
+      const broadcastSortKey = (item: ApiResultItem) =>
+        item.contentDates?.broadcastAt ?? item.filmlisteTimestamp;
       const eligibleAll = selectLanguageVariants(
         hydratedItems
           .map((item) => eligibleRenditionItem(item, hlsEnabled))
@@ -243,7 +245,10 @@ async function handleSearchRequest(request: NextRequest) {
               item.duration >= minDuration && selectRenditions(item, "all", hlsEnabled).length > 0
           ),
         await getConfiguredLanguagePolicy()
-      ).sort((a, b) => b.filmlisteTimestamp - a.filmlisteTimestamp);
+      ).sort(
+        (a, b) =>
+          broadcastSortKey(b) - broadcastSortKey(a) || b.filmlisteTimestamp - a.filmlisteTimestamp
+      );
 
       const channels = [
         ...new Set(eligibleAll.map((item) => item.channel.trim()).filter(Boolean)),

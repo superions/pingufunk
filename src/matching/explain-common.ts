@@ -140,7 +140,7 @@ export function previewReleaseTitle(
   edition: LanguageEdition
 ): string {
   const tokens = [sanitizeReleaseSegment(baseTitle), suffix];
-  if (edition.audioEvidence === "german") tokens.push("GERMAN");
+  // `edition.titleTokens` already prepends `GERMAN` when `audioEvidence === "german"`.
   if (edition.titleTokens.length > 0) tokens.push(...edition.titleTokens);
   tokens.push(item.url_video_hd ? "1080p" : "720p", "WEB", "H264-Pingufunk");
   return tokens.filter(Boolean).join(".");
@@ -162,7 +162,7 @@ export function buildExplainCandidate(
     topic: item.topic,
     title: item.title,
     durationSeconds: item.duration,
-    broadcastAt: item.filmlisteTimestamp,
+    broadcastAt: item.contentDates?.broadcastAt ?? item.filmlisteTimestamp,
     enrichment,
     languagePolicy: {
       allowed: policyAllowed,

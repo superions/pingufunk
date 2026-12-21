@@ -352,7 +352,7 @@ export async function computeInventoryAvailability(options?: {
       tvdbId,
       title: group.title,
       missingEpisodeCount: group.episodes.length,
-      sampleEpisodes: group.episodes.slice(0, 5),
+      sampleEpisodes: group.episodes.slice(-5),
       episodes,
       status,
       earliestAvailableUntil,
