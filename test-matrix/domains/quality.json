@@ -54,7 +54,7 @@
       "default_gate": true,
       "default_inclusion_reason": "Runs Oxlint (nextjs, react, typescript, import, jsx-a11y, unicorn, promise, node, vitest + react-hooks-js) across src/, tests/, scripts/.",
       "required_services": [],
-      "timeout_seconds": 30,
+      "timeout_seconds": 60,
       "execution_class": "light-parallel",
       "cleanup_isolation_rule": "Read-only static analysis."
     },

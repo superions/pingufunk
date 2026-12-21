@@ -8,18 +8,18 @@
     {
       "suite_id": "lint.format",
       "baseline_ms": 1100,
-      "warn_budget_ms": 10000,
-      "strict_budget_ms": 20000,
+      "warn_budget_ms": 15000,
+      "strict_budget_ms": 45000,
       "cost_center": "prettier-3.10-cache",
-      "decision": "light-parallel wave 1"
+      "decision": "light-parallel wave 1 (cold-cache headroom under parallel container-build CI load)"
     },
     {
       "suite_id": "lint.oxlint",
       "baseline_ms": 3050,
-      "warn_budget_ms": 10000,
-      "strict_budget_ms": 20000,
+      "warn_budget_ms": 15000,
+      "strict_budget_ms": 45000,
       "cost_center": "oxlint+react-hooks-js",
-      "decision": "light-parallel wave 1"
+      "decision": "light-parallel wave 1 (headroom under parallel container-build CI load)"
     },
     {
       "suite_id": "lint.type-aware",
@@ -120,10 +120,10 @@
     {
       "suite_id": "database.postgresql",
       "baseline_ms": 23400,
-      "warn_budget_ms": 45000,
-      "strict_budget_ms": 75000,
+      "warn_budget_ms": 60000,
+      "strict_budget_ms": 140000,
       "cost_center": "disposable-postgres-18-prisma-7",
-      "decision": "service-serial dedicated CI job"
+      "decision": "service-serial dedicated CI job (headroom under concurrent cold container-build load)"
     },
     {
       "suite_id": "ui.build",
