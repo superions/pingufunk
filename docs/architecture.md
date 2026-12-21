@@ -66,13 +66,17 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        (`src/lib/languages.ts`).
      - Vollständige Newznab-Suche (`tvsearch` inkl. `imdbid`/`tmdbid`/`tvmazeid`/`rid`,
        `movie` inkl. `genre`, gemischtes `cat=2000,5000`, realistische HLS-Größenschätzung,
-       Daily-Shows via `ArrSeries.seriesType`, 60-s-RSS-Seiten-Snapshots ohne
-       Secret-/Origin-Kontamination, budget-isolierter TV-RSS-Sync — lädt zuerst
-       das primäre Katalogfenster, matcht alle überwachten `ArrInventory`-Serien
-       in-memory in `O(N+M)` ohne alphabetische Benachteiligung, rotiert ältere
-       Wiederholungen in begrenzten Backfill-Slices und reserviert ≥ 6 s Budget
-       für `enrichTvMatches`, sodass Releases verlässlich mit Auflösung/Sprachtag
-       statt `UNKNOWN` und ohne HTTP-503-Kaskade erscheinen —, standardkonforme XML-Fehler
+       Daily-Shows via `ArrSeries.seriesType`, 60-s-Seiten-Snapshots für RSS und
+       TV-ID-Pagination ohne Secret-/Origin-Kontamination, O(1)-Episodentitel-Index
+       in `matchSonarrEpisodes`, strikte Topic-Eigentümerschaft plus Jahres-/Laufzeit-Plausibilität
+       und isoliertes Teilbudget für max. 12 neutrale TV-Kandidaten — bei exakten
+       Einzelepisoden-Treffern werden neutrale Beifänge vollständig übersprungen —,
+       budget-isolierter TV-RSS-Sync — lädt zuerst das primäre Katalogfenster,
+       matcht alle überwachten `ArrInventory`-Serien in-memory in `O(N+M)` ohne
+       alphabetische Benachteiligung, rotiert ältere Wiederholungen in begrenzten
+       Backfill-Slices und reserviert ≥ 6 s Budget für `enrichTvMatches`, sodass
+       Releases verlässlich mit Auflösung/Sprachtag statt `UNKNOWN` und ohne
+       HTTP-503-Kaskade erscheinen —, standardkonforme XML-Fehler
        `<error code="100|200|201|202|203|300|900"/>`, kompaktes zustandsloses
        `t=get`/`t=details` inkl. Release-Größe (`sz`) und vollständiger
        Kategorie-Taxonomie mit Deflate-Bomben-Limit, optionaler Query-`apikey`-Weitergabe

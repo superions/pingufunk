@@ -1,5 +1,10 @@
+import { LRUCache } from "lru-cache";
+import { cacheContextEpoch } from "@/lib/cache";
+import { onCatalogueSynced } from "@/catalogue/sync";
+import { onInventorySynced } from "@/inventory/sync";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
+import { classifyLanguageEdition } from "@/lib/language-editions";
 import {
   getConfiguredLanguagePolicy,
   queryContent,
@@ -9,17 +14,18 @@ import {
 import { enrichTvCandidates } from "@/sources/registry";
 import { resolveSeries } from "@/metadata";
 import {
-  matchSonarrEpisodes,
   applyRulesetFilters,
   getDesiredEpisodes,
   hasEpisodeCoordinates,
   applyDesiredEpisodeFilter,
   matchesUnknownTvCandidate,
+  matchesNeutralCoordinatePlausibility,
   matchesGenericSearchContext,
+  tvSearchContextKey,
 } from "@/matching/pipeline";
 import { SonarrUnavailableError, openSonarrSession } from "@/inventory/sonarr-provider";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { ensureRulesetsLoaded } from "@/matching/rulesets";
+import { ensureRulesetsLoaded, getRulesetContext } from "@/matching/rulesets";
 import {
   generateGenericRssItems,
   convertItemsToRss,
@@ -41,6 +47,56 @@ import {
 } from "@/matching/mediathek-release";
 
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
+const TV_SEARCH_SNAPSHOT_TTL_MS = 60_000;
+const TV_SEARCH_SNAPSHOT_MAX_ENTRIES = 32;
+const MAX_NEUTRAL_TV_CANDIDATES = 12;
+const NEUTRAL_ENRICHMENT_MAX_BUDGET_MS = 2_500;
+
+interface TvSearchPageSnapshot {
+  epoch: number;
+  items: NewznabItem[];
+  expiresAt: number;
+}
+
+const tvSearchPageSnapshots = new LRUCache<string, TvSearchPageSnapshot>({
+  max: TV_SEARCH_SNAPSHOT_MAX_ENTRIES,
+});
+
+/** Invalidate short-lived TV search pagination snapshots on settings, catalogue, or inventory changes. */
+export function clearTvSearchPageSnapshots(): void {
+  tvSearchPageSnapshots.clear();
+}
+
+onCatalogueSynced(() => clearTvSearchPageSnapshots());
+onInventorySynced(() => clearTvSearchPageSnapshots());
+
+function getTvSearchSnapshot(key: string, offset: number): NewznabItem[] | null {
+  if (offset <= 0) return null;
+  const epoch = cacheContextEpoch();
+  const entry = tvSearchPageSnapshots.get(key);
+  if (!entry || entry.epoch !== epoch || Date.now() >= entry.expiresAt) {
+    tvSearchPageSnapshots.delete(key);
+    return null;
+  }
+  return entry.items;
+}
+
+function storeTvSearchSnapshot(key: string, items: NewznabItem[]): void {
+  tvSearchPageSnapshots.set(key, {
+    epoch: cacheContextEpoch(),
+    items,
+    expiresAt: Date.now() + TV_SEARCH_SNAPSHOT_TTL_MS,
+  });
+}
+
+function createNeutralEnrichmentBudget(parentBudget: HttpRequestBudget): HttpRequestBudget | null {
+  const remainingMs = Math.trunc(parentBudget.deadlineAt - Date.now());
+  if (parentBudget.remainingAttempts <= 0 || remainingMs < 200) return null;
+  return new HttpRequestBudget(
+    Math.max(1, Math.min(16, parentBudget.remainingAttempts)),
+    Math.max(1, Math.min(NEUTRAL_ENRICHMENT_MAX_BUDGET_MS, remainingMs))
+  );
+}
 
 export async function queryTvSourceCandidates(
   tvdbData: TvdbData,
@@ -102,12 +158,18 @@ export async function fetchSearchResultsById(
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
   const hlsEnabled = await isHlsEnabled();
+  await ensureRulesetsLoaded(requestBudget);
+
+  const snapshotKey = `${cacheContextEpoch()}:${getRulesetContext()}:${tvdbData.id}:${tvSearchContextKey(context)}:${quality}:${minDuration}:${hlsEnabled}`;
+  const cachedItems = getTvSearchSnapshot(snapshotKey, offset);
+  if (cachedItems) {
+    return convertItemsToRss(cachedItems, limit, offset, categoryIds);
+  }
+
   const searchQuery = context.query || tvdbData.germanName || tvdbData.name;
   console.log(
     `[Mediathek] fetchSearchResultsById: tvdbId=${tvdbData.id}, name="${tvdbData.name}", germanName="${tvdbData.germanName}", season=${context.season}, episode=${context.episode}, quality=${quality}, minDuration=${minDuration}`
   );
-
-  await ensureRulesetsLoaded(requestBudget);
 
   const desiredEpisodes = getDesiredEpisodes(tvdbData, context);
   console.log(`[Mediathek] Desired episodes: ${desiredEpisodes?.length ?? 0}`);
@@ -124,6 +186,7 @@ export async function fetchSearchResultsById(
   const results = await queryTvSourceCandidates(tvdbData, context, requestBudget);
   if (results === null) throw new Error("Search provider unavailable");
   if (results.length === 0) {
+    storeTvSearchSnapshot(snapshotKey, []);
     return serializeRss(getEmptyRssResult(offset));
   }
 
@@ -135,12 +198,14 @@ export async function fetchSearchResultsById(
     );
   }
 
+  const ruleTopics = verifiedRuleTopics(tvdbData);
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     results,
     tvdbData,
     hlsEnabled,
     context.tvdbId,
-    requestBudget
+    requestBudget,
+    ruleTopics
   );
   console.log(`[Mediathek] Matched episodes after ruleset filtering: ${matchedEpisodes.length}`);
 
@@ -150,21 +215,7 @@ export async function fetchSearchResultsById(
       await getSetting("matching.sonarr.tolerancePercent")
     )
   );
-  const supplementalMatches = matchSonarrEpisodes(
-    tvdbData,
-    results,
-    minDuration,
-    tolerance,
-    await getConfiguredLanguagePolicy(),
-    hlsEnabled,
-    true,
-    verifiedRuleTopics(tvdbData)
-  );
-  const matchedDesiredEpisodes = applyDesiredEpisodeFilter(
-    [...matchedEpisodes, ...supplementalMatches],
-    tvdbData,
-    context
-  );
+  const matchedDesiredEpisodes = applyDesiredEpisodeFilter(matchedEpisodes, tvdbData, context);
   console.log(`[Mediathek] Matched desired episodes: ${matchedDesiredEpisodes.length}`);
 
   const newznabItems = await assembleTvReleases(
@@ -173,34 +224,50 @@ export async function fetchSearchResultsById(
     quality,
     hlsEnabled
   );
-  // The Sonarr matcher clones rows while removing ineligible URLs. Compare
-  // source metadata, not object references or its sanitized rendition list.
-  const supplementalSourceKey = (item: ApiResultItem) =>
-    JSON.stringify({ ...item, url_video: "", url_video_low: "", url_video_hd: "" });
-  const supplementalSources = new Set(
-    supplementalMatches.map(({ item }) => supplementalSourceKey(item))
-  );
-  const sourceCandidates = (
-    await enrichTvCandidates(
-      unmatchedItems.filter(
-        (item) =>
-          !supplementalSources.has(supplementalSourceKey(item)) &&
-          matchesUnknownTvCandidate(item, context, tvdbData)
-      ),
-      requestBudget,
-      await getConfiguredLanguagePolicy(),
-      quality,
-      hlsEnabled
-    )
-  ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
+
+  // Skip unnumbered neutral candidates when an exact episode search already yielded verified
+  // releases; otherwise bound plausible neutral candidates and isolate their enrichment budget
+  // so long-running series (e.g. Tatort) never paginate through hundreds of unrelated extras.
+  let sourceCandidates: NewznabItem[] = [];
+  if (!(context.episode && newznabItems.length > 0)) {
+    const languagePolicy = await getConfiguredLanguagePolicy();
+    const neutralItems = unmatchedItems
+      .filter((item) => {
+        if (
+          !matchesUnknownTvCandidate(item, context, tvdbData) ||
+          !matchesNeutralCoordinatePlausibility(
+            item,
+            context,
+            desiredEpisodes,
+            minDuration,
+            tolerance
+          )
+        ) {
+          return false;
+        }
+        // Drop title-obvious excluded accessibility editions before the neutral cap so AD/DGS/KS
+        // duplicates never crowd out standard-edition candidates or waste enrichment calls.
+        const edition = classifyLanguageEdition(item);
+        return !(
+          (edition.audioDescription && !languagePolicy.includeAudioDescription) ||
+          (edition.signLanguage && !languagePolicy.includeSignLanguage) ||
+          (edition.clearSpeech && !languagePolicy.includeClearSpeech)
+        );
+      })
+      .slice(0, MAX_NEUTRAL_TV_CANDIDATES);
+    const neutralBudget =
+      neutralItems.length > 0 ? createNeutralEnrichmentBudget(requestBudget) : null;
+    if (neutralItems.length > 0 && neutralBudget) {
+      sourceCandidates = (
+        await enrichTvCandidates(neutralItems, neutralBudget, languagePolicy, quality, hlsEnabled)
+      ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
+    }
+  }
   console.log(`[Mediathek] Generated ${newznabItems.length} Newznab items (quality: ${quality})`);
 
-  const response = convertItemsToRss(
-    dedupeNewznabItems([...newznabItems, ...sourceCandidates]),
-    limit,
-    offset,
-    categoryIds
-  );
+  const allItems = dedupeNewznabItems([...newznabItems, ...sourceCandidates]);
+  storeTvSearchSnapshot(snapshotKey, allItems);
+  const response = convertItemsToRss(allItems, limit, offset, categoryIds);
 
   return response;
 }

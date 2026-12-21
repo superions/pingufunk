@@ -180,6 +180,10 @@ function matchItemAgainstRuleset(
   }
 }
 
+function sourceMetadataKey(item: ApiResultItem): string {
+  return JSON.stringify({ ...item, url_video: "", url_video_low: "", url_video_hd: "" });
+}
+
 /**
  * Linear 3-stage series classifier:
  *   Stage 1: Explicit Programme / YouTube Binding
@@ -192,7 +196,8 @@ export async function applyRulesetFilters(
   tvdbData?: TvdbData,
   hlsEnabled = true,
   filterTvdbId: number | null = null,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  ruleTopics: readonly string[] = []
 ): Promise<{ matchedEpisodes: MatchedEpisodeInfo[]; unmatchedItems: ApiResultItem[] }> {
   await ensureRulesetsLoaded(budget);
   const minDuration = await getMinDurationSeconds();
@@ -210,6 +215,7 @@ export async function applyRulesetFilters(
 
   const matchedEpisodes: MatchedEpisodeInfo[] = [];
   const claimedItems = new Set<ApiResultItem>();
+  const claimedSourceKeys = new Set<string>();
   const tvdbCache = new Map<number, TvdbData | null>();
   if (tvdbData) tvdbCache.set(tvdbData.id, tvdbData);
 
@@ -222,24 +228,33 @@ export async function applyRulesetFilters(
       tolerance,
       DEFAULT_LANGUAGE_POLICY,
       hlsEnabled,
-      true
+      true,
+      ruleTopics
     );
     for (const match of boundAndCanonical) {
       matchedEpisodes.push(match);
+      // matchSonarrEpisodes clones rows while stripping ineligible URLs; track source metadata
+      // key so claimed candidates never leak back into Stage 3 rulesets or unmatchedItems.
       claimedItems.add(match.item);
+      claimedSourceKeys.add(sourceMetadataKey(match.item));
     }
     // Registered programme bindings that failed verification must NOT leak into rulesets!
     for (const item of items) {
-      if (hasMediathekProgrammeBinding(item, tvdbData)) claimedItems.add(item);
+      if (hasMediathekProgrammeBinding(item, tvdbData)) {
+        claimedItems.add(item);
+        claimedSourceKeys.add(sourceMetadataKey(item));
+      }
     }
   }
 
   // Stage 3: Rulesets for remaining unclaimed items
   const availableTopics = new Set(getAllTopics().map((t) => t.toLowerCase()));
   const unmatchedItems: ApiResultItem[] = [];
+  let generatedRulesetChecked = false;
+  let generatedRulesetForShow: Ruleset | null = null;
 
   for (const item of items) {
-    if (claimedItems.has(item)) continue;
+    if (claimedItems.has(item) || claimedSourceKeys.has(sourceMetadataKey(item))) continue;
     if (shouldSkipItem(item, minDuration, hlsEnabled)) continue;
 
     if (item.sourceRef) {
@@ -267,10 +282,20 @@ export async function applyRulesetFilters(
     let rulesets: Ruleset[] = [];
     if (filterTvdbId !== null) {
       rulesets = getRulesetsForTopicAndTvdbId(item.topic, filterTvdbId);
-      if (rulesets.length === 0 && tvdbData && availableTopics.size >= 0) {
-        const generated = await getOrGenerateRulesetForShow(tvdbData.id, tvdbData, budget);
-        if (generated && generated.topic.toLowerCase() === item.topic.toLowerCase()) {
-          rulesets = [generated];
+      if (rulesets.length === 0 && tvdbData) {
+        if (!generatedRulesetChecked) {
+          generatedRulesetChecked = true;
+          generatedRulesetForShow = await getOrGenerateRulesetForShow(
+            tvdbData.id,
+            tvdbData,
+            budget
+          );
+        }
+        if (
+          generatedRulesetForShow &&
+          generatedRulesetForShow.topic.toLowerCase() === item.topic.toLowerCase()
+        ) {
+          rulesets = [generatedRulesetForShow];
         }
       }
     } else if (availableTopics.has(item.topic.toLowerCase())) {

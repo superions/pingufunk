@@ -5,6 +5,7 @@ export {
   fetchMixedSearchForRssSync,
 } from "./rss-sync";
 export {
+  clearTvSearchPageSnapshots,
   queryTvSourceCandidates,
   fetchSearchResultsById,
   fetchSearchResultsByString,

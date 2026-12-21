@@ -34,6 +34,7 @@ export {
   getDailyDateKey,
   matchesGenericSearchContext,
   matchesUnknownTvCandidate,
+  matchesNeutralCoordinatePlausibility,
   getDesiredEpisodes,
   applyDesiredEpisodeFilter,
 } from "./series";

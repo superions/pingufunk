@@ -21,6 +21,78 @@ import {
   sourceProductionYear,
 } from "./series-programme";
 
+function addTitleIndexKey(
+  index: Map<string, Set<TvdbData["episodes"][number]>>,
+  key: string,
+  episode: TvdbData["episodes"][number]
+): void {
+  let bucket = index.get(key);
+  if (!bucket) {
+    bucket = new Set();
+    index.set(key, bucket);
+  }
+  bucket.add(episode);
+}
+
+function buildEpisodeTitleIndexes(
+  targetEpisodes: readonly TvdbData["episodes"][number][],
+  names: readonly string[],
+  skipPlaceholders: boolean
+) {
+  const byTitle = new Map<string, Set<TvdbData["episodes"][number]>>();
+  const byTitleNum = new Map<string, Set<TvdbData["episodes"][number]>>();
+  const addTarget = (
+    index: Map<string, Set<TvdbData["episodes"][number]>>,
+    episode: TvdbData["episodes"][number],
+    target: string,
+    targetTail: string
+  ) => {
+    if ([...target].length < 3) return;
+    addTitleIndexKey(index, target, episode);
+    const hasTail = [...targetTail].length >= 3;
+    if (hasTail) addTitleIndexKey(index, targetTail, episode);
+    for (const name of names) {
+      addTitleIndexKey(index, `${name}: ${target}`, episode);
+      addTitleIndexKey(index, `${name} - ${target}`, episode);
+      if (hasTail) {
+        addTitleIndexKey(index, `${name}: ${targetTail}`, episode);
+        addTitleIndexKey(index, `${name} - ${targetTail}`, episode);
+      }
+    }
+  };
+
+  for (const episode of targetEpisodes) {
+    if (skipPlaceholders && isPlaceholderEpisodeTitle(episode.name, episode.episodeNumber)) {
+      continue;
+    }
+    const full = normalizeEpisodeTitle(episode.name);
+    const fullNum = normalizeEpisodeTitleWithNumbers(episode.name);
+    const tail = full.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
+    const tailNum = fullNum.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
+    addTarget(byTitle, episode, full, tail);
+    addTarget(byTitleNum, episode, fullNum, tailNum);
+  }
+
+  return { byTitle, byTitleNum };
+}
+
+function lookupTitleMatches(
+  indexes: ReturnType<typeof buildEpisodeTitleIndexes>,
+  title: string,
+  titleNum: string
+): Set<TvdbData["episodes"][number]> {
+  const matched = new Set<TvdbData["episodes"][number]>();
+  const exact = indexes.byTitle.get(title);
+  if (exact) {
+    for (const episode of exact) matched.add(episode);
+  }
+  const exactNum = indexes.byTitleNum.get(titleNum);
+  if (exactNum) {
+    for (const episode of exactNum) matched.add(episode);
+  }
+  return matched;
+}
+
 export function matchSonarrEpisodes(
   show: TvdbData,
   candidates: ApiResultItem[],
@@ -39,6 +111,7 @@ export function matchSonarrEpisodes(
   ]
     .filter((name): name is string => !!name)
     .map(normalizeMatchText);
+  const nameSet = new Set(names);
   const blocked = new Set(show.sonarrBlockedCoordinates ?? []);
   const verified = new Set(show.sonarrVerifiedCoordinates ?? []);
   const episodes = show.episodes.filter(
@@ -48,21 +121,24 @@ export function matchSonarrEpisodes(
       !blocked.has(`${episode.seasonNumber}:${episode.episodeNumber}`)
   );
 
-  const episodeTitles = new Map(
-    show.episodes.map((episode) => {
-      const full = normalizeEpisodeTitle(episode.name);
-      const fullNum = normalizeEpisodeTitleWithNumbers(episode.name);
-      return [
-        episode,
-        {
-          full,
-          fullNum,
-          tail: full.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!,
-          tailNum: fullNum.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!,
-        },
-      ] as const;
-    })
-  );
+  const episodeInfos = episodes.map((episode) => ({
+    episode,
+    airedYear: episode.aired ? new Date(episode.aired).getUTCFullYear() : null,
+    isPlaceholder: isPlaceholderEpisodeTitle(episode.name, episode.episodeNumber),
+    hasValidRuntime:
+      episode.runtime !== null && Number.isFinite(episode.runtime) && episode.runtime > 0,
+  }));
+  let placeholderCount = 0;
+  let concreteCount = 0;
+  for (const info of episodeInfos) {
+    if (info.isPlaceholder) placeholderCount++;
+    else concreteCount++;
+  }
+
+  // O(1) normalized title indexes avoid O(candidates * episodes) inner loops and millions of
+  // per-episode Zod diagnostic parses on large series (e.g. Tatort with 1,300+ episodes).
+  const activeTitleIndexes = buildEpisodeTitleIndexes(episodes, names, true);
+  let allShowTitleIndexes: ReturnType<typeof buildEpisodeTitleIndexes> | null = null;
 
   const regular = show.episodes.filter((episode) => episode.seasonNumber > 0);
   const isSingleSeasonComplete =
@@ -94,7 +170,7 @@ export function matchSonarrEpisodes(
 
     // Topic ownership check (exact/alias topic or verified ARTE shared-topic evidence)
     if (!(
-      names.includes(normalizeMatchText(candidate.topic)) ||
+      nameSet.has(normalizeMatchText(candidate.topic)) ||
       (isSharedSeriesTopic(candidate.topic) &&
         candidate.arteVerifiedVideoId &&
         candidate.arteVerifiedVideoId === arteVideoId(candidate.url_website) &&
@@ -162,78 +238,83 @@ export function matchSonarrEpisodes(
       .replace(/\s*\((?:19|20)\d{2}\)\s*$/, "");
     const title = normalizeEpisodeTitle(cleanedTitle);
     const titleNum = normalizeEpisodeTitleWithNumbers(cleanedTitle);
+    const titleMatches = lookupTitleMatches(activeTitleIndexes, title, titleNum);
 
-    const hasMatchingTitle = (episode: TvdbData["episodes"][number]): boolean => {
-      const { full, fullNum, tail, tailNum } = episodeTitles.get(episode)!;
-      const matchesExactOrPrefixed = (cand: string, target: string, targetTail: string) =>
-        [...target].length >= 3 &&
-        (cand === target ||
-          ([...targetTail].length >= 3 && cand === targetTail) ||
-          names.some(
-            (name) =>
-              cand === `${name}: ${target}` ||
-              cand === `${name} - ${target}` ||
-              ([...targetTail].length >= 3 &&
-                (cand === `${name}: ${targetTail}` || cand === `${name} - ${targetTail}`))
-          ));
-      return (
-        matchesExactOrPrefixed(title, full, tail) ||
-        matchesExactOrPrefixed(titleNum, fullNum, tailNum)
-      );
-    };
+    let possible: TvdbData["episodes"][number][];
+    if (sourceSeason === null && sourceEpisodes.length === 0 && sourceYears.length === 0) {
+      possible = [...titleMatches];
+      if (placeholderCount > 0) {
+        recordDecision("identity", "identity_missing", "missing", placeholderCount);
+      }
+      const aliasConflicts = concreteCount - possible.length;
+      if (aliasConflicts > 0) {
+        recordDecision("identity", "alias_conflict", "conflicting", aliasConflicts);
+      }
+    } else {
+      const productionYear = sourceProductionYear(item);
+      let productionTitleMatch: TvdbData["episodes"][number] | null = null;
+      if (productionYear !== null && sourceYears.includes(productionYear)) {
+        allShowTitleIndexes ??= buildEpisodeTitleIndexes(show.episodes, names, false);
+        const allMatches = lookupTitleMatches(allShowTitleIndexes, title, titleNum);
+        if (allMatches.size === 1) {
+          productionTitleMatch = [...allMatches][0];
+        }
+      }
 
-    const productionYear = sourceProductionYear(item);
-    const productionTitleMatches =
-      productionYear !== null && sourceYears.includes(productionYear)
-        ? show.episodes.filter(hasMatchingTitle)
-        : [];
+      possible = [];
+      let coordConflicts = 0;
+      let yearConflicts = 0;
+      let missingIdentities = 0;
+      let aliasConflicts = 0;
+      const singleCoordinateCandidate = sourceSeason !== null && sourceEpisodes.length === 1;
 
-    const possible = episodes.filter((episode) => {
-      if (sourceSeason !== null && sourceSeason !== episode.seasonNumber) {
-        recordDecision("identity", "coordinate_conflict", "conflicting");
-        return false;
+      for (const info of episodeInfos) {
+        const { episode, airedYear, isPlaceholder, hasValidRuntime } = info;
+        if (sourceSeason !== null && sourceSeason !== episode.seasonNumber) {
+          coordConflicts++;
+          continue;
+        }
+        if (
+          sourceEpisodes.length > 0 &&
+          (sourceEpisodes.length !== 1 || sourceEpisodes[0] !== episode.episodeNumber)
+        ) {
+          coordConflicts++;
+          continue;
+        }
+        if (
+          sourceYears.some(
+            (year) =>
+              airedYear === null ||
+              (year !== airedYear &&
+                !(year === productionYear && year < airedYear && productionTitleMatch === episode))
+          )
+        ) {
+          yearConflicts++;
+          continue;
+        }
+        const coordinateMatches = singleCoordinateCandidate && hasValidRuntime;
+        const identityMatches = (!isPlaceholder && titleMatches.has(episode)) || coordinateMatches;
+        if (!identityMatches) {
+          if (isPlaceholder) missingIdentities++;
+          else aliasConflicts++;
+          continue;
+        }
+        possible.push(episode);
       }
-      if (
-        sourceEpisodes.length > 0 &&
-        (sourceEpisodes.length !== 1 || sourceEpisodes[0] !== episode.episodeNumber)
-      ) {
-        recordDecision("identity", "coordinate_conflict", "conflicting");
-        return false;
+
+      if (coordConflicts > 0) {
+        recordDecision("identity", "coordinate_conflict", "conflicting", coordConflicts);
       }
-      if (
-        sourceYears.some(
-          (year) =>
-            !episode.aired ||
-            (year !== new Date(episode.aired).getUTCFullYear() &&
-              !(
-                year === productionYear &&
-                year < new Date(episode.aired).getUTCFullYear() &&
-                productionTitleMatches.length === 1 &&
-                productionTitleMatches[0] === episode
-              ))
-        )
-      ) {
-        recordDecision("identity", "year_conflict", "conflicting");
-        return false;
+      if (yearConflicts > 0) {
+        recordDecision("identity", "year_conflict", "conflicting", yearConflicts);
       }
-      const genericMetadataTitle = isPlaceholderEpisodeTitle(episode.name, episode.episodeNumber);
-      const coordinateMatches =
-        sourceSeason !== null &&
-        sourceEpisodes.length === 1 &&
-        episode.runtime !== null &&
-        Number.isFinite(episode.runtime) &&
-        episode.runtime > 0;
-      const identityMatches =
-        (!genericMetadataTitle && hasMatchingTitle(episode)) || coordinateMatches;
-      if (!identityMatches) {
-        recordDecision(
-          "identity",
-          genericMetadataTitle ? "identity_missing" : "alias_conflict",
-          genericMetadataTitle ? "missing" : "conflicting"
-        );
+      if (missingIdentities > 0) {
+        recordDecision("identity", "identity_missing", "missing", missingIdentities);
       }
-      return identityMatches;
-    });
+      if (aliasConflicts > 0) {
+        recordDecision("identity", "alias_conflict", "conflicting", aliasConflicts);
+      }
+    }
 
     if (possible.length !== 1) {
       recordDecision(

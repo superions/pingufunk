@@ -1,5 +1,5 @@
 import { clearTokenCache as clearSrfTokenCache } from "@/sources/srf/client";
-import { clearRssPageSnapshots } from "@/matching/mediathek";
+import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/matching/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
@@ -48,6 +48,7 @@ function invalidateSettingConsumers(keys: string[]): void {
   clearSettingsCache();
   clearMetadataCaches();
   clearRssPageSnapshots();
+  clearTvSearchPageSnapshots();
   rulesetsCache.clear();
   clearSrfTokenCache();
   if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();
