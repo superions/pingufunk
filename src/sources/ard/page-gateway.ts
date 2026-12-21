@@ -9,7 +9,27 @@ import {
 import type { SourceSubtitleTrack } from "../types";
 import { extractArdSubtitles, normalizeArdLanguage } from "./media";
 
-/** Extract exact ARD Mediathek item ID (base64url-encoded crid://) from website URL. */
+const ARD_UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const ARD_URI_ITEM_ID_RE = /^(?:crid|brid):\/\/\S+$/;
+const ARD_UUID_ITEM_ID_RE = new RegExp(`^${ARD_UUID_PATTERN}(?:\\/[a-z][a-z0-9_-]{0,63})?$`, "i");
+const ARD_RBB_ITEM_ID_RE = new RegExp(`^rbb_${ARD_UUID_PATTERN}(?:_[a-z0-9]{1,32})?$`, "i");
+
+function isSupportedDecodedArdItemId(decoded: string): boolean {
+  if (/[\u0000-\u001f\u007f]/.test(decoded)) return false;
+  return (
+    ARD_URI_ITEM_ID_RE.test(decoded) ||
+    ARD_UUID_ITEM_ID_RE.test(decoded) ||
+    ARD_RBB_ITEM_ID_RE.test(decoded)
+  );
+}
+
+/**
+ * Extract and validate the canonical ARD Mediathek item ID from a website URL.
+ *
+ * Accepts canonical unpadded base64url IDs encoding `crid://` or `brid://` URIs,
+ * RFC 4122 UUIDs (with optional single edition suffix such as `/audiodeskription`,
+ * `/gebaerdensprache`, or `/originalversion`), or `rbb_<uuid>` publication IDs.
+ */
 export function ardVideoId(website: string): string | null {
   try {
     const url = new URL(website);
@@ -27,7 +47,8 @@ export function ardVideoId(website: string): string | null {
     const id = url.pathname.split("/").filter(Boolean).at(-1);
     if (!id || !/^[A-Za-z0-9_-]{16,2048}$/.test(id)) return null;
     const decoded = Buffer.from(id, "base64url").toString("utf8");
-    return decoded.startsWith("crid://") && Buffer.from(decoded).toString("base64url") === id
+    return isSupportedDecodedArdItemId(decoded) &&
+      Buffer.from(decoded, "utf8").toString("base64url") === id
       ? id
       : null;
   } catch {

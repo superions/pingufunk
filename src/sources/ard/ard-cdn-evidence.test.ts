@@ -9,6 +9,7 @@ import { eligibleRenditionItem } from "@/lib/rendition-quality";
 import {
   ardEdition,
   ardSource,
+  ardVideoId,
   isArdHlsUrl,
   isArdProgressiveMp4,
   matchArdMediaEntries,
@@ -1098,4 +1099,165 @@ it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.
   );
   expect(hlsFacts?.audioLanguage).toBeNull();
   expect(rangeCalls).toBe(0);
+});
+
+it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs across enrich, enrichRenditions, and verifySourceAudio while rejecting malformed IDs", async () => {
+  const encodeId = (raw: string) => Buffer.from(raw, "utf8").toString("base64url");
+  const uuidRaw = "066d1f89-4d0a-47f4-bbb2-27e8068f7216";
+  const uuidId = encodeId(uuidRaw);
+  const uuidAdId = encodeId("2798f547-58e5-4b0c-b58f-762500b39369/audiodeskription");
+  const uuidDgsId = encodeId("53e7c183-18bb-4929-a1c3-21c89a0829b2/gebaerdensprache");
+  const bridId = encodeId("brid://dra.de/mediathek/publication/40703");
+  const rbbId = encodeId("rbb_05bf2b84-1771-453d-bea7-fc2328ca1a4b");
+  const rbbPubId = encodeId("rbb_416aaf66-47d8-4ca4-8b3f-b854047b75d5_publication");
+
+  for (const validId of [uuidId, uuidAdId, uuidDgsId, bridId, rbbId, rbbPubId]) {
+    expect(ardVideoId(`https://www.ardmediathek.de/video/${validId}`)).toBe(validId);
+    expect(ardVideoId(`https://www.ardmediathek.de/video/tatort/hr/${validId}`)).toBe(validId);
+  }
+
+  for (const invalidWebsite of [
+    `https://www.ardmediathek.de/video/${encodeId("arbitrary-non-uuid-id-123456")}`,
+    `https://www.ardmediathek.de/video/${encodeId("crid://")}`,
+    `https://www.ardmediathek.de/video/${encodeId("crid://   ")}`,
+    `https://www.ardmediathek.de/video/${encodeId("crid://example.invalid/bad id")}`,
+    `https://www.ardmediathek.de/video/${encodeId("brid://")}`,
+    `https://www.ardmediathek.de/video/${encodeId("crid://example.invalid/bad\nid")}`,
+    `https://www.ardmediathek.de/video/${encodeId(`${uuidRaw}/../escape`)}`,
+    `https://www.ardmediathek.de/video/${encodeId(`${uuidRaw}/a/b`)}`,
+    `https://www.ardmediathek.de/video/${encodeId(`${uuidRaw}?x=1`)}`,
+    `https://www.ardmediathek.de/video/${encodeId(`rbb_${uuidRaw}/nested`)}`,
+    `https://www.ardmediathek.de/video/${uuidId}?foo=1`,
+    `https://www.ardmediathek.de/video/${uuidId}#fragment`,
+    `https://www.ardmediathek.de/video/${uuidId}=`,
+    `https://example.invalid/video/${uuidId}`,
+  ]) {
+    expect(ardVideoId(invalidWebsite)).toBeNull();
+  }
+
+  const standardUrl = `https://hr-progressive.ard-mcdn.de/odinson/tatort/${uuidRaw}/sendeton_1920x1080.mp4`;
+  const adUrl = `https://hr-progressive.ard-mcdn.de/odinson/tatort/${uuidRaw}/audiodeskription_1920x1080.mp4`;
+  const buildGatewayResponse = (widgetId: string) => ({
+    widgets: [
+      {
+        id: widgetId,
+        type: "player_ondemand",
+        blockedByLoginOnly: false,
+        blockedByFsk: false,
+        geoblocked: false,
+        availableTo: "2099-12-31T00:00:00Z",
+        mediaCollection: {
+          embedded: {
+            meta: { ovLanguageCode: "deu" },
+            streams: [
+              {
+                kind: "main",
+                media: [
+                  {
+                    url: standardUrl,
+                    mimeType: "video/mp4",
+                    audios: [{ kind: "standard", languageCode: "deu" }],
+                    maxHResolutionPx: 1920,
+                    maxVResolutionPx: 1080,
+                  },
+                  {
+                    url: adUrl,
+                    mimeType: "video/mp4",
+                    audios: [{ kind: "audio-description", languageCode: "deu" }],
+                    maxHResolutionPx: 1920,
+                    maxVResolutionPx: 1080,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+  });
+
+  // Both bare UUID and UUID/audiodeskription website URLs match, enrich, and verify per exact media URL.
+  for (const activeId of [uuidId, uuidAdId]) {
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json(buildGatewayResponse(activeId))
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const standardCandidate: ApiResultItem = {
+      ...item,
+      channel: "HR",
+      topic: "Tatort",
+      title: "Synthetic Tatort",
+      url_website: `https://www.ardmediathek.de/video/${activeId}`,
+      url_video_hd: standardUrl,
+      url_video: "",
+      url_video_low: "",
+    };
+    expect(ardSource.matches(standardCandidate)).toBe(true);
+
+    const facts = await ardSource.enrich(standardCandidate, {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(facts).toMatchObject({
+      sourceModule: "ard",
+      audioLanguage: "de",
+      audioDescription: false,
+      originalVersion: false,
+      width: 1920,
+      height: 1080,
+      sourceAudioEvidence: {
+        provider: "ard_media",
+        videoId: activeId,
+        language: "de",
+        mediaIdentity: mediaSourceIdentity(standardUrl),
+      },
+    });
+
+    const expanded = await ardSource.enrichRenditions!(standardCandidate, {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(expanded).toHaveLength(1);
+    expect(expanded![0]).toMatchObject({
+      audioLanguage: "de",
+      audioDescription: false,
+      sourceVideoDimensions: [{ url: standardUrl, width: 1920, height: 1080 }],
+    });
+
+    await expect(
+      verifySourceAudio(facts!.sourceAudioEvidence!, standardUrl, new HttpRequestBudget())
+    ).resolves.toEqual(facts!.sourceAudioEvidence!);
+
+    // AD media URL on the exact same Page-Gateway item remains strictly classified as audioDescription.
+    const adCandidate: ApiResultItem = { ...standardCandidate, url_video_hd: adUrl };
+    const adFacts = await ardSource.enrich(adCandidate, {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(adFacts).toMatchObject({
+      audioLanguage: "de",
+      audioDescription: true,
+    });
+    expect(adFacts?.sourceAudioEvidence).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      `https://api.ardmediathek.de/page-gateway/pages/ard/item/${activeId}?embedded=true`,
+      expect.objectContaining({ redirect: "error" })
+    );
+  }
+
+  // Foreign player.id mismatch on a UUID Page-Gateway response stays fail-closed.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () => Response.json(buildGatewayResponse(uuidAdId)))
+  );
+  await expect(
+    verifySourceAudio(
+      {
+        provider: "ard_media",
+        videoId: uuidId,
+        language: "de",
+        mediaIdentity: mediaSourceIdentity(standardUrl),
+      },
+      standardUrl,
+      new HttpRequestBudget()
+    )
+  ).rejects.toThrow("Source evidence mismatch");
 });

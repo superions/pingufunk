@@ -14,7 +14,11 @@ eines einzelnen Moduls oder Eintrags protokollieren strukturiert über
 Treffer unberührt weiterlaufen.
 
 1. **`src/sources/ard/`:** ARD Page-Gateway-API für den gesamten ARD-Verbund
-   (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE …). Tolerantes Parsing
+   (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE …). Unterstützt alle
+   kanonischen Base64url-Item-IDs der ARD Mediathek (`crid://`, `brid://`,
+   RFC-4122-UUIDs inkl. Einzel-Fassungssuffix wie `/audiodeskription`,
+   `/gebaerdensprache` oder `/originalversion` sowie `rbb_<uuid>`-IDs) bei
+   strikter Roundtrip- und URL-Validierung. Tolerantes Parsing
    (`availableTo: null`, `mediaCollection: null`, Block-Flags ohne Crash), keine
    CDN-Host-Allowlists, `stableUrlIdentity`-basiertes URL-Matching
    (`matchArdMediaEntries`: erst exakter URL-Treffer, bei Miss Abgleich über
