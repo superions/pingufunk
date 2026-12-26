@@ -1,12 +1,9 @@
 import { getSetting } from "@/lib/settings";
-import { verifyYoutubeAudio } from "./audio";
 import { resolveYoutubeMedia } from "./resolve";
 import type { YoutubeSourceReference } from "@/lib/youtube-source";
 import type { ApiResultItem } from "@/types";
 import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
 import { mediaSourceIdentity } from "../enrichment-store";
-
-export { verifyYoutubeAudio };
 
 export const youtubeSource: SourceModule = {
   id: "youtube",

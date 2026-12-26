@@ -13,7 +13,7 @@ import { youtubeSourceIdentitySchema } from "@/lib/youtube-source";
 import { classifyLanguageEdition } from "@/lib/language-editions";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { parseEpisodeFromTitle } from "@/matching/release-title";
-import { arteVideoId } from "@/sources/arte";
+import { arteVideoId } from "@/sources/registry";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { type ApiResultItem, type MatchedEpisodeInfo, type TvdbData } from "@/types";

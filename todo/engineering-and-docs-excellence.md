@@ -733,7 +733,7 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E2.3 — Private `@/sources/<mod>/*`-Leaks einkapseln & `verifySourceAudio`-Entscheidungsgate.**
+- [x] **E2.3 — Private `@/sources/<mod>/*`-Leaks einkapseln & `verifySourceAudio`-Entscheidungsgate.**
 
   - **Abhängigkeit:** `E2.2` (vollständiger Boundary-Guard liegt vor).
   - **Zielowner & betroffene Dateien:**

@@ -865,8 +865,7 @@ process.stdout.write(JSON.stringify({
     const { clearSettingsCache } = await import("../../src/lib/settings");
     const { parseJobSpec, serializeJobSpec } = await import("../../src/lib/job-spec");
     const { youtubeDownloadAdapter } = await import("../../src/transports/youtube");
-    const { verifyYoutubeAudio, youtubeMediaIdentity } =
-      await import("../../src/sources/youtube/audio");
+    const { resolveYoutubeMedia } = await import("../../src/sources/registry");
     const { youtubeWatchUrl } = await import("../../src/lib/youtube-source");
     const downloadTransfer = await import("../../src/transports/download-transfer");
     const stagingDir = path.join(root, "staging");
@@ -901,19 +900,16 @@ process.stdout.write(JSON.stringify({
       const parsedLegacy = parseJobSpec(storedLegacy.mediaExpectations);
       expect(parsedLegacy?.youtubeRef?.selection.vcodec).toBeUndefined();
       const legacyRef = parsedLegacy!.youtubeRef!;
+      expect(parsedLegacy?.audioLanguage).toBe("de");
       await expect(
-        verifyYoutubeAudio(
-          {
-            provider: "youtube",
-            videoId: legacyRef.videoId,
-            channelId: legacyRef.channelId,
-            language: "de",
-            mediaIdentity: youtubeMediaIdentity(legacyRef),
-            selection: legacyRef.selection,
-          },
-          youtubeWatchUrl(legacyRef)
-        )
-      ).resolves.toMatchObject({ provider: "youtube", videoId: legacyRef.videoId });
+        resolveYoutubeMedia(legacyRef, new AbortController().signal, legacyRef.selection)
+      ).resolves.toMatchObject({
+        selection: expect.objectContaining({
+          videoFormat: legacyRef.selection.videoFormat,
+          audioFormat: legacyRef.selection.audioFormat,
+          language: "de",
+        }),
+      });
 
       // 2. 4K VP9 + Opus transfer forces lossless .mkv even when getContainer() returns "mp4"
       const downloadSpy = vi

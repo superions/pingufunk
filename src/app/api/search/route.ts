@@ -13,10 +13,9 @@ import {
   type SearchProviderId,
 } from "@/orchestration/content-search";
 import { selectLanguageVariants } from "@/lib/language-editions";
-import { enrichSourceAudio } from "@/sources/registry";
+import { arteVideoId, enrichSourceAudio } from "@/sources/registry";
 import { getStoredEnrichments, type StoredEnrichmentRow } from "@/sources/enrichment-store";
 import { hydrateMultiSlotItemFromStore } from "@/sources/enrichment-renditions";
-import { arteVideoId } from "@/sources/arte";
 import { eligibleRenditionItem, resolutionBucket, selectRenditions } from "@/lib/rendition-quality";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
 import type { ApiResultItem, UiNzbDownloads, UiSearchCoverage } from "@/types";

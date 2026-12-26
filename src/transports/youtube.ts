@@ -1,6 +1,6 @@
 import path from "node:path";
 import * as fs from "node:fs/promises";
-import { resolveYoutubeMedia } from "@/sources/youtube/resolve";
+import { resolveYoutubeMedia } from "@/sources/registry";
 import { youtubeSourceReferenceSchema } from "@/lib/youtube-source";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { SourceDownloadError, transferFailureMessage } from "@/lib/download-failure";

@@ -7,7 +7,7 @@ import { queryContent } from "@/orchestration/content-search";
 import { getRulesetsForTopic } from "@/matching/rulesets";
 import { getBaseSeriesForRss } from "@/metadata";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
-import { arteVideoId, resolveArteSeriesEditions } from "@/sources/arte";
+import { arteVideoId, resolveArteSeriesEditions } from "@/sources/registry";
 const QUERY_FIELDS = ["topic", "title"];
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
 

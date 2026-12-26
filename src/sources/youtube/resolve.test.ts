@@ -22,7 +22,7 @@ vi.mock("./metadata", () => ({
 }));
 
 import { resolveYoutubeMedia, YoutubeResolutionError } from "./resolve";
-import { verifyYoutubeAudio, youtubeMediaIdentity } from "./audio";
+import { youtubeMediaIdentity } from "./audio";
 import { youtubeSource } from "./index";
 
 const VIDEO_ID = "abcdefghijk";
@@ -431,14 +431,6 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
     expect(roundtripped?.youtubeRef?.selection.vcodec).toBeUndefined();
 
     const legacyRef = legacySpec.youtubeRef!;
-    const legacyEvidence = {
-      provider: "youtube" as const,
-      videoId: legacyRef.videoId,
-      channelId: legacyRef.channelId,
-      language: "de",
-      mediaIdentity: youtubeMediaIdentity(legacyRef),
-      selection: legacyRef.selection,
-    };
 
     // Matching H264 + AAC stream verifies cleanly for legacy job without vcodec/acodec
     readYoutubeMediaMetadataMock.mockResolvedValueOnce({
@@ -468,9 +460,15 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
         },
       ],
     });
-    await expect(verifyYoutubeAudio(legacyEvidence, youtubeWatchUrl(legacyRef))).resolves.toEqual(
-      legacyEvidence
-    );
+    await expect(
+      resolveYoutubeMedia(legacyRef, new AbortController().signal, legacyRef.selection)
+    ).resolves.toMatchObject({
+      selection: expect.objectContaining({
+        videoFormat: legacyRef.selection.videoFormat,
+        audioFormat: legacyRef.selection.audioFormat,
+        language: "de",
+      }),
+    });
 
     // Codec drift (format 137 silently changed to vp09) must fail closed
     readYoutubeMediaMetadataMock.mockResolvedValueOnce({
@@ -501,7 +499,7 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
       ],
     });
     await expect(
-      verifyYoutubeAudio(legacyEvidence, youtubeWatchUrl(legacyRef))
+      resolveYoutubeMedia(legacyRef, new AbortController().signal, legacyRef.selection)
     ).rejects.toBeInstanceOf(YoutubeResolutionError);
   });
 });

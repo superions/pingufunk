@@ -251,9 +251,7 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
       clearEnrichmentMemoryState,
       mediaSourceIdentity,
       resolveSourceStream,
-      verifySourceAudio,
     } = await import("../../src/sources/registry");
-    const { HttpRequestBudget } = await import("../../src/lib/fetch-retry");
 
     try {
       // 1. First enrichment fetches ARD API and persists SourceEnrichment row incl. structured subtitles
@@ -287,7 +285,7 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
         sourceVideoDimensions: [{ url: rotatedItem.url_video_hd, width: 1920, height: 1080 }],
       });
 
-      // 2b. F1.1: Pure ARD HLS item persists resolution, bandwidthBps, subtitles & verifies via stored SourceEnrichment
+      // 2b. F1.1: Pure ARD HLS item persists resolution, bandwidthBps, subtitles in SourceEnrichment
       const ardHlsItem: ApiResultItem = {
         ...item,
         url_website: `https://www.ardmediathek.de/video/${ardHlsId}`,
@@ -303,15 +301,18 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
         sourceVideoDimensions: [{ url: ardHlsUrl, width: 1920, height: 1080 }],
         sourceSubtitleTracks: [{ url: ardSubEbutt, language: "deu", format: "ttml" }],
       });
-      const ardHlsEvidence = {
-        provider: "ard_media" as const,
-        videoId: ardHlsId,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(ardHlsUrl),
-      };
-      await expect(
-        verifySourceAudio(ardHlsEvidence, ardHlsUrl, new HttpRequestBudget())
-      ).resolves.toEqual(ardHlsEvidence);
+      const { getStoredEnrichment: readStoredArd } =
+        await import("../../src/sources/enrichment-store");
+      const storedArdHls = await readStoredArd(ardHlsUrl);
+      expect(storedArdHls).toMatchObject({
+        sourceModule: "ard",
+        audioLanguage: "de",
+        audioDescription: false,
+        signLanguage: false,
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      });
       const ardHlsResolved = await resolveSourceStream(ardHlsUrl, {});
       expect(ardHlsResolved).toMatchObject({
         videoUrl: "https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8",
@@ -323,8 +324,6 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
 
       // 2c. O2.3: ARD rotated query-token match and undeclared ctv-videos.daserste.de MP4 fallback
       //     both persist cleanly into SourceEnrichment and serve warm with 0 API / 0 Range calls.
-      const { getStoredEnrichment: readStoredArd } =
-        await import("../../src/sources/enrichment-store");
       const ardTokenItem: ApiResultItem = {
         ...item,
         url_website: `https://www.ardmediathek.de/video/${ardTokenId}`,
@@ -891,14 +890,12 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         healthy: true,
       });
 
-      // 7b. O2.3: verifySourceAudio ARD HLS fallback matches rotated tokens via matchArdMediaEntries
-      //     and continues to reject unknown selectors like &audio=other fail-closed.
+      // 7b. O2.3: Stored ARD HLS enrichment hydrates across rotated tokens via mediaSourceIdentity
+      //     while rejecting unknown selectors like &audio=other fail-closed.
       {
-        const { mediaSourceIdentity, verifySourceAudio } =
-          await import("../../src/sources/registry");
-        const { saveStoredEnrichment } = await import("../../src/sources/enrichment-store");
-        const { HttpRequestBudget } = await import("../../src/lib/fetch-retry");
-        const ardHlsId = Buffer.from("crid://ard.de/o23-hls-rotated-verify").toString("base64url");
+        const { mediaSourceIdentity } = await import("../../src/sources/registry");
+        const { getStoredEnrichments, saveStoredEnrichment, urlIdentityHash } =
+          await import("../../src/sources/enrichment-store");
         const gatewayHlsUrl = "https://cdn-ard.fixture.invalid/hls/master.m3u8?token=old-sig-1";
         const rotatedHlsUrl = "https://cdn-ard.fixture.invalid/hls/master.m3u8?token=new-sig-2";
         const otherAudioHlsUrl =
@@ -916,56 +913,15 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
           status: "ok",
         });
 
-        vi.stubGlobal(
-          "fetch",
-          vi.fn<typeof globalThis.fetch>(async () =>
-            Response.json({
-              widgets: [
-                {
-                  id: ardHlsId,
-                  type: "player_ondemand",
-                  blockedByLoginOnly: false,
-                  blockedByFsk: false,
-                  geoblocked: false,
-                  availableTo: "2099-01-01T00:00:00Z",
-                  mediaCollection: {
-                    embedded: {
-                      streams: [
-                        {
-                          kind: "main",
-                          media: [
-                            {
-                              url: gatewayHlsUrl,
-                              mimeType: "application/vnd.apple.mpegurl",
-                              audios: [],
-                            },
-                          ],
-                        },
-                      ],
-                    },
-                  },
-                },
-              ],
-            })
-          )
-        );
-
-        const expectedEvidence = {
-          provider: "ard_media" as const,
-          videoId: ardHlsId,
-          language: "de",
-          mediaIdentity: mediaSourceIdentity(rotatedHlsUrl),
-        };
-        await expect(
-          verifySourceAudio(expectedEvidence, rotatedHlsUrl, new HttpRequestBudget())
-        ).resolves.toEqual(expectedEvidence);
-        await expect(
-          verifySourceAudio(
-            { ...expectedEvidence, mediaIdentity: mediaSourceIdentity(otherAudioHlsUrl) },
-            otherAudioHlsUrl,
-            new HttpRequestBudget()
-          )
-        ).rejects.toThrow("Source evidence mismatch");
+        expect(mediaSourceIdentity(rotatedHlsUrl)).toBe(mediaSourceIdentity(gatewayHlsUrl));
+        expect(mediaSourceIdentity(otherAudioHlsUrl)).not.toBe(mediaSourceIdentity(gatewayHlsUrl));
+        const storedLookup = await getStoredEnrichments([rotatedHlsUrl, otherAudioHlsUrl]);
+        expect(storedLookup.get(urlIdentityHash(rotatedHlsUrl))).toMatchObject({
+          sourceModule: "ard",
+          audioLanguage: "de",
+          status: "ok",
+        });
+        expect(storedLookup.get(urlIdentityHash(otherAudioHlsUrl))).toBeUndefined();
       }
 
       // 8. O4.2: getEnrichmentHealthSummary() & clearStoredEnrichments() dual-backend contract
@@ -1226,9 +1182,10 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       // with sourceAudioEvidence & slot deduplication, legacy generic self-healing, and anti-loop guard
       {
         const { HttpRequestBudget } = await import("../../src/lib/fetch-retry");
-        const { enrichSourceAudio, verifySourceAudio } = await import("../../src/sources/registry");
+        const { enrichSourceAudio } = await import("../../src/sources/registry");
         const { isStoredEnrichmentSettled } = await import("../../src/sources/facts-hydration");
         const { generateMatchedMovieRssItems } = await import("../../src/protocol/newznab");
+        const { decodeReleaseFromSearchParams } = await import("../../src/protocol/nzb-release");
 
         const s12Id = Buffer.from("crid://ard.de/planARD_s12-runtime-test_ganzeSendung").toString(
           "base64url"
@@ -1352,7 +1309,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
           mediaIdentity: mediaSourceIdentity(liveHd),
         });
 
-        // Emitted movie releases have unique GUIDs and explicit .GERMAN. tags, and pass worker verifySourceAudio.
+        // Emitted movie releases have unique GUIDs, explicit .GERMAN. tags, and freeze JobSpec.audioLanguage="de".
         const releases = warmExpanded.flatMap((variant) =>
           generateMatchedMovieRssItems(
             {
@@ -1379,9 +1336,18 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         expect(releases).toHaveLength(2);
         expect(new Set(releases.map((r) => r.guid.value)).size).toBe(2);
         expect(releases.every((r) => r.title.includes(".GERMAN."))).toBe(true);
-        await expect(
-          verifySourceAudio(warmExpanded[0].sourceAudioEvidence!, liveHd, new HttpRequestBudget())
-        ).resolves.toEqual(warmExpanded[0].sourceAudioEvidence!);
+        const decodedMovie = decodeReleaseFromSearchParams(
+          new URL(releases[0].enclosure.url, "http://fixture.invalid").searchParams
+        );
+        expect(decodedMovie.ok).toBe(true);
+        if (decodedMovie.ok) {
+          expect(decodedMovie.release.url).toBe(liveHd);
+          expect(decodedMovie.release.mediaExpectations).toMatchObject({
+            schema: "job_spec_v1",
+            transport: "mp4",
+            audioLanguage: "de",
+          });
+        }
 
         // 9c. Multi-slot read-only hydration (`/api/search` & `explainMatch` single owner):
         // preserves HD sourceAudioEvidence + availableUntil without SD clobbering AND hydrates

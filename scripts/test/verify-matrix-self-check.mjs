@@ -369,6 +369,49 @@ try {
     cycleRes.stderr,
     /File import cycle detected: matching\/a\.ts -> matching\/b\.ts -> matching\/a\.ts/
   );
+
+  // Case F: private broadcaster sub-module encapsulation outside src/sources/**
+  const privateSourceRoot = path.join(archTmp, "private-source-leak");
+  mkdirSync(path.join(privateSourceRoot, "src/app/api/search"), { recursive: true });
+  writeFileSync(
+    path.join(privateSourceRoot, "src/app/api/search/route.ts"),
+    'import { arteVideoId } from "@/sources/arte";\nexport const id = arteVideoId;\n'
+  );
+  const privateSourceRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", privateSourceRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.notEqual(
+    privateSourceRes.status,
+    0,
+    "Direct @/sources/arte import from src/app/api/search/route.ts must fail boundary guard"
+  );
+  assert.match(privateSourceRes.stderr, /must not import private source module/);
+
+  // Top-level @/sources/* facades remain explicitly allowed outside src/sources/**
+  const facadeSourceRoot = path.join(archTmp, "public-source-facades");
+  mkdirSync(path.join(facadeSourceRoot, "src/app/api/search"), { recursive: true });
+  writeFileSync(
+    path.join(facadeSourceRoot, "src/app/api/search/route.ts"),
+    [
+      'import { arteVideoId } from "@/sources/registry";',
+      'import { getStoredEnrichments } from "@/sources/enrichment-store";',
+      'import { hydrateMultiSlotItemFromStore } from "@/sources/enrichment-renditions";',
+      "export const refs = [arteVideoId, getStoredEnrichments, hydrateMultiSlotItemFromStore];",
+      "",
+    ].join("\n")
+  );
+  const facadeSourceRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", facadeSourceRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.equal(
+    facadeSourceRes.status,
+    0,
+    `Top-level @/sources/* facades must remain allowed: ${facadeSourceRes.stderr}`
+  );
 } finally {
   rmSync(archTmp, { recursive: true, force: true });
 }

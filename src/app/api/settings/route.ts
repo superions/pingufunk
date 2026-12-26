@@ -1,4 +1,3 @@
-import { clearTokenCache as clearSrfTokenCache } from "@/sources/srf/client";
 import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/protocol/newznab/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
@@ -51,7 +50,6 @@ function invalidateSettingConsumers(keys: string[]): void {
   clearRssPageSnapshots();
   clearTvSearchPageSnapshots();
   rulesetsCache.clear();
-  clearSrfTokenCache();
   if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();
 }
 

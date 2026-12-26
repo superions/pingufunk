@@ -7,7 +7,6 @@ import { NextRequest } from "next/server";
 import { selectedTestBackends } from "./backend-selection";
 
 // Network providers are not part of the persistence contract.
-vi.mock("@/sources/srf/client", () => ({ clearTokenCache: vi.fn() }));
 vi.mock("@/metadata/tvdb", () => ({ clearTvdbTokenCache: vi.fn() }));
 const backends = selectedTestBackends();
 const pgUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;

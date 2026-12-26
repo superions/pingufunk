@@ -25,7 +25,7 @@ import {
   searchCacheContext,
   RSS_SOURCE_WINDOW_ATTEMPTS,
 } from "@/orchestration/content-search";
-import { arteVideoId } from "@/sources/arte";
+import { arteVideoId } from "@/sources/registry";
 import type { ApiResultItem, MatchedEpisodeInfo, TvdbData } from "@/types";
 
 interface Snapshot {

@@ -16,12 +16,7 @@ import {
 } from "@/sources/ard";
 import { ardDimensions } from "./media";
 import { mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
-import {
-  enrichSourceAudio,
-  mediaSourceIdentity,
-  resolveSourceStream,
-  verifySourceAudio,
-} from "@/sources/registry";
+import { enrichSourceAudio, mediaSourceIdentity, resolveSourceStream } from "@/sources/registry";
 import { generateMatchedMovieRssItems, generateMovieRssItems } from "@/protocol/newznab";
 import {
   decodeReleaseFromSearchParams,
@@ -89,17 +84,18 @@ function mock(value = page()) {
 }
 afterEach(() => vi.unstubAllGlobals());
 
-it("revalidates a stored RBB expectation independently of the current producer", async () => {
+it("derives RBB Page-Gateway audio evidence independently from current rendition metadata", async () => {
   const fetch = mock();
-  const evidence = {
-    provider: "ard_media" as const,
+  const facts = await ardSource.enrich(
+    { ...item, url_video_hd: urls[0], url_video: "", url_video_low: "" },
+    { budget: new HttpRequestBudget() }
+  );
+  expect(facts?.sourceAudioEvidence).toEqual({
+    provider: "ard_media",
     videoId: id,
     language: "de",
     mediaIdentity: mediaSourceIdentity(urls[0]),
-  };
-  await expect(verifySourceAudio(evidence, urls[0], new HttpRequestBudget())).resolves.toEqual(
-    evidence
-  );
+  });
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
     `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`,
     expect.objectContaining({ redirect: "error" })
@@ -146,31 +142,25 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
         generateFakeNzb({ title: rss.title, url: urls[index], mediaExpectations: expected })
       )
     ).toEqual({ title: rss.title, url: urls[index], mediaExpectations: expected });
-    await expect(
-      verifySourceAudio(
-        {
-          provider: "ard_media",
-          videoId: id,
-          language: "de",
-          mediaIdentity: mediaSourceIdentity(urls[index]),
-        },
-        urls[index],
-        new HttpRequestBudget()
-      )
-    ).resolves.toMatchObject({ provider: "ard_media", videoId: id, language: "de" });
+    expect(rendition.sourceAudioEvidence).toEqual({
+      provider: "ard_media",
+      videoId: id,
+      language: "de",
+      mediaIdentity: mediaSourceIdentity(urls[index]),
+    });
   }
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(fetch).toHaveBeenCalledTimes(1);
   expect(item).not.toHaveProperty("audioLanguage");
   expect(isProbeableMp4(urls[0])).toBe(false);
 });
 
 it.each([
   ["http://rbb-progressive.ard-mcdn.de/film.mp4", 0, false],
-  ["https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4", 2, true],
-  ["https://other.ard-mcdn.de/film.mp4", 2, true],
+  ["https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4", 1, true],
+  ["https://other.ard-mcdn.de/film.mp4", 1, true],
   ["https://rbb-progressive.ard-mcdn.de:8443/film.mp4", 0, false],
   ["https://private:secret@rbb-progressive.ard-mcdn.de/film.mp4", 0, false],
-  ["https://rbb-progressive.ard-mcdn.de/film.m3u8", 2, false],
+  ["https://rbb-progressive.ard-mcdn.de/film.m3u8", 1, false],
   [`${urls[0]}#other`, 0, false],
   ["not-a-url", 0, false],
 ])(
@@ -189,18 +179,6 @@ it.each([
           !item.audioLanguage && !item.sourceAudioEvidence && !item.sourceVideoDimensions?.length
       )
     ).toBe(true);
-    await expect(
-      verifySourceAudio(
-        {
-          provider: "ard_media",
-          videoId: id,
-          language: "de",
-          mediaIdentity: mediaSourceIdentity(url),
-        },
-        url,
-        new HttpRequestBudget()
-      )
-    ).rejects.toThrow("Source evidence mismatch");
     expect(fetch).toHaveBeenCalledTimes(requests);
     for (const [target] of fetch.mock.calls)
       expect(target).toBe(
@@ -218,7 +196,7 @@ it.each([
   "auxiliary",
   "expired",
   "blocked",
-])("rejects changed RBB worker evidence: %s", async (kind) => {
+])("rejects changed RBB Page-Gateway evidence: %s", async (kind) => {
   const value = page();
   const player = value.widgets[0],
     stream = player.mediaCollection.embedded.streams[0];
@@ -232,19 +210,26 @@ it.each([
   if (kind === "expired") player.availableTo = "2000-01-01T00:00:00Z";
   if (kind === "blocked") player.blockedByLoginOnly = true;
   const fetch = mock(value);
-  await expect(
-    verifySourceAudio(
-      {
-        provider: "ard_media",
-        videoId: id,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(urls[0]),
-      },
-      urls[0],
-      new HttpRequestBudget()
-    )
-  ).rejects.toThrow("Source evidence mismatch");
-  expect(fetch).toHaveBeenCalledTimes(1);
+  const candidate = { ...item, url_video_hd: urls[0], url_video: "", url_video_low: "" };
+  const facts = await ardSource.enrich(candidate, { budget: new HttpRequestBudget() });
+  if (kind === "expired") {
+    expect(sourceAvailabilityState(facts?.sourceAvailability, urls[0])).toBe("expired");
+    const expanded = await ardSource.enrichRenditions!(candidate, {
+      budget: new HttpRequestBudget(),
+    });
+    expect(expanded).toHaveLength(1);
+    expect(eligibleRenditionItem(expanded![0], true).url_video_hd).toBe("");
+  } else if (kind === "blocked") {
+    expect(facts?.sourceAudioEvidence).toBeUndefined();
+    expect(facts?.status).toBe("unavailable");
+  } else if (kind === "french") {
+    expect(facts?.sourceAudioEvidence).toBeUndefined();
+    expect(facts?.audioLanguage).toBe("fr");
+  } else {
+    expect(facts?.sourceAudioEvidence).toBeUndefined();
+    expect(facts?.audioLanguage ?? null).toBeNull();
+  }
+  expect(fetch).toHaveBeenCalledTimes(kind === "expired" ? 2 : 1);
 });
 
 it("cannot transfer RBB evidence across selectors or invent it from an RBB sender label", async () => {
@@ -253,19 +238,22 @@ it("cannot transfer RBB evidence across selectors or invent it from an RBB sende
   expect((await enrichSourceAudio([candidate], new HttpRequestBudget())).get(candidate)).toEqual([
     candidate,
   ]);
-  await expect(
-    verifySourceAudio(
-      {
-        provider: "ard_media",
-        videoId: id,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(urls[0]),
-      },
-      `${urls[0]}&audio=other`,
-      new HttpRequestBudget()
-    )
-  ).rejects.toThrow("Source evidence mismatch");
   expect(fetch).not.toHaveBeenCalled();
+  expect(
+    ardEdition(
+      [
+        {
+          url: urls[0],
+          mimeType: "video/mp4",
+          audios: [{ kind: "standard", languageCode: "deu" }],
+          maxHResolutionPx: 1920,
+          maxVResolutionPx: 1080,
+          originalLanguage: "eng",
+        },
+      ],
+      `${urls[0]}&audio=other`
+    )
+  ).toBeNull();
 });
 
 it("extracts structured Page-Gateway subtitles and enriches/verifies/resolves pure ARD HLS items", async () => {
@@ -374,10 +362,12 @@ https://rbb-hls.ard-mcdn.de/synthetic/video-1080.m3u8
   });
 
   const evidence = enriched[0].sourceAudioEvidence!;
-  expect(evidence).toMatchObject({ provider: "ard_media", videoId: id, language: "de" });
-  await expect(verifySourceAudio(evidence, hlsUrl, new HttpRequestBudget())).resolves.toEqual(
-    evidence
-  );
+  expect(evidence).toEqual({
+    provider: "ard_media",
+    videoId: id,
+    language: "de",
+    mediaIdentity: mediaSourceIdentity(hlsUrl),
+  });
 
   const resolved = await resolveSourceStream(hlsUrl, { budget: new HttpRequestBudget() });
   expect(resolved).toMatchObject({
@@ -723,12 +713,14 @@ it("matches rotated ARD query tokens via stableUrlIdentity while rejecting unkno
     "expired"
   );
   expect(eligibleRenditionItem(expiredExpanded![0], true).url_video_hd).toBe("");
-  mock(tokenPage);
-  await expect(
-    verifySourceAudio(expanded![0].sourceAudioEvidence!, rotatedUrl, new HttpRequestBudget())
-  ).resolves.toEqual(expanded![0].sourceAudioEvidence!);
+  expect(expanded![0].sourceAudioEvidence).toEqual({
+    provider: "ard_media",
+    videoId: id,
+    language: "de",
+    mediaIdentity: mediaSourceIdentity(rotatedUrl),
+  });
 
-  // Unknown selector (&audio=other) never matches via enrich, enrichRenditions, or verifySourceAudio,
+  // Unknown selector (&audio=other) never matches via enrich or enrichRenditions,
   // and is never injected into sourceAvailability.urls.
   const otherItem: ApiResultItem = {
     ...item,
@@ -736,6 +728,7 @@ it("matches rotated ARD query tokens via stableUrlIdentity while rejecting unkno
     url_video: "",
     url_video_low: "",
   };
+  mock(tokenPage);
   const otherFacts = await ardSource.enrich(otherItem, { budget: new HttpRequestBudget(6, 5_000) });
   expect(otherFacts?.audioLanguage).toBeNull();
   expect(otherFacts?.width).toBeNull();
@@ -745,18 +738,6 @@ it("matches rotated ARD query tokens via stableUrlIdentity while rejecting unkno
   expect(
     await ardSource.enrichRenditions!(otherItem, { budget: new HttpRequestBudget(6, 5_000) })
   ).toBeNull();
-  await expect(
-    verifySourceAudio(
-      {
-        provider: "ard_media",
-        videoId: id,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(otherSelectorUrl),
-      },
-      otherSelectorUrl,
-      new HttpRequestBudget()
-    )
-  ).rejects.toThrow("Source evidence mismatch");
 });
 
 it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.de MP4s while keeping mixed/conflicting audios fail-closed and preserving ard_media evidence contract (O2.3)", async () => {
@@ -853,20 +834,6 @@ it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.
   });
   expect(expanded![0].sourceAudioEvidence).toBeUndefined();
   expect(rangeCalls).toBeGreaterThanOrEqual(1);
-
-  // verifySourceAudio remains strictly tied to Page-Gateway declarations (rejects audios: []).
-  await expect(
-    verifySourceAudio(
-      {
-        provider: "ard_media",
-        videoId: id,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(probeableUrl),
-      },
-      probeableUrl,
-      new HttpRequestBudget()
-    )
-  ).rejects.toThrow("Source evidence mismatch");
 
   // 2. audios: [{ kind: "standard", languageCode: "und" }] preserves Page-Gateway dims and probes audio.
   rangeCalls = 0;
@@ -1101,7 +1068,7 @@ it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.
   expect(rangeCalls).toBe(0);
 });
 
-it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs across enrich, enrichRenditions, and verifySourceAudio while rejecting malformed IDs", async () => {
+it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs across enrich and enrichRenditions while rejecting malformed IDs", async () => {
   const encodeId = (raw: string) => Buffer.from(raw, "utf8").toString("base64url");
   const uuidRaw = "066d1f89-4d0a-47f4-bbb2-27e8068f7216";
   const uuidId = encodeId(uuidRaw);
@@ -1221,11 +1188,8 @@ it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs a
       audioLanguage: "de",
       audioDescription: false,
       sourceVideoDimensions: [{ url: standardUrl, width: 1920, height: 1080 }],
+      sourceAudioEvidence: facts!.sourceAudioEvidence,
     });
-
-    await expect(
-      verifySourceAudio(facts!.sourceAudioEvidence!, standardUrl, new HttpRequestBudget())
-    ).resolves.toEqual(facts!.sourceAudioEvidence!);
 
     // AD media URL on the exact same Page-Gateway item remains strictly classified as audioDescription.
     const adCandidate: ApiResultItem = { ...standardCandidate, url_video_hd: adUrl };
@@ -1248,18 +1212,20 @@ it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs a
     "fetch",
     vi.fn<typeof globalThis.fetch>(async () => Response.json(buildGatewayResponse(uuidAdId)))
   );
-  await expect(
-    verifySourceAudio(
-      {
-        provider: "ard_media",
-        videoId: uuidId,
-        language: "de",
-        mediaIdentity: mediaSourceIdentity(standardUrl),
-      },
-      standardUrl,
-      new HttpRequestBudget()
-    )
-  ).rejects.toThrow("Source evidence mismatch");
+  const foreignFacts = await ardSource.enrich(
+    {
+      ...item,
+      channel: "HR",
+      topic: "Tatort",
+      title: "Synthetic Tatort",
+      url_website: `https://www.ardmediathek.de/video/${uuidId}`,
+      url_video_hd: standardUrl,
+      url_video: "",
+      url_video_low: "",
+    },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(foreignFacts).toBeNull();
 });
 
 it("resolves canonical live ARD renditions when Filmliste carries stale re-encoded build URLs on the same origin (S1.1)", async () => {
@@ -1379,7 +1345,7 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
     audioLanguage: "de",
   });
 
-  // Emitted movie release carries explicit .GERMAN.1080p. and passes worker verifySourceAudio on live URL.
+  // Emitted movie release carries explicit .GERMAN.1080p. and freezes JobSpec.audioLanguage="de" on live URL.
   const movieReleases = generateMatchedMovieRssItems(
     {
       item: expanded![0],
@@ -1403,9 +1369,24 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
   );
   expect(movieReleases).toHaveLength(1);
   expect(movieReleases[0].title).toContain(".GERMAN.1080p.");
-  await expect(
-    verifySourceAudio(expanded![0].sourceAudioEvidence!, liveHd, new HttpRequestBudget())
-  ).resolves.toEqual(expanded![0].sourceAudioEvidence!);
+  expect(expanded![0].sourceAudioEvidence).toEqual({
+    provider: "ard_media",
+    videoId: repubId,
+    language: "de",
+    mediaIdentity: mediaSourceIdentity(liveHd),
+  });
+  const decodedLiveRelease = decodeReleaseFromSearchParams(
+    new URL(movieReleases[0].enclosure.url, "http://fixture.invalid").searchParams
+  );
+  expect(decodedLiveRelease.ok).toBe(true);
+  if (decodedLiveRelease.ok) {
+    expect(decodedLiveRelease.release.url).toBe(liveHd);
+    expect(decodedLiveRelease.release.mediaExpectations).toMatchObject({
+      schema: "job_spec_v1",
+      transport: "mp4",
+      audioLanguage: "de",
+    });
+  }
 
   // Single-item ardSource.enrich() stays aligned with enrichRenditions() via resolvedUrl.
   const singleFacts = await ardSource.enrich(staleStandard, {

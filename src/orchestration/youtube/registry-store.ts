@@ -5,8 +5,12 @@ import { prisma } from "@/lib/db";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { clearSettingsCache } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
-import { readYoutubeMetadata, YoutubeMetadataError } from "@/sources/youtube/metadata";
-import { readYoutubeCataloguePage, type YoutubeCatalogueChecks } from "@/sources/youtube/catalogue";
+import {
+  readYoutubeCataloguePage,
+  readYoutubeMetadata,
+  YoutubeMetadataError,
+  type YoutubeCatalogueChecks,
+} from "@/sources/registry";
 import {
   YOUTUBE_ENABLED_KEY,
   YOUTUBE_INDEX_KEY,

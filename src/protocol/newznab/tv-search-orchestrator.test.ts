@@ -30,11 +30,15 @@ vi.mock("@/orchestration/content-search", () => ({
   queryContentWindow: vi.fn(),
 }));
 
-vi.mock("@/sources/registry", () => ({
-  enrichTvCandidates: mocks.enrichTvCandidates,
-  enrichTvMatches: mocks.enrichTvMatches,
-  enrichSourceAudio: vi.fn(async () => new Map()),
-}));
+vi.mock("@/sources/registry", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/sources/registry")>();
+  return {
+    ...actual,
+    enrichTvCandidates: mocks.enrichTvCandidates,
+    enrichTvMatches: mocks.enrichTvMatches,
+    enrichSourceAudio: vi.fn(async () => new Map()),
+  };
+});
 
 vi.mock("@/matching/rulesets", () => ({
   ensureRulesetsLoaded: mocks.ensureRulesetsLoaded,

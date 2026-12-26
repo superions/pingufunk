@@ -9,6 +9,7 @@
  */
 
 import { getSetting } from "@/lib/settings";
+import { registerCacheClearHook } from "@/lib/cache";
 import { createHash } from "node:crypto";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
@@ -400,3 +401,5 @@ export async function checkApiStatus(): Promise<{
 export function clearTokenCache(): void {
   cachedToken = null;
 }
+
+registerCacheClearHook(clearTokenCache);

@@ -84,6 +84,8 @@ const ALLOWED_TARGETS = {
 
 const ALLOWED_EXACT_PATHS = {};
 
+const PRIVATE_SOURCE_MODULE_RE = /^sources\/(?:ard|zdf|arte|srf|orf|youtube|generic)(?:\/|$)/;
+
 const NO_APP_LAYERS = new Set(Object.keys(ALLOWED_TARGETS));
 
 function walkFiles(dir) {
@@ -247,6 +249,13 @@ for (const absFile of allSrcFiles) {
 
     if (sourceLayer && NO_APP_LAYERS.has(sourceLayer) && targetLayer === "app") {
       violations.push(`src/${relFromSrc} (${sourceLayer}) must not import app layer "${spec}"`);
+      continue;
+    }
+
+    if (sourceLayer !== "sources" && PRIVATE_SOURCE_MODULE_RE.test(targetSrcRel)) {
+      violations.push(
+        `src/${relFromSrc} (${sourceLayer ?? "root"}) must not import private source module "${spec}" (use @/sources/registry or a top-level @/sources/* facade)`
+      );
       continue;
     }
 

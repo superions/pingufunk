@@ -6,8 +6,7 @@ import {
 } from "@/lib/mediathek-client";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { getSetting } from "@/lib/settings";
-import { isSrfEnabled, searchSrfItems } from "@/sources/srf";
-import { resolveArteSeriesEditions } from "@/sources/arte";
+import { isSrfEnabled, resolveArteSeriesEditions, searchSrfItems } from "@/sources/registry";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { triggerDemandEnrichment } from "@/lib/demand-enrichment-hook";
 import { logger, describeError } from "@/lib/logger";

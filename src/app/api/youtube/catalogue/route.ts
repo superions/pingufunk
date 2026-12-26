@@ -8,7 +8,7 @@ import {
   youtubeSaveSchema,
   YoutubeCatalogueDataError,
 } from "@/lib/youtube-catalogue";
-import { YoutubeMetadataError } from "@/sources/youtube/metadata";
+import { YoutubeMetadataError } from "@/sources/registry";
 import {
   youtubeCatalogueSnapshot,
   youtubeCataloguePage,
