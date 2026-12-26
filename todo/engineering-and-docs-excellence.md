@@ -1,12 +1,12 @@
 # Pingufunk: Code-Exzellenz, Erweiterbarkeit & 10/10 Dokumentation (Phasen-TODOs)
 
-> **Status: GEPLANT (Nachfolgevertrag nach `todo/systematic-matching-and-enrichment.md`)**
-> Gültig gegen den Stand von `origin/main` **nach Abschluss** von
-> `todo/systematic-matching-and-enrichment.md` (bewusst ohne festgeschriebene
-> Commit-SHAs). Solange `todo/systematic-matching-and-enrichment.md` aktiv in
-> Umsetzung ist, werden dessen laufende Arbeitsbaum-Änderungen nicht berührt;
-> erst nach dessen vollständigem Abschluss schaltet `E0.1` diesen Vertrag auf
-> `Status: AKTIV` und aktualisiert `AGENTS.md`.
+> **Status: GEPLANT (Nachfolgevertrag nach `todo/systematic-matching-and-enrichment.md`, vollständig abgeschlossen)**
+> Gültig gegen den aktuellen Stand von `origin/main` (bewusst ohne
+> festgeschriebene Commit-SHAs). Der Vorgängervertrag
+> `todo/systematic-matching-and-enrichment.md` (`S1.1`–`S4.2`) ist vollständig
+> abgeschlossen; `E0.1` schaltet diesen Vertrag direkt auf `Status: AKTIV` und
+> aktualisiert `AGENTS.md` sowie die Status-Banner aller 6 abgeschlossenen
+> Vorgänger.
 
 Dieses Dokument ist der umfassende, codeverankerte Phasenvertrag, um Pingufunk
 bei **Codequalität, Wartbarkeit, Erweiterbarkeit sowie Entwicklungs- und
@@ -120,14 +120,14 @@ Dual-Backend-Verträge.
    100 % redaktierendes Server-Logging + `LOG_LEVEL`/`LOG_FORMAT` +
    `no-console: "error"` (`E1.3`, _benötigt `E0.1`_), alle 40 `jsx-a11y`-Warnungen
    beheben + `--deny-warnings` (`E1.4`, _benötigt `E0.1`_), UI-Korrektheitsfixes
-   `/shows` & `/setup` (inkl. `≤ 450 LOC` & `useSettingsForm` → `src/hooks/`) +
+   `/shows` & `/setup` (inkl. `setup/page.tsx` ≤ 450 LOC & `useSettingsForm` → `src/hooks/`) +
    `next.config.ts` HTTP-Security-Header (`E1.5`, _benötigt `E0.1`_).
    _Nach `E0.1` sind `E1.1`–`E1.5` unabhängig parallel startbar._
 2. **Phase 2 (`E2`) — Strikte Architektur-Grenzen, Zyklusfreiheit & Dead-Code-Hygiene (`E2.1`–`E2.4`):**
    Unteren/Runtime-DAG zyklenfrei schneiden (`types`/`lib`, `sources`/`server`,
    `transports`/`server`, `downloads`/`server`, `supervisor`/`job-runner`,
    `E2.1`, _benötigt `E1.2`_), oberen Domänen-DAG (`matching`/`orchestration`/
-   `protocol` + 3-Datei-`availability`-SCC) auflösen & vollständigen
+   `protocol` + 4-Datei-`availability`-SCC) auflösen & vollständigen
    Boundary-Guard inkl. File-/Layer-DFS aktivieren (`E2.2`, _benötigt `E1.5`,
    `E2.1`_), private `@/sources/<mod>/*`-Leaks einkapseln +
    `verifySourceAudio`-Entscheidungsgate (`E2.3`, _benötigt `E2.2`_),
@@ -196,9 +196,8 @@ sauberen Durchgang ohne Vorab-Doku für ungebaute Verträge und ohne Wegwerf-Par
 
 - [ ] **E0.1 — Vertragsaktivierung & Status-Hygiene nach Abschluss von `todo/systematic-matching-and-enrichment.md`.**
 
-  - **Abhängigkeit:** Vollständiger Abschluss und Commit/Push von
-    `todo/systematic-matching-and-enrichment.md` auf `origin/main` (sauberer
-    Arbeitsbaum).
+  - **Abhängigkeit:** keine (sofort startbar — `todo/systematic-matching-and-enrichment.md`
+    `S1.1`–`S4.2` ist bereits vollständig abgeschlossen auf `origin/main`).
   - **Zielowner & betroffene Dateien:**
     - `todo/engineering-and-docs-excellence.md` (`Status: GEPLANT` → `Status: AKTIV`),
     - alle 6 abgeschlossenen Vorgängerverträge unter
@@ -206,10 +205,8 @@ sauberen Durchgang ohne Vorab-Doku für ungebaute Verträge und ohne Wegwerf-Par
       (einheitlicher `> **Status: ABGESCHLOSSEN**`-Kopfbanner),
     - `AGENTS.md` (Verweis auf aktiven Vertrag `todo/engineering-and-docs-excellence.md`).
   - **Umsetzung:**
-    1. Sicherstellen, dass alle Pakete `S1.1`–`S4.2` in
-       `todo/systematic-matching-and-enrichment.md` abgeschlossen sind (`S1.1`–`S3.2`
-       bereits gelandet; offen: `S4.1`/`S4.2`) und der Arbeitsbaum sauber auf
-       `origin/main` steht.
+    1. Sauberen Arbeitsbaum auf `origin/main` gegenprüfen (`S1.1`–`S4.2` in
+       `todo/systematic-matching-and-enrichment.md` sind bereits `[x]`).
     2. Alle 6 abgeschlossenen `todo/*.md`-Dateien am Kopf eindeutig mit
        `> **Status: ABGESCHLOSSEN**` markieren (ohne Checkbox-Historie zu
        verändern); diesen Vertrag auf `> **Status: AKTIV**` umschalten und in
@@ -469,12 +466,11 @@ scharfstellen.
     - `src/hooks/use-settings-form.ts` (verschoben aus
       `src/app/settings/use-settings-form.ts`, sodass `/settings` und `/setup`
       sauber denselben Hook nutzen),
-    - `src/app/shows/page.tsx` (≤ 450 LOC) +
-      `src/app/shows/cached-shows-tab.tsx` (neu, extrahiert den TVDB-Cache-Tab
-      aus 474-LOC-`shows/page.tsx`),
+    - `src/app/shows/page.tsx` (bereits 393 LOC ≤ 450 LOC nach Auslagerung von
+      `wanted-movies-table.tsx` — kein unnötiger Zusatz-Split nötig!),
     - `src/app/setup/page.tsx` (≤ 450 LOC) +
       `src/app/setup/setup-validation-step.tsx` (neu, extrahiert den
-      Prüf-Schritt inkl. Live-Verbindungstest aus 518-LOC-`setup/page.tsx`),
+      Prüf-Schritt inkl. Live-Verbindungstest aus 517-LOC-`setup/page.tsx`),
     - `src/app/settings/page.tsx` + betroffene Settings-Karten (Import-Update
       auf `@/hooks/use-settings-form`),
     - `next.config.ts` + `src/lib/next-security-headers.test.ts` (neu, prüft
@@ -483,16 +479,15 @@ scharfstellen.
       `src/lib/next-security-headers.test.ts` in `protocol.unit` auf; läuft
       zudem über `unit.all`).
   - **Umsetzung:**
-    1. **`src/app/shows/page.tsx` Hydration- & Race-Fix (+ ≤ 450 LOC):**
+    1. **`src/app/shows/page.tsx` Hydration- & Race-Fix:**
        - `availabilityFilter` deterministisch mit `"all"` initialisieren (kein
          `typeof window !== "undefined"` im `useState`-Initializer!) und
          `?expiring=` sauber nach Mount in `useEffect` (oder über
          `useSearchParams` + `Suspense`) auslesen.
        - `fetchShows` und `fetchInventory` mit `AbortController`,
          Generation-Counter und Unmount-Cleanup versehen (keine
-         Out-of-Order-Races bei schnellen Filterklicks).
-       - TVDB-Cache-Tab nach `src/app/shows/cached-shows-tab.tsx` auslagern
-         (`shows/page.tsx` sinkt unter 350 LOC).
+         Out-of-Order-Races bei schnellen Filterklicks; `shows/page.tsx` bleibt
+         dabei ≤ 450 LOC).
     2. **`src/app/setup/page.tsx` Modernisierung (+ ≤ 450 LOC):**
        - `src/app/settings/use-settings-form.ts` nach `src/hooks/use-settings-form.ts`
          verschieben und in `setup/page.tsx` wiederverwenden statt
@@ -671,12 +666,13 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
       sitzen sauber im obersten Fachlayer `protocol` oberhalb von `matching`
       und `orchestration`, sodass **0** `orchestration -> protocol`- oder
       `matching -> protocol`-Kanten existieren!),
-    - `src/orchestration/{availability,availability-context,episode-availability}.ts`
-      (3-Datei-SCC aufgelöst: geteilte Typen `InventoryAvailabilityResponse`,
-      `WantedSeriesAvailability`, `EpisodeAvailability` usw. wandern aus
-      `availability.ts` nach `availability-context.ts`, sodass sowohl
-      `availability-context.ts` als auch `episode-availability.ts` 0 Imports
-      auf `availability.ts` haben),
+    - `src/orchestration/{availability,availability-context,episode-availability,movie-availability}.ts`
+      (4-Datei-SCC aufgelöst: geteilte Typen `InventoryAvailabilityResponse`,
+      `WantedSeriesAvailability`, `WantedMovieAvailability`,
+      `EpisodeAvailability`, `SourceAvailabilityBadge` usw. wandern aus
+      `availability.ts` nach `availability-context.ts`, sodass
+      `availability-context.ts`, `episode-availability.ts` und
+      `movie-availability.ts` allesamt 0 Imports auf `availability.ts` haben),
     - `scripts/ci-detect-scope.mjs` (`CORE_CONTAINER_PATTERNS` um
       `^src\/orchestration\/(?:sonarr-rss|tv-search-candidates)` ergänzen;
       `^src\/protocol\/` ist bereits abgedeckt!),
@@ -686,8 +682,9 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
       `mediathek.ts` synchronisieren + Negativ-Fixtures für alle neuen
       Layer-Grenzen und 2-Datei-Zyklus),
     - `test-matrix/domains/matching-protocol.json` &
-      `scripts/test/audit-test-quality.mjs` (`src/orchestration/` und
-      `src/protocol/` der Domäne `matching-protocol` zuordnen + verschobene
+      `scripts/test/audit-test-quality.mjs` (`src/orchestration/*availability*.test.ts`
+      unter `metadata-inventory`, übriges `src/orchestration/` und
+      `src/protocol/` unter `matching-protocol` zuordnen + verschobene
       Unit-Tests wie `tv-search-orchestrator.test.ts` /
       `mediathek-rss-pagination.test.ts`),
     - `scripts/tooling/verify-architecture-boundaries.mjs` (vollständige
@@ -706,8 +703,10 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
        - `sonarr-rss.ts` und `tv-search-candidates.ts` → `src/orchestration/`.
        - `mediathek.ts`, `mediathek-release.ts`, `tv-search-orchestrator.ts`,
          `movie-search-orchestrator.ts` und `rss-sync.ts` → `src/protocol/newznab/`.
-    2. **3-Datei-SCC `availability <-> availability-context <-> episode-availability` brechen:**
-       - Rein unidirektional: `availability-context.ts` ← `episode-availability.ts` ← `availability.ts`.
+    2. **4-Datei-SCC `availability <-> availability-context <-> episode-availability <-> movie-availability` brechen:**
+       - Rein unidirektional: `availability-context.ts` ← `episode-availability.ts`
+         ← `movie-availability.ts` ← `availability.ts` (0 Rückimporte auf
+         `availability.ts`).
     3. **Vollständigen Boundary- & DFS-Zyklusguard aktivieren (`verify-architecture-boundaries.mjs`):**
        - Positive `ALLOWED_TARGETS` für alle 15 Layer (`types`, `lib`,
          `metadata`, `catalogue`, `inventory`, `sources`, `matching`,
@@ -806,7 +805,7 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
     - `src/types/provider.ts` (~175 LOC ungenutzte Legacy-`ContentProvider`*-Interfaces entfernen),
     - `knip.json` (`"exports"` und `"types"` aus `"exclude"` entfernen),
     - betroffene Module mit überexportierten internen Helfern/Typen (aktueller
-      Stand: 164 ungenutzte Exports + 65 ungenutzte Typen = 229 Findings —
+      Stand: 165 ungenutzte Exports + 64 ungenutzte Typen = 229 Findings —
       gezielt `export` entfernen statt Code blind zu löschen, sofern intern
       genutzt!).
   - **Umsetzung:**
@@ -903,7 +902,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
     - `src/lib/radarr-settings.ts` (entfernen; Consumer
       `src/inventory/radarr-provider.ts:89,154` direkt auf `configuredSetting` /
       `getNumberSetting` umstellen **und** verwaisten Eintrag in
-      `test-matrix/domains/metadata-inventory.json:54` entfernen!),
+      `test-matrix/domains/metadata-inventory.json:56` entfernen!),
     - `src/contexts/settings-context.tsx`, `src/hooks/use-settings-form.ts`,
       `src/app/setup/page.tsx`, `src/app/settings/*.tsx`,
     - `src/app/api/settings/route.ts`,
@@ -920,7 +919,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
        - Redundantes `src/lib/radarr-settings.ts` (`RADARR_DEFAULT_SETTINGS`,
          `validateRadarrSetting`) auflösen, `src/inventory/radarr-provider.ts`
          direkt auf `settings-schema.ts` / `settings.ts` umstellen und den
-         Eintrag aus `test-matrix/domains/metadata-inventory.json:54` entfernen.
+         Eintrag aus `test-matrix/domains/metadata-inventory.json:56` entfernen.
     2. **Client-Typ-Parität ohne `[key: string]: string`-Schlupfloch:**
        - `Settings` in `src/contexts/settings-context.tsx` direkt als
          `Record<WritableSettingKey, string> & Partial<Record<CredentialSettingKey, string>>`
@@ -1543,7 +1542,7 @@ automatisierte UI-/Hook-Tests (`unit-ui`) und V8-Coverage über ganz `src/`.
          Filter-/Seitenwechsel, SSE-Refresh, Fehlerisolation bei Mutationsfehler.
        - `shows/page.test.tsx`: deterministischer Initial-Render ohne
          SSR-Hydration-Divergenz bei `?expiring=7`, Out-of-Order-Response
-         verworfen, `match_blocked`-Badge sichtbar.
+         verworfen, `match_blocked`-Badge für Serien und Filme sichtbar.
        - `enrichment-cache-card.test.tsx`: Bestätigungsdialog vor
          `DELETE /api/cache?scope=enrichment`, Anzeige von `deletedCount` und
          `HTTP 503`-Wartungsmodus.
@@ -1776,7 +1775,8 @@ dauerhaft abgesichert.
        und einem kompakten **Domänen-Glossar & Invarianten-Katalog** (`JobSpec`,
        `WorkerLease`, `WriteGate`, `EnqueueIntent`, `SourceEnrichment`,
        `urlIdentityHash`, `HttpRequestBudget`, `DecisionDiagnostics`,
-       Fail-Closed-Sprachpolitik, Server-/Client-Bundle-Grenze).
+       Fail-Closed-Sprachpolitik, Film-Sequel-/Plausibilitäts- &
+       Bestandsparität `match_blocked`, Server-/Client-Bundle-Grenze).
     3. **`docs/development/providers.md`:** Klare Übersicht der 7 Sendermodule
        inkl. deklarativem `SourceModule`-Capability-Modell, ARD-Live-Fallback
        & expliziter `unavailable`-Semantik, `SourceEnrichment` (inkl.
