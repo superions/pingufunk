@@ -1377,7 +1377,7 @@ Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E4.6 — UI-Monolithen entflechten (`downloads/page.tsx`, `matching-settings-cards.tsx`, `youtube-settings.tsx`, `general-settings-cards.tsx`).**
+- [x] **E4.6 — UI-Monolithen entflechten (`downloads/page.tsx`, `matching-settings-cards.tsx`, `youtube-settings.tsx`, `general-settings-cards.tsx`).**
 
   - **Abhängigkeit:** `E3.2` (typsichere Settings), `E4.5` (`apiClient`).
   - **Zielowner & betroffene Dateien:**

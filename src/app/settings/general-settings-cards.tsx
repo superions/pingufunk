@@ -7,7 +7,11 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, Save } from "lucide-react";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
-import { DOWNLOAD_TRANSPORT_META } from "@/lib/settings-schema";
+import {
+  DOWNLOAD_TRANSPORT_META,
+  SETTING_DEFINITIONS,
+  normalizeSetting,
+} from "@/lib/settings-schema";
 import { HistoryRetentionCard } from "./history-retention-card";
 import { BandwidthSettingsCard } from "./bandwidth-settings-card";
 import { NotificationsSettingsCard } from "./notifications-settings-card";
@@ -20,7 +24,14 @@ interface GeneralSettingsProps {
 
 export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralSettingsProps) {
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const downloadPathError =
+    normalizeSetting("download.path", getFieldValue("download.path")) === null;
+  const parallelKeys = DOWNLOAD_TRANSPORT_META.map((transport) => transport.parallelSettingKey);
+  const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
+  const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
+  const ytdlpPathError =
+    normalizeSetting("download.ytdlpPath", getFieldValue("download.ytdlpPath")) === null;
 
   return (
     <>
@@ -39,11 +50,19 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               value={getFieldValue("download.path")}
               onChange={(e) => setFieldValue("download.path", e.target.value)}
               placeholder="/downloads"
+              aria-invalid={downloadPathError}
+              aria-describedby="download-path-help"
               className="mt-1"
             />
-            <p className="text-xs text-muted-foreground mt-1">
+            <p id="download-path-help" className="text-xs text-muted-foreground mt-1">
               Verzeichnis für heruntergeladene Dateien
             </p>
+            {downloadPathError && (
+              <p role="alert" className="text-sm text-destructive mt-1">
+                Ungültiger Download-Pfad: kein URL-Schema, keine Steuerzeichen und kein reines
+                Leerzeichen.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="download-quality" className="text-sm font-medium">
@@ -132,21 +151,38 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             />
           </label>
 
-          <div className="grid grid-cols-3 gap-4">
-            {DOWNLOAD_TRANSPORT_META.map(({ id, label, parallelSettingKey }) => (
-              <label key={id} className="text-sm font-medium">
-                Parallele Downloads: {label}
-                <Input
-                  type="number"
-                  min={1}
-                  max={16}
-                  step={1}
-                  value={getFieldValue(parallelSettingKey)}
-                  onChange={(event) => setFieldValue(parallelSettingKey, event.target.value)}
-                  className="mt-1"
-                />
-              </label>
-            ))}
+          <div className="space-y-2">
+            <div className="grid grid-cols-3 gap-4">
+              {DOWNLOAD_TRANSPORT_META.map(({ id, label, parallelSettingKey }) => {
+                const definition = SETTING_DEFINITIONS[parallelSettingKey];
+                const invalid =
+                  normalizeSetting(parallelSettingKey, getFieldValue(parallelSettingKey)) === null;
+                return (
+                  <div key={id}>
+                    <label htmlFor={`download-parallel-${id}`} className="text-sm font-medium">
+                      Parallele Downloads: {label}
+                    </label>
+                    <Input
+                      id={`download-parallel-${id}`}
+                      type="number"
+                      min={definition.min}
+                      max={definition.max}
+                      step={1}
+                      value={getFieldValue(parallelSettingKey)}
+                      aria-invalid={invalid}
+                      onChange={(event) => setFieldValue(parallelSettingKey, event.target.value)}
+                      className="mt-1"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            {parallelFormError && (
+              <p role="alert" className="text-sm text-destructive">
+                Parallele Downloads müssen ganze Zahlen zwischen 1 und 16 sein; leere Felder wählen
+                keinen Default.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="download-categories" className="text-sm font-medium">
@@ -180,12 +216,12 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
                 "download.convertToMkv",
                 "download.includeSubtitles",
                 "download.includeOriginalAudio",
-                ...DOWNLOAD_TRANSPORT_META.map((transport) => transport.parallelSettingKey),
+                ...parallelKeys,
                 "download.categories",
               ])
             }
-            disabled={categoriesFormError}
-            aria-disabled={isSaving || categoriesFormError}
+            disabled={generalFormError}
+            aria-disabled={isSaving || generalFormError}
             aria-busy={isSaving}
           >
             {isSaving ? (
@@ -226,11 +262,18 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               value={getFieldValue("download.ytdlpPath")}
               onChange={(e) => setFieldValue("download.ytdlpPath", e.target.value)}
               placeholder="Leer = automatischer Download"
+              aria-invalid={ytdlpPathError}
               className="mt-1"
             />
             <p className="text-xs text-muted-foreground mt-1">
               Pfad zur yt-dlp-Binary. Leer lassen für automatischen Download.
             </p>
+            {ytdlpPathError && (
+              <p role="alert" className="text-sm text-destructive mt-1">
+                Ungültiger yt-dlp-Pfad: kein URL-Schema, keine Steuerzeichen und kein reines
+                Leerzeichen.
+              </p>
+            )}
           </div>
           <div>
             <p className="text-sm font-medium">Streaming-Proxy (optional)</p>
@@ -244,7 +287,8 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
           </div>
           <Button
             onClick={() => void handleSave(["download.ytdlpPath", "provider.orf.enabled"])}
-            aria-disabled={isSaving}
+            disabled={ytdlpPathError}
+            aria-disabled={isSaving || ytdlpPathError}
             aria-busy={isSaving}
           >
             {isSaving ? (

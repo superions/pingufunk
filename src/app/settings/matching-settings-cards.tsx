@@ -1,23 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Save, Loader2, RefreshCw } from "lucide-react";
-import { ConnectionTestButton } from "@/components/shared/connection-test-button";
+import { Loader2, Save } from "lucide-react";
 import type { InventorySyncStatus } from "@/inventory/types";
 import type { CatalogueStatus } from "@/catalogue/types";
 import {
-  SETTING_DEFINITIONS,
   DEFAULT_PRODUCT_SETTINGS,
+  SETTING_DEFINITIONS,
   normalizeSetting,
 } from "@/lib/settings-schema";
 import type { useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 import { LANGUAGE_POLICY_SETTING_KEY, type LanguagePolicy } from "@/lib/language-policy";
-import { ApiClientError, apiFetch } from "@/lib/api-client";
+import { ArrIntegrationCard } from "./arr-integration-card";
+import { SyncStatusCard, type SyncStatusTile } from "./sync-status-card";
 
 const TOLERANCE_CONTROLS = [
   {
@@ -150,492 +148,110 @@ export function ToleranceSettingsCard({ form, settings }: MatchingCardProps) {
 }
 
 export function SonarrMetadataCard({ form, arrCredentials }: MatchingCardProps) {
-  const { getFieldValue, setFieldValue, handleSave, isSaving, sonarrFormError } = form;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Optionale Sonarr-Metadaten</CardTitle>
-        <CardDescription>
-          Ergänzt fehlende Episoden aus einer Sonarr-Instanz, ohne vorhandene Metadaten zu ersetzen.
-          Kein zusätzliches TVDB-/TMDB-Konto erforderlich.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            checked={getFieldValue("integration.sonarr.enabled") === "true"}
-            onChange={(event) =>
-              setFieldValue("integration.sonarr.enabled", String(event.target.checked))
-            }
-            className="h-4 w-4 rounded border-input"
-          />
-          <span className="text-sm font-medium">Sonarr-Ergänzung aktivieren</span>
-        </label>
-        <div>
-          <label htmlFor="sonarr-url" className="text-sm font-medium">
-            Sonarr-Basis-URL
-          </label>
-          <Input
-            id="sonarr-url"
-            type="url"
-            value={getFieldValue("integration.sonarr.url")}
-            onChange={(event) => setFieldValue("integration.sonarr.url", event.target.value)}
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            HTTP(S), optional mit Unterpfad. Keine Zugangsdaten oder API-Keys in der URL.
-          </p>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          API-Key ausschließlich serverseitig über <code>PINGUFUNK_SONARR_API_KEY</code>
-          oder <code>PINGUFUNK_SONARR_API_KEY_FILE</code> konfigurieren. Status:{" "}
-          {
-            {
-              present: "vorhanden (verborgen)",
-              missing: "fehlend",
-              invalid: "ungültige serverseitige Konfiguration",
-              unknown: "unbekannt",
-            }[arrCredentials.sonarr]
-          }
-          . Speichern führt keine Sonarr-Abfrage aus.
-        </p>
-        <div>
-          <label htmlFor="sonarr-window" className="text-sm font-medium">
-            RSS-Aktualitätsfenster (Tage)
-          </label>
-          <Input
-            id="sonarr-window"
-            type="number"
-            min="1"
-            max="90"
-            step="1"
-            value={getFieldValue("integration.sonarr.windowDays")}
-            onChange={(event) => setFieldValue("integration.sonarr.windowDays", event.target.value)}
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            1–90 Tage; nur überwachte Serien. Snapshots sind zeit- und mengenbegrenzt.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-start gap-3">
-          <Button
-            onClick={() =>
-              void handleSave([
-                "integration.sonarr.enabled",
-                "integration.sonarr.url",
-                "integration.sonarr.windowDays",
-              ])
-            }
-            disabled={sonarrFormError !== null}
-            aria-disabled={isSaving}
-            aria-busy={isSaving}
-          >
-            {isSaving ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <Save className="w-4 h-4 mr-2" />
-            )}
-            Sonarr-Einstellungen speichern
-          </Button>
-          <ConnectionTestButton target="sonarr" />
-        </div>
-        {sonarrFormError && (
-          <p role="alert" className="text-sm text-destructive">
-            {sonarrFormError}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+    <ArrIntegrationCard target="sonarr" form={form} credentialStatus={arrCredentials.sonarr} />
   );
 }
 
 export function RadarrMetadataCard({ form, arrCredentials }: MatchingCardProps) {
-  const { getFieldValue, setFieldValue, handleSave, isSaving, radarrFormError } = form;
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Optionale Radarr-Metadaten</CardTitle>
-        <CardDescription>
-          Ergänzt belegte Filmidentität aus einer Radarr-Instanz. Keine zweite Suchroute;
-          ausschließlich lesende API-Anbindung.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <label className="flex items-center gap-3">
-          <input
-            type="checkbox"
-            checked={getFieldValue("integration.radarr.enabled") === "true"}
-            onChange={(event) =>
-              setFieldValue("integration.radarr.enabled", String(event.target.checked))
-            }
-          />
-          <span className="text-sm font-medium">Radarr-Ergänzung aktivieren</span>
-        </label>
-        <div>
-          <label htmlFor="radarr-url" className="text-sm font-medium">
-            Radarr-Basis-URL
-          </label>
-          <Input
-            id="radarr-url"
-            type="url"
-            value={getFieldValue("integration.radarr.url")}
-            onChange={(event) => setFieldValue("integration.radarr.url", event.target.value)}
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            HTTP(S), optional mit Unterpfad. Keine Zugangsdaten, API-Keys, Query oder Fragment.
-          </p>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          API-Key ausschließlich serverseitig über <code>PINGUFUNK_RADARR_API_KEY</code> oder{" "}
-          <code>PINGUFUNK_RADARR_API_KEY_FILE</code> konfigurieren. Status:{" "}
-          {
-            {
-              present: "vorhanden (verborgen)",
-              missing: "fehlend",
-              invalid: "ungültige serverseitige Konfiguration",
-              unknown: "unbekannt",
-            }[arrCredentials.radarr]
-          }
-          . Speichern führt keine Radarr-Abfrage aus.
-        </p>
-        <div>
-          <label htmlFor="radarr-inventory" className="text-sm font-medium">
-            Maximales Radarr-Inventar (MiB)
-          </label>
-          <Input
-            id="radarr-inventory"
-            type="number"
-            step="1"
-            min={SETTING_DEFINITIONS["integration.radarr.inventoryMaxMiB"].min}
-            max={SETTING_DEFINITIONS["integration.radarr.inventoryMaxMiB"].max}
-            value={getFieldValue("integration.radarr.inventoryMaxMiB")}
-            onChange={(event) =>
-              setFieldValue("integration.radarr.inventoryMaxMiB", event.target.value)
-            }
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            1–64 MiB; Produktdefault 10 MiB. Obergrenze für die API-Antwort, keine Anzahl von
-            Filmen.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-start gap-3">
-          <Button
-            onClick={() =>
-              void handleSave([
-                "integration.radarr.enabled",
-                "integration.radarr.url",
-                "integration.radarr.inventoryMaxMiB",
-              ])
-            }
-            disabled={radarrFormError !== null}
-            aria-disabled={isSaving}
-            aria-busy={isSaving}
-          >
-            <Save className="w-4 h-4 mr-2" />
-            Radarr-Einstellungen speichern
-          </Button>
-          <ConnectionTestButton target="radarr" />
-        </div>
-        {radarrFormError && (
-          <p role="alert" className="text-sm text-destructive">
-            {radarrFormError}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+    <ArrIntegrationCard target="radarr" form={form} credentialStatus={arrCredentials.radarr} />
   );
+}
+
+function renderInventoryTiles(status: InventorySyncStatus): SyncStatusTile[] {
+  const formatSync = (at: string | null, err: string | null) =>
+    `Letzter Sync: ${at ? new Date(at).toLocaleString("de-DE") : "noch nie"}${err ? ` · Fehler: ${err}` : ""}`;
+  const badge = (s: { enabled: boolean; stale: boolean }) =>
+    !s.enabled ? "Deaktiviert" : s.stale ? "Veraltet" : "Aktuell";
+
+  return [
+    {
+      title: "Sonarr-Bestand",
+      badgeText: badge(status.sonarr),
+      badgeVariant: status.sonarr.stale ? "destructive" : "secondary",
+      lines: [
+        `${status.sonarr.count} Serien · ${status.sonarr.episodeCount ?? 0} Episoden · ${status.sonarr.missingCount} fehlend überwacht`,
+        formatSync(status.sonarr.lastSyncedAt, status.sonarr.lastError),
+      ],
+    },
+    {
+      title: "Radarr-Bestand",
+      badgeText: badge(status.radarr),
+      badgeVariant: status.radarr.stale ? "destructive" : "secondary",
+      lines: [
+        `${status.radarr.count} Filme · ${status.radarr.missingCount} fehlend überwacht`,
+        formatSync(status.radarr.lastSyncedAt, status.radarr.lastError),
+      ],
+    },
+  ];
 }
 
 export function InventorySyncCard({ form }: MatchingCardProps) {
-  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
-  const [status, setStatus] = useState<InventorySyncStatus | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-
-  const loadStatus = useCallback(async () => {
-    try {
-      setStatus(await apiFetch<InventorySyncStatus>("/api/inventory/sync"));
-    } catch {
-      /* Status refresh is optional. */
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
-
-  const triggerSync = async () => {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      setStatus(await apiFetch<InventorySyncStatus>("/api/inventory/sync", { method: "POST" }));
-    } catch (error) {
-      setSyncError(
-        error instanceof Error ? error.message : "Arr-Bestand konnte nicht synchronisiert werden."
-      );
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const intervalValue = getFieldValue("inventory.syncIntervalMinutes") || "15";
-  const intervalInvalid = normalizeSetting("inventory.syncIntervalMinutes", intervalValue) === null;
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Arr-Bestands-Snapshot (Read-Only)</CardTitle>
-        <CardDescription>
-          Spiegelt periodisch den überwachten Bestand aus Sonarr und Radarr lokal, damit Suchen und
-          RSS auch bei kurzen Arr-Neustarts unterbrechungsfrei weiterlaufen. Sonarr und Radarr
-          bleiben alleinige Quelle für Besitz und Überwachung.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {status && (
-          <div className="grid gap-3 md:grid-cols-2 text-sm">
-            <div className="rounded-md border p-3 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Sonarr-Bestand</span>
-                <Badge variant={status.sonarr.stale ? "destructive" : "secondary"}>
-                  {!status.sonarr.enabled
-                    ? "Deaktiviert"
-                    : status.sonarr.stale
-                      ? "Veraltet"
-                      : "Aktuell"}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {status.sonarr.count} Serien · {status.sonarr.episodeCount ?? 0} Episoden ·{" "}
-                {status.sonarr.missingCount} fehlend überwacht
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Letzter Sync:{" "}
-                {status.sonarr.lastSyncedAt
-                  ? new Date(status.sonarr.lastSyncedAt).toLocaleString("de-DE")
-                  : "noch nie"}
-                {status.sonarr.lastError ? ` · Fehler: ${status.sonarr.lastError}` : ""}
-              </p>
-            </div>
-            <div className="rounded-md border p-3 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Radarr-Bestand</span>
-                <Badge variant={status.radarr.stale ? "destructive" : "secondary"}>
-                  {!status.radarr.enabled
-                    ? "Deaktiviert"
-                    : status.radarr.stale
-                      ? "Veraltet"
-                      : "Aktuell"}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {status.radarr.count} Filme · {status.radarr.missingCount} fehlend überwacht
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Letzter Sync:{" "}
-                {status.radarr.lastSyncedAt
-                  ? new Date(status.radarr.lastSyncedAt).toLocaleString("de-DE")
-                  : "noch nie"}
-                {status.radarr.lastError ? ` · Fehler: ${status.radarr.lastError}` : ""}
-              </p>
-            </div>
-          </div>
-        )}
-        <div>
-          <label htmlFor="inventory-sync-interval" className="text-sm font-medium">
-            Sync-Intervall (Minuten)
-          </label>
-          <Input
-            id="inventory-sync-interval"
-            type="number"
-            min="1"
-            max="1440"
-            step="1"
-            value={intervalValue}
-            aria-invalid={intervalInvalid}
-            onChange={(event) => setFieldValue("inventory.syncIntervalMinutes", event.target.value)}
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            1–1440 Minuten; Produktdefault 15 Minuten.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            onClick={() => void handleSave(["inventory.syncIntervalMinutes"])}
-            disabled={intervalInvalid}
-            aria-disabled={isSaving}
-            aria-busy={isSaving}
-          >
-            <Save className="w-4 h-4 mr-2" />
-            Intervall speichern
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => void triggerSync()}
-            disabled={syncing}
-            aria-busy={syncing}
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
-            Arr-Bestand jetzt synchronisieren
-          </Button>
-        </div>
-        {syncError && (
-          <p role="alert" className="text-sm text-destructive">
-            {syncError}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+    <SyncStatusCard<InventorySyncStatus>
+      form={form}
+      title="Arr-Bestands-Snapshot (Read-Only)"
+      description="Spiegelt periodisch den überwachten Bestand aus Sonarr und Radarr lokal, damit Suchen und RSS auch bei kurzen Arr-Neustarts unterbrechungsfrei weiterlaufen. Sonarr und Radarr bleiben alleinige Quelle für Besitz und Überwachung."
+      endpoint="/api/inventory/sync"
+      fallbackError="Arr-Bestand konnte nicht synchronisiert werden."
+      renderTiles={renderInventoryTiles}
+      settingKey="inventory.syncIntervalMinutes"
+      defaultInputValue="15"
+      inputId="inventory-sync-interval"
+      inputLabel="Sync-Intervall (Minuten)"
+      inputMin={1}
+      inputMax={1440}
+      inputHelp="1–1440 Minuten; Produktdefault 15 Minuten."
+      saveLabel="Intervall speichern"
+      syncLabel="Arr-Bestand jetzt synchronisieren"
+    />
   );
 }
 
-type CatalogueStatusPayload = CatalogueStatus & {
-  running?: boolean;
-  minDurationSeconds?: number;
-};
+type CatalogueStatusPayload = CatalogueStatus & { running?: boolean; minDurationSeconds?: number };
 
 export function CatalogueSyncCard({ form }: MatchingCardProps) {
-  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
-  const [status, setStatus] = useState<CatalogueStatusPayload | null>(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-
-  const loadStatus = useCallback(async () => {
-    try {
-      setStatus(await apiFetch<CatalogueStatusPayload>("/api/catalogue/sync"));
-    } catch {
-      /* Status refresh is optional on transient network error. */
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadStatus();
-  }, [loadStatus]);
-
-  const triggerSync = async () => {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      const data = await apiFetch<{
-        status?: CatalogueStatusPayload | null;
-        error?: string;
-      }>("/api/catalogue/sync", {
-        method: "POST",
-        body: { mode: "auto" },
-      });
-      if (data?.status) setStatus(data.status);
-    } catch (err) {
-      if (err instanceof ApiClientError && err.payload && typeof err.payload === "object") {
-        const payload = err.payload as { status?: CatalogueStatusPayload | null };
-        if (payload.status) setStatus(payload.status);
-      }
-      setSyncError(
-        err instanceof ApiClientError ? err.message : "Katalog-Aktualisierung fehlgeschlagen"
-      );
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const minDurationValue = getFieldValue("catalogue.minDurationSeconds");
-  const minDurationInvalid =
-    normalizeSetting("catalogue.minDurationSeconds", minDurationValue) === null;
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Lokaler Mediathek-Katalog</CardTitle>
-        <CardDescription>
-          Speichert die offizielle MediathekView-Filmliste lokal (täglicher Voll-Sync + stündliches
-          Diff) für schnelle lokale Suchen ohne externe API-Abhängigkeit.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {status && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
-            <div className="rounded-md border p-3 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Einträge</span>
-                <Badge variant={status.itemCount > 0 ? "default" : "secondary"}>
-                  {status.itemCount.toLocaleString("de-DE")} ({status.backend})
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Voll-Sync:{" "}
-                {status.lastFullSyncAt
-                  ? new Date(status.lastFullSyncAt).toLocaleString("de-DE")
-                  : "ausstehend"}
-              </p>
-            </div>
-            <div className="rounded-md border p-3 space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-medium">Inkrementelles Diff</span>
-                <Badge variant={status.lastError ? "destructive" : "secondary"}>
-                  {status.running || syncing ? "läuft" : status.lastError ? "Fehler" : "bereit"}
-                </Badge>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Letztes Diff:{" "}
-                {status.lastDiffSyncAt
-                  ? new Date(status.lastDiffSyncAt).toLocaleString("de-DE")
-                  : "noch keines"}
-                {status.lastError ? ` · ${status.lastError}` : ""}
-              </p>
-            </div>
-          </div>
-        )}
-        <div>
-          <label htmlFor="catalogue-min-duration" className="text-sm font-medium">
-            Mindestdauer beim Import (Sekunden)
-          </label>
-          <Input
-            id="catalogue-min-duration"
-            type="number"
-            min="0"
-            max="7200"
-            step="1"
-            value={minDurationValue}
-            aria-invalid={minDurationInvalid}
-            onChange={(event) => setFieldValue("catalogue.minDurationSeconds", event.target.value)}
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            Filtert kurze Nachrichten-Schnipsel beim Katalog-Import (0–7200 s; Produktdefault 120
-            s).
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            onClick={() => void handleSave(["catalogue.minDurationSeconds"])}
-            disabled={minDurationInvalid}
-            aria-disabled={isSaving}
-            aria-busy={isSaving}
-          >
-            <Save className="w-4 h-4 mr-2" />
-            Mindestdauer speichern
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => void triggerSync()}
-            disabled={syncing}
-            aria-busy={syncing}
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
-            Katalog jetzt aktualisieren
-          </Button>
-        </div>
-        {syncError && (
-          <p role="alert" className="text-sm text-destructive">
-            {syncError}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+    <SyncStatusCard<CatalogueStatusPayload>
+      form={form}
+      title="Lokaler Mediathek-Katalog"
+      description="Speichert die offizielle MediathekView-Filmliste lokal (täglicher Voll-Sync + stündliches Diff) für schnelle lokale Suchen ohne externe API-Abhängigkeit."
+      endpoint="/api/catalogue/sync"
+      postBody={{ mode: "auto" }}
+      extractPostStatus={(p) =>
+        p && typeof p === "object"
+          ? ((p as { status?: CatalogueStatusPayload | null }).status ?? null)
+          : null
+      }
+      fallbackError="Katalog-Aktualisierung fehlgeschlagen"
+      renderTiles={(status, syncing) => [
+        {
+          title: "Einträge",
+          badgeText: `${status.itemCount.toLocaleString("de-DE")} (${status.backend})`,
+          badgeVariant: status.itemCount > 0 ? "default" : "secondary",
+          lines: [
+            `Voll-Sync: ${status.lastFullSyncAt ? new Date(status.lastFullSyncAt).toLocaleString("de-DE") : "ausstehend"}`,
+          ],
+        },
+        {
+          title: "Inkrementelles Diff",
+          badgeText: status.running || syncing ? "läuft" : status.lastError ? "Fehler" : "bereit",
+          badgeVariant: status.lastError ? "destructive" : "secondary",
+          lines: [
+            `Letztes Diff: ${status.lastDiffSyncAt ? new Date(status.lastDiffSyncAt).toLocaleString("de-DE") : "noch keines"}${status.lastError ? ` · ${status.lastError}` : ""}`,
+          ],
+        },
+      ]}
+      settingKey="catalogue.minDurationSeconds"
+      inputId="catalogue-min-duration"
+      inputLabel="Mindestdauer beim Import (Sekunden)"
+      inputMin={0}
+      inputMax={7200}
+      inputHelp="Filtert kurze Nachrichten-Schnipsel beim Katalog-Import (0–7200 s; Produktdefault 120 s)."
+      saveLabel="Mindestdauer speichern"
+      syncLabel="Katalog jetzt aktualisieren"
+    />
   );
 }
 

@@ -1,13 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
-import { YoutubeMappingReport } from "./youtube-mapping-report";
-import { YoutubeChannelsCard, YoutubeInventoryCard, YoutubeMappingsCard } from "./youtube-sections";
+import { YoutubeMappingList } from "./youtube-mapping-list";
 import {
   confirmedYoutubeSave,
   youtubeSnapshotSchema,
@@ -31,18 +27,14 @@ class CatalogueRequestError extends Error {
     this.status = status;
   }
 }
+
 async function requestCatalogue<T = Record<string, unknown>>(body?: unknown): Promise<T> {
   try {
     return await apiFetch<T>(
       "/api/youtube/catalogue",
       body === undefined
         ? { timeoutMs: 10_000 }
-        : {
-            method: "POST",
-            headers: { "X-Pingufunk-Catalogue": "1" },
-            body,
-            timeoutMs: 35_000,
-          }
+        : { method: "POST", headers: { "X-Pingufunk-Catalogue": "1" }, body, timeoutMs: 35_000 }
     );
   } catch (err) {
     if (err instanceof ApiClientError) {
@@ -54,6 +46,26 @@ async function requestCatalogue<T = Record<string, unknown>>(body?: unknown): Pr
     }
     throw err;
   }
+}
+
+function ensureChannelInRegistry(
+  registry: YoutubeRegistry,
+  channelId: string,
+  channelName: string
+): { registry: YoutubeRegistry; existed: boolean } {
+  const existed = registry.channels.some((channel) => channel.id === channelId);
+  if (!existed && registry.channels.length >= 64) {
+    throw new Error("Das Register ist auf 64 Kanäle begrenzt.");
+  }
+  return {
+    existed,
+    registry: existed
+      ? registry
+      : {
+          ...registry,
+          channels: [...registry.channels, { id: channelId, name: channelName, enabled: false }],
+        },
+  };
 }
 
 export function YoutubeSettings() {
@@ -78,6 +90,7 @@ export function YoutubeSettings() {
   const [inventory, setInventory] = useState<ReturnType<typeof youtubePageSchema.parse> | null>(
     null
   );
+
   const load = useCallback(async (reset: boolean) => {
     const token = order.current.beginRead();
     try {
@@ -90,7 +103,7 @@ export function YoutubeSettings() {
       setSnapshot(value);
       if (reset) {
         draftRevision.current = value.revision;
-        setInventoryReload((value) => value + 1);
+        setInventoryReload((prev) => prev + 1);
         setRegistry(structuredClone(value.registry));
         setEnabled(value.enabled);
         setLocked(false);
@@ -107,22 +120,26 @@ export function YoutubeSettings() {
         });
       }
     } catch {
-      if (order.current.isCurrent(token))
+      if (order.current.isCurrent(token)) {
         setFeedback({
           error: true,
           message:
             "Katalog nicht bestätigt. Gespeicherten Stand neu laden; Eingaben bleiben erhalten.",
         });
+      }
     }
   }, []);
+
   useEffect(() => {
     void load(true);
   }, [load]);
+
   useEffect(() => {
     if (snapshot?.scan.state !== "running") return;
     const timer = setTimeout(() => void load(false), 1000);
     return () => clearTimeout(timer);
   }, [snapshot, load]);
+
   const completedAt = snapshot?.lastCompleteAt;
   useEffect(() => {
     if (!completedAt) {
@@ -130,9 +147,7 @@ export function YoutubeSettings() {
       return;
     }
     const controller = new AbortController();
-    void apiFetch<unknown>(`/api/youtube/catalogue?page=${page}`, {
-      signal: controller.signal,
-    })
+    void apiFetch<unknown>(`/api/youtube/catalogue?page=${page}`, { signal: controller.signal })
       .then((raw) => youtubePageSchema.parse(raw))
       .then((value) => {
         if (!controller.signal.aborted) setInventory(value);
@@ -159,6 +174,7 @@ export function YoutubeSettings() {
     return () => clearTimeout(timer);
   }, [nextRefreshAt]);
   const coolingDown = !!nextRefreshAt && nextRefreshAt > now;
+
   const run = async (operation: () => Promise<void>) => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -176,6 +192,7 @@ export function YoutubeSettings() {
       setBusy(false);
     }
   };
+
   const save = () =>
     run(async () => {
       if (!snapshot || !registry || !draftRevision.current || locked || !valid) return;
@@ -203,44 +220,30 @@ export function YoutubeSettings() {
         throw error;
       }
     });
+
   const inspect = () =>
     run(async () => {
       const source = youtubeInspectionSchema.parse(
         await requestCatalogue({ action: "inspect", url: url.trim() })
       );
       if (!registry) return;
-      if (
-        !registry.channels.some((channel) => channel.id === source.channelId) &&
-        registry.channels.length >= 64
-      )
-        throw new Error("Das Register ist auf 64 Kanäle begrenzt.");
+      const { registry: withChannel, existed } = ensureChannelInRegistry(
+        registry,
+        source.channelId,
+        source.channelName
+      );
+      if (!existed) setRegistry(withChannel);
       if (source.kind === "channel") {
-        if (registry.channels.some((channel) => channel.id === source.channelId))
+        if (existed)
           setFeedback({ error: false, message: "Dieser Kanal ist bereits im Register." });
-        else
-          setRegistry({
-            ...registry,
-            channels: [
-              ...registry.channels,
-              { id: source.channelId, name: source.channelName, enabled: false },
-            ],
-          });
         setUrl("");
         return;
       }
-      if (!registry.channels.some((channel) => channel.id === source.channelId))
-        setRegistry({
-          ...registry,
-          channels: [
-            ...registry.channels,
-            { id: source.channelId, name: source.channelName, enabled: false },
-          ],
-        });
-      const existing = registry.programMappings.find(
-        (mapping) =>
-          mapping.sourceId === source.sourceId &&
-          mapping.kind === source.kind &&
-          mapping.channelId === source.channelId
+      const existing = withChannel.programMappings.find(
+        (m) =>
+          m.sourceId === source.sourceId &&
+          m.kind === source.kind &&
+          m.channelId === source.channelId
       );
       setIdentity(source.identity ?? null);
       setPending(
@@ -257,15 +260,12 @@ export function YoutubeSettings() {
         }
       );
     });
+
   const addMapping = () => {
     if (!registry || !pending) return;
-    const existing = registry.programMappings.some(
-      (mapping) => youtubeMappingKey(mapping) === youtubeMappingKey(pending)
-    );
-    const programMappings = existing
-      ? registry.programMappings.map((mapping) =>
-          youtubeMappingKey(mapping) === youtubeMappingKey(pending) ? pending : mapping
-        )
+    const key = youtubeMappingKey(pending);
+    const programMappings = registry.programMappings.some((m) => youtubeMappingKey(m) === key)
+      ? registry.programMappings.map((m) => (youtubeMappingKey(m) === key ? pending : m))
       : [...registry.programMappings, pending];
     if (programMappings.length > 256) {
       setFeedback({
@@ -274,10 +274,7 @@ export function YoutubeSettings() {
       });
       return;
     }
-    const parsed = youtubeRegistrySchema.safeParse({
-      ...registry,
-      programMappings,
-    });
+    const parsed = youtubeRegistrySchema.safeParse({ ...registry, programMappings });
     if (!parsed.success) {
       setFeedback({
         error: true,
@@ -292,22 +289,24 @@ export function YoutubeSettings() {
     sourceInput.current?.focus();
     setFeedback({ error: false, message: "Zuordnung übernommen. Änderungen jetzt speichern." });
   };
+
   const updateMapping = (index: number, change: Partial<YoutubeMapping>) => {
-    if (registry)
-      setRegistry({
-        ...registry,
-        programMappings: registry.programMappings.map((mapping, i) =>
-          i === index
-            ? ({
-                ...(change.targetId === undefined
-                  ? mapping
-                  : changeYoutubeTarget(mapping, change.targetId)),
-                ...change,
-              } as YoutubeMapping)
-            : mapping
-        ),
-      });
+    if (!registry) return;
+    setRegistry({
+      ...registry,
+      programMappings: registry.programMappings.map((mapping, i) =>
+        i === index
+          ? ({
+              ...(change.targetId === undefined
+                ? mapping
+                : changeYoutubeTarget(mapping, change.targetId)),
+              ...change,
+            } as YoutubeMapping)
+          : mapping
+      ),
+    });
   };
+
   const refresh = () =>
     run(async () => {
       if (!snapshot || dirty || locked) return;
@@ -315,237 +314,53 @@ export function YoutubeSettings() {
       if (result.success !== true) throw new Error("Scanstart nicht bestätigt. Stand neu laden.");
       await load(false);
     });
+
   return (
-    <div className="space-y-4 [&_button[aria-disabled=true]]:opacity-50 [&_button[aria-disabled=true]]:cursor-not-allowed">
-      <Card>
-        <CardHeader>
-          <CardTitle>YouTube-Quellen</CardTitle>
-          <CardDescription>
-            Kanäle und Serien-/Filmzuordnungen getrennt pflegen. Alle Vorgaben sind zunächst aus.
-            Der Scan liest ausschließlich Metadaten ein.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              aria-disabled={busy}
-              onClick={() => {
-                if (!busy) void load(true);
-              }}
-            >
-              YouTube-Stand neu laden
-            </Button>
-            <Button
-              aria-disabled={busy || locked || !valid || !dirty}
-              onClick={() => {
-                if (!busy && !locked && valid && dirty) void save();
-              }}
-            >
-              {busy ? "Bitte warten …" : "YouTube-Register speichern"}
-            </Button>
-          </div>
-          {feedback && (
-            <p
-              role={feedback.error ? "alert" : "status"}
-              className={
-                feedback.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"
-              }
-            >
-              {feedback.message}
-            </p>
-          )}
-          {locked && (
-            <p className="text-sm">
-              Vor erneutem Speichern neu laden. Das übernimmt den gespeicherten Stand und ersetzt
-              die lokalen Eingaben.
-            </p>
-          )}
-          {registry && !valid && (
-            <p role="alert" className="text-sm text-destructive">
-              Ungültiger Eintrag: Name, eindeutige Quelle, zugehörigen Kanal und positive
-              TVDB-/TMDB-ID prüfen.
-            </p>
-          )}
-          {!registry ? (
-            <output className="block">
-              {feedback ? "Kein bestätigtes Register geladen." : "Kanalregister wird geladen …"}
-            </output>
-          ) : (
-            <>
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  disabled={busy}
-                  onChange={(event) => setEnabled(event.target.checked)}
-                />
-                YouTube-Metadatenkatalog aktivieren
-              </label>
-              <div className="space-y-2">
-                <label htmlFor="youtube-source-url" className="text-sm font-medium">
-                  Kanal, Playlist oder Video prüfen
-                </label>
-                <div className="flex gap-2">
-                  <Input
-                    id="youtube-source-url"
-                    ref={sourceInput}
-                    value={url}
-                    readOnly={busy}
-                    onChange={(event) => setUrl(event.target.value)}
-                    placeholder="https://www.youtube.com/@Kanal"
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && url.trim()) void inspect();
-                    }}
-                  />
-                  <Button
-                    variant="outline"
-                    aria-disabled={busy || !url.trim()}
-                    onClick={() => {
-                      if (url.trim()) void inspect();
-                    }}
-                  >
-                    URL prüfen
-                  </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Die Prüfung liest YouTube-Metadaten. Speichern allein startet keinen Abruf. Kanäle
-                  anschließend ausdrücklich aktivieren.
-                </p>
-              </div>
-              {pending && (
-                <fieldset disabled={busy} className="space-y-3 rounded-md border p-4">
-                  <legend className="px-1 text-sm font-medium">
-                    {pending.kind === "series" ? "Serie aus Playlist" : "Film aus Video"} zuordnen
-                  </legend>
-                  {identity && (
-                    <output className="block text-sm text-muted-foreground">
-                      {identity.state === "bound"
-                        ? identity.origin === "preset"
-                          ? "Programm-ID aus geprüfter Vorgabe. Episoden und Medien noch ungeprüft."
-                          : identity.origin === "local"
-                            ? "Gespeicherte Programm-ID beibehalten."
-                            : "Programm-ID aus eindeutigem Metadatentreffer. Zuordnungsbericht nach dem Speichern prüfen."
-                        : identity.state === "ambiguous"
-                          ? "Programm-ID nicht eindeutig. Titel, Jahr und Kandidaten prüfen oder ID gezielt korrigieren."
-                          : identity.state === "metadata_unavailable"
-                            ? "Kanonische Metadaten nicht verfügbar. Keine ID geraten; gezielte Eingabe bleibt möglich."
-                            : "Kein eindeutiger Metadatentreffer. Programm-ID gezielt eingeben."}
-                    </output>
-                  )}
-                  {identity?.state === "ambiguous" &&
-                    identity.candidates.map((candidate) => (
-                      <Button
-                        key={candidate.targetId}
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setPending(changeYoutubeTarget(pending, candidate.targetId))}
-                      >
-                        {candidate.name}
-                        {candidate.year ? ` (${candidate.year})` : ""} · {candidate.targetId}
-                      </Button>
-                    ))}
-                  <div>
-                    <label htmlFor="yt-pending-name" className="block text-sm">
-                      Programmname
-                    </label>
-                    <Input
-                      id="yt-pending-name"
-                      value={pending.name}
-                      onChange={(event) => setPending({ ...pending, name: event.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="yt-pending-target" className="block text-sm">
-                      {pending.kind === "series" ? "TVDB-ID" : "TMDB-ID"}
-                    </label>
-                    <Input
-                      id="yt-pending-target"
-                      type="number"
-                      min="1"
-                      step="1"
-                      value={pending.targetId || ""}
-                      onChange={(event) =>
-                        setPending(changeYoutubeTarget(pending, Number(event.target.value)))
-                      }
-                    />
-                  </div>
-                  <p className="break-all font-mono text-xs text-muted-foreground">
-                    {pending.sourceId}
-                  </p>
-                  <div className="flex gap-2">
-                    <Button onClick={addMapping}>Zuordnung übernehmen</Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setPending(null);
-                        sourceInput.current?.focus();
-                      }}
-                    >
-                      Verwerfen
-                    </Button>
-                  </div>
-                </fieldset>
-              )}
-            </>
-          )}
-        </CardContent>
-      </Card>
-      {registry && snapshot && (
-        <>
-          <YoutubeChannelsCard
-            registry={registry}
-            snapshot={snapshot}
-            busy={busy}
-            onChangeRegistry={setRegistry}
-            onError={(message) => setFeedback({ error: true, message })}
-          />
-          <YoutubeMappingsCard
-            registry={registry}
-            snapshot={snapshot}
-            busy={busy}
-            dirty={dirty}
-            locked={locked}
-            valid={valid}
-            feedback={feedback}
-            onUpdateMapping={updateMapping}
-            onRemoveMapping={(index) =>
-              setRegistry({
-                ...registry,
-                programMappings: registry.programMappings.filter((_, i) => i !== index),
-              })
-            }
-            onOpenReport={setReportKey}
-            onSave={() => void save()}
-          />
-          {reportKey && (
-            <YoutubeMappingReport
-              key={`${reportKey}/${snapshot.revision}`}
-              mappingKey={reportKey}
-              revision={snapshot.revision}
-              onClose={() => setReportKey(null)}
-            />
-          )}
-          <YoutubeInventoryCard
-            snapshot={snapshot}
-            busy={busy}
-            dirty={dirty}
-            locked={locked}
-            enabled={enabled}
-            coolingDown={coolingDown}
-            inventory={inventory}
-            page={page}
-            onRefresh={() => void refresh()}
-            onCancel={() =>
-              void run(async () => {
-                await requestCatalogue({ action: "cancel" });
-                await load(false);
-              })
-            }
-            onChangePage={setPage}
-          />
-        </>
-      )}
-    </div>
+    <YoutubeMappingList
+      state={{
+        sourceInput,
+        snapshot,
+        registry,
+        enabled,
+        busy,
+        locked,
+        dirty,
+        valid,
+        coolingDown,
+        feedback,
+        url,
+        pending,
+        identity,
+        reportKey,
+        inventory,
+        page,
+      }}
+      actions={{
+        onReload: () => void load(true),
+        onSave: () => void save(),
+        onToggleEnabled: setEnabled,
+        onUrlChange: setUrl,
+        onInspect: () => void inspect(),
+        onChangePending: setPending,
+        onAddMapping: addMapping,
+        onChangeRegistry: setRegistry,
+        onUpdateMapping: updateMapping,
+        onRemoveMapping: (index) =>
+          registry &&
+          setRegistry({
+            ...registry,
+            programMappings: registry.programMappings.filter((_, i) => i !== index),
+          }),
+        onOpenReport: setReportKey,
+        onError: (message) => setFeedback({ error: true, message }),
+        onRefresh: () => void refresh(),
+        onCancelScan: () =>
+          void run(async () => {
+            await requestCatalogue({ action: "cancel" });
+            await load(false);
+          }),
+        onChangePage: setPage,
+      }}
+    />
   );
 }

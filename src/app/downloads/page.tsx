@@ -1,34 +1,14 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
-import { RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { downloadPollDelay } from "@/lib/download-read";
-import { apiFetch } from "@/lib/api-client";
-import { parseQueuePage, parseHistoryPage, type DownloadPageMeta } from "@/downloads/download-page";
-import { useLiveEvents } from "@/hooks/use-live-events";
-import {
-  QueueStatusHeader,
-  QueueTable,
-  type UiQueueSlot,
-  type UiQueueSummary,
-} from "./queue-controls";
-import { HistorySection, type HistorySlot } from "./history-controls";
-
-const pageSize = 50;
-const emptyMeta: DownloadPageMeta = { noofslots: 0, noofslots_total: 0, start: 0, limit: pageSize };
-const defaultSummary: UiQueueSummary = {
-  status: "Idle",
-  paused: false,
-  speed: "0 B/s",
-  mb: "0.00",
-  mbleft: "0.00",
-  diskspace1: "0.00",
-  diskspacetotal1: "0.00",
-};
+import { RefreshCw } from "lucide-react";
+import type { DownloadPageMeta } from "@/downloads/download-page";
+import { QueueStatusHeader, QueueTable } from "./queue-controls";
+import { HistorySection } from "./history-controls";
+import { DOWNLOADS_PAGE_SIZE, useDownloads } from "./use-downloads";
 
 function PageControls({
   meta,
@@ -43,22 +23,22 @@ function PageControls({
     <div className="flex items-center justify-between gap-3 mt-4">
       <p className="text-sm text-muted-foreground" aria-live="polite">
         {rows ? `${meta.start + 1}–${meta.start + rows}` : "0"} von {meta.noofslots} · höchstens{" "}
-        {pageSize} pro Seite
+        {DOWNLOADS_PAGE_SIZE} pro Seite
       </p>
       <div className="flex gap-2">
         <Button
           variant="outline"
           size="sm"
           disabled={meta.start === 0}
-          onClick={() => change(Math.max(0, meta.start - pageSize))}
+          onClick={() => change(Math.max(0, meta.start - DOWNLOADS_PAGE_SIZE))}
         >
           Zurück
         </Button>
         <Button
           variant="outline"
           size="sm"
-          disabled={meta.start + pageSize >= meta.noofslots}
-          onClick={() => change(meta.start + pageSize)}
+          disabled={meta.start + DOWNLOADS_PAGE_SIZE >= meta.noofslots}
+          onClick={() => change(meta.start + DOWNLOADS_PAGE_SIZE)}
         >
           Weiter
         </Button>
@@ -68,213 +48,34 @@ function PageControls({
 }
 
 export default function DownloadsPage() {
-  const [queue, setQueue] = useState<UiQueueSlot[]>([]);
-  const [history, setHistory] = useState<HistorySlot[]>([]);
-  const [historyCounts, setHistoryCounts] = useState({ completed: 0, failed: 0 });
-  const [categories, setCategories] = useState<string[]>([]);
-  const [queueSummary, setQueueSummary] = useState<UiQueueSummary>(defaultSummary);
-  const [writesEnabled, setWritesEnabled] = useState(true);
-  const [isLoading, setIsLoading] = useState(true);
-  const [lastRefresh, setLastRefresh] = useState<Date>(() => new Date());
-  const [readError, setReadError] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [actionNotice, setActionNotice] = useState<string | null>(null);
-  const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
-  const [busyGlobal, setBusyGlobal] = useState(false);
-  const [queueStart, setQueueStart] = useState(0);
-  const [historyStart, setHistoryStart] = useState(0);
-  const [queueMeta, setQueueMeta] = useState(emptyMeta);
-  const [historyMeta, setHistoryMeta] = useState(emptyMeta);
-  const [filter, setFilter] = useState({ search: "", category: "", status: "" });
-  const [draft, setDraft] = useState(filter);
-  const [visible, setVisible] = useState(true);
-  const generation = useRef(0);
-  const pendingRead = useRef<AbortController | null>(null);
-  const requestKey = `${queueStart}/${historyStart}/${JSON.stringify(filter)}`;
-  const dataKey = useRef("");
-  const [loadedKey, setLoadedKey] = useState("");
-  const cancelRead = useCallback(() => {
-    generation.current++;
-    pendingRead.current?.abort();
-  }, []);
-
-  const fetchData = useCallback(async () => {
-    const current = ++generation.current;
-    pendingRead.current?.abort();
-    const controller = new AbortController();
-    pendingRead.current = controller;
-    setIsLoading(true);
-    if (dataKey.current !== requestKey) {
-      // Keep stale data only for the same page/filter. Never label the previous
-      // page as the new window after a failed navigation request.
-      setQueue([]);
-      setHistory([]);
-      setQueueMeta({ ...emptyMeta, start: queueStart });
-      setHistoryMeta({ ...emptyMeta, start: historyStart });
-    }
-    try {
-      const params = new URLSearchParams({
-        queueStart: String(queueStart),
-        queueLimit: String(pageSize),
-        historyStart: String(historyStart),
-        historyLimit: String(pageSize),
-      });
-      if (filter.search) params.set("search", filter.search);
-      if (filter.category) params.set("category", filter.category);
-      if (filter.status) params.set("status", filter.status);
-
-      const data = await apiFetch<{
-        queue?: {
-          status?: "Downloading" | "Idle" | "Paused";
-          paused?: boolean;
-          speed?: string;
-          mb?: string;
-          mbleft?: string;
-          diskspace1?: string;
-          diskspacetotal1?: string;
-        };
-        history?: unknown;
-        historyCounts?: { completed?: number; failed?: number };
-        categories?: string[];
-        writesEnabled?: boolean;
-      }>(`/api/downloads?${params}`, { signal: controller.signal, timeoutMs: 15_000 });
-      const nextQueue = parseQueuePage(data?.queue, queueStart, pageSize);
-      const nextHistory = parseHistoryPage(data?.history, historyStart, pageSize);
-      if (current !== generation.current) return;
-      setQueue(nextQueue.slots);
-      setQueueMeta(nextQueue.meta);
-      setHistory(nextHistory.slots);
-      setHistoryMeta(nextHistory.meta);
-      setHistoryCounts({
-        completed:
-          typeof data.historyCounts?.completed === "number"
-            ? data.historyCounts.completed
-            : nextHistory.slots.filter((slot) => slot.status.toLowerCase() === "completed").length,
-        failed:
-          typeof data.historyCounts?.failed === "number"
-            ? data.historyCounts.failed
-            : nextHistory.slots.filter((slot) => slot.status.toLowerCase() === "failed").length,
-      });
-      setCategories(Array.isArray(data.categories) ? data.categories : []);
-      setWritesEnabled(data.writesEnabled !== false);
-      setQueueSummary({
-        status: data.queue?.status ?? "Idle",
-        paused: Boolean(data.queue?.paused),
-        speed: String(data.queue?.speed ?? "0 B/s"),
-        mb: String(data.queue?.mb ?? "0.00"),
-        mbleft: String(data.queue?.mbleft ?? "0.00"),
-        diskspace1: String(data.queue?.diskspace1 ?? "0.00"),
-        diskspacetotal1: String(data.queue?.diskspacetotal1 ?? "0.00"),
-      });
-      dataKey.current = requestKey;
-      setLoadedKey(requestKey);
-      setReadError(null);
-      setLastRefresh(new Date());
-    } catch {
-      if (current === generation.current && !controller.signal.aborted)
-        setReadError(
-          "Downloads konnten nicht aktualisiert werden. Ein angezeigter Bestand kann veraltet sein."
-        );
-    } finally {
-      if (current === generation.current) {
-        pendingRead.current = null;
-        setIsLoading(false);
-      }
-    }
-  }, [queueStart, historyStart, filter, requestKey]);
-
-  useEffect(() => {
-    void fetchData();
-    return cancelRead;
-  }, [fetchData, cancelRead]);
-
-  useEffect(() => {
-    const update = () => {
-      const next = document.visibilityState === "visible";
-      setVisible(next);
-      if (next) void fetchData();
-    };
-    setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, [fetchData]);
-
-  const sseConnected = useLiveEvents({
-    enabled: visible,
-    onQueueUpdated: () => {
-      void fetchData();
-    },
-  });
-
-  useEffect(() => {
-    // When SSE is active and reads are healthy, fall back to a light 30s safety refresh only.
-    const delay =
-      sseConnected && !readError
-        ? visible
-          ? 30_000
-          : null
-        : downloadPollDelay(visible, queueMeta.noofslots_total, readError !== null);
-    if (delay === null || isLoading) return;
-    const timer = setTimeout(() => {
-      void fetchData();
-    }, delay);
-    return () => clearTimeout(timer);
-  }, [
-    visible,
-    sseConnected,
-    queueMeta.noofslots_total,
-    readError,
+  const {
+    queue,
+    history,
+    historyCounts,
+    categories,
+    queueSummary,
+    writesEnabled,
     isLoading,
     lastRefresh,
+    readError,
+    actionError,
+    actionNotice,
+    pendingIds,
+    busyGlobal,
+    queueMeta,
+    historyMeta,
+    draft,
+    setDraft,
+    applyFilter,
+    resetFilter,
+    setQueueStart,
+    setHistoryStart,
+    requestKey,
+    loadedKey,
+    sseConnected,
     fetchData,
-  ]);
-
-  const runAction = useCallback(
-    async (
-      body: Record<string, unknown>,
-      lockId?: string,
-      errorMessage?: string,
-      onSuccess?: (data: Record<string, unknown>) => string | null
-    ) => {
-      setActionError(null);
-      setActionNotice(null);
-      if (lockId) {
-        setPendingIds((prev) => new Set(prev).add(lockId));
-      } else {
-        setBusyGlobal(true);
-      }
-      try {
-        const data = await apiFetch<Record<string, unknown>>("/api/downloads", {
-          method: "POST",
-          body,
-        });
-        if (!data?.status) {
-          const errMsg = typeof data?.error === "string" ? data.error : undefined;
-          throw new Error(errMsg || errorMessage || "Aktion fehlgeschlagen");
-        }
-        const notice = onSuccess ? onSuccess(data) : null;
-        if (notice) setActionNotice(notice);
-        await fetchData();
-      } catch (error) {
-        const message =
-          error instanceof Error && error.message
-            ? error.message
-            : errorMessage || "Aktion wurde nicht bestätigt. Bestand prüfen.";
-        setActionError(message);
-      } finally {
-        if (lockId) {
-          setPendingIds((prev) => {
-            const next = new Set(prev);
-            next.delete(lockId);
-            return next;
-          });
-        } else {
-          setBusyGlobal(false);
-        }
-      }
-    },
-    [fetchData]
-  );
+    runAction,
+  } = useDownloads();
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
@@ -321,9 +122,7 @@ export default function DownloadsPage() {
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          setQueueStart(0);
-          setHistoryStart(0);
-          setFilter(draft);
+          applyFilter();
         }}
       >
         <div className="space-y-1">
@@ -367,17 +166,7 @@ export default function DownloadsPage() {
         <Button type="submit" variant="outline">
           Filtern
         </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          onClick={() => {
-            const cleared = { search: "", category: "", status: "" };
-            setDraft(cleared);
-            setFilter(cleared);
-            setQueueStart(0);
-            setHistoryStart(0);
-          }}
-        >
+        <Button type="button" variant="ghost" onClick={resetFilter}>
           Zurücksetzen
         </Button>
       </form>
