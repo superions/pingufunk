@@ -28,7 +28,7 @@
     },
     "database": {
       "skipped_or_focused": 0,
-      "empty_catch": 4,
+      "empty_catch": 0,
       "source_string_assertion": 0,
       "long_unit_sleep": 0
     }

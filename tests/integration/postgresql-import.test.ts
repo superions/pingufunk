@@ -9,6 +9,7 @@ import { importSnapshot } from "../../scripts/postgresql-import.mjs";
 import { synchronizeOwnedSequences } from "../../scripts/postgresql-verify.mjs";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { assertDisposablePostgresUrl } from "../fixtures/postgresql-url-guard";
 
 const enabled = process.env.PINGUFUNK_REQUIRE_PG_IMPORT_TESTS === "1";
 const configuredUrl = process.env.PINGUFUNK_TEST_IMPORT_URL;
@@ -18,18 +19,11 @@ if (!enabled) {
 const url = configuredUrl
   ? `${configuredUrl}${configuredUrl.includes("?") ? "&" : "?"}sslmode=disable`
   : undefined;
-let safe = false;
-try {
-  const parsed = new URL(url ?? "");
-  safe =
-    ["postgresql:", "postgres:"].includes(parsed.protocol) &&
-    ["127.0.0.1", "localhost"].includes(parsed.hostname) &&
-    parsed.pathname === "/pingufunk_qa_fresh" &&
-    parsed.username === "pingufunk_qa_import";
-} catch {
-  /* Invalid or missing disposable URL. */
-}
-if (!safe) throw new Error("A loopback disposable import database and scoped role are required");
+assertDisposablePostgresUrl(url, {
+  databasePath: "/pingufunk_qa_fresh",
+  username: "pingufunk_qa_import",
+  errorMessage: "A loopback disposable import database and scoped role are required",
+});
 
 for (const sourceVariant of ["bootstrap", "current"] as const) {
   it(

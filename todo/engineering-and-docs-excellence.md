@@ -1428,7 +1428,7 @@ Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
 Ziel: 100 % API-Route-Testabdeckung, `empty_catch = 0` im Test-Ratchet,
 automatisierte UI-/Hook-Tests (`unit-ui`) und V8-Coverage über ganz `src/`.
 
-- [ ] **E5.1 — Fehlende 5 API-Route-Tests, `/api/newznab/api`-Re-Export-Test, `transports`/`sab-api`-Unit-Tests & `database.empty_catch = 0`.**
+- [x] **E5.1 — Fehlende 5 API-Route-Tests, `/api/newznab/api`-Re-Export-Test, `transports`/`sab-api`-Unit-Tests & `database.empty_catch = 0`.**
 
   - **Abhängigkeit:** `E3.4` (`TRANSPORT_REGISTRY`), `E4.2` (`withApiHandler`).
   - **Zielowner & betroffene Dateien:**

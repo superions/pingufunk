@@ -6,7 +6,7 @@
     "description": "Pillar 1 (src/metadata/*) and Pillar 2 (src/inventory/*, Arr read-only clients, data/*)."
   },
   "catalogue-sources": {
-    "description": "Pillar 3 local Mediathek catalogue (src/catalogue/*) and isolated source modules (src/sources/*, ARD/Arte/SRF/YouTube)."
+    "description": "Pillar 3 local Mediathek catalogue (src/catalogue/*) and all 7 isolated source modules (src/sources/*: ARD, ZDF, Arte, SRF, ORF, YouTube, Generic)."
   },
   "matching-protocol": {
     "description": "Pillar 4 linear matching pipeline (src/matching/*), Newznab/SAB APIs, NZB/JobSpec and settings persistence."
