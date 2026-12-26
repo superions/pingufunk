@@ -9,6 +9,7 @@ import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getSettings } from "@/lib/settings";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { describeError, logger } from "@/lib/logger";
 import { buildTvdbLoginPayload } from "@/lib/tvdb-auth";
 import type { TvdbData, TvdbEpisode, TvdbAlias } from "@/types";
@@ -17,15 +18,21 @@ import { z } from "zod";
 
 const TVDB_API_URL = "https://api4.thetvdb.com/v4";
 
-// Token management
-let cachedToken: string | null = null;
-let tokenExpiry: Date | null = null;
-let tokenCredentialHash: string | null = null;
+// Token management shared across Next.js server chunks.
+const tvdbTokenState = createProcessSingleton<{
+  cachedToken: string | null;
+  tokenExpiry: Date | null;
+  tokenCredentialHash: string | null;
+}>("metadata.tvdbToken", () => ({
+  cachedToken: null,
+  tokenExpiry: null,
+  tokenCredentialHash: null,
+}));
 
 function clearTvdbTokenMemoryCache(): void {
-  cachedToken = null;
-  tokenExpiry = null;
-  tokenCredentialHash = null;
+  tvdbTokenState.cachedToken = null;
+  tvdbTokenState.tokenExpiry = null;
+  tvdbTokenState.tokenCredentialHash = null;
 }
 
 async function getToken(budget?: RequestBudgetLike): Promise<string | null> {
@@ -40,8 +47,14 @@ async function getToken(budget?: RequestBudgetLike): Promise<string | null> {
   const credentialHash = createHash("sha256")
     .update(JSON.stringify([apiKey, pin]))
     .digest("hex");
-  if (credentialHash !== tokenCredentialHash) clearTvdbTokenMemoryCache();
-  if (cachedToken && tokenExpiry && new Date() < tokenExpiry) return cachedToken;
+  if (credentialHash !== tvdbTokenState.tokenCredentialHash) clearTvdbTokenMemoryCache();
+  if (
+    tvdbTokenState.cachedToken &&
+    tvdbTokenState.tokenExpiry &&
+    new Date() < tvdbTokenState.tokenExpiry
+  ) {
+    return tvdbTokenState.cachedToken;
+  }
 
   return refreshToken(payload, credentialHash, budget);
 }
@@ -84,9 +97,9 @@ async function refreshToken(
       const expiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
       // Legacy DB token rows are left intact for migration but never reused.
-      cachedToken = token;
-      tokenExpiry = expiry;
-      tokenCredentialHash = credentialHash;
+      tvdbTokenState.cachedToken = token;
+      tvdbTokenState.tokenExpiry = expiry;
+      tvdbTokenState.tokenCredentialHash = credentialHash;
 
       return token;
     }

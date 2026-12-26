@@ -72,3 +72,18 @@ it("clears sonarr-rss LRU caches via registerCacheClearHook when clearMetadataCa
   expect(rssState!.historicalCursors.size).toBe(0);
   expect(rssState!.historicalOwners.size).toBe(0);
 });
+
+it("shares catalogue sync listeners and state across the process-wide catalogue.sync singleton", async () => {
+  const { onCatalogueSynced } = await import("@/catalogue/sync");
+  const listener = vi.fn();
+  const unsubscribe = onCatalogueSynced(listener);
+  try {
+    const syncState = (globalThis as Record<PropertyKey, unknown>)[
+      Symbol.for("pingufunk.singleton.catalogue.sync.v1")
+    ] as { syncedListeners: Set<unknown> } | undefined;
+    expect(syncState).toBeDefined();
+    expect(syncState!.syncedListeners.has(listener)).toBe(true);
+  } finally {
+    unsubscribe();
+  }
+});

@@ -1,5 +1,6 @@
 import { LRUCache } from "lru-cache";
 import { cacheContextEpoch } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
 import { getMinDurationSeconds } from "@/lib/settings";
@@ -44,7 +45,10 @@ interface RssPageSnapshot {
   expiresAt: number;
 }
 
-const rssPageSnapshots = new LRUCache<string, RssPageSnapshot>({ max: RSS_SNAPSHOT_MAX_ENTRIES });
+const rssPageSnapshots = createProcessSingleton(
+  "protocol.newznab.rssPageSnapshots",
+  () => new LRUCache<string, RssPageSnapshot>({ max: RSS_SNAPSHOT_MAX_ENTRIES })
+);
 
 /** Invalidate short-lived RSS pagination snapshots (called on settings, catalogue or inventory changes). */
 export function clearRssPageSnapshots(): void {

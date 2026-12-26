@@ -305,9 +305,42 @@ async function enrichQueueEntry(
       const parentDepleted =
         isTimeoutLike && (scoped.clippedByParent || isParentBudgetExhausted(budget));
       if (options?.signal?.aborted || parentDepleted) return [item];
+      const videoId = item.sourceRef?.videoId;
+      // Deterministic YouTube confirmation rejections (unconfirmed language/rendition/DRM)
+      // are persisted as bounded negative cache rows (1h TTL + 30m memory cooldown) and logged
+      // at debug level so periodic inventory warmups do not spam identical warnings every 15m.
+      if (
+        mod.id === "youtube" &&
+        error instanceof Error &&
+        error.name === "YoutubeResolutionError"
+      ) {
+        if (hash) markNegativeCooldown(hash, 30 * 60_000);
+        if (url) {
+          await saveStoredEnrichment(
+            url,
+            {
+              sourceModule: "youtube",
+              audioLanguage: null,
+              originalVersion: false,
+              audioDescription: false,
+              signLanguage: false,
+              clearSpeech: false,
+              status: "unavailable",
+            },
+            3_600
+          ).catch(() => {});
+        }
+        logger.debug("Sources", "YouTube media unconfirmed during enrichment", {
+          sourceModule: mod.id,
+          ...(videoId ? { videoId } : {}),
+          ...describeError(error),
+        });
+        return [item];
+      }
       if (hash) markNegativeCooldown(hash);
       logger.warn("Sources", "Isolated source enrichment failure", {
         sourceModule: mod.id,
+        ...(videoId ? { videoId } : {}),
         ...describeError(error),
       });
       // Never compound a primary source timeout/budget exhaustion with a second timeout in genericSource.

@@ -7,6 +7,7 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { writesEnabled } from "@/lib/write-gate";
 import { recordActivity } from "@/lib/activity-log";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { getCatalogueStore } from "./store";
 import { parseFilmlisteXzStream, type FilmlisteParseStats } from "./filmliste-parser";
@@ -42,12 +43,39 @@ export interface CatalogueSyncOptions {
 }
 
 type CatalogueSyncedListener = (result: CatalogueSyncRunResult) => void | Promise<void>;
-const syncedListeners = new Set<CatalogueSyncedListener>();
+
+interface CatalogueSyncState {
+  syncedListeners: Set<CatalogueSyncedListener>;
+  inFlightSync: Promise<CatalogueSyncRunResult> | null;
+  activeSyncCount: number;
+  consecutiveCatalogueFailures: number;
+  schedulerTimer: ReturnType<typeof setInterval> | null;
+  initialTimer: ReturnType<typeof setTimeout> | null;
+  schedulerController: AbortController | null;
+}
+
+/**
+ * Process-wide catalogue sync state shared across Next.js server chunks so
+ * `instrumentation.ts`, `/api/catalogue/sync`, `/api/system`, and Newznab
+ * listeners observe the same in-flight sync, running flag, and post-sync hooks.
+ */
+function getSyncState(): CatalogueSyncState {
+  return createProcessSingleton<CatalogueSyncState>("catalogue.sync", () => ({
+    syncedListeners: new Set<CatalogueSyncedListener>(),
+    inFlightSync: null,
+    activeSyncCount: 0,
+    consecutiveCatalogueFailures: 0,
+    schedulerTimer: null,
+    initialTimer: null,
+    schedulerController: null,
+  }));
+}
 
 export function onCatalogueSynced(listener: CatalogueSyncedListener): () => void {
-  syncedListeners.add(listener);
+  const state = getSyncState();
+  state.syncedListeners.add(listener);
   return () => {
-    syncedListeners.delete(listener);
+    state.syncedListeners.delete(listener);
   };
 }
 
@@ -155,13 +183,9 @@ async function* boundedResponseStream(
   }
 }
 
-let inFlightSync: Promise<CatalogueSyncRunResult> | null = null;
-let activeSyncCount = 0;
-let consecutiveCatalogueFailures = 0;
-
 /** Reset consecutive catalogue sync failure counter (for isolated tests). */
 export function resetCatalogueSyncFailureCounter(): void {
-  consecutiveCatalogueFailures = 0;
+  getSyncState().consecutiveCatalogueFailures = 0;
 }
 
 async function resolveMinDurationSeconds(override?: number): Promise<number> {
@@ -228,7 +252,7 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
     if (response.status === 304) {
       void response.body?.cancel().catch(() => {});
       await store.touchSyncTimestamp(effectiveMode, new Date()).catch(() => {});
-      consecutiveCatalogueFailures = 0;
+      getSyncState().consecutiveCatalogueFailures = 0;
       const result: CatalogueSyncRunResult = {
         mode: "not_modified",
         itemCount: status.itemCount,
@@ -302,7 +326,8 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       };
     }
 
-    consecutiveCatalogueFailures = 0;
+    const syncState = getSyncState();
+    syncState.consecutiveCatalogueFailures = 0;
     logger.info("Catalogue", "Local catalogue sync completed", {
       mode: result.mode,
       itemCount: result.itemCount,
@@ -320,7 +345,7 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       outcome: "ok",
     });
 
-    for (const listener of syncedListeners) {
+    for (const listener of syncState.syncedListeners) {
       try {
         await listener(result);
       } catch (err) {
@@ -329,6 +354,7 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
     }
     return result;
   } catch (error) {
+    const syncState = getSyncState();
     const details = describeError(error);
     const message = details.message || "Catalogue sync failed";
     logger.warn("Catalogue", "Local catalogue sync failed", {
@@ -336,11 +362,11 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       ...details,
     });
     await store.recordSyncError(message).catch(() => {});
-    consecutiveCatalogueFailures += 1;
-    if (consecutiveCatalogueFailures >= SYNC_FAILURE_ALERT_THRESHOLD) {
+    syncState.consecutiveCatalogueFailures += 1;
+    if (syncState.consecutiveCatalogueFailures >= SYNC_FAILURE_ALERT_THRESHOLD) {
       void notifySyncFailure({
         source: "catalogue",
-        consecutiveFailures: consecutiveCatalogueFailures,
+        consecutiveFailures: syncState.consecutiveCatalogueFailures,
         error: message,
       });
     }
@@ -362,16 +388,17 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
 export async function syncLocalCatalogue(
   options: CatalogueSyncOptions = {}
 ): Promise<CatalogueSyncRunResult> {
-  if (inFlightSync && !options.store && !options.fetchImpl) {
-    return inFlightSync;
+  const state = getSyncState();
+  if (state.inFlightSync && !options.store && !options.fetchImpl) {
+    return state.inFlightSync;
   }
-  activeSyncCount++;
+  state.activeSyncCount++;
   const run = runSyncInternal(options).finally(() => {
-    if (inFlightSync === run) inFlightSync = null;
-    activeSyncCount = Math.max(0, activeSyncCount - 1);
+    if (state.inFlightSync === run) state.inFlightSync = null;
+    state.activeSyncCount = Math.max(0, state.activeSyncCount - 1);
   });
   if (!options.store && !options.fetchImpl) {
-    inFlightSync = run;
+    state.inFlightSync = run;
   }
   return run;
 }
@@ -385,26 +412,23 @@ export async function getCatalogueSyncStatus(): Promise<
   ]);
   return {
     ...status,
-    running: activeSyncCount > 0,
+    running: getSyncState().activeSyncCount > 0,
     minDurationSeconds,
   };
 }
 
-let schedulerTimer: ReturnType<typeof setInterval> | null = null;
-let initialTimer: ReturnType<typeof setTimeout> | null = null;
-let schedulerController: AbortController | null = null;
-
 async function runScheduledTick(): Promise<void> {
-  if (!writesEnabled() || activeSyncCount > 0) return;
+  const state = getSyncState();
+  if (!writesEnabled() || state.activeSyncCount > 0) return;
   try {
     const status = await getCatalogueStore().status();
     const now = Date.now();
     const lastFullMs = status.lastFullSyncAt ? Date.parse(status.lastFullSyncAt) : 0;
     const lastDiffMs = status.lastDiffSyncAt ? Date.parse(status.lastDiffSyncAt) : 0;
     if (status.itemCount === 0 || !lastFullMs || now - lastFullMs >= FULL_SYNC_INTERVAL_MS) {
-      await syncLocalCatalogue({ mode: "full", signal: schedulerController?.signal });
+      await syncLocalCatalogue({ mode: "full", signal: state.schedulerController?.signal });
     } else if (!lastDiffMs || now - lastDiffMs >= DIFF_SYNC_INTERVAL_MS) {
-      await syncLocalCatalogue({ mode: "diff", signal: schedulerController?.signal });
+      await syncLocalCatalogue({ mode: "diff", signal: state.schedulerController?.signal });
     }
   } catch {
     /* Already logged and recorded in syncLocalCatalogue. */
@@ -416,38 +440,40 @@ async function runScheduledTick(): Promise<void> {
  * Must only be started inside the booted single-worker runtime; never blocks /api/health?mode=ready.
  */
 export function startCatalogueSync(): void {
-  if (schedulerTimer || initialTimer) return;
+  const state = getSyncState();
+  if (state.schedulerTimer || state.initialTimer) return;
   if (!writesEnabled()) return;
-  schedulerController = new AbortController();
+  state.schedulerController = new AbortController();
   // Defer initial tick briefly so Next.js finishes binding and readiness returns 200 immediately.
-  initialTimer = setTimeout(() => {
-    initialTimer = null;
+  state.initialTimer = setTimeout(() => {
+    state.initialTimer = null;
     void runScheduledTick();
   }, 5_000);
-  initialTimer.unref();
-  schedulerTimer = setInterval(() => {
+  state.initialTimer.unref();
+  state.schedulerTimer = setInterval(() => {
     void runScheduledTick();
   }, SCHEDULER_CHECK_INTERVAL_MS);
-  schedulerTimer.unref();
+  state.schedulerTimer.unref();
 }
 
 export async function stopCatalogueSync(): Promise<void> {
-  if (initialTimer) {
-    clearTimeout(initialTimer);
-    initialTimer = null;
+  const state = getSyncState();
+  if (state.initialTimer) {
+    clearTimeout(state.initialTimer);
+    state.initialTimer = null;
   }
-  if (schedulerTimer) {
-    clearInterval(schedulerTimer);
-    schedulerTimer = null;
+  if (state.schedulerTimer) {
+    clearInterval(state.schedulerTimer);
+    state.schedulerTimer = null;
   }
-  if (schedulerController) {
-    schedulerController.abort();
-    schedulerController = null;
+  if (state.schedulerController) {
+    state.schedulerController.abort();
+    state.schedulerController = null;
   }
-  if (inFlightSync) {
+  if (state.inFlightSync) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      inFlightSync.catch(() => {}),
+      state.inFlightSync.catch(() => {}),
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, 3_000);
         timer.unref();

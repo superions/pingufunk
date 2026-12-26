@@ -1,5 +1,6 @@
 import type { JobTransport } from "@/types/provider";
 import type { WorkerLease } from "./worker-lease";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { DEFAULT_PRODUCT_SETTINGS, DOWNLOAD_WORKER_SETTINGS } from "@/lib/settings-schema";
 
 // One fenced supervisor with independently configured transport capacities.
@@ -62,14 +63,11 @@ interface DownloadWorkerState {
   shutdownHandlersInstalled: boolean;
 }
 
-const STATE_KEY = Symbol.for("pingufunk.download-worker.v2");
-const processState = globalThis as typeof globalThis & { [STATE_KEY]?: DownloadWorkerState };
-
 /** Next instrumentation and route bundles must drain the same process-local worker.
  * This shared slot is not cross-process ownership; the database lease still fences all writes.
  */
 export function getDownloadWorkerState(): DownloadWorkerState {
-  return (processState[STATE_KEY] ??= {
+  return createProcessSingleton<DownloadWorkerState>("server.downloadWorker", () => ({
     // Direct diagnostic execution still acquires the entire supervisor lease.
     semaphore: new Semaphore(1),
     processingPromise: null,
@@ -89,7 +87,7 @@ export function getDownloadWorkerState(): DownloadWorkerState {
     sourceWorkers: new Set(),
     workerLimits: defaultWorkerLimits(),
     shutdownHandlersInstalled: false,
-  });
+  }));
 }
 
 /** Durable Config key storing the global SABnzbd queue pause state (`"true"` / `"false"`). */

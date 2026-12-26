@@ -1,6 +1,6 @@
 import { applySourceAdmission, type SourceAdmission } from "@/lib/source-admission";
 import { createHash } from "node:crypto";
-import { databaseProvider, prisma } from "@/lib/db";
+import { databaseProvider, prisma, writeTransaction } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { serialSqliteEnqueue } from "@/lib/serial-enqueue";
 import { assertWritesEnabled } from "@/lib/write-gate";
@@ -84,7 +84,7 @@ async function commitEnqueueIntent(
     where: { id: { in: expired.map((row) => row.id) }, expiresAt: { lte: now } },
   });
   try {
-    const row = await prisma.$transaction(async (tx) => {
+    const row = await writeTransaction(async (tx) => {
       await applySourceAdmission(tx, admission);
       await tx.enqueueIntent.create({
         data: {

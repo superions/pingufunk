@@ -764,4 +764,20 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(hoisted.state.expiringNotified).toHaveLength(0);
   });
+
+  it("catches transient errors inside drainDemandQueue without throwing unhandled rejections", async () => {
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+    const prevHandler = hoisted.state.zdfHandler;
+    hoisted.state.zdfHandler = async () => {
+      throw new Error("Transient demand DB failure");
+    };
+    try {
+      const { drainDemandQueue, enqueueDemandEnrichment } = await import("./enrichment-worker");
+      expect(enqueueDemandEnrichment([makeMediathekItem(901)])).toBe(1);
+      await expect(drainDemandQueue()).resolves.toBeGreaterThanOrEqual(0);
+    } finally {
+      hoisted.state.zdfHandler = prevHandler;
+      warnSpy.mockRestore();
+    }
+  });
 });

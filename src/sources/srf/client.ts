@@ -10,6 +10,7 @@
 
 import { getCredentialSetting } from "@/lib/settings";
 import { registerCacheClearHook } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { createHash } from "node:crypto";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
@@ -24,8 +25,10 @@ const TOKEN_EXPIRY_BUFFER_MS = 60000;
 // Business Units
 export type SrgssrBusinessUnit = "SRF" | "RTS" | "RSI" | "RTR" | "SWI";
 
-// Token cache
-let cachedToken: { token: string; expiresAt: number; credentialHash: string } | null = null;
+// Token cache shared across Next.js server chunks.
+const srfTokenState = createProcessSingleton<{
+  cachedToken: { token: string; expiresAt: number; credentialHash: string } | null;
+}>("sources.srfToken", () => ({ cachedToken: null }));
 
 /**
  * Get API credentials from settings
@@ -57,9 +60,14 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
   const credentialHash = createHash("sha256")
     .update(JSON.stringify([credentials.consumerKey, credentials.consumerSecret]))
     .digest("hex");
-  if (cachedToken?.credentialHash !== credentialHash) cachedToken = null;
-  if (cachedToken && Date.now() < cachedToken.expiresAt - TOKEN_EXPIRY_BUFFER_MS) {
-    return cachedToken.token;
+  if (srfTokenState.cachedToken?.credentialHash !== credentialHash) {
+    srfTokenState.cachedToken = null;
+  }
+  if (
+    srfTokenState.cachedToken &&
+    Date.now() < srfTokenState.cachedToken.expiresAt - TOKEN_EXPIRY_BUFFER_MS
+  ) {
+    return srfTokenState.cachedToken.token;
   }
 
   try {
@@ -83,6 +91,7 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
     );
 
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       logger.error("SRG-SSR", `Token request failed: ${response.status}`);
       return null;
     }
@@ -105,7 +114,7 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
         : 3600;
 
     // Cache token
-    cachedToken = {
+    srfTokenState.cachedToken = {
       token,
       expiresAt: Date.now() + expiresIn * 1000,
       credentialHash,
@@ -399,7 +408,7 @@ export async function checkApiStatus(): Promise<{
  * Clear the token cache (useful for testing or after credential changes)
  */
 function clearTokenCache(): void {
-  cachedToken = null;
+  srfTokenState.cachedToken = null;
 }
 
 registerCacheClearHook(clearTokenCache);

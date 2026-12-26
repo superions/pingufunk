@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/db";
+import { prisma, writeTransaction } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
 import type { SonarrShow } from "@/inventory/sonarr-provider";
 import type { SonarrEpisodeMetadata, SonarrSeriesMetadata } from "@/metadata/sonarr-metadata";
@@ -281,7 +281,7 @@ export async function replaceSonarrSnapshot(
 ): Promise<void> {
   if (!writesEnabled()) return;
   const chunkSize = 500;
-  await prisma.$transaction(
+  await writeTransaction(
     async (tx) => {
       const keepSet = new Set([
         ...items.map((item) => item.series.tvdbId),
@@ -371,7 +371,7 @@ export async function replaceRadarrSnapshot(
   if (!writesEnabled()) return;
   const chunkSize = 500;
   const deduped = [...new Map(movies.map((movie) => [movie.tmdbId, movie])).values()];
-  await prisma.$transaction(
+  await writeTransaction(
     async (tx) => {
       await tx.arrMovie.deleteMany();
       for (let i = 0; i < deduped.length; i += chunkSize) {

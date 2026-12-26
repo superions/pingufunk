@@ -104,26 +104,29 @@ export const RUNTIME_ENV_SPEC: readonly RuntimeEnvSpecEntry[] = [
   {
     name: "PINGUFUNK_WORKER_LEASE_TTL_MS",
     category: "downloads",
-    defaultValue: "60000",
-    description: "Download worker lease TTL in milliseconds.",
+    defaultValue: "30000",
+    description:
+      "Download worker lease TTL in milliseconds (fixed 30000 in production; test-runtime override only).",
   },
   {
     name: "PINGUFUNK_WORKER_LEASE_MARGIN_MS",
     category: "downloads",
-    defaultValue: "10000",
-    description: "Lease safety margin before expiry in milliseconds.",
+    defaultValue: "5000",
+    description:
+      "Lease safety margin before expiry in milliseconds (fixed 5000 in production; test-runtime override only).",
   },
   {
     name: "PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS",
     category: "downloads",
-    defaultValue: "15000",
-    description: "Lease heartbeat renewal interval in milliseconds.",
+    defaultValue: "5000",
+    description:
+      "Lease heartbeat renewal interval in milliseconds (fixed 5000 in production; test-runtime override only).",
   },
   {
     name: "LOG_LEVEL",
     category: "logging",
     defaultValue: "info",
-    description: "Minimum log level: info, warn, or error.",
+    description: "Minimum log level: debug, info, warn, or error.",
   },
   {
     name: "LOG_FORMAT",
@@ -242,13 +245,15 @@ export function getShowsUrl(): string | undefined {
   return process.env.SHOWS_URL || undefined;
 }
 
-export type LogLevel = "info" | "warn" | "error";
+export type LogLevel = "debug" | "info" | "warn" | "error";
 type LogFormat = "pretty" | "json";
 
 export function getLogConfig(): { level: LogLevel; format: LogFormat } {
   const rawLevel = process.env.LOG_LEVEL?.trim().toLowerCase();
   const level: LogLevel =
-    rawLevel === "warn" || rawLevel === "error" || rawLevel === "info" ? rawLevel : "info";
+    rawLevel === "debug" || rawLevel === "warn" || rawLevel === "error" || rawLevel === "info"
+      ? rawLevel
+      : "info";
   const format: LogFormat =
     process.env.LOG_FORMAT?.trim().toLowerCase() === "json" ? "json" : "pretty";
   return { level, format };

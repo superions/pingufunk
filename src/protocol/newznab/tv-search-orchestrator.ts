@@ -1,5 +1,6 @@
 import { LRUCache } from "lru-cache";
 import { cacheContextEpoch } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
 import { getConfiguredLanguagePolicy, getMinDurationSeconds, getSetting } from "@/lib/settings";
@@ -58,9 +59,13 @@ interface TvSearchPageSnapshot {
   expiresAt: number;
 }
 
-const tvSearchPageSnapshots = new LRUCache<string, TvSearchPageSnapshot>({
-  max: TV_SEARCH_SNAPSHOT_MAX_ENTRIES,
-});
+const tvSearchPageSnapshots = createProcessSingleton(
+  "protocol.newznab.tvSearchPageSnapshots",
+  () =>
+    new LRUCache<string, TvSearchPageSnapshot>({
+      max: TV_SEARCH_SNAPSHOT_MAX_ENTRIES,
+    })
+);
 
 /** Invalidate short-lived TV search pagination snapshots on settings, catalogue, or inventory changes. */
 export function clearTvSearchPageSnapshots(): void {

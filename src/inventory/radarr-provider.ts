@@ -3,6 +3,7 @@ import { LRUCache } from "lru-cache";
 import { getSetting } from "@/lib/settings";
 import { externalCredential } from "@/lib/credential-settings";
 import { cacheContextEpoch, metadataCacheKey } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { RequestBudgetLike } from "@/types/budget";
@@ -55,8 +56,12 @@ export function parseRadarrMovie(payload: unknown): TmdbMovieData {
   };
 }
 
-const cache = new LRUCache<string, { value: TmdbMovieData; expiresAt: number }>({ max: 256 });
-const inventories = new LRUCache<string, { value: TmdbMovieData[]; expiresAt: number }>({ max: 4 });
+const radarrCaches = createProcessSingleton("inventory.radarrCaches", () => ({
+  cache: new LRUCache<string, { value: TmdbMovieData; expiresAt: number }>({ max: 256 }),
+  inventories: new LRUCache<string, { value: TmdbMovieData[]; expiresAt: number }>({ max: 4 }),
+}));
+const cache = radarrCaches.cache;
+const inventories = radarrCaches.inventories;
 
 export interface RadarrLibraryMovie {
   radarrId: number;

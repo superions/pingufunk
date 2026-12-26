@@ -1,20 +1,42 @@
 import path from "node:path";
-import { readBoundedProcess } from "./bounded-process";
+import { getDatabaseCacheScope } from "@/lib/database-identity";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { writesEnabled } from "@/lib/write-gate";
+import { readBoundedProcess } from "./bounded-process";
 import { getWorkerRuntimeState } from "./download-manager";
 
 interface SchemaReadiness {
   ready: boolean;
   state: "compatible" | "unavailable" | "timeout";
 }
-let cache: { expires: number; value: SchemaReadiness } | null = null;
-let pending: Promise<SchemaReadiness> | null = null;
+
+interface ReadinessState {
+  databaseScope: string;
+  cache: { expires: number; value: SchemaReadiness } | null;
+  pending: Promise<SchemaReadiness> | null;
+}
+
+function getReadinessState(): ReadinessState {
+  const scope = getDatabaseCacheScope();
+  const state = createProcessSingleton<ReadinessState>("server.runtimeReadiness", () => ({
+    databaseScope: scope,
+    cache: null,
+    pending: null,
+  }));
+  if (state.databaseScope !== scope) {
+    state.databaseScope = scope;
+    state.cache = null;
+    state.pending = null;
+  }
+  return state;
+}
 
 /** Full existing read-only schema/ledger checks run off the request's event loop. */
 export async function getSchemaReadiness(): Promise<SchemaReadiness> {
-  if (cache && cache.expires > Date.now()) return cache.value;
-  if (pending) return pending;
-  pending = readBoundedProcess(
+  const state = getReadinessState();
+  if (state.cache && state.cache.expires > Date.now()) return state.cache.value;
+  if (state.pending) return state.pending;
+  const check = readBoundedProcess(
     process.execPath,
     [path.join(process.cwd(), "scripts/check-database-schema.mjs")],
     3000
@@ -25,13 +47,16 @@ export async function getSchemaReadiness(): Promise<SchemaReadiness> {
       ready,
       state: ready ? "compatible" : result.state === "timeout" ? "timeout" : "unavailable",
     };
-    cache = { expires: Date.now() + (ready ? 10_000 : 1000), value };
+    if (state.pending === check) {
+      state.cache = { expires: Date.now() + (ready ? 10_000 : 1000), value };
+    }
     return value;
   });
+  state.pending = check;
   try {
-    return await pending;
+    return await check;
   } finally {
-    pending = null;
+    if (state.pending === check) state.pending = null;
   }
 }
 

@@ -43,9 +43,7 @@ afterEach(async () => {
   vi.doUnmock("@/sources/youtube/resolve");
   delete (globalThis as { prisma?: unknown }).prisma;
   deleteProcessSingleton("youtube.catalogueRuntime");
-  delete (globalThis as Record<symbol, unknown>)[
-    Symbol.for("pingufunk.demand-enrichment-handler.v1")
-  ];
+  deleteProcessSingleton("enrichment.demandHandler");
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();

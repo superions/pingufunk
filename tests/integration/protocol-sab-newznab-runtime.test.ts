@@ -42,7 +42,7 @@ afterEach(async () => {
       symbol,
       { processingPromise?: Promise<void> | null; recoveryTimer?: ReturnType<typeof setTimeout> }
     >
-  )[Symbol.for("pingufunk.download-worker.v2")];
+  )[Symbol.for("pingufunk.singleton.server.downloadWorker.v1")];
   if (workerState?.recoveryTimer) clearTimeout(workerState.recoveryTimer);
   if (workerState?.processingPromise) {
     await workerState.processingPromise.catch(() => {});
@@ -54,7 +54,9 @@ afterEach(async () => {
   await disconnect?.();
   disconnect = undefined;
   delete (globalThis as { prisma?: unknown }).prisma;
-  delete (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.download-worker.v2")];
+  delete (globalThis as Record<symbol, unknown>)[
+    Symbol.for("pingufunk.singleton.server.downloadWorker.v1")
+  ];
   delete process.env.PINGUFUNK_API_KEY;
   delete process.env.PINGUFUNK_API_KEY_FILE;
   delete process.env.PINGUFUNK_PUBLIC_URL;
@@ -895,7 +897,9 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       await disconnect?.();
       disconnect = undefined;
       delete (globalThis as { prisma?: unknown }).prisma;
-      delete (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.download-worker.v2")];
+      delete (globalThis as Record<symbol, unknown>)[
+        Symbol.for("pingufunk.singleton.server.downloadWorker.v1")
+      ];
       vi.resetModules();
 
       // Re-open in read-only mode (PINGUFUNK_WRITES_ENABLED=0, no worker boot): pause state still visible
@@ -923,7 +927,9 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
 
       // Re-enable writes with a fresh unhydrated worker state: neither startDownloadProcessing()
       // nor per-item resume may start the queued job while globally paused
-      delete (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.download-worker.v2")];
+      delete (globalThis as Record<symbol, unknown>)[
+        Symbol.for("pingufunk.singleton.server.downloadWorker.v1")
+      ];
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       vi.resetModules();
       const { prisma: prismaRestarted } = await import("@/lib/db");

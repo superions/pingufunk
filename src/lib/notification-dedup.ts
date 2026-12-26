@@ -1,4 +1,5 @@
 import { prisma } from "./db";
+import { createProcessSingleton } from "./process-singleton";
 
 const SENT_DEDUP_CONFIG_KEY = "internal.notifications.sent";
 const SENT_DEDUP_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -32,7 +33,9 @@ function trimSentMap(entries: Record<string, number>): Record<string, number> {
   return Object.fromEntries(pairs.slice(0, SENT_DEDUP_MAX_ENTRIES));
 }
 
-let sentMapWriteChain: Promise<void> = Promise.resolve();
+const dedupState = createProcessSingleton("notifications.sentWriteChain", () => ({
+  writeChain: Promise.resolve(),
+}));
 
 export async function loadSentNotificationMap(nowMs: number): Promise<Record<string, number>> {
   const row = await prisma.config.findUnique({
@@ -50,7 +53,7 @@ export async function mergeSentNotificationKeys(
   additions: Record<string, number>,
   nowMs: number
 ): Promise<void> {
-  const run = sentMapWriteChain.then(async () => {
+  const run = dedupState.writeChain.then(async () => {
     const latest = await loadSentNotificationMap(nowMs);
     const serialized = JSON.stringify(trimSentMap({ ...latest, ...additions }));
     await prisma.config.upsert({
@@ -59,6 +62,6 @@ export async function mergeSentNotificationKeys(
       create: { key: SENT_DEDUP_CONFIG_KEY, value: serialized },
     });
   });
-  sentMapWriteChain = run.catch(() => {});
+  dedupState.writeChain = run.catch(() => {});
   await run;
 }

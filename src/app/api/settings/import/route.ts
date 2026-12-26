@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
-import { prisma } from "@/lib/db";
+import { prisma, writeTransaction } from "@/lib/db";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { writesEnabled } from "@/lib/write-gate";
 import { clearSettingsCache } from "@/lib/settings";
@@ -89,7 +89,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       );
     }
 
-    await prisma.$transaction(async (tx) => {
+    await writeTransaction(async (tx) => {
       for (const [key, value] of Object.entries(validated.data.settings)) {
         if (value === undefined) continue;
         await tx.config.upsert({

@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { prisma, databaseProvider } from "@/lib/db";
+import { prisma, databaseProvider, writeTransaction } from "@/lib/db";
 import { getDownloadPathMapping, getDownloadTempPath } from "@/lib/env";
 import { applySourceAdmission } from "@/lib/source-admission";
 import { serialSqliteEnqueue } from "@/lib/serial-enqueue";
@@ -78,14 +78,12 @@ export async function addToQueue(
             // A statement result after reconnect is not a durable admission
             // receipt. Like typed/keyed jobs, legacy PG jobs acknowledge COMMIT
             // before returning their UUID or waking either source worker.
-            await prisma.$prepareMutation();
-            return prisma.$transaction((tx) => tx.download.create({ data }));
+            return writeTransaction((tx) => tx.download.create({ data }));
           }
           const admission = await admit();
           const paired = isPairedProgrammeJobSpec(mediaExpectations);
-          if (paired && databaseProvider === "postgresql") await prisma.$prepareMutation();
           const persist = () =>
-            prisma.$transaction(async (tx) => {
+            writeTransaction(async (tx) => {
               if (paired && databaseProvider === "postgresql") {
                 // Native Sonarr searches both member episodes independently.
                 // Lock this complete intent, not a half-episode or a new receipt store.

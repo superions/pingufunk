@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { createProcessSingleton } from "./process-singleton";
 import {
   parseDecisionEvent,
   type DecisionEvent,
@@ -12,7 +13,6 @@ import {
 const CAPACITY = 128;
 const EVENT_CAPACITY = 64;
 const TTL_MS = 5 * 60_000;
-const DIAGNOSTICS_STATE_KEY = Symbol.for("pingufunk.decision-diagnostics-runtime.v1");
 
 interface Context {
   events: Map<string, DecisionEvent>;
@@ -31,16 +31,14 @@ interface DecisionDiagnosticsRuntimeState {
  * so route handlers and source/matching modules observe the same request diagnostic scope.
  */
 function getRuntimeState(): DecisionDiagnosticsRuntimeState {
-  const holder = globalThis as Record<PropertyKey, unknown>;
-  const existing = holder[DIAGNOSTICS_STATE_KEY] as DecisionDiagnosticsRuntimeState | undefined;
-  if (existing) return existing;
-  const created: DecisionDiagnosticsRuntimeState = {
-    scope: new AsyncLocalStorage<Context>(),
-    reports: new Map(),
-    active: 0,
-  };
-  holder[DIAGNOSTICS_STATE_KEY] = created;
-  return created;
+  return createProcessSingleton<DecisionDiagnosticsRuntimeState>(
+    "diagnostics.decisionRuntime",
+    () => ({
+      scope: new AsyncLocalStorage<Context>(),
+      reports: new Map(),
+      active: 0,
+    })
+  );
 }
 
 /** Aggregate bounded categorical facts in this request only, never a private search string. */

@@ -1,7 +1,7 @@
 import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/protocol/newznab/mediathek";
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
-import { prisma } from "@/lib/db";
+import { prisma, writeTransaction } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { getUiAuthStatus } from "@/lib/ui-auth";
@@ -260,7 +260,7 @@ export const POST = withApiHandler(
       // Sequential statements in one transaction: a later failure cannot leave a
       // partially persisted policy. Return the actual rows, not submitted inputs.
       const confirmed = entries.length
-        ? await prisma.$transaction(async (tx) => {
+        ? await writeTransaction(async (tx) => {
             const rows: [string, string][] = [];
             for (const [key, value] of entries) {
               const row = await tx.config.upsert({

@@ -27,32 +27,34 @@ const MUTATIONS = new Set([
   "delete",
   "deleteMany",
 ]);
-let firstSuccessfulApplicationMutationLogged = false;
-let checkpointPersisted = false;
-let checkpointPending: Promise<void> | null = null;
+interface PrismaCheckpointState {
+  firstSuccessfulApplicationMutationLogged: boolean;
+  checkpointPersisted: boolean;
+  checkpointPending: Promise<void> | null;
+}
 
-function createClient() {
+function createClient(checkpoint: PrismaCheckpointState) {
   const pg = config.provider === "postgresql" ? createPostgresqlClient({ url: config.url }) : null;
   // Only shared application models are exposed. Generated DMMF parity and
   // real CRUD tests protect this structural boundary; the PG checkpoint stays
   // private to its owner and cannot be called against SQLite.
   const base = pg ? (pg as unknown as SqliteClient) : createSqliteClient({ url: config.url });
   async function ensureFirstWriteCheckpoint(): Promise<void> {
-    if (!pg || checkpointPersisted) return;
-    if (!checkpointPending) {
+    if (!pg || checkpoint.checkpointPersisted) return;
+    if (!checkpoint.checkpointPending) {
       // This independent transaction commits before the model operation. A
       // failed or rolled-back operation may leave an early marker, never a late
       // one. Reject the write if PostgreSQL cannot durably record the boundary.
-      checkpointPending = pg.migrationCheckpoint
+      checkpoint.checkpointPending = pg.migrationCheckpoint
         .createMany({ data: [{ key: "first_application_write" }], skipDuplicates: true })
         .then(() => {
-          checkpointPersisted = true;
+          checkpoint.checkpointPersisted = true;
         })
         .finally(() => {
-          checkpointPending = null;
+          checkpoint.checkpointPending = null;
         });
     }
-    await checkpointPending;
+    await checkpoint.checkpointPending;
   }
   return base.$extends({
     client: {
@@ -82,8 +84,8 @@ function createClient() {
           assertWritesEnabled();
           await ensureFirstWriteCheckpoint();
           const result = await query(args);
-          if (pg && !firstSuccessfulApplicationMutationLogged) {
-            firstSuccessfulApplicationMutationLogged = true;
+          if (pg && !checkpoint.firstSuccessfulApplicationMutationLogged) {
+            checkpoint.firstSuccessfulApplicationMutationLogged = true;
             // Conservative boundary: a statement inside a later-rolled-back
             // transaction may still log, never the reverse. No row data leaks.
             logger.warn(
@@ -101,24 +103,52 @@ function createClient() {
 const globalForPrisma = globalThis as unknown as {
   prisma: ReturnType<typeof createClient> | undefined;
   prismaIdentity?: string;
+  prismaCheckpointState?: PrismaCheckpointState;
 };
 
 const identity = hashDatabaseConfig(config);
-// HMR must not reuse a connection to the previous provider or database.
+// Separate Next.js server chunks and dev HMR must never reuse a connection to
+// a different provider or database.
 if (globalForPrisma.prisma && globalForPrisma.prismaIdentity !== identity)
   throw new Error("Database configuration changed; restart the application");
 
 const createdFreshClient = !globalForPrisma.prisma;
-export const prisma = globalForPrisma.prisma ?? createClient();
+const checkpointState: PrismaCheckpointState =
+  !createdFreshClient && globalForPrisma.prismaCheckpointState
+    ? globalForPrisma.prismaCheckpointState
+    : {
+        firstSuccessfulApplicationMutationLogged: false,
+        checkpointPersisted: false,
+        checkpointPending: null,
+      };
 
-if (process.env.NODE_ENV !== "production") {
-  globalForPrisma.prisma = prisma;
-  globalForPrisma.prismaIdentity = identity;
-  if (createdFreshClient) {
-    // Invalidate DB-backed process singletons when a test resets `globalThis.prisma`
-    // and re-imports `@/lib/db` against the same PostgreSQL schema URL.
-    bumpDatabaseRuntimeGeneration();
-  }
+export const prisma = globalForPrisma.prisma ?? createClient(checkpointState);
+
+// Always share one PrismaClient/pool across Turbopack production chunks
+// (`instrumentation.js` and API route bundles) as well as dev HMR.
+globalForPrisma.prisma = prisma;
+globalForPrisma.prismaIdentity = identity;
+globalForPrisma.prismaCheckpointState = checkpointState;
+
+if (process.env.NODE_ENV !== "production" && createdFreshClient) {
+  // Invalidate DB-backed process singletons when a test resets `globalThis.prisma`
+  // and re-imports `@/lib/db` against the same PostgreSQL schema URL.
+  bumpDatabaseRuntimeGeneration();
+}
+
+export type PrismaWriteTransactionClient = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/**
+ * Run an interactive write transaction after preparing the write gate and PostgreSQL
+ * first-write checkpoint outside the transaction to prevent pool deadlocks under
+ * `connection_limit=1` or concurrent startup writes.
+ */
+export async function writeTransaction<T>(
+  fn: (tx: PrismaWriteTransactionClient) => Promise<T>,
+  options?: Parameters<typeof prisma.$transaction>[1]
+): Promise<T> {
+  await prisma.$prepareMutation();
+  return prisma.$transaction(fn, options);
 }
 
 /** Provider-specific size queries stay out of the shared route contract. */

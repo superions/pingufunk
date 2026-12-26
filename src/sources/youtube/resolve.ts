@@ -16,6 +16,7 @@ import type { SourceSubtitleTrack } from "../types";
 export class YoutubeResolutionError extends Error {
   constructor() {
     super("YouTube media identity, rendition or audio is unconfirmed");
+    this.name = "YoutubeResolutionError";
   }
 }
 const format = z.object({

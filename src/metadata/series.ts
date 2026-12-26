@@ -1,5 +1,5 @@
 import { LRUCache } from "lru-cache";
-import { prisma } from "@/lib/db";
+import { prisma, writeTransaction } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL, metadataCacheKey } from "@/lib/cache";
 import { getCredentialSetting } from "@/lib/settings";
@@ -77,7 +77,7 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
   const languageSlug = data.episodeNameLanguage === "de" ? "tmdb:de" : null;
   try {
-    await prisma.$transaction(
+    await writeTransaction(
       async (tx) => {
         await tx.tvdbSeries.upsert({
           where: { id: data.id },

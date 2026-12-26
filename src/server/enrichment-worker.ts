@@ -1,5 +1,6 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import {
   getWebhookConfig,
   notifyExpiringSoonItems,
@@ -81,17 +82,12 @@ interface EnrichmentWorkerRuntimeState {
   lastError: string | null;
 }
 
-const WORKER_STATE_KEY = Symbol.for("pingufunk.enrichment-worker-state.v1");
-const workerGlobal = globalThis as typeof globalThis & {
-  [WORKER_STATE_KEY]?: EnrichmentWorkerRuntimeState;
-};
-
 /**
  * Process-wide singleton state shared across Next.js server chunks so `instrumentation.ts`
  * and `/api/system` always observe the same worker status and demand queue.
  */
 function getWorkerState(): EnrichmentWorkerRuntimeState {
-  return (workerGlobal[WORKER_STATE_KEY] ??= {
+  return createProcessSingleton<EnrichmentWorkerRuntimeState>("server.enrichmentWorker", () => ({
     demandQueue: new Map<string, ApiResultItem>(),
     demandTimer: null,
     periodicTimer: null,
@@ -106,7 +102,7 @@ function getWorkerState(): EnrichmentWorkerRuntimeState {
     lastWarmCandidateCount: 0,
     lastWarmEnrichedCount: 0,
     lastError: null,
-  });
+  }));
 }
 
 function primaryUrl(item: ApiResultItem): string {
@@ -175,7 +171,11 @@ function scheduleDemandDrain(): void {
   if (state.demandTimer || !state.workerController || state.workerController.signal.aborted) return;
   state.demandTimer = setTimeout(() => {
     state.demandTimer = null;
-    void drainDemandQueue();
+    void drainDemandQueue().catch((error) => {
+      logger.warn("EnrichmentWorker", "Scheduled demand enrichment drain failed", {
+        ...describeError(error),
+      });
+    });
   }, DEMAND_FLUSH_DELAY_MS);
   state.demandTimer.unref();
 }
@@ -211,23 +211,30 @@ export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
   if (effectiveSignal?.aborted) return 0;
   if (state.drainInFlight) return state.drainInFlight;
   const run = (async () => {
-    const batch = [...state.demandQueue.values()].slice(0, MAX_DEMAND_BATCH_SIZE);
-    for (const item of batch) {
-      const url = primaryUrl(item);
-      if (url) state.demandQueue.delete(urlIdentityHash(url));
+    try {
+      const batch = [...state.demandQueue.values()].slice(0, MAX_DEMAND_BATCH_SIZE);
+      for (const item of batch) {
+        const url = primaryUrl(item);
+        if (url) state.demandQueue.delete(urlIdentityHash(url));
+      }
+      const stored = await getStoredEnrichments(batch.map(primaryUrl).filter(Boolean));
+      const pending = batch.filter((item) => {
+        const url = primaryUrl(item);
+        if (!url) return false;
+        const row = stored.get(urlIdentityHash(url));
+        return !isStoredEnrichmentSettled(item, row, url);
+      });
+      const processed =
+        pending.length > 0
+          ? (await enrichItemsInPartitionedChunks(pending, effectiveSignal)).processed
+          : 0;
+      return processed;
+    } catch (error) {
+      logger.warn("EnrichmentWorker", "Demand enrichment drain failed", {
+        ...describeError(error),
+      });
+      return 0;
     }
-    const stored = await getStoredEnrichments(batch.map(primaryUrl).filter(Boolean));
-    const pending = batch.filter((item) => {
-      const url = primaryUrl(item);
-      if (!url) return false;
-      const row = stored.get(urlIdentityHash(url));
-      return !isStoredEnrichmentSettled(item, row, url);
-    });
-    const processed =
-      pending.length > 0
-        ? (await enrichItemsInPartitionedChunks(pending, effectiveSignal)).processed
-        : 0;
-    return processed;
   })().finally(() => {
     if (state.drainInFlight === run) state.drainInFlight = null;
     if (state.demandQueue.size > 0 && !effectiveSignal?.aborted) scheduleDemandDrain();

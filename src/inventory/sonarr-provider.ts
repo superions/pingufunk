@@ -4,6 +4,7 @@ import { getSetting } from "@/lib/settings";
 import { externalCredential } from "@/lib/credential-settings";
 import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cache";
 import { getDatabaseIdentity } from "@/lib/database-identity";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
@@ -20,7 +21,10 @@ import {
 export { mergeSonarrShow, SonarrUnavailableError, type SonarrShow };
 
 // Fixed provider freshness is independent of the general TVDB/TMDB TTL setting.
-const metadata = new LRUCache<string, { value: unknown; expiresAt: number }>({ max: 256 });
+const metadata = createProcessSingleton(
+  "inventory.sonarrMetadata",
+  () => new LRUCache<string, { value: unknown; expiresAt: number }>({ max: 256 })
+);
 const METADATA_TTL_MS = 600_000;
 
 /** Capture settings and credentials once; a disabled integration does no HTTP or secret I/O. */

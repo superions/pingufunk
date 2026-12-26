@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
+import { logger } from "@/lib/logger";
 import type { ApiResultItem } from "@/types";
 import { ardSource, ardEdition, getArdSource } from "./ard";
 import {
@@ -1151,4 +1152,80 @@ it("keeps client-safe SOURCE_MODULE_DISPLAY_NAMES in 1:1 parity with built-in So
   }
   expect(enriched.get(nullItem)).toEqual([nullItem]);
   expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("handles deterministic YoutubeResolutionError with negative cooldown and without warn log spam", async () => {
+  const { YoutubeResolutionError } = await import("./youtube/resolve");
+  const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
+  const debugSpy = vi.spyOn(logger, "debug").mockImplementation(() => undefined);
+  try {
+    const failingYoutubeModule: SourceModule = {
+      id: "youtube",
+      displayName: "YouTube",
+      name: "YouTube",
+      description: "Test YouTube module",
+      supportsStreaming: true,
+      enrichmentProfile: DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE,
+      enabledSettingKey: "provider.youtube.enabled",
+      providerCard: {
+        id: "youtube",
+        name: "YouTube",
+        country: "DE",
+        capabilities: {
+          supportsHls: false,
+          supportsDirectDownload: true,
+          requiresProxy: false,
+          hasOfficialApi: false,
+        },
+      },
+      matches: (item) => item.sourceProviderId === "youtube" || Boolean(item.sourceRef),
+      async enrich() {
+        throw new YoutubeResolutionError();
+      },
+      async isEnabled() {
+        return true;
+      },
+      async getStatus() {
+        return { enabled: true, healthy: true };
+      },
+    };
+    const ytItem = makeItem({
+      channel: "YouTube",
+      sourceProviderId: "youtube",
+      url_website: "https://www.youtube.com/watch?v=unconf00001",
+      url_video: "",
+      url_video_hd: "",
+      url_video_low: "",
+      sourceRef: {
+        version: 1,
+        family: "youtube",
+        videoId: "unconf00001",
+        channelId: "UC" + "z".repeat(22),
+        mappingRevision: "b".repeat(64),
+        programme: { kind: "movie", targetId: 99 },
+        originalTitle: "Unconfirmed Video",
+      },
+    });
+
+    const map = await enrichSourceAudio([ytItem], new HttpRequestBudget(8, 10_000), {
+      modules: [failingYoutubeModule],
+    });
+    expect(map.get(ytItem)).toEqual([ytItem]);
+    expect(isInNegativeCooldown(urlIdentityHash(ytItem.url_website))).toBe(true);
+    expect(
+      warnSpy.mock.calls.some((call) => call[1] === "Isolated source enrichment failure")
+    ).toBe(false);
+    expect(debugSpy).toHaveBeenCalledWith(
+      "Sources",
+      "YouTube media unconfirmed during enrichment",
+      expect.objectContaining({
+        sourceModule: "youtube",
+        videoId: "unconf00001",
+        errorName: "YoutubeResolutionError",
+      })
+    );
+  } finally {
+    warnSpy.mockRestore();
+    debugSpy.mockRestore();
+  }
 });

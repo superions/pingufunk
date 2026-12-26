@@ -124,6 +124,7 @@ export function describeError(error: unknown): SafeErrorSummary {
 }
 
 const LEVEL_RANK: Record<LogLevel, number> = {
+  debug: -1,
   info: 0,
   warn: 1,
   error: 2,
@@ -162,6 +163,9 @@ function emit(level: LogLevel, scope: string, message: string, context?: LogCont
 }
 
 export const logger = {
+  debug(scope: string, message: string, context?: LogContext): void {
+    emit("debug", scope, message, context);
+  },
   info(scope: string, message: string, context?: LogContext): void {
     emit("info", scope, message, context);
   },

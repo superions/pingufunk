@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { prisma } from "@/lib/db";
+import { prisma, writeTransaction } from "@/lib/db";
 import { getDownloadPathMapping } from "@/lib/env";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { emitQueueUpdated } from "@/lib/live-events";
@@ -247,7 +247,7 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
   // A failed insertion must not discard the old history entry; a new ID owns
   // the retry so its temp and completed paths cannot collide with the old job.
   const newId = randomUUID();
-  await prisma.$transaction(async (tx) => {
+  await writeTransaction(async (tx) => {
     await tx.download.create({
       data: {
         id: newId,

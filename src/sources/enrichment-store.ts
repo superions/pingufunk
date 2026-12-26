@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { registerCacheClearHook } from "@/lib/cache";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { logger } from "@/lib/logger";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/youtube-source";
 import {
@@ -16,19 +17,16 @@ const DEFAULT_ENRICHMENT_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 const UNAVAILABLE_ENRICHMENT_TTL_SECONDS = 900; // 15 minutes negative cache
 const MIN_ENRICHMENT_TTL_SECONDS = 60;
 const NEGATIVE_COOLDOWN_MS = 60_000;
-const NEGATIVE_COOLDOWNS_KEY = Symbol.for("pingufunk.enrichment-negative-cooldowns.v1");
 
 /**
  * Share negative cooldowns across Next.js Turbopack server bundles via `globalThis` so
  * `DELETE /api/cache?scope=enrichment` clears cooldowns visible to search routes & workers.
  */
 function getNegativeCooldowns(): Map<string, number> {
-  const holder = globalThis as Record<PropertyKey, unknown>;
-  const existing = holder[NEGATIVE_COOLDOWNS_KEY] as Map<string, number> | undefined;
-  if (existing) return existing;
-  const created = new Map<string, number>();
-  holder[NEGATIVE_COOLDOWNS_KEY] = created;
-  return created;
+  return createProcessSingleton(
+    "sources.enrichmentNegativeCooldowns",
+    () => new Map<string, number>()
+  );
 }
 
 export function clearEnrichmentMemoryState(): void {
