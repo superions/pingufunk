@@ -5,8 +5,9 @@ import { randomUUID } from "node:crypto";
 import { logger } from "@/lib/logger";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
-  extractSearchTokens,
-  matchesCatalogueQueries,
+  filterMatchedCatalogueEntries,
+  normalizeCatalogueInputEntry,
+  resolveSearchWindow,
   resolveSortColumn,
   type CatalogueDiffResult,
   type CatalogueDownloadMetadata,
@@ -18,135 +19,20 @@ import {
   type CatalogueStore,
   type CatalogueSyncMeta,
 } from "./types";
+import {
+  buildFtsMatchExpression,
+  buildSqliteFilterConditions,
+  EMPTY_SYNC_STATE,
+  initCatalogueSchema,
+  mapSqliteRow,
+  readSqliteSyncState,
+  removeDbFiles,
+  toSqliteItemParams,
+  upsertSqliteSyncState,
+  type SqliteSyncStateRow,
+} from "./store-sqlite-schema";
 
 const BATCH_SIZE = 2_000;
-const SYNC_KEY = "filmliste";
-
-function initCatalogueSchema(db: DatabaseSync): void {
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
-    PRAGMA temp_store = MEMORY;
-    PRAGMA busy_timeout = 5000;
-
-    CREATE TABLE IF NOT EXISTS items (
-      id TEXT PRIMARY KEY NOT NULL,
-      channel TEXT NOT NULL,
-      topic TEXT NOT NULL,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL DEFAULT '',
-      duration INTEGER NOT NULL DEFAULT 0,
-      size INTEGER NOT NULL DEFAULT 0,
-      broadcast_at INTEGER NOT NULL DEFAULT 0,
-      catalogue_updated_at INTEGER NOT NULL DEFAULT 0,
-      url_website TEXT NOT NULL DEFAULT '',
-      url_video TEXT NOT NULL DEFAULT '',
-      url_video_hd TEXT NOT NULL DEFAULT '',
-      url_video_low TEXT NOT NULL DEFAULT '',
-      url_subtitle TEXT NOT NULL DEFAULT '',
-      is_new INTEGER NOT NULL DEFAULT 0
-    );
-
-    CREATE INDEX IF NOT EXISTS items_channel_topic_idx ON items(channel, topic);
-    CREATE INDEX IF NOT EXISTS items_broadcast_at_idx ON items(broadcast_at);
-    CREATE INDEX IF NOT EXISTS items_catalogue_updated_at_idx ON items(catalogue_updated_at);
-
-    CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
-      title,
-      topic,
-      channel,
-      content='items',
-      content_rowid='rowid',
-      tokenize='unicode61 remove_diacritics 2'
-    );
-
-    CREATE TABLE IF NOT EXISTS sync_state (
-      key TEXT PRIMARY KEY NOT NULL,
-      item_count INTEGER NOT NULL DEFAULT 0,
-      last_full_sync_at TEXT,
-      last_diff_sync_at TEXT,
-      full_etag TEXT,
-      full_last_modified TEXT,
-      diff_etag TEXT,
-      diff_last_modified TEXT,
-      last_error TEXT,
-      updated_at TEXT NOT NULL
-    );
-  `);
-
-  // Upgrade existing SQLite catalogue files created with `remove_diacritics 0` so
-  // ASCII-stripped German umlaut queries match with SQLite/PostgreSQL parity.
-  const ftsMeta = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items_fts'")
-    .get() as { sql?: string } | undefined;
-  if (ftsMeta?.sql && !ftsMeta.sql.includes("remove_diacritics 2")) {
-    db.exec(`
-      DROP TABLE items_fts;
-      CREATE VIRTUAL TABLE items_fts USING fts5(
-        title,
-        topic,
-        channel,
-        content='items',
-        content_rowid='rowid',
-        tokenize='unicode61 remove_diacritics 2'
-      );
-      INSERT INTO items_fts(items_fts) VALUES('rebuild');
-    `);
-  }
-}
-
-function removeDbFiles(filePath: string): void {
-  for (const suffix of ["", "-wal", "-shm"]) {
-    try {
-      rmSync(`${filePath}${suffix}`, { force: true });
-    } catch {
-      /* Ignore missing sidecars. */
-    }
-  }
-}
-
-function mapSqliteRow(row: Record<string, unknown>): CatalogueEntry {
-  return {
-    id: String(row.id),
-    channel: String(row.channel),
-    topic: String(row.topic),
-    title: String(row.title),
-    description: String(row.description ?? ""),
-    duration: Number(row.duration ?? 0),
-    size: Number(row.size ?? 0),
-    broadcastAt: Number(row.broadcast_at ?? 0),
-    catalogueUpdatedAt: Number(row.catalogue_updated_at ?? 0),
-    urlWebsite: String(row.url_website ?? ""),
-    urlVideo: String(row.url_video ?? ""),
-    urlVideoHd: String(row.url_video_hd ?? ""),
-    urlVideoLow: String(row.url_video_low ?? ""),
-    urlSubtitle: String(row.url_subtitle ?? ""),
-    isNew: Boolean(row.is_new),
-  };
-}
-
-function buildFtsMatchExpression(queries: CatalogueSearchQuery["queries"]): string | null {
-  const tokenGroups: string[] = [];
-  for (const clause of queries) {
-    const raw = clause.query.trim();
-    if (!raw) continue;
-    const tokens = extractSearchTokens(raw);
-    if (tokens.length === 0) continue;
-    const fields = clause.fields.filter((f) => ["title", "topic", "channel"].includes(f));
-    const quoted = tokens.map((token) => `"${token.replaceAll('"', '""')}"*`);
-    if (fields.length === 1) {
-      tokenGroups.push(`(${quoted.map((q) => `${fields[0]}:${q}`).join(" AND ")})`);
-    } else if (fields.length > 1 && fields.length < 3) {
-      const perField = fields.map(
-        (field) => `(${quoted.map((q) => `${field}:${q}`).join(" AND ")})`
-      );
-      tokenGroups.push(`(${perField.join(" OR ")})`);
-    } else {
-      tokenGroups.push(`(${quoted.join(" AND ")})`);
-    }
-  }
-  return tokenGroups.length > 0 ? tokenGroups.join(" AND ") : null;
-}
 
 /**
  * Separate reconstructible SQLite catalogue (WAL + FTS5) kept beside the main DB so
@@ -162,18 +48,21 @@ export class SqliteCatalogueStore implements CatalogueStore {
     this.filePath = filePath;
   }
 
+  private closeCurrentHandle(): void {
+    if (!this.db) return;
+    try {
+      this.db.close();
+    } catch {
+      /* Ignore close errors on handle reset or shutdown. */
+    }
+    this.db = null;
+    this.dbReadOnly = false;
+  }
+
   private ensureOpen(): DatabaseSync {
     if (this.db && !this.dbReadOnly) return this.db;
     assertWritesEnabled();
-    if (this.db && this.dbReadOnly) {
-      try {
-        this.db.close();
-      } catch {
-        /* Ignore close errors when upgrading from read-only handle. */
-      }
-      this.db = null;
-      this.dbReadOnly = false;
-    }
+    if (this.db && this.dbReadOnly) this.closeCurrentHandle();
     mkdirSync(path.dirname(this.filePath), { recursive: true });
     try {
       const db = new DatabaseSync(this.filePath);
@@ -217,51 +106,18 @@ export class SqliteCatalogueStore implements CatalogueStore {
     return this.ensureOpen();
   }
 
-  private async readCurrentSyncState(): Promise<{
-    lastFullSyncAt: string | null;
-    lastDiffSyncAt: string | null;
-    fullEtag: string | null;
-    fullLastModified: string | null;
-    diffEtag: string | null;
-    diffLastModified: string | null;
-  }> {
-    if (!existsSync(this.filePath)) {
-      return {
-        lastFullSyncAt: null,
-        lastDiffSyncAt: null,
-        fullEtag: null,
-        fullLastModified: null,
-        diffEtag: null,
-        diffLastModified: null,
-      };
-    }
+  private readCurrentSyncState(): SqliteSyncStateRow {
+    if (!existsSync(this.filePath)) return { ...EMPTY_SYNC_STATE };
     try {
-      const db = this.ensureOpen();
-      const row = db
-        .prepare(
-          "SELECT last_full_sync_at, last_diff_sync_at, full_etag, full_last_modified, diff_etag, diff_last_modified FROM sync_state WHERE key = ?"
-        )
-        .get(SYNC_KEY) as Record<string, unknown> | undefined;
-      return {
-        lastFullSyncAt: typeof row?.last_full_sync_at === "string" ? row.last_full_sync_at : null,
-        lastDiffSyncAt: typeof row?.last_diff_sync_at === "string" ? row.last_diff_sync_at : null,
-        fullEtag: typeof row?.full_etag === "string" ? row.full_etag : null,
-        fullLastModified:
-          typeof row?.full_last_modified === "string" ? row.full_last_modified : null,
-        diffEtag: typeof row?.diff_etag === "string" ? row.diff_etag : null,
-        diffLastModified:
-          typeof row?.diff_last_modified === "string" ? row.diff_last_modified : null,
-      };
+      return readSqliteSyncState(this.ensureOpen());
     } catch {
-      return {
-        lastFullSyncAt: null,
-        lastDiffSyncAt: null,
-        fullEtag: null,
-        fullLastModified: null,
-        diffEtag: null,
-        diffLastModified: null,
-      };
+      return { ...EMPTY_SYNC_STATE };
     }
+  }
+
+  private countItems(db: DatabaseSync): number {
+    const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
+    return Number(countRow.count);
   }
 
   /** Atomic file swap: build fresh SQLite + FTS5 in a sibling temp file, then rename into place. */
@@ -271,7 +127,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
   ): Promise<CatalogueReplaceResult> {
     assertWritesEnabled();
     const started = Date.now();
-    const prev = await this.readCurrentSyncState();
+    const prev = this.readCurrentSyncState();
     mkdirSync(path.dirname(this.filePath), { recursive: true });
     const tempPath = `${this.filePath}.tmp.${process.pid}.${randomUUID()}`;
     let tempDb: DatabaseSync | null = null;
@@ -292,24 +148,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
         if (batch.length === 0) return;
         tempDb!.exec("BEGIN");
         try {
-          for (const entry of batch) {
-            insertStmt.run(
-              entry.id,
-              entry.channel,
-              entry.topic,
-              entry.title,
-              entry.description,
-              entry.duration,
-              entry.size,
-              entry.broadcastAt,
-              entry.catalogueUpdatedAt,
-              entry.urlWebsite,
-              entry.urlVideo,
-              entry.urlVideoHd,
-              entry.urlVideoLow,
-              entry.urlSubtitle,
-              entry.isNew ? 1 : 0
-            );
+          for (const rawEntry of batch) {
+            insertStmt.run(...toSqliteItemParams(normalizeCatalogueInputEntry(rawEntry)));
           }
           tempDb!.exec("COMMIT");
         } catch (error) {
@@ -328,31 +168,19 @@ export class SqliteCatalogueStore implements CatalogueStore {
       // Build FTS5 index in one fast bulk pass after all rows are loaded.
       tempDb.exec("INSERT INTO items_fts(items_fts) VALUES('rebuild')");
 
-      const countRow = tempDb.prepare("SELECT COUNT(*) AS count FROM items").get() as {
-        count: number;
-      };
-      const itemCount = Number(countRow.count);
+      const itemCount = this.countItems(tempDb);
       const nowIso = (meta?.syncedAt ?? new Date()).toISOString();
-      tempDb
-        .prepare(
-          `INSERT OR REPLACE INTO sync_state (
-            key, item_count, last_full_sync_at, last_diff_sync_at,
-            full_etag, full_last_modified, diff_etag, diff_last_modified,
-            last_error, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          SYNC_KEY,
-          itemCount,
-          nowIso,
-          prev.lastDiffSyncAt,
-          meta?.etag ?? prev.fullEtag,
-          meta?.lastModified ?? prev.fullLastModified,
-          prev.diffEtag,
-          prev.diffLastModified,
-          meta?.error ?? null,
-          nowIso
-        );
+      upsertSqliteSyncState(tempDb, {
+        itemCount,
+        lastFullSyncAt: nowIso,
+        lastDiffSyncAt: prev.lastDiffSyncAt,
+        fullEtag: meta?.etag ?? prev.fullEtag,
+        fullLastModified: meta?.lastModified ?? prev.fullLastModified,
+        diffEtag: prev.diffEtag,
+        diffLastModified: prev.diffLastModified,
+        lastError: meta?.error ?? null,
+        updatedAt: nowIso,
+      });
 
       // Checkpoint WAL into the main temp file before atomic rename.
       tempDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -362,15 +190,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
         rmSync(`${tempPath}${suffix}`, { force: true });
       }
 
-      if (this.db) {
-        try {
-          this.db.close();
-        } catch {
-          /* Ignore close error during swap. */
-        }
-        this.db = null;
-        this.dbReadOnly = false;
-      }
+      this.closeCurrentHandle();
       for (const suffix of ["-wal", "-shm"]) {
         rmSync(`${this.filePath}${suffix}`, { force: true });
       }
@@ -399,7 +219,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
     assertWritesEnabled();
     const started = Date.now();
     const db = this.ensureOpen();
-    const prev = await this.readCurrentSyncState();
+    const prev = this.readCurrentSyncState();
 
     const findRowidStmt = db.prepare("SELECT rowid, title, topic, channel FROM items WHERE id = ?");
     const deleteFtsStmt = db.prepare(
@@ -437,29 +257,14 @@ export class SqliteCatalogueStore implements CatalogueStore {
       if (batch.length === 0) return;
       db.exec("BEGIN");
       try {
-        for (const entry of batch) {
+        for (const rawEntry of batch) {
+          const entry = normalizeCatalogueInputEntry(rawEntry);
           const existing = findRowidStmt.get(entry.id) as
             { rowid: number; title: string; topic: string; channel: string } | undefined;
           if (existing) {
             deleteFtsStmt.run(existing.rowid, existing.title, existing.topic, existing.channel);
           }
-          upsertStmt.run(
-            entry.id,
-            entry.channel,
-            entry.topic,
-            entry.title,
-            entry.description,
-            entry.duration,
-            entry.size,
-            entry.broadcastAt,
-            entry.catalogueUpdatedAt,
-            entry.urlWebsite,
-            entry.urlVideo,
-            entry.urlVideoHd,
-            entry.urlVideoLow,
-            entry.urlSubtitle,
-            entry.isNew ? 1 : 0
-          );
+          upsertStmt.run(...toSqliteItemParams(entry));
           const updated = findRowidStmt.get(entry.id) as { rowid: number };
           insertFtsStmt.run(updated.rowid, entry.title, entry.topic, entry.channel);
           upsertedCount++;
@@ -478,27 +283,17 @@ export class SqliteCatalogueStore implements CatalogueStore {
     }
     flush();
 
-    const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
-    const itemCount = Number(countRow.count);
+    const itemCount = this.countItems(db);
     const nowIso = (meta?.syncedAt ?? new Date()).toISOString();
-    db.prepare(
-      `INSERT OR REPLACE INTO sync_state (
-        key, item_count, last_full_sync_at, last_diff_sync_at,
-        full_etag, full_last_modified, diff_etag, diff_last_modified,
-        last_error, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      SYNC_KEY,
+    upsertSqliteSyncState(db, {
+      ...prev,
       itemCount,
-      prev.lastFullSyncAt,
-      nowIso,
-      prev.fullEtag,
-      prev.fullLastModified,
-      meta?.etag ?? prev.diffEtag,
-      meta?.lastModified ?? prev.diffLastModified,
-      meta?.error ?? null,
-      nowIso
-    );
+      lastDiffSyncAt: nowIso,
+      diffEtag: meta?.etag ?? prev.diffEtag,
+      diffLastModified: meta?.lastModified ?? prev.diffLastModified,
+      lastError: meta?.error ?? null,
+      updatedAt: nowIso,
+    });
 
     return { upsertedCount, itemCount, durationMs: Date.now() - started };
   }
@@ -506,60 +301,34 @@ export class SqliteCatalogueStore implements CatalogueStore {
   async touchSyncTimestamp(mode: "full" | "diff", syncedAt = new Date()): Promise<void> {
     assertWritesEnabled();
     const db = this.ensureOpen();
-    const prev = await this.readCurrentSyncState();
-    const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
+    const prev = this.readCurrentSyncState();
     const nowIso = syncedAt.toISOString();
-    db.prepare(
-      `INSERT OR REPLACE INTO sync_state (
-        key, item_count, last_full_sync_at, last_diff_sync_at,
-        full_etag, full_last_modified, diff_etag, diff_last_modified,
-        last_error, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      SYNC_KEY,
-      Number(countRow.count),
-      mode === "full" ? nowIso : prev.lastFullSyncAt,
-      mode === "diff" ? nowIso : prev.lastDiffSyncAt,
-      prev.fullEtag,
-      prev.fullLastModified,
-      prev.diffEtag,
-      prev.diffLastModified,
-      null,
-      nowIso
-    );
+    upsertSqliteSyncState(db, {
+      ...prev,
+      itemCount: this.countItems(db),
+      lastFullSyncAt: mode === "full" ? nowIso : prev.lastFullSyncAt,
+      lastDiffSyncAt: mode === "diff" ? nowIso : prev.lastDiffSyncAt,
+      lastError: null,
+      updatedAt: nowIso,
+    });
   }
 
   async recordSyncError(message: string): Promise<void> {
     assertWritesEnabled();
     const db = this.ensureOpen();
-    const prev = await this.readCurrentSyncState();
-    const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
-    const nowIso = new Date().toISOString();
-    db.prepare(
-      `INSERT OR REPLACE INTO sync_state (
-        key, item_count, last_full_sync_at, last_diff_sync_at,
-        full_etag, full_last_modified, diff_etag, diff_last_modified,
-        last_error, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      SYNC_KEY,
-      Number(countRow.count),
-      prev.lastFullSyncAt,
-      prev.lastDiffSyncAt,
-      prev.fullEtag,
-      prev.fullLastModified,
-      prev.diffEtag,
-      prev.diffLastModified,
-      message.slice(0, 500),
-      nowIso
-    );
+    const prev = this.readCurrentSyncState();
+    upsertSqliteSyncState(db, {
+      ...prev,
+      itemCount: this.countItems(db),
+      lastError: message.slice(0, 500),
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   async search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]> {
     const db = this.ensureOpenForRead();
     if (!db) return [];
-    const limit = Math.max(1, Math.min(query.limit ?? 100, 10_000));
-    const offset = Math.max(0, query.offset ?? 0);
+    const { limit, offset, fetchLimit } = resolveSearchWindow(query);
     const resolvedSort = resolveSortColumn(query.sortBy);
     const sortDir = query.sortOrder === "asc" ? "ASC" : "DESC";
     // Break equal full-sync `catalogue_updated_at` header timestamps by `broadcast_at` instead of SHA-256 `id`.
@@ -568,33 +337,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
         ? `i.broadcast_at ${sortDir}, i.id ASC`
         : `i.catalogue_updated_at ${sortDir}, i.broadcast_at ${sortDir}, i.id ASC`;
 
-    const conditions: string[] = [];
-    const params: Array<string | number> = [];
-
-    if (query.minDurationSeconds && query.minDurationSeconds > 0) {
-      conditions.push("i.duration >= ?");
-      params.push(query.minDurationSeconds);
-    }
-    if (query.future === false) {
-      conditions.push("i.broadcast_at <= ?");
-      params.push(Math.floor(Date.now() / 1000));
-    }
-    if (query.channels && query.channels.length > 0) {
-      conditions.push(`LOWER(i.channel) IN (${query.channels.map(() => "?").join(", ")})`);
-      params.push(...query.channels.map((c) => c.toLowerCase()));
-    }
-    if (query.excludeChannels && query.excludeChannels.length > 0) {
-      conditions.push(
-        `LOWER(i.channel) NOT IN (${query.excludeChannels.map(() => "?").join(", ")})`
-      );
-      params.push(...query.excludeChannels.map((c) => c.toLowerCase()));
-    }
-
+    const { conditions, params } = buildSqliteFilterConditions(query, "i.");
     const ftsExpr = buildFtsMatchExpression(query.queries);
-    const hasQueryTerms = query.queries.some((clause) => clause.query.trim().length > 0);
-    const fetchLimit = hasQueryTerms
-      ? Math.min(limit * 4 + offset + 200, 20_000)
-      : Math.min(limit + offset, 20_000);
     let rows: Record<string, unknown>[];
     if (ftsExpr) {
       conditions.push("items_fts MATCH ?");
@@ -620,15 +364,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
       rows = db.prepare(sql).all(...params, fetchLimit) as Record<string, unknown>[];
     }
 
-    const matched: CatalogueEntry[] = [];
-    for (const row of rows) {
-      const entry = mapSqliteRow(row);
-      if (matchesCatalogueQueries(entry, query.queries)) {
-        matched.push(entry);
-        if (matched.length >= offset + limit) break;
-      }
-    }
-    return matched.slice(offset, offset + limit);
+    return filterMatchedCatalogueEntries(rows.map(mapSqliteRow), query.queries, offset, limit);
   }
 
   async recent(options: CatalogueRecentOptions = {}): Promise<CatalogueEntry[]> {
@@ -637,27 +373,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
     const limit = Math.max(1, Math.min(options.limit ?? 500, 10_000));
     const offset = Math.max(0, options.offset ?? 0);
     const sortCol = options.sortBy === "broadcastAt" ? "broadcast_at" : "catalogue_updated_at";
-    const conditions: string[] = [];
-    const params: Array<string | number> = [];
-
-    if (options.sinceTimestamp && options.sinceTimestamp > 0) {
-      conditions.push(`${sortCol} >= ?`);
-      params.push(options.sinceTimestamp);
-    }
-    if (options.minDurationSeconds && options.minDurationSeconds > 0) {
-      conditions.push("duration >= ?");
-      params.push(options.minDurationSeconds);
-    }
-    if (options.channels && options.channels.length > 0) {
-      conditions.push(`LOWER(channel) IN (${options.channels.map(() => "?").join(", ")})`);
-      params.push(...options.channels.map((c) => c.toLowerCase()));
-    }
-    if (options.excludeChannels && options.excludeChannels.length > 0) {
-      conditions.push(
-        `LOWER(channel) NOT IN (${options.excludeChannels.map(() => "?").join(", ")})`
-      );
-      params.push(...options.excludeChannels.map((c) => c.toLowerCase()));
-    }
+    const { conditions, params } = buildSqliteFilterConditions({ ...options, sortCol });
 
     const orderByClause =
       options.sortBy === "broadcastAt"
@@ -679,7 +395,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
     const bare = videoUrl.split("#", 1)[0];
     const row = db
       .prepare(
-        "SELECT url_subtitle, channel, broadcast_at FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END LIMIT 1"
+        "SELECT url_subtitle, channel, broadcast_at FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END, broadcast_at DESC, id ASC LIMIT 1"
       )
       .get(bare, bare, bare) as
       { url_subtitle?: string; channel?: string; broadcast_at?: number } | undefined;
@@ -702,50 +418,16 @@ export class SqliteCatalogueStore implements CatalogueStore {
   async status(): Promise<CatalogueStatus> {
     const db = this.ensureOpenForRead();
     if (!db) {
-      return {
-        backend: "sqlite",
-        itemCount: 0,
-        lastFullSyncAt: null,
-        lastDiffSyncAt: null,
-        fullEtag: null,
-        fullLastModified: null,
-        diffEtag: null,
-        diffLastModified: null,
-        lastError: null,
-        updatedAt: null,
-      };
+      return { backend: "sqlite", itemCount: 0, ...EMPTY_SYNC_STATE };
     }
-    const countRow = db.prepare("SELECT COUNT(*) AS count FROM items").get() as { count: number };
-    const state = db
-      .prepare(
-        "SELECT last_full_sync_at, last_diff_sync_at, full_etag, full_last_modified, diff_etag, diff_last_modified, last_error, updated_at FROM sync_state WHERE key = ?"
-      )
-      .get(SYNC_KEY) as Record<string, unknown> | undefined;
     return {
       backend: "sqlite",
-      itemCount: Number(countRow.count),
-      lastFullSyncAt: typeof state?.last_full_sync_at === "string" ? state.last_full_sync_at : null,
-      lastDiffSyncAt: typeof state?.last_diff_sync_at === "string" ? state.last_diff_sync_at : null,
-      fullEtag: typeof state?.full_etag === "string" ? state.full_etag : null,
-      fullLastModified:
-        typeof state?.full_last_modified === "string" ? state.full_last_modified : null,
-      diffEtag: typeof state?.diff_etag === "string" ? state.diff_etag : null,
-      diffLastModified:
-        typeof state?.diff_last_modified === "string" ? state.diff_last_modified : null,
-      lastError: typeof state?.last_error === "string" ? state.last_error : null,
-      updatedAt: typeof state?.updated_at === "string" ? state.updated_at : null,
+      itemCount: this.countItems(db),
+      ...readSqliteSyncState(db),
     };
   }
 
   async close(): Promise<void> {
-    if (this.db) {
-      try {
-        this.db.close();
-      } catch {
-        /* Ignore close errors on shutdown. */
-      }
-      this.db = null;
-      this.dbReadOnly = false;
-    }
+    this.closeCurrentHandle();
   }
 }

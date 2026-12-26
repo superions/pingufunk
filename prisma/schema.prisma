@@ -224,6 +224,9 @@ model CatalogueItem {
   @@index([channel, topic])
   @@index([broadcastAt])
   @@index([catalogueUpdatedAt])
+  @@index([urlVideoHd])
+  @@index([urlVideo])
+  @@index([urlVideoLow])
 }
 
 // PostgreSQL-only local catalogue sync metadata.

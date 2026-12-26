@@ -938,7 +938,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         )
       ).toEqual(["Clean Survivor"]);
 
-      // Regression: out-of-INT4 epoch/duration, non-finite size, and NUL bytes never fail PG upsert (22003 / 22021)
+      // E1.1 parity: out-of-INT4 epoch/duration, non-finite size, and NUL bytes normalize identically on SQLite + PG
       const boundaryBase = {
         ...survivorBase,
         topic: "BoundaryTopic",
@@ -958,15 +958,115 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         queries: [{ fields: ["topic"], query: "BoundaryTopic" }],
       });
       expect(boundaryRows).toHaveLength(1);
+      expect(boundaryRows[0]).toMatchObject({
+        title: "PG SafeTitle",
+        description: "CleanDesc",
+        duration: 2_147_483_647,
+        size: 0,
+        broadcastAt: 0,
+        catalogueUpdatedAt: 0,
+      });
+
+      // E1.1 parity: field-scoped `topic` search survives >fetchLimit title-only noise, and
+      // findDownloadMetadataByVideoUrl deterministically prefers subtitles + newest broadcastAt via video URL indexes.
+      const sharedVideoUrl = "https://cdn.example.invalid/shared-lookup-1080.mp4";
+      const scopedRows: CatalogueEntry[] = [
+        ...Array.from({ length: 240 }, (_, idx) => {
+          const filler = {
+            ...survivorBase,
+            topic: `AndereSendung ${idx}`,
+            title: `Fokuswort Beitrag ${idx}`,
+            broadcastAt: 1_760_200_000 + idx,
+            catalogueUpdatedAt: 1_760_200_000 + idx,
+            urlVideo: `https://cdn.example.invalid/noise-${idx}.mp4`,
+          };
+          return { ...filler, id: catalogueEntryId(filler) };
+        }),
+        ...(() => {
+          const target = {
+            ...survivorBase,
+            topic: "Fokuswort Magazin",
+            title: "Aktuelle Ausgabe",
+            broadcastAt: 1_760_100_000,
+            catalogueUpdatedAt: 1_760_100_000,
+            urlVideo: "https://cdn.example.invalid/fokuswort-target.mp4",
+          };
+          const noSubNewer = {
+            ...survivorBase,
+            channel: "ZDF",
+            topic: "LookupTest",
+            title: "Ohne Untertitel Neuer",
+            broadcastAt: 1_760_300_500,
+            catalogueUpdatedAt: 1_760_300_500,
+            urlVideo: "https://cdn.example.invalid/lookup-a.mp4",
+            urlVideoHd: sharedVideoUrl,
+            urlSubtitle: "",
+          };
+          const withSubOlder = {
+            ...survivorBase,
+            channel: "ARD",
+            topic: "LookupTest",
+            title: "Mit Untertitel Aelter",
+            broadcastAt: 1_760_300_100,
+            catalogueUpdatedAt: 1_760_300_100,
+            urlVideo: "https://cdn.example.invalid/lookup-b.mp4",
+            urlVideoHd: sharedVideoUrl,
+            urlSubtitle: "https://cdn.example.invalid/sub-older.vtt",
+          };
+          const withSubNewer = {
+            ...survivorBase,
+            channel: "BR",
+            topic: "LookupTest",
+            title: "Mit Untertitel Neuer",
+            broadcastAt: 1_760_300_400,
+            catalogueUpdatedAt: 1_760_300_400,
+            urlVideo: "https://cdn.example.invalid/lookup-c.mp4",
+            urlVideoHd: sharedVideoUrl,
+            urlSubtitle: "https://cdn.example.invalid/sub-newer.vtt",
+          };
+          return [target, noSubNewer, withSubOlder, withSubNewer].map((row) => ({
+            ...row,
+            id: catalogueEntryId(row),
+          }));
+        })(),
+      ];
+      await store.replaceAll(scopedRows);
+      const topicScoped = await store.search({
+        queries: [{ fields: ["topic"], query: "Fokuswort" }],
+        limit: 5,
+      });
+      expect(topicScoped.map((row) => row.title)).toEqual(["Aktuelle Ausgabe"]);
+
+      const lookupMeta = await store.findDownloadMetadataByVideoUrl(`${sharedVideoUrl}#1080p`);
+      expect(lookupMeta).toEqual({
+        urlSubtitle: "https://cdn.example.invalid/sub-newer.vtt",
+        channel: "BR",
+        broadcastAt: 1_760_300_400,
+      });
+
       if (backend === "postgresql") {
-        expect(boundaryRows[0]).toMatchObject({
-          title: "PG SafeTitle",
-          description: "CleanDesc",
-          duration: 2_147_483_647,
-          size: 0,
-          broadcastAt: 0,
-          catalogueUpdatedAt: 0,
-        });
+        const pgIndexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
+          SELECT indexname FROM pg_indexes
+          WHERE schemaname = current_schema() AND tablename = 'CatalogueItem'
+        `;
+        const names = new Set(pgIndexes.map((row) => row.indexname));
+        expect(names.has("CatalogueItem_urlVideoHd_idx")).toBe(true);
+        expect(names.has("CatalogueItem_urlVideo_idx")).toBe(true);
+        expect(names.has("CatalogueItem_urlVideoLow_idx")).toBe(true);
+      } else {
+        const { DatabaseSync } = await import("node:sqlite");
+        const checkDb = new DatabaseSync(sqliteCataloguePath, { readOnly: true });
+        try {
+          const sqliteIndexes = checkDb
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'items'")
+            .all() as Array<{ name: string }>;
+          const names = new Set(sqliteIndexes.map((row) => row.name));
+          expect(names.has("items_url_video_hd_idx")).toBe(true);
+          expect(names.has("items_url_video_idx")).toBe(true);
+          expect(names.has("items_url_video_low_idx")).toBe(true);
+        } finally {
+          checkDb.close();
+        }
       }
 
       // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file

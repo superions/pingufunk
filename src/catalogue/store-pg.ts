@@ -3,8 +3,12 @@ import { prisma } from "@/lib/db";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import {
   extractSearchTokens,
-  matchesCatalogueQueries,
+  filterMatchedCatalogueEntries,
+  normalizeCatalogueInputEntry,
+  resolveSearchWindow,
   resolveSortColumn,
+  toCatalogueNonNegativeBigInt,
+  toCatalogueNonNegativeInt32,
   type CatalogueDiffResult,
   type CatalogueDownloadMetadata,
   type CatalogueEntry,
@@ -18,6 +22,12 @@ import {
 
 const BATCH_SIZE = 1_500;
 const SYNC_KEY = "filmliste";
+
+const PG_FTS_FIELD_COLUMNS: Record<string, Prisma.Sql> = {
+  title: Prisma.raw('"title"'),
+  topic: Prisma.raw('"topic"'),
+  channel: Prisma.raw('"channel"'),
+};
 
 interface PgCatalogueRow {
   id: string;
@@ -61,6 +71,13 @@ function mapPgRow(row: PgCatalogueRow): CatalogueEntry {
   };
 }
 
+function tokensToPgTsQuery(tokens: readonly string[]): string | null {
+  const unique = [...new Set(tokens)];
+  if (unique.length === 0) return null;
+  // Prefix matching (`:*`) hits the German GIN tsvector index and matches FTS5 prefix semantics.
+  return unique.map((token) => `${token}:*`).join(" & ");
+}
+
 function buildPgTsQuery(queries: CatalogueSearchQuery["queries"]): string | null {
   const allTokens: string[] = [];
   for (const clause of queries) {
@@ -68,63 +85,69 @@ function buildPgTsQuery(queries: CatalogueSearchQuery["queries"]): string | null
     if (!raw) continue;
     allTokens.push(...extractSearchTokens(raw));
   }
-  const unique = [...new Set(allTokens)];
-  if (unique.length === 0) return null;
-  // Prefix matching (`:*`) hits the German GIN tsvector index and matches FTS5 prefix semantics.
-  return unique.map((token) => `${token}:*`).join(" & ");
+  return tokensToPgTsQuery(allTokens);
 }
 
-const MAX_PG_INT32 = 2_147_483_647;
-const MAX_PG_BIGINT = 9_223_372_036_854_775_807n;
-
-function stripPgNul(value: string): string {
-  return value.includes("\0") ? value.replaceAll("\0", "") : value;
+async function compileNonEmptyPgTsQuery(tsQuery: string): Promise<boolean> {
+  const [compiled] = await prisma.$queryRaw<Array<{ q: string }>>(
+    Prisma.sql`SELECT to_tsquery('german', ${tsQuery})::text AS q`
+  );
+  return Boolean(compiled?.q && compiled.q.trim().length > 0);
 }
 
-function toPgNonNegativeInt32(value: number): number {
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  const truncated = Math.trunc(value);
-  return truncated > MAX_PG_INT32 ? MAX_PG_INT32 : truncated;
-}
-
-function toPgEpochInt32(value: number): number {
-  // Reject bogus future timestamps beyond signed 32-bit Unix epoch (e.g. year 2204) as unknown (0)
-  // rather than clamping to 2038 and polluting newest-first catalogue ordering.
-  if (!Number.isFinite(value) || value <= 0) return 0;
-  const truncated = Math.trunc(value);
-  return truncated > MAX_PG_INT32 ? 0 : truncated;
-}
-
-function toPgNonNegativeBigInt(value: number): bigint {
-  if (!Number.isFinite(value) || value <= 0) return 0n;
-  const truncated = Math.trunc(value);
-  if (!Number.isSafeInteger(truncated)) return 0n;
-  const asBigInt = BigInt(truncated);
-  return asBigInt > MAX_PG_BIGINT ? MAX_PG_BIGINT : asBigInt;
+function buildPgFilterConditions(options: {
+  minDurationSeconds?: number;
+  future?: boolean;
+  sinceTimestamp?: number;
+  sortColumn?: Prisma.Sql;
+  channels?: string[];
+  excludeChannels?: string[];
+}): Prisma.Sql[] {
+  const conditions: Prisma.Sql[] = [];
+  if (options.sinceTimestamp && options.sinceTimestamp > 0 && options.sortColumn) {
+    conditions.push(Prisma.sql`${options.sortColumn} >= ${options.sinceTimestamp}`);
+  }
+  if (options.minDurationSeconds && options.minDurationSeconds > 0) {
+    conditions.push(Prisma.sql`"duration" >= ${options.minDurationSeconds}`);
+  }
+  if (options.future === false) {
+    conditions.push(Prisma.sql`"broadcastAt" <= ${Math.floor(Date.now() / 1000)}`);
+  }
+  if (options.channels && options.channels.length > 0) {
+    const lowered = options.channels.map((c) => c.toLowerCase());
+    conditions.push(Prisma.sql`LOWER("channel") IN (${Prisma.join(lowered)})`);
+  }
+  if (options.excludeChannels && options.excludeChannels.length > 0) {
+    const lowered = options.excludeChannels.map((c) => c.toLowerCase());
+    conditions.push(Prisma.sql`LOWER("channel") NOT IN (${Prisma.join(lowered)})`);
+  }
+  return conditions;
 }
 
 async function upsertBatch(entries: CatalogueEntry[], generation: number): Promise<void> {
   if (entries.length === 0) return;
-  const deduped = [...new Map(entries.map((entry) => [entry.id, entry])).values()];
+  const deduped = [
+    ...new Map(entries.map((entry) => [entry.id, normalizeCatalogueInputEntry(entry)])).values(),
+  ];
   const values = deduped.map(
     (entry) =>
       Prisma.sql`(
-      ${stripPgNul(entry.id)},
-      ${stripPgNul(entry.channel)},
-      ${stripPgNul(entry.topic)},
-      ${stripPgNul(entry.title)},
-      ${stripPgNul(entry.description)},
-      ${toPgNonNegativeInt32(entry.duration)}::integer,
-      ${toPgNonNegativeBigInt(entry.size)}::bigint,
-      ${toPgEpochInt32(entry.broadcastAt)}::integer,
-      ${toPgEpochInt32(entry.catalogueUpdatedAt)}::integer,
-      ${stripPgNul(entry.urlWebsite)},
-      ${stripPgNul(entry.urlVideo)},
-      ${stripPgNul(entry.urlVideoHd)},
-      ${stripPgNul(entry.urlVideoLow)},
-      ${stripPgNul(entry.urlSubtitle)},
+      ${entry.id},
+      ${entry.channel},
+      ${entry.topic},
+      ${entry.title},
+      ${entry.description},
+      ${entry.duration}::integer,
+      ${toCatalogueNonNegativeBigInt(entry.size)}::bigint,
+      ${entry.broadcastAt}::integer,
+      ${entry.catalogueUpdatedAt}::integer,
+      ${entry.urlWebsite},
+      ${entry.urlVideo},
+      ${entry.urlVideoHd},
+      ${entry.urlVideoLow},
+      ${entry.urlSubtitle},
       ${entry.isNew}::boolean,
-      ${toPgNonNegativeInt32(generation)}::integer
+      ${toCatalogueNonNegativeInt32(generation)}::integer
     )`
   );
   await prisma.$executeRaw(Prisma.sql`
@@ -271,21 +294,11 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
     assertWritesEnabled();
     const pg = pgClient();
     const itemCount = await pg.catalogueItem.count();
+    const stamp = mode === "full" ? { lastFullSyncAt: syncedAt } : { lastDiffSyncAt: syncedAt };
     await pg.catalogueSyncState.upsert({
       where: { key: SYNC_KEY },
-      create: {
-        key: SYNC_KEY,
-        itemCount,
-        ...(mode === "full" ? { lastFullSyncAt: syncedAt } : { lastDiffSyncAt: syncedAt }),
-        lastError: null,
-        updatedAt: syncedAt,
-      },
-      update: {
-        itemCount,
-        ...(mode === "full" ? { lastFullSyncAt: syncedAt } : { lastDiffSyncAt: syncedAt }),
-        lastError: null,
-        updatedAt: syncedAt,
-      },
+      create: { key: SYNC_KEY, itemCount, ...stamp, lastError: null, updatedAt: syncedAt },
+      update: { itemCount, ...stamp, lastError: null, updatedAt: syncedAt },
     });
   }
 
@@ -294,25 +307,16 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
     const pg = pgClient();
     const itemCount = await pg.catalogueItem.count();
     const now = new Date();
+    const clipped = message.slice(0, 500);
     await pg.catalogueSyncState.upsert({
       where: { key: SYNC_KEY },
-      create: {
-        key: SYNC_KEY,
-        itemCount,
-        lastError: message.slice(0, 500),
-        updatedAt: now,
-      },
-      update: {
-        itemCount,
-        lastError: message.slice(0, 500),
-        updatedAt: now,
-      },
+      create: { key: SYNC_KEY, itemCount, lastError: clipped, updatedAt: now },
+      update: { itemCount, lastError: clipped, updatedAt: now },
     });
   }
 
   async search(query: CatalogueSearchQuery): Promise<CatalogueEntry[]> {
-    const limit = Math.max(1, Math.min(query.limit ?? 100, 10_000));
-    const offset = Math.max(0, query.offset ?? 0);
+    const { limit, offset, fetchLimit } = resolveSearchWindow(query);
     const resolvedSort = resolveSortColumn(query.sortBy);
     const sortDir = query.sortOrder === "asc" ? Prisma.raw("ASC") : Prisma.raw("DESC");
     // Break equal full-sync `catalogueUpdatedAt` header timestamps by `broadcastAt` instead of SHA-256 `id`.
@@ -321,43 +325,34 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
         ? Prisma.sql`ORDER BY "broadcastAt" ${sortDir}, "id" ASC`
         : Prisma.sql`ORDER BY "catalogueUpdatedAt" ${sortDir}, "broadcastAt" ${sortDir}, "id" ASC`;
 
-    const conditions: Prisma.Sql[] = [];
-    if (query.minDurationSeconds && query.minDurationSeconds > 0) {
-      conditions.push(Prisma.sql`"duration" >= ${query.minDurationSeconds}`);
-    }
-    if (query.future === false) {
-      conditions.push(Prisma.sql`"broadcastAt" <= ${Math.floor(Date.now() / 1000)}`);
-    }
-    if (query.channels && query.channels.length > 0) {
-      const lowered = query.channels.map((c) => c.toLowerCase());
-      conditions.push(Prisma.sql`LOWER("channel") IN (${Prisma.join(lowered)})`);
-    }
-    if (query.excludeChannels && query.excludeChannels.length > 0) {
-      const lowered = query.excludeChannels.map((c) => c.toLowerCase());
-      conditions.push(Prisma.sql`LOWER("channel") NOT IN (${Prisma.join(lowered)})`);
-    }
-
+    const conditions = buildPgFilterConditions(query);
     const tsQuery = buildPgTsQuery(query.queries);
-    if (tsQuery) {
-      // Check whether German stemming leaves a non-empty tsquery before adding @@ so
-      // the planner receives a pure indexable predicate (CatalogueItem_fts_idx GIN)
-      // instead of an unplannable OR with a bind parameter.
-      const [compiled] = await prisma.$queryRaw<Array<{ q: string }>>(
-        Prisma.sql`SELECT to_tsquery('german', ${tsQuery})::text AS q`
+    if (tsQuery && (await compileNonEmptyPgTsQuery(tsQuery))) {
+      // Keep the composite GIN predicate (`CatalogueItem_fts_idx`) as the index pre-filter,
+      // then push per-field filters down in SQL so non-matching fields cannot starve `fetchLimit`.
+      conditions.push(
+        Prisma.sql`to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', ${tsQuery})`
       );
-      if (compiled?.q && compiled.q.trim().length > 0) {
-        conditions.push(
-          Prisma.sql`to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', ${tsQuery})`
+      for (const clause of query.queries) {
+        const raw = clause.query.trim();
+        if (!raw) continue;
+        const indexedCols = clause.fields
+          .map((f) => PG_FTS_FIELD_COLUMNS[f])
+          .filter((col): col is Prisma.Sql => Boolean(col));
+        if (indexedCols.length === 0 || indexedCols.length >= 3) continue;
+        if (indexedCols.length !== clause.fields.length) continue;
+        const clauseTsQuery = tokensToPgTsQuery(extractSearchTokens(raw));
+        if (!clauseTsQuery || !(await compileNonEmptyPgTsQuery(clauseTsQuery))) continue;
+        const perFieldPredicates = indexedCols.map(
+          (col) =>
+            Prisma.sql`to_tsvector('german', coalesce(${col}, '')) @@ to_tsquery('german', ${clauseTsQuery})`
         );
+        conditions.push(Prisma.sql`(${Prisma.join(perFieldPredicates, " OR ")})`);
       }
     }
 
     const whereSql =
       conditions.length > 0 ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty;
-    const hasQueryTerms = query.queries.some((clause) => clause.query.trim().length > 0);
-    const fetchLimit = hasQueryTerms
-      ? Math.min(limit * 4 + offset + 200, 20_000)
-      : Math.min(limit + offset, 20_000);
     const rows = await prisma.$queryRaw<PgCatalogueRow[]>(Prisma.sql`
       SELECT "id", "channel", "topic", "title", "description", "duration", "size",
              "broadcastAt", "catalogueUpdatedAt", "urlWebsite", "urlVideo",
@@ -368,15 +363,7 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
       LIMIT ${fetchLimit}
     `);
 
-    const matched: CatalogueEntry[] = [];
-    for (const row of rows) {
-      const entry = mapPgRow(row);
-      if (matchesCatalogueQueries(entry, query.queries)) {
-        matched.push(entry);
-        if (matched.length >= offset + limit) break;
-      }
-    }
-    return matched.slice(offset, offset + limit);
+    return filterMatchedCatalogueEntries(rows.map(mapPgRow), query.queries, offset, limit);
   }
 
   async recent(options: CatalogueRecentOptions = {}): Promise<CatalogueEntry[]> {
@@ -387,22 +374,7 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
         ? Prisma.raw('"broadcastAt"')
         : Prisma.raw('"catalogueUpdatedAt"');
 
-    const conditions: Prisma.Sql[] = [];
-    if (options.sinceTimestamp && options.sinceTimestamp > 0) {
-      conditions.push(Prisma.sql`${sortColumn} >= ${options.sinceTimestamp}`);
-    }
-    if (options.minDurationSeconds && options.minDurationSeconds > 0) {
-      conditions.push(Prisma.sql`"duration" >= ${options.minDurationSeconds}`);
-    }
-    if (options.channels && options.channels.length > 0) {
-      const lowered = options.channels.map((c) => c.toLowerCase());
-      conditions.push(Prisma.sql`LOWER("channel") IN (${Prisma.join(lowered)})`);
-    }
-    if (options.excludeChannels && options.excludeChannels.length > 0) {
-      const lowered = options.excludeChannels.map((c) => c.toLowerCase());
-      conditions.push(Prisma.sql`LOWER("channel") NOT IN (${Prisma.join(lowered)})`);
-    }
-
+    const conditions = buildPgFilterConditions({ ...options, sortColumn });
     const orderBySql =
       options.sortBy === "broadcastAt"
         ? Prisma.sql`ORDER BY "broadcastAt" DESC, "id" ASC`
@@ -426,19 +398,23 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
   ): Promise<CatalogueDownloadMetadata | null> {
     if (!videoUrl) return null;
     const bare = videoUrl.split("#", 1)[0];
-    const rows = await pgClient().catalogueItem.findMany({
-      where: {
-        OR: [{ urlVideoHd: bare }, { urlVideo: bare }, { urlVideoLow: bare }],
-      },
-      select: { urlSubtitle: true, channel: true, broadcastAt: true },
-      take: 5,
-    });
-    if (rows.length === 0) return null;
-    const preferred = rows.find((row) => row.urlSubtitle.trim().length > 0) ?? rows[0];
+    const rows = await prisma.$queryRaw<
+      Array<{ urlSubtitle: string; channel: string; broadcastAt: number }>
+    >(Prisma.sql`
+      SELECT "urlSubtitle", "channel", "broadcastAt"
+      FROM "CatalogueItem"
+      WHERE "urlVideoHd" = ${bare} OR "urlVideo" = ${bare} OR "urlVideoLow" = ${bare}
+      ORDER BY CASE WHEN "urlSubtitle" <> '' THEN 0 ELSE 1 END, "broadcastAt" DESC, "id" ASC
+      LIMIT 1
+    `);
+    const preferred = rows[0];
+    if (!preferred) return null;
     return {
       urlSubtitle: preferred.urlSubtitle.trim() ? preferred.urlSubtitle.trim() : null,
       channel: preferred.channel.trim(),
-      broadcastAt: preferred.broadcastAt,
+      broadcastAt: Number.isFinite(Number(preferred.broadcastAt))
+        ? Number(preferred.broadcastAt)
+        : 0,
     };
   }
 

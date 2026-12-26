@@ -37,10 +37,14 @@ leere oder widersprüchliche Konfiguration sowie ein Verbindungsfehler wechseln
   `TmdbMovie`, `ArrSeries`, `ArrEpisode`, `ArrMovie`, `SourceEnrichment`,
   sowie der lokale Mediathek-Katalog:
   - **SQLite:** separate Datei `catalogue.sqlite` neben der Haupt-DB
-    (`node:sqlite` + WAL + `FTS5`), damit große Importe `Download`/`Config`
-    nicht sperren.
+    (`node:sqlite` + WAL + `FTS5` + B-Tree-Indizes auf `url_video_hd`/`url_video`/`url_video_low`),
+    damit große Importe `Download`/`Config` nicht sperren und Video-URL-Lookups
+    ohne Full-Table-Scan laufen.
   - **PostgreSQL:** PG-only Tabellen `CatalogueItem` + `CatalogueSyncState`
-    mit deutschem GIN-Volltextindex (ohne DB-Trigger, ohne Autoincrement-Sequenzen).
+    mit deutschem GIN-Volltextindex, feldgebundenem SQL-Pushdown sowie
+    B-Tree-Indizes auf `urlVideoHd`/`urlVideo`/`urlVideoLow` (ohne DB-Trigger,
+    ohne Autoincrement-Sequenzen; identische Sanitization & deterministische
+    Lookup-Sortierung auf beiden Backends).
 - Alle neuen Cache-/Snapshot-Tabellen verwenden natürliche Primärschlüssel
   (keine Autoincrement-Sequenzen), um Sequenz-Drift zu vermeiden.
 

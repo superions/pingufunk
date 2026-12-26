@@ -226,7 +226,7 @@ Ziel: Alle konkret nachgewiesenen Perf-, Paritäts-, Split-Brain-, Logging-,
 a11y- und UI-Korrektheitsmängel beheben und das Lint-Gate auf 0 Warnungen
 scharfstellen.
 
-- [ ] **E1.1 — Katalog-Video-URL-Indizes, SQLite/PostgreSQL-Parität & `store-sqlite.ts`-Modularisierung.**
+- [x] **E1.1 — Katalog-Video-URL-Indizes, SQLite/PostgreSQL-Parität & `store-sqlite.ts`-Modularisierung.**
 
   - **Abhängigkeit:** `E0.1` (danach sofort parallel innerhalb von Phase 1
     startbar).

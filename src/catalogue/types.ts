@@ -221,3 +221,95 @@ export function resolveSortColumn(
   if (sortBy === "broadcastAt" || sortBy === "timestamp") return "broadcastAt";
   return "catalogueUpdatedAt";
 }
+
+const MAX_CATALOGUE_INT32 = 2_147_483_647;
+const MAX_CATALOGUE_BIGINT = 9_223_372_036_854_775_807n;
+
+/** Strip NUL bytes that PostgreSQL UTF-8 text columns reject so both backends stay identical. */
+export function stripCatalogueNul(value: string): string {
+  return value.includes("\0") ? value.replaceAll("\0", "") : value;
+}
+
+export function toCatalogueNonNegativeInt32(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const truncated = Math.trunc(value);
+  return truncated > MAX_CATALOGUE_INT32 ? MAX_CATALOGUE_INT32 : truncated;
+}
+
+/**
+ * Reject bogus future timestamps beyond signed 32-bit Unix epoch (e.g. year 2204)
+ * as unknown (0) on both SQLite and PostgreSQL so newest-first ordering stays clean.
+ */
+export function toCatalogueEpochInt32(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const truncated = Math.trunc(value);
+  return truncated > MAX_CATALOGUE_INT32 ? 0 : truncated;
+}
+
+export function toCatalogueNonNegativeSize(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const truncated = Math.trunc(value);
+  return Number.isSafeInteger(truncated) ? truncated : 0;
+}
+
+export function toCatalogueNonNegativeBigInt(value: number): bigint {
+  const safe = toCatalogueNonNegativeSize(value);
+  if (safe === 0) return 0n;
+  const asBigInt = BigInt(safe);
+  return asBigInt > MAX_CATALOGUE_BIGINT ? MAX_CATALOGUE_BIGINT : asBigInt;
+}
+
+/** Apply identical text and numeric boundary normalization before SQLite or PostgreSQL writes. */
+export function normalizeCatalogueInputEntry(entry: CatalogueEntry): CatalogueEntry {
+  return {
+    id: stripCatalogueNul(entry.id),
+    channel: stripCatalogueNul(entry.channel),
+    topic: stripCatalogueNul(entry.topic),
+    title: stripCatalogueNul(entry.title),
+    description: stripCatalogueNul(entry.description),
+    duration: toCatalogueNonNegativeInt32(entry.duration),
+    size: toCatalogueNonNegativeSize(entry.size),
+    broadcastAt: toCatalogueEpochInt32(entry.broadcastAt),
+    catalogueUpdatedAt: toCatalogueEpochInt32(entry.catalogueUpdatedAt),
+    urlWebsite: stripCatalogueNul(entry.urlWebsite),
+    urlVideo: stripCatalogueNul(entry.urlVideo),
+    urlVideoHd: stripCatalogueNul(entry.urlVideoHd),
+    urlVideoLow: stripCatalogueNul(entry.urlVideoLow),
+    urlSubtitle: stripCatalogueNul(entry.urlSubtitle),
+    isNew: Boolean(entry.isNew),
+  };
+}
+
+export interface CatalogueSearchWindow {
+  limit: number;
+  offset: number;
+  fetchLimit: number;
+}
+
+/** Compute bounded SQL fetch window shared by SQLite and PostgreSQL search implementations. */
+export function resolveSearchWindow(query: CatalogueSearchQuery): CatalogueSearchWindow {
+  const limit = Math.max(1, Math.min(query.limit ?? 100, 10_000));
+  const offset = Math.max(0, query.offset ?? 0);
+  const hasQueryTerms = query.queries.some((clause) => clause.query.trim().length > 0);
+  const fetchLimit = hasQueryTerms
+    ? Math.min(limit * 4 + offset + 200, 20_000)
+    : Math.min(limit + offset, 20_000);
+  return { limit, offset, fetchLimit };
+}
+
+/** Apply exact domain post-filtering and slice the requested offset/limit page. */
+export function filterMatchedCatalogueEntries(
+  entries: Iterable<CatalogueEntry>,
+  queries: ContentQueryField[],
+  offset: number,
+  limit: number
+): CatalogueEntry[] {
+  const matched: CatalogueEntry[] = [];
+  for (const entry of entries) {
+    if (matchesCatalogueQueries(entry, queries)) {
+      matched.push(entry);
+      if (matched.length >= offset + limit) break;
+    }
+  }
+  return matched.slice(offset, offset + limit);
+}
