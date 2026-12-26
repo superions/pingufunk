@@ -13,11 +13,13 @@ import {
   youtubeCatalogueSnapshot,
   youtubeCataloguePage,
   saveYoutubeCatalogue,
+  YoutubeCatalogueError,
+} from "@/orchestration/youtube/registry-store";
+import {
   refreshYoutubeCatalogue,
   inspectYoutubeSource,
   cancelYoutubeCatalogue,
-  YoutubeCatalogueError,
-} from "@/orchestration/youtube/registry-store";
+} from "@/orchestration/youtube/registry-refresh";
 
 export const runtime = "nodejs";
 const revision = z.string().regex(/^[a-f0-9]{64}$/);

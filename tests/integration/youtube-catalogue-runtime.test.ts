@@ -124,7 +124,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     });
     vi.stubGlobal("fetch", fetch);
     let api = await import("../../src/app/api/youtube/catalogue/route");
-    let service = await import("@/orchestration/youtube/registry-store");
+    let service = await import("@/orchestration/youtube/registry-refresh");
     stop = () => service.stopYoutubeCatalogueRefresh();
     const post = (
       body: unknown,
@@ -660,7 +660,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     ({ prisma } = await import("../../src/lib/db"));
     disconnect = () => prisma.$disconnect();
     api = await import("../../src/app/api/youtube/catalogue/route");
-    service = await import("@/orchestration/youtube/registry-store");
+    service = await import("@/orchestration/youtube/registry-refresh");
     stop = () => service.stopYoutubeCatalogueRefresh();
     expect((await snapshot()).enabled).toBe(false);
     expect((await page(0)).items).toEqual(first.items);
@@ -854,7 +854,7 @@ for (const provider of backends)
         throw Error("No live network allowed in O2.2 integration test");
       })
     );
-    const registryStore = await import("@/orchestration/youtube/registry-store");
+    const registryRefresh = await import("@/orchestration/youtube/registry-refresh");
     const api = await import("../../src/app/api/youtube/catalogue/route");
     const { youtubeSearchAdapter } = await import("@/orchestration/youtube/search");
     const { validateYoutubeEnqueue } = await import("@/orchestration/youtube/bindings");
@@ -869,7 +869,7 @@ for (const provider of backends)
     stop = async () => {
       clearDemandEnrichmentHandler();
       await stopEnrichmentWorker();
-      await registryStore.stopYoutubeCatalogueRefresh();
+      await registryRefresh.stopYoutubeCatalogueRefresh();
     };
     disconnect = async () => {
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");

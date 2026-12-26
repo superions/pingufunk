@@ -30,7 +30,7 @@ export async function register() {
           stopHistoryRetentionScheduler,
         } = await import("@/server/download-manager");
         const { startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh } =
-          await import("@/orchestration/youtube/registry-store");
+          await import("@/orchestration/youtube/registry-refresh");
         const { startInventorySync, stopInventorySync } = await import("@/inventory/sync");
         const { startCatalogueSync, stopCatalogueSync } = await import("@/catalogue/sync");
         const { startEnrichmentWorker, stopEnrichmentWorker } =

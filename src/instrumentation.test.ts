@@ -22,7 +22,7 @@ const catalogue = vi.hoisted(() => ({
   startYoutubeCatalogueRefresh: vi.fn(),
   stopYoutubeCatalogueRefresh: vi.fn(),
 }));
-vi.mock("@/orchestration/youtube/registry-store", () => catalogue);
+vi.mock("@/orchestration/youtube/registry-refresh", () => catalogue);
 const inventory = vi.hoisted(() => ({
   startInventorySync: vi.fn(),
   stopInventorySync: vi.fn(),

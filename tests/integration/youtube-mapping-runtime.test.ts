@@ -79,8 +79,9 @@ for (const provider of backends)
     vi.resetModules();
     let { prisma } = await import("../../src/lib/db");
     let service = await import("@/orchestration/youtube/registry-store");
+    let refresh = await import("@/orchestration/youtube/registry-refresh");
     cleanup = async () => {
-      await service.stopYoutubeCatalogueRefresh();
+      await refresh.stopYoutubeCatalogueRefresh();
       if (provider === "postgresql")
         await prisma.$executeRawUnsafe('DROP SCHEMA "p17_mapping" CASCADE');
       await prisma.$disconnect();
@@ -169,7 +170,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     )
       await new Promise((resolve) => setTimeout(resolve, 20));
     expect((await service.youtubeCatalogueSnapshot()).scan.state).toBe("complete");
-    await service.cancelYoutubeCatalogue();
+    await refresh.cancelYoutubeCatalogue();
     const key = youtubeMappingKey(submitted.registry.programMappings.at(-1)!);
     const request = () =>
       new NextRequest(`http://localhost/api/youtube/catalogue?mapping=${encodeURIComponent(key)}`);
@@ -197,13 +198,14 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
       targetId: 42,
     });
     expect(await prisma.download.findMany()).toEqual([existing]);
-    await service.stopYoutubeCatalogueRefresh();
+    await refresh.stopYoutubeCatalogueRefresh();
     await prisma.$disconnect();
     delete (globalThis as { prisma?: unknown }).prisma;
     deleteProcessSingleton("youtube.catalogueRuntime");
     vi.resetModules();
     ({ prisma } = await import("../../src/lib/db"));
     service = await import("@/orchestration/youtube/registry-store");
+    refresh = await import("@/orchestration/youtube/registry-refresh");
     api = await import("../../src/app/api/youtube/catalogue/route");
     expect(await (await api.GET(request())).json()).toEqual(report);
     expect(await prisma.download.findMany()).toEqual([existing]);

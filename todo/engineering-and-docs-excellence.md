@@ -1278,7 +1278,7 @@ Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (Dev-Host/CI).
 
-- [ ] **E4.4 — Matching- & YouTube-Store-Monolithen modular schneiden (`src/orchestration/sonarr-rss.ts`, `ruleset-generator.ts`, `youtube/registry-store.ts`).**
+- [x] **E4.4 — Matching- & YouTube-Store-Monolithen modular schneiden (`src/orchestration/sonarr-rss.ts`, `ruleset-generator.ts`, `youtube/registry-store.ts`).**
 
   - **Abhängigkeit:** `E1.2` (Singletons), `E2.2` (`src/orchestration/sonarr-rss.ts`),
     `E4.1` (`PingufunkError` & `isPrismaErrorCode`).

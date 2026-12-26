@@ -2,16 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import seedData from "../../../data/youtube-sources.json" with { type: "json" };
 import { prisma } from "@/lib/db";
-import { isPrismaErrorCode } from "@/lib/errors";
+import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { clearSettingsCache } from "@/lib/settings";
-import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
-import {
-  readYoutubeCataloguePage,
-  readYoutubeMetadata,
-  YoutubeMetadataError,
-  type YoutubeCatalogueChecks,
-} from "@/sources/registry";
+import { assertWritesEnabled } from "@/lib/write-gate";
 import {
   YOUTUBE_ENABLED_KEY,
   YOUTUBE_INDEX_KEY,
@@ -21,29 +15,24 @@ import {
   YOUTUBE_REFRESH_MS,
   mergeYoutubeRegistry,
   youtubeRegistrySchema,
-  youtubeInput,
   youtubeMappingKey,
   youtubeSaveSchema,
-  normalizeYoutubeInspection,
-  normalizeYoutubePage,
-  YoutubeCatalogueDataError,
   youtubeScanSchema,
   youtubeIndexRowSchema,
   type YoutubeRegistry,
   type YoutubeSave,
   type YoutubeSnapshot,
   type YoutubeScanState,
-  type YoutubeInput,
   type YoutubeIndexRow,
 } from "@/lib/youtube-catalogue";
 
 const seed = youtubeRegistrySchema.parse(seedData);
-const localSchema = z
+export const localRegistrySchema = z
   .object({ version: z.literal(1), generation: z.uuid(), registry: youtubeRegistrySchema })
   .strict();
-const pagePrefix = `${YOUTUBE_INDEX_KEY}.page.`;
-const pageBytes = 1024 * 1024;
-type IndexRow = YoutubeIndexRow;
+export const YOUTUBE_PAGE_PREFIX = `${YOUTUBE_INDEX_KEY}.page.`;
+export const YOUTUBE_PAGE_BYTES = 1024 * 1024;
+
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const manifestSchema = z
   .object({
@@ -60,9 +49,16 @@ const manifestSchema = z
     scan: youtubeScanSchema,
   })
   .strict();
-type Manifest = z.infer<typeof manifestSchema>;
-type Loaded = { registry: YoutubeRegistry; revision: string; raw: string | null; enabled: boolean };
-const idle = (): YoutubeScanState => ({
+
+export type CatalogueManifest = z.infer<typeof manifestSchema>;
+export type LoadedRegistry = {
+  registry: YoutubeRegistry;
+  revision: string;
+  raw: string | null;
+  enabled: boolean;
+};
+
+export const idleScanState = (): YoutubeScanState => ({
   state: "idle",
   completedMappings: 0,
   batches: 0,
@@ -70,20 +66,22 @@ const idle = (): YoutubeScanState => ({
   message: "Noch kein Metadatenscan.",
 });
 
-export class YoutubeCatalogueError extends Error {
+export class YoutubeCatalogueError extends PingufunkError {
   readonly status: number;
 
   constructor(status: number, message: string) {
-    super(message);
+    super(message, { code: "YOUTUBE_CATALOGUE_ERROR", httpStatus: status });
     this.status = status;
   }
 }
-const conflict = () =>
+
+export const conflictError = () =>
   new YoutubeCatalogueError(
     409,
     "Der Stand wurde geändert. Neu laden und Änderungen erneut prüfen."
   );
-const invalid = () =>
+
+const invalidError = () =>
   new YoutubeCatalogueError(
     503,
     "Gespeicherter YouTube-Katalog ist ungültig. Andere Quellen bleiben unabhängig."
@@ -101,13 +99,16 @@ interface YoutubeCatalogueRuntime {
   stopped: boolean;
 }
 
-const runtime = createProcessSingleton<YoutubeCatalogueRuntime>("youtube.catalogueRuntime", () => ({
-  probe: false,
-  scan: idle(),
-  stopped: false,
-}));
+export const youtubeCatalogueRuntime = createProcessSingleton<YoutubeCatalogueRuntime>(
+  "youtube.catalogueRuntime",
+  () => ({
+    probe: false,
+    scan: idleScanState(),
+    stopped: false,
+  })
+);
 
-async function loadRegistry(): Promise<Loaded> {
+export async function loadRegistry(): Promise<LoadedRegistry> {
   const rows = await prisma.config.findMany({
     where: { key: { in: [YOUTUBE_REGISTRY_KEY, YOUTUBE_ENABLED_KEY] } },
     select: { key: true, value: true },
@@ -120,8 +121,8 @@ async function loadRegistry(): Promise<Loaded> {
       !["true", "false"].includes(enable) ||
       (raw && Buffer.byteLength(raw) > YOUTUBE_REGISTRY_BYTES)
     )
-      throw invalid();
-    const local = raw === null ? null : localSchema.parse(JSON.parse(raw));
+      throw invalidError();
+    const local = raw === null ? null : localRegistrySchema.parse(JSON.parse(raw));
     return {
       raw,
       enabled: enable === "true",
@@ -131,31 +132,43 @@ async function loadRegistry(): Promise<Loaded> {
         .digest("hex"),
     };
   } catch {
-    throw invalid();
+    throw invalidError();
   }
 }
 
-async function loadManifest(): Promise<{ value: Manifest | null; raw: string | null }> {
+export async function loadManifest(): Promise<{
+  value: CatalogueManifest | null;
+  raw: string | null;
+}> {
   const row = await prisma.config.findUnique({
     where: { key: YOUTUBE_INDEX_KEY },
     select: { value: true },
   });
   if (!row) return { value: null, raw: null };
   try {
-    if (Buffer.byteLength(row.value) > 64 * 1024) throw invalid();
+    if (Buffer.byteLength(row.value) > 64 * 1024) throw invalidError();
     const value = manifestSchema.parse(JSON.parse(row.value));
-    if (value.pages.length !== Math.ceil(value.count / 100)) throw invalid();
+    if (value.pages.length !== Math.ceil(value.count / 100)) throw invalidError();
     return { value, raw: row.value };
   } catch {
-    throw invalid();
+    throw invalidError();
+  }
+}
+
+export async function readIndexPage(key: string): Promise<YoutubeIndexRow[]> {
+  const row = await prisma.config.findUnique({ where: { key }, select: { value: true } });
+  if (!row || Buffer.byteLength(row.value) > YOUTUBE_PAGE_BYTES) throw invalidError();
+  try {
+    return z.array(youtubeIndexRowSchema).max(100).parse(JSON.parse(row.value));
+  } catch {
+    throw invalidError();
   }
 }
 
 export async function youtubeCatalogueSnapshot(): Promise<YoutubeSnapshot> {
+  const runtime = youtubeCatalogueRuntime;
   const [loaded, manifest] = await Promise.all([loadRegistry(), loadManifest()]);
-  // Capture one local attempt synchronously: completion may have happened while
-  // the database read was pending. Refresh its stale running manifest so status
-  // and completed-index metadata describe the same committed attempt.
+  // Capture local attempt synchronously so status & completed-index metadata stay aligned.
   const local = {
     revision: runtime.revision,
     token: runtime.token,
@@ -172,7 +185,9 @@ export async function youtubeCatalogueSnapshot(): Promise<YoutubeSnapshot> {
     persisted = (await loadManifest()).value;
   const sameAttempt = local.revision === loaded.revision && local.token === persisted?.token;
   const scan =
-    sameAttempt && persisted?.scan.state === "running" ? local.scan : (persisted?.scan ?? idle());
+    sameAttempt && persisted?.scan.state === "running"
+      ? local.scan
+      : (persisted?.scan ?? idleScanState());
   return {
     revision: loaded.revision,
     enabled: loaded.enabled,
@@ -195,12 +210,13 @@ export async function youtubeCatalogueSnapshot(): Promise<YoutubeSnapshot> {
 }
 
 export async function saveYoutubeCatalogue(input: YoutubeSave): Promise<YoutubeSnapshot> {
+  const runtime = youtubeCatalogueRuntime;
   assertWritesEnabled();
   const submitted = youtubeSaveSchema.parse(input);
   if (Buffer.byteLength(JSON.stringify(submitted)) > YOUTUBE_REGISTRY_BYTES)
     throw new YoutubeCatalogueError(413, "Kanalregister überschreitet 1 MiB.");
   const loaded = await loadRegistry();
-  if (loaded.revision !== submitted.revision) throw conflict();
+  if (loaded.revision !== submitted.revision) throw conflictError();
   // Seed identities stay visible; users disable them instead of silently deleting a preset.
   const merged = mergeYoutubeRegistry(seed, submitted.registry);
   if (JSON.stringify(merged) !== JSON.stringify(submitted.registry))
@@ -226,7 +242,7 @@ export async function saveYoutubeCatalogue(input: YoutubeSave): Promise<YoutubeS
           })
         ).count !== 1
       )
-        throw conflict();
+        throw conflictError();
       await tx.config.upsert({
         where: { key: YOUTUBE_ENABLED_KEY },
         create: { key: YOUTUBE_ENABLED_KEY, value: String(submitted.enabled) },
@@ -235,7 +251,7 @@ export async function saveYoutubeCatalogue(input: YoutubeSave): Promise<YoutubeS
     });
   } catch (error) {
     if (error instanceof YoutubeCatalogueError || isPrismaErrorCode(error, "P2002"))
-      throw conflict();
+      throw conflictError();
     runtime.controller?.abort();
     clearSettingsCache();
     throw new YoutubeCatalogueError(
@@ -253,326 +269,8 @@ export async function saveYoutubeCatalogue(input: YoutubeSave): Promise<YoutubeS
     confirmed.enabled !== submitted.enabled ||
     JSON.stringify(confirmed.registry) !== JSON.stringify(submitted.registry)
   )
-    throw conflict();
+    throw conflictError();
   return confirmed;
-}
-
-export async function inspectYoutubeSource(value: string) {
-  let input: YoutubeInput;
-  try {
-    input = youtubeInput(value);
-  } catch {
-    throw new YoutubeCatalogueError(
-      400,
-      "Eine gültige YouTube-Kanal-, Playlist- oder Video-Adresse eingeben."
-    );
-  }
-  if (runtime.work || runtime.probe || runtime.stopped)
-    throw new YoutubeCatalogueError(409, "Ein Metadatenabruf läuft bereits.");
-  runtime.probe = true;
-  const controller = new AbortController();
-  runtime.controller = controller;
-  const deadlineAt = Date.now() + 30000;
-  const inspecting = (async () => {
-    const source = normalizeYoutubeInspection(
-      await readYoutubeMetadata(input, 0, controller.signal),
-      input
-    );
-    controller.signal.throwIfAborted();
-    if (source.kind === "channel") return source;
-    const loaded = await loadRegistry();
-    controller.signal.throwIfAborted();
-    const local = loaded.raw ? localSchema.parse(JSON.parse(loaded.raw)).registry : null;
-    const { suggestYoutubeIdentity } = await import("@/orchestration/youtube/identities");
-    const identity = await suggestYoutubeIdentity(
-      { ...source, kind: source.kind },
-      local,
-      deadlineAt
-    );
-    controller.signal.throwIfAborted();
-    return { ...source, identity };
-  })();
-  // Shutdown drains the complete inspection, including its bounded metadata lookup.
-  runtime.probeWork = inspecting;
-  try {
-    return await inspecting;
-  } finally {
-    runtime.probe = false;
-    runtime.probeWork = undefined;
-    if (runtime.controller === controller) runtime.controller = undefined;
-  }
-}
-
-async function scan(
-  loaded: Loaded,
-  reservation: Manifest,
-  reservedRaw: string,
-  controller: AbortController
-): Promise<void> {
-  const rows: IndexRow[] = [];
-  // Reserve the bounded manifest overhead; every page stays small for GUI reads.
-  let bytes = 64 * 1024;
-  const firstSeen = new Map<string, number>();
-  const lastKnown = new Map<string, NonNullable<IndexRow["lastKnown"]>>();
-  const availabilityChecks: YoutubeCatalogueChecks = { count: 0, known: new Map() };
-  try {
-    for (const key of reservation.pages) {
-      const page = await readIndexPage(key);
-      for (const row of page) {
-        const observed = row.firstSeenAt ?? row.content?.filmlisteTimestamp;
-        if (row.videoId && observed)
-          firstSeen.set(row.videoId, Math.min(firstSeen.get(row.videoId) ?? Infinity, observed));
-        if (row.videoId) {
-          const known =
-            row.content && row.channelId
-              ? { title: row.content.title, channelId: row.channelId }
-              : row.lastKnown;
-          if (known) lastKnown.set(`${row.mappingKey}/${row.videoId}`, known);
-        }
-      }
-    }
-    const mappings = loaded.registry.programMappings.filter(
-      (mapping) =>
-        mapping.enabled &&
-        loaded.registry.channels.some(
-          (channel) => channel.id === mapping.channelId && channel.enabled
-        )
-    );
-    for (const mapping of mappings) {
-      const seen = new Set<string>();
-      for (let batch = 0; batch < 10; batch++) {
-        controller.signal.throwIfAborted();
-        if (!writesEnabled() || (await loadRegistry()).revision !== loaded.revision)
-          throw conflict();
-        const input: YoutubeInput = youtubeInput(mapping.sourceId);
-        const page = normalizeYoutubePage(
-          await readYoutubeCataloguePage(input, batch * 100, controller.signal, availabilityChecks),
-          mapping,
-          loaded.registry.channels.find((channel) => channel.id === mapping.channelId)!,
-          Math.floor(Date.now() / 1000)
-        );
-        for (const row of page) {
-          if (row.videoId && row.firstSeenAt) {
-            row.firstSeenAt = firstSeen.get(row.videoId) ?? row.firstSeenAt;
-            if (row.content) row.content.filmlisteTimestamp = row.firstSeenAt;
-            // First observation spans overlapping playlists and unavailable refreshes.
-            firstSeen.set(row.videoId, row.firstSeenAt);
-          }
-          if (row.videoId && row.availability === "unavailable") {
-            const known = lastKnown.get(`${row.mappingKey}/${row.videoId}`);
-            if (known) row.lastKnown = known;
-          }
-          if (row.videoId && seen.has(row.videoId))
-            throw new YoutubeCatalogueDataError("duplicate_id");
-          if (row.videoId) seen.add(row.videoId);
-          bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
-          if (bytes > YOUTUBE_INDEX_BYTES)
-            throw new YoutubeCatalogueError(413, "Metadatenindex überschreitet 8 MiB.");
-          rows.push(row);
-        }
-        runtime.scan = { ...runtime.scan, batches: runtime.scan.batches + 1, entries: rows.length };
-        if (mapping.kind === "movie" || page.length < 100) break;
-        if (batch === 9)
-          throw new YoutubeCatalogueError(
-            413,
-            "Playlistfenster von 1.000 Videos erreicht; Abdeckung unvollständig."
-          );
-      }
-      runtime.scan = { ...runtime.scan, completedMappings: runtime.scan.completedMappings + 1 };
-    }
-    controller.signal.throwIfAborted();
-    const finished: YoutubeScanState = {
-      ...runtime.scan,
-      state: "complete",
-      message: "Metadatenscan vollständig. Inhalte und Zuordnungen sind noch keine Medienfreigabe.",
-    };
-    const pageValues = Array.from({ length: Math.ceil(rows.length / 100) }, (_, i) =>
-      JSON.stringify(rows.slice(i * 100, i * 100 + 100))
-    );
-    // UTF-8 bytes can exceed the reader's per-page budget before the total index is full.
-    if (pageValues.some((value) => Buffer.byteLength(value) > pageBytes))
-      throw new YoutubeCatalogueError(413, "Inventarseite überschreitet 1 MiB.");
-    const pages = pageValues.map((_, i) => `${pagePrefix}${reservation.token}.${i}`);
-    const completed: Manifest = {
-      ...reservation,
-      pages,
-      count: rows.length,
-      completeAt: Date.now(),
-      indexRevision: loaded.revision,
-      scan: finished,
-    };
-    await prisma.$prepareMutation();
-    await prisma.$transaction(
-      async (tx) => {
-        controller.signal.throwIfAborted();
-        // Lock the exact registry generation before publishing index pages and manifest together.
-        if (
-          (
-            await tx.config.updateMany({
-              where: { key: YOUTUBE_REGISTRY_KEY, value: loaded.raw! },
-              data: { value: loaded.raw! },
-            })
-          ).count !== 1
-        )
-          throw conflict();
-        if (
-          (
-            await tx.config.updateMany({
-              where: { key: YOUTUBE_INDEX_KEY, value: reservedRaw },
-              data: { value: JSON.stringify(completed) },
-            })
-          ).count !== 1
-        )
-          throw conflict();
-        await tx.config.deleteMany({ where: { key: { startsWith: pagePrefix } } });
-        for (let i = 0; i < pages.length; i++)
-          await tx.config.create({
-            data: { key: pages[i], value: pageValues[i] },
-          });
-        // Cancellation during an awaited insert must still roll back publication.
-        controller.signal.throwIfAborted();
-      },
-      { timeout: 15000 }
-    );
-    runtime.scan = finished;
-  } catch (error) {
-    runtime.scan = {
-      ...runtime.scan,
-      state: controller.signal.aborted
-        ? "cancelled"
-        : (error instanceof YoutubeCatalogueError && error.status === 413) ||
-            (error instanceof YoutubeCatalogueDataError && error.reason === "detail_limit")
-          ? "limited"
-          : "failed",
-      message: controller.signal.aborted
-        ? "Scan beendet; kein neuer Index veröffentlicht."
-        : error instanceof YoutubeCatalogueError
-          ? error.message
-          : error instanceof YoutubeMetadataError || error instanceof YoutubeCatalogueDataError
-            ? error.message
-            : "Metadatenscan fehlgeschlagen; letzter vollständiger Index bleibt erhalten.",
-    };
-    try {
-      if (writesEnabled() && (await loadRegistry()).revision === loaded.revision)
-        await prisma.config.updateMany({
-          where: { key: YOUTUBE_INDEX_KEY, value: reservedRaw },
-          data: { value: JSON.stringify({ ...reservation, scan: runtime.scan }) },
-        });
-    } catch {
-      /* Uncertain status persistence never retries or publishes partial pages. */
-    }
-  }
-}
-
-export async function refreshYoutubeCatalogue(revision: string): Promise<void> {
-  assertWritesEnabled();
-  if (runtime.work || runtime.probe || runtime.stopped)
-    throw new YoutubeCatalogueError(409, "Ein Metadatenabruf läuft bereits oder wird beendet.");
-  const loaded = await loadRegistry();
-  if (loaded.revision !== revision) throw conflict();
-  if (
-    !loaded.enabled ||
-    !loaded.registry.programMappings.some(
-      (mapping) =>
-        mapping.enabled &&
-        loaded.registry.channels.some(
-          (channel) => channel.id === mapping.channelId && channel.enabled
-        )
-    )
-  )
-    throw new YoutubeCatalogueError(
-      409,
-      "Zuerst einen Kanal und eine Programmzuordnung aktivieren und speichern."
-    );
-  const old = await loadManifest();
-  if (old.value && Date.now() - old.value.attemptedAt < YOUTUBE_REFRESH_MS)
-    throw new YoutubeCatalogueError(
-      409,
-      "Nächster Scan frühestens sechs Stunden nach dem letzten Versuch."
-    );
-  // Claim synchronously before the first async database write, including competing requests.
-  if (runtime.work || runtime.probe || runtime.stopped)
-    throw new YoutubeCatalogueError(409, "Ein Metadatenabruf läuft bereits oder wird beendet.");
-  runtime.probe = true;
-  const controller = new AbortController();
-  runtime.controller = controller;
-  runtime.revision = revision;
-  runtime.scan = { ...idle(), state: "running", message: "Metadaten werden seriell geprüft." };
-  const reservation: Manifest = {
-    version: 1,
-    revision,
-    token: randomUUID(),
-    attemptedAt: Date.now(),
-    completeAt: old.value?.completeAt ?? null,
-    indexRevision: old.value?.indexRevision ?? null,
-    pages: old.value?.pages ?? [],
-    count: old.value?.count ?? 0,
-    scan: runtime.scan,
-  };
-  const raw = JSON.stringify(reservation);
-  runtime.token = reservation.token;
-  // Track claim and handoff too: shutdown must drain every owned asynchronous write.
-  const claim = (async () => {
-    try {
-      await prisma.$prepareMutation();
-      controller.signal.throwIfAborted();
-      await prisma.$transaction(async (tx) => {
-        controller.signal.throwIfAborted();
-        if (
-          (
-            await tx.config.updateMany({
-              where: { key: YOUTUBE_REGISTRY_KEY, value: loaded.raw! },
-              data: { value: loaded.raw! },
-            })
-          ).count !== 1
-        )
-          throw conflict();
-        if (old.raw === null)
-          await tx.config.create({ data: { key: YOUTUBE_INDEX_KEY, value: raw } });
-        else if (
-          (
-            await tx.config.updateMany({
-              where: { key: YOUTUBE_INDEX_KEY, value: old.raw },
-              data: { value: raw },
-            })
-          ).count !== 1
-        )
-          throw conflict();
-        controller.signal.throwIfAborted();
-      });
-      // scan handles a cancellation after the claim committed without starting a child.
-      runtime.work = scan(loaded, reservation, raw, controller).finally(() => {
-        runtime.work = undefined;
-        if (runtime.controller === controller) runtime.controller = undefined;
-      });
-    } finally {
-      runtime.probe = false;
-      if (!runtime.work && runtime.controller === controller) runtime.controller = undefined;
-    }
-  })();
-  runtime.probeWork = claim;
-  try {
-    await claim;
-  } finally {
-    if (runtime.probeWork === claim) runtime.probeWork = undefined;
-  }
-}
-
-export async function cancelYoutubeCatalogue(): Promise<void> {
-  runtime.controller?.abort();
-  await Promise.allSettled([runtime.work, runtime.probeWork]);
-  // A claim may have handed off to scan while the first await was pending.
-  await runtime.work;
-}
-
-async function readIndexPage(key: string): Promise<IndexRow[]> {
-  const row = await prisma.config.findUnique({ where: { key }, select: { value: true } });
-  if (!row || Buffer.byteLength(row.value) > pageBytes) throw invalid();
-  try {
-    return z.array(youtubeIndexRowSchema).max(100).parse(JSON.parse(row.value));
-  } catch {
-    throw invalid();
-  }
 }
 
 export async function youtubeCataloguePage(page: number) {
@@ -586,7 +284,7 @@ export async function youtubeCataloguePage(page: number) {
     const selected = value.pages[page];
     try {
       const items = await readIndexPage(selected);
-      if (items.length !== Math.min(100, value.count - page * 100)) throw invalid();
+      if (items.length !== Math.min(100, value.count - page * 100)) throw invalidError();
       return { items, count: value.count, current: value.indexRevision === loaded.revision };
     } catch (error) {
       if (attempt !== 0) throw error;
@@ -596,31 +294,7 @@ export async function youtubeCataloguePage(page: number) {
       value = fresh.value;
     }
   }
-  throw invalid();
-}
-
-/** Six-hour serial refresh; startup and health reads never trigger a scan. */
-export function startYoutubeCatalogueRefresh(): void {
-  if (runtime.timer) return;
-  runtime.stopped = false;
-  runtime.timer = setInterval(() => {
-    if (!writesEnabled() || runtime.work || runtime.probe || runtime.stopped) return;
-    void loadRegistry()
-      .then(async (loaded) => {
-        if (!loaded.enabled) return;
-        const { value } = await loadManifest();
-        if (!value || Date.now() - value.attemptedAt >= YOUTUBE_REFRESH_MS)
-          await refreshYoutubeCatalogue(loaded.revision);
-      })
-      .catch(() => {});
-  }, YOUTUBE_REFRESH_MS);
-  runtime.timer.unref();
-}
-export async function stopYoutubeCatalogueRefresh(): Promise<void> {
-  runtime.stopped = true;
-  clearInterval(runtime.timer);
-  runtime.timer = undefined;
-  await cancelYoutubeCatalogue();
+  throw invalidError();
 }
 
 /** Bounded read-only setup snapshot, never an implicit metadata scan or media proof. */
@@ -629,7 +303,7 @@ export async function readYoutubeCatalogueIndex() {
   let { value, raw: manifestRaw } = await loadManifest();
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      let rows: IndexRow[] = [];
+      const rows: YoutubeIndexRow[] = [];
       if (value?.pages.length) {
         const pages = await prisma.config.findMany({
           where: { key: { in: value.pages } },
@@ -637,17 +311,18 @@ export async function readYoutubeCatalogueIndex() {
         });
         const byKey = new Map(pages.map((page) => [page.key, page.value]));
         let bytes = 0;
-        if (byKey.size !== value.pages.length) throw invalid();
+        if (byKey.size !== value.pages.length) throw invalidError();
         for (const [number, key] of value.pages.entries()) {
           const raw = byKey.get(key)!;
           bytes += Buffer.byteLength(raw);
-          if (Buffer.byteLength(raw) > pageBytes || bytes > YOUTUBE_INDEX_BYTES) throw invalid();
+          if (Buffer.byteLength(raw) > YOUTUBE_PAGE_BYTES || bytes > YOUTUBE_INDEX_BYTES)
+            throw invalidError();
           const page = z.array(youtubeIndexRowSchema).max(100).parse(JSON.parse(raw));
-          if (page.length !== Math.min(100, value.count - number * 100)) throw invalid();
+          if (page.length !== Math.min(100, value.count - number * 100)) throw invalidError();
           rows.push(...page);
         }
-        if (rows.length !== value.count) throw invalid();
-      } else if (value?.count) throw invalid();
+        if (rows.length !== value.count) throw invalidError();
+      } else if (value?.count) throw invalidError();
       return {
         revision: loaded.revision,
         registry: loaded.registry,
@@ -674,8 +349,9 @@ export async function readYoutubeCatalogueIndex() {
       manifestRaw = latest.raw;
     }
   }
-  throw invalid();
+  throw invalidError();
 }
+
 export async function assertYoutubeCatalogueRevision(revision: string) {
-  if ((await loadRegistry()).revision !== revision) throw conflict();
+  if ((await loadRegistry()).revision !== revision) throw conflictError();
 }
