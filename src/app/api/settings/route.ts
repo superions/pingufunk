@@ -1,12 +1,11 @@
 import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/protocol/newznab/mediathek";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
+import { withApiHandler } from "@/lib/api-handler";
 import { prisma } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
-import { writesEnabled } from "@/lib/write-gate";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import {
   DEFAULT_PRODUCT_SETTINGS,
@@ -100,11 +99,12 @@ async function credentialPresence(key: CredentialSettingKey) {
 }
 
 // GET /api/settings - Fetch all settings or specific key
-export async function GET(request: NextRequest) {
-  const { searchParams } = new URL(request.url);
-  const key = searchParams.get("key");
+export const GET = withApiHandler(
+  { scope: "Settings", errorMessage: "Failed to fetch settings" },
+  async ({ request }) => {
+    const { searchParams } = new URL(request.url);
+    const key = searchParams.get("key");
 
-  try {
     if (key) {
       if (isHiddenSettingKey(key)) {
         return NextResponse.json({ error: "Setting is not available" }, { status: 404 });
@@ -190,155 +190,163 @@ export async function GET(request: NextRequest) {
         },
       }
     );
-  } catch (error) {
-    logger.error("Settings", "Failed to fetch settings", describeError(error));
-    return NextResponse.json({ error: "Failed to fetch settings" }, { status: 500 });
   }
-}
+);
 
 // POST /api/settings - Update settings
-export async function POST(request: NextRequest) {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-  if (!writesEnabled()) {
-    return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
-  }
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-  }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-  }
-  const input = body as Record<string, unknown>;
-  const single = Object.hasOwn(input, "key");
-  if (
-    single &&
-    (typeof input.key !== "string" ||
-      !input.key ||
-      !Object.hasOwn(input, "value") ||
-      Object.keys(input).some((key) => !["key", "value"].includes(key)))
-  ) {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
-  }
-  const submitted = single ? [[input.key as string, input.value] as const] : Object.entries(input);
-  const entries: [string, string][] = [];
-  for (const [key, value] of submitted) {
-    if (key === "provider.youtube.enabled") {
-      // Preserve legacy bulk readback as a no-op; this route cannot change the
-      // generation-bound switch independently of its registry.
-      const stored = await prisma.config.findUnique({ where: { key }, select: { value: true } });
-      if (!single && value === (stored?.value ?? "false")) continue;
+export const POST = withApiHandler(
+  {
+    scope: "Settings",
+    csrf: true,
+    requireWrites: true,
+    maintenanceMessage: "Maintenance: writes disabled",
+  },
+  async ({ request }) => {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const input = body as Record<string, unknown>;
+    const single = Object.hasOwn(input, "key");
+    if (
+      single &&
+      (typeof input.key !== "string" ||
+        !input.key ||
+        !Object.hasOwn(input, "value") ||
+        Object.keys(input).some((key) => !["key", "value"].includes(key)))
+    ) {
+      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    }
+    const submitted = single
+      ? [[input.key as string, input.value] as const]
+      : Object.entries(input);
+    const entries: [string, string][] = [];
+    for (const [key, value] of submitted) {
+      if (key === "provider.youtube.enabled") {
+        // Preserve legacy bulk readback as a no-op; this route cannot change the
+        // generation-bound switch independently of its registry.
+        const stored = await prisma.config.findUnique({ where: { key }, select: { value: true } });
+        if (!single && value === (stored?.value ?? "false")) continue;
+        return NextResponse.json(
+          { error: "Use the YouTube catalogue to save registry and enable atomically" },
+          { status: 400 }
+        );
+      }
+      if (isHiddenSettingKey(key)) {
+        return NextResponse.json({ error: "Setting is not available" }, { status: 404 });
+      }
+      // Legacy masked bulk readback is a no-op, never a credential update.
+      if (isMaskedSetting(key, value) || (!single && isCredentialSettingKey(key) && value === ""))
+        continue;
+      if (isCredentialSettingKey(key)) {
+        return NextResponse.json(
+          { error: "Configure credentials outside the UI" },
+          { status: 400 }
+        );
+      }
+      const normalized = normalizeSetting(key, value);
+      if (normalized === undefined || normalized === null) {
+        return NextResponse.json({ error: "Invalid or unknown setting" }, { status: 400 });
+      }
+      entries.push([key, normalized]);
+    }
+    const changedKeys = entries.map(([key]) => key);
+    try {
+      // Sequential statements in one transaction: a later failure cannot leave a
+      // partially persisted policy. Return the actual rows, not submitted inputs.
+      const confirmed = entries.length
+        ? await prisma.$transaction(async (tx) => {
+            const rows: [string, string][] = [];
+            for (const [key, value] of entries) {
+              const row = await tx.config.upsert({
+                where: { key },
+                update: { value },
+                create: { key, value },
+                select: { key: true, value: true },
+              });
+              if (row.key !== key || normalizeSetting(row.key, row.value) !== row.value)
+                throw new Error("Invalid persisted setting");
+              rows.push([row.key, row.value]);
+            }
+            return Object.fromEntries(rows);
+          })
+        : {};
+      if (changedKeys.length) invalidateSettingConsumers(changedKeys);
       return NextResponse.json(
-        { error: "Use the YouTube catalogue to save registry and enable atomically" },
+        {
+          success: true,
+          updated: changedKeys.length,
+          ...(single ? { key: input.key } : {}),
+          settings: confirmed,
+        },
+        { headers: { "Cache-Control": "no-store" } }
+      );
+    } catch (error) {
+      // A lost commit acknowledgement is not a proven rollback. Invalidate even
+      // on uncertainty and require readback; never silently retry a settings write.
+      invalidateSettingConsumers(changedKeys);
+      logger.error("Settings", "Settings commit unconfirmed", describeError(error));
+      return NextResponse.json(
+        { error: "Settings commit unconfirmed; refresh before retrying", committed: "unknown" },
+        { status: 500 }
+      );
+    }
+  }
+);
+
+// DELETE /api/settings - Delete a setting (reset to default)
+export const DELETE = withApiHandler(
+  {
+    scope: "Settings",
+    csrf: true,
+    requireWrites: true,
+    maintenanceMessage: "Maintenance: writes disabled",
+    errorMessage: "Failed to reset setting",
+  },
+  async ({ request }) => {
+    const { searchParams } = new URL(request.url);
+    const key = searchParams.get("key");
+
+    if (!key) {
+      return NextResponse.json({ error: "Key parameter required" }, { status: 400 });
+    }
+    if (
+      isCredentialSettingKey(key) ||
+      isHiddenSettingKey(key) ||
+      key === "provider.youtube.enabled"
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            key === "provider.youtube.enabled"
+              ? "Use the YouTube catalogue to save registry and enable atomically"
+              : "Configure credentials outside the UI",
+        },
         { status: 400 }
       );
     }
-    if (isHiddenSettingKey(key)) {
-      return NextResponse.json({ error: "Setting is not available" }, { status: 404 });
-    }
-    // Legacy masked bulk readback is a no-op, never a credential update.
-    if (isMaskedSetting(key, value) || (!single && isCredentialSettingKey(key) && value === ""))
-      continue;
-    if (isCredentialSettingKey(key)) {
-      return NextResponse.json({ error: "Configure credentials outside the UI" }, { status: 400 });
-    }
-    const normalized = normalizeSetting(key, value);
-    if (normalized === undefined || normalized === null) {
-      return NextResponse.json({ error: "Invalid or unknown setting" }, { status: 400 });
-    }
-    entries.push([key, normalized]);
-  }
-  const changedKeys = entries.map(([key]) => key);
-  try {
-    // Sequential statements in one transaction: a later failure cannot leave a
-    // partially persisted policy. Return the actual rows, not submitted inputs.
-    const confirmed = entries.length
-      ? await prisma.$transaction(async (tx) => {
-          const rows: [string, string][] = [];
-          for (const [key, value] of entries) {
-            const row = await tx.config.upsert({
-              where: { key },
-              update: { value },
-              create: { key, value },
-              select: { key: true, value: true },
-            });
-            if (row.key !== key || normalizeSetting(row.key, row.value) !== row.value)
-              throw new Error("Invalid persisted setting");
-            rows.push([row.key, row.value]);
-          }
-          return Object.fromEntries(rows);
-        })
-      : {};
-    if (changedKeys.length) invalidateSettingConsumers(changedKeys);
-    return NextResponse.json(
-      {
-        success: true,
-        updated: changedKeys.length,
-        ...(single ? { key: input.key } : {}),
-        settings: confirmed,
-      },
-      { headers: { "Cache-Control": "no-store" } }
-    );
-  } catch (error) {
-    // A lost commit acknowledgement is not a proven rollback. Invalidate even
-    // on uncertainty and require readback; never silently retry a settings write.
-    invalidateSettingConsumers(changedKeys);
-    logger.error("Settings", "Settings commit unconfirmed", describeError(error));
-    return NextResponse.json(
-      { error: "Settings commit unconfirmed; refresh before retrying", committed: "unknown" },
-      { status: 500 }
-    );
-  }
-}
 
-// DELETE /api/settings - Delete a setting (reset to default)
-export async function DELETE(request: NextRequest) {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-  if (!writesEnabled()) {
-    return NextResponse.json({ error: "Maintenance: writes disabled" }, { status: 503 });
-  }
-  const { searchParams } = new URL(request.url);
-  const key = searchParams.get("key");
-
-  if (!key) {
-    return NextResponse.json({ error: "Key parameter required" }, { status: 400 });
-  }
-  if (
-    isCredentialSettingKey(key) ||
-    isHiddenSettingKey(key) ||
-    key === "provider.youtube.enabled"
-  ) {
-    return NextResponse.json(
-      {
-        error:
-          key === "provider.youtube.enabled"
-            ? "Use the YouTube catalogue to save registry and enable atomically"
-            : "Configure credentials outside the UI",
-      },
-      { status: 400 }
-    );
-  }
-
-  if (!isWritableSettingKey(key)) {
-    return NextResponse.json({ error: "Unknown setting is read-only" }, { status: 400 });
-  }
-  try {
-    await prisma.config.delete({
-      where: { key },
-    });
-    invalidateSettingConsumers([key]);
-    return NextResponse.json({ success: true, key });
-  } catch (error) {
-    // Only an absent key is an idempotent success; DB failure is not a reset.
-    if (isPrismaErrorCode(error, "P2025")) {
+    if (!isWritableSettingKey(key)) {
+      return NextResponse.json({ error: "Unknown setting is read-only" }, { status: 400 });
+    }
+    try {
+      await prisma.config.delete({
+        where: { key },
+      });
       invalidateSettingConsumers([key]);
       return NextResponse.json({ success: true, key });
+    } catch (error) {
+      // Only an absent key is an idempotent success; DB failure is not a reset.
+      if (isPrismaErrorCode(error, "P2025")) {
+        invalidateSettingConsumers([key]);
+        return NextResponse.json({ success: true, key });
+      }
+      throw error;
     }
-    logger.error("Settings", "Failed to reset setting", describeError(error));
-    return NextResponse.json({ error: "Failed to reset setting" }, { status: 500 });
   }
-}
+);

@@ -1,6 +1,6 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { withApiHandler } from "@/lib/api-handler";
 import {
   CredentialConfigurationError,
   credentialOverride,
@@ -31,6 +31,10 @@ function safeDetail(text: string): string {
   return redactText(text).slice(0, 180);
 }
 
+async function cancelBody(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => {});
+}
+
 async function testArrTarget(
   target: "sonarr" | "radarr",
   urlSettingKey: "integration.sonarr.url" | "integration.radarr.url",
@@ -56,9 +60,11 @@ async function testArrTarget(
     signal,
   });
   if (response.status === 401 || response.status === 403) {
+    await cancelBody(response);
     return { ok: false, detail: `Authentifizierung fehlgeschlagen (HTTP ${response.status}).` };
   }
   if (!response.ok) {
+    await cancelBody(response);
     return { ok: false, detail: `Dienst antwortete mit HTTP ${response.status}.` };
   }
   const payload = (await response.json().catch(() => null)) as { version?: unknown } | null;
@@ -85,6 +91,7 @@ async function testTvdb(signal: AbortSignal): Promise<{ ok: boolean; detail: str
     redirect: "error",
     signal,
   });
+  await cancelBody(response);
   if (response.status === 401 || response.status === 403) {
     return { ok: false, detail: `TVDB-Anmeldung abgelehnt (HTTP ${response.status}).` };
   }
@@ -105,6 +112,7 @@ async function testTmdb(signal: AbortSignal): Promise<{ ok: boolean; detail: str
     redirect: "error",
     signal,
   });
+  await cancelBody(response);
   if (response.status === 401 || response.status === 403) {
     return { ok: false, detail: `TMDB-Token abgelehnt (HTTP ${response.status}).` };
   }
@@ -130,6 +138,7 @@ async function testSrgSsr(signal: AbortSignal): Promise<{ ok: boolean; detail: s
       signal,
     }
   );
+  await cancelBody(response);
   if (response.status === 401 || response.status === 403) {
     return { ok: false, detail: `SRG-SSR OAuth abgelehnt (HTTP ${response.status}).` };
   }
@@ -139,76 +148,69 @@ async function testSrgSsr(signal: AbortSignal): Promise<{ ok: boolean; detail: s
   return { ok: true, detail: "SRG-SSR OAuth Token erfolgreich bezogen." };
 }
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
+export const POST = withApiHandler(
+  {
+    scope: "Settings",
+    csrf: true,
+    bodySchema: requestSchema,
+    invalidBodyMessage: "Ungültiger JSON-Body",
+  },
+  async ({ body }) => {
+    const target = body.target;
+    const startedAt = Date.now();
+    const signal = AbortSignal.timeout(TEST_TIMEOUT_MS);
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Ungültiger JSON-Body" }, { status: 400 });
-  }
+    try {
+      let outcome: { ok: boolean; detail: string };
+      switch (target) {
+        case "sonarr":
+          outcome = await testArrTarget(
+            "sonarr",
+            "integration.sonarr.url",
+            "PINGUFUNK_SONARR_API_KEY",
+            signal
+          );
+          break;
+        case "radarr":
+          outcome = await testArrTarget(
+            "radarr",
+            "integration.radarr.url",
+            "PINGUFUNK_RADARR_API_KEY",
+            signal
+          );
+          break;
+        case "tvdb":
+          outcome = await testTvdb(signal);
+          break;
+        case "tmdb":
+          outcome = await testTmdb(signal);
+          break;
+        case "srgssr":
+          outcome = await testSrgSsr(signal);
+          break;
+      }
 
-  const parsed = requestSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Unbekanntes Test-Ziel" }, { status: 400 });
-  }
-
-  const target = parsed.data.target;
-  const startedAt = Date.now();
-  const signal = AbortSignal.timeout(TEST_TIMEOUT_MS);
-
-  try {
-    let outcome: { ok: boolean; detail: string };
-    switch (target) {
-      case "sonarr":
-        outcome = await testArrTarget(
-          "sonarr",
-          "integration.sonarr.url",
-          "PINGUFUNK_SONARR_API_KEY",
-          signal
-        );
-        break;
-      case "radarr":
-        outcome = await testArrTarget(
-          "radarr",
-          "integration.radarr.url",
-          "PINGUFUNK_RADARR_API_KEY",
-          signal
-        );
-        break;
-      case "tvdb":
-        outcome = await testTvdb(signal);
-        break;
-      case "tmdb":
-        outcome = await testTmdb(signal);
-        break;
-      case "srgssr":
-        outcome = await testSrgSsr(signal);
-        break;
+      const result: TestResult = {
+        ok: outcome.ok,
+        target,
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        detail: safeDetail(outcome.detail),
+      };
+      return NextResponse.json(result);
+    } catch (error) {
+      let detail = "Verbindung fehlgeschlagen oder Zeitüberschreitung (5 s).";
+      if (error instanceof CredentialConfigurationError) {
+        detail = "Zugangsdaten sind fehlerhaft oder widersprüchlich konfiguriert.";
+      } else if (error instanceof ArrRequestError) {
+        detail = "Ungültige Basis-URL (nur HTTP/HTTPS ohne Zugangsdaten erlaubt).";
+      }
+      const result: TestResult = {
+        ok: false,
+        target,
+        latencyMs: Math.max(0, Date.now() - startedAt),
+        detail: safeDetail(detail),
+      };
+      return NextResponse.json(result);
     }
-
-    const result: TestResult = {
-      ok: outcome.ok,
-      target,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      detail: safeDetail(outcome.detail),
-    };
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    let detail = "Verbindung fehlgeschlagen oder Zeitüberschreitung (5 s).";
-    if (error instanceof CredentialConfigurationError) {
-      detail = "Zugangsdaten sind fehlerhaft oder widersprüchlich konfiguriert.";
-    } else if (error instanceof ArrRequestError) {
-      detail = "Ungültige Basis-URL (nur HTTP/HTTPS ohne Zugangsdaten erlaubt).";
-    }
-    const result: TestResult = {
-      ok: false,
-      target,
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      detail: safeDetail(detail),
-    };
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
   }
-}
+);

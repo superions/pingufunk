@@ -1,14 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { NextResponse } from "next/server";
+import { withApiHandler } from "@/lib/api-handler";
 import { sendTestNotification } from "@/lib/notifications";
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-
+export const POST = withApiHandler({ scope: "Notifications", csrf: true }, async () => {
   const result = await sendTestNotification();
-  return NextResponse.json(result, {
-    status: result.ok ? 200 : 400,
-    headers: { "Cache-Control": "no-store" },
-  });
-}
+  return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+});

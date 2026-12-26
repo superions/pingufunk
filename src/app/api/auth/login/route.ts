@@ -1,5 +1,5 @@
-import { NextRequest, NextResponse } from "next/server";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { NextResponse } from "next/server";
+import { withApiHandler } from "@/lib/api-handler";
 import {
   checkLoginRateLimit,
   clearLoginFailures,
@@ -13,22 +13,13 @@ import {
   verifyUiPassword,
 } from "@/lib/ui-auth";
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-
+export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ request }) => {
   const auth = await getUiAuthConfig();
   if (auth.state === "disabled") {
-    return NextResponse.json(
-      { success: true, enabled: false },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ success: true, enabled: false });
   }
   if (auth.state === "misconfigured") {
-    return NextResponse.json(
-      { error: "Web UI authentication is misconfigured" },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ error: "Web UI authentication is misconfigured" }, { status: 503 });
   }
 
   const clientKey = loginClientKey(request);
@@ -38,10 +29,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       { error: "Zu viele fehlgeschlagene Anmeldeversuche. Bitte später erneut versuchen." },
       {
         status: 429,
-        headers: {
-          "Cache-Control": "no-store",
-          "Retry-After": String(rate.retryAfterSeconds),
-        },
+        headers: { "Retry-After": String(rate.retryAfterSeconds) },
       }
     );
   }
@@ -50,10 +38,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { error: "Invalid request body" },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
   }
 
   if (
@@ -62,27 +47,18 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     Array.isArray(body) ||
     typeof (body as Record<string, unknown>).password !== "string"
   ) {
-    return NextResponse.json(
-      { error: "Passwort erforderlich" },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ error: "Passwort erforderlich" }, { status: 400 });
   }
 
   const candidate = (body as { password: string }).password;
   if (!verifyUiPassword(candidate, auth.password)) {
     recordLoginFailure(clientKey);
-    return NextResponse.json(
-      { error: "Ungültiges Passwort" },
-      { status: 401, headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ error: "Ungültiges Passwort" }, { status: 401 });
   }
 
   clearLoginFailures(clientKey);
   const token = createUiSessionToken(auth.password);
-  const response = NextResponse.json(
-    { success: true, enabled: true },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+  const response = NextResponse.json({ success: true, enabled: true });
   response.cookies.set(UI_SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -91,4 +67,4 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     maxAge: UI_SESSION_TTL_SECONDS,
   });
   return response;
-}
+});

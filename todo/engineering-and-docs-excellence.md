@@ -1186,7 +1186,7 @@ Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E4.2 — `withApiHandler` für interne Web-UI-APIs, `proxy-test`-Fix & `ui-search.ts`-Extraktion.**
+- [x] **E4.2 — `withApiHandler` für interne Web-UI-APIs, `proxy-test`-Fix & `ui-search.ts`-Extraktion.**
 
   - **Abhängigkeit:** `E4.1` (`PingufunkError`).
   - **Zielowner & betroffene Dateien:**

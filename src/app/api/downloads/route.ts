@@ -1,9 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { withApiHandler } from "@/lib/api-handler";
 import { prisma } from "@/lib/db";
-import { boundedRead, PingufunkError } from "@/lib/errors";
-import { describeError, logger } from "@/lib/logger";
+import { boundedRead } from "@/lib/errors";
 import { recordActivity } from "@/lib/activity-log";
 import { writesEnabled } from "@/lib/write-gate";
 import { parseDownloadRead } from "@/lib/download-read";
@@ -109,8 +108,13 @@ function buildReadParams(
  * Intentionally decoupled from `PINGUFUNK_API_KEY` (which protects the external
  * Sonarr/Radarr SAB adapter `/api` and `/api/download` and must never enter the browser).
  */
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  try {
+export const GET = withApiHandler(
+  {
+    scope: "Downloads",
+    errorMessage: "Downloads konnten nicht geladen werden.",
+    errorStatus: 503,
+  },
+  async ({ request }) => {
     const searchParams = request.nextUrl.searchParams;
     const queueRead = parseDownloadRead(
       buildReadParams(searchParams, "queueStart", "queueLimit", false),
@@ -143,72 +147,36 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
         : [];
     const priorityById = Object.fromEntries(priorityRows.map((row) => [row.id, row.priority]));
 
-    return NextResponse.json(
-      {
-        queue: {
-          ...queue,
-          slots: queue.slots.map((slot) => ({
-            ...slot,
-            priorityValue: priorityById[slot.nzo_id] ?? 0,
-          })),
-        },
-        history,
-        historyCounts: {
-          completed: completedCount,
-          failed: failedCount,
-        },
-        categories,
-        writesEnabled: writesEnabled(),
+    return NextResponse.json({
+      queue: {
+        ...queue,
+        slots: queue.slots.map((slot) => ({
+          ...slot,
+          priorityValue: priorityById[slot.nzo_id] ?? 0,
+        })),
       },
-      { headers: { "Cache-Control": "no-store" } }
-    );
-  } catch (error) {
-    if (error instanceof PingufunkError && error.httpStatus < 500) {
-      return NextResponse.json(
-        { error: error.safeMessage },
-        { status: error.httpStatus, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-    logger.error("Downloads", "UI downloads GET error", { ...describeError(error) });
-    return NextResponse.json(
-      { error: "Downloads konnten nicht geladen werden." },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
-    );
-  }
-}
-
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-
-  if (!writesEnabled()) {
-    return NextResponse.json(
-      {
-        status: false,
-        error:
-          "Wartungsmodus aktiv: Schreibvorgänge sind deaktiviert (PINGUFUNK_WRITES_ENABLED=0).",
+      history,
+      historyCounts: {
+        completed: completedCount,
+        failed: failedCount,
       },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
-    );
+      categories,
+      writesEnabled: writesEnabled(),
+    });
   }
+);
 
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json({ status: false, error: "Ungültiger JSON-Body" }, { status: 400 });
-  }
-
-  const parsed = uiDownloadActionSchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { status: false, error: parsed.error.issues[0]?.message || "Ungültige Anfrage" },
-      { status: 400 }
-    );
-  }
-
-  const payload = parsed.data;
-  try {
+export const POST = withApiHandler(
+  {
+    scope: "Downloads",
+    csrf: true,
+    requireWrites: true,
+    bodySchema: uiDownloadActionSchema,
+    invalidBodyMessage: "Ungültiger JSON-Body",
+    errorMessage: "Download-Aktion fehlgeschlagen",
+    includeStatusFalse: true,
+  },
+  async ({ request, body: payload }) => {
     switch (payload.action) {
       case "pause": {
         const ids = !payload.ids || payload.ids === "all" ? null : payload.ids;
@@ -381,17 +349,5 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ status: true, nzo_ids: [queueItem.id] });
       }
     }
-  } catch (error) {
-    if (error instanceof PingufunkError) {
-      return NextResponse.json(
-        { status: false, error: error.safeMessage },
-        { status: error.httpStatus }
-      );
-    }
-    logger.error("Downloads", "UI downloads POST error", { ...describeError(error) });
-    return NextResponse.json(
-      { status: false, error: "Download-Aktion fehlgeschlagen" },
-      { status: 500 }
-    );
   }
-}
+);
