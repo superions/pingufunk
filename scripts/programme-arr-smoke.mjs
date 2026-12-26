@@ -37,7 +37,7 @@ const paired = scope !== "single",
 const season = paired ? 0 : 8,
   numbers = paired ? [2, 3] : [1];
 const coordinate = paired ? "S00E02E03" : "S08E01";
-const version = paired ? 7 : 6;
+const version = "job_spec_v1";
 assert(["direct", "forwarded"].includes(transport));
 assert(["sqlite", "postgresql"].includes(backend));
 const candidateTag = process.env.PINGUFUNK_ARR_QA_RUNNER_IMAGE;
@@ -510,9 +510,9 @@ try {
   const pending = frozen.jobs.find((row) => row.id !== legacyId);
   assert.equal(pending.status, "queued");
   assert.equal(pending.id.toLowerCase(), grabs[0].downloadId.toLowerCase());
-  assert.equal(pending.expected.version, version);
+  assert.equal(pending.expected.schema, version);
   assert.deepEqual(
-    pending.expected.sourceProgramme.source,
+    pending.expected.programmeBinding.source,
     paired
       ? { channel: "ZDF", title: "Whole Programme", season: 10, episode: 13 }
       : {
@@ -523,16 +523,12 @@ try {
         }
   );
   if (paired) {
-    assert.deepEqual(pending.expected.sourceProgramme.targets, [
+    assert.deepEqual(pending.expected.programmeBinding.targets, [
       { season: 0, episode: 2 },
       { season: 0, episode: 3 },
     ]);
-    assert.deepEqual(pending.expected.episodeDurations, [
-      { seconds: 60, provenance: "episode_metadata" },
-      { seconds: 60, provenance: "episode_metadata" },
-    ]);
-    assert.equal(pending.expected.durations.metadata.seconds, 120);
-  } else assert.deepEqual(pending.expected.sourceProgramme.target, { season: 8, episode: 1 });
+    assert.equal(pending.expected.programmeBinding.metadataDurationSeconds, 120);
+  } else assert.deepEqual(pending.expected.programmeBinding.target, { season: 8, episode: 1 });
   const canonical = await releases();
   assert.equal(canonical.length, 1);
   if (paired) {
@@ -591,7 +587,8 @@ try {
     "pingufunk",
     `/api/downloads/${pending.id}/diagnostics`
   );
-  assert.deepEqual(diagnosis.checks, { duration: "passed", audio: "passed", resolution: "passed" });
+  assert.equal(diagnosis.job, "completed");
+  assert.equal(diagnosis.file, "present");
   assert.equal(diagnosis.reason, null);
   await command({ name: "CheckForFinishedDownload" });
   if (tba) {

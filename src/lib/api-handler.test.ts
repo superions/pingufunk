@@ -4,11 +4,6 @@ import { z } from "zod";
 import { withApiHandler } from "./api-handler";
 import { PingufunkError } from "./errors";
 
-vi.mock("@/lib/ytdlp-binary", () => ({
-  testYtdlp: vi.fn(async () => ({ success: true, version: "2026.01.01" })),
-  testProxy: vi.fn(async () => ({ success: true, detail: "Proxy reachable" })),
-}));
-
 describe("withApiHandler declarative Web-UI route wrapper (E4.2)", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -111,24 +106,5 @@ describe("withApiHandler declarative Web-UI route wrapper (E4.2)", () => {
     expect(res500.status).toBe(500);
     expect(res500.headers.get("Cache-Control")).toBe("no-store");
     expect(await res500.json()).toEqual({ error: "Allgemeiner Fehler" });
-  });
-
-  it("allows read-only POST /api/proxy-test even when PINGUFUNK_WRITES_ENABLED=0", async () => {
-    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
-    const { POST: proxyTestPost } = await import("@/app/api/proxy-test/route");
-    const res = await proxyTestPost(
-      new NextRequest("http://localhost:3000/api/proxy-test", { method: "POST" })
-    );
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Cache-Control")).toBe("no-store");
-    expect(await res.json()).toEqual({ success: true, detail: "Proxy reachable" });
-
-    const crossOrigin = await proxyTestPost(
-      new NextRequest("http://localhost:3000/api/proxy-test", {
-        method: "POST",
-        headers: { Origin: "https://evil.example" },
-      })
-    );
-    expect(crossOrigin.status).toBe(403);
   });
 });

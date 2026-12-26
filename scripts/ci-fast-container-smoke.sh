@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Fast (~6s) packaged container boot (with built-in PINGUFUNK_AUTO_MIGRATE=true),
 # Newznab XML/NZB, real MP4 download, restart persistence and controlled SIGTERM smoke.
-RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-p09-runtime-qa}"
+RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-smoke-runner}"
 MEDIA_QA_ID="${RANDOM}-${RANDOM}"
 APP_CONTAINER="pingufunk-fast-smoke-${MEDIA_QA_ID}"
 QA_PARENT="$(pwd)/downloads"

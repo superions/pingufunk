@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import {
+  resetLoginRateLimitsForTest,
+  UI_SESSION_COOKIE_NAME,
+  verifyUiSessionToken,
+} from "@/lib/ui-auth";
+import { POST } from "./route";
+
+describe("/api/auth/login route", () => {
+  beforeEach(() => {
+    vi.unstubAllEnvs();
+    resetLoginRateLimitsForTest();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    resetLoginRateLimitsForTest();
+  });
+
+  it("returns enabled=false when UI auth is disabled and 503 when misconfigured", async () => {
+    delete process.env.PINGUFUNK_UI_PASSWORD;
+    delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
+    const disabled = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+      })
+    );
+    expect(disabled.status).toBe(200);
+    expect(disabled.headers.get("cache-control")).toBe("no-store");
+    expect(await disabled.json()).toEqual({ success: true, enabled: false });
+
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD", "direct-pass");
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD_FILE", "/nonexistent/ui.pass");
+    const misconfigured = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+      })
+    );
+    expect(misconfigured.status).toBe(503);
+    expect(await misconfigured.json()).toEqual({ error: "Web UI authentication is misconfigured" });
+  });
+
+  it("blocks cross-origin CSRF with 403 and invalid JSON/missing password with 400", async () => {
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD", "super-secret-pass");
+    const csrfRes = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: { Host: "localhost:3000", Origin: "https://attacker.invalid" },
+        body: JSON.stringify({ password: "super-secret-pass" }),
+      })
+    );
+    expect(csrfRes.status).toBe(403);
+
+    const badJson = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+        body: "{not-json",
+      })
+    );
+    expect(badJson.status).toBe(400);
+
+    const missingPw = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ password: 12345 }),
+      })
+    );
+    expect(missingPw.status).toBe(400);
+  });
+
+  it("enforces per-client 429 lockout with Retry-After, sets Secure HttpOnly cookie on HTTPS, and clears failures on login", async () => {
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD", "valid-password-123");
+
+    const loginAttempt = (password: string, ip: string, proto = "http") =>
+      POST(
+        new NextRequest(`${proto}://rundfunk.example/api/auth/login`, {
+          method: "POST",
+          headers: {
+            Host: "rundfunk.example",
+            Origin: `${proto}://rundfunk.example`,
+            "Content-Type": "application/json",
+            "x-forwarded-for": ip,
+            "x-forwarded-proto": proto,
+          },
+          body: JSON.stringify({ password }),
+        })
+      );
+
+    // 10 failed attempts -> 401; 11th -> 429 with Retry-After
+    for (let i = 0; i < 10; i++) {
+      const res = await loginAttempt("wrong-pass", "203.0.113.10");
+      expect(res.status).toBe(401);
+    }
+    const locked = await loginAttempt("valid-password-123", "203.0.113.10");
+    expect(locked.status).toBe(429);
+    expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // Different client IP succeeds over HTTPS and receives verifiable Secure HttpOnly session cookie.
+    const okRes = await loginAttempt("valid-password-123", "203.0.113.20", "https");
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get("cache-control")).toBe("no-store");
+    const cookie = okRes.cookies.get(UI_SESSION_COOKIE_NAME);
+    expect(cookie?.value).toBeTruthy();
+    expect(verifyUiSessionToken(cookie!.value, "valid-password-123")).toBe(true);
+    const setCookieHeader = okRes.headers.get("set-cookie") ?? "";
+    expect(setCookieHeader).toContain("HttpOnly");
+    expect(setCookieHeader).toContain("Secure");
+    expect(setCookieHeader.toLowerCase()).toContain("samesite=lax");
+  });
+});

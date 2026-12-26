@@ -235,9 +235,8 @@ async function api(root, manifest, app, path, body, method, expectedStatus, cred
   return result.data;
 }
 async function up(onAllocated) {
-  const runnerTag = process.env.PINGUFUNK_ARR_QA_RUNNER_IMAGE ?? "pingufunk-p10-arr-qa";
-  const migratorTag =
-    process.env.PINGUFUNK_ARR_QA_MIGRATOR_IMAGE ?? "pingufunk-p10-arr-migrator-qa";
+  const runnerTag = process.env.PINGUFUNK_ARR_QA_RUNNER_IMAGE ?? "pingufunk-arr-smoke-runner";
+  const migratorTag = process.env.PINGUFUNK_ARR_QA_MIGRATOR_IMAGE ?? "pingufunk-arr-smoke-migrator";
   const movieCorrelation =
     process.env.PINGUFUNK_ARR_QA_MOVIE_CORRELATION === "1" ||
     process.env.PINGUFUNK_ARR_QA_YOUTUBE === "1";

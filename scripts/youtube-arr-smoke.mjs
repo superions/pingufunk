@@ -75,7 +75,7 @@ try {
     controller,
     "node",
     "-e",
-    'if(Number(process.versions.node.split(".")[0])!==24)process.exit(1)',
+    'if(Number(process.versions.node.split(".")[0])!==26)process.exit(1)',
   ]);
   // Real packaged tools; all subsequent media and extractor inputs are synthetic.
   const toolVersion = JSON.parse(readFileSync("src/lib/ytdlp-release.json", "utf8")).version;
@@ -110,11 +110,11 @@ try {
     offline.error ||
     offline.status !== 1 ||
     !/Optional libraries:.*yt_dlp_ejs/.test(diagnostic) ||
-    !/JS runtimes:.*node-24\./.test(diagnostic) ||
+    !/JS runtimes:.*node-26\./.test(diagnostic) ||
     !/Unsupported URL|No suitable extractor/.test(diagnostic)
   )
     fail("offline packaged Node/EJS capability missing");
-  console.log("Owned YouTube tooling: pinned extractor, bundled EJS and Node 24 qualified offline");
+  console.log("Owned YouTube tooling: pinned extractor, bundled EJS and Node 26 qualified offline");
   for (const [file, args] of [
     [
       "youtube-video.mp4",
@@ -528,11 +528,11 @@ try {
     fail("saved localized NZB names were not transitioned on the original four jobs");
   if (
     before.length !== 5 ||
-    before.some((job) => JSON.parse(job.mediaExpectations).version !== 5) ||
-    before.filter((job) => JSON.parse(job.mediaExpectations).mediaKind === "movie").length !== 1
+    before.some((job) => JSON.parse(job.mediaExpectations).schema !== "job_spec_v1") ||
+    before.filter((job) => JSON.parse(job.mediaExpectations).transport === "youtube").length !== 5
   )
     fail(
-      `five frozen series/film v5 jobs required (total=${before.length}, typed=${before.filter((job) => JSON.parse(job.mediaExpectations).version === 5).length}, movies=${before.filter((job) => JSON.parse(job.mediaExpectations).mediaKind === "movie").length})`
+      `five frozen series/film job_spec_v1 youtube jobs required (total=${before.length}, typed=${before.filter((job) => JSON.parse(job.mediaExpectations).schema === "job_spec_v1").length})`
     );
   docker(["stop", controller]);
   // Roll back this source extension to its immediately preceding, v1-v4-aware

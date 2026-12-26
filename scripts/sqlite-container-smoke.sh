@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Owned disposable fixtures only; network isolation prevents live integrations.
-MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-p11-migrator-qa}"
-RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-p11-runtime-qa}"
+MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-smoke-migrator}"
+RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-smoke-runner}"
 ROLLBACK_RUNNER_IMAGE="${PINGUFUNK_SMOKE_ROLLBACK_IMAGE:-}"
 if [[ -n "$ROLLBACK_RUNNER_IMAGE" ]]; then
   [[ "$ROLLBACK_RUNNER_IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]] || {

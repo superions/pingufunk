@@ -3,8 +3,8 @@ set -euo pipefail
 
 # Disposable TLS/container rehearsal only. No production endpoint, credentials,
 # media or existing database is used. Images must be built from this checkout.
-MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-p11-migrator-qa}"
-RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-p11-runtime-qa}"
+MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-smoke-migrator}"
+RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-smoke-runner}"
 ROLLBACK_IMAGE="${PINGUFUNK_SMOKE_ROLLBACK_IMAGE:-}"
 SQLITE_ROLLBACK_IMAGE="${PINGUFUNK_SMOKE_SQLITE_ROLLBACK_IMAGE:-}"
 SOURCE_VARIANT="${PINGUFUNK_SMOKE_SOURCE_VARIANT:-bootstrap}"
@@ -149,7 +149,7 @@ docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_smo
   -c 'GRANT CONNECT ON DATABASE pingufunk_smoke TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
   -c 'GRANT USAGE ON SCHEMA public TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
   -c 'GRANT SELECT ON TABLE "_prisma_migrations" TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
-  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory" TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "SourceEnrichment", "CatalogueItem", "CatalogueSyncState" TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
   -c 'GRANT SELECT ON TABLE "MigrationCheckpoint" TO pingufunk_smoke_import' \
   -c 'GRANT SELECT, INSERT ON TABLE "MigrationCheckpoint" TO pingufunk_smoke_runtime' \
   -c 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
@@ -223,6 +223,10 @@ if [[ "$(docker exec "$PG_CONTAINER" psql -U postgres -d pingufunk_smoke -Atc \
 fi
 docker exec "$APP_CONTAINER" curl -fsS http://localhost:6767/api/health \
   | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!r.schema.ready||r.writesEnabled!==false||r.worker.state!=="disabled")process.exit(1)})'
+docker exec "$APP_CONTAINER" curl -fsS http://localhost:6767/api/system \
+  | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!r.runtime?.schema?.ready||!r.version?.node)process.exit(1)})'
+docker exec "$APP_CONTAINER" curl -fsS http://localhost:6767/api/inventory \
+  | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{const r=JSON.parse(s);if(!Array.isArray(r.series)||!Array.isArray(r.movies))process.exit(1)})'
 stop_app
 [[ "$(volume_fingerprint)" == "$VOLUME_BEFORE" ]] || { echo 'PG maintenance changed download volume metadata' >&2; exit 1; }
 
@@ -308,6 +312,13 @@ if [[ -n "$ROLLBACK_IMAGE" ]]; then
           (SELECT jsonb_agg(t ORDER BY id) FROM "GeneratedRuleset" t),
           (SELECT jsonb_agg(t ORDER BY id) FROM "TopicCategory" t),
           (SELECT jsonb_agg(t ORDER BY id) FROM "EnqueueIntent" t),
+          (SELECT jsonb_agg(t ORDER BY "tmdbId") FROM "TmdbMovie" t),
+          (SELECT jsonb_agg(t ORDER BY "tvdbId") FROM "ArrSeries" t),
+          (SELECT jsonb_agg(t ORDER BY "sonarrEpisodeId") FROM "ArrEpisode" t),
+          (SELECT jsonb_agg(t ORDER BY "tmdbId") FROM "ArrMovie" t),
+          (SELECT jsonb_agg(t ORDER BY "urlHash") FROM "SourceEnrichment" t),
+          (SELECT jsonb_agg(t ORDER BY id) FROM "CatalogueItem" t),
+          (SELECT jsonb_agg(t ORDER BY key) FROM "CatalogueSyncState" t),
           (SELECT jsonb_agg(t ORDER BY key) FROM "MigrationCheckpoint" t)
         )' | node -e '
           const {createHash}=require("node:crypto"); const hash=createHash("sha256");

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Synthetic media and owned disposable backends only, never broadcaster/Arr traffic.
-RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-p09-runtime-qa}"
-MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-p09-migrator-qa}"
+RUNNER_IMAGE="${PINGUFUNK_SMOKE_RUNNER_IMAGE:-pingufunk-smoke-runner}"
+MIGRATOR_IMAGE="${PINGUFUNK_SMOKE_MIGRATOR_IMAGE:-pingufunk-smoke-migrator}"
 MEDIA_QA_ID="${RANDOM}-${RANDOM}"
 PG_CONTAINER="pingufunk-media-pg-${MEDIA_QA_ID}"
 QA_NETWORK="pingufunk-media-net-${MEDIA_QA_ID}"
