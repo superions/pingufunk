@@ -1,6 +1,6 @@
 ## Beschreibung
 
-Beschreibe kurz was dieser PR macht.
+Beschreibe kurz, was dieser PR ändert und welches Problem er löst.
 
 ## Art der Änderung
 
@@ -15,10 +15,10 @@ Beschreibe kurz was dieser PR macht.
 
 - [ ] Ich habe die [CONTRIBUTING.md](CONTRIBUTING.md) gelesen
 - [ ] Mein Code folgt dem Code Style des Projekts
-- [ ] `npm run lint` läuft ohne Fehler
-- [ ] `npm run format:check` läuft ohne Fehler
-- [ ] `npm run typecheck` läuft ohne Fehler
-- [ ] `npm run build` läuft ohne Fehler
+- [ ] `./scripts/pf check` läuft ohne Fehler (Preflight, Guards, Knip, Oxlint, Prettier, Typecheck, Data-Validation)
+- [ ] `./scripts/pf test --tier fast --tier contract --strict` läuft ohne Fehler
+- [ ] `./scripts/pf build` läuft ohne Fehler
+- [ ] Bei DB-/Schema-Änderungen: `./scripts/pf test --suite database.postgresql --strict` verifiziert
 - [ ] Ich habe meine Änderungen lokal getestet
 
 ## Für Shows/Rulesets
@@ -27,13 +27,14 @@ Falls dieser PR eine neue Show oder ein Ruleset hinzufügt:
 
 - [ ] Show in `data/shows.json` hinzugefügt
 - [ ] Ruleset in `data/rulesets.json` hinzugefügt
-- [ ] Lokales Testing durchgeführt (Newznab Endpoint aufgerufen)
+- [ ] `./scripts/pf validate` besteht ohne Fehler
+- [ ] Lokales Testing durchgeführt (Newznab Endpoint oder Match-Debugger auf `/logs`)
 - [ ] Episoden werden korrekt gematcht
 
 ## Screenshots (falls UI-Änderungen)
 
-Füge hier Screenshots hinzu falls relevant.
+Füge hier Desktop-Screenshots hinzu, falls relevant.
 
 ## Zusätzliche Informationen
 
-Weitere Informationen die für das Review hilfreich sein könnten.
+Weitere Informationen, die für das Review hilfreich sein könnten.

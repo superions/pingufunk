@@ -23,7 +23,7 @@ const episodeSchema = z
   .object({
     name: z.string(),
     seasonNumber: z.number().int().min(0),
-    episodeNumber: z.number().int().min(0),
+    episodeNumber: z.number().int().min(1),
     aired: z.iso.date().nullable(),
     runtime: z.number().min(0).nullable().optional(),
   })
@@ -32,8 +32,8 @@ const episodeSchema = z
 const showSchema = z
   .object({
     tvdbId: z.number().int().min(1),
-    name: z.string().min(1),
-    germanName: z.string().nullable(),
+    name: z.string().min(1).max(500),
+    germanName: z.string().max(500),
     aliases: z.array(z.string()),
     mediathekProgrammes: mediathekProgrammeBindingSchema.array().max(100).optional(),
     episodes: z.array(episodeSchema),

@@ -1602,7 +1602,7 @@ Code heben — sauber getrennt nach Zielgruppe (Betrieb vs. Entwicklung vs.
 AI-Governance), 100 % code-synchron und durch automatisierte Drift-Guards
 dauerhaft abgesichert.
 
-- [ ] **E6.1 — Sofort-Reparatur aller fehlerhaften Root-/GitHub-Artefakte, `SECURITY.md` & `CHANGELOG.md`.**
+- [x] **E6.1 — Sofort-Reparatur aller fehlerhaften Root-/GitHub-Artefakte, `SECURITY.md` & `CHANGELOG.md`.**
 
   - **Abhängigkeit:** `E0.1` (**jederzeit unabhängig parallel zu Phasen 1–5
     startbar!** Dokumentiert nur bereits ausgelieferte Verträge).

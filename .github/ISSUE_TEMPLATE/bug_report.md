@@ -1,9 +1,9 @@
 ---
 name: Bug Report
 about: Einen Fehler melden
-title: '[Bug] '
+title: "[Bug] "
 labels: bug
-assignees: ''
+assignees: ""
 ---
 
 ## Beschreibung
@@ -27,7 +27,7 @@ Was ist stattdessen passiert?
 
 ## Screenshots / Logs
 
-Falls möglich, füge Screenshots oder relevante Logs hinzu.
+Falls möglich, füge Screenshots oder relevante, redaktierte Logs hinzu (niemals API-Keys, Passwörter oder Datenbank-URLs einfügen).
 
 <details>
 <summary>Logs</summary>
@@ -40,15 +40,16 @@ Füge hier relevante Logs ein
 
 ## Umgebung
 
-- **Betriebssystem**: [z.B. Ubuntu 22.04, Windows 11]
-- **Installation**: [Docker / Manuell]
-- **Node Version** (falls manuell): [z.B. 20.10.0]
-- **Browser** (falls UI-Bug): [z.B. Chrome 120]
+- **Betriebssystem**: [z. B. Debian 12, Ubuntu 24.04, macOS]
+- **Installation**: [Docker (`ghcr.io/superions/pingufunk`) / Manuell]
+- **Datenbank-Backend**: [SQLite / PostgreSQL 18]
+- **Node Version** (falls manuell): [z. B. 26.10.0 — Node 26 LTS erforderlich]
+- **Browser** (falls UI-Bug): [z. B. Firefox 135, Chrome 133]
 
 ## Docker Informationen (falls zutreffend)
 
 ```yaml
-# docker-compose.yml oder docker run Befehl
+# docker-compose.yml (ohne Geheimnisse/Passwörter)
 ```
 
 ## Zusätzlicher Kontext

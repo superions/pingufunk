@@ -1,24 +1,24 @@
 ---
 name: Neue Show / Ruleset
 about: Eine neue Show oder ein Ruleset hinzufügen
-title: '[Show] '
+title: "[Show] "
 labels: show-request
-assignees: ''
+assignees: ""
 ---
 
 ## Show Informationen
 
 - **Name der Show**:
-- **Mediathek**: [z.B. ARD, ZDF, Arte]
+- **Mediathek**: [z. B. ARD, ZDF, ARTE, SRF, ORF]
 - **TVDB ID** (falls vorhanden):
 - **TMDB ID** (falls vorhanden):
 
 ## Mediathek Topic
 
-Der exakte Name des Topics in der Mediathek (wie in MediathekViewWeb angezeigt):
+Der exakte Name des Topics in der Mediathek (wie im Katalog oder auf MediathekViewWeb angezeigt):
 
 ```
-z.B. "Tatort", "heute-show", "Terra X"
+z. B. "Tatort", "heute-show", "Terra X"
 ```
 
 ## Episode Format
@@ -28,8 +28,8 @@ Wie sind die Episoden in der Mediathek benannt?
 Beispiel-Titel aus der Mediathek:
 
 ```
-z.B. "Tatort: Der Fall (S01/E05)"
-z.B. "heute-show vom 15.01.2024"
+z. B. "Tatort: Der Fall (S01/E05)"
+z. B. "heute-show vom 15.01.2024"
 ```
 
 ## Regex Vorschläge (optional)
@@ -41,9 +41,11 @@ Falls du Regex-Erfahrung hast:
 
 ## Matching Strategie
 
-- [ ] SeasonAndEpisodeNumber (S01E01 Format)
-- [ ] DateBased (Datum im Titel)
-- [ ] TitleMatch (Titel-basiert)
+- [ ] `SeasonAndEpisodeNumber` (Staffel & Episode, z. B. S01E01 / S01/E01)
+- [ ] `ItemTitleExact` (exakter Episodentitel)
+- [ ] `ItemTitleIncludes` (Episodentitel im Mediathek-Titel enthalten)
+- [ ] `ItemTitleEqualsAirdate` (Ausstrahlungsdatum im Titel)
+- [ ] `ByAbsoluteEpisodeNumber` (fortlaufende absolute Episodennummer)
 
 ## Zusätzlicher Kontext
 

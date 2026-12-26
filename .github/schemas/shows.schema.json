@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/rundfunkarr/schemas/shows.schema.json",
+  "$id": "https://github.com/superions/pingufunk/blob/main/.github/schemas/shows.schema.json",
   "title": "Shows Data",
   "description": "Schema for shows.json - TVDB show data with episodes",
   "type": "array",
@@ -20,8 +20,9 @@
         "minLength": 1
       },
       "germanName": {
-        "type": ["string", "null"],
-        "description": "German name of the show"
+        "type": "string",
+        "description": "German name of the show",
+        "maxLength": 500
       },
       "aliases": {
         "type": "array",
@@ -88,7 +89,7 @@
             "episodeNumber": {
               "type": "integer",
               "description": "Episode number within the season",
-              "minimum": 0
+              "minimum": 1
             },
             "aired": {
               "type": ["string", "null"],

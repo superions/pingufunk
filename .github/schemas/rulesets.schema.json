@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$id": "https://github.com/rundfunkarr/schemas/rulesets.schema.json",
+  "$id": "https://github.com/superions/pingufunk/blob/main/.github/schemas/rulesets.schema.json",
   "title": "Rulesets Data",
   "description": "Schema for rulesets.json - Media matching rules",
   "type": "array",

@@ -9,7 +9,8 @@ const USAGE = `Usage: ./scripts/pf <command> [args...]
 
 Commands:
   preflight           Verify Node 26, lockfile parity, and generated Prisma 7 clients
-  check               Run preflight, legacy tooling guard, lint, typecheck, and data validation
+  check               Run preflight, legacy tooling guard, architecture guard, dead-code (knip), lint, typecheck, and data validation
+  precommit           Run legacy tooling guard and lint-staged on staged Git paths
   lint [flags]        Run Oxlint + oxlint-tsgolint + Prettier (--fix, --changed, --static-only, --oxlint-only, --format-only)
   typecheck [args]    Run TypeScript 7 (tsgo) type check directly
   validate            Validate data/*.json schemas and regex patterns using Node 26

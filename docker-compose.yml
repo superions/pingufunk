@@ -1,17 +1,25 @@
+# Production Docker Compose template for Pingufunk (SQLite default).
+# For local builds and the Arr test stack, see docker-compose.dev.yml.
+# For PostgreSQL 18, combine with:
+#   docker compose -f docker-compose.yml -f docker-compose.postgresql.yml up -d
 services:
   pingufunk:
-    build: .
+    # For immutable rollouts, pin an explicit registry digest or SHA tag:
+    # image: ghcr.io/superions/pingufunk:sha-<commit>@sha256:<digest>
+    image: ghcr.io/superions/pingufunk:main
     container_name: pingufunk
     environment:
+      - PUID=1000
+      - PGID=1000
       - TZ=Europe/Berlin
-      - TVDB_API_KEY=${TVDB_API_KEY:-} # Optional metadata account
       - DOWNLOAD_FOLDER_PATH=/app/downloads
-      - DOWNLOAD_FOLDER_PATH_MAPPING=/downloads # Same bind mount in Sonarr/Radarr
+      - DOWNLOAD_FOLDER_PATH_MAPPING=/downloads # Same bind mount path in Sonarr/Radarr
       - DATABASE_URL=file:/app/prisma/data/rundfunkarr.db
+      - PINGUFUNK_AUTO_MIGRATE=${PINGUFUNK_AUTO_MIGRATE:-0} # Opt-in: set to 1 or run one-shot migrator
       - PINGUFUNK_PUBLIC_URL=${PINGUFUNK_PUBLIC_URL:-}
     volumes:
-      - ./downloads:/app/downloads # Temporary download folder
-      - ./prisma/data:/app/prisma/data # SQLite persistence; initialize explicitly
+      - ./downloads:/app/downloads # Completed and temporary downloads
+      - ./prisma/data:/app/prisma/data # SQLite persistence (main DB + catalogue.sqlite)
     ports:
       - "6767:6767"
     restart: unless-stopped
@@ -30,52 +38,3 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
-
-  # Radarr for testing movie integration
-  radarr:
-    image: ghcr.io/linuxserver/radarr:latest
-    container_name: radarr
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Berlin
-    volumes:
-      - ./radarr-config:/config
-      - ./downloads:/downloads
-      - ./movies:/movies
-    ports:
-      - "7878:7878"
-    restart: unless-stopped
-
-  # Sonarr for testing TV show integration
-  sonarr:
-    image: ghcr.io/linuxserver/sonarr:latest
-    container_name: sonarr
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Berlin
-    volumes:
-      - ./sonarr-config:/config
-      - ./downloads:/downloads
-      - ./tv:/tv
-    ports:
-      - "8989:8989"
-    restart: unless-stopped
-
-  # Prowlarr indexer manager
-  prowlarr:
-    image: ghcr.io/linuxserver/prowlarr:latest
-    container_name: prowlarr
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Berlin
-    volumes:
-      - ./prowlarr-config:/config
-    ports:
-      - "9696:9696"
-    restart: unless-stopped
-
-# Optional PostgreSQL uses docker-compose.postgresql.yml with a private
-# secret-file path. No database service or particular access route is assumed.

@@ -132,7 +132,9 @@ for (const nonRuntime of [
   "README.md",
   "README.de.md",
   "AGENTS.md",
+  "CHANGELOG.md",
   "CONTRIBUTING.md",
+  "SECURITY.md",
   "LICENSE",
 ]) {
   assert.equal(isNonRuntimePath(nonRuntime), true, `Expected non-runtime for "${nonRuntime}"`);

@@ -46,15 +46,21 @@ export const RUNTIME_ENV_SPEC: readonly RuntimeEnvSpecEntry[] = [
     description: "Set to 1 (with WRITES_ENABLED=1) to start background workers on boot.",
   },
   {
+    name: "PINGUFUNK_AUTO_MIGRATE",
+    category: "database",
+    defaultValue: "0",
+    description: "Set to 1 to run pending append-only migrations automatically on container boot.",
+  },
+  {
     name: "DATABASE_URL",
     category: "database",
-    defaultValue: "file:./prisma/data/pingufunk.db",
+    defaultValue: "file:./data/rundfunkarr.db",
     description: "Database connection URL (SQLite file: or PostgreSQL postgresql://).",
     secret: true,
     supportsFile: true,
   },
   {
-    name: "PINGUFUNK_DATABASE_PROVIDER",
+    name: "DATABASE_PROVIDER",
     category: "database",
     defaultValue: "(inferred from DATABASE_URL)",
     description: "Optional strict assertion: sqlite or postgresql (must agree with URL).",

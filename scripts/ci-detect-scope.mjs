@@ -22,7 +22,7 @@ const NON_RUNTIME_PATTERNS = [
   /^\.agents\//,
   /^artwork\//,
   /^README(?:\.[a-z]{2})?\.md$/,
-  /^(?:AGENTS|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|LICENSE)(?:\.md)?$/,
+  /^(?:AGENTS|CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|LICENSE)(?:\.md)?$/,
 ];
 
 // Keep db_changed focused on paths that can affect Prisma schemas, dual-backend

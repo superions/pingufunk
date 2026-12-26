@@ -39,8 +39,9 @@ enthält keine generierten Rasterdaten:
 
 Die sichtbare Produktmarke, UI, Browsermetadaten, Feed-/Capabilitiesnamen,
 NZB-Absender, HTTP-User-Agent und Paketname heißen **Pingufunk**.
-RundfunkArr bleibt als Ursprung in den Credits und in historischen Referenzen.
-Der vollständige zweisprachige README-/Vergleichsauftrag P18.1 bleibt eigenständig offen.
+RundfunkArr bleibt als Ursprung in den Credits und in historischen Referenzen;
+die Nutzer-README wird zweisprachig in [README.md](../README.md) (Englisch) und
+[README.de.md](../README.de.md) (Deutsch) gepflegt.
 
 Gespeicherte Releasekennungen, bestehende Qualitätsfragmente, die bisherige
 SQLite-Datei `rundfunkarr.db` und historische Migrationsketten behalten ihre
