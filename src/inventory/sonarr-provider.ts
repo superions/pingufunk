@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { getSetting } from "@/lib/settings";
 import { externalCredential } from "@/lib/credential-settings";
 import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cache";
+import { getDatabaseIdentity } from "@/lib/database-identity";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
@@ -52,7 +53,7 @@ export class SonarrSession {
     // Discovery survives process/cache epochs, but never an instance, credential
     // or database change. No connection detail is exposed or stored verbatim.
     this.deliveryIdentity = createHash("sha256")
-      .update(JSON.stringify([process.env.DATABASE_URL ?? null, baseUrl, credential]))
+      .update(JSON.stringify([getDatabaseIdentity(), baseUrl, credential]))
       .digest("hex");
   }
 

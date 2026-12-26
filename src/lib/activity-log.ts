@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { redactText } from "@/lib/logger";
 import { emitActivityRecorded } from "@/lib/live-events";
+import { createProcessSingleton } from "@/lib/process-singleton";
 
 export const ACTIVITY_LOG_CAPACITY = 100;
 export const ACTIVITY_DETAIL_MAX_LENGTH = 240;
@@ -59,15 +60,8 @@ export interface ActivityEventInput {
   releaseSample?: readonly string[];
 }
 
-const globalState = globalThis as typeof globalThis & {
-  __pingufunkActivityLog?: ActivityEvent[];
-};
-
 function buffer(): ActivityEvent[] {
-  if (!globalState.__pingufunkActivityLog) {
-    globalState.__pingufunkActivityLog = [];
-  }
-  return globalState.__pingufunkActivityLog;
+  return createProcessSingleton<ActivityEvent[]>("activityLog", () => []);
 }
 
 function sanitizeField(value: string | undefined, maxLength = 200): string | undefined {

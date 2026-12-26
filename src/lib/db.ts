@@ -2,7 +2,7 @@ import type { PrismaClient as SqliteClient } from "../../generated/sqlite/client
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
 import { createPostgresqlClient, createSqliteClient } from "../../scripts/create-prisma-client.mjs";
-import { createHash } from "node:crypto";
+import { hashDatabaseConfig } from "@/lib/database-identity";
 
 function configuration() {
   try {
@@ -101,7 +101,7 @@ const globalForPrisma = globalThis as unknown as {
   prismaIdentity?: string;
 };
 
-const identity = createHash("sha256").update(`${config.provider}\0${config.url}`).digest("hex");
+const identity = hashDatabaseConfig(config);
 // HMR must not reuse a connection to the previous provider or database.
 if (globalForPrisma.prisma && globalForPrisma.prismaIdentity !== identity)
   throw new Error("Database configuration changed; restart the application");

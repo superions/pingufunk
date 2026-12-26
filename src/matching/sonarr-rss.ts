@@ -1,5 +1,11 @@
 import { LRUCache } from "lru-cache";
-import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cache";
+import {
+  cacheContextEpoch,
+  coalesceMetadata,
+  metadataCacheKey,
+  registerCacheClearHook,
+} from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
@@ -31,11 +37,25 @@ interface Snapshot {
   }>;
   expiresAt: number;
 }
-const snapshots = new LRUCache<string, Snapshot>({ max: 16 });
-const cursors = new LRUCache<string, number>({ max: 16 });
-const snapshotBackfillCursors = new LRUCache<string, number>({ max: 16 });
-const historicalCursors = new LRUCache<string, number>({ max: 256 });
-const historicalOwners = new LRUCache<string, number>({ max: 16 });
+const rssState = createProcessSingleton("matching.sonarrRss", () => {
+  const state = {
+    snapshots: new LRUCache<string, Snapshot>({ max: 16 }),
+    cursors: new LRUCache<string, number>({ max: 16 }),
+    snapshotBackfillCursors: new LRUCache<string, number>({ max: 16 }),
+    historicalCursors: new LRUCache<string, number>({ max: 256 }),
+    historicalOwners: new LRUCache<string, number>({ max: 16 }),
+  };
+  registerCacheClearHook(() => {
+    state.snapshots.clear();
+    state.cursors.clear();
+    state.snapshotBackfillCursors.clear();
+    state.historicalCursors.clear();
+    state.historicalOwners.clear();
+  });
+  return state;
+});
+const { snapshots, cursors, snapshotBackfillCursors, historicalCursors, historicalOwners } =
+  rssState;
 const HISTORICAL_DISCOVERY_BATCH = 16;
 const SNAPSHOT_BACKFILL_BATCH = 6;
 const SNAPSHOT_BACKFILL_BUDGET_MS = 2_500;

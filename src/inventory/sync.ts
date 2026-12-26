@@ -5,6 +5,7 @@ import { configuredSetting } from "@/lib/settings-schema";
 import { writesEnabled } from "@/lib/write-gate";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { recordActivity } from "@/lib/activity-log";
 import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { openSonarrSession } from "@/inventory/sonarr-provider";
@@ -24,33 +25,17 @@ const RADARR_URL_HASH_KEY = "internal.inventory.radarrUrlHash";
 
 type SyncHook = () => void | Promise<void>;
 
-const globalState = globalThis as typeof globalThis & {
-  __pingufunkInventorySync?: {
-    inFlight: Promise<InventorySyncStatus> | null;
-    timer: ReturnType<typeof setInterval> | null;
-    schedulerGeneration: number;
-    sonarrLastError: string | null;
-    radarrLastError: string | null;
-    sonarrConsecutiveFailures: number;
-    radarrConsecutiveFailures: number;
-    hooks: Set<SyncHook>;
-  };
-};
-
 function state() {
-  if (!globalState.__pingufunkInventorySync) {
-    globalState.__pingufunkInventorySync = {
-      inFlight: null,
-      timer: null,
-      schedulerGeneration: 0,
-      sonarrLastError: null,
-      radarrLastError: null,
-      sonarrConsecutiveFailures: 0,
-      radarrConsecutiveFailures: 0,
-      hooks: new Set(),
-    };
-  }
-  return globalState.__pingufunkInventorySync;
+  return createProcessSingleton("inventory.sync", () => ({
+    inFlight: null as Promise<InventorySyncStatus> | null,
+    timer: null as ReturnType<typeof setInterval> | null,
+    schedulerGeneration: 0,
+    sonarrLastError: null as string | null,
+    radarrLastError: null as string | null,
+    sonarrConsecutiveFailures: 0,
+    radarrConsecutiveFailures: 0,
+    hooks: new Set<SyncHook>(),
+  }));
 }
 
 /** Reset consecutive Sonarr/Radarr failure counters (for isolated tests). */

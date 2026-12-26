@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import seedData from "../../../data/youtube-sources.json" with { type: "json" };
 import { prisma } from "@/lib/db";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { clearSettingsCache } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { readYoutubeMetadata, YoutubeMetadataError } from "@/sources/youtube/metadata";
@@ -83,24 +84,23 @@ const invalid = () =>
     "Gespeicherter YouTube-Katalog ist ungültig. Andere Quellen bleiben unabhängig."
   );
 
-const globalState = globalThis as typeof globalThis & {
-  youtubeCatalogueRuntime?: {
-    controller?: AbortController;
-    work?: Promise<void>;
-    probe: boolean;
-    probeWork?: Promise<unknown>;
-    revision?: string;
-    token?: string;
-    scan: YoutubeScanState;
-    timer?: ReturnType<typeof setInterval>;
-    stopped: boolean;
-  };
-};
-const runtime = (globalState.youtubeCatalogueRuntime ??= {
+interface YoutubeCatalogueRuntime {
+  controller?: AbortController;
+  work?: Promise<void>;
+  probe: boolean;
+  probeWork?: Promise<unknown>;
+  revision?: string;
+  token?: string;
+  scan: YoutubeScanState;
+  timer?: ReturnType<typeof setInterval>;
+  stopped: boolean;
+}
+
+const runtime = createProcessSingleton<YoutubeCatalogueRuntime>("youtube.catalogueRuntime", () => ({
   probe: false,
   scan: idle(),
   stopped: false,
-});
+}));
 
 async function loadRegistry(): Promise<Loaded> {
   const rows = await prisma.config.findMany({

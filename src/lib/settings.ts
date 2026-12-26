@@ -6,20 +6,37 @@ import {
   isWritableSettingKey,
 } from "./settings-schema";
 import { productSettingsContext } from "./product-settings-context";
+import { getDatabaseIdentity } from "./database-identity";
+import { createProcessSingleton } from "./process-singleton";
 
 interface SettingEntry {
   value: string | null;
   expiry: number;
 }
 
-const settingsCache = new Map<string, SettingEntry>();
-const inFlight = new Map<string, Promise<string | null>>();
 const MAX_SETTINGS_CACHE = 256;
 const POSITIVE_TTL_MS = 60_000;
 const NEGATIVE_TTL_MS = 5_000;
-let cacheEpoch = 0;
+
+function getSettingsState() {
+  const currentDbIdentity = getDatabaseIdentity();
+  const state = createProcessSingleton("settings", () => ({
+    databaseIdentity: currentDbIdentity,
+    settingsCache: new Map<string, SettingEntry>(),
+    inFlight: new Map<string, Promise<string | null>>(),
+    cacheEpoch: 0,
+  }));
+  if (state.databaseIdentity !== currentDbIdentity) {
+    state.databaseIdentity = currentDbIdentity;
+    state.cacheEpoch++;
+    state.settingsCache.clear();
+    state.inFlight.clear();
+  }
+  return state;
+}
 
 function cachedSetting(key: string): SettingEntry | undefined {
+  const { settingsCache } = getSettingsState();
   const entry = settingsCache.get(key);
   if (!entry) return undefined;
   if (Date.now() >= entry.expiry) {
@@ -32,6 +49,7 @@ function cachedSetting(key: string): SettingEntry | undefined {
 }
 
 function putSetting(key: string, value: string | null): void {
+  const { settingsCache } = getSettingsState();
   settingsCache.delete(key);
   settingsCache.set(key, {
     value,
@@ -50,21 +68,22 @@ export async function getSetting(key: string): Promise<string | null> {
   if (external.configured) return external.value;
   const cached = cachedSetting(key);
   if (cached) return cached.value;
-  const pending = inFlight.get(key);
+  const state = getSettingsState();
+  const pending = state.inFlight.get(key);
   if (pending) return pending;
-  const epoch = cacheEpoch;
+  const epoch = state.cacheEpoch;
   let lookup!: Promise<string | null>;
   lookup = (async () => {
     try {
       const config = await prisma.config.findUnique({ where: { key } });
       const value = config?.value ?? null;
-      if (epoch === cacheEpoch) putSetting(key, value);
+      if (epoch === state.cacheEpoch) putSetting(key, value);
       return value;
     } finally {
-      if (inFlight.get(key) === lookup) inFlight.delete(key);
+      if (state.inFlight.get(key) === lookup) state.inFlight.delete(key);
     }
   })();
-  inFlight.set(key, lookup);
+  state.inFlight.set(key, lookup);
   return lookup;
 }
 
@@ -87,7 +106,8 @@ export async function getMinDurationSeconds(): Promise<number> {
  */
 export async function withSettingsSnapshot<T>(operation: () => Promise<T>): Promise<T> {
   if (productSettingsContext.getStore()) return operation();
-  const epoch = cacheEpoch;
+  const state = getSettingsState();
+  const epoch = state.cacheEpoch;
   const rows = await prisma.config.findMany({
     where: { key: { in: Object.keys(DEFAULT_PRODUCT_SETTINGS) } },
     select: { key: true, value: true },
@@ -102,7 +122,7 @@ export async function withSettingsSnapshot<T>(operation: () => Promise<T>): Prom
         ? row.value
         : configuredSetting(row.key, row.value);
   }
-  const isCurrent = () => epoch === cacheEpoch;
+  const isCurrent = () => epoch === state.cacheEpoch;
   if (!isCurrent()) throw new Error("Settings changed during search");
   return productSettingsContext.run({ values: Object.freeze(values), isCurrent }, async () => {
     const result = await operation();
@@ -124,7 +144,8 @@ export async function isOriginalAudioEnabled(): Promise<boolean> {
 }
 
 export function clearSettingsCache(): void {
-  cacheEpoch++;
-  settingsCache.clear();
-  inFlight.clear();
+  const state = getSettingsState();
+  state.cacheEpoch++;
+  state.settingsCache.clear();
+  state.inFlight.clear();
 }

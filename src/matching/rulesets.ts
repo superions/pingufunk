@@ -6,6 +6,8 @@ import { z } from "zod";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
+import { getDatabaseIdentity } from "@/lib/database-identity";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { MatchingStrategy } from "@/types";
 import type { Ruleset, TvdbData } from "@/types";
 import {
@@ -15,7 +17,7 @@ import {
 } from "@/matching/ruleset-generator";
 
 interface RulesetsGlobalState {
-  loadedDatabaseUrl: string | null;
+  loadedDatabaseIdentity: string | null;
   rulesetsByTopic: Map<string, Ruleset[]>;
   generatedRulesetsByTopic: Map<string, Ruleset[]>;
   lastFetchTime: number;
@@ -24,32 +26,24 @@ interface RulesetsGlobalState {
   initPromise: Promise<void> | null;
 }
 
-const RULESETS_STATE_KEY = Symbol.for("pingufunk.rulesets-state.v1");
-
 /**
  * Process-wide ruleset cache shared across Next.js server chunks (API routes, Newznab,
- * inventory, match-explain). Binds to `DATABASE_URL` so disposable test databases auto-reset
- * without clearing on `clearMetadataCaches()` (which `/api/rulesets` calls right after reload).
+ * inventory, match-explain). Binds to `getDatabaseIdentity()` (supporting `DATABASE_URL_FILE`)
+ * so disposable test databases auto-reset without clearing on `clearMetadataCaches()`.
  */
 function getRulesetsState(): RulesetsGlobalState {
-  const g = globalThis as Record<symbol, RulesetsGlobalState | undefined>;
-  const currentDbUrl = process.env.DATABASE_URL ?? null;
-  let state = g[RULESETS_STATE_KEY];
-  if (!state) {
-    state = {
-      loadedDatabaseUrl: currentDbUrl,
-      rulesetsByTopic: new Map(),
-      generatedRulesetsByTopic: new Map(),
-      lastFetchTime: 0,
-      activeSource: null,
-      loading: null,
-      initPromise: null,
-    };
-    g[RULESETS_STATE_KEY] = state;
-    return state;
-  }
-  if (state.loadedDatabaseUrl !== currentDbUrl) {
-    state.loadedDatabaseUrl = currentDbUrl;
+  const currentDbIdentity = getDatabaseIdentity();
+  const state = createProcessSingleton<RulesetsGlobalState>("matching.rulesets", () => ({
+    loadedDatabaseIdentity: currentDbIdentity,
+    rulesetsByTopic: new Map(),
+    generatedRulesetsByTopic: new Map(),
+    lastFetchTime: 0,
+    activeSource: null,
+    loading: null,
+    initPromise: null,
+  }));
+  if (state.loadedDatabaseIdentity !== currentDbIdentity) {
+    state.loadedDatabaseIdentity = currentDbIdentity;
     state.rulesetsByTopic = new Map();
     state.generatedRulesetsByTopic = new Map();
     state.lastFetchTime = 0;

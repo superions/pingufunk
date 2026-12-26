@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const {
   initCacheTTL,
@@ -49,6 +49,10 @@ vi.mock("@/server/download-manager", () => ({
 
 import { register } from "./instrumentation";
 
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
 afterEach(() => vi.unstubAllEnvs());
 
 it("does not mutate download rows outside the booted single-worker runtime", async () => {
@@ -67,9 +71,36 @@ it("does not boot the queue when the legacy boot flag is set during maintenance"
   expect(startDownloadProcessing).not.toHaveBeenCalled();
 });
 
+it("rolls back already-started schedulers in reverse order when hydrateQueuePausedFromDb fails and allows a clean retry", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  vi.stubEnv("PINGUFUNK_BOOT_QUEUE", "1");
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+  hydrateQueuePausedFromDb.mockRejectedValueOnce(new Error("transient db failure"));
+
+  await expect(register()).rejects.toThrow("Download worker failed during server startup");
+
+  expect(startHistoryRetentionScheduler).toHaveBeenCalledOnce();
+  expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
+  expect(inventory.startInventorySync).toHaveBeenCalledOnce();
+  expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
+  expect(enrichment.startEnrichmentWorker).toHaveBeenCalledOnce();
+
+  expect(enrichment.stopEnrichmentWorker).toHaveBeenCalledOnce();
+  expect(localCatalogue.stopCatalogueSync).toHaveBeenCalledOnce();
+  expect(inventory.stopInventorySync).toHaveBeenCalledOnce();
+  expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
+  expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
+  expect(enrichment.stopEnrichmentWorker.mock.invocationCallOrder[0]).toBeLessThan(
+    stopHistoryRetentionScheduler.mock.invocationCallOrder[0]
+  );
+  expect(installWorkerShutdownHandlers).not.toHaveBeenCalled();
+  expect(startDownloadProcessing).not.toHaveBeenCalled();
+});
+
 it("boots the worker once and leaves recovery behind its exclusive acquisition", async () => {
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("PINGUFUNK_BOOT_QUEUE", "1");
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
   await register();
   await register();
   expect(recoverInterruptedDownloads).not.toHaveBeenCalled();

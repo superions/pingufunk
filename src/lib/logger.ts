@@ -1,5 +1,6 @@
 import { ZodError } from "zod";
 import { CREDENTIAL_ENV } from "./settings-redaction";
+import { createProcessSingleton } from "./process-singleton";
 
 const REDACTED = "[REDACTED]";
 
@@ -22,7 +23,10 @@ const TELEGRAM_BOT_PATH_PATTERN = /(\/bot)\d+:[A-Za-z0-9_-]{12,}/gi;
 const DISCORD_WEBHOOK_PATH_PATTERN = /(\/api(?:\/v\d+)?\/webhooks\/\d+\/)[A-Za-z0-9._-]+/gi;
 
 const MAX_REGISTERED_SECRETS = 64;
-const registeredSecrets = new Set<string>();
+const registeredSecrets = createProcessSingleton(
+  "logger.registeredSecrets",
+  () => new Set<string>()
+);
 
 /** Register a resolved server-side secret (e.g. loaded from *_FILE) for automatic log redaction. */
 export function registerRuntimeSecret(value: string): void {

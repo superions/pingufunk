@@ -1,4 +1,6 @@
-let bootQueueStarted = false;
+import { createProcessSingleton } from "@/lib/process-singleton";
+
+const bootState = createProcessSingleton("instrumentation.boot", () => ({ started: false }));
 
 export async function register() {
   // Only run on server
@@ -10,9 +12,14 @@ export async function register() {
     if (
       process.env.PINGUFUNK_BOOT_QUEUE === "1" &&
       process.env.PINGUFUNK_WRITES_ENABLED === "1" &&
-      !bootQueueStarted
+      !bootState.started
     ) {
-      bootQueueStarted = true;
+      bootState.started = true;
+      const startedStops: Array<() => void | Promise<void>> = [];
+      const startWithRollback = (start: () => void, stop: () => void | Promise<void>) => {
+        start();
+        startedStops.push(stop);
+      };
       try {
         const {
           hydrateQueuePausedFromDb,
@@ -27,25 +34,30 @@ export async function register() {
         const { startCatalogueSync, stopCatalogueSync } = await import("@/catalogue/sync");
         const { startEnrichmentWorker, stopEnrichmentWorker } =
           await import("@/server/enrichment-worker");
-        installWorkerShutdownHandlers(async () => {
-          await stopHistoryRetentionScheduler();
-          await stopEnrichmentWorker();
-          stopInventorySync();
-          await stopCatalogueSync();
-          await stopYoutubeCatalogueRefresh();
-        });
-        startHistoryRetentionScheduler();
-        startYoutubeCatalogueRefresh();
-        startInventorySync();
-        startCatalogueSync();
-        startEnrichmentWorker();
+        startWithRollback(startHistoryRetentionScheduler, stopHistoryRetentionScheduler);
+        startWithRollback(startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh);
+        startWithRollback(startInventorySync, stopInventorySync);
+        startWithRollback(startCatalogueSync, stopCatalogueSync);
+        startWithRollback(startEnrichmentWorker, stopEnrichmentWorker);
         await hydrateQueuePausedFromDb();
+        installWorkerShutdownHandlers(async () => {
+          for (let i = startedStops.length - 1; i >= 0; i--) {
+            await startedStops[i]();
+          }
+        });
         // Recovery happens inside the exclusive lease, never before acquisition.
         void startDownloadProcessing().catch(() => {
           console.error("[Download] Queue startup failed; a later enqueue can retry it");
         });
       } catch {
-        bootQueueStarted = false;
+        for (let i = startedStops.length - 1; i >= 0; i--) {
+          try {
+            await startedStops[i]();
+          } catch {
+            /* Best-effort rollback of already-started background schedulers. */
+          }
+        }
+        bootState.started = false;
         throw new Error("Download worker failed during server startup");
       }
     }

@@ -1,3 +1,5 @@
+import { createProcessSingleton } from "./process-singleton";
+
 export const MAX_LIVE_EVENT_SUBSCRIBERS = 32;
 export const DEFAULT_QUEUE_THROTTLE_MS = 1000;
 
@@ -38,21 +40,14 @@ interface LiveEventHubState {
   queueThrottleMs: number;
 }
 
-const globalState = globalThis as typeof globalThis & {
-  __pingufunkLiveEvents?: LiveEventHubState;
-};
-
 function getHub(): LiveEventHubState {
-  if (!globalState.__pingufunkLiveEvents) {
-    globalState.__pingufunkLiveEvents = {
-      subscribers: new Set(),
-      lastQueueEmitAt: 0,
-      pendingQueueTimer: null,
-      pendingQueueReason: undefined,
-      queueThrottleMs: DEFAULT_QUEUE_THROTTLE_MS,
-    };
-  }
-  return globalState.__pingufunkLiveEvents;
+  return createProcessSingleton<LiveEventHubState>("liveEvents", () => ({
+    subscribers: new Set(),
+    lastQueueEmitAt: 0,
+    pendingQueueTimer: null,
+    pendingQueueReason: undefined,
+    queueThrottleMs: DEFAULT_QUEUE_THROTTLE_MS,
+  }));
 }
 
 function cloneLiveEvent(event: LiveEvent): LiveEvent {

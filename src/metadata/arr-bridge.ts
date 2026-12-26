@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { SonarrSeriesMetadata, SonarrShow } from "./sonarr-metadata";
 import type { TmdbMovieData } from "@/types";
@@ -17,20 +18,21 @@ export interface LiveArrMetadataFallback {
   ): Promise<TmdbMovieData | null>;
 }
 
-const globalState = globalThis as typeof globalThis & {
-  __pingufunkLiveArrFallback?: LiveArrMetadataFallback;
-};
+const fallbackState = createProcessSingleton<{ fallback: LiveArrMetadataFallback | null }>(
+  "metadata.liveArrFallback",
+  () => ({ fallback: null })
+);
 
 /**
  * Dependency-inversion hook registered by Pillar 2 (`src/inventory/arr-metadata-bridge.ts`)
  * so Pillar 1 (`src/metadata/`) never imports Pillar 2 directly.
  */
 export function registerLiveArrMetadataFallback(fallback: LiveArrMetadataFallback): void {
-  globalState.__pingufunkLiveArrFallback = fallback;
+  fallbackState.fallback = fallback;
 }
 
 export function getLiveArrMetadataFallback(): LiveArrMetadataFallback | null {
-  return globalState.__pingufunkLiveArrFallback ?? null;
+  return fallbackState.fallback;
 }
 
 function parseAliases(raw: string): string[] {

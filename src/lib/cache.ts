@@ -1,71 +1,22 @@
 import { LRUCache } from "lru-cache";
 import { prisma } from "@/lib/db";
 import { createHash } from "node:crypto";
+import { getDatabaseIdentity } from "./database-identity";
+import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
 import type { TvdbData, TmdbMovieData, Ruleset } from "@/types";
 
-const extraClearHooks = new Set<() => void>();
-
-/** Allow upper layers (e.g. Pillar 3 source enrichment) to clear their memory cache without reverse imports in `src/lib/`. */
-export function registerCacheClearHook(hook: () => void): void {
-  extraClearHooks.add(hook);
-}
-
 // Default TTL values (in seconds)
 const DEFAULT_METADATA_TTL = Number(SETTING_DEFINITIONS["cache.ttl.metadata"].defaultValue);
 const MAX_METADATA_TTL = SETTING_DEFINITIONS["cache.ttl.metadata"].max!;
+const TTL_CACHE_DURATION = 60 * 1000; // 1 minute
+const MAX_METADATA_IN_FLIGHT = 128;
 
 function boundedTTL(value: string | undefined, fallback: number, maximum: number): number {
   if (value === undefined) return fallback;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? Math.min(parsed, maximum) : fallback;
-}
-
-// Cache for TTL settings (short TTL to pick up changes)
-let cachedMetadataTTL: number | null = null;
-let lastTTLFetch = 0;
-const TTL_CACHE_DURATION = 60 * 1000; // 1 minute
-
-async function fetchTTLSettings(): Promise<{ metadataTTL: number }> {
-  const now = Date.now();
-  if (cachedMetadataTTL !== null && now - lastTTLFetch < TTL_CACHE_DURATION) {
-    return { metadataTTL: cachedMetadataTTL };
-  }
-
-  try {
-    const configs = await prisma.config.findMany({
-      where: { key: { in: ["cache.ttl.metadata"] } },
-    });
-
-    const configMap = new Map(configs.map((c) => [c.key, c.value]));
-    const metadataTTLStr = configMap.get("cache.ttl.metadata");
-    cachedMetadataTTL = boundedTTL(metadataTTLStr, DEFAULT_METADATA_TTL, MAX_METADATA_TTL);
-    lastTTLFetch = now;
-  } catch {
-    // Fallback to defaults on error
-    cachedMetadataTTL = cachedMetadataTTL ?? DEFAULT_METADATA_TTL;
-  }
-
-  return { metadataTTL: cachedMetadataTTL };
-}
-
-export function getMetadataTTL(): number {
-  const snapshot = productSettingsContext.getStore();
-  if (snapshot) return Number(snapshot.values["cache.ttl.metadata"]);
-  return cachedMetadataTTL ?? DEFAULT_METADATA_TTL;
-}
-
-// Initialize TTL settings
-export async function initCacheTTL(): Promise<void> {
-  await fetchTTLSettings();
-}
-
-// Clear TTL cache (call when settings change)
-export function clearTTLCache(): void {
-  cachedMetadataTTL = null;
-  lastTTLFetch = 0;
-  clearMetadataCaches();
 }
 
 // Cache with custom TTL stored per entry
@@ -87,7 +38,6 @@ class DynamicTTLCache<T> {
     const entry = this.cache.get(key);
     if (!entry) return undefined;
 
-    // Check if expired
     if (Date.now() >= entry.expiresAt) {
       this.cache.delete(key);
       return undefined;
@@ -118,12 +68,100 @@ class DynamicTTLCache<T> {
   }
 }
 
+interface CacheProcessState {
+  databaseIdentity: string | null;
+  extraClearHooks: Set<() => void>;
+  cachedMetadataTTL: number | null;
+  lastTTLFetch: number;
+  tvdbCache: DynamicTTLCache<TvdbData | TmdbMovieData>;
+  metadataMissCache: LRUCache<string, { expiresAt: number }>;
+  metadataInFlight: Map<string, Promise<unknown>>;
+  cacheEpoch: number;
+  rulesetsCache: LRUCache<string, Ruleset[]>;
+}
+
+const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
+  databaseIdentity: getDatabaseIdentity(),
+  extraClearHooks: new Set<() => void>(),
+  cachedMetadataTTL: null,
+  lastTTLFetch: 0,
+  tvdbCache: new DynamicTTLCache<TvdbData | TmdbMovieData>(1000, getMetadataTTL),
+  metadataMissCache: new LRUCache<string, { expiresAt: number }>({ max: 256 }),
+  metadataInFlight: new Map<string, Promise<unknown>>(),
+  cacheEpoch: 0,
+  rulesetsCache: new LRUCache<string, Ruleset[]>({
+    max: 10,
+    ttl: 60 * 60 * 1000, // 1 hour
+  }),
+}));
+
+function syncCacheDatabaseIdentity(): void {
+  const current = getDatabaseIdentity();
+  if (cacheState.databaseIdentity !== current) {
+    cacheState.databaseIdentity = current;
+    cacheState.cachedMetadataTTL = null;
+    cacheState.lastTTLFetch = 0;
+  }
+}
+
+/** Allow upper layers (e.g. Pillar 3 source enrichment) to clear their memory cache without reverse imports in `src/lib/`. */
+export function registerCacheClearHook(hook: () => void): void {
+  cacheState.extraClearHooks.add(hook);
+}
+
+async function fetchTTLSettings(): Promise<{ metadataTTL: number }> {
+  syncCacheDatabaseIdentity();
+  const now = Date.now();
+  if (cacheState.cachedMetadataTTL !== null && now - cacheState.lastTTLFetch < TTL_CACHE_DURATION) {
+    return { metadataTTL: cacheState.cachedMetadataTTL };
+  }
+
+  try {
+    const configs = await prisma.config.findMany({
+      where: { key: { in: ["cache.ttl.metadata"] } },
+    });
+
+    const configMap = new Map(configs.map((c) => [c.key, c.value]));
+    const metadataTTLStr = configMap.get("cache.ttl.metadata");
+    cacheState.cachedMetadataTTL = boundedTTL(
+      metadataTTLStr,
+      DEFAULT_METADATA_TTL,
+      MAX_METADATA_TTL
+    );
+    cacheState.lastTTLFetch = now;
+  } catch {
+    // Fallback to defaults on error
+    cacheState.cachedMetadataTTL = cacheState.cachedMetadataTTL ?? DEFAULT_METADATA_TTL;
+  }
+
+  return { metadataTTL: cacheState.cachedMetadataTTL };
+}
+
+export function getMetadataTTL(): number {
+  const snapshot = productSettingsContext.getStore();
+  if (snapshot) return Number(snapshot.values["cache.ttl.metadata"]);
+  syncCacheDatabaseIdentity();
+  return cacheState.cachedMetadataTTL ?? DEFAULT_METADATA_TTL;
+}
+
+// Initialize TTL settings
+export async function initCacheTTL(): Promise<void> {
+  await fetchTTLSettings();
+}
+
+// Clear TTL cache (call when settings change)
+export function clearTTLCache(): void {
+  cacheState.cachedMetadataTTL = null;
+  cacheState.lastTTLFetch = 0;
+  clearMetadataCaches();
+}
+
 // Shared bounded metadata storage; readers narrow the series/film union before use.
-export const tvdbCache = new DynamicTTLCache<TvdbData | TmdbMovieData>(1000, getMetadataTTL);
+export const tvdbCache = cacheState.tvdbCache;
 
 // Only definitive provider misses belong here. Authentication/network failures
 // remain retryable and never become an empty-success cache entry.
-export const metadataMissCache = new LRUCache<string, { expiresAt: number }>({ max: 256 });
+export const metadataMissCache = cacheState.metadataMissCache;
 
 export function hasMetadataMiss(key: string): boolean {
   const entry = metadataMissCache.get(key);
@@ -138,10 +176,6 @@ export function cacheMetadataMiss(key: string): void {
   if (ttlMs > 0) metadataMissCache.set(key, { expiresAt: Date.now() + ttlMs });
 }
 
-const metadataInFlight = new Map<string, Promise<unknown>>();
-const MAX_METADATA_IN_FLIGHT = 128;
-let cacheEpoch = 0;
-
 export class MetadataConcurrencyError extends Error {
   constructor() {
     super("Metadata request capacity exceeded");
@@ -149,34 +183,34 @@ export class MetadataConcurrencyError extends Error {
 }
 
 export function cacheContextEpoch(): number {
-  return cacheEpoch;
+  return cacheState.cacheEpoch;
 }
 
 /** Cache keys bind the provider, logical identity, DB instance and credentials. */
 export function metadataCacheKey(source: string, identity: unknown, context: unknown): string {
   return createHash("sha256")
     .update(
-      JSON.stringify([cacheEpoch, source, identity, process.env.DATABASE_URL ?? null, context])
+      JSON.stringify([cacheState.cacheEpoch, source, identity, getDatabaseIdentity(), context])
     )
     .digest("hex");
 }
 
 export function coalesceMetadata<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const pending = metadataInFlight.get(key);
+  const pending = cacheState.metadataInFlight.get(key);
   if (pending) return pending as Promise<T>;
-  if (metadataInFlight.size >= MAX_METADATA_IN_FLIGHT) {
+  if (cacheState.metadataInFlight.size >= MAX_METADATA_IN_FLIGHT) {
     return Promise.reject(new MetadataConcurrencyError());
   }
   const promise = load().finally(() => {
-    if (metadataInFlight.get(key) === promise) metadataInFlight.delete(key);
+    if (cacheState.metadataInFlight.get(key) === promise) cacheState.metadataInFlight.delete(key);
   });
-  metadataInFlight.set(key, promise);
+  cacheState.metadataInFlight.set(key, promise);
   return promise;
 }
 
 export function clearMetadataCaches(): void {
-  cacheEpoch++;
-  for (const hook of extraClearHooks) {
+  cacheState.cacheEpoch++;
+  for (const hook of cacheState.extraClearHooks) {
     hook();
   }
   tvdbCache.clear();
@@ -186,7 +220,4 @@ export function clearMetadataCaches(): void {
 }
 
 // Cache for rulesets (1 hour TTL - not configurable)
-export const rulesetsCache = new LRUCache<string, Ruleset[]>({
-  max: 10,
-  ttl: 60 * 60 * 1000, // 1 hour
-});
+export const rulesetsCache = cacheState.rulesetsCache;

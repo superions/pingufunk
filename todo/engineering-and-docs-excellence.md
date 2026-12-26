@@ -293,7 +293,7 @@ scharfstellen.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (Dev-Host/CI).
 
-- [ ] **E1.2 — Prozessweite Singleton-Registry, Prisma-freies `getDatabaseIdentity()` & Startup-Rollback.**
+- [x] **E1.2 — Prozessweite Singleton-Registry, Prisma-freies `getDatabaseIdentity()` & Startup-Rollback.**
 
   - **Abhängigkeit:** `E0.1` (danach sofort parallel innerhalb von Phase 1
     startbar).

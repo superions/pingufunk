@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { NextRequest } from "next/server";
 import { CREDENTIAL_ENV } from "../../src/lib/settings-redaction";
+import { deleteProcessSingleton } from "../../src/lib/process-singleton";
 import {
   YOUTUBE_INDEX_KEY,
   YOUTUBE_REGISTRY_KEY,
@@ -41,7 +42,7 @@ afterEach(async () => {
   disconnect = undefined;
   vi.doUnmock("@/sources/youtube/resolve");
   delete (globalThis as { prisma?: unknown }).prisma;
-  delete (globalThis as { youtubeCatalogueRuntime?: unknown }).youtubeCatalogueRuntime;
+  deleteProcessSingleton("youtube.catalogueRuntime");
   delete (globalThis as Record<symbol, unknown>)[
     Symbol.for("pingufunk.demand-enrichment-handler.v1")
   ];
@@ -654,7 +655,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     await service.stopYoutubeCatalogueRefresh();
     await prisma.$disconnect();
     delete (globalThis as { prisma?: unknown }).prisma;
-    delete (globalThis as { youtubeCatalogueRuntime?: unknown }).youtubeCatalogueRuntime;
+    deleteProcessSingleton("youtube.catalogueRuntime");
     vi.resetModules();
     ({ prisma } = await import("../../src/lib/db"));
     disconnect = () => prisma.$disconnect();

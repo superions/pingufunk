@@ -1,11 +1,16 @@
 import path from "node:path";
 import { databaseProvider } from "@/lib/db";
+import { getDatabaseIdentity } from "@/lib/database-identity";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
 import { PostgresqlCatalogueStore } from "./store-pg";
 import { SqliteCatalogueStore } from "./store-sqlite";
 import type { CatalogueStore } from "./types";
 
-let activeStore: CatalogueStore | null = null;
+const storeState = createProcessSingleton<{
+  activeStore: CatalogueStore | null;
+  storeKey: string | null;
+}>("catalogue.store", () => ({ activeStore: null, storeKey: null }));
 
 /** Resolve the sibling catalogue.sqlite path beside the configured SQLite database file. */
 export function resolveSqliteCataloguePath(): string {
@@ -19,17 +24,24 @@ export function resolveSqliteCataloguePath(): string {
 }
 
 export function getCatalogueStore(): CatalogueStore {
-  if (activeStore) return activeStore;
-  activeStore =
+  const sqlitePath = databaseProvider === "postgresql" ? null : resolveSqliteCataloguePath();
+  const key = `${databaseProvider}:${getDatabaseIdentity() ?? ""}:${sqlitePath ?? ""}`;
+  if (storeState.activeStore && storeState.storeKey === key) return storeState.activeStore;
+  if (storeState.activeStore) {
+    void storeState.activeStore.close().catch(() => {});
+  }
+  storeState.storeKey = key;
+  storeState.activeStore =
     databaseProvider === "postgresql"
       ? new PostgresqlCatalogueStore()
-      : new SqliteCatalogueStore(resolveSqliteCataloguePath());
-  return activeStore;
+      : new SqliteCatalogueStore(sqlitePath!);
+  return storeState.activeStore;
 }
 
 export async function resetCatalogueStore(): Promise<void> {
-  if (activeStore) {
-    await activeStore.close();
-    activeStore = null;
+  if (storeState.activeStore) {
+    await storeState.activeStore.close();
+    storeState.activeStore = null;
+    storeState.storeKey = null;
   }
 }

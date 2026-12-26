@@ -10,6 +10,7 @@ import {
   type NotificationPayload,
 } from "./notification-formats";
 import { getSetting } from "./settings";
+import { createProcessSingleton } from "./process-singleton";
 import { writesEnabled } from "./write-gate";
 
 export { formatWebhookRequest, type NotificationFormat, type NotificationPayload };
@@ -340,7 +341,10 @@ const SYNC_SOURCE_LABELS: Record<SyncFailureSource, string> = {
   radarr: "Radarr",
 };
 
-const inFlightSyncFailureKeys = new Set<string>();
+const inFlightSyncFailureKeys = createProcessSingleton(
+  "notifications.inFlightSyncFailureKeys",
+  () => new Set<string>()
+);
 
 function redactSyncError(raw: string): string {
   return redactText(raw)
