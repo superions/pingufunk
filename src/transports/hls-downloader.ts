@@ -3,7 +3,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { bindOwnedProcessAbort } from "@/lib/owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
-import { logger } from "@/lib/logger";
+import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
 
@@ -134,7 +134,7 @@ export async function downloadVideo(
       resolve({ success: false, error: "Stream download interrupted" });
       return;
     }
-    console.log("[yt-dlp] Starting stream download");
+    logger.info("yt-dlp", "Starting stream download");
     const proc = spawn(ytdlpPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -172,7 +172,7 @@ export async function downloadVideo(
           const now = Date.now();
           if (now - lastProgressWarnAt >= 10_000) {
             lastProgressWarnAt = now;
-            console.warn("[yt-dlp] Progress callback failed; continuing stream download");
+            logger.warn("yt-dlp", "Progress callback failed; continuing stream download");
           }
         });
     };
@@ -226,23 +226,23 @@ export async function downloadVideo(
               () => null
             ));
           if (found) {
-            console.log(`[yt-dlp] Download completed: ${found}`);
+            logger.info("yt-dlp", `Download completed: ${found}`);
             resolve({ success: true, outputPath: found });
           } else {
             resolve({ success: false, error: "Output file not found after download" });
           }
         } else {
-          console.error(`[yt-dlp] Download failed with code ${code}`);
+          logger.error("yt-dlp", `Download failed with code ${code}`);
           resolve({ success: false, error: `yt-dlp exited with code ${code}` });
         }
       })();
     });
 
-    proc.on("error", () => {
+    proc.on("error", (error) => {
       clearTimeout(stallTimer);
       if (ended) return;
       ended = true;
-      console.error("[yt-dlp] Process error");
+      logger.error("yt-dlp", "Process error", describeError(error));
       resolve({ success: false, error: "yt-dlp process failed" });
     });
   });
@@ -422,14 +422,14 @@ export async function downloadHlsStream(
         lastTotalBytes > 0 ? await readFileSize(mergeResult.outputPath ?? outputPath) : 0;
       const finalBytes =
         lastTotalBytes > 0 ? Math.max(finalFileBytes, lastTotalBytes, lastDownloadedBytes) : 0;
-      await onProgress(100, finalBytes, finalBytes, 0).catch(() => {
-        console.error("[downloadHlsStream] Failed to report final progress");
+      await onProgress(100, finalBytes, finalBytes, 0).catch((error) => {
+        logger.error("HLS", "Failed to report final progress", describeError(error));
       });
     }
 
     return { success: true, outputPath: mergeResult.outputPath };
-  } catch {
-    console.error("[downloadHlsStream] Failed");
+  } catch (error) {
+    logger.error("HLS", "Stream download failed", describeError(error));
     return { success: false, error: "Stream download failed" };
   } finally {
     const prefixes = [`.hls-video-${uid}.`, `.hls-audio-${uid}.`, `.hls-audio2-${uid}.`];

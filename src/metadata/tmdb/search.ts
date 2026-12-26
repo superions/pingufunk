@@ -2,6 +2,7 @@ import { z } from "zod";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
+import { describeError, logger } from "@/lib/logger";
 import {
   getTmdbApiKey as getApiKey,
   getTmdbApiUrl as getApiUrl,
@@ -30,7 +31,7 @@ export async function searchMulti(query: string): Promise<TmdbMultiSearchResult>
 
   const apiKey = await getApiKey();
   if (!apiKey) {
-    console.error("[TMDB] No API key configured");
+    logger.error("TMDB", "No API key configured");
     return { mediaType: "unknown", tmdbId: null };
   }
 
@@ -41,14 +42,14 @@ export async function searchMulti(query: string): Promise<TmdbMultiSearchResult>
     const response = await fetchWithRetry(searchUrl, { headers });
 
     if (!response.ok) {
-      console.error(`[TMDB] Multi-search request failed: ${response.status}`);
+      logger.error("TMDB", `Multi-search request failed: ${response.status}`);
       return { mediaType: "unknown", tmdbId: null };
     }
 
     const data: TmdbMultiSearchResponse = await response.json();
 
     if (!data.results || data.results.length === 0) {
-      console.log(`[TMDB] No results for multi-search: "${query}"`);
+      logger.info("TMDB", `No results for multi-search: "${query}"`);
       return { mediaType: "unknown", tmdbId: null };
     }
 
@@ -59,16 +60,17 @@ export async function searchMulti(query: string): Promise<TmdbMultiSearchResult>
       return { mediaType: "unknown", tmdbId: null };
     }
 
-    console.log(
-      `[TMDB] Multi-search "${query}" -> ${mediaResult.media_type} (ID: ${mediaResult.id})`
+    logger.info(
+      "TMDB",
+      `Multi-search "${query}" -> ${mediaResult.media_type} (ID: ${mediaResult.id})`
     );
 
     return {
       mediaType: mediaResult.media_type as "movie" | "tv",
       tmdbId: mediaResult.id,
     };
-  } catch {
-    console.error("[TMDB] Error in multi-search");
+  } catch (error) {
+    logger.error("TMDB", "Error in multi-search", describeError(error));
     return { mediaType: "unknown", tmdbId: null };
   }
 }

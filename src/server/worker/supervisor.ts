@@ -228,8 +228,12 @@ export function installWorkerShutdownHandlers(stopBackground?: () => Promise<voi
   // SIGTERM retains bounded cancellation. A planned update first requests this
   // non-aborting drain and waits for idle; it must not sacrifice active bytes.
   process.on("SIGUSR2", () => {
-    void drainDownloadProcessing().catch(() => {
-      console.error("[Download] Planned drain failed; inspect durable state before rollout");
+    void drainDownloadProcessing().catch((error) => {
+      logger.error(
+        "Download",
+        "Planned drain failed; inspect durable state before rollout",
+        describeError(error)
+      );
     });
   });
   for (const signal of ["SIGINT", "SIGTERM"] as const)

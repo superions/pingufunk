@@ -9,6 +9,7 @@ import {
 import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
+import { describeError, logger } from "@/lib/logger";
 import type { TvdbAlias, TvdbData, TvdbEpisode } from "@/types";
 import {
   getTmdbApiKey as getApiKey,
@@ -100,7 +101,7 @@ async function fetchTmdbSeriesDetails(
   }
   if (!detailsResponse.ok) {
     void detailsResponse.body?.cancel().catch(() => {});
-    console.error(`[TMDB] Details request failed: ${detailsResponse.status}`);
+    logger.error("TMDB", `Details request failed: ${detailsResponse.status}`);
     throw new ProviderResponseError();
   }
 
@@ -132,7 +133,7 @@ async function fetchAndCacheSeriesData(
       }
     }
 
-    console.log(`[TMDB] Looking up TVDB ID ${tvdbId}`);
+    logger.info("TMDB", `Looking up TVDB ID ${tvdbId}`);
     const headers = getAuthHeaders(apiKey);
     const findUrl = getApiUrl(`/find/${tvdbId}?external_source=tvdb_id`);
 
@@ -140,7 +141,7 @@ async function fetchAndCacheSeriesData(
 
     if (!findResponse.ok) {
       void findResponse.body?.cancel().catch(() => {});
-      console.error(`[TMDB] Find request failed: ${findResponse.status}`);
+      logger.error("TMDB", `Find request failed: ${findResponse.status}`);
       throw new ProviderResponseError();
     }
 
@@ -159,20 +160,20 @@ async function fetchAndCacheSeriesData(
       );
     if (!Array.isArray(findData.tv_results)) return null;
     if (findData.tv_results.length === 0) {
-      console.log(`[TMDB] No show found for TVDB ID ${tvdbId}`);
+      logger.info("TMDB", `No show found for TVDB ID ${tvdbId}`);
       cacheMetadataMiss(cacheKey);
       return null;
     }
     if (findData.tv_results.length !== 1) throw new ProviderResponseError();
 
     const tmdbShow = findData.tv_results[0];
-    console.log(`[TMDB] Found show: "${tmdbShow.name}" (TMDB ID: ${tmdbShow.id})`);
+    logger.info("TMDB", `Found show: "${tmdbShow.name}" (TMDB ID: ${tmdbShow.id})`);
     const detailsResult = await fetchTmdbSeriesDetails(tmdbShow.id, apiKey, budget);
     if (detailsResult.status !== "ok") throw new ProviderResponseError();
     return await buildShowFromDetails(tvdbId, detailsResult.details, apiKey, cacheKey, budget);
   } catch (error) {
     if (error instanceof FetchBudgetError) throw error;
-    console.error("[TMDB] Error fetching data");
+    logger.error("TMDB", "Error fetching data", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;
   }
@@ -197,7 +198,7 @@ async function buildShowFromDetails(
       germanName = germanTranslation.data.name;
     }
   }
-  console.log(`[TMDB] German name: "${germanName}"`);
+  logger.info("TMDB", `German name: "${germanName}"`);
 
   // Extract DACH (`DE`/`AT`/`CH`) alternative titles (e.g. "Maria Wern, Kripo Gotland").
   const seenAliases = new Set(
@@ -265,13 +266,13 @@ async function buildShowFromDetails(
       }
     } catch (error) {
       if (error instanceof FetchBudgetError) throw error;
-      console.error(`[TMDB] Error fetching season ${season.season_number}`);
+      logger.error("TMDB", `Error fetching season ${season.season_number}`, describeError(error));
       if (budget) throw new ProviderResponseError();
       return null;
     }
   }
 
-  console.log(`[TMDB] Loaded ${episodes.length} episodes for "${details.name}"`);
+  logger.info("TMDB", `Loaded ${episodes.length} episodes for "${details.name}"`);
 
   const tvdbData: TvdbData = {
     id: tvdbId,

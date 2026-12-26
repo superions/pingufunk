@@ -9,6 +9,7 @@ import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getSettings } from "@/lib/settings";
+import { describeError, logger } from "@/lib/logger";
 import { buildTvdbLoginPayload } from "@/lib/tvdb-auth";
 import type { TvdbData, TvdbEpisode, TvdbAlias } from "@/types";
 import { createHash } from "node:crypto";
@@ -37,7 +38,7 @@ async function getToken(budget?: HttpRequestBudget): Promise<string | null> {
   const pin = settings["api.tvdb.pin"];
   const payload = buildTvdbLoginPayload(apiKey, pin);
   if (!payload) {
-    console.error("TVDB API key not configured in settings");
+    logger.error("TVDB", "TVDB API key not configured in settings");
     return null;
   }
   const credentialHash = createHash("sha256")
@@ -95,8 +96,8 @@ async function refreshToken(
     }
 
     throw new ProviderResponseError();
-  } catch {
-    console.error("Error refreshing TVDB token");
+  } catch (error) {
+    logger.error("TVDB", "Error refreshing TVDB token", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;
   }
@@ -232,8 +233,8 @@ async function fetchAndCacheSeriesData(
     tvdbCache.set(cacheKey, tvdbData);
 
     return tvdbData;
-  } catch {
-    console.error("Error fetching TVDB data");
+  } catch (error) {
+    logger.error("TVDB", "Error fetching TVDB data", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;
   }

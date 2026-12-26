@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { describeError, logger } from "@/lib/logger";
 import { testProxy, testYtdlp } from "@/server/ytdlp-binary";
 import { writesEnabled } from "@/lib/write-gate";
 
@@ -23,8 +24,8 @@ export async function POST(request: NextRequest) {
     // Test proxy connection
     const proxyResult = await testProxy();
     return NextResponse.json(proxyResult);
-  } catch {
-    console.error("Proxy test failed");
+  } catch (error) {
+    logger.error("ProxyTest", "Proxy test failed", describeError(error));
     return NextResponse.json({ success: false, error: "Proxy test failed" }, { status: 500 });
   }
 }
@@ -34,8 +35,8 @@ export async function GET() {
   try {
     const result = await testYtdlp();
     return NextResponse.json(result);
-  } catch {
-    console.error("yt-dlp test failed");
+  } catch (error) {
+    logger.error("ProxyTest", "yt-dlp test failed", describeError(error));
     return NextResponse.json({ success: false, error: "yt-dlp test failed" }, { status: 500 });
   }
 }

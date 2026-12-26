@@ -131,29 +131,62 @@ export function describeError(error: unknown): SafeErrorSummary {
   return { errorName: typeof error };
 }
 
-function emit(
-  level: "info" | "warn" | "error",
-  scope: string,
-  message: string,
-  context?: Record<string, unknown>
-): void {
-  const safeMessage = `[${scope}] ${redactText(message)}`;
+type LogLevel = "info" | "warn" | "error";
+
+const LEVEL_RANK: Record<LogLevel, number> = {
+  info: 0,
+  warn: 1,
+  error: 2,
+};
+
+function resolveLogLevel(): LogLevel {
+  const raw = process.env.LOG_LEVEL?.trim().toLowerCase();
+  return raw === "warn" || raw === "error" || raw === "info" ? raw : "info";
+}
+
+function resolveLogFormat(): "pretty" | "json" {
+  return process.env.LOG_FORMAT?.trim().toLowerCase() === "json" ? "json" : "pretty";
+}
+
+type LogContext = Record<string, unknown> | SafeErrorSummary;
+
+function emit(level: LogLevel, scope: string, message: string, context?: LogContext): void {
+  if (LEVEL_RANK[level] < LEVEL_RANK[resolveLogLevel()]) return;
   const sink = level === "error" ? console.error : level === "warn" ? console.warn : console.log;
-  if (context && Object.keys(context).length > 0) {
-    sink(safeMessage, redactContext(context));
+  const redactedMessage = redactText(message);
+  const redactedContext =
+    context && Object.keys(context).length > 0
+      ? (redactContext(context) as Record<string, unknown>)
+      : undefined;
+
+  if (resolveLogFormat() === "json") {
+    const entry: Record<string, unknown> = {
+      ...redactedContext,
+      ts: new Date().toISOString(),
+      level,
+      scope: redactText(scope),
+      msg: redactedMessage,
+    };
+    sink(JSON.stringify(entry));
+    return;
+  }
+
+  const safeMessage = `[${scope}] ${redactedMessage}`;
+  if (redactedContext) {
+    sink(safeMessage, redactedContext);
   } else {
     sink(safeMessage);
   }
 }
 
 export const logger = {
-  info(scope: string, message: string, context?: Record<string, unknown>): void {
+  info(scope: string, message: string, context?: LogContext): void {
     emit("info", scope, message, context);
   },
-  warn(scope: string, message: string, context?: Record<string, unknown>): void {
+  warn(scope: string, message: string, context?: LogContext): void {
     emit("warn", scope, message, context);
   },
-  error(scope: string, message: string, context?: Record<string, unknown>): void {
+  error(scope: string, message: string, context?: LogContext): void {
     emit("error", scope, message, context);
   },
 };

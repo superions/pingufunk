@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
 import type { MkvContainerMetadata } from "@/types/provider";
+import { describeError, logger } from "@/lib/logger";
 import { bindOwnedProcessAbort } from "@/lib/owned-process";
 import type { StagedSubtitleTrack } from "./subtitles";
 import {
@@ -33,8 +34,9 @@ export async function ensureFfmpegExists(): Promise<boolean> {
     await fs.access(ffmpegPath);
     return true;
   } catch {
-    console.error(
-      "[FFmpeg] Binary not found; install FFmpeg locally or set PINGUFUNK_FFMPEG_PATH (automatic unverified download is disabled)"
+    logger.error(
+      "FFmpeg",
+      "Binary not found; install FFmpeg locally or set PINGUFUNK_FFMPEG_PATH (automatic unverified download is disabled)"
     );
     return false;
   }
@@ -124,7 +126,7 @@ export async function convertMp4ToMkv(
     // subtitles, and sanitized MKV container tags are muxed in the same pass.
     const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata, secondaryAudio);
 
-    console.log(`[FFmpeg] Starting conversion: ${mp4Path} -> ${mkvPath}`);
+    logger.info("FFmpeg", `Starting conversion: ${mp4Path} -> ${mkvPath}`);
     const proc = spawn(getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -159,26 +161,26 @@ export async function convertMp4ToMkv(
     proc.on("close", (code) => {
       void (async () => {
         if (code === 0 && !signal?.aborted) {
-          console.log(`[FFmpeg] Conversion completed: ${mkvPath}`);
+          logger.info("FFmpeg", `Conversion completed: ${mkvPath}`);
 
           // Delete original MP4 file
           try {
             await fs.unlink(mp4Path);
-            console.log(`[FFmpeg] Deleted original file: ${mp4Path}`);
-          } catch {
-            console.warn("[FFmpeg] Could not delete original file");
+            logger.info("FFmpeg", `Deleted original file: ${mp4Path}`);
+          } catch (error) {
+            logger.warn("FFmpeg", "Could not delete original file", describeError(error));
           }
 
           resolve({ success: true, outputPath: mkvPath });
         } else {
-          console.error(`[FFmpeg] Conversion failed with code ${code}`);
+          logger.error("FFmpeg", `Conversion failed with code ${code}`);
           resolve({ success: false, error: `FFmpeg exited with code ${code}` });
         }
       })();
     });
 
-    proc.on("error", () => {
-      console.error("[FFmpeg] Process error");
+    proc.on("error", (error) => {
+      logger.error("FFmpeg", "Process error", describeError(error));
       resolve({ success: false, error: "FFmpeg process failed" });
     });
   });
@@ -261,7 +263,7 @@ export async function mergeVideoAudio(
       mkvMetadata
     );
 
-    console.log(`[FFmpeg] Muxing video+audio: ${videoPath} + ${audioPath} -> ${outputPath}`);
+    logger.info("FFmpeg", `Muxing video+audio: ${videoPath} + ${audioPath} -> ${outputPath}`);
     const proc = spawn(ffmpegPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
@@ -272,16 +274,16 @@ export async function mergeVideoAudio(
 
     proc.on("close", (code) => {
       if (code === 0 && !signal?.aborted) {
-        console.log(`[FFmpeg] Mux completed: ${outputPath}`);
+        logger.info("FFmpeg", `Mux completed: ${outputPath}`);
         resolve({ success: true, outputPath });
       } else {
-        console.error(`[FFmpeg] Mux failed with code ${code}`);
+        logger.error("FFmpeg", `Mux failed with code ${code}`);
         resolve({ success: false, error: `FFmpeg exited with code ${code}` });
       }
     });
 
-    proc.on("error", () => {
-      console.error("[FFmpeg] Process error");
+    proc.on("error", (error) => {
+      logger.error("FFmpeg", "Process error", describeError(error));
       resolve({ success: false, error: "FFmpeg process failed" });
     });
   });

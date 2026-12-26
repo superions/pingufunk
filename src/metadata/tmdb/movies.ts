@@ -9,6 +9,7 @@ import {
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
+import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
 import {
   getTmdbApiKey as getApiKey,
@@ -31,7 +32,7 @@ export async function getMovieInfoByTmdbId(
 
   const apiKey = await getApiKey();
   if (!apiKey) {
-    console.error("[TMDB] No API key configured");
+    logger.error("TMDB", "No API key configured");
     return null;
   }
 
@@ -39,7 +40,7 @@ export async function getMovieInfoByTmdbId(
   const cacheKey = metadataCacheKey("tmdb-movie", tmdbId, apiKey);
   const cached = tvdbCache.get(cacheKey);
   if (cached && "germanTitle" in cached) {
-    console.log(`[TMDB] Movie cache hit for TMDB ID ${tmdbId}`);
+    logger.info("TMDB", `Movie cache hit for TMDB ID ${tmdbId}`);
     return cached;
   }
 
@@ -59,7 +60,7 @@ async function fetchAndCacheMovie(
   budget?: HttpRequestBudget
 ): Promise<TmdbMovieData | null> {
   try {
-    console.log(`[TMDB] Looking up movie by TMDB ID ${tmdbId}`);
+    logger.info("TMDB", `Looking up movie by TMDB ID ${tmdbId}`);
     const headers = getAuthHeaders(apiKey);
 
     // First get the original movie details (for runtime and imdb_id)
@@ -71,7 +72,7 @@ async function fetchAndCacheMovie(
     );
 
     if (!detailsResponse.ok) {
-      console.error(`[TMDB] Movie details request failed: ${detailsResponse.status}`);
+      logger.error("TMDB", `Movie details request failed: ${detailsResponse.status}`);
       void detailsResponse.body?.cancel().catch(() => {});
       if (detailsResponse.status === 404) {
         cacheMetadataMiss(cacheKey);
@@ -121,16 +122,17 @@ async function fetchAndCacheMovie(
       releaseDate: details.release_date,
     };
 
-    console.log(
-      `[TMDB] Found movie: "${movieData.title}" (German: "${movieData.germanTitle}"), runtime: ${movieData.runtime} min`
+    logger.info(
+      "TMDB",
+      `Found movie: "${movieData.title}" (German: "${movieData.germanTitle}"), runtime: ${movieData.runtime} min`
     );
 
     // Cache using metadata TTL
     tvdbCache.set(cacheKey, movieData);
 
     return movieData;
-  } catch {
-    console.error("[TMDB] Error fetching movie data");
+  } catch (error) {
+    logger.error("TMDB", "Error fetching movie data", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;
   }
@@ -159,7 +161,7 @@ export async function searchMovieByTitle(
 
   const apiKey = await getApiKey();
   if (!apiKey) {
-    console.error("[TMDB] No API key configured");
+    logger.error("TMDB", "No API key configured");
     return null;
   }
 
@@ -167,7 +169,7 @@ export async function searchMovieByTitle(
   const cacheKey = metadataCacheKey("tmdb-movie-search", [title, year], apiKey);
   const cached = tvdbCache.get(cacheKey);
   if (cached && "germanTitle" in cached) {
-    console.log(`[TMDB] Movie search cache hit for "${title}" (${year})`);
+    logger.info("TMDB", `Movie search cache hit for "${title}" (${year})`);
     return cached;
   }
 
@@ -185,7 +187,7 @@ async function fetchAndCacheMovieSearch(
   cacheKey: string
 ): Promise<TmdbMovieData | null> {
   try {
-    console.log(`[TMDB] Searching movie by title: "${title}"${year ? ` (${year})` : ""}`);
+    logger.info("TMDB", `Searching movie by title: "${title}"${year ? ` (${year})` : ""}`);
     const headers = getAuthHeaders(apiKey);
 
     // Search with German language preference
@@ -197,7 +199,7 @@ async function fetchAndCacheMovieSearch(
     const searchResponse = await fetchWithRetry(searchUrl, { headers });
 
     if (!searchResponse.ok) {
-      console.error(`[TMDB] Movie search request failed: ${searchResponse.status}`);
+      logger.error("TMDB", `Movie search request failed: ${searchResponse.status}`);
       return null;
     }
 
@@ -205,14 +207,14 @@ async function fetchAndCacheMovieSearch(
 
     if (!Array.isArray(searchData.results)) return null;
     if (searchData.results.length === 0) {
-      console.log(`[TMDB] No movie found for "${title}"`);
+      logger.info("TMDB", `No movie found for "${title}"`);
       cacheMetadataMiss(cacheKey);
       return null;
     }
 
     // Get the first (best) match
     const tmdbId = searchData.results[0].id;
-    console.log(`[TMDB] Found movie: "${searchData.results[0].title}" (TMDB ID: ${tmdbId})`);
+    logger.info("TMDB", `Found movie: "${searchData.results[0].title}" (TMDB ID: ${tmdbId})`);
 
     // Get full movie info
     const movieData = await getMovieInfoByTmdbId(tmdbId);
@@ -222,8 +224,8 @@ async function fetchAndCacheMovieSearch(
     }
 
     return movieData;
-  } catch {
-    console.error("[TMDB] Error searching movie");
+  } catch (error) {
+    logger.error("TMDB", "Error searching movie", describeError(error));
     return null;
   }
 }
@@ -242,7 +244,7 @@ export async function getMovieInfoByImdbId(
 
   const apiKey = await getApiKey();
   if (!apiKey) {
-    console.error("[TMDB] No API key configured");
+    logger.error("TMDB", "No API key configured");
     return null;
   }
 
@@ -250,7 +252,7 @@ export async function getMovieInfoByImdbId(
   const cacheKey = metadataCacheKey("tmdb-movie-imdb", imdbId, apiKey);
   const cached = tvdbCache.get(cacheKey);
   if (cached && "germanTitle" in cached) {
-    console.log(`[TMDB] Movie cache hit for IMDB ID ${imdbId}`);
+    logger.info("TMDB", `Movie cache hit for IMDB ID ${imdbId}`);
     return cached;
   }
 
@@ -269,7 +271,7 @@ async function fetchAndCacheMovieByImdbId(
   budget?: HttpRequestBudget
 ): Promise<TmdbMovieData | null> {
   try {
-    console.log(`[TMDB] Looking up movie by IMDB ID ${imdbId}`);
+    logger.info("TMDB", `Looking up movie by IMDB ID ${imdbId}`);
     const headers = getAuthHeaders(apiKey);
 
     // Use /find endpoint to resolve IMDB ID
@@ -277,7 +279,7 @@ async function fetchAndCacheMovieByImdbId(
     const findResponse = await fetchWithRetry(findUrl, { headers }, { requestBudget: budget });
 
     if (!findResponse.ok) {
-      console.error(`[TMDB] Find request failed: ${findResponse.status}`);
+      logger.error("TMDB", `Find request failed: ${findResponse.status}`);
       void findResponse.body?.cancel().catch(() => {});
       throw new ProviderResponseError();
     }
@@ -300,14 +302,14 @@ async function fetchAndCacheMovieByImdbId(
 
     if (!Array.isArray(findData.movie_results)) return null;
     if (findData.movie_results.length === 0) {
-      console.log(`[TMDB] No movie found for IMDB ID ${imdbId}`);
+      logger.info("TMDB", `No movie found for IMDB ID ${imdbId}`);
       cacheMetadataMiss(cacheKey);
       return null;
     }
 
     if (findData.movie_results.length !== 1) throw new ProviderResponseError();
     const tmdbId = findData.movie_results[0].id;
-    console.log(`[TMDB] Resolved IMDB ID ${imdbId} to TMDB ID ${tmdbId}`);
+    logger.info("TMDB", `Resolved IMDB ID ${imdbId} to TMDB ID ${tmdbId}`);
 
     // Now get the full movie info using the TMDB ID
     const movieData = await getMovieInfoByTmdbId(tmdbId, budget);
@@ -319,8 +321,8 @@ async function fetchAndCacheMovieByImdbId(
     }
 
     return movieData;
-  } catch {
-    console.error("[TMDB] Error resolving IMDB ID");
+  } catch (error) {
+    logger.error("TMDB", "Error resolving IMDB ID", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;
   }

@@ -1,4 +1,5 @@
 import { createProcessSingleton } from "@/lib/process-singleton";
+import { describeError, logger } from "@/lib/logger";
 
 const bootState = createProcessSingleton("instrumentation.boot", () => ({ started: false }));
 
@@ -8,7 +9,7 @@ export async function register() {
     const { initCacheTTL } = await import("@/lib/cache");
     await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
-    console.log("Cache TTL initialized from database");
+    logger.info("Startup", "Cache TTL initialized from database");
     if (
       process.env.PINGUFUNK_BOOT_QUEUE === "1" &&
       process.env.PINGUFUNK_WRITES_ENABLED === "1" &&
@@ -46,8 +47,12 @@ export async function register() {
           }
         });
         // Recovery happens inside the exclusive lease, never before acquisition.
-        void startDownloadProcessing().catch(() => {
-          console.error("[Download] Queue startup failed; a later enqueue can retry it");
+        void startDownloadProcessing().catch((error) => {
+          logger.error(
+            "Download",
+            "Queue startup failed; a later enqueue can retry it",
+            describeError(error)
+          );
         });
       } catch {
         for (let i = startedStops.length - 1; i >= 0; i--) {

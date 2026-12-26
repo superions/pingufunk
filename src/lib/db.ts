@@ -1,5 +1,6 @@
 import type { PrismaClient as SqliteClient } from "../../generated/sqlite/client";
 import { assertWritesEnabled } from "@/lib/write-gate";
+import { logger } from "@/lib/logger";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
 import { createPostgresqlClient, createSqliteClient } from "../../scripts/create-prisma-client.mjs";
 import { hashDatabaseConfig } from "@/lib/database-identity";
@@ -85,8 +86,9 @@ function createClient() {
             firstSuccessfulApplicationMutationLogged = true;
             // Conservative boundary: a statement inside a later-rolled-back
             // transaction may still log, never the reverse. No row data leaks.
-            console.warn(
-              "[Migration] First application PostgreSQL mutation observed; SQLite rollback requires reconciliation"
+            logger.warn(
+              "Migration",
+              "First application PostgreSQL mutation observed; SQLite rollback requires reconciliation"
             );
           }
           return result;

@@ -6,6 +6,7 @@ import { applySourceAdmission } from "@/lib/source-admission";
 import { serialSqliteEnqueue } from "@/lib/serial-enqueue";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { emitQueueUpdated } from "@/lib/live-events";
+import { describeError, logger } from "@/lib/logger";
 import {
   cancelActiveDownload,
   isQueuePaused,
@@ -129,10 +130,12 @@ export function triggerDownloadProcessing(): void {
   // Use dynamic import to load the download manager only on server-side
   import("@/server/download-manager")
     .then(({ startDownloadProcessing }) => {
-      startDownloadProcessing().catch(() => console.error("Failed to start download processing"));
+      startDownloadProcessing().catch((error) =>
+        logger.error("Download", "Failed to start download processing", describeError(error))
+      );
     })
-    .catch(() => {
-      console.error("Failed to load download manager");
+    .catch((error) => {
+      logger.error("Download", "Failed to load download manager", describeError(error));
     });
 }
 

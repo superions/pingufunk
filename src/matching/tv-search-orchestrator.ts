@@ -3,6 +3,7 @@ import { cacheContextEpoch } from "@/lib/cache";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { logger } from "@/lib/logger";
 import { configuredSetting } from "@/lib/settings-schema";
 import { classifyLanguageEdition } from "@/lib/language-editions";
 import {
@@ -167,22 +168,24 @@ export async function fetchSearchResultsById(
   }
 
   const searchQuery = context.query || tvdbData.germanName || tvdbData.name;
-  console.log(
-    `[Mediathek] fetchSearchResultsById: tvdbId=${tvdbData.id}, name="${tvdbData.name}", germanName="${tvdbData.germanName}", season=${context.season}, episode=${context.episode}, quality=${quality}, minDuration=${minDuration}`
+  logger.info(
+    "Mediathek",
+    `fetchSearchResultsById: tvdbId=${tvdbData.id}, name="${tvdbData.name}", germanName="${tvdbData.germanName}", season=${context.season}, episode=${context.episode}, quality=${quality}, minDuration=${minDuration}`
   );
 
   const desiredEpisodes = getDesiredEpisodes(tvdbData, context);
-  console.log(`[Mediathek] Desired episodes: ${desiredEpisodes?.length ?? 0}`);
+  logger.info("Mediathek", `Desired episodes: ${desiredEpisodes?.length ?? 0}`);
   if (hasEpisodeCoordinates(context) && desiredEpisodes?.length === 0) {
     if (tvdbData.sonarrUnavailable) throw new SonarrUnavailableError();
-    console.log(
-      `[Mediathek] No desired episodes found for season=${context.season}, episode=${context.episode}, returning empty`
+    logger.info(
+      "Mediathek",
+      `No desired episodes found for season=${context.season}, episode=${context.episode}, returning empty`
     );
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
 
-  console.log(`[Mediathek] Searching MediathekView API with query: "${searchQuery}"`);
+  logger.info("Mediathek", `Searching MediathekView API with query: "${searchQuery}"`);
   const results = await queryTvSourceCandidates(tvdbData, context, requestBudget);
   if (results === null) throw new Error("Search provider unavailable");
   if (results.length === 0) {
@@ -190,11 +193,12 @@ export async function fetchSearchResultsById(
     return serializeRss(getEmptyRssResult(offset));
   }
 
-  console.log(`[Mediathek] API returned ${results.length} results`);
+  logger.info("Mediathek", `API returned ${results.length} results`);
   if (results.length > 0) {
     const uniqueTopics = [...new Set(results.map((r) => r.topic))];
-    console.log(
-      `[Mediathek] Unique topics in results: ${uniqueTopics.slice(0, 10).join(", ")}${uniqueTopics.length > 10 ? ` ... (${uniqueTopics.length} total)` : ""}`
+    logger.info(
+      "Mediathek",
+      `Unique topics in results: ${uniqueTopics.slice(0, 10).join(", ")}${uniqueTopics.length > 10 ? ` ... (${uniqueTopics.length} total)` : ""}`
     );
   }
 
@@ -207,7 +211,7 @@ export async function fetchSearchResultsById(
     requestBudget,
     ruleTopics
   );
-  console.log(`[Mediathek] Matched episodes after ruleset filtering: ${matchedEpisodes.length}`);
+  logger.info("Mediathek", `Matched episodes after ruleset filtering: ${matchedEpisodes.length}`);
 
   const tolerance = Number(
     configuredSetting(
@@ -216,7 +220,7 @@ export async function fetchSearchResultsById(
     )
   );
   const matchedDesiredEpisodes = applyDesiredEpisodeFilter(matchedEpisodes, tvdbData, context);
-  console.log(`[Mediathek] Matched desired episodes: ${matchedDesiredEpisodes.length}`);
+  logger.info("Mediathek", `Matched desired episodes: ${matchedDesiredEpisodes.length}`);
 
   const newznabItems = await assembleTvReleases(
     matchedDesiredEpisodes,
@@ -263,7 +267,7 @@ export async function fetchSearchResultsById(
       ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
     }
   }
-  console.log(`[Mediathek] Generated ${newznabItems.length} Newznab items (quality: ${quality})`);
+  logger.info("Mediathek", `Generated ${newznabItems.length} Newznab items (quality: ${quality})`);
 
   const allItems = dedupeNewznabItems([...newznabItems, ...sourceCandidates]);
   storeTvSearchSnapshot(snapshotKey, allItems);

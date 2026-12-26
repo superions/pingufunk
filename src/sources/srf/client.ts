@@ -11,6 +11,7 @@
 import { getSetting } from "@/lib/settings";
 import { createHash } from "node:crypto";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 
 export { fetchPublicSrfComposition, isAllowedPublicSrfUrl } from "./public-il";
@@ -49,7 +50,7 @@ async function getApiCredentials(): Promise<{
 async function getAccessToken(options: RetryOptions = {}): Promise<string | null> {
   const credentials = await getApiCredentials();
   if (!credentials) {
-    console.error("[SRG-SSR] No API credentials configured");
+    logger.error("SRG-SSR", "No API credentials configured");
     return null;
   }
   const credentialHash = createHash("sha256")
@@ -81,7 +82,7 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
     );
 
     if (!response.ok) {
-      console.error(`[SRG-SSR] Token request failed: ${response.status}`);
+      logger.error("SRG-SSR", `Token request failed: ${response.status}`);
       return null;
     }
 
@@ -92,7 +93,7 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
 
     // Validate token response
     if (!data || typeof data.access_token !== "string") {
-      console.error("[SRG-SSR] Token response missing access_token");
+      logger.error("SRG-SSR", "Token response missing access_token");
       return null;
     }
 
@@ -109,10 +110,10 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
       credentialHash,
     };
 
-    console.log(`[SRG-SSR] Obtained access token, expires in ${expiresIn}s`);
+    logger.info("SRG-SSR", `Obtained access token, expires in ${expiresIn}s`);
     return token;
-  } catch {
-    console.error("[SRG-SSR] Token request failed");
+  } catch (error) {
+    logger.error("SRG-SSR", "Token request failed", describeError(error));
     return null;
   }
 }
@@ -133,7 +134,7 @@ async function apiRequest<T>(
 
   try {
     const url = `${baseUrl}${endpoint}`;
-    console.log("[SRG-SSR] API request started");
+    logger.info("SRG-SSR", "API request started");
 
     const response = await fetchWithRetry(
       url,
@@ -149,13 +150,13 @@ async function apiRequest<T>(
     );
 
     if (!response.ok) {
-      console.error(`[SRG-SSR] API request failed: ${response.status}`);
+      logger.error("SRG-SSR", `API request failed: ${response.status}`);
       return null;
     }
 
     return (await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024)) as T;
-  } catch {
-    console.error("[SRG-SSR] API request failed");
+  } catch (error) {
+    logger.error("SRG-SSR", "API request failed", describeError(error));
     return null;
   }
 }

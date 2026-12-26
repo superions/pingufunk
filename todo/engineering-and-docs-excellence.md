@@ -370,7 +370,7 @@ scharfstellen.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E1.3 — 100 % redaktierendes Server-Logging, `LOG_LEVEL`/`LOG_FORMAT` & `no-console: "error"`.**
+- [x] **E1.3 — 100 % redaktierendes Server-Logging, `LOG_LEVEL`/`LOG_FORMAT` & `no-console: "error"`.**
 
   - **Abhängigkeit:** `E0.1` (danach sofort parallel innerhalb von Phase 1
     startbar).

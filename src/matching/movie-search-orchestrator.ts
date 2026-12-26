@@ -1,4 +1,5 @@
 import { getMinDurationSeconds } from "@/lib/settings";
+import { logger } from "@/lib/logger";
 import { getConfiguredLanguagePolicy, queryContent } from "@/orchestration/content-search";
 import { enrichTvCandidates } from "@/sources/registry";
 import {
@@ -107,8 +108,9 @@ export async function fetchMovieSearchResults(
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
   const hlsEnabled = await isHlsEnabled();
-  console.log(
-    `[Mediathek] fetchMovieSearchResults: tmdbId=${movieData.tmdbId}, title="${movieData.title}", germanTitle="${movieData.germanTitle}", runtime=${movieData.runtime} min, quality=${quality}, minDuration=${minDuration}s`
+  logger.info(
+    "Mediathek",
+    `fetchMovieSearchResults: tmdbId=${movieData.tmdbId}, title="${movieData.title}", germanTitle="${movieData.germanTitle}", runtime=${movieData.runtime} min, quality=${quality}, minDuration=${minDuration}s`
   );
 
   // Search by German title and original title in parallel
@@ -120,7 +122,7 @@ export async function fetchMovieSearchResults(
 
   // Helper function to fetch results for a single search term
   async function fetchForTerm(searchTerm: string): Promise<ApiResultItem[] | null> {
-    console.log(`[Mediathek] Searching MediathekView API for movie: "${searchTerm}"`);
+    logger.info("Mediathek", `Searching MediathekView API for movie: "${searchTerm}"`);
     // A broadcaster/topic bearing the film's name must not crowd the bounded
     // source window with unrelated programmes before exact-title matching.
     const results = await queryContent([{ fields: ["title"], query: searchTerm }], 500, {
@@ -128,7 +130,7 @@ export async function fetchMovieSearchResults(
       deferLanguageSelection: true,
     });
     if (results === null) return null;
-    console.log(`[Mediathek] API returned ${results.length} results for "${searchTerm}"`);
+    logger.info("Mediathek", `API returned ${results.length} results for "${searchTerm}"`);
     return results;
   }
 
@@ -147,18 +149,18 @@ export async function fetchMovieSearchResults(
   const allResults = collectedResults;
 
   if (allResults.length === 0) {
-    console.log(`[Mediathek] No results found for movie`);
+    logger.info("Mediathek", "No results found for movie");
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
 
-  console.log(`[Mediathek] Total results for movie matching: ${allResults.length}`);
+  logger.info("Mediathek", `Total results for movie matching: ${allResults.length}`);
 
   const filteredResults = allResults;
-  console.log(`[Mediathek] Results after filtering: ${filteredResults.length}`);
+  logger.info("Mediathek", `Results after filtering: ${filteredResults.length}`);
 
   if (filteredResults.length === 0) {
-    console.log(`[Mediathek] No results after filtering for movie`);
+    logger.info("Mediathek", "No results after filtering for movie");
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -167,7 +169,7 @@ export async function fetchMovieSearchResults(
   const matchResults = await matchMovieItems(filteredResults, movieData, minDuration, hlsEnabled);
 
   if (matchResults.length === 0) {
-    console.log(`[Mediathek] No matches found for movie`);
+    logger.info("Mediathek", "No matches found for movie");
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -180,8 +182,9 @@ export async function fetchMovieSearchResults(
     hlsEnabled
   );
 
-  console.log(
-    `[Mediathek] Generated ${newznabItems.length} Newznab items for movie (quality: ${quality})`
+  logger.info(
+    "Mediathek",
+    `Generated ${newznabItems.length} Newznab items for movie (quality: ${quality})`
   );
 
   const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset, categoryIds);
@@ -208,11 +211,12 @@ export async function fetchMovieSearchByQuery(
   const yearMatch = query.match(/\s+(\d{4})$/);
   const searchYear = yearMatch ? parseInt(yearMatch[1], 10) : null;
 
-  console.log(
-    `[Mediathek] fetchMovieSearchByQuery: query="${query}", cleanedQuery="${cleanedQuery}", year=${searchYear}, quality=${quality}, minDuration=${minDuration}s`
+  logger.info(
+    "Mediathek",
+    `fetchMovieSearchByQuery: query="${query}", cleanedQuery="${cleanedQuery}", year=${searchYear}, quality=${quality}, minDuration=${minDuration}s`
   );
 
-  console.log(`[Mediathek] Searching MediathekView API for movie query: "${cleanedQuery}"`);
+  logger.info("Mediathek", `Searching MediathekView API for movie query: "${cleanedQuery}"`);
   const pages = await Promise.all(
     titleSearchTerms([cleanedQuery]).map((term) =>
       queryContent([{ fields: QUERY_FIELDS, query: term }], 500, {
@@ -225,12 +229,13 @@ export async function fetchMovieSearchByQuery(
     throw new Error("Search provider unavailable");
   }
   const results = pages.flatMap((page) => page ?? []);
-  console.log(
-    `[Mediathek] API returned ${results.length} results for movie query "${cleanedQuery}"`
+  logger.info(
+    "Mediathek",
+    `API returned ${results.length} results for movie query "${cleanedQuery}"`
   );
 
   if (results.length === 0) {
-    console.log(`[Mediathek] No API response for movie query`);
+    logger.info("Mediathek", "No API response for movie query");
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -241,12 +246,13 @@ export async function fetchMovieSearchByQuery(
     return true;
   });
 
-  console.log(
-    `[Mediathek] Results after movie filtering (min ${minDuration}s): ${filteredResults.length}`
+  logger.info(
+    "Mediathek",
+    `Results after movie filtering (min ${minDuration}s): ${filteredResults.length}`
   );
 
   if (filteredResults.length === 0) {
-    console.log(`[Mediathek] No movie results after filtering`);
+    logger.info("Mediathek", "No movie results after filtering");
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -260,8 +266,9 @@ export async function fetchMovieSearchByQuery(
     hlsEnabled
   );
 
-  console.log(
-    `[Mediathek] Generated ${newznabItems.length} Newznab items for movie query (quality: ${quality})`
+  logger.info(
+    "Mediathek",
+    `Generated ${newznabItems.length} Newznab items for movie query (quality: ${quality})`
   );
 
   const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset, categoryIds);

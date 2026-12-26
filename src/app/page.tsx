@@ -45,6 +45,7 @@ export default function Dashboard() {
   const [history, setHistory] = useState<HistorySlot[]>([]);
   const [expiringItems, setExpiringItems] = useState<ExpiringPreviewItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
 
   const fetchExpiring = useCallback(async () => {
@@ -93,8 +94,9 @@ export default function Dashboard() {
       const data = await response.json();
       setQueue(data.queue?.slots || []);
       setHistory((data.history?.slots || []).slice(0, 5));
-    } catch (error) {
-      console.error("Failed to fetch data:", error);
+      setLoadError(null);
+    } catch {
+      setLoadError("Download-Status konnte nicht geladen werden. Bitte erneut versuchen.");
     } finally {
       setIsLoading(false);
     }
@@ -239,6 +241,11 @@ export default function Dashboard() {
           </div>
         </CardHeader>
         <CardContent>
+          {loadError && (
+            <p role="alert" className="text-sm text-destructive mb-3">
+              {loadError}
+            </p>
+          )}
           {isLoading ? (
             <p className="text-muted-foreground text-center py-4">Laden...</p>
           ) : queue.length === 0 ? (

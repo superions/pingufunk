@@ -2,6 +2,7 @@ import { clearTokenCache as clearSrfTokenCache } from "@/sources/srf/client";
 import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/matching/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { describeError, logger } from "@/lib/logger";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
@@ -166,8 +167,8 @@ export async function GET(request: NextRequest) {
         },
       }
     );
-  } catch {
-    console.error("Failed to fetch settings");
+  } catch (error) {
+    logger.error("Settings", "Failed to fetch settings", describeError(error));
     return NextResponse.json({ error: "Failed to fetch settings" }, { status: 500 });
   }
 }
@@ -258,11 +259,11 @@ export async function POST(request: NextRequest) {
       },
       { headers: { "Cache-Control": "no-store" } }
     );
-  } catch {
+  } catch (error) {
     // A lost commit acknowledgement is not a proven rollback. Invalidate even
     // on uncertainty and require readback; never silently retry a settings write.
     invalidateSettingConsumers(changedKeys);
-    console.error("Settings commit unconfirmed");
+    logger.error("Settings", "Settings commit unconfirmed", describeError(error));
     return NextResponse.json(
       { error: "Settings commit unconfirmed; refresh before retrying", committed: "unknown" },
       { status: 500 }
@@ -314,7 +315,7 @@ export async function DELETE(request: NextRequest) {
       invalidateSettingConsumers([key]);
       return NextResponse.json({ success: true, key });
     }
-    console.error("Failed to reset setting");
+    logger.error("Settings", "Failed to reset setting", describeError(error));
     return NextResponse.json({ error: "Failed to reset setting" }, { status: 500 });
   }
 }

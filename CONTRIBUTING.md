@@ -204,8 +204,8 @@ Teste dein Ruleset lokal:
 ### Regeln
 
 - Keine unbenutzten Variablen (außer mit `_` Prefix)
-- `console.log` ist für Server-Logging erlaubt
-- Explizite `any` Types sind als Warning markiert
+- Serverseitiges Logging läuft ausschließlich über `logger` (`src/lib/logger.ts`, automatische Secret-Redaktion, steuerbar via `LOG_LEVEL` und `LOG_FORMAT=pretty|json`); `no-console` ist außerhalb von `src/lib/logger.ts`, `scripts/` und Tests als Error aktiviert
+- Explizite `any`-Typen und fehlende `react/exhaustive-deps` sind als Error gesperrt
 
 ## Issues
 

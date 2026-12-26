@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { logger } from "@/lib/logger";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { queryContent } from "@/orchestration/content-search";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
@@ -64,7 +65,7 @@ export function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbDa
     const topicLower = topic.toLowerCase();
     for (const name of searchNames) {
       if (topicLower === name) {
-        console.log(`[RulesetGenerator] Exact topic match: "${topic}"`);
+        logger.info("RulesetGenerator", `Exact topic match: "${topic}"`);
         return topic;
       }
     }
@@ -78,7 +79,7 @@ export function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbDa
         topicLower.startsWith(`${name} staffel `) &&
         /^\d+$/.test(topicLower.slice(name.length + 9))
       ) {
-        console.log(`[RulesetGenerator] Partial topic match: "${topic}"`);
+        logger.info("RulesetGenerator", `Partial topic match: "${topic}"`);
         return topic;
       }
     }
@@ -91,7 +92,7 @@ export function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbDa
   );
   if (sharedTopics.length === 1) return sharedTopics[0];
 
-  console.log(`[RulesetGenerator] No matching topic found. Available: ${topics.join(", ")}`);
+  logger.info("RulesetGenerator", `No matching topic found. Available: ${topics.join(", ")}`);
   return null;
 }
 
@@ -168,31 +169,34 @@ function detectMatchingStrategy(results: ApiResultItem[], topic: string): string
   const analysis = analyzeResults(results, topic);
   const total = results.slice(0, 15).length;
 
-  console.log(
-    `[RulesetGenerator] Analysis: seasonEp=${analysis.seasonEpisodeCount}, date=${analysis.dateCount}, ` +
-      `absEp=${analysis.absoluteEpisodeCount}, topicPrefix=${analysis.topicPrefixCount}, colon=${analysis.colonSeparatorCount}`
+  logger.info(
+    "RulesetGenerator",
+    `Analysis: seasonEp=${analysis.seasonEpisodeCount}, date=${analysis.dateCount}, absEp=${analysis.absoluteEpisodeCount}, topicPrefix=${analysis.topicPrefixCount}, colon=${analysis.colonSeparatorCount}`
   );
 
   // Clear season/episode pattern wins
   if (analysis.seasonEpisodeCount >= 3 && analysis.seasonEpisodeCount > analysis.dateCount) {
-    console.log(
-      `[RulesetGenerator] Detected strategy: SeasonAndEpisodeNumber (${analysis.seasonEpisodeCount}/${total} matches)`
+    logger.info(
+      "RulesetGenerator",
+      `Detected strategy: SeasonAndEpisodeNumber (${analysis.seasonEpisodeCount}/${total} matches)`
     );
     return "SeasonAndEpisodeNumber";
   }
 
   // Clear date pattern wins
   if (analysis.dateCount >= 3 && analysis.dateCount > analysis.seasonEpisodeCount) {
-    console.log(
-      `[RulesetGenerator] Detected strategy: ItemTitleEqualsAirdate (${analysis.dateCount}/${total} matches)`
+    logger.info(
+      "RulesetGenerator",
+      `Detected strategy: ItemTitleEqualsAirdate (${analysis.dateCount}/${total} matches)`
     );
     return "ItemTitleEqualsAirdate";
   }
 
   // Absolute episode number pattern (daily shows like Sturm der Liebe)
   if (analysis.absoluteEpisodeCount >= 3) {
-    console.log(
-      `[RulesetGenerator] Detected strategy: ByAbsoluteEpisodeNumber (${analysis.absoluteEpisodeCount}/${total} matches)`
+    logger.info(
+      "RulesetGenerator",
+      `Detected strategy: ByAbsoluteEpisodeNumber (${analysis.absoluteEpisodeCount}/${total} matches)`
     );
     return "ByAbsoluteEpisodeNumber";
   }
@@ -200,14 +204,15 @@ function detectMatchingStrategy(results: ApiResultItem[], topic: string): string
   // Topic prefix with colon separator suggests extractable episode titles
   // Lower threshold - if at least 20% have topic prefix and 30% have colon separator
   if (analysis.topicPrefixCount >= 3 && analysis.colonSeparatorCount >= total * 0.3) {
-    console.log(
-      `[RulesetGenerator] Detected strategy: ItemTitleExact (topic prefix pattern, ${analysis.topicPrefixCount}/${total})`
+    logger.info(
+      "RulesetGenerator",
+      `Detected strategy: ItemTitleExact (topic prefix pattern, ${analysis.topicPrefixCount}/${total})`
     );
     return "ItemTitleExact";
   }
 
   // Default to ItemTitleIncludes - most flexible for matching
-  console.log(`[RulesetGenerator] Detected strategy: ItemTitleIncludes (default fallback)`);
+  logger.info("RulesetGenerator", "Detected strategy: ItemTitleIncludes (default fallback)");
   return "ItemTitleIncludes";
 }
 
@@ -458,8 +463,9 @@ export async function generateRulesetForShow(
   budget?: HttpRequestBudget
 ): Promise<Ruleset | null> {
   if (!Number.isSafeInteger(tvdbId) || tvdbId < 1 || showInfo.id !== tvdbId) return null;
-  console.log(
-    `[RulesetGenerator] Attempting to generate ruleset for "${showInfo.germanName || showInfo.name}" (TVDB: ${tvdbId})`
+  logger.info(
+    "RulesetGenerator",
+    `Attempting to generate ruleset for "${showInfo.germanName || showInfo.name}" (TVDB: ${tvdbId})`
   );
 
   // Check if we already have a generated ruleset for this TVDB ID
@@ -469,8 +475,9 @@ export async function generateRulesetForShow(
   });
 
   if (existingByTvdbId) {
-    console.log(
-      `[RulesetGenerator] Found existing ruleset for TVDB ${tvdbId}: topic="${existingByTvdbId.topic}"`
+    logger.info(
+      "RulesetGenerator",
+      `Found existing ruleset for TVDB ${tvdbId}: topic="${existingByTvdbId.topic}"`
     );
     return convertToRuleset(existingByTvdbId);
   }
@@ -479,21 +486,21 @@ export async function generateRulesetForShow(
 
   // Search MediathekView for the show
   const searchQuery = showInfo.germanName || showInfo.name;
-  console.log(`[RulesetGenerator] Searching MediathekView for: "${searchQuery}"`);
+  logger.info("RulesetGenerator", `Searching MediathekView for: "${searchQuery}"`);
 
   const results = await searchMediathekApi(searchQuery, budget);
-  console.log(`[RulesetGenerator] MediathekView returned ${results.length} results`);
+  logger.info("RulesetGenerator", `MediathekView returned ${results.length} results`);
 
   if (results.length === 0) {
     // Try English name if German search failed
     if (showInfo.germanName && showInfo.name !== showInfo.germanName) {
-      console.log(`[RulesetGenerator] Trying English name: "${showInfo.name}"`);
+      logger.info("RulesetGenerator", `Trying English name: "${showInfo.name}"`);
       const englishResults = await searchMediathekApi(showInfo.name, budget);
       if (englishResults.length > 0) {
         return generateRulesetFromResults(tvdbId, showInfo, englishResults);
       }
     }
-    console.log("[RulesetGenerator] No results found in MediathekView");
+    logger.info("RulesetGenerator", "No results found in MediathekView");
     return null;
   }
 
@@ -508,7 +515,7 @@ async function generateRulesetFromResults(
   // Find the best matching topic
   const matchingTopic = findBestMatchingTopic(results, showInfo);
   if (!matchingTopic) {
-    console.log("[RulesetGenerator] Could not find matching topic");
+    logger.info("RulesetGenerator", "Could not find matching topic");
     return null;
   }
 
@@ -530,8 +537,9 @@ async function generateRulesetFromResults(
 
   // Create new ruleset
   assertWritesEnabled();
-  console.log(
-    `[RulesetGenerator] Creating new ruleset: topic="${matchingTopic}", strategy="${strategy}"`
+  logger.info(
+    "RulesetGenerator",
+    `Creating new ruleset: topic="${matchingTopic}", strategy="${strategy}"`
   );
 
   const newRuleset = await prisma.generatedRuleset
@@ -564,7 +572,7 @@ async function generateRulesetFromResults(
       throw new Error("Rule generation failed");
     });
 
-  console.log(`[RulesetGenerator] Created ruleset with ID: ${newRuleset.id}`);
+  logger.info("RulesetGenerator", `Created ruleset with ID: ${newRuleset.id}`);
   return convertToRuleset(newRuleset);
 }
 

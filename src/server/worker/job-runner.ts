@@ -111,7 +111,7 @@ export async function processOwnedDownload(
       if (family && source.family !== family)
         throw new SourceDownloadError("Queued source changed before transfer");
 
-      console.log(`[Download] Starting: ${download.title}`);
+      logger.info("Download", `Starting: ${download.title}`);
 
       // Mark as downloading (conditional on still queued so concurrent pause/delete wins cleanly)
       const claimed = await lease.mutate((tx) =>
@@ -427,7 +427,7 @@ export async function processOwnedDownload(
         if (!directory) continue;
         await fs.rmdir(directory).catch((error: NodeJS.ErrnoException) => {
           if (!["ENOENT", "ENOTEMPTY", "EEXIST"].includes(error.code ?? "")) {
-            console.error("[Download] Could not remove empty job directory");
+            logger.error("Download", "Could not remove empty job directory", describeError(error));
           }
         });
       }

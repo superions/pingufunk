@@ -119,8 +119,7 @@ export default function SettingsPage() {
           message: "Fehler beim Leeren des Caches.",
         });
       }
-    } catch (error) {
-      console.error("Failed to clear cache:", error);
+    } catch {
       setClearResult({
         show: true,
         success: false,

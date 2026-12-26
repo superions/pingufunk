@@ -116,6 +116,58 @@ it("redacts env secrets, DATABASE_URL, query tokens and auth headers while keepi
   });
 });
 
+it("supports LOG_FORMAT=json with full secret redaction and LOG_LEVEL filtering", () => {
+  vi.stubEnv("LOG_FORMAT", "json");
+  vi.stubEnv("LOG_LEVEL", "warn");
+  vi.stubEnv("PINGUFUNK_SONARR_API_KEY", "json-secret-key-42");
+
+  const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+  logger.info("FilterScope", "should be filtered out");
+  expect(logSpy).not.toHaveBeenCalled();
+
+  logger.warn(
+    "Webhook",
+    "Failed https://api.telegram.org/bot12345:ABCDEFGHIJKL_secret/sendMessage and https://discord.com/api/v10/webhooks/999/topsecret_token with json-secret-key-42",
+    {
+      apiKey: "hidden-key",
+      url: "postgresql://user:pass@db.local:5432/app",
+      httpStatus: 502,
+    }
+  );
+  expect(warnSpy).toHaveBeenCalledTimes(1);
+  const rawLine = String(warnSpy.mock.calls[0][0]);
+  expect(rawLine).not.toContain("\n");
+  expect(rawLine).not.toContain("12345:ABCDEFGHIJKL_secret");
+  expect(rawLine).not.toContain("topsecret_token");
+  expect(rawLine).not.toContain("json-secret-key-42");
+  expect(rawLine).not.toContain("hidden-key");
+  expect(rawLine).not.toContain("user:pass");
+  const parsed = JSON.parse(rawLine) as Record<string, unknown>;
+  expect(parsed).toMatchObject({
+    level: "warn",
+    scope: "Webhook",
+    apiKey: "[REDACTED]",
+    url: "postgresql://[REDACTED]@db.local:5432/app",
+    httpStatus: 502,
+  });
+  expect(typeof parsed.ts).toBe("string");
+  expect(parsed.msg).toContain("/bot[REDACTED]");
+  expect(parsed.msg).toContain("/webhooks/999/[REDACTED]");
+
+  vi.stubEnv("LOG_LEVEL", "error");
+  logger.warn("FilterScope", "filtered at error level");
+  expect(warnSpy).toHaveBeenCalledTimes(1);
+  logger.error("FilterScope", "emitted at error level");
+  expect(errorSpy).toHaveBeenCalledTimes(1);
+
+  vi.stubEnv("LOG_LEVEL", "invalid-level");
+  logger.info("FilterScope", "invalid level falls back to info");
+  expect(logSpy).toHaveBeenCalledTimes(1);
+});
+
 it("bounds the activity ring buffer to 100 redacted events and serves filtered /api/diagnostics", async () => {
   vi.stubEnv("PINGUFUNK_RADARR_API_KEY", "radarr-top-secret");
 

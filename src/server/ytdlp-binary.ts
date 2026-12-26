@@ -4,6 +4,7 @@ import * as path from "path";
 import { createHash } from "crypto";
 import release from "./ytdlp-release.json" with { type: "json" };
 import { getSetting } from "@/lib/settings";
+import { describeError, logger } from "@/lib/logger";
 import { writesEnabled } from "@/lib/write-gate";
 
 const isWindows = process.platform === "win32";
@@ -55,17 +56,17 @@ export async function ensureYtdlpExists(): Promise<boolean> {
 
   try {
     await fs.access(ytdlpPath);
-    console.log(`[yt-dlp] Already exists at ${ytdlpPath}`);
+    logger.info("yt-dlp", `Already exists at ${ytdlpPath}`);
     return true;
   } catch {
     if (!writesEnabled()) return false;
     const customPath = await getSetting("download.ytdlpPath");
     if (customPath && customPath.trim()) {
-      console.error(`[yt-dlp] Custom path configured but not found: ${customPath}`);
+      logger.error("yt-dlp", `Custom path configured but not found: ${customPath}`);
       return false;
     }
 
-    console.log(`[yt-dlp] Not found at ${ytdlpPath}. Starting download...`);
+    logger.info("yt-dlp", `Not found at ${ytdlpPath}. Starting download...`);
     if (!installing)
       installing = downloadYtdlp().finally(() => {
         installing = null;
@@ -81,7 +82,7 @@ async function downloadYtdlp(): Promise<boolean> {
     const downloadUrl = `https://github.com/yt-dlp/yt-dlp/releases/download/${release.version}/${asset}`;
     await fs.mkdir(YTDLP_DIR, { recursive: true });
 
-    console.log("[yt-dlp] Downloading verified release asset");
+    logger.info("yt-dlp", "Downloading verified release asset");
     const response = await fetch(downloadUrl, { signal: AbortSignal.timeout(120000) });
 
     if (!response.ok || !response.body) {
@@ -94,12 +95,12 @@ async function downloadYtdlp(): Promise<boolean> {
     }
     await fs.writeFile(temporaryPath, bytes, { mode: 0o755 });
     await fs.rename(temporaryPath, YTDLP_PATH);
-    console.log(`[yt-dlp] Successfully installed at ${YTDLP_PATH}`);
+    logger.info("yt-dlp", `Successfully installed at ${YTDLP_PATH}`);
 
     return true;
-  } catch {
+  } catch (error) {
     await fs.unlink(temporaryPath).catch(() => {});
-    console.error("[yt-dlp] Error during download");
+    logger.error("yt-dlp", "Error during download", describeError(error));
     return false;
   }
 }

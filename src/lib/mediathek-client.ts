@@ -6,6 +6,7 @@
  * and ruleset generation.
  */
 import { fetchWithRetry, requestDeadline } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import type { ApiResultItem, MediathekApiResponse } from "@/types";
 import { catalogueMetadata } from "./catalogue-metadata";
@@ -69,7 +70,7 @@ export async function queryMediathekView(
 
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      console.error(`[MediathekClient] API request failed with status ${response.status}`);
+      logger.error("MediathekClient", `API request failed with status ${response.status}`);
       return null;
     }
 
@@ -80,7 +81,7 @@ export async function queryMediathekView(
       options.signal
     )) as MediathekApiResponse;
     if (parsed?.err || !Array.isArray(parsed?.result?.results)) {
-      console.error("[MediathekClient] Invalid or unsuccessful API response");
+      logger.error("MediathekClient", "Invalid or unsuccessful API response");
       return null;
     }
     // The catalogue uses null size (HLS) and empty/null duration for unknown
@@ -117,7 +118,7 @@ export async function queryMediathekView(
           )
       )
     ) {
-      console.error("[MediathekClient] Invalid result item");
+      logger.error("MediathekClient", "Invalid result item");
       return null;
     }
     // Keep this boundary aligned with the provider's Filmliste schema. In particular,
@@ -145,9 +146,9 @@ export async function queryMediathekView(
       url_video_low: item.url_video_low,
       url_video_hd: item.url_video_hd,
     }));
-  } catch {
+  } catch (error) {
     // Error objects and provider bodies can contain access URLs or credentials.
-    console.error("[MediathekClient] Provider request or response failed");
+    logger.error("MediathekClient", "Provider request or response failed", describeError(error));
     return null;
   }
 }

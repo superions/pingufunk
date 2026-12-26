@@ -7,6 +7,7 @@ import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getDatabaseIdentity } from "@/lib/database-identity";
+import { describeError, logger } from "@/lib/logger";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { MatchingStrategy } from "@/types";
 import type { Ruleset, TvdbData } from "@/types";
@@ -127,7 +128,7 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
 
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
-      console.warn("[Rulesets] Configured source unavailable; using bundled rules");
+      logger.warn("Rulesets", "Configured source unavailable; using bundled rules");
       return null;
     }
 
@@ -139,8 +140,12 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
       sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
     };
     return rulesets;
-  } catch {
-    console.warn("[Rulesets] Configured source unavailable; using bundled rules");
+  } catch (error) {
+    logger.warn(
+      "Rulesets",
+      "Configured source unavailable; using bundled rules",
+      describeError(error)
+    );
     return null;
   }
 }
@@ -153,7 +158,7 @@ async function loadFromLocalFile(): Promise<Ruleset[]> {
     kind: "bundled",
     sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
   };
-  console.log(`[Rulesets] Loaded ${rulesets.length} rulesets from local file`);
+  logger.info("Rulesets", `Loaded ${rulesets.length} rulesets from local file`);
   return rulesets;
 }
 
@@ -177,8 +182,9 @@ function indexRulesets(allRulesets: Ruleset[]): void {
     );
   }
 
-  console.log(
-    `[Rulesets] Indexed ${allRulesets.length} rulesets for ${state.rulesetsByTopic.size} topics`
+  logger.info(
+    "Rulesets",
+    `Indexed ${allRulesets.length} rulesets for ${state.rulesetsByTopic.size} topics`
   );
 }
 
@@ -199,7 +205,7 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
     if (budget && Date.now() >= budget.deadlineAt) throw new Error("Search deadline exceeded");
 
     if (!allRulesets) {
-      console.log("[Rulesets] Falling back to local file");
+      logger.info("Rulesets", "Falling back to local file");
       allRulesets = await loadFromLocalFile();
     }
 
@@ -209,8 +215,8 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
     await loadGeneratedRulesets();
 
     getRulesetsState().lastFetchTime = Date.now();
-  } catch {
-    console.error("[Rulesets] Error loading rulesets");
+  } catch (error) {
+    logger.error("Rulesets", "Error loading rulesets", describeError(error));
     if (budget) throw new Error("Rules unavailable within search budget");
   }
 }
@@ -228,12 +234,13 @@ export async function loadGeneratedRulesets(): Promise<void> {
     }
 
     if (generated.length > 0) {
-      console.log(
-        `[Rulesets] Loaded ${generated.length} generated rulesets for ${state.generatedRulesetsByTopic.size} topics`
+      logger.info(
+        "Rulesets",
+        `Loaded ${generated.length} generated rulesets for ${state.generatedRulesetsByTopic.size} topics`
       );
     }
-  } catch {
-    console.warn("[Rulesets] Error loading generated rulesets");
+  } catch (error) {
+    logger.warn("Rulesets", "Error loading generated rulesets", describeError(error));
     state.generatedRulesetsByTopic = new Map();
     throw new Error("Generated rules unavailable");
   }
@@ -243,7 +250,7 @@ export async function refreshRulesetsIfNeeded(): Promise<void> {
   const state = getRulesetsState();
   const now = Date.now();
   if (now - state.lastFetchTime > REFRESH_INTERVAL_MS) {
-    console.log("[Rulesets] Refreshing rulesets (hourly update)");
+    logger.info("Rulesets", "Refreshing rulesets (hourly update)");
     await loadRulesets();
   }
 }
@@ -304,7 +311,7 @@ export function addGeneratedRuleset(ruleset: Ruleset): void {
   );
   existing.push(ruleset);
   state.generatedRulesetsByTopic.set(ruleset.topic, existing);
-  console.log(`[Rulesets] Added generated ruleset for topic "${ruleset.topic}"`);
+  logger.info("Rulesets", `Added generated ruleset for topic "${ruleset.topic}"`);
 }
 
 /**
@@ -318,7 +325,7 @@ export async function getOrGenerateRulesetForShow(
 ): Promise<Ruleset | null> {
   // First check if we already have a ruleset (external or generated)
   if (hasRulesetForTvdbId(tvdbId)) {
-    console.log(`[Rulesets] Already have ruleset for TVDB ${tvdbId}`);
+    logger.info("Rulesets", `Already have ruleset for TVDB ${tvdbId}`);
     return null; // Return null to indicate existing ruleset should be used
   }
 
@@ -331,7 +338,7 @@ export async function getOrGenerateRulesetForShow(
   }
 
   // Try to auto-generate a new ruleset
-  console.log(`[Rulesets] No ruleset found for TVDB ${tvdbId}, attempting auto-generation...`);
+  logger.info("Rulesets", `No ruleset found for TVDB ${tvdbId}, attempting auto-generation...`);
   const generated = await generateRulesetForShow(tvdbId, showInfo, budget);
 
   if (generated) {
@@ -353,7 +360,10 @@ export async function ensureRulesetsLoaded(budget?: HttpRequestBudget): Promise<
     // Search callers do not launch a separate, unaccounted maintenance request.
     if (budget && Date.now() - state.lastFetchTime > REFRESH_INTERVAL_MS)
       return loadRulesetSnapshot(budget);
-    if (!budget) refreshRulesetsIfNeeded().catch(() => console.error("Failed to refresh rulesets"));
+    if (!budget)
+      refreshRulesetsIfNeeded().catch((error) =>
+        logger.error("Rulesets", "Failed to refresh rulesets", describeError(error))
+      );
     return;
   }
 
