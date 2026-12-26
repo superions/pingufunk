@@ -383,6 +383,27 @@ for (const provider of backends) {
     );
     expect(ytReusePersisted.status).toBe(200);
 
+    // Seed-merge cardinality overflow (>64 channels after merging bundled presets) fails 400 on dryRun AND commit.
+    const overflowChannels = Array.from({ length: 64 }, (_, i) => ({
+      id: `UC${String(i).padStart(22, "0")}`,
+      name: `Custom Channel ${i}`,
+      enabled: true,
+    }));
+    const overflowBackup = structuredClone(exportedJson);
+    overflowBackup.youtube = {
+      version: 1,
+      channels: overflowChannels,
+      programMappings: [],
+    };
+    const overflowDryRun = await importConfig(
+      new NextRequest("http://localhost/api/settings/import?dryRun=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(overflowBackup),
+      })
+    );
+    expect(overflowDryRun.status).toBe(400);
+
     // --- E3.3: Match-Explainer (strict 0-write dry-run under PINGUFUNK_WRITES_ENABLED=0) ---
     await prisma.arrMovie.create({
       data: {

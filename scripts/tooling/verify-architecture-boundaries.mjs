@@ -154,7 +154,8 @@ function extractImportEntries(source) {
   // Strip block and single-line comments to avoid false positives in JSDoc examples.
   const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const entries = [];
-  const fromRe = /\b(?:import|export)\s+(type\s+)?([\s\S]*?)\sfrom\s*(["'])([^"']+)\3/g;
+  const fromRe =
+    /(?:^|[;\n])\s*(?:import|export)\s+(type\s+)?(\*(?:\s+as\s+[A-Za-z_$][\w$]*)?|\{[^;{}]*\}|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^;{}]*\}))?)\s+from\s*(["'])([^"']+)\3/g;
   for (const match of stripped.matchAll(fromRe)) {
     const isTopType = Boolean(match[1]);
     const clause = match[2].trim();

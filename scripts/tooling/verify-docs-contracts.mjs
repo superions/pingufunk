@@ -341,12 +341,21 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
   const documentedMethodsByRoute = extractDocumentedRouteMethods(apiRef);
 
   for (const [routePath, actualMethods] of actualRouteMethods.entries()) {
+    if (actualMethods.size === 0) {
+      errors.push(`Failed to extract exported HTTP methods for API route "${routePath}"`);
+    }
     if (!apiRef.includes(`\`${routePath}\``)) {
       errors.push(`Undocumented API route "${routePath}" in docs/development/api-reference.md`);
       continue;
     }
     const docMethods = documentedMethodsByRoute.get(routePath);
-    if (docMethods && actualMethods.size > 0) {
+    if (!docMethods) {
+      errors.push(
+        `Missing HTTP method table entry for "${routePath}" in docs/development/api-reference.md`
+      );
+      continue;
+    }
+    if (actualMethods.size > 0) {
       const actualSorted = [...actualMethods].sort().join(",");
       const docSorted = [...docMethods].sort().join(",");
       if (actualSorted !== docSorted) {

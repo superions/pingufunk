@@ -11,7 +11,11 @@ import {
   type ConfigBackupRuleset,
 } from "@/lib/config-backup";
 import { describeError, logger } from "@/lib/logger";
-import { parsePersistedYoutubeRegistry, YOUTUBE_REGISTRY_KEY } from "@/lib/youtube-catalogue";
+import {
+  parsePersistedYoutubeRegistry,
+  YOUTUBE_REGISTRY_BYTES,
+  YOUTUBE_REGISTRY_KEY,
+} from "@/lib/youtube-catalogue";
 import { clearRulesetsMemoryCache, loadGeneratedRulesets } from "@/matching/rulesets";
 import {
   serializePersistedYoutubeRegistry,
@@ -143,6 +147,29 @@ export const POST = withApiHandler(
       titleRegexRules: row.titleRegexRules,
     }));
 
+    // Pre-validate merged YouTube registry against schema cardinality and the 1 MiB persistence cap
+    // BEFORE `dryRun` so dry-runs and commits fail closed identically and never brick `loadRegistry()`.
+    let serializedYoutube: string | null = null;
+    if (validated.data.youtube !== null) {
+      try {
+        serializedYoutube = serializePersistedYoutubeRegistry(validated.data.youtube);
+      } catch {
+        return NextResponse.json(
+          {
+            error:
+              "YouTube-Registry überschreitet nach Zusammenführung mit den Vorgaben das zulässige Limit (max. 64 Kanäle / 256 Zuordnungen).",
+          },
+          { status: 400 }
+        );
+      }
+      if (Buffer.byteLength(serializedYoutube, "utf8") > YOUTUBE_REGISTRY_BYTES) {
+        return NextResponse.json(
+          { error: "YouTube-Registry im Backup überschreitet das Limit von 1 MiB." },
+          { status: 413 }
+        );
+      }
+    }
+
     const diff = computeConfigBackupDiff({ configRows, rulesets: currentRulesets }, validated.data);
 
     if (dryRun) {
@@ -191,12 +218,11 @@ export const POST = withApiHandler(
           });
         }
 
-        if (validated.data.youtube !== null) {
-          const serialized = serializePersistedYoutubeRegistry(validated.data.youtube);
+        if (serializedYoutube !== null) {
           await tx.config.upsert({
             where: { key: YOUTUBE_REGISTRY_KEY },
-            create: { key: YOUTUBE_REGISTRY_KEY, value: serialized },
-            update: { value: serialized },
+            create: { key: YOUTUBE_REGISTRY_KEY, value: serializedYoutube },
+            update: { value: serializedYoutube },
           });
         }
       },
@@ -207,7 +233,10 @@ export const POST = withApiHandler(
     clearTTLCache();
     clearMetadataCaches();
     clearSearchSnapshots();
-    if (validated.data.youtube !== null) {
+    if (
+      serializedYoutube !== null ||
+      validated.data.settings["provider.youtube.enabled"] === "false"
+    ) {
       youtubeCatalogueRuntime.controller?.abort();
       clearEnrichmentMemoryState();
     }

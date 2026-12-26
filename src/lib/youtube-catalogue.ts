@@ -98,6 +98,7 @@ export const youtubeLocalRegistrySchema = z
 
 /** Parse a persisted `Config["internal.youtube.registry.v1"]` JSON value strictly. */
 export function parsePersistedYoutubeRegistry(raw: string): YoutubeRegistry | null {
+  if (new TextEncoder().encode(raw).byteLength > YOUTUBE_REGISTRY_BYTES) return null;
   try {
     const parsed = youtubeLocalRegistrySchema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data.registry : null;

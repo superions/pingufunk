@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readYoutubeMediaMetadata, YoutubeMetadataError } from "./metadata";
+import { readYoutubeMediaMetadata } from "./metadata";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
@@ -198,11 +198,19 @@ export async function resolveYoutubeMedia(
   audioUrl: string;
   size: number;
 }> {
+  signal.throwIfAborted();
+  let validVideoId: string;
+  try {
+    validVideoId = youtubeVideoId.parse(identity.videoId);
+  } catch {
+    throw new YoutubeResolutionError();
+  }
+  // Fetch metadata outside the YoutubeResolutionError catch so operational/config/DB/proxy/
+  // timeout/abort faults propagate unchanged instead of poisoning DB with 1h `unavailable` rows.
+  const rawMetadata = await readYoutubeMediaMetadata(validVideoId, signal);
   try {
     signal.throwIfAborted();
-    const raw = metadata.parse(
-      await readYoutubeMediaMetadata(youtubeVideoId.parse(identity.videoId), signal)
-    );
+    const raw = metadata.parse(rawMetadata);
     if (
       raw.id !== identity.videoId ||
       raw.channel_id !== identity.channelId ||
@@ -341,9 +349,7 @@ export async function resolveYoutubeMedia(
       size: (video.filesize ?? 0) + (audio.filesize ?? 0),
     };
   } catch (error) {
-    // Propagate transient yt-dlp/proxy/timeout/abort faults unchanged so batch-enrichment
-    // logs them as operational warnings instead of persisting 1-hour DB `unavailable` rows.
-    if (error instanceof YoutubeMetadataError || signal.aborted) {
+    if (signal.aborted) {
       throw error;
     }
     throw new YoutubeResolutionError();

@@ -262,7 +262,10 @@ for (const absPath of walkProdSrc(path.join(repoRoot, "src")).sort()) {
       (/\bfrom\s+["']\.\/db["']/.test(content) ||
         /\bimport\s*\(\s*["']\.\/db["']\s*\)/.test(content))) ||
     /\bfrom\s+["']@\/catalogue\/store["']/.test(content) ||
-    (relPath.startsWith("src/catalogue/") && /\bfrom\s+["']\.\/store["']/.test(content));
+    /\bimport\s*\(\s*["']@\/catalogue\/store["']\s*\)/.test(content) ||
+    (relPath.startsWith("src/catalogue/") &&
+      (/\bfrom\s+["']\.\/store["']/.test(content) ||
+        /\bimport\s*\(\s*["']\.\/store["']\s*\)/.test(content)));
   if (importsDb && !isDbPath(relPath)) {
     errors.push(
       `DB scope drift: "${relPath}" imports @/lib/db or @/catalogue/store but is not matched by DB_PATTERNS in scripts/ci-detect-scope.mjs`

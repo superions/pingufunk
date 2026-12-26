@@ -770,7 +770,7 @@ describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", ()
       )
     ).rejects.toBeInstanceOf(YoutubeResolutionError);
 
-    // Transient yt-dlp/proxy/timeout/abort faults propagate as YoutubeMetadataError (never converted to YoutubeResolutionError)
+    // Transient yt-dlp/proxy/timeout/abort/config faults propagate unchanged (never converted to YoutubeResolutionError)
     for (const reason of ["runtime", "process", "timeout", "cancelled"] as const) {
       readYoutubeMediaMetadataMock.mockRejectedValueOnce(new YoutubeMetadataError(reason));
       await expect(
@@ -780,6 +780,15 @@ describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", ()
         )
       ).rejects.toMatchObject({ name: "Error", reason });
     }
+    readYoutubeMediaMetadataMock.mockRejectedValueOnce(
+      new Error("Unsupported proxy configuration")
+    );
+    await expect(
+      resolveYoutubeMedia(
+        { videoId: VIDEO_ID, channelId: CHANNEL_ID },
+        new AbortController().signal
+      )
+    ).rejects.toThrow("Unsupported proxy configuration");
   });
 
   it("rebinds cached YouTube selection onto current mappingRevision/playlist identity and rejects channelId mismatch fail-closed (O2.2)", () => {

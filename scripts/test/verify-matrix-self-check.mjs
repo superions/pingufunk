@@ -557,7 +557,7 @@ try {
   );
   writeFileSync(
     path.join(clientTransitiveRoot, "src/lib/bridge.ts"),
-    'export { helper } from "./server-helper";\n'
+    'export type BridgeMeta = { ok: true };\nexport { helper } from "./server-helper";\n'
   );
   writeFileSync(
     path.join(clientTransitiveRoot, "src/components/bad-transitive.tsx"),
@@ -571,9 +571,32 @@ try {
   assert.notEqual(
     clientTransitiveRes.status,
     0,
-    'Transitive "use client" -> node:zlib chain must fail architecture boundary guard'
+    'Transitive "use client" -> node:zlib chain (even after export type) must fail architecture boundary guard'
   );
   assert.match(clientTransitiveRes.stderr, /transitively imports server-only module "node:zlib"/);
+
+  // Positive control: inline type-only import from a server-helper module does not pull runtime code into client bundle
+  const clientTypeOnlyRoot = path.join(archTmp, "client-type-only-ok");
+  mkdirSync(path.join(clientTypeOnlyRoot, "src/components"), { recursive: true });
+  mkdirSync(path.join(clientTypeOnlyRoot, "src/lib"), { recursive: true });
+  writeFileSync(
+    path.join(clientTypeOnlyRoot, "src/lib/server-helper.ts"),
+    'import { createGunzip } from "node:zlib";\nexport type HelperMeta = { ok: boolean };\nexport const helper = () => createGunzip;\n'
+  );
+  writeFileSync(
+    path.join(clientTypeOnlyRoot, "src/components/ok-client.tsx"),
+    '"use client";\nimport { type HelperMeta } from "@/lib/server-helper";\nexport const OkClient = (m: HelperMeta) => String(m.ok);\n'
+  );
+  const clientTypeOnlyRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", clientTypeOnlyRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.equal(
+    clientTypeOnlyRes.status,
+    0,
+    `Inline type-only import from lib helper must pass architecture boundary guard: ${clientTypeOnlyRes.stderr}`
+  );
 } finally {
   rmSync(archTmp, { recursive: true, force: true });
 }
