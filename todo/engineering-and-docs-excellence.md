@@ -457,7 +457,7 @@ scharfstellen.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E1.5 — UI-Korrektheitsfixes (`/shows`, `/setup`, `/settings`), ≤ 450 LOC & HTTP-Security-Header.**
+- [x] **E1.5 — UI-Korrektheitsfixes (`/shows`, `/setup`, `/settings`), ≤ 450 LOC & HTTP-Security-Header.**
 
   - **Abhängigkeit:** `E0.1` (danach sofort parallel innerhalb von Phase 1
     startbar).

@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Bell, Loader2, Save, Send } from "lucide-react";
 import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
 import { isValidTelegramChatId } from "@/lib/notification-formats";
-import type { useSettingsForm } from "./use-settings-form";
+import type { useSettingsForm } from "@/hooks/use-settings-form";
 
 const FORMAT_HINTS: Record<string, string> = {
   generic:

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -63,36 +63,62 @@ export default function ShowsPage() {
   const [inventory, setInventory] = useState<InventoryAvailabilityResponse | null>(null);
   const [isLoadingInventory, setIsLoadingInventory] = useState(true);
   const [inventoryError, setInventoryError] = useState<string | null>(null);
-  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>(() => {
-    if (typeof window !== "undefined") {
-      const expiring = new URLSearchParams(window.location.search).get("expiring");
-      if (expiring) return "expiring";
-    }
-    return "all";
-  });
+  // Deterministic SSR/client initial value prevents React hydration mismatch; `?expiring=` is read post-mount.
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>("all");
+  const [querySynced, setQuerySynced] = useState(false);
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>("all");
   const [sortByExpiry, setSortByExpiry] = useState(false);
 
+  const showsAbortRef = useRef<AbortController | null>(null);
+  const showsGenerationRef = useRef(0);
+  const inventoryAbortRef = useRef<AbortController | null>(null);
+  const inventoryGenerationRef = useRef(0);
+
+  useEffect(() => {
+    const expiring = new URLSearchParams(window.location.search).get("expiring");
+    if (expiring) setAvailabilityFilter("expiring");
+    setQuerySynced(true);
+  }, []);
+
   const fetchShows = useCallback(async () => {
+    showsAbortRef.current?.abort();
+    const controller = new AbortController();
+    showsAbortRef.current = controller;
+    const generation = ++showsGenerationRef.current;
+
     setIsLoadingShows(true);
     setShowsError(null);
     try {
-      const res = await fetch("/api/shows", { cache: "no-store" });
+      const res = await fetch("/api/shows", { cache: "no-store", signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      if (generation !== showsGenerationRef.current || controller.signal.aborted) return;
       setShows(Array.isArray(data) ? data : []);
       setFilteredShows(Array.isArray(data) ? data : []);
-    } catch {
+    } catch (error) {
+      if (
+        (error instanceof Error && error.name === "AbortError") ||
+        generation !== showsGenerationRef.current
+      ) {
+        return;
+      }
       setShowsError(
         "Die gespeicherten Shows konnten nicht geladen werden. Bitte erneut versuchen."
       );
     } finally {
-      setIsLoadingShows(false);
+      if (generation === showsGenerationRef.current) {
+        setIsLoadingShows(false);
+      }
     }
   }, []);
 
   const fetchInventory = useCallback(
     async (avail = availabilityFilter, kind = kindFilter) => {
+      inventoryAbortRef.current?.abort();
+      const controller = new AbortController();
+      inventoryAbortRef.current = controller;
+      const generation = ++inventoryGenerationRef.current;
+
       setIsLoadingInventory(true);
       setInventoryError(null);
       try {
@@ -103,14 +129,26 @@ export default function ShowsPage() {
         if (avail === "expiring") {
           params.set("expiringWithinDays", "7");
         }
-        const res = await fetch(`/api/inventory?${params.toString()}`, { cache: "no-store" });
+        const res = await fetch(`/api/inventory?${params.toString()}`, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as InventoryAvailabilityResponse;
+        if (generation !== inventoryGenerationRef.current || controller.signal.aborted) return;
         setInventory(data);
-      } catch {
+      } catch (error) {
+        if (
+          (error instanceof Error && error.name === "AbortError") ||
+          generation !== inventoryGenerationRef.current
+        ) {
+          return;
+        }
         setInventoryError("Der gesuchte Arr-Bestand konnte nicht geladen werden.");
       } finally {
-        setIsLoadingInventory(false);
+        if (generation === inventoryGenerationRef.current) {
+          setIsLoadingInventory(false);
+        }
       }
     },
     [availabilityFilter, kindFilter]
@@ -118,11 +156,16 @@ export default function ShowsPage() {
 
   useEffect(() => {
     void fetchShows();
+    return () => {
+      showsAbortRef.current?.abort();
+      inventoryAbortRef.current?.abort();
+    };
   }, [fetchShows]);
 
   useEffect(() => {
+    if (!querySynced) return;
     void fetchInventory(availabilityFilter, kindFilter);
-  }, [availabilityFilter, kindFilter, fetchInventory]);
+  }, [querySynced, availabilityFilter, kindFilter, fetchInventory]);
 
   useEffect(() => {
     if (searchQuery.trim() === "") {

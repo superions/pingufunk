@@ -15,7 +15,7 @@ import {
   normalizeSetting,
 } from "@/lib/settings-schema";
 import type { useSettings } from "@/contexts/settings-context";
-import type { useSettingsForm } from "./use-settings-form";
+import type { useSettingsForm } from "@/hooks/use-settings-form";
 import { LANGUAGE_POLICY_SETTING_KEY, type LanguagePolicy } from "@/lib/language-policy";
 
 const TOLERANCE_CONTROLS = [

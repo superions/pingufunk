@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Gauge, Loader2, Save } from "lucide-react";
-import type { useSettingsForm } from "./use-settings-form";
+import type { useSettingsForm } from "@/hooks/use-settings-form";
 
 interface BandwidthSettingsCardProps {
   form: ReturnType<typeof useSettingsForm>;

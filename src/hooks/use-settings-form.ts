@@ -71,10 +71,10 @@ export function useSettingsForm({
     );
   };
 
-  const handleSave = async (keys: string[]) => {
+  const handleSave = async (keys: string[]): Promise<boolean> => {
     // Keep the focused button mounted/enabled while rejecting repeated activation.
     // State alone is too late for two activations in the same render turn.
-    if (saving.current) return;
+    if (saving.current) return false;
     saving.current = true;
     setIsSaving(true);
     setSaveFeedback(null);
@@ -96,12 +96,14 @@ export function useSettingsForm({
           ? "Einstellungen gespeichert."
           : "Keine Änderungen zum Speichern.",
       });
+      return true;
     } catch {
       setSaveFeedback({
         error: true,
         message:
           "Speichern nicht bestätigt. Gespeicherten Stand neu laden, bevor du erneut speicherst. Eingaben bleiben zur Korrektur erhalten.",
       });
+      return false;
     } finally {
       saving.current = false;
       setIsSaving(false);

@@ -3,24 +3,21 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSettings } from "@/contexts/settings-context";
+import { useSettingsForm } from "@/hooks/use-settings-form";
 import { isDownloadPathInput } from "@/lib/download-path-input";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import {
-  Tv,
-  FolderOpen,
-  Key,
-  CheckCircle,
-  ArrowRight,
-  ArrowLeft,
-  Loader2,
-  Check,
-  X,
-  ExternalLink,
-} from "lucide-react";
+import { Tv, FolderOpen, CheckCircle, ArrowRight, ArrowLeft, Check, X } from "lucide-react";
 import { ArrSetupTabs } from "./arr-setup-tabs";
+import {
+  copyTextWithLanFallback,
+  SetupApiKeysStep,
+  SetupValidationStep,
+  testProviderConnection,
+  type SetupApiCheckResult,
+} from "./setup-validation-step";
 
 const STEPS = [
   { id: "welcome", title: "Willkommen" },
@@ -35,8 +32,17 @@ export default function SetupPage() {
   const router = useRouter();
   const { settings, pingufunkApiKeyStatus, isLoading, updateSettings, refreshSettings } =
     useSettings();
+  const form = useSettingsForm({ settings, updateSettings });
   const [currentStep, setCurrentStep] = useState(0);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
+  const [isValidating, setIsValidating] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const [pathValid, setPathValid] = useState<boolean | null>(null);
+  const [tvdbResult, setTvdbResult] = useState<SetupApiCheckResult | null>(null);
+  const [tmdbResult, setTmdbResult] = useState<SetupApiCheckResult | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -54,70 +60,44 @@ export default function SetupPage() {
       active = false;
     };
   }, []);
-  const [isValidating, setIsValidating] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Form state - use settings as initial values, track local overrides
-  const [localOverrides, setLocalOverrides] = useState<Record<string, string>>({});
+  const downloadPath = form.getFieldValue("download.path") || "/downloads";
 
-  // Get value: local override > settings > default
-  // Empty strings are valid values for editable non-secret settings.
-  const getValue = (key: string, defaultValue: string) => {
-    if (localOverrides[key] !== undefined) return localOverrides[key];
-    if (settings?.[key] !== undefined && settings[key] !== null) return settings[key];
-    return defaultValue;
-  };
-
-  const setValue = (key: string, value: string) => {
-    setLocalOverrides((prev) => ({ ...prev, [key]: value }));
-  };
-
-  const downloadPath = getValue("download.path", "/downloads");
-
-  // Validation state
-  const [pathValid, setPathValid] = useState<boolean | null>(null);
-  const [tvdbValid, setTvdbValid] = useState<boolean | null>(null);
-  const [tmdbValid, setTmdbValid] = useState<boolean | null>(null);
-
-  const validatePath = async () => {
-    setIsValidating(true);
+  const validatePath = () => {
     setPathValid(isDownloadPathInput(downloadPath));
-    setIsValidating(false);
-  };
-
-  const validateApis = async () => {
-    // The browser only receives redacted presence; it cannot test provider auth.
-    setTvdbValid(settings?.["api.tvdb.key"] ? true : null);
-    setTmdbValid(settings?.["api.tmdb.key"] ? true : null);
   };
 
   const runAllTests = async () => {
     setIsValidating(true);
-    await validatePath();
-    await validateApis();
-    setIsValidating(false);
+    try {
+      validatePath();
+      const [tvdb, tmdb] = await Promise.all([
+        testProviderConnection("tvdb", Boolean(settings?.["api.tvdb.key"])),
+        testProviderConnection("tmdb", Boolean(settings?.["api.tmdb.key"])),
+      ]);
+      setTvdbResult(tvdb);
+      setTmdbResult(tmdb);
+    } finally {
+      setIsValidating(false);
+    }
   };
 
   const saveAndContinue = async () => {
-    if (!isDownloadPathInput(downloadPath) || isSaving) return;
-    setIsSaving(true);
+    if (!isDownloadPathInput(downloadPath) || form.isSaving) return;
     setSaveError(null);
-    try {
-      await updateSettings({ "download.path": downloadPath });
+    const saved = await form.handleSave(["download.path"]);
+    if (saved) {
       setCurrentStep((prev) => prev + 1);
-    } catch {
+    } else {
       setSaveError(
         "Speichern fehlgeschlagen. Der Schritt bleibt offen; Eingaben prüfen und erneut versuchen."
       );
-    } finally {
-      setIsSaving(false);
     }
   };
 
   const finishSetup = async () => {
-    if (isSaving) return;
-    setIsSaving(true);
+    if (isFinishing) return;
+    setIsFinishing(true);
     setSaveError(null);
     try {
       await updateSettings({ "system.setupComplete": "true" });
@@ -125,19 +105,26 @@ export default function SetupPage() {
     } catch {
       setSaveError("Setup-Abschluss wurde nicht gespeichert. Bitte erneut versuchen.");
     } finally {
-      setIsSaving(false);
+      setIsFinishing(false);
     }
   };
 
   const copyToClipboard = (text: string) => {
-    void navigator.clipboard.writeText(text);
+    void copyTextWithLanFallback(text).then((copied) => {
+      setCopyFeedback(
+        copied
+          ? { ok: true, message: "In die Zwischenablage kopiert." }
+          : {
+              ok: false,
+              message: "Kopieren fehlgeschlagen — bitte den Wert manuell markieren und kopieren.",
+            }
+      );
+    });
   };
 
   const getBaseUrl = () => {
     if (publicUrl) return publicUrl;
-    if (typeof window !== "undefined") {
-      return window.location.origin;
-    }
+    if (typeof window !== "undefined") return window.location.origin;
     return "http://localhost:3000";
   };
 
@@ -172,18 +159,15 @@ export default function SetupPage() {
           {saveError}
         </p>
       )}
-      {/* Progress Steps */}
       <div className="mb-8">
         <div className="flex items-center justify-between mb-4">
           {STEPS.map((step, index) => (
             <div key={step.id} className="flex items-center">
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                  index < currentStep
+                  index <= currentStep
                     ? "bg-primary text-primary-foreground"
-                    : index === currentStep
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground"
+                    : "bg-muted text-muted-foreground"
                 }`}
               >
                 {index < currentStep ? <Check className="w-4 h-4" /> : index + 1}
@@ -203,10 +187,8 @@ export default function SetupPage() {
         </p>
       </div>
 
-      {/* Step Content */}
       <Card>
         <CardContent className="p-6">
-          {/* Step 1: Welcome */}
           {currentStep === 0 && (
             <div className="text-center py-8">
               <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -224,7 +206,6 @@ export default function SetupPage() {
             </div>
           )}
 
-          {/* Step 2: Paths */}
           {currentStep === 1 && (
             <div className="space-y-6">
               <div className="flex items-center gap-3 mb-4">
@@ -238,10 +219,14 @@ export default function SetupPage() {
               </div>
 
               <div>
+                <label htmlFor="setup-download-path" className="sr-only">
+                  Download-Pfad
+                </label>
                 <Input
+                  id="setup-download-path"
                   value={downloadPath}
                   onChange={(e) => {
-                    setValue("download.path", e.target.value);
+                    form.setFieldValue("download.path", e.target.value);
                     setPathValid(null);
                   }}
                   placeholder="/downloads"
@@ -265,12 +250,7 @@ export default function SetupPage() {
                   Zurück
                 </Button>
                 <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => void validatePath()}
-                    disabled={isValidating}
-                  >
-                    {isValidating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
+                  <Button variant="outline" onClick={validatePath} disabled={isValidating}>
                     Eingabe prüfen
                   </Button>
                   <Button
@@ -285,170 +265,30 @@ export default function SetupPage() {
             </div>
           )}
 
-          {/* Step 3: API Keys */}
           {currentStep === 2 && (
-            <div className="space-y-6">
-              <div className="flex items-center gap-3 mb-4">
-                <Key className="w-6 h-6 text-primary" />
-                <div>
-                  <h2 className="text-xl font-bold">API-Keys</h2>
-                  <p className="text-sm text-muted-foreground">API-Zugänge für Metadaten-Dienste</p>
-                </div>
-              </div>
-
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">TheTVDB</CardTitle>
-                  <CardDescription>
-                    Für TV-Serien-Metadaten. Project API Keys funktionieren ohne PIN;
-                    Subscriber-Keys können weiterhin eine PIN verwenden.{" "}
-                    <a
-                      href="https://thetvdb.com/api-information"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline inline-flex items-center gap-1"
-                    >
-                      API-Key beantragen <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <p className="text-sm">
-                    TVDB-Key und optionale PIN serverseitig über PINGUFUNK_TVDB_KEY_FILE und
-                    PINGUFUNK_TVDB_PIN_FILE bereitstellen.
-                  </p>
-                  <Badge variant="outline">
-                    {settings?.["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                  </Badge>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base">TMDB</CardTitle>
-                  <CardDescription>
-                    Für Film-Metadaten (optional).{" "}
-                    <a
-                      href="https://www.themoviedb.org/settings/api"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary hover:underline inline-flex items-center gap-1"
-                    >
-                      API-Key beantragen <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <p className="text-sm">
-                    TMDB Read Access Token serverseitig über PINGUFUNK_TMDB_READ_TOKEN_FILE
-                    bereitstellen.
-                  </p>
-                  <Badge variant="outline">
-                    {settings?.["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                  </Badge>
-                </CardContent>
-              </Card>
-
-              <div className="flex justify-between">
-                <Button variant="outline" onClick={() => setCurrentStep(1)}>
-                  <ArrowLeft className="w-4 h-4 mr-2" />
-                  Zurück
-                </Button>
-                <div className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    onClick={() => void validateApis()}
-                    disabled={isValidating}
-                  >
-                    {isValidating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-                    Status prüfen
-                  </Button>
-                  <Button onClick={() => void saveAndContinue()} disabled={isSaving}>
-                    Weiter
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </Button>
-                </div>
-              </div>
-            </div>
+            <SetupApiKeysStep
+              tvdbConfigured={Boolean(settings["api.tvdb.key"])}
+              tmdbConfigured={Boolean(settings["api.tmdb.key"])}
+              isValidating={isValidating}
+              isSaving={form.isSaving}
+              onBack={() => setCurrentStep(1)}
+              onTestApis={() => void runAllTests()}
+              onSaveAndContinue={() => void saveAndContinue()}
+            />
           )}
 
-          {/* Step 4: Test */}
           {currentStep === 3 && (
-            <div className="space-y-6">
-              <div className="flex items-center gap-3 mb-4">
-                <CheckCircle className="w-6 h-6 text-primary" />
-                <div>
-                  <h2 className="text-xl font-bold">Konfigurationsprüfung</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Prüft nur Pfad-Eingabe und Secret-Präsenz, keine externen API-Verbindungen.
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-3">
-                <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                  <span>Download-Pfad</span>
-                  {pathValid === null ? (
-                    <Badge variant="outline">Nicht geprüft</Badge>
-                  ) : pathValid ? (
-                    <Badge className="bg-green-500">
-                      <Check className="w-3 h-3 mr-1" /> Konfiguriert
-                    </Badge>
-                  ) : (
-                    <Badge variant="destructive">
-                      <X className="w-3 h-3 mr-1" /> Fehler
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                  <span>TVDB API</span>
-                  {tvdbValid === null ? (
-                    <Badge variant="outline">Nicht konfiguriert</Badge>
-                  ) : tvdbValid ? (
-                    <Badge className="bg-green-500">
-                      <Check className="w-3 h-3 mr-1" /> Konfiguriert
-                    </Badge>
-                  ) : (
-                    <Badge variant="destructive">
-                      <X className="w-3 h-3 mr-1" /> Fehler
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                  <span>TMDB API</span>
-                  {tmdbValid === null ? (
-                    <Badge variant="outline">Nicht konfiguriert</Badge>
-                  ) : tmdbValid ? (
-                    <Badge className="bg-green-500">
-                      <Check className="w-3 h-3 mr-1" /> Konfiguriert
-                    </Badge>
-                  ) : (
-                    <Badge variant="destructive">
-                      <X className="w-3 h-3 mr-1" /> Fehler
-                    </Badge>
-                  )}
-                </div>
-              </div>
-
-              <Button onClick={() => void runAllTests()} disabled={isValidating} className="w-full">
-                {isValidating ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
-                Konfiguration prüfen
-              </Button>
-
-              <div className="flex justify-between">
-                <Button variant="outline" onClick={() => setCurrentStep(2)}>
-                  <ArrowLeft className="w-4 h-4 mr-2" />
-                  Zurück
-                </Button>
-                <Button onClick={() => setCurrentStep(4)}>
-                  Weiter
-                  <ArrowRight className="w-4 h-4 ml-2" />
-                </Button>
-              </div>
-            </div>
+            <SetupValidationStep
+              pathValid={pathValid}
+              tvdbResult={tvdbResult}
+              tmdbResult={tmdbResult}
+              isValidating={isValidating}
+              onRunTests={() => void runAllTests()}
+              onBack={() => setCurrentStep(2)}
+              onNext={() => setCurrentStep(4)}
+            />
           )}
 
-          {/* Step 5: *arr Integration */}
           {currentStep === 4 && (
             <div className="space-y-6">
               <div>
@@ -457,6 +297,17 @@ export default function SetupPage() {
                   Füge Pingufunk als Indexer zu deinen *arr Apps hinzu
                 </p>
               </div>
+
+              {copyFeedback &&
+                (copyFeedback.ok ? (
+                  <output className="block text-xs text-emerald-600 dark:text-emerald-400">
+                    {copyFeedback.message}
+                  </output>
+                ) : (
+                  <p role="alert" className="text-xs text-destructive">
+                    {copyFeedback.message}
+                  </p>
+                ))}
 
               <ArrSetupTabs
                 baseUrl={getBaseUrl()}
@@ -479,7 +330,6 @@ export default function SetupPage() {
             </div>
           )}
 
-          {/* Step 6: Done */}
           {currentStep === 5 && (
             <div className="text-center py-8">
               <div className="w-16 h-16 bg-green-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -488,23 +338,19 @@ export default function SetupPage() {
               <h2 className="text-2xl font-bold mb-2">Setup abgeschlossen!</h2>
               <p className="text-muted-foreground mb-6 max-w-md mx-auto">
                 Pingufunk ist jetzt eingerichtet. Du kannst die Einstellungen jederzeit unter
-                &quot;Settings&quot; anpassen.
+                &quot;Einstellungen&quot; anpassen.
               </p>
 
               <div className="bg-muted p-4 rounded-lg text-left mb-6 max-w-sm mx-auto">
                 <h3 className="font-medium mb-2">Zusammenfassung:</h3>
                 <ul className="text-sm space-y-1 text-muted-foreground">
                   <li>Download-Pfad: {downloadPath}</li>
-                  <li>
-                    TVDB: {settings?.["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                  </li>
-                  <li>
-                    TMDB: {settings?.["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
-                  </li>
+                  <li>TVDB: {settings["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}</li>
+                  <li>TMDB: {settings["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}</li>
                 </ul>
               </div>
 
-              <Button onClick={() => void finishSetup()} size="lg" disabled={isSaving}>
+              <Button onClick={() => void finishSetup()} size="lg" disabled={isFinishing}>
                 Zum Dashboard
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>

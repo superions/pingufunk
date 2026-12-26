@@ -17,7 +17,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Settings, Key, Sliders, Database, Info, Loader2, Save, Trash2 } from "lucide-react";
-import { useSettingsForm } from "./use-settings-form";
+import { useSettingsForm } from "@/hooks/use-settings-form";
 import { YoutubeSettings } from "./youtube-settings";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { ApiKeysCards } from "./api-keys-card";
@@ -153,7 +153,7 @@ export default function SettingsPage() {
     <div className="p-4 md:p-6 lg:p-8 max-w-4xl mx-auto space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
+        <h1 className="text-2xl font-bold">Einstellungen</h1>
         <p className="text-muted-foreground text-sm">Konfiguriere Pingufunk</p>
       </div>
 

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Save } from "lucide-react";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
-import type { useSettingsForm } from "./use-settings-form";
+import type { useSettingsForm } from "@/hooks/use-settings-form";
 import { HistoryRetentionCard } from "./history-retention-card";
 import { BandwidthSettingsCard } from "./bandwidth-settings-card";
 import { NotificationsSettingsCard } from "./notifications-settings-card";
