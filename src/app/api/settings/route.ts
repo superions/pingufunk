@@ -1,6 +1,7 @@
 import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/protocol/newznab/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { getUiAuthStatus } from "@/lib/ui-auth";
@@ -333,7 +334,7 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true, key });
   } catch (error) {
     // Only an absent key is an idempotent success; DB failure is not a reset.
-    if (error instanceof Error && "code" in error && error.code === "P2025") {
+    if (isPrismaErrorCode(error, "P2025")) {
       invalidateSettingConsumers([key]);
       return NextResponse.json({ success: true, key });
     }

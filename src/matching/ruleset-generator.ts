@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { isPrismaErrorCode } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { queryMediathekView } from "@/lib/mediathek-client";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
@@ -561,12 +562,7 @@ async function generateRulesetFromResults(
     })
     .catch(async (error: unknown) => {
       // Concurrent generation may win this pair, never another series in its topic.
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "P2002"
-      ) {
+      if (isPrismaErrorCode(error, "P2002")) {
         const winner = await prisma.generatedRuleset.findUnique({
           where: { tvdbId_topic: { tvdbId, topic: matchingTopic } },
         });

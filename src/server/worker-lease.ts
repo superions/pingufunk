@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { databaseProvider, prisma } from "@/lib/db";
 import { isTestRuntime } from "@/lib/env";
+import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
 import { assertWritesEnabled } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
@@ -53,9 +54,13 @@ const { ttlMs: TTL_MS, marginMs: MARGIN_MS, heartbeatMs: HEARTBEAT_MS } = resolv
 type Transaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type RawDatabase = Pick<Transaction, "$queryRaw" | "$executeRaw">;
 type LeaseRecord = { version: 1; owner: string; fence: string; expiresAt: number };
-class WorkerOwnershipError extends Error {
+class WorkerOwnershipError extends PingufunkError {
   constructor() {
-    super("Worker ownership unavailable");
+    super("Worker ownership unavailable", {
+      code: "WORKER_OWNERSHIP_UNAVAILABLE",
+      httpStatus: 503,
+      retryable: true,
+    });
   }
 }
 
@@ -125,8 +130,7 @@ export async function acquireWorkerLease(): Promise<WorkerLease | null> {
       });
     } catch (error) {
       // Only a proved concurrent insert permits a read, not an uncertain retry.
-      if (!error || typeof error !== "object" || Reflect.get(error, "code") !== "P2002")
-        throw error;
+      if (!isPrismaErrorCode(error, "P2002")) throw error;
       existing = await prisma.config.findUnique({ where: { key: WORKER_LEASE_KEY } });
       if (!existing) throw new WorkerOwnershipError();
     }

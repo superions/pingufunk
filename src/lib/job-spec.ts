@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PingufunkError } from "./errors";
 import { isStreamingUrl } from "./stream-url";
 import {
   youtubeSourceReferenceSchema,
@@ -62,10 +63,9 @@ const jobSpecSchema = z
     }
   });
 
-export class JobSpecError extends Error {
+export class JobSpecError extends PingufunkError {
   constructor(message = "Invalid job specification") {
-    super(message);
-    this.name = "JobSpecError";
+    super(message, { code: "INVALID_JOB_SPEC", httpStatus: 400 });
   }
 }
 

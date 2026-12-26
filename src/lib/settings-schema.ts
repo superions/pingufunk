@@ -1,5 +1,6 @@
 import { parseArrBaseUrl } from "./arr-base-url";
 import { isDownloadPathInput, parseCategoryListSetting } from "./download-path-input";
+import { PingufunkError } from "./errors";
 import { MAX_PROVIDER_RESPONSE_BYTES } from "./bounded-provider-json";
 import {
   decodeLanguagePolicy,
@@ -140,9 +141,12 @@ export const DEFAULT_PRODUCT_SETTINGS: Record<WritableSettingKey, string> = Obje
   Object.entries(SETTING_DEFINITIONS).map(([key, definition]) => [key, definition.defaultValue])
 ) as Record<WritableSettingKey, string>;
 
-export class SettingConfigurationError extends Error {
+export class SettingConfigurationError extends PingufunkError {
   constructor(key: WritableSettingKey) {
-    super(`Invalid stored setting: ${key}`);
+    super(`Invalid stored setting: ${key}`, {
+      code: "SETTING_CONFIG_ERROR",
+      httpStatus: 500,
+    });
   }
 }
 

@@ -1,12 +1,16 @@
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
+import { PingufunkError } from "./errors";
 import { CREDENTIAL_ENV, isCredentialSettingKey } from "./settings-redaction";
 import { registerRuntimeSecret } from "./logger";
 
-export class CredentialConfigurationError extends Error {
+export class CredentialConfigurationError extends PingufunkError {
   constructor() {
-    super("Credential configuration is invalid");
+    super("Credential configuration is invalid", {
+      code: "CREDENTIAL_CONFIG_ERROR",
+      httpStatus: 503,
+    });
   }
 }
 

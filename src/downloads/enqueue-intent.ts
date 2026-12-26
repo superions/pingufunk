@@ -1,6 +1,7 @@
 import { applySourceAdmission, type SourceAdmission } from "@/lib/source-admission";
 import { createHash } from "node:crypto";
 import { databaseProvider, prisma } from "@/lib/db";
+import { isPrismaErrorCode } from "@/lib/errors";
 import { serialSqliteEnqueue } from "@/lib/serial-enqueue";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import {
@@ -99,7 +100,7 @@ async function commitEnqueueIntent(
   } catch (error) {
     // Only a proved unique conflict permits an acknowledgement lookup. Network/
     // commit uncertainty is returned to the caller, never retried blindly.
-    if (!error || typeof error !== "object" || Reflect.get(error, "code") !== "P2002") throw error;
+    if (!isPrismaErrorCode(error, "P2002")) throw error;
     const row = await prisma.enqueueIntent.findUnique({
       where: { id },
     });

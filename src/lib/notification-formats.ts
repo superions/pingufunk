@@ -1,3 +1,4 @@
+import { PingufunkError } from "./errors";
 import { redactText } from "./logger";
 import { isValidTelegramChatId, type NotificationFormat } from "./notification-format-meta";
 
@@ -30,10 +31,9 @@ interface RedactedWebhookInput {
 
 type WebhookFormatter = (input: RedactedWebhookInput) => FormattedWebhookRequest;
 
-export class NotificationFormatError extends Error {
+export class NotificationFormatError extends PingufunkError {
   constructor(message: string) {
-    super(message);
-    this.name = "NotificationFormatError";
+    super(message, { code: "NOTIFICATION_FORMAT_ERROR", httpStatus: 400 });
   }
 }
 

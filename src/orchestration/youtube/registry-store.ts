@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import seedData from "../../../data/youtube-sources.json" with { type: "json" };
 import { prisma } from "@/lib/db";
+import { isPrismaErrorCode } from "@/lib/errors";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { clearSettingsCache } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
@@ -233,10 +234,7 @@ export async function saveYoutubeCatalogue(input: YoutubeSave): Promise<YoutubeS
       });
     });
   } catch (error) {
-    if (
-      error instanceof YoutubeCatalogueError ||
-      (error && typeof error === "object" && "code" in error && error.code === "P2002")
-    )
+    if (error instanceof YoutubeCatalogueError || isPrismaErrorCode(error, "P2002"))
       throw conflict();
     runtime.controller?.abort();
     clearSettingsCache();

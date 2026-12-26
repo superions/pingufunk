@@ -6,6 +6,7 @@ import { getDownloadFolderPathEnv } from "@/lib/env";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { isValidDownloadCategory, parseCategoryListSetting } from "./download-path-input";
+import { PingufunkError } from "./errors";
 
 const STANDARD_SAB_CATEGORIES = [
   "sonarr",
@@ -16,8 +17,17 @@ const STANDARD_SAB_CATEGORIES = [
   "radarr_blackhole",
 ] as const;
 
-export class InvalidDownloadInputError extends Error {}
-export class UnsafeDownloadPathError extends Error {}
+export class InvalidDownloadInputError extends PingufunkError {
+  constructor(message = "Invalid download input") {
+    super(message, { code: "INVALID_DOWNLOAD_INPUT", httpStatus: 400 });
+  }
+}
+
+export class UnsafeDownloadPathError extends PingufunkError {
+  constructor(message = "Unsafe download path") {
+    super(message, { code: "UNSAFE_DOWNLOAD_PATH", httpStatus: 409 });
+  }
+}
 
 export async function getDownloadBasePath(): Promise<string> {
   return (

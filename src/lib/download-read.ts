@@ -1,3 +1,5 @@
+import { PingufunkError } from "./errors";
+
 /** SAB's limit=0 (and the shipped omitted limit) means all matching jobs.
  * Only an explicitly requested page is capped; never silently hide old imports.
  */
@@ -10,9 +12,12 @@ export interface DownloadRead {
   statuses: string[];
 }
 
-export class DownloadReadError extends Error {
+export class DownloadReadError extends PingufunkError {
   constructor() {
-    super("Invalid download read parameters");
+    super("Invalid download read parameters", {
+      code: "INVALID_DOWNLOAD_READ",
+      httpStatus: 400,
+    });
   }
 }
 

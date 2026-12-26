@@ -2,23 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { prisma } from "@/lib/db";
+import { boundedRead, PingufunkError } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
 import { writesEnabled } from "@/lib/write-gate";
-import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
-import {
-  InvalidDownloadInputError,
-  UnsafeDownloadPathError,
-  validateReleaseTitle,
-} from "@/lib/download-paths";
-import { JobSpecError } from "@/lib/job-spec";
-import { SourceAdmissionError } from "@/lib/source-admission";
-import {
-  ENQUEUE_KEY_HEADER,
-  EnqueueConflictError,
-  EnqueueRequestError,
-  parseEnqueueKey,
-} from "@/lib/enqueue-request";
+import { parseDownloadRead } from "@/lib/download-read";
+import { validateReleaseTitle } from "@/lib/download-paths";
+import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "@/lib/enqueue-request";
 import { parseNzbContent } from "@/protocol/nzb-release";
 import {
   addToQueue,
@@ -93,20 +83,6 @@ const uiDownloadActionSchema = z.union([
     delFiles: z.boolean().optional(),
   }),
 ]);
-
-async function boundedRead<T>(operation: () => Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      operation(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Download read deadline exceeded")), 8000);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 function buildReadParams(
   source: URLSearchParams,
@@ -187,10 +163,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    if (error instanceof DownloadReadError) {
+    if (error instanceof PingufunkError && error.httpStatus < 500) {
       return NextResponse.json(
-        { error: error.message },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
+        { error: error.safeMessage },
+        { status: error.httpStatus, headers: { "Cache-Control": "no-store" } }
       );
     }
     logger.error("Downloads", "UI downloads GET error", { ...describeError(error) });
@@ -406,17 +382,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       }
     }
   } catch (error) {
-    if (error instanceof EnqueueConflictError) {
-      return NextResponse.json({ status: false, error: error.message }, { status: 409 });
-    }
-    if (
-      error instanceof InvalidDownloadInputError ||
-      error instanceof UnsafeDownloadPathError ||
-      error instanceof JobSpecError ||
-      error instanceof SourceAdmissionError ||
-      error instanceof EnqueueRequestError
-    ) {
-      return NextResponse.json({ status: false, error: error.message }, { status: 400 });
+    if (error instanceof PingufunkError) {
+      return NextResponse.json(
+        { status: false, error: error.safeMessage },
+        { status: error.httpStatus }
+      );
     }
     logger.error("Downloads", "UI downloads POST error", { ...describeError(error) });
     return NextResponse.json(

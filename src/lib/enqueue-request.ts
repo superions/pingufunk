@@ -1,20 +1,24 @@
 import { createGunzip } from "node:zlib";
+import { PingufunkError } from "./errors";
 
 export const MAX_NZB_BYTES = 256 * 1024;
 export const ENQUEUE_KEY_HEADER = "X-Pingufunk-Enqueue-Key";
 export const ENQUEUE_KEY_RETENTION_MS = 7 * 86400_000;
 
-export class EnqueueRequestError extends Error {
+export class EnqueueRequestError extends PingufunkError {
   readonly status: 400 | 408 | 413 | 503;
 
   constructor(message: string, status: 400 | 408 | 413 | 503 = 400) {
-    super(message);
+    super(message, { code: "ENQUEUE_REQUEST_ERROR", httpStatus: status });
     this.status = status;
   }
 }
-export class EnqueueConflictError extends Error {
+export class EnqueueConflictError extends PingufunkError {
   constructor() {
-    super("Enqueue key belongs to a different request");
+    super("Enqueue key belongs to a different request", {
+      code: "ENQUEUE_CONFLICT",
+      httpStatus: 409,
+    });
   }
 }
 

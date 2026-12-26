@@ -2,16 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { writesEnabled } from "@/lib/write-gate";
 import { rulesetSaveSchema } from "@/matching/ruleset-eval";
 import { loadGeneratedRulesets } from "@/matching/rulesets";
-
-function prismaErrorCode(error: unknown): string | null {
-  if (!error || typeof error !== "object") return null;
-  const code = Reflect.get(error, "code");
-  return typeof code === "string" ? code : null;
-}
 
 async function refreshRulesetCaches(): Promise<void> {
   await loadGeneratedRulesets();
@@ -93,14 +88,13 @@ export async function POST(request: NextRequest) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
-    const code = prismaErrorCode(error);
-    if (code === "P2002") {
+    if (isPrismaErrorCode(error, "P2002")) {
       return NextResponse.json(
         { error: `Für TVDB ${tvdbId} und Topic "${topic}" existiert bereits ein Ruleset.` },
         { status: 409 }
       );
     }
-    if (code === "P2025") {
+    if (isPrismaErrorCode(error, "P2025")) {
       return NextResponse.json({ error: "Ruleset nicht gefunden." }, { status: 404 });
     }
     logger.warn("Rulesets", "Failed to save ruleset", { ...describeError(error) });
@@ -127,7 +121,7 @@ export async function DELETE(request: NextRequest) {
     await refreshRulesetCaches();
     return NextResponse.json({ success: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    if (prismaErrorCode(error) === "P2025") {
+    if (isPrismaErrorCode(error, "P2025")) {
       return NextResponse.json({ error: "Ruleset nicht gefunden." }, { status: 404 });
     }
     logger.warn("Rulesets", "Failed to delete ruleset", { ...describeError(error) });

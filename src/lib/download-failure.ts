@@ -1,3 +1,5 @@
+import { getErrorCode, isPrismaErrorCode, PingufunkError } from "./errors";
+
 export type TransferPhase =
   "request" | "response" | "file_open" | "body_read" | "file_write" | "progress" | "file_finish";
 
@@ -26,11 +28,15 @@ export interface TransferFailure {
 }
 
 /** Only closed source errors cross into the worker's durable failure path. */
-export class SourceDownloadError extends Error {
+export class SourceDownloadError extends PingufunkError {
   readonly transferFailure?: TransferFailure;
 
   constructor(message: string, transferFailure?: TransferFailure) {
-    super(message);
+    super(message, {
+      code: "SOURCE_DOWNLOAD_ERROR",
+      httpStatus: 502,
+      retryable: Boolean(transferFailure),
+    });
     this.transferFailure = transferFailure;
   }
 }
@@ -67,6 +73,9 @@ const safeCodes = new Set([
   "CERT_HAS_EXPIRED",
   "DEPTH_ZERO_SELF_SIGNED_CERT",
   "SELF_SIGNED_CERT_IN_CHAIN",
+]);
+
+const PRISMA_TRANSFER_CODES = [
   "P1000",
   "P1001",
   "P1002",
@@ -77,16 +86,18 @@ const safeCodes = new Set([
   "P2025",
   "P2028",
   "P2034",
-]);
+] as const;
 
 /** Only closed, known codes escape the exception boundary. Never copy messages,
  * stack, URL, path, response text, Prisma metadata or arbitrary custom codes. */
 export function safeTransferErrorCode(error: unknown): string {
   for (let depth = 0; depth < 4 && error && typeof error === "object"; depth++) {
+    const code = getErrorCode(error);
+    if (code && (safeCodes.has(code) || isPrismaErrorCode(error, PRISMA_TRANSFER_CODES))) {
+      return code;
+    }
     try {
-      const { code, cause } = error as { code?: unknown; cause?: unknown };
-      if (typeof code === "string" && safeCodes.has(code)) return code;
-      error = cause;
+      error = (error as { cause?: unknown }).cause;
     } catch {
       return "UNKNOWN";
     }

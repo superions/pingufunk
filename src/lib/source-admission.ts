@@ -1,8 +1,13 @@
+import { PingufunkError } from "./errors";
+
 /** Private Config readback tokens, never transported in an NZB or browser payload. */
 export type SourceAdmission = readonly { key: string; value: string }[];
-export class SourceAdmissionError extends Error {
+export class SourceAdmissionError extends PingufunkError {
   constructor() {
-    super("Source binding changed; search and verify the source again");
+    super("Source binding changed; search and verify the source again", {
+      code: "SOURCE_ADMISSION_CHANGED",
+      httpStatus: 409,
+    });
   }
 }
 /** No-op conditional updates lock policy rows through the same atomic job commit on both DBs. */

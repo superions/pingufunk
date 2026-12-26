@@ -1129,7 +1129,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
 Ziel: Einheitliche Fehler-/API-Schichten im Backend und Frontend sowie
 Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
 
-- [ ] **E4.1 — Einheitliche `PingufunkError`-Hierarchie, `isPrismaErrorCode` (7 Stellen), `boundedRead` & `sab-api.ts` ≤ 450 LOC.**
+- [x] **E4.1 — Einheitliche `PingufunkError`-Hierarchie, `isPrismaErrorCode` (7 Stellen), `boundedRead` & `sab-api.ts` ≤ 450 LOC.**
 
   - **Abhängigkeit:** `E1.3` (`logger.ts`), `E2.1` (`src/lib/download-failure.ts`),
     `E3.1` (`env.ts`).
