@@ -53,8 +53,10 @@ export const mediathekProgrammePairReferenceSchema = mediathekProgrammePairIdent
   .safeExtend({ renditionIdentity: z.string().regex(/^[a-f0-9]{64}$/) })
   .strict();
 
-export type MediathekProgrammeBinding = z.infer<typeof mediathekProgrammeBindingSchema>;
-export type MediathekProgrammeIdentity = z.infer<typeof mediathekProgrammeIdentitySchema>;
-export type MediathekProgrammePairIdentity = z.infer<typeof mediathekProgrammePairIdentitySchema>;
-export type MediathekProgrammeMatch = MediathekProgrammeIdentity | MediathekProgrammePairIdentity;
-export type MediathekProgrammeReference = z.infer<typeof mediathekProgrammeReferenceSchema>;
+export type {
+  MediathekProgrammeBinding,
+  MediathekProgrammeIdentity,
+  MediathekProgrammePairIdentity,
+  MediathekProgrammeMatch,
+  MediathekProgrammeReference,
+} from "@/types/source-media";

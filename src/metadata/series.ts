@@ -4,7 +4,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL, metadataCacheKey } from "@/lib/cache";
 import { getSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { logger } from "@/lib/logger";
 import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
 import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
@@ -124,7 +124,7 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
 
 export async function getBaseSeriesMetadata(
   tvdbId: number,
-  budget?: HttpRequestBudget,
+  budget?: RequestBudgetLike,
   knownTmdbId?: number | null
 ): Promise<TvdbData | null> {
   if (!Number.isSafeInteger(tvdbId) || tvdbId < 1) return null;
@@ -181,7 +181,7 @@ async function hasArrSeriesSnapshot(): Promise<boolean> {
 
 async function defaultGetArrSeries(
   tvdbId: number,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<SonarrShow | null> {
   // Prefer persistent read-only ArrInventory snapshot so searches survive Sonarr restarts.
   const snapshot = await readArrSeriesSnapshotForMetadata(tvdbId);
@@ -204,7 +204,7 @@ async function defaultGetArrSeries(
 
 async function resolveTvdbIdFromExternalIds(
   input: SeriesLookupInput,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<number | null> {
   if (input.tvdbId && Number.isSafeInteger(input.tvdbId) && input.tvdbId >= 1) {
     return input.tvdbId;
@@ -235,7 +235,7 @@ async function resolveTvdbIdFromExternalIds(
  */
 export async function resolveSeries(
   input: SeriesLookupInput,
-  budget?: HttpRequestBudget,
+  budget?: RequestBudgetLike,
   arrSource?: Pick<ArrMetadataSource, "getSeries">
 ): Promise<TvdbData | null> {
   const tvdbId = await resolveTvdbIdFromExternalIds(input, budget);

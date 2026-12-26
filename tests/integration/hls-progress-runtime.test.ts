@@ -7,7 +7,7 @@ import { selectedTestBackends } from "./backend-selection";
 
 // Keep the actual HLS progress parser, child lifecycle, scheduler and database.
 // Only source bytes and the final media mux are synthetic.
-vi.mock("../../src/server/ffmpeg", () => ({
+vi.mock("../../src/transports/ffmpeg", () => ({
   ensureFfmpegExists: async () => true,
   getFfmpegPath: () => "/synthetic/ffmpeg",
   mergeVideoAudio: async (video: string, _audio: string, outputPath: string) => {

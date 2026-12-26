@@ -7,7 +7,7 @@ import type { WorkerLease } from "./worker-lease";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), correct: vi.fn() }));
 vi.mock("./bounded-process", () => ({ readBoundedProcess: mocks.read }));
-vi.mock("./ffmpeg", () => ({ correctGermanAudioTag: mocks.correct }));
+vi.mock("@/transports/ffmpeg", () => ({ correctGermanAudioTag: mocks.correct }));
 
 import { correctAudioLanguage } from "./audio-language";
 

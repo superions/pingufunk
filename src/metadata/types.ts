@@ -1,4 +1,4 @@
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import type { SonarrShow } from "./sonarr-metadata";
 import type { TmdbMovieData } from "@/types";
 
@@ -21,11 +21,11 @@ export interface MovieLookupInput {
 
 /** Injectable Arr metadata source: reads the persistent ArrInventory snapshot first, falling back to live Arr only on cold start. */
 export interface ArrMetadataSource {
-  getSeries(tvdbId: number, budget?: HttpRequestBudget): Promise<SonarrShow | null>;
+  getSeries(tvdbId: number, budget?: RequestBudgetLike): Promise<SonarrShow | null>;
   getMovie(
     tmdbId: number | null,
     imdbId: string | null,
-    budget?: HttpRequestBudget
+    budget?: RequestBudgetLike
   ): Promise<TmdbMovieData | null>;
-  listMonitoredMovies(budget: HttpRequestBudget): Promise<TmdbMovieData[]>;
+  listMonitoredMovies(budget: RequestBudgetLike): Promise<TmdbMovieData[]>;
 }

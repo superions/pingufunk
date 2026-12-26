@@ -1,27 +1,6 @@
-/** Catalogue updates, broadcast instants and rights are independent source facts. */
-export interface ContentDates {
-  catalogueUpdatedAt?: number;
-  broadcastAt?: number;
-  /** An otherwise unspecified provider date; never a production year or rights start. */
-  providerDate?: number;
-  /** An explicitly day-precise provider date; never promoted to midnight, broadcast or rights. */
-  providerDay?: string;
-}
+import type { AvailabilityState, ContentDates, SourceAvailability } from "@/types/source-media";
 
-export type SourceAvailability =
-  | { state: "unknown" }
-  | {
-      state: "declared_rights";
-      provenance: "arte_player" | "ard_player" | "zdf_player" | "srf_il" | "orf_on";
-      checkedAt: number;
-      beginsAt: number | null;
-      endsAt: number | null;
-      /** Exact URLs of the already verified programme, not stable/signature-stripped aliases. */
-      urls: string[];
-    };
-
-export type AvailabilityState =
-  "unknown" | "rights_current" | "not_yet" | "expired" | "conflicting";
+export type { AvailabilityState, ContentDates, SourceAvailability };
 
 /** Epoch seconds from a provider contract; zero is an absent-date sentinel. */
 export function sourceEpoch(value: unknown): number | undefined {

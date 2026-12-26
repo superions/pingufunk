@@ -33,7 +33,7 @@ const DB_PATTERNS = [
   /^prisma\//,
   /^prisma\.config\./,
   /^yarn\.lock$/,
-  /^src\/lib\/(?:prisma|database|db|write-gate)/,
+  /^src\/lib\/(?:prisma|database|db|write-gate|download-paths)/,
   /^src\/catalogue\/(?:store-pg|types)\.ts$/,
   /^src\/sources\/enrichment-store\.ts$/,
   /^src\/inventory\/(?:store|sync)\.ts$/,

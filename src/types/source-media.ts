@@ -1,4 +1,104 @@
-import type { YoutubeSelection } from "@/lib/youtube-source";
+/** Concrete rendition selector keys shared across Newznab, UI and source modules. */
+export type RenditionSelector = "hd" | "sd" | "low" | "2160p" | "1080p" | "720p" | "576p" | "480p";
+
+/** Catalogue updates, broadcast instants and rights are independent source facts. */
+export interface ContentDates {
+  catalogueUpdatedAt?: number;
+  broadcastAt?: number;
+  /** An otherwise unspecified provider date; never a production year or rights start. */
+  providerDate?: number;
+  /** An explicitly day-precise provider date; never promoted to midnight, broadcast or rights. */
+  providerDay?: string;
+}
+
+export type SourceAvailability =
+  | { state: "unknown" }
+  | {
+      state: "declared_rights";
+      provenance: "arte_player" | "ard_player" | "zdf_player" | "srf_il" | "orf_on";
+      checkedAt: number;
+      beginsAt: number | null;
+      endsAt: number | null;
+      /** Exact URLs of the already verified programme, not stable/signature-stripped aliases. */
+      urls: string[];
+    };
+
+export type AvailabilityState =
+  "unknown" | "rights_current" | "not_yet" | "expired" | "conflicting";
+
+export type YoutubeVideoCodec = "h264" | "vp9" | "av1";
+export type YoutubeAudioCodec = "aac" | "opus";
+
+export type YoutubeProgrammeTarget =
+  | { kind: "series"; targetId: number; season: number; episode: number }
+  | { kind: "movie"; targetId: number };
+
+export interface YoutubeSourceIdentity {
+  version: 1;
+  family: "youtube";
+  videoId: string;
+  channelId: string;
+  playlistId?: string;
+  mappingRevision: string;
+  programme: YoutubeProgrammeTarget;
+  originalTitle: string;
+}
+
+export interface YoutubeSelection {
+  videoFormat: string;
+  audioFormat: string;
+  audioTrack: string;
+  language: string;
+  width: number;
+  height: number;
+  duration: number;
+  vcodec?: YoutubeVideoCodec;
+  acodec?: YoutubeAudioCodec;
+}
+
+export interface YoutubeSourceReference extends YoutubeSourceIdentity {
+  selection: YoutubeSelection;
+}
+
+export interface MediathekProgrammeTarget {
+  season: number;
+  episode: number;
+}
+
+export interface MediathekProgrammeBinding {
+  website: string;
+  source: {
+    channel: string;
+    title: string;
+    season: number;
+    episode: number;
+  };
+  target: MediathekProgrammeTarget;
+}
+
+export interface MediathekProgrammeIdentity extends MediathekProgrammeBinding {
+  tvdbId: number;
+  topic: string;
+}
+
+export interface MediathekProgrammePairIdentity {
+  website: string;
+  source: {
+    channel: string;
+    title: string;
+    season: number;
+    episode: number;
+  };
+  targets: [MediathekProgrammeTarget, MediathekProgrammeTarget];
+  tvdbId: number;
+  topic: string;
+}
+
+export type MediathekProgrammeMatch = MediathekProgrammeIdentity | MediathekProgrammePairIdentity;
+
+export interface MediathekProgrammeReference extends MediathekProgrammeIdentity {
+  renditionIdentity: string;
+}
 
 /** Server-verified per-rendition audio evidence owned by Pillar 3 source modules. */
 export type SourceAudioEvidence =

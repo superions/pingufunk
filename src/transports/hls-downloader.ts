@@ -2,7 +2,7 @@ import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { bindOwnedProcessAbort } from "@/lib/owned-process";
-import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
+import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
@@ -96,7 +96,7 @@ export async function downloadVideo(
   if (options.signal?.aborted) return { success: false, error: "Stream download interrupted" };
   if (!(await ensureYtdlpExists())) return { success: false, error: "yt-dlp not available" };
 
-  const { ensureFfmpegExists, getFfmpegPath } = await import("@/server/ffmpeg");
+  const { ensureFfmpegExists, getFfmpegPath } = await import("./ffmpeg");
   if (!(await ensureFfmpegExists())) {
     return { success: false, error: "FFmpeg not available for stream remuxing" };
   }
@@ -387,7 +387,7 @@ export async function downloadHlsStream(
       }
     }
 
-    const { mergeVideoAudio } = await import("@/server/ffmpeg");
+    const { mergeVideoAudio } = await import("./ffmpeg");
     const runMerge = (withSecondary: typeof secondaryMuxInput) => {
       const base = [videoOutputPath, audioOutputPath, outputPath, signal] as const;
       if (mkvMetadata) {

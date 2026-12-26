@@ -7,7 +7,7 @@ import {
   tvdbCache,
 } from "@/lib/cache";
 import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { describeError, logger } from "@/lib/logger";
 import type { TvdbAlias, TvdbData, TvdbEpisode } from "@/types";
@@ -21,7 +21,7 @@ const DACH_COUNTRY_CODES = new Set(["DE", "AT", "CH"]);
 
 export async function getShowInfoByTvdbId(
   tvdbId: number,
-  budget?: HttpRequestBudget,
+  budget?: RequestBudgetLike,
   knownTmdbId?: number | null
 ): Promise<TvdbData | null> {
   if (tvdbId === undefined || tvdbId === null) {
@@ -87,7 +87,7 @@ type TmdbSeriesDetails = z.infer<typeof tmdbSeriesDetailsSchema>;
 async function fetchTmdbSeriesDetails(
   tmdbId: number,
   apiKey: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<{ status: "ok"; details: TmdbSeriesDetails } | { status: "not_found" }> {
   const headers = getAuthHeaders(apiKey);
   const detailsUrl = getApiUrl(
@@ -120,7 +120,7 @@ async function fetchAndCacheSeriesData(
   tvdbId: number,
   apiKey: string,
   cacheKey: string,
-  budget?: HttpRequestBudget,
+  budget?: RequestBudgetLike,
   knownTmdbId?: number | null
 ): Promise<TvdbData | null> {
   try {
@@ -184,7 +184,7 @@ async function buildShowFromDetails(
   details: TmdbSeriesDetails,
   apiKey: string,
   cacheKey: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TvdbData | null> {
   const tmdbId = details.id;
   const headers = getAuthHeaders(apiKey);

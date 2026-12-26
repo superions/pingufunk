@@ -9,17 +9,12 @@ import { describeError, logger } from "@/lib/logger";
 import { convertSubtitleToSrt, MAX_SUBTITLE_BYTES } from "@/lib/subtitle-convert";
 import { getStoredEnrichment } from "@/sources/enrichment-store";
 import type { SourceSubtitleFormat, SourceSubtitleTrack } from "@/sources/types";
+import type { StagedSubtitleTrack } from "@/types/provider";
+
+export type { StagedSubtitleTrack };
 
 const MAX_SUBTITLE_TRACKS = 6;
 const SUBTITLE_TIMEOUT_MS = 15_000;
-
-export interface StagedSubtitleTrack {
-  path: string;
-  language: string;
-  hearingImpaired: boolean;
-  forced: boolean;
-  label?: string;
-}
 
 function isSafeSubtitleUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;

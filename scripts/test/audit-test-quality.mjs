@@ -67,6 +67,8 @@ function classifyDomain(relPath) {
   if (
     relPath.startsWith("src/server/") ||
     relPath.startsWith("src/transports/") ||
+    relPath === "src/lib/ytdlp.test.ts" ||
+    relPath === "src/lib/bandwidth-policy.test.ts" ||
     relPath === "src/instrumentation.test.ts" ||
     relPath === "src/lib/observability.test.ts" ||
     relPath === "tests/integration/hls-progress-runtime.test.ts" ||

@@ -539,7 +539,7 @@ einkapseln und Knip inklusive `exports`/`types` auf 0 Befunde bringen.
 `{types, lib, contexts, hooks}`, `components` → `{types, lib, contexts, hooks, components}`;
 keine davon importiert `server`/`downloads`/`protocol`/`app`).
 
-- [ ] **E2.1 — Unteren & Runtime-DAG zyklenfrei schneiden (`types`/`lib`, `sources`/`server`, `transports`/`server`, `downloads`/`server`, `supervisor`/`job-runner`).**
+- [x] **E2.1 — Unteren & Runtime-DAG zyklenfrei schneiden (`types`/`lib`, `sources`/`server`, `transports`/`server`, `downloads`/`server`, `supervisor`/`job-runner`).**
 
   - **Abhängigkeit:** `E1.2` (Prozess-Singleton-Pattern für entkoppelte Hooks).
   - **Zielowner & betroffene Dateien (eindeutige Zielpfade, 0 unentschiedene Alternativen):**

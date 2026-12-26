@@ -5,7 +5,7 @@ import { externalCredential } from "@/lib/credential-settings";
 import { cacheContextEpoch, metadataCacheKey } from "@/lib/cache";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { RADARR_DEFAULT_SETTINGS, validateRadarrSetting } from "@/lib/radarr-settings";
-import { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
 
@@ -79,7 +79,7 @@ const libraryRowSchema = z.object({
 
 /** Read the full Radarr library (monitored + hasFile) with per-row isolation for ArrInventory sync. */
 export async function getRadarrLibrarySnapshot(
-  budget: HttpRequestBudget
+  budget: RequestBudgetLike
 ): Promise<RadarrLibraryMovie[]> {
   if ((await getSetting("integration.radarr.enabled")) !== "true") return [];
   try {
@@ -144,7 +144,7 @@ export async function getRadarrLibrarySnapshot(
 
 /** A bounded monitored library supplies RSS goals, not identities for source videos. */
 export async function getRadarrMonitoredMovies(
-  budget: HttpRequestBudget
+  budget: RequestBudgetLike
 ): Promise<TmdbMovieData[]> {
   if ((await getSetting("integration.radarr.enabled")) !== "true") return [];
   try {
@@ -212,7 +212,7 @@ export async function getRadarrMonitoredMovies(
 export async function getRadarrMovie(
   tmdbId: number | null,
   imdbId: string | null,
-  budget: HttpRequestBudget
+  budget: RequestBudgetLike
 ): Promise<TmdbMovieData | null> {
   if ((await getSetting("integration.radarr.enabled")) !== "true") return null;
   try {

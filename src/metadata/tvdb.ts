@@ -6,7 +6,7 @@ import {
   tvdbCache,
 } from "@/lib/cache";
 import { fetchWithRetry } from "@/lib/fetch-retry";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getSettings } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
@@ -32,7 +32,7 @@ export async function clearTvdbTokenCache(): Promise<void> {
   clearTvdbTokenMemoryCache();
 }
 
-async function getToken(budget?: HttpRequestBudget): Promise<string | null> {
+async function getToken(budget?: RequestBudgetLike): Promise<string | null> {
   const settings = await getSettings(["api.tvdb.key", "api.tvdb.pin"]);
   const apiKey = settings["api.tvdb.key"];
   const pin = settings["api.tvdb.pin"];
@@ -53,7 +53,7 @@ async function getToken(budget?: HttpRequestBudget): Promise<string | null> {
 async function refreshToken(
   payload: ReturnType<typeof buildTvdbLoginPayload>,
   credentialHash: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<string | null> {
   if (!payload) return null;
   try {
@@ -105,7 +105,7 @@ async function refreshToken(
 
 export async function getShowInfoByTvdbId(
   tvdbId: number,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TvdbData | null> {
   // Guard against undefined/null tvdbId
   if (tvdbId === undefined || tvdbId === null) {
@@ -160,7 +160,7 @@ const seriesResponseSchema = z.object({
 async function fetchAndCacheSeriesData(
   tvdbId: number,
   cacheKey: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TvdbData | null> {
   const token = await getToken(budget);
   if (!token) {

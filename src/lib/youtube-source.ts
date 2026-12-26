@@ -29,6 +29,22 @@ export const youtubeSourceIdentitySchema = z
   })
   .strict()
   .refine((value) => (value.programme.kind === "series" ? !!value.playlistId : !value.playlistId));
+import type {
+  YoutubeAudioCodec,
+  YoutubeSelection,
+  YoutubeSourceIdentity,
+  YoutubeSourceReference,
+  YoutubeVideoCodec,
+} from "@/types/source-media";
+
+export type {
+  YoutubeAudioCodec,
+  YoutubeSelection,
+  YoutubeSourceIdentity,
+  YoutubeSourceReference,
+  YoutubeVideoCodec,
+};
+
 const formatId = z
   .string()
   .min(1)
@@ -36,8 +52,6 @@ const formatId = z
   .regex(/^[A-Za-z0-9._-]+$/);
 export const youtubeVideoCodecSchema = z.enum(["h264", "vp9", "av1"]);
 export const youtubeAudioCodecSchema = z.enum(["aac", "opus"]);
-export type YoutubeVideoCodec = z.infer<typeof youtubeVideoCodecSchema>;
-export type YoutubeAudioCodec = z.infer<typeof youtubeAudioCodecSchema>;
 /** A selected rendition is immutable in an accepted job; signatures are resolved afresh. */
 export const youtubeSelectionSchema = z
   .object({
@@ -62,9 +76,6 @@ export const youtubeSourceReferenceSchema = z
   })
   .strict()
   .refine((value) => (value.programme.kind === "series" ? !!value.playlistId : !value.playlistId));
-export type YoutubeSourceIdentity = z.infer<typeof youtubeSourceIdentitySchema>;
-export type YoutubeSourceReference = z.infer<typeof youtubeSourceReferenceSchema>;
-export type YoutubeSelection = z.infer<typeof youtubeSelectionSchema>;
 export function parseYoutubeSource(value: unknown): YoutubeSourceIdentity | YoutubeSourceReference {
   return value && typeof value === "object" && "selection" in value
     ? youtubeSourceReferenceSchema.parse(value)

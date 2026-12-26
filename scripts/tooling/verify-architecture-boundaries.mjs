@@ -5,13 +5,14 @@
  * Enforces:
  * 1. Zero files under `src/services/` (permanently dissolved).
  * 2. Directed layer/pillar import boundaries across `src/**\/*.{ts,tsx}`:
- *    - `types`         -> `lib`, `types`
+ *    - `types`         -> `types`
  *    - `lib`           -> `lib`, `types`
  *    - `metadata`      -> `lib`, `types`, `metadata`
  *    - `inventory`     -> `lib`, `types`, `metadata`, `inventory`
  *    - `catalogue`     -> `lib`, `types`, `catalogue`
- *    - `sources`       -> `lib`, `types`, `metadata`, `sources`, `server/ytdlp-binary`
- *    - `transports`    -> `lib`, `types`, `sources`, `server`, `transports`
+ *    - `sources`       -> `lib`, `types`, `metadata`, `sources`
+ *    - `transports`    -> `lib`, `types`, `sources`, `transports`
+ *    - `server`        -> `lib`, `types`, `metadata`, `catalogue`, `inventory`, `sources`, `matching`, `orchestration`, `transports`, `server`
  *    - `orchestration` -> `lib`, `types`, `metadata`, `inventory`, `catalogue`, `sources`, `matching`, `orchestration`
  *    - `downloads`     -> `lib`, `types`, `inventory`, `matching`, `orchestration`, `server`, `downloads`
  *    - `matching` / `protocol` / `server` -> never `app`
@@ -32,13 +33,25 @@ const ROOT = parseRootArg(process.argv.slice(2));
 const SRC_ROOT = path.join(ROOT, "src");
 
 const ALLOWED_TARGETS = {
-  types: new Set(["lib", "types"]),
+  types: new Set(["types"]),
   lib: new Set(["lib", "types"]),
   metadata: new Set(["lib", "types", "metadata"]),
   inventory: new Set(["lib", "types", "metadata", "inventory"]),
   catalogue: new Set(["lib", "types", "catalogue"]),
   sources: new Set(["lib", "types", "metadata", "sources"]),
-  transports: new Set(["lib", "types", "sources", "server", "transports"]),
+  transports: new Set(["lib", "types", "sources", "transports"]),
+  server: new Set([
+    "lib",
+    "types",
+    "metadata",
+    "catalogue",
+    "inventory",
+    "sources",
+    "matching",
+    "orchestration",
+    "transports",
+    "server",
+  ]),
   orchestration: new Set([
     "lib",
     "types",
@@ -60,9 +73,7 @@ const ALLOWED_TARGETS = {
   ]),
 };
 
-const ALLOWED_EXACT_PATHS = {
-  sources: new Set(["server/ytdlp-binary"]),
-};
+const ALLOWED_EXACT_PATHS = {};
 
 const NO_APP_LAYERS = new Set([
   "types",

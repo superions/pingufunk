@@ -2,7 +2,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { fetchWithRetry, type HttpRequestBudget } from "@/lib/fetch-retry";
+import { fetchWithRetry } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import {
   mediathekProgrammeBindingSchema,
@@ -60,7 +61,7 @@ const localShowsSchema = z
   )
   .max(10_000);
 
-async function fetchShowsFromGitHub(budget?: HttpRequestBudget): Promise<LocalShow[] | null> {
+async function fetchShowsFromGitHub(budget?: RequestBudgetLike): Promise<LocalShow[] | null> {
   try {
     const url = new URL(GITHUB_SHOWS_URL);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash)
@@ -90,7 +91,7 @@ async function fetchShowsFromGitHub(budget?: HttpRequestBudget): Promise<LocalSh
   }
 }
 
-export async function loadLocalShows(budget?: HttpRequestBudget): Promise<void> {
+export async function loadLocalShows(budget?: RequestBudgetLike): Promise<void> {
   const now = Date.now();
   if (localShowsLoaded && now - lastShowsFetchTime < SHOWS_REFRESH_INTERVAL_MS) return;
 
@@ -203,7 +204,7 @@ export function supplementLocalShow(local: TvdbData | null, provider: TvdbData):
   };
 }
 
-export async function getCatalogueShowIdentities(budget?: HttpRequestBudget) {
+export async function getCatalogueShowIdentities(budget?: RequestBudgetLike) {
   await loadLocalShows(budget);
   return [...localShows.values()].map((show) => ({
     targetId: show.tvdbId,

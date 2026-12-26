@@ -1,4 +1,5 @@
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import type { RequestBudgetLike } from "@/types/budget";
 
 /** Bounded retries for provider HTTP requests; response bodies need their own limit. */
 export interface RetryOptions {
@@ -7,7 +8,7 @@ export interface RetryOptions {
   maxDelayMs?: number;
   deadlineAt?: number;
   timeoutMs?: number;
-  requestBudget?: HttpRequestBudget;
+  requestBudget?: RequestBudgetLike;
   /**
    * Default `"error"` rejects all redirects. `"manual"` returns 3xx responses so
    * allowlisted callers can validate every redirect target explicitly (never `"follow"`).
@@ -25,7 +26,7 @@ export class FetchBudgetError extends Error {
 }
 
 /** One deadline and attempt counter shared across a complete provider operation. */
-export class HttpRequestBudget {
+export class HttpRequestBudget implements RequestBudgetLike {
   readonly deadlineAt: number;
   private remaining: number;
 

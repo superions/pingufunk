@@ -1,6 +1,5 @@
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
-import type { MkvContainerMetadata } from "@/types/provider";
-import type { StagedSubtitleTrack } from "./subtitles";
+import type { MkvContainerMetadata, StagedSubtitleTrack } from "@/types/provider";
 
 const MAX_METADATA_VALUE_LENGTH = 250;
 const ISO_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})(?:$|T)/;

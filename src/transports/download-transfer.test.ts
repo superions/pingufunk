@@ -5,7 +5,7 @@ import * as http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { downloadFile } from "./download-transfer";
-import { TokenBucketPacer } from "./bandwidth-pacer";
+import { TokenBucketPacer } from "@/lib/bandwidth-pacer";
 
 const cleanupDirs: string[] = [];
 const cleanupServers: http.Server[] = [];

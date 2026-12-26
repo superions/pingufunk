@@ -1,20 +1,20 @@
 import { prisma } from "@/lib/db";
 import { createProcessSingleton } from "@/lib/process-singleton";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import type { SonarrSeriesMetadata, SonarrShow } from "./sonarr-metadata";
 import type { TmdbMovieData } from "@/types";
 import type { SeriesLookupInput } from "./types";
 
 export interface LiveArrMetadataFallback {
-  getLiveSeries(tvdbId: number, budget?: HttpRequestBudget): Promise<SonarrShow | null>;
+  getLiveSeries(tvdbId: number, budget?: RequestBudgetLike): Promise<SonarrShow | null>;
   findLiveSeriesTvdbId(
     input: SeriesLookupInput,
-    budget?: HttpRequestBudget
+    budget?: RequestBudgetLike
   ): Promise<number | null>;
   getLiveMovie(
     tmdbId: number | null,
     imdbId: string | null,
-    budget?: HttpRequestBudget
+    budget?: RequestBudgetLike
   ): Promise<TmdbMovieData | null>;
 }
 

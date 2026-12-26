@@ -11,7 +11,7 @@ import {
   QUEUE_PAUSED_CONFIG_KEY,
   setQueuePaused,
 } from "@/server/download-worker-state";
-import { getActiveSpeedLimitBytesPerSec } from "@/server/bandwidth-pacer";
+import { getActiveSpeedLimitBytesPerSec } from "@/lib/bandwidth-pacer";
 import {
   ACTIVE_QUEUE_STATUSES,
   formatSabnzbdTimeleft,

@@ -1,8 +1,19 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import * as fs from "node:fs/promises";
+import { prisma } from "@/lib/db";
 import { getSetting } from "@/lib/settings";
-import { isValidDownloadCategory } from "./download-path-input";
+import { configuredSetting } from "@/lib/settings-schema";
+import { isValidDownloadCategory, parseCategoryListSetting } from "./download-path-input";
+
+const STANDARD_SAB_CATEGORIES = [
+  "sonarr",
+  "tv",
+  "radarr",
+  "movies",
+  "sonarr_blackhole",
+  "radarr_blackhole",
+] as const;
 
 export class InvalidDownloadInputError extends Error {}
 export class UnsafeDownloadPathError extends Error {}
@@ -202,4 +213,39 @@ export function reportedStoragePath(
     return path.dirname(filePath);
   }
   return path.dirname(path.join(mappedBasePath, relative));
+}
+
+/** Combine standard SAB categories + configured `download.categories` + distinct active DB categories. */
+export async function getAvailableCategories(): Promise<string[]> {
+  const seen = new Set<string>(STANDARD_SAB_CATEGORIES);
+  const ordered: string[] = [...STANDARD_SAB_CATEGORIES];
+
+  const rawConfigured = await getSetting("download.categories");
+  if (rawConfigured !== null) {
+    const configured = configuredSetting("download.categories", rawConfigured);
+    for (const category of parseCategoryListSetting(configured) ?? []) {
+      if (!seen.has(category)) {
+        seen.add(category);
+        ordered.push(category);
+      }
+    }
+  }
+
+  try {
+    const distinctRows = await prisma.download.findMany({
+      distinct: ["category"],
+      select: { category: true },
+    });
+    for (const row of distinctRows) {
+      const pub = publicDownloadCategory(row.category);
+      if (pub !== "default" && isValidDownloadCategory(pub) && !seen.has(pub)) {
+        seen.add(pub);
+        ordered.push(pub);
+      }
+    }
+  } catch {
+    // Keep standard + configured categories even if DB read is mocked or empty.
+  }
+
+  return ordered;
 }

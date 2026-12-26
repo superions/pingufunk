@@ -11,6 +11,7 @@ import {
   hydrateQueuePausedFromDb,
   markAsFailed,
   recoverInterruptedDownloads,
+  registerQueueRecoveryScheduler,
   runtime,
 } from "./recovery";
 import { processOwnedDownload } from "./job-runner";
@@ -30,6 +31,8 @@ export function scheduleQueueRecovery(): void {
   }, 30_000);
   runtime.recoveryTimer.unref();
 }
+
+registerQueueRecoveryScheduler(scheduleQueueRecovery);
 
 export async function startDownloadProcessing(): Promise<void> {
   assertWritesEnabled();

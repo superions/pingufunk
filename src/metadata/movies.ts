@@ -2,7 +2,7 @@ import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL } from "@/lib/cache";
 import { logger } from "@/lib/logger";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/metadata/tmdb";
 import { getLiveArrMetadataFallback, readArrMovieSnapshotForMetadata } from "./arr-bridge";
 import type { TmdbMovieData } from "@/types";
@@ -103,7 +103,7 @@ async function hasArrMovieSnapshot(): Promise<boolean> {
  */
 export async function resolveMovie(
   input: MovieLookupInput,
-  budget?: HttpRequestBudget,
+  budget?: RequestBudgetLike,
   arrSource?: Pick<ArrMetadataSource, "getMovie">
 ): Promise<TmdbMovieData | null> {
   const tmdbId = input.tmdbId ?? null;

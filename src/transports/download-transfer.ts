@@ -5,7 +5,7 @@ import {
   safeTransferErrorCode,
   type TransferFailure,
   type TransferPhase,
-} from "./download-failure";
+} from "@/lib/download-failure";
 
 // A CDN can stop sending bytes without closing the response or reporting an
 // error; fetch has no built-in read/inactivity timeout. This existing timer

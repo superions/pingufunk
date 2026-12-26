@@ -611,7 +611,7 @@ for (const provider of backends) {
     const { catalogueEntryId } = await import("../../src/catalogue/types");
     const manager = await import("../../src/server/download-manager");
     const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
-    const { mergeVideoAudio, muxSubtitlesIntoMkv } = await import("../../src/server/ffmpeg");
+    const { mergeVideoAudio, muxSubtitlesIntoMkv } = await import("../../src/transports/ffmpeg");
 
     try {
       await prisma.config.createMany({
@@ -868,7 +868,7 @@ process.stdout.write(JSON.stringify({
     const { verifyYoutubeAudio, youtubeMediaIdentity } =
       await import("../../src/sources/youtube/audio");
     const { youtubeWatchUrl } = await import("../../src/lib/youtube-source");
-    const downloadTransfer = await import("../../src/server/download-transfer");
+    const downloadTransfer = await import("../../src/transports/download-transfer");
     const stagingDir = path.join(root, "staging");
     await mkdir(stagingDir, { recursive: true });
 
@@ -1090,7 +1090,7 @@ process.stdout.write(JSON.stringify({
     const { DEFAULT_LANGUAGE_POLICY } = await import("../../src/lib/language-policy");
     const { buildReleaseJobSpec, serializeJobSpec } = await import("../../src/lib/job-spec");
     const { youtubeWatchUrl } = await import("../../src/lib/youtube-source");
-    const downloadTransfer = await import("../../src/server/download-transfer");
+    const downloadTransfer = await import("../../src/transports/download-transfer");
     const manager = await import("../../src/server/download-manager");
     const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
 

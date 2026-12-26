@@ -1,11 +1,11 @@
 import path from "node:path";
 import { prisma } from "@/lib/db";
 import {
+  getAvailableCategories,
   getDownloadBasePath,
   jobDirectoryName,
   publicDownloadCategory,
 } from "@/lib/download-paths";
-import { getAvailableCategories } from "@/downloads/categories";
 
 export type OrphanScope = "complete" | "temp";
 

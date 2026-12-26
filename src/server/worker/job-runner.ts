@@ -25,7 +25,7 @@ import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "../w
 import { assertSufficientDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
 import { convertMp4ToMkvWithOptionalDualAudio } from "../secondary-audio";
-import { SourceDownloadError } from "../download-failure";
+import { SourceDownloadError } from "@/lib/download-failure";
 import { completeDownload, moveIntoJobDir } from "../download-completion";
 import { correctAudioLanguage } from "../audio-language";
 import {
@@ -35,8 +35,8 @@ import {
   recoverInterruptedDownloads,
   runtime,
   sanitizeProgressUpdate,
+  triggerQueueRecovery,
 } from "./recovery";
-import { scheduleQueueRecovery } from "./supervisor";
 
 export async function processDownload(downloadId: string): Promise<void> {
   assertWritesEnabled();
@@ -45,7 +45,7 @@ export async function processDownload(downloadId: string): Promise<void> {
   try {
     await work;
   } catch (error) {
-    if (runtime.pendingFailures.size) scheduleQueueRecovery();
+    if (runtime.pendingFailures.size) triggerQueueRecovery();
     throw error;
   } finally {
     runtime.directWork.delete(work);
@@ -293,7 +293,7 @@ export async function processOwnedDownload(
         extension = ".mkv";
       } else if (extension.toLowerCase() === ".mkv" && stagedSubtitles.length > 0) {
         const muxedPath = path.join(tempJobDir, `.${filename}.submux.mkv`);
-        const { muxSubtitlesIntoMkv } = await import("../ffmpeg");
+        const { muxSubtitlesIntoMkv } = await import("@/transports/ffmpeg");
         const muxed = await muxSubtitlesIntoMkv(
           stagedPath,
           muxedPath,

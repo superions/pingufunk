@@ -86,7 +86,7 @@ RUN cp /etc/apk/keys/* /tmp/media-package-keys/ \
     && rm -r /tmp/media-package-keys \
     && rm -rf /var/cache/apk/*
 
-COPY src/server/ytdlp-release.json /tmp/ytdlp-release.json
+COPY src/lib/ytdlp-release.json /tmp/ytdlp-release.json
 
 # Select the standalone musl binary for the image's architecture.
 RUN case "$(apk --print-arch)" in \

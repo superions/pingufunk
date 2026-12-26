@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import { bindOwnedProcessAbort } from "@/lib/owned-process";
-import { getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/server/ytdlp-binary";
+import { getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import { youtubeInput, type YoutubeInput } from "@/lib/youtube-catalogue";
 
 export class YoutubeMetadataError extends Error {

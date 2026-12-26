@@ -6,7 +6,7 @@ import { resolutionBucket, selectRenditions } from "@/lib/rendition-quality";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { sanitizeProgressUpdate } from "@/server/download-manager";
-import { downloadFile } from "@/server/download-transfer";
+import { downloadFile } from "@/transports/download-transfer";
 import type { ApiResultItem } from "@/types";
 
 afterEach(() => {

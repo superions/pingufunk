@@ -35,7 +35,7 @@ const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, stat, getSetting
   })
 );
 vi.mock("child_process", () => ({ spawn }));
-vi.mock("./ffmpeg", () => ({
+vi.mock("@/transports/ffmpeg", () => ({
   ensureFfmpegExists: vi.fn(async () => true),
   getFfmpegPath: () => "/fixture/ffmpeg",
   mergeVideoAudio,

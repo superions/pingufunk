@@ -4,7 +4,7 @@ import { isStreamingUrl } from "@/lib/stream-url";
 import { youtubeWatchUrl, rejectUntypedYoutubeUrl } from "@/lib/youtube-source";
 import { readPersistedJobSpec, type JobSpec } from "@/lib/job-spec";
 import { safeFileExtension } from "@/lib/download-paths";
-import { SourceDownloadError } from "@/server/download-failure";
+import { SourceDownloadError } from "@/lib/download-failure";
 import type {
   SourceDownloadAdapter,
   SourceDownloadArtifact,

@@ -13,6 +13,7 @@ import {
   youtubeTitleKey,
 } from "@/lib/youtube-mapping";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import {
   readYoutubeCatalogueIndex,
   assertYoutubeCatalogueRevision,
@@ -54,7 +55,7 @@ export function youtubeMappingRevision(
 export async function boundYoutubeItems(
   index: Index,
   mapping: YoutubeMapping,
-  budget: HttpRequestBudget,
+  budget: RequestBudgetLike,
   show?: TvdbData
 ): Promise<ApiResultItem[]> {
   if (

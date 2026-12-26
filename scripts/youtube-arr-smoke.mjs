@@ -78,7 +78,7 @@ try {
     'if(Number(process.versions.node.split(".")[0])!==24)process.exit(1)',
   ]);
   // Real packaged tools; all subsequent media and extractor inputs are synthetic.
-  const toolVersion = JSON.parse(readFileSync("src/server/ytdlp-release.json", "utf8")).version;
+  const toolVersion = JSON.parse(readFileSync("src/lib/ytdlp-release.json", "utf8")).version;
   if (docker(["exec", controller, "/app/ytdlp/yt-dlp", "--version"]) !== toolVersion)
     fail("packaged extractor revision mismatch");
   // No usable extractor or network URL: qualify bundled EJS and selected Node

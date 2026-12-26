@@ -68,7 +68,7 @@ export async function correctAudioLanguage(
     lease.checkTransfer();
     temporary = await fs.mkdtemp(path.join(jobDirectory, ".audio-language-"));
     const output = path.join(temporary, "media" + path.extname(file));
-    const { correctGermanAudioTag } = await import("./ffmpeg");
+    const { correctGermanAudioTag } = await import("@/transports/ffmpeg");
     await correctGermanAudioTag(file, output, signal);
     lease.checkTransfer();
     if (signal.aborted) return;

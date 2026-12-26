@@ -11,18 +11,9 @@ import {
   type MediathekProgrammeMatch,
 } from "./mediathek-programme";
 
-export type JobTransport = "mp4" | "hls" | "youtube";
+import type { JobProgrammeBinding, JobSpec, JobTransport } from "@/types/provider";
 
-export type JobProgrammeBinding = MediathekProgrammeMatch & {
-  /** Stable hash of the admitted rendition URL for programme revalidation. */
-  renditionIdentity?: string;
-  /** Admitted source duration in seconds (optional; checked when present). */
-  sourceDurationSeconds?: number;
-  /** Admitted metadata total duration in seconds (optional; checked when present). */
-  metadataDurationSeconds?: number;
-  /** Admitted tolerance percentage (optional). */
-  tolerancePercent?: number;
-};
+export type { JobProgrammeBinding, JobSpec, JobTransport };
 
 const programmeBindingSchema = z.union([
   mediathekProgrammeIdentitySchema.extend({
@@ -70,8 +61,6 @@ export const jobSpecSchema = z
       });
     }
   });
-
-export type JobSpec = z.infer<typeof jobSpecSchema>;
 
 export class JobSpecError extends Error {
   constructor(message = "Invalid job specification") {

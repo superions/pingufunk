@@ -1,9 +1,9 @@
 import path from "node:path";
 import { isStreamingUrl } from "@/lib/stream-url";
 import { safeFileExtension } from "@/lib/download-paths";
-import { downloadFile } from "@/server/download-transfer";
-import { paceDownloadBytes } from "@/server/bandwidth-pacer";
-import { SourceDownloadError, transferFailureMessage } from "@/server/download-failure";
+import { downloadFile } from "./download-transfer";
+import { paceDownloadBytes } from "@/lib/bandwidth-pacer";
+import { SourceDownloadError, transferFailureMessage } from "@/lib/download-failure";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
 /** Direct HTTP MP4 transport with an independent FIFO worker lane. */

@@ -8,11 +8,11 @@ import { describeError, logger } from "@/lib/logger";
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { getStoredEnrichment } from "@/sources/enrichment-store";
 import type { MkvContainerMetadata } from "@/types/provider";
-import { paceDownloadBytes } from "./bandwidth-pacer";
-import { downloadFile } from "./download-transfer";
-import type { ConversionResult } from "./ffmpeg";
-import type { SecondaryAudioInput } from "./ffmpeg-args";
-import type { StagedSubtitleTrack } from "./subtitles";
+import { paceDownloadBytes } from "@/lib/bandwidth-pacer";
+import { downloadFile } from "@/transports/download-transfer";
+import type { ConversionResult } from "@/transports/ffmpeg";
+import type { SecondaryAudioInput } from "@/transports/ffmpeg-args";
+import type { StagedSubtitleTrack } from "@/types/provider";
 
 const SECONDARY_MP4_TIMEOUT_MS = 120_000;
 
@@ -158,7 +158,7 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
   signal: AbortSignal;
   isCancelled: () => boolean;
 }): Promise<ConversionResult> {
-  const { convertMp4ToMkv } = await import("./ffmpeg");
+  const { convertMp4ToMkv } = await import("@/transports/ffmpeg");
   const secondaryAudio = await stageSecondaryMp4Audio(
     options.downloadUrl,
     options.stagingDir,

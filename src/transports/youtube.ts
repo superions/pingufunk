@@ -3,9 +3,9 @@ import * as fs from "node:fs/promises";
 import { resolveYoutubeMedia } from "@/sources/youtube/resolve";
 import { youtubeSourceReferenceSchema } from "@/lib/youtube-source";
 import { assertNewOutputPath } from "@/lib/download-paths";
-import { SourceDownloadError, transferFailureMessage } from "@/server/download-failure";
-import { downloadFile } from "@/server/download-transfer";
-import { paceDownloadBytes } from "@/server/bandwidth-pacer";
+import { SourceDownloadError, transferFailureMessage } from "@/lib/download-failure";
+import { downloadFile } from "./download-transfer";
+import { paceDownloadBytes } from "@/lib/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
 /** YouTube dual-stream transport and local FFmpeg mux. */
@@ -13,7 +13,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
   async transfer(value, context) {
     const source = youtubeSourceReferenceSchema.parse(value);
     context.signal.throwIfAborted();
-    const { getFfmpegPath, mergeVideoAudio } = await import("@/server/ffmpeg");
+    const { getFfmpegPath, mergeVideoAudio } = await import("./ffmpeg");
     await fs.access(getFfmpegPath());
     const resolved = await resolveYoutubeMedia(source, context.signal, source.selection);
     // VP9/AV1/Opus streams cannot be stream-copied conformantly into MP4; force lossless MKV.

@@ -6,6 +6,7 @@ import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cac
 import { getDatabaseIdentity } from "@/lib/database-identity";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import {
   mergeSonarrShow,
@@ -61,14 +62,14 @@ export class SonarrSession {
     return this.context;
   }
 
-  private assertCurrent(budget: HttpRequestBudget): void {
+  private assertCurrent(budget: RequestBudgetLike): void {
     if (this.epoch !== cacheContextEpoch() || Date.now() >= budget.deadlineAt)
       throw new SonarrUnavailableError();
   }
 
   private async cached<T>(
     identity: unknown,
-    budget: HttpRequestBudget,
+    budget: RequestBudgetLike,
     load: () => Promise<T>
   ): Promise<T> {
     this.assertCurrent(budget);
@@ -114,7 +115,7 @@ export class SonarrSession {
     }
   }
 
-  async inventory(budget: HttpRequestBudget, refresh = false): Promise<SonarrSeriesMetadata[]> {
+  async inventory(budget: RequestBudgetLike, refresh = false): Promise<SonarrSeriesMetadata[]> {
     if (refresh) metadata.delete(metadataCacheKey("sonarr", "inventory", this.context));
     return this.cached("inventory", budget, async () =>
       parseSonarrSeries(await this.client("api/v3/series", undefined, { requestBudget: budget }))
@@ -123,7 +124,7 @@ export class SonarrSession {
 
   async show(
     tvdbId: number,
-    budget = new HttpRequestBudget(),
+    budget: RequestBudgetLike = new HttpRequestBudget(),
     refresh = false
   ): Promise<SonarrShow | null> {
     if (!Number.isSafeInteger(tvdbId) || tvdbId < 1 || tvdbId > 2_147_483_647)
@@ -146,7 +147,7 @@ export class SonarrSession {
 
   async episodes(
     series: SonarrSeriesMetadata,
-    budget: HttpRequestBudget,
+    budget: RequestBudgetLike,
     refresh = false
   ): Promise<SonarrShow> {
     // Only accept a series verified by this instance, not a caller-supplied local ID.

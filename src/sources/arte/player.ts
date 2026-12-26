@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { fetchWithRetry, type HttpRequestBudget } from "@/lib/fetch-retry";
+import { fetchWithRetry } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import {
   sourceInstant,
@@ -64,7 +65,7 @@ function extractCoordinates(title: string): string | null {
 export async function resolveArteSeriesEditions(
   items: ApiResultItem[],
   show: TvdbData,
-  budget: HttpRequestBudget
+  budget: RequestBudgetLike
 ): Promise<ApiResultItem[] | null> {
   if (!Number.isSafeInteger(show.id) || show.id <= 0) return null;
   const groups = new Map<string, ApiResultItem[]>();

@@ -1,5 +1,15 @@
-import type { RenditionSelector } from "@/lib/rendition-selector";
-import type { SourceAudioEvidence, SourceAudioTrack, SourceSubtitleTrack } from "./source-media";
+import type {
+  ContentDates,
+  MediathekProgrammeBinding,
+  MediathekProgrammeMatch,
+  RenditionSelector,
+  SourceAudioEvidence,
+  SourceAudioTrack,
+  SourceAvailability,
+  SourceSubtitleTrack,
+  YoutubeSourceIdentity,
+  YoutubeSourceReference,
+} from "./source-media";
 // Mediathek API Types
 /** Server-authored NZBs selected by rendition; clients treat the payload as opaque. */
 export type UiNzbDownloads = Partial<Record<RenditionSelector, string>>;
@@ -45,8 +55,8 @@ export interface ApiResultItem {
   /** Shipped catalogue-update timestamp; preserved for IDs/pubDate, never an aired date or film year. */
   filmlisteTimestamp: number;
   /** Transient validated adapter facts; never accepted wholesale from a catalogue response. */
-  contentDates?: import("@/lib/content-dates").ContentDates;
-  sourceAvailability?: import("@/lib/content-dates").SourceAvailability;
+  contentDates?: ContentDates;
+  sourceAvailability?: SourceAvailability;
   duration: number;
   size: number;
   url_website: string;
@@ -83,11 +93,9 @@ export interface ApiResultItem {
   /** Internal stale Filmliste slot URL rewritten to a canonical live URL during enrichment. */
   resolvedFromUrl?: string;
   /** Server-bound stable source identity. No CDN URLs occupy Mediathek slots. */
-  sourceRef?:
-    | import("@/lib/youtube-source").YoutubeSourceIdentity
-    | import("@/lib/youtube-source").YoutubeSourceReference;
+  sourceRef?: YoutubeSourceIdentity | YoutubeSourceReference;
   /** At most five server-proven resolutions; a job transports one sourceRef only. */
-  sourceRenditions?: import("@/lib/youtube-source").YoutubeSourceReference[];
+  sourceRenditions?: YoutubeSourceReference[];
 }
 
 // TVDB Types
@@ -100,7 +108,7 @@ export interface TvdbData {
   /** Explicit language tag for episode titles when base metadata comes from localized TMDB de-DE. */
   episodeNameLanguage?: "de" | "default";
   /** Curated publisher-to-canonical bindings; instance coordinates still require validation. */
-  mediathekProgrammes?: import("@/lib/mediathek-programme").MediathekProgrammeBinding[];
+  mediathekProgrammes?: MediathekProgrammeBinding[];
   /** Transient provenance only; never persisted as authoritative base metadata. */
   sonarrBlockedCoordinates?: string[];
   /** Validated instance coordinates; base episode values themselves stay untouched. */
@@ -247,7 +255,7 @@ export interface MatchedEpisodeInfo {
   tvMazeId?: number | null;
   tvRageId?: number | null;
   /** Explicit Mediathek match context, separate from the untouched catalogue row. */
-  mediathekProgramme?: import("@/lib/mediathek-programme").MediathekProgrammeMatch;
+  mediathekProgramme?: MediathekProgrammeMatch;
   /** Visible explicit-search review, not permission to enqueue. */
   runtimeConflict?: boolean;
   runtimeTolerancePercent?: number;

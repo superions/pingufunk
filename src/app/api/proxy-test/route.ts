@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { describeError, logger } from "@/lib/logger";
-import { testProxy, testYtdlp } from "@/server/ytdlp-binary";
+import { testProxy, testYtdlp } from "@/lib/ytdlp-binary";
 import { writesEnabled } from "@/lib/write-gate";
 
 // POST /api/proxy-test - Test proxy connection

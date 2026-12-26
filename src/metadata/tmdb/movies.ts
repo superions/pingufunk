@@ -7,7 +7,7 @@ import {
   tvdbCache,
 } from "@/lib/cache";
 import { fetchWithRetry } from "@/lib/fetch-retry";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
@@ -24,7 +24,7 @@ import {
  */
 export async function getMovieInfoByTmdbId(
   tmdbId: number,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TmdbMovieData | null> {
   if (!tmdbId) {
     return null;
@@ -57,7 +57,7 @@ async function fetchAndCacheMovie(
   tmdbId: number,
   apiKey: string,
   cacheKey: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TmdbMovieData | null> {
   try {
     logger.info("TMDB", `Looking up movie by TMDB ID ${tmdbId}`);
@@ -236,7 +236,7 @@ async function fetchAndCacheMovieSearch(
  */
 export async function getMovieInfoByImdbId(
   imdbId: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TmdbMovieData | null> {
   if (!imdbId) {
     return null;
@@ -268,7 +268,7 @@ async function fetchAndCacheMovieByImdbId(
   imdbId: string,
   apiKey: string,
   cacheKey: string,
-  budget?: HttpRequestBudget
+  budget?: RequestBudgetLike
 ): Promise<TmdbMovieData | null> {
   try {
     logger.info("TMDB", `Looking up movie by IMDB ID ${imdbId}`);

@@ -3,6 +3,7 @@ import { describeError, logger } from "@/lib/logger";
 import type { LanguagePolicy } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { selectRenditions, type QualityPreference } from "@/lib/rendition-quality";
+import type { RequestBudgetLike } from "@/types/budget";
 import type { ApiResultItem, MatchedEpisodeInfo } from "@/types";
 import { sourceModules } from "./modules";
 import { genericSource } from "./generic";
@@ -85,13 +86,13 @@ class EnrichmentTimeoutError extends Error {
   }
 }
 
-function isParentBudgetExhausted(budget: HttpRequestBudget | undefined): boolean {
+function isParentBudgetExhausted(budget: RequestBudgetLike | undefined): boolean {
   return budget !== undefined && (budget.remainingAttempts <= 0 || Date.now() >= budget.deadlineAt);
 }
 
 /** Derive an isolated per-item HttpRequestBudget capped by parent deadline, or `null` if depleted. */
 function createIsolatedItemBudget(
-  parentBudget: HttpRequestBudget | undefined,
+  parentBudget: RequestBudgetLike | undefined,
   attempts: number,
   timeoutMs: number
 ) {
@@ -209,7 +210,7 @@ async function tryGenericFallback(
   item: ApiResultItem,
   url: string,
   sourceModule: SourceModule["id"],
-  budget: HttpRequestBudget | undefined,
+  budget: RequestBudgetLike | undefined,
   timeoutMs: number,
   signal?: AbortSignal
 ): Promise<ApiResultItem[] | null> {
@@ -251,7 +252,7 @@ type EnrichmentQueueEntry = {
 
 async function enrichQueueEntry(
   { item, url, hash, mod }: EnrichmentQueueEntry,
-  budget: HttpRequestBudget | undefined,
+  budget: RequestBudgetLike | undefined,
   options: BatchEnrichmentOptions | undefined
 ): Promise<ApiResultItem[]> {
   const needsYoutubePermit = mod.id === "youtube";
@@ -323,7 +324,7 @@ async function enrichQueueEntry(
  */
 export async function enrichSourceAudio(
   items: ApiResultItem[],
-  budget?: HttpRequestBudget,
+  budget?: RequestBudgetLike,
   options?: BatchEnrichmentOptions
 ): Promise<Map<ApiResultItem, ApiResultItem[]>> {
   const output = new Map<ApiResultItem, ApiResultItem[]>();
@@ -389,7 +390,7 @@ export async function enrichSourceAudio(
 /** Enrich candidate items for TV matching and apply the configured language policy. */
 export async function enrichTvCandidates(
   items: ApiResultItem[],
-  budget: HttpRequestBudget,
+  budget: RequestBudgetLike,
   policy: LanguagePolicy,
   _quality?: QualityPreference,
   _hlsEnabled?: boolean
@@ -404,7 +405,7 @@ export async function enrichTvCandidates(
 /** Enrich matched TV episodes and filter by language policy + eligible renditions. */
 export async function enrichTvMatches(
   matches: MatchedEpisodeInfo[],
-  budget: HttpRequestBudget,
+  budget: RequestBudgetLike,
   policy: LanguagePolicy,
   quality: QualityPreference,
   hlsEnabled: boolean,

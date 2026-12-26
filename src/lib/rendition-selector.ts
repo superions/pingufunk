@@ -1,3 +1,7 @@
+import type { RenditionSelector } from "@/types/source-media";
+
+export type { RenditionSelector };
+
 /** Existing slots remain valid; measured selectors keep every concrete resolution distinct. */
 export const RENDITION_SELECTORS = [
   "hd",
@@ -8,5 +12,4 @@ export const RENDITION_SELECTORS = [
   "720p",
   "576p",
   "480p",
-] as const;
-export type RenditionSelector = (typeof RENDITION_SELECTORS)[number];
+] as const satisfies readonly RenditionSelector[];

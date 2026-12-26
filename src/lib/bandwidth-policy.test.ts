@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TokenBucketPacer } from "@/server/bandwidth-pacer";
+import { TokenBucketPacer } from "./bandwidth-pacer";
 import {
   computeHlsPerSlotLimitKbps,
   isWithinScheduleWindow,

@@ -1,5 +1,5 @@
 import * as fs from "node:fs/promises";
-import { SourceDownloadError } from "./download-failure";
+import { SourceDownloadError } from "@/lib/download-failure";
 
 /** Minimum free disk headroom required before starting any transfer (512 MiB). */
 export const MIN_FREE_DISK_BYTES = 512 * 1024 * 1024;

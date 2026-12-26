@@ -1,3 +1,12 @@
+import type { RequestBudgetLike } from "./budget";
+import type { ApiResultItem, TvdbData } from "./index";
+import type {
+  ContentDates,
+  MediathekProgrammeMatch,
+  SourceAvailability,
+  YoutubeSourceReference,
+} from "./source-media";
+
 /**
  * Content Provider Types
  *
@@ -27,8 +36,8 @@ export interface ProviderContentItem {
   description: string;
   /** Legacy provider sort/ID timestamp; not authoritative availability or film production year. */
   timestamp: number;
-  contentDates?: import("@/lib/content-dates").ContentDates;
-  sourceAvailability?: import("@/lib/content-dates").SourceAvailability;
+  contentDates?: ContentDates;
+  sourceAvailability?: SourceAvailability;
   /** Explicit production-year metadata only; never derived from timestamp. */
   productionYear?: number;
   /** Duration in seconds */
@@ -45,10 +54,10 @@ export interface ProviderContentItem {
   /** Optional subtitle resource; never proof of the video's audio language. */
   subtitleUrl?: string;
   /** Trusted adapter facts remain bound to their exact rendition, never a slot label. */
-  sourceAudioEvidence?: import("@/types").ApiResultItem["sourceAudioEvidence"];
-  sourceVideoDimensions?: import("@/types").ApiResultItem["sourceVideoDimensions"];
-  sourceRef?: import("@/types").ApiResultItem["sourceRef"];
-  sourceRenditions?: import("@/types").ApiResultItem["sourceRenditions"];
+  sourceAudioEvidence?: ApiResultItem["sourceAudioEvidence"];
+  sourceVideoDimensions?: ApiResultItem["sourceVideoDimensions"];
+  sourceRef?: ApiResultItem["sourceRef"];
+  sourceRenditions?: ApiResultItem["sourceRenditions"];
   /** URL to the website page for this content */
   websiteUrl: string;
   /** Available video URLs by quality */
@@ -71,7 +80,7 @@ export interface ProviderVideoUrls {
  * Search query parameters for providers
  */
 export interface ProviderSearchQuery {
-  requestBudget?: import("@/lib/fetch-retry").HttpRequestBudget;
+  requestBudget?: RequestBudgetLike;
   deadlineAt?: number;
   /** Search text */
   query: string;
@@ -201,9 +210,9 @@ export interface ContentSearchOptions {
   future?: boolean;
   offset?: number;
   deadlineAt?: number;
-  requestBudget?: import("@/lib/fetch-retry").HttpRequestBudget;
+  requestBudget?: RequestBudgetLike;
   /** Verified metadata owner; shared-topic ARTE editions are resolved before language selection. */
-  arteSeries?: import("@/types").TvdbData;
+  arteSeries?: TvdbData;
   /** Internal catalogue owner must resolve verified editions before final selection. */
   deferLanguageSelection?: boolean;
   /** Supplemental RSS owners may bound raw pages to protect the shared primary budget. */
@@ -213,7 +222,7 @@ export interface ContentSearchOptions {
 export type SearchProviderId = "mediathekview" | "orf" | "srf" | "youtube";
 
 export interface ContentSearchWindow {
-  items: import("@/types").ApiResultItem[];
+  items: ApiResultItem[];
   /** Successful bounded retrieval is not a claim that the complete catalogue was searched. */
   coverage: {
     complete: boolean;
@@ -233,7 +242,7 @@ export interface ContentSearchAdapter {
   readonly cacheSettingKeys: readonly string[];
   readonly providerIds: readonly SearchProviderId[];
   readonly rssWindowAttempts: number;
-  providerForItem(item: import("@/types").ApiResultItem): SearchProviderId;
+  providerForItem(item: ApiResultItem): SearchProviderId;
   searchWindow(
     queries: ContentQueryField[],
     size: number,
@@ -245,8 +254,37 @@ export interface ContentSearchAdapter {
 
 /** Existing persisted jobs have a Mediathek URL, not an inferred YouTube extractor target. */
 export type SourceDownloadReference =
-  | { family: "mediathek" | "hls"; url: string }
-  | import("@/lib/youtube-source").YoutubeSourceReference;
+  { family: "mediathek" | "hls"; url: string } | YoutubeSourceReference;
+
+export type JobTransport = "mp4" | "hls" | "youtube";
+
+export type JobProgrammeBinding = MediathekProgrammeMatch & {
+  /** Stable hash of the admitted rendition URL for programme revalidation. */
+  renditionIdentity?: string;
+  /** Admitted source duration in seconds (optional; checked when present). */
+  sourceDurationSeconds?: number;
+  /** Admitted metadata total duration in seconds (optional; checked when present). */
+  metadataDurationSeconds?: number;
+  /** Admitted tolerance percentage (optional). */
+  tolerancePercent?: number;
+};
+
+export interface JobSpec {
+  schema: "job_spec_v1";
+  transport: JobTransport;
+  audioLanguage?: string | null;
+  youtubeRef?: YoutubeSourceReference;
+  programmeBinding?: JobProgrammeBinding;
+}
+
+/** Staged local SRT subtitle track ready for FFmpeg MKV muxing or MP4 sidecar delivery. */
+export interface StagedSubtitleTrack {
+  path: string;
+  language: string;
+  hearingImpaired: boolean;
+  forced: boolean;
+  label?: string;
+}
 
 /** Lossless container tags written in the same `-c copy` FFmpeg pass. */
 export interface MkvContainerMetadata {
@@ -262,7 +300,7 @@ export interface SourceDownloadContext {
   filename: string;
   /** Read once when needed: streams before transfer, direct files before postprocessing. */
   getContainer: () => Promise<"mkv" | "mp4">;
-  expectations: import("@/lib/job-spec").JobSpec | null;
+  expectations: JobSpec | null;
   mkvMetadata?: MkvContainerMetadata;
   signal: AbortSignal;
   onProgress: (

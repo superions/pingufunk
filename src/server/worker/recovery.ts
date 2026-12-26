@@ -18,6 +18,15 @@ import { acquireWorkerLease, type WorkerLease } from "../worker-lease";
 
 export const runtime = getDownloadWorkerState();
 
+/** Register the supervisor's delayed recovery scheduler to keep job-runner acyclic. */
+export function registerQueueRecoveryScheduler(scheduler: () => void): void {
+  runtime.scheduleQueueRecovery = scheduler;
+}
+
+export function triggerQueueRecovery(): void {
+  runtime.scheduleQueueRecovery?.();
+}
+
 export async function getDownloadTempPath(): Promise<string> {
   const basePath = await getDownloadBasePath();
   return process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete");

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fetchWithRetry } from "@/lib/fetch-retry";
-import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { describeError, logger } from "@/lib/logger";
 import {
@@ -79,7 +79,7 @@ export async function findProgrammeIdentity(
   query: string,
   kind: "series" | "movie",
   year: number | null,
-  budget: HttpRequestBudget,
+  budget: RequestBudgetLike,
   titleKey: (title: string) => string
 ): Promise<{ available: boolean; ambiguous: boolean; targetId: number | null }> {
   const apiKey = await getApiKey();
