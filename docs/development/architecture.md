@@ -1,0 +1,197 @@
+# Pingufunk Architektur & Domänen-Invarianten
+
+Pingufunk ist ein eigenständiger Mediathek-Indexer und Downloader für Sonarr,
+Radarr und Prowlarr. Das System folgt einer streng gerichteten
+**4-Säulen-Architektur** nach KISS:
+
+- **Pingufunk** verantwortet **Suche, Metadaten-/Quellen-Anreicherung und Download**.
+- **Sonarr, Radarr und Prowlarr** bleiben alleinige _Source of Truth_ für
+  Bibliotheksbesitz, Überwachung, Qualitätsprofile und Import.
+
+---
+
+## 1. Die 4 Säulen & der zyklenfreie 15-Schichten-DAG
+
+Die historische Schatten-Schicht `src/services/` ist endgültig aufgelöst.
+`scripts/tooling/verify-architecture-boundaries.mjs` (`architecture.guard` in
+`./scripts/pf check` und CI) erzwingt positive `ALLOWED_TARGETS` für alle 15
+Nicht-`app`-Schichten bei **0 Pfad-Ausnahmen** sowie vollständige Schicht- und
+Datei-Zyklenfreiheit per DFS.
+
+```mermaid
+flowchart TD
+  types["types (Basis-Typen)"]
+  lib["lib (Node-freie Verträge, DB, Logger, Auth, Env)"]
+
+  subgraph P1["Säule 1: Metadaten"]
+    metadata["metadata (TVDB, TMDB, shows.json, Arr-Fassade)"]
+  end
+
+  subgraph P2["Säule 2: Bestand"]
+    inventory["inventory (Read-Only Arr-Snapshots & Clients)"]
+  end
+
+  subgraph P3["Säule 3: Katalog & Quellen"]
+    catalogue["catalogue (Filmliste-Parser, Sync, SQLite/PG Stores)"]
+    sources["sources (7 Sendermodule hinter registry.ts + SourceEnrichment)"]
+  end
+
+  subgraph P4["Säule 4: Matching, Protokoll, Downloads & Transport"]
+    matching["matching (Lineare Pipeline, Rulesets, Match-Debugger)"]
+    orchestration["orchestration (Suche, RSS, Availability, YouTube)"]
+    transports["transports (MP4, HLS, YouTube, FFmpeg, Retry/Resume)"]
+    server["server (Worker-Lease, Supervisor, Job-Runner, Subtitles, Retention)"]
+    downloads["downloads (Queue, History, Kategorien, Job-Diagnose)"]
+    protocol["protocol (Newznab-XML, NZB-Token, SABnzbd-API)"]
+  end
+
+  subgraph UI["Desktop-UI-Schichten"]
+    contexts["contexts"]
+    hooks["hooks"]
+    components["components"]
+  end
+
+  app["app (Next.js App Router: UI-Seiten & 32 API-Routen)"]
+
+  lib --> types
+  metadata --> lib
+  catalogue --> lib
+  inventory --> metadata
+  sources --> metadata
+  matching --> metadata
+  matching --> catalogue
+  matching --> inventory
+  matching --> sources
+  orchestration --> matching
+  transports --> sources
+  server --> orchestration
+  server --> transports
+  downloads --> orchestration
+  downloads --> server
+  protocol --> orchestration
+  protocol --> downloads
+  contexts --> lib
+  hooks --> contexts
+  components --> hooks
+  app --> protocol
+  app --> server
+  app --> components
+```
+
+### Schichten-Kapselung
+
+- Private Sendermodul-Ordner (`src/sources/{ard,zdf,arte,srf,orf,youtube,generic}/*`)
+  dürfen außerhalb von `src/sources/**` niemals direkt importiert werden — der
+  einzige Einstieg ist `src/sources/registry.ts` (samt `enrichment-store.ts`,
+  `enrichment-renditions.ts`, `facts-hydration.ts`, `batch-enrichment.ts`,
+  `canary.ts`, `types.ts`).
+- Client-sichere Shared-Module (`src/lib/{env,errors,api-client,settings-schema,notification-format-meta}.ts`,
+  `src/sources/types.ts`) enthalten strikt **0** Node-Builtins, Server-Logger
+  oder Dateisystem-Imports.
+
+---
+
+## 2. Zentrale Datenflüsse
+
+### A. Newznab-Suche → Lineares Matching → Demand-Enrichment
+
+```mermaid
+sequenceDiagram
+  participant Arr as "Sonarr / Radarr / Prowlarr"
+  participant Proto as "protocol/newznab"
+  participant Meta as "metadata & inventory"
+  participant Cat as "catalogue & sources"
+  participant Match as "matching/pipeline"
+  participant Enrich as "SourceEnrichment + Worker"
+
+  Arr->>Proto: "GET /api/newznab?t=tvsearch|movie|search"
+  Proto->>Meta: "Kanonische Serien-/Film-Metadaten + Arr-Snapshot"
+  Proto->>Cat: "Lokale Suche in CatalogueStore (+ optional SRF/YouTube)"
+  Cat-->>Proto: "Kandidaten mit warmen SourceEnrichment-Fakten"
+  Proto->>Match: "Stufe 1 Bindings -> Stufe 2 Kanonisch -> Stufe 3 Rulesets -> Stufe 4 Roh"
+  Match->>Enrich: "Begrenzte Live-Anreicherung + Hintergrund-Demand-Queue"
+  Enrich-->>Match: "Verifizierte Sprache, Auflösung, Fassungsflags"
+  Match-->>Proto: "Gefilterte Releases nach LanguagePolicy"
+  Proto-->>Arr: "Newznab XML mit zustandslosem t=get Token"
+```
+
+### B. SABnzbd-Enqueue → `WorkerLease` → Transport → Atomarer Abschluss
+
+```mermaid
+sequenceDiagram
+  participant Client as "Sonarr / Radarr / Web-UI"
+  participant Sab as "protocol/sab-api & downloads"
+  participant Lease as "server/worker-lease"
+  participant Runner as "server/worker/job-runner"
+  participant Trans as "transports (mp4/hls/youtube)"
+  participant Post as "Postprocessing & Completion"
+
+  Client->>Sab: "POST /api?mode=addfile|addurl (oder /api/downloads)"
+  Sab->>Sab: "JobSpec (job_spec_v1) + EnqueueIntent atomar speichern"
+  Lease->>Runner: "Exklusiver DB-Lease aktiv -> Slot in Transport-Lane starten"
+  Runner->>Trans: "Disk-Space-Guard -> Transfer mit Retry/Resume & Bandwidth-Pacer"
+  Trans-->>Runner: "Geprüftes Staging-Artefakt (kein Symlink, > 0 Bytes)"
+  Runner->>Post: "Optional MKV-Remux, deutsches Audio-Tagging, SRT-Untertitel, Dual-Audio"
+  Post->>Post: "Atomarer Move in Zielordner -> DB-Status completed unter Lease"
+```
+
+### C. Hintergrund-Syncs & Wartungsschleifen
+
+```mermaid
+flowchart LR
+  Boot["instrumentation.ts (nur bei WRITES_ENABLED=1 & BOOT_QUEUE=1)"]
+  CatLoop["Katalog-Sync: Filmliste-akt täglich + diff stündlich"]
+  InvLoop["Arr-Inventory-Sync: Read-Only Snapshot (Default 15 Min)"]
+  EnrichLoop["Demand-Enrichment-Worker: fehlende Arr-Titel vorwärmen"]
+  ExpiryLoop["Unabhängiges 60-Min-Intervall: Ablauf-Benachrichtigungen"]
+  RetLoop["6-Stunden-Scheduler: DB-only History-Retention"]
+  YTL["Optionaler YouTube-Registry-Refresh"]
+
+  Boot --> CatLoop
+  Boot --> InvLoop
+  Boot --> EnrichLoop
+  Boot --> ExpiryLoop
+  Boot --> RetLoop
+  Boot --> YTL
+```
+
+Bei einem Teilfehler während des Server-Starts rollt `src/instrumentation.ts`
+bereits gestartete Subsysteme deterministisch in umgekehrter Reihenfolge zurück.
+
+---
+
+## 3. Domänen-Glossar & Invarianten-Katalog
+
+| Begriff / Invariante                  | Owner                                                                         | Verbindliche Garantie                                                                                                                                                                                                          |
+| ------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`JobSpec` (`job_spec_v1`)**         | `src/lib/job-spec.ts`                                                         | Flache, typisierte Transfer-Spezifikation (`transport`, `audioLanguage`, `youtubeRef`, `programmeBinding`). Ein Lese-Adapter erhält historische Queue-/History-Zeilen.                                                         |
+| **`WorkerLease`**                     | `src/server/worker-lease.ts`                                                  | Exklusiver DB-Lease mit Heartbeat und Sicherheitsmarge; verhindert parallele Doppelverarbeitung durch zwei Prozesse.                                                                                                           |
+| **`WriteGate`**                       | `src/lib/write-gate.ts`                                                       | `PINGUFUNK_WRITES_ENABLED=0` erzwingt strikten Lesemodus ohne DB-Schreibzugriffe, Hintergrund-Syncs oder Worker-Boot.                                                                                                          |
+| **`EnqueueIntent`**                   | `src/downloads/enqueue-intent.ts`                                             | Idempotente Enqueue-Quittungen (`X-Pingufunk-Enqueue-Key`) gegen Doppel-Einreihungen bei Client-Retries.                                                                                                                       |
+| **`SourceEnrichment`**                | `src/sources/enrichment-store.ts`                                             | Persistenter Quellen-Cache (Sprache, Auflösung, Fassungen, `availableUntil`, `resolvedUrl`-Alias, Negativ-Cooldown ≥ 60 s).                                                                                                    |
+| **`urlIdentityHash`**                 | `src/sources/enrichment-store.ts`                                             | Stabile URL-Identität ohne kurzlebige Query-Tokens; Grundlage für Cache-Treffer und Multi-Slot-Deduplizierung.                                                                                                                 |
+| **`HttpRequestBudget`**               | `src/types/budget.ts`                                                         | Begrenzt externe HTTP-Abrufe und Laufzeit pro Suche/RSS-Lauf, damit Teilausfälle keine HTTP-503-Kaskaden auslösen.                                                                                                             |
+| **`DecisionDiagnostics`**             | `src/lib/decision-diagnostics-runtime.ts`                                     | Kompakte Entscheidungs- und Ablehnungsbilanz pro Suche für Live-Aktivität (`/logs`) und Dry-Run-Match-Debugger.                                                                                                                |
+| **Fail-Closed-Sprachpolitik**         | `src/lib/language-policy.ts`                                                  | `GERMAN` wird ausschließlich bei belastbarem Sprachnachweis vergeben. OV, OmU, AD, Gebärdensprache und Klare Sprache sind standardmäßig aus und niemals über Titelwort-Blacklists versteckt.                                   |
+| **Bestandsparität (`match_blocked`)** | `src/orchestration/{availability,episode-availability,movie-availability}.ts` | `/shows` nutzt dieselbe Matching-/Sequel-/Laufzeit-Logik wie Newznab. Blockierte Treffer melden den exakten Grund (`topic_mismatch`, `year_conflict`, `runtime_mismatch`, `runtime_missing`) und verfälschen kein Ablaufdatum. |
+| **Process Singleton & DB-Identität**  | `src/lib/{process-singleton,database-identity}.ts`                            | Next.js-Chunk-übergreifende Singletons liegen über `globalThis` und setzen sich bei Wechsel der DB-Identität automatisch zurück.                                                                                               |
+| **Einheitlicher API-Vertrag**         | `src/lib/{errors,api-handler,api-client}.ts`                                  | `PingufunkError` (mit `code`, `httpStatus`, `safeMessage`), `withApiHandler` (CSRF, Write-Gate, Fehler-Redaktion) und clientseitiges `apiFetch` / `apiFetchResponse`.                                                          |
+| **Server-/Client-Grenze**             | `next.config.ts`, `src/proxy.ts`                                              | Secrets, DB-Zugriffe und Identitätsentscheidungen bleiben strikt serverseitig; 4 HTTP-Security-Header + Origin/Host-CSRF-Guard schützen alle Browser-Routen.                                                                   |
+
+---
+
+## 4. Laufzeit- & Plattform-Stack
+
+- **Runtime & Paketmanager:** Node.js 26 LTS (`.node-version`), Yarn `4.19.0`
+  (im Repository gepinnt), zentraler CLI-Wrapper `./scripts/pf`.
+- **Web & UI:** Next.js `16.5` (App Router, Standalone-Ausgabe, React Compiler
+  `reactCompiler: true`), React `19.3`, Tailwind CSS `4.3` (CSS-first),
+  desktop-zentrierte UI.
+- **Persistenz:** Prisma `7.10.1` (`prisma-client`, Rust-frei) über
+  `scripts/create-prisma-client.mjs` mit `@prisma/adapter-pg` (PostgreSQL 18)
+  und `@prisma/adapter-better-sqlite3` (SQLite) sowie separatem
+  `catalogue.sqlite` via `node:sqlite`.
+- **Qualität & Tests:** TypeScript `7` (`tsgo`), Oxlint (`--deny-warnings`) +
+  `oxlint-tsgolint`, Knip `6` (`exports` & `types`), Prettier `3.10`,
+  Vitest `5` (5 Projekte inkl. `unit-ui` unter `happy-dom` und V8-Coverage)
+  sowie Domänen-Test-Matrix unter `test-matrix/`.

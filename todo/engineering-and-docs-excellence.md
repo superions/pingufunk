@@ -1753,7 +1753,7 @@ dauerhaft abgesichert.
       Pfad, da Prettier-Default `docs/` nicht einschließt!),
       `./scripts/pf test --suite ci.workflows --strict`.
 
-- [ ] **E6.3 — Kern-Entwicklungsdokumentation (`docs/README.md`, `architecture.md`, `providers.md`, `decisions.md`).**
+- [x] **E6.3 — Kern-Entwicklungsdokumentation (`docs/README.md`, `architecture.md`, `providers.md`, `decisions.md`).**
 
   - **Abhängigkeit:** `E2.4` (zyklenfreier DAG), `E3.3` (`SourceModule`-Capabilities),
     `E3.4` (`TRANSPORT_REGISTRY`), `E3.5` (`NOTIFICATION_FORMAT_REGISTRY`),
