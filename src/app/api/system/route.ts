@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma, databaseSizeBytes } from "@/lib/db";
+import { getPublicUrl } from "@/lib/env";
 import { getToolCapabilities, unavailableToolCapabilities } from "@/server/tool-capabilities";
 import { boundedRuntimeRead, getSchemaReadiness, runtimeState } from "@/server/runtime-readiness";
 import { getInventorySyncStatus } from "@/inventory/sync";
@@ -7,18 +8,7 @@ import { getCatalogueSyncStatus } from "@/catalogue/sync";
 import { getEnrichmentWorkerStatus } from "@/server/enrichment-worker";
 
 function sanitizedPublicUrl(): string | null {
-  const raw = process.env.PINGUFUNK_PUBLIC_URL?.trim();
-  if (!raw) return null;
-  try {
-    const parsed = new URL(raw);
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) {
-      return null;
-    }
-    const cleanPath = parsed.pathname.replace(/\/+$/, "");
-    return `${parsed.origin}${cleanPath}`;
-  } catch {
-    return null;
-  }
+  return getPublicUrl()?.href ?? null;
 }
 
 // GET /api/system - Get system information

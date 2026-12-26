@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { getShowsUrl } from "@/lib/env";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
@@ -34,8 +35,7 @@ let bundledLocalShowsPromise: Promise<Map<number, LocalShow>> | null = null;
 let lastShowsFetchTime = 0;
 const SHOWS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
-const GITHUB_SHOWS_URL =
-  process.env.SHOWS_URL ||
+const DEFAULT_GITHUB_SHOWS_URL =
   "https://raw.githubusercontent.com/superions/pingufunk/main/data/shows.json";
 
 const localShowsSchema = z
@@ -63,11 +63,12 @@ const localShowsSchema = z
 
 async function fetchShowsFromGitHub(budget?: RequestBudgetLike): Promise<LocalShow[] | null> {
   try {
-    const url = new URL(GITHUB_SHOWS_URL);
+    const showsUrl = getShowsUrl() || DEFAULT_GITHUB_SHOWS_URL;
+    const url = new URL(showsUrl);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash)
       throw new ProviderResponseError();
     const response = await fetchWithRetry(
-      GITHUB_SHOWS_URL,
+      showsUrl,
       { headers: { "User-Agent": PRODUCT_NAME } },
       { requestBudget: budget }
     );
@@ -99,7 +100,7 @@ export async function loadLocalShows(budget?: RequestBudgetLike): Promise<void> 
     let shows = await fetchShowsFromGitHub(budget);
     if (budget && Date.now() >= budget.deadlineAt) throw new ProviderResponseError();
 
-    if (!shows || !process.env.SHOWS_URL) {
+    if (!shows || !getShowsUrl()) {
       const remote = shows;
       const showsPath = path.join(process.cwd(), "data", "shows.json");
       const fileContent = await fs.readFile(showsPath, "utf-8");

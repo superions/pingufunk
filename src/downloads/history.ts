@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { getDownloadPathMapping } from "@/lib/env";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { emitQueueUpdated } from "@/lib/live-events";
 import {
@@ -108,11 +109,9 @@ async function removeJobSidecarSubtitles(
     }
     if (!safe) continue;
 
-    const mappedCandidate = process.env.DOWNLOAD_FOLDER_PATH_MAPPING
-      ? path.join(
-          process.env.DOWNLOAD_FOLDER_PATH_MAPPING,
-          path.relative(resolvedBase, candidatePath)
-        )
+    const pathMapping = getDownloadPathMapping();
+    const mappedCandidate = pathMapping
+      ? path.join(pathMapping, path.relative(resolvedBase, candidatePath))
       : candidatePath;
     const otherOwner = await prisma.download.findFirst({
       where: {
@@ -145,16 +144,14 @@ export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promi
   // both the file and history entry intact instead of deleting a neighbor.
   if (delFiles && download.filePath) {
     const localBasePath = await getDownloadBasePath();
+    const pathMapping = getDownloadPathMapping();
     const localPath = localFilePathForRemoval(
       { ...download, filePath: download.filePath },
       localBasePath,
-      process.env.DOWNLOAD_FOLDER_PATH_MAPPING
+      pathMapping
     );
-    const mappedPath = process.env.DOWNLOAD_FOLDER_PATH_MAPPING
-      ? path.join(
-          process.env.DOWNLOAD_FOLDER_PATH_MAPPING,
-          path.relative(path.resolve(localBasePath), localPath)
-        )
+    const mappedPath = pathMapping
+      ? path.join(pathMapping, path.relative(path.resolve(localBasePath), localPath))
       : localPath;
     const otherOwner = await prisma.download.findFirst({
       where: {

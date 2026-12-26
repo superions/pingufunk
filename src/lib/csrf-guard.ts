@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getPublicUrl } from "./env";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -50,10 +51,9 @@ function buildAllowedOrigins(request: NextRequest): Set<string> {
     }
   }
 
-  const publicUrl = process.env.PINGUFUNK_PUBLIC_URL?.trim();
+  const publicUrl = getPublicUrl();
   if (publicUrl) {
-    const publicOrigin = parseHttpOrigin(publicUrl);
-    if (publicOrigin) allowed.add(publicOrigin);
+    allowed.add(publicUrl.origin);
   }
 
   return allowed;

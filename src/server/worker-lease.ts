@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { databaseProvider, prisma } from "@/lib/db";
+import { isTestRuntime } from "@/lib/env";
 import { assertWritesEnabled } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
@@ -14,7 +15,7 @@ const MIN_TEST_HEARTBEAT_MS = 100;
 function resolveLeaseTimings(): { ttlMs: number; marginMs: number; heartbeatMs: number } {
   // Production runtimes always keep the fixed 30s TTL / 5s margin / 5s heartbeat.
   // Test harnesses may shorten the lease window through explicit bounded test env vars.
-  const testRuntime = process.env.NODE_ENV === "test" || process.env.VITEST === "true";
+  const testRuntime = isTestRuntime();
   const rawTtl = process.env.PINGUFUNK_WORKER_LEASE_TTL_MS;
   if (!testRuntime || !rawTtl) {
     return {

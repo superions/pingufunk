@@ -1,5 +1,6 @@
 import { lstat } from "node:fs/promises";
 import { prisma } from "@/lib/db";
+import { getDownloadPathMapping } from "@/lib/env";
 import {
   getDownloadBasePath,
   localFilePathForRemoval,
@@ -47,7 +48,7 @@ async function inspectJob(id: string): Promise<JobDiagnosis | null> {
             const file = localFilePathForRemoval(
               { ...row, filePath: row.filePath! },
               base,
-              process.env.DOWNLOAD_FOLDER_PATH_MAPPING
+              getDownloadPathMapping()
             );
             if (!(await assertLocalFileSafeForRemoval(file, base))) return false;
             const stat = await lstat(file, { bigint: true });

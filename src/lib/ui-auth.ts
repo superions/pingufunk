@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { CredentialConfigurationError, externalCredential } from "./credential-settings";
+import { getPublicUrl } from "./env";
 
 export const UI_SESSION_COOKIE_NAME = "pingufunk_ui_session";
 export const UI_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -112,8 +113,8 @@ export function isHttpsRequest(request: NextRequest): boolean {
   if (forwardedProto === "https") return true;
   if (forwardedProto === "http") return false;
   if (request.nextUrl.protocol === "https:") return true;
-  const publicUrl = process.env.PINGUFUNK_PUBLIC_URL?.trim().toLowerCase();
-  return Boolean(publicUrl?.startsWith("https://"));
+  const publicUrl = getPublicUrl();
+  return publicUrl?.protocol === "https:";
 }
 
 /** Extract a bounded client identifier for login rate limiting without trusting spoofed long strings. */

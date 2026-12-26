@@ -1,5 +1,6 @@
 import path from "node:path";
 import { prisma } from "@/lib/db";
+import { getDownloadPathMapping, getDownloadTempPath } from "@/lib/env";
 import {
   getAvailableCategories,
   getDownloadBasePath,
@@ -70,13 +71,9 @@ export async function resolveOrphanRoots(options?: OrphanScanOptions): Promise<{
   categories: string[];
 }> {
   const completeRoot = path.resolve(options?.completePath ?? (await getDownloadBasePath()));
-  const tempRoot = path.resolve(
-    options?.tempPath ?? (process.env.DOWNLOAD_TEMP_PATH || path.join(completeRoot, "incomplete"))
-  );
+  const tempRoot = path.resolve(options?.tempPath ?? getDownloadTempPath(completeRoot));
   const rawMapped =
-    options?.mappedBasePath !== undefined
-      ? options.mappedBasePath
-      : process.env.DOWNLOAD_FOLDER_PATH_MAPPING;
+    options?.mappedBasePath !== undefined ? options.mappedBasePath : getDownloadPathMapping();
   const mappedRoot = rawMapped ? path.resolve(rawMapped) : null;
 
   const baseCategories = options?.categories ?? (await getAvailableCategories());

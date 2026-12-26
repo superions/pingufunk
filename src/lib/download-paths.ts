@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import * as fs from "node:fs/promises";
 import { prisma } from "@/lib/db";
+import { getDownloadFolderPathEnv } from "@/lib/env";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { isValidDownloadCategory, parseCategoryListSetting } from "./download-path-input";
@@ -21,7 +22,7 @@ export class UnsafeDownloadPathError extends Error {}
 export async function getDownloadBasePath(): Promise<string> {
   return (
     (await getSetting("download.path")) ||
-    process.env.DOWNLOAD_FOLDER_PATH ||
+    getDownloadFolderPathEnv() ||
     path.join(process.cwd(), "downloads")
   );
 }

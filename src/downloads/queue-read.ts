@@ -1,4 +1,5 @@
 import { databaseProvider, prisma } from "@/lib/db";
+import { getDownloadPathMapping } from "@/lib/env";
 import type { Prisma } from "../../generated/sqlite/client";
 import { allDownloads, type DownloadRead } from "@/lib/download-read";
 import {
@@ -305,11 +306,7 @@ export async function getHistory(options: DownloadRead = allDownloads): Promise<
     // Sonarr scans this folder for video files
     let storagePath = "";
     if (d.filePath) {
-      storagePath = reportedStoragePath(
-        d.filePath,
-        downloadBasePath,
-        process.env.DOWNLOAD_FOLDER_PATH_MAPPING
-      );
+      storagePath = reportedStoragePath(d.filePath, downloadBasePath, getDownloadPathMapping());
     }
 
     return {

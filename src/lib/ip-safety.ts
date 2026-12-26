@@ -1,5 +1,6 @@
 import dns from "node:dns/promises";
 import net from "node:net";
+import { isVitestRuntime } from "./env";
 
 function isPrivateIpv4(ip: string): boolean {
   const parts = ip.split(".").map(Number);
@@ -142,7 +143,7 @@ function isMediaQaContainerHarness(): boolean {
  */
 function isLoopbackTestHttpUrl(url: URL): boolean {
   if (url.protocol !== "http:" || url.username !== "" || url.password !== "") return false;
-  if (process.env.VITEST === "true") {
+  if (isVitestRuntime()) {
     return url.hostname === "127.0.0.1" || url.hostname === "localhost";
   }
   return (

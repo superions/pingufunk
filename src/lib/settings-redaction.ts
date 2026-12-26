@@ -1,4 +1,4 @@
-export const CREDENTIAL_ENV: Record<string, string> = {
+export const CREDENTIAL_ENV = {
   "api.pingufunk.key": "PINGUFUNK_API_KEY",
   "api.tvdb.key": "PINGUFUNK_TVDB_KEY",
   "api.tvdb.pin": "PINGUFUNK_TVDB_PIN",
@@ -8,11 +8,13 @@ export const CREDENTIAL_ENV: Record<string, string> = {
   "api.srgssr.consumerKey": "PINGUFUNK_SRGSSR_CONSUMER_KEY",
   "api.srgssr.consumerSecret": "PINGUFUNK_SRGSSR_CONSUMER_SECRET",
   "download.proxyUrl": "PINGUFUNK_STREAMING_PROXY_URL",
-};
+} as const;
+
+export type CredentialSettingKey = keyof typeof CREDENTIAL_ENV;
 
 const MASKED_CREDENTIAL = "••••••••";
 
-export function isCredentialSettingKey(key: string): boolean {
+export function isCredentialSettingKey(key: string): key is CredentialSettingKey {
   return Object.hasOwn(CREDENTIAL_ENV, key);
 }
 

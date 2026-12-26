@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
 import type { MkvContainerMetadata, StagedSubtitleTrack } from "@/types/provider";
+import { getToolBinaryPath } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
 import { bindOwnedProcessAbort } from "@/lib/owned-process";
 import {
@@ -19,7 +20,7 @@ const FFMPEG_DIR = path.join(APP_DIR, "ffmpeg");
 const FFMPEG_PATH = path.join(FFMPEG_DIR, isWindows ? "ffmpeg.exe" : "ffmpeg");
 
 export function getFfmpegPath(): string {
-  return process.env.PINGUFUNK_FFMPEG_PATH || FFMPEG_PATH;
+  return getToolBinaryPath("ffmpeg") || FFMPEG_PATH;
 }
 
 /**

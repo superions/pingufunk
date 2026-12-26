@@ -1,7 +1,7 @@
 import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
-import { CREDENTIAL_ENV } from "./settings-redaction";
+import { CREDENTIAL_ENV, isCredentialSettingKey } from "./settings-redaction";
 import { registerRuntimeSecret } from "./logger";
 
 export class CredentialConfigurationError extends Error {
@@ -14,9 +14,8 @@ export class CredentialConfigurationError extends Error {
 export async function credentialOverride(
   key: string
 ): Promise<{ configured: boolean; value: string | null }> {
-  const name = CREDENTIAL_ENV[key];
-  if (!name) return { configured: false, value: null };
-  return externalCredential(name);
+  if (!isCredentialSettingKey(key)) return { configured: false, value: null };
+  return externalCredential(CREDENTIAL_ENV[key]);
 }
 
 /** Read an env or mounted-file credential without ever exposing the source path. */

@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { prisma, databaseProvider } from "@/lib/db";
+import { getDownloadPathMapping, getDownloadTempPath } from "@/lib/env";
 import { applySourceAdmission } from "@/lib/source-admission";
 import { serialSqliteEnqueue } from "@/lib/serial-enqueue";
 import { assertWritesEnabled } from "@/lib/write-gate";
@@ -146,7 +147,7 @@ async function cleanupJobStagingDirectory(
 ): Promise<void> {
   try {
     const basePath = await getDownloadBasePath();
-    const tempPath = process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete");
+    const tempPath = getDownloadTempPath(basePath);
     const jobDir = jobDirectoryName(title, id);
     const tempJobDir = path.join(tempPath, jobDir);
     const completeJobDir = path.join(
@@ -198,16 +199,14 @@ export async function deleteQueueItems(
     // 3. Optionally remove completed file if one already existed safely (never unlink shared files).
     if (delFiles && download.filePath) {
       const localBasePath = await getDownloadBasePath();
+      const pathMapping = getDownloadPathMapping();
       const localPath = localFilePathForRemoval(
         { ...download, filePath: download.filePath },
         localBasePath,
-        process.env.DOWNLOAD_FOLDER_PATH_MAPPING
+        pathMapping
       );
-      const mappedPath = process.env.DOWNLOAD_FOLDER_PATH_MAPPING
-        ? path.join(
-            process.env.DOWNLOAD_FOLDER_PATH_MAPPING,
-            path.relative(path.resolve(localBasePath), localPath)
-          )
+      const mappedPath = pathMapping
+        ? path.join(pathMapping, path.relative(path.resolve(localBasePath), localPath))
         : localPath;
       const otherOwner = await prisma.download.findFirst({
         where: {

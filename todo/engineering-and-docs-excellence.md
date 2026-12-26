@@ -839,7 +839,7 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
 Ziel: Env-Konfiguration, Settings, Sendermodule, Transporte und Webhook-Formate
 deklarativ, client-/server-sauber und typsicher schneiden.
 
-- [ ] **E3.1 — Node-freie zentrale Env-/Secret-Konfiguration (`src/lib/env.ts`) & `DOWNLOAD_FOLDER_PATH`-Vertrag.**
+- [x] **E3.1 — Node-freie zentrale Env-/Secret-Konfiguration (`src/lib/env.ts`) & `DOWNLOAD_FOLDER_PATH`-Vertrag.**
 
   - **Abhängigkeit:** `E1.2` (`getDatabaseIdentity`), `E1.3` (`LOG_LEVEL`/`LOG_FORMAT`).
   - **Zielowner & betroffene Dateien:**

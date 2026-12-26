@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getCatalogueStore } from "@/catalogue/store";
 import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
+import { isVitestRuntime } from "@/lib/env";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -32,7 +33,7 @@ function isSafeSubtitleUrl(raw: string): boolean {
 /** Allow loopback HTTP only inside explicit synthetic Vitest suites; production accepts HTTPS only. */
 function isLoopbackTestHttpUrl(url: URL): boolean {
   return (
-    process.env.VITEST === "true" &&
+    isVitestRuntime() &&
     url.protocol === "http:" &&
     (url.hostname === "127.0.0.1" || url.hostname === "localhost")
   );

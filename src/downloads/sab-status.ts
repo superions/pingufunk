@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
 import { getDownloadBasePath, InvalidDownloadInputError } from "@/lib/download-paths";
+import { getDownloadTempPath } from "@/lib/env";
 
 export const ACTIVE_QUEUE_STATUSES = ["queued", "downloading", "converting", "paused"] as const;
 
@@ -142,8 +143,7 @@ export interface DiskSpaceOptions {
  */
 export async function getDiskSpaceMetrics(options?: DiskSpaceOptions): Promise<DiskSpaceMetrics> {
   const basePath = options?.basePath ?? (await getDownloadBasePath());
-  const tempPath =
-    options?.tempPath ?? (process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete"));
+  const tempPath = options?.tempPath ?? getDownloadTempPath(basePath);
   const statfsFn = options?.statfs ?? fs.statfs;
   const timeoutMs = options?.timeoutMs ?? STATFS_TIMEOUT_MS;
   const ttlMs = options?.ttlMs ?? DISK_SPACE_CACHE_TTL_MS;

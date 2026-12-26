@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { getPublicUrl } from "./env";
 
 const indexerUrls = new AsyncLocalStorage<string>();
 const indexerApiKeys = new AsyncLocalStorage<string | undefined>();
@@ -11,21 +12,17 @@ const OWN_NZB_RELATIVE_PATHS = new Set([
 
 /** Explicit public URL wins; untrusted forwarding headers never select link hosts. */
 export function withIndexerUrl<T>(requestUrl: string, operation: () => T): T {
-  const configured = process.env.PINGUFUNK_PUBLIC_URL;
+  const configured = getPublicUrl({ strict: true });
+  if (configured) {
+    return indexerUrls.run(configured.baseHref, operation);
+  }
   let base: URL;
   try {
-    if (configured && configured.trim() !== configured) throw new Error();
-    base = new URL(configured || new URL(requestUrl).origin);
+    base = new URL(new URL(requestUrl).origin);
   } catch {
     throw new Error("Invalid public indexer URL");
   }
-  if (
-    !["http:", "https:"].includes(base.protocol) ||
-    base.username ||
-    base.password ||
-    base.search ||
-    base.hash
-  )
+  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password)
     throw new Error("Invalid public indexer URL");
   base.pathname = base.pathname.replace(/\/+$/, "") + "/";
   return indexerUrls.run(base.href, operation);

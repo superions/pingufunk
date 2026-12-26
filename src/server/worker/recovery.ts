@@ -3,6 +3,7 @@ import * as path from "path";
 import { prisma } from "@/lib/db";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { getDownloadBasePath } from "@/lib/download-paths";
+import { getDownloadTempPath as resolveEnvDownloadTempPath } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { notifyDownloadFailed } from "@/lib/notifications";
@@ -20,7 +21,7 @@ export const runtime = getDownloadWorkerState();
 
 export async function getDownloadTempPath(): Promise<string> {
   const basePath = await getDownloadBasePath();
-  return process.env.DOWNLOAD_TEMP_PATH || path.join(basePath, "incomplete");
+  return resolveEnvDownloadTempPath(basePath);
 }
 
 /** Clamp and round progress fields at the DB boundary so Int/BigInt writes never fail on floats. */

@@ -7,6 +7,7 @@ import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getDatabaseIdentity } from "@/lib/database-identity";
+import { getRulesetsUrl } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { MatchingStrategy } from "@/types";
@@ -107,7 +108,7 @@ export function getRulesetContext(): string {
 
 async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | null> {
   try {
-    const configured = process.env.RULESETS_URL;
+    const configured = getRulesetsUrl();
     if (!configured) return null;
     const url = new URL(configured);
     if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash)

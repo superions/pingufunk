@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getPublicUrl } from "@/lib/env";
 import { prisma } from "@/lib/db";
 import { parseSabSpeedLimitInput } from "@/lib/bandwidth-policy";
 import { clearSettingsCache } from "@/lib/settings";
@@ -91,15 +92,9 @@ function resolveInternalAddUrl(rawUrl: string, request: NextRequest) {
   const allowedBases: Array<{ origin: string; basePath: string }> = [
     { origin: new URL(request.url).origin, basePath: "/" },
   ];
-  const publicUrl = process.env.PINGUFUNK_PUBLIC_URL?.trim();
+  const publicUrl = getPublicUrl();
   if (publicUrl) {
-    try {
-      const parsedPublic = new URL(publicUrl);
-      const basePath = parsedPublic.pathname.replace(/\/+$/, "") + "/";
-      allowedBases.push({ origin: parsedPublic.origin, basePath });
-    } catch {
-      // Ignore invalid env value; only valid configured origins are admitted.
-    }
+    allowedBases.push({ origin: publicUrl.origin, basePath: publicUrl.basePath });
   }
 
   if (!allowedBases.some((allowed) => target.origin === allowed.origin)) {

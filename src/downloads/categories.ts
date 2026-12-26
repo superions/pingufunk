@@ -1,4 +1,5 @@
 import { getAvailableCategories } from "@/lib/download-paths";
+import { getDownloadFolderPathEnv } from "@/lib/env";
 
 export { getAvailableCategories };
 
@@ -13,7 +14,7 @@ export async function getConfigResponse(): Promise<object> {
     getSetting("download.path"),
     getAvailableCategories(),
   ]);
-  const downloadPath = downloadPathSetting || process.env.DOWNLOAD_FOLDER_PATH || "/downloads";
+  const downloadPath = downloadPathSetting || getDownloadFolderPathEnv() || "/downloads";
 
   return {
     config: {

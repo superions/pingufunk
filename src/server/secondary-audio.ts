@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { isVitestRuntime } from "@/lib/env";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
@@ -22,7 +23,7 @@ interface StagedSecondaryAudio extends SecondaryAudioInput {
 
 function isLoopbackTestHttpUrl(url: URL): boolean {
   return (
-    process.env.VITEST === "true" &&
+    isVitestRuntime() &&
     url.protocol === "http:" &&
     (url.hostname === "127.0.0.1" || url.hostname === "localhost")
   );

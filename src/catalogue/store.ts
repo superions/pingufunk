@@ -1,6 +1,7 @@
 import path from "node:path";
 import { databaseProvider } from "@/lib/db";
 import { getDatabaseIdentity } from "@/lib/database-identity";
+import { getCatalogueSqlitePath } from "@/lib/env";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
 import { PostgresqlCatalogueStore } from "./store-pg";
@@ -14,7 +15,7 @@ const storeState = createProcessSingleton<{
 
 /** Resolve the sibling catalogue.sqlite path beside the configured SQLite database file. */
 export function resolveSqliteCataloguePath(): string {
-  const override = process.env.PINGUFUNK_CATALOGUE_SQLITE_PATH?.trim();
+  const override = getCatalogueSqlitePath();
   if (override) return path.resolve(override);
   const config = resolveDatabaseConfig();
   if (config.sqlitePath) {
