@@ -538,7 +538,7 @@ Primäre Owner: Säule 4 (`src/matching/rulesets.ts`,
 Primärer Owner: Gesamtprojekt (`docs/`, `AGENTS.md`, Forgejo CI, GitHub/GHCR,
 Homelab `media`-Stack, Myoxus).
 
-- [ ] **S4.1 — Kerndokumentation, zyklisches Code-Review bis 0 Findings, vollständige lokale Gates, Push & Forgejo-CI-/GitHub-/GHCR-Verifikation.**
+- [x] **S4.1 — Kerndokumentation, zyklisches Code-Review bis 0 Findings, vollständige lokale Gates, Push & Forgejo-CI-/GitHub-/GHCR-Verifikation.**
   - **Abhängigkeit:** `S1.1`, `S1.2`, `S2.1`, `S2.2`, `S3.1`, `S3.2`.
   - **Umsetzung & Nachweise:**
     1. Kerndokumentation aktualisieren: `docs/providers.md` (ARD-Live-Rendition-Auflösung,
@@ -563,7 +563,7 @@ Homelab `media`-Stack, Myoxus).
   - **Stop-Gate vor `S4.2`:** Homelab-Rollout startet erst nach grünem
     Forgejo-CI-Run inkl. verifiziertem GHCR-Image-Digest.
 
-- [ ] **S4.2 — Gezielter Homelab-Rollout, rein lesender Live-Postflight & OKF-validierte Myoxus-Dokumentation.**
+- [x] **S4.2 — Gezielter Homelab-Rollout, rein lesender Live-Postflight & OKF-validierte Myoxus-Dokumentation.**
   - **Abhängigkeit:** `S4.1` (grüne CI & veröffentlichter GHCR-Digest;
     expliziter Rollout-Auftrag vom 2026-12-26).
   - **Umsetzung & Nachweise:**
