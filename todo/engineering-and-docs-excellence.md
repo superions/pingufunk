@@ -1333,7 +1333,7 @@ Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (Dev-Host/CI).
 
-- [ ] **E4.5 — Einheitlicher typisierter Frontend-`apiClient` (`apiFetch` & `apiFetchResponse`) über alle 23 Client-Dateien.**
+- [x] **E4.5 — Einheitlicher typisierter Frontend-`apiClient` (`apiFetch` & `apiFetchResponse`) über alle 23 Client-Dateien.**
 
   - **Abhängigkeit:** `E1.5` (bereinigte UI-Dateien), `E4.2` (einheitliche
     UI-API-Fehlermeldungen).

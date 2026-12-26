@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Loader2, Play, CheckCircle2, XCircle, Settings2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { buildRulesetDraftHref, detectRulesetSePreset } from "@/lib/ruleset-draft";
@@ -42,9 +43,8 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/inventory", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: InventoryAvailabilityResponse | null) => {
+    apiFetch<InventoryAvailabilityResponse>("/api/inventory")
+      .then((data) => {
         if (!active || !data) return;
         const options: InventoryQuickOption[] = [
           ...(data.series ?? []).map((s) => ({
@@ -121,16 +121,11 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
       setRunning(true);
       setError(null);
       try {
-        const response = await fetch("/api/diagnostics/match-explain", {
+        const data = await apiFetch<MatchExplainResult>("/api/diagnostics/match-explain", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body,
         });
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || `HTTP ${response.status}`);
-        }
-        setResult(data as MatchExplainResult);
+        setResult(data);
       } catch (err) {
         setError(err instanceof Error ? err.message : "Match-Diagnose fehlgeschlagen.");
         setResult(null);

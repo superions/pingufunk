@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useSettings } from "@/contexts/settings-context";
 import { useSettingsForm } from "@/hooks/use-settings-form";
 import { isDownloadPathInput } from "@/lib/download-path-input";
+import { apiFetch } from "@/lib/api-client";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -46,9 +47,8 @@ export default function SetupPage() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/system", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { publicUrl?: unknown } | null) => {
+    apiFetch<{ publicUrl?: unknown }>("/api/system")
+      .then((data) => {
         if (active && typeof data?.publicUrl === "string" && data.publicUrl.trim()) {
           setPublicUrl(data.publicUrl.trim());
         }

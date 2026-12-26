@@ -5,6 +5,7 @@ import { Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useSettings } from "@/contexts/settings-context";
+import { apiFetch } from "@/lib/api-client";
 import type { ConfigBackupDiff } from "@/lib/config-backup";
 
 export function ConfigBackupCard() {
@@ -28,18 +29,17 @@ export function ConfigBackupCard() {
     setBusy(true);
     try {
       const text = await file.text();
-      const response = await fetch("/api/settings/import?dryRun=1", {
+      const data = await apiFetch<{
+        ok?: boolean;
+        diff?: ConfigBackupDiff;
+        error?: string;
+      }>("/api/settings/import?dryRun=1", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: text,
       });
-      const data = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        diff?: ConfigBackupDiff;
-        error?: string;
-      };
-      if (!response.ok || !data.ok || !data.diff) {
-        throw new Error(data.error || `Dry-Run fehlgeschlagen (HTTP ${response.status}).`);
+      if (!data?.ok || !data.diff) {
+        throw new Error(data?.error || "Dry-Run fehlgeschlagen.");
       }
       setRawBackup(text);
       setFileName(file.name);
@@ -57,18 +57,17 @@ export function ConfigBackupCard() {
     setError(null);
     setSuccess(null);
     try {
-      const response = await fetch("/api/settings/import", {
+      const data = await apiFetch<{
+        ok?: boolean;
+        diff?: ConfigBackupDiff;
+        error?: string;
+      }>("/api/settings/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: rawBackup,
       });
-      const data = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        diff?: ConfigBackupDiff;
-        error?: string;
-      };
-      if (!response.ok || !data.ok) {
-        throw new Error(data.error || `Import fehlgeschlagen (HTTP ${response.status}).`);
+      if (!data?.ok) {
+        throw new Error(data?.error || "Import fehlgeschlagen.");
       }
       setSuccess("Konfiguration atomar importiert und aktiviert.");
       setPreview(null);

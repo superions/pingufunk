@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Bell, Loader2, Save, Send } from "lucide-react";
 import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import {
   isNotificationFormat,
   isValidTelegramChatId,
@@ -47,20 +48,22 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
     setTestingWebhook(true);
     setWebhookFeedback(null);
     try {
-      const res = await fetch("/api/notifications/test", { method: "POST" });
-      const data = (await res.json().catch(() => null)) as {
+      const data = await apiFetch<{
         ok?: boolean;
         message?: string;
         error?: string;
-      } | null;
+      } | null>("/api/notifications/test", { method: "POST" });
       setWebhookFeedback({
-        ok: Boolean(res.ok && data?.ok),
-        message: data?.message ?? data?.error ?? `HTTP ${res.status}`,
+        ok: Boolean(data?.ok),
+        message: data?.message ?? data?.error ?? "Test-Benachrichtigung gesendet.",
       });
-    } catch {
+    } catch (err) {
       setWebhookFeedback({
         ok: false,
-        message: "Test-Benachrichtigung konnte nicht gesendet werden.",
+        message:
+          err instanceof ApiClientError
+            ? err.message
+            : "Test-Benachrichtigung konnte nicht gesendet werden.",
       });
     } finally {
       setTestingWebhook(false);

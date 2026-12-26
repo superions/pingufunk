@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { apiFetch } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { youtubeReportSchema, type YoutubeReport } from "@/lib/youtube-report";
 
@@ -72,13 +73,12 @@ function ReportPage({
   }, []);
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(`/api/youtube/catalogue?mapping=${encodeURIComponent(mappingKey)}&page=${page}`, {
-      cache: "no-store",
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(16000)]),
-    })
-      .then(async (response) => {
-        if (!response.ok) throw Error("Unconfirmed mapping report");
-        const value = youtubeReportSchema.parse(await response.json());
+    void apiFetch<unknown>(
+      `/api/youtube/catalogue?mapping=${encodeURIComponent(mappingKey)}&page=${page}`,
+      { signal: controller.signal, timeoutMs: 16_000 }
+    )
+      .then((raw) => {
+        const value = youtubeReportSchema.parse(raw);
         if (value.revision !== revision || value.mappingKey !== mappingKey || value.page !== page)
           throw Error("Changed mapping report");
         if (!controller.signal.aborted) setReport(value);

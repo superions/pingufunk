@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { apiFetch } from "@/lib/api-client";
 import { parseJobDiagnosis, type JobDiagnosis } from "@/lib/job-diagnostics";
 import { decisionReasonLabel } from "./decision-diagnosis";
 
@@ -54,12 +55,11 @@ export function JobDiagnosis({ id }: { id: string }) {
     setReport(null);
     setError(false);
     try {
-      const response = await fetch(`/api/downloads/${encodeURIComponent(id)}/diagnostics`, {
-        cache: "no-store",
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+      const raw = await apiFetch<unknown>(`/api/downloads/${encodeURIComponent(id)}/diagnostics`, {
+        signal: controller.signal,
+        timeoutMs: 15_000,
       });
-      if (!response.ok) throw Error();
-      const next = parseJobDiagnosis(await response.json());
+      const next = parseJobDiagnosis(raw);
       if (!next) throw Error();
       if (!controller.signal.aborted) setReport(next);
     } catch {

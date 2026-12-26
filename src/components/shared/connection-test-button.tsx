@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, PlugZap, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 
 export type ConnectionTarget = "sonarr" | "radarr" | "tvdb" | "tmdb" | "srgssr";
 
@@ -27,28 +28,29 @@ export function ConnectionTestButton({
     setTesting(true);
     setResult(null);
     try {
-      const response = await fetch("/api/settings/test-connection", {
+      const data = await apiFetch<ConnectionTestResponse | null>("/api/settings/test-connection", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target }),
+        body: { target },
       });
-      const data = (await response.json().catch(() => null)) as ConnectionTestResponse | null;
       if (!data || typeof data.ok !== "boolean") {
         setResult({
           ok: false,
           target,
           latencyMs: 0,
-          detail: `Unerwartete Server-Antwort (HTTP ${response.status}).`,
+          detail: "Unerwartete Server-Antwort.",
         });
       } else {
         setResult(data);
       }
-    } catch {
+    } catch (err) {
       setResult({
         ok: false,
         target,
         latencyMs: 0,
-        detail: "Verbindungstest konnte nicht gestartet werden.",
+        detail:
+          err instanceof ApiClientError
+            ? `Unerwartete Server-Antwort (HTTP ${err.status}).`
+            : "Verbindungstest konnte nicht gestartet werden.",
       });
     } finally {
       setTesting(false);

@@ -17,6 +17,7 @@ import {
 import type { useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 import { LANGUAGE_POLICY_SETTING_KEY, type LanguagePolicy } from "@/lib/language-policy";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 
 const TOLERANCE_CONTROLS = [
   {
@@ -357,9 +358,7 @@ export function InventorySyncCard({ form }: MatchingCardProps) {
 
   const loadStatus = useCallback(async () => {
     try {
-      const response = await fetch("/api/inventory/sync", { cache: "no-store" });
-      if (!response.ok) return;
-      setStatus((await response.json()) as InventorySyncStatus);
+      setStatus(await apiFetch<InventorySyncStatus>("/api/inventory/sync"));
     } catch {
       /* Status refresh is optional. */
     }
@@ -373,12 +372,7 @@ export function InventorySyncCard({ form }: MatchingCardProps) {
     setSyncing(true);
     setSyncError(null);
     try {
-      const response = await fetch("/api/inventory/sync", { method: "POST" });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => ({}))) as { error?: string };
-        throw new Error(body.error || `HTTP ${response.status}`);
-      }
-      setStatus((await response.json()) as InventorySyncStatus);
+      setStatus(await apiFetch<InventorySyncStatus>("/api/inventory/sync", { method: "POST" }));
     } catch (error) {
       setSyncError(
         error instanceof Error ? error.message : "Arr-Bestand konnte nicht synchronisiert werden."
@@ -513,10 +507,7 @@ export function CatalogueSyncCard({ form }: MatchingCardProps) {
 
   const loadStatus = useCallback(async () => {
     try {
-      const response = await fetch("/api/catalogue/sync", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as CatalogueStatusPayload;
-      setStatus(data);
+      setStatus(await apiFetch<CatalogueStatusPayload>("/api/catalogue/sync"));
     } catch {
       /* Status refresh is optional on transient network error. */
     }
@@ -530,21 +521,22 @@ export function CatalogueSyncCard({ form }: MatchingCardProps) {
     setSyncing(true);
     setSyncError(null);
     try {
-      const response = await fetch("/api/catalogue/sync", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode: "auto" }),
-      });
-      const data = (await response.json()) as {
+      const data = await apiFetch<{
         status?: CatalogueStatusPayload | null;
         error?: string;
-      };
-      if (data.status) setStatus(data.status);
-      if (!response.ok) {
-        setSyncError(data.error ?? "Katalog-Aktualisierung fehlgeschlagen");
+      }>("/api/catalogue/sync", {
+        method: "POST",
+        body: { mode: "auto" },
+      });
+      if (data?.status) setStatus(data.status);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.payload && typeof err.payload === "object") {
+        const payload = err.payload as { status?: CatalogueStatusPayload | null };
+        if (payload.status) setStatus(payload.status);
       }
-    } catch {
-      setSyncError("Katalog-Aktualisierung fehlgeschlagen");
+      setSyncError(
+        err instanceof ApiClientError ? err.message : "Katalog-Aktualisierung fehlgeschlagen"
+      );
     } finally {
       setSyncing(false);
     }

@@ -13,6 +13,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
 import { RefreshCw, Search, Tv, ExternalLink, Clock, ArrowUpDown } from "lucide-react";
 import Link from "next/link";
@@ -89,9 +90,7 @@ export default function ShowsPage() {
     setIsLoadingShows(true);
     setShowsError(null);
     try {
-      const res = await fetch("/api/shows", { cache: "no-store", signal: controller.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const data = await apiFetch<unknown>("/api/shows", { signal: controller.signal });
       if (generation !== showsGenerationRef.current || controller.signal.aborted) return;
       setShows(Array.isArray(data) ? data : []);
       setFilteredShows(Array.isArray(data) ? data : []);
@@ -129,12 +128,10 @@ export default function ShowsPage() {
         if (avail === "expiring") {
           params.set("expiringWithinDays", "7");
         }
-        const res = await fetch(`/api/inventory?${params.toString()}`, {
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = (await res.json()) as InventoryAvailabilityResponse;
+        const data = await apiFetch<InventoryAvailabilityResponse>(
+          `/api/inventory?${params.toString()}`,
+          { signal: controller.signal }
+        );
         if (generation !== inventoryGenerationRef.current || controller.signal.aborted) return;
         setInventory(data);
       } catch (error) {

@@ -7,6 +7,7 @@ import { Brand } from "@/components/brand";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 
 function safeNextTarget(raw: string | null): string {
   if (!raw) return "/";
@@ -34,25 +35,25 @@ function LoginForm() {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/auth/session", { cache: "no-store" });
+        const data = await apiFetch<{ enabled?: boolean; authenticated?: boolean }>(
+          "/api/auth/session"
+        );
         if (cancelled) return;
-        if (res.status === 503) {
+        if (!data?.enabled || data?.authenticated) {
+          window.location.assign(nextPath);
+          return;
+        }
+        setSessionState("ready");
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiClientError && err.status === 503) {
           setSessionState("misconfigured");
           setError(
             "Web-UI-Authentifizierung ist fehlkonfiguriert (PINGUFUNK_UI_PASSWORD / PINGUFUNK_UI_PASSWORD_FILE prüfen)."
           );
           return;
         }
-        if (res.ok) {
-          const data = (await res.json()) as { enabled?: boolean; authenticated?: boolean };
-          if (!data.enabled || data.authenticated) {
-            window.location.assign(nextPath);
-            return;
-          }
-        }
         setSessionState("ready");
-      } catch {
-        if (!cancelled) setSessionState("ready");
       }
     })();
     return () => {
@@ -66,23 +67,18 @@ function LoginForm() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await fetch("/api/auth/login", {
+      const data = await apiFetch<{ success?: boolean; error?: string }>("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: { password },
       });
-      const data = (await res.json().catch(() => null)) as {
-        success?: boolean;
-        error?: string;
-      } | null;
-      if (!res.ok || !data?.success) {
+      if (!data?.success) {
         setError(data?.error ?? "Anmeldung fehlgeschlagen");
         setSubmitting(false);
         return;
       }
       window.location.assign(nextPath);
-    } catch {
-      setError("Netzwerkfehler bei der Anmeldung");
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : "Netzwerkfehler bei der Anmeldung");
       setSubmitting(false);
     }
   };

@@ -12,6 +12,7 @@ import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
 import type { LiveActivityEvent } from "@/lib/live-events";
 import { useLiveEvents } from "@/hooks/use-live-events";
+import { apiFetch } from "@/lib/api-client";
 import { MatchDebugger, type MatchDebuggerInitialTarget } from "./match-debugger";
 
 type FilterKey = "all" | "search" | "download" | "error";
@@ -91,12 +92,10 @@ export default function LogsPage() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/diagnostics?filter=${selectedFilter}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const payload = (await response.json()) as { events?: DiagnosticEvent[] };
-      setEvents(Array.isArray(payload.events) ? payload.events : []);
+      const payload = await apiFetch<{ events?: DiagnosticEvent[] }>(
+        `/api/diagnostics?filter=${selectedFilter}`
+      );
+      setEvents(Array.isArray(payload?.events) ? payload.events : []);
     } catch {
       setError("Diagnose-Ringpuffer konnte nicht geladen werden.");
       setEvents([]);

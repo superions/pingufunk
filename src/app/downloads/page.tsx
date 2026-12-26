@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { RefreshCw } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { downloadPollDelay } from "@/lib/download-read";
+import { apiFetch } from "@/lib/api-client";
 import { parseQueuePage, parseHistoryPage, type DownloadPageMeta } from "@/downloads/download-page";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import {
@@ -112,7 +113,6 @@ export default function DownloadsPage() {
       setHistoryMeta({ ...emptyMeta, start: historyStart });
     }
     try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
       const params = new URLSearchParams({
         queueStart: String(queueStart),
         queueLimit: String(pageSize),
@@ -123,11 +123,23 @@ export default function DownloadsPage() {
       if (filter.category) params.set("category", filter.category);
       if (filter.status) params.set("status", filter.status);
 
-      const response = await fetch(`/api/downloads?${params}`, { signal, cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      const nextQueue = parseQueuePage(data.queue, queueStart, pageSize);
-      const nextHistory = parseHistoryPage(data.history, historyStart, pageSize);
+      const data = await apiFetch<{
+        queue?: {
+          status?: "Downloading" | "Idle" | "Paused";
+          paused?: boolean;
+          speed?: string;
+          mb?: string;
+          mbleft?: string;
+          diskspace1?: string;
+          diskspacetotal1?: string;
+        };
+        history?: unknown;
+        historyCounts?: { completed?: number; failed?: number };
+        categories?: string[];
+        writesEnabled?: boolean;
+      }>(`/api/downloads?${params}`, { signal: controller.signal, timeoutMs: 15_000 });
+      const nextQueue = parseQueuePage(data?.queue, queueStart, pageSize);
+      const nextHistory = parseHistoryPage(data?.history, historyStart, pageSize);
       if (current !== generation.current) return;
       setQueue(nextQueue.slots);
       setQueueMeta(nextQueue.meta);
@@ -232,15 +244,13 @@ export default function DownloadsPage() {
         setBusyGlobal(true);
       }
       try {
-        const res = await fetch("/api/downloads", {
+        const data = await apiFetch<Record<string, unknown>>("/api/downloads", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body,
         });
-        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!res.ok || !data.status) {
-          const errMsg = typeof data.error === "string" ? data.error : undefined;
-          throw new Error(errMsg || errorMessage || `HTTP ${res.status}`);
+        if (!data?.status) {
+          const errMsg = typeof data?.error === "string" ? data.error : undefined;
+          throw new Error(errMsg || errorMessage || "Aktion fehlgeschlagen");
         }
         const notice = onSuccess ? onSuccess(data) : null;
         if (notice) setActionNotice(notice);

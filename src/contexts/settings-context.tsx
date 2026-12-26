@@ -10,6 +10,7 @@ import {
   ReactNode,
 } from "react";
 import { usePathname } from "next/navigation";
+import { apiFetch, apiFetchResponse } from "@/lib/api-client";
 import { confirmedSettings } from "@/lib/settings-confirmation";
 import {
   invalidSettingKeys,
@@ -60,20 +61,16 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     try {
       setIsLoading(true);
       setError(null);
-      const res = await fetch("/api/settings", { cache: "no-store" });
-      if (!res.ok) throw new Error("Failed to fetch settings");
-      const data = await res.json();
+      const { data, headers } = await apiFetchResponse<Settings>("/api/settings");
       if (responseOrder.current.isCurrent(epoch)) {
         setSettings(data);
         setStoredInvalidKeys(
-          (res.headers.get("X-Pingufunk-Invalid-Settings") ?? "")
+          (headers.get("X-Pingufunk-Invalid-Settings") ?? "")
             .split(",")
             .filter(isWritableSettingKey)
         );
         const states = Object.fromEntries(
-          (res.headers.get("X-Pingufunk-Arr-Credentials") ?? "")
-            .split(",")
-            .map((row) => row.split("="))
+          (headers.get("X-Pingufunk-Arr-Credentials") ?? "").split(",").map((row) => row.split("="))
         );
         const state = (app: "sonarr" | "radarr") =>
           ["present", "missing", "invalid"].includes(states[app])
@@ -84,9 +81,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           raw && ["present", "missing", "invalid"].includes(raw)
             ? (raw as "present" | "missing" | "invalid")
             : "unknown";
-        setPingufunkApiKeyStatus(parseSecretStatus(res.headers.get("X-Pingufunk-Api-Key-Status")));
-        setUiAuthStatus(parseSecretStatus(res.headers.get("X-Pingufunk-Ui-Auth-Status")));
-        setWebhookStatus(parseSecretStatus(res.headers.get("X-Pingufunk-Webhook-Status")));
+        setPingufunkApiKeyStatus(parseSecretStatus(headers.get("X-Pingufunk-Api-Key-Status")));
+        setUiAuthStatus(parseSecretStatus(headers.get("X-Pingufunk-Ui-Auth-Status")));
+        setWebhookStatus(parseSecretStatus(headers.get("X-Pingufunk-Webhook-Status")));
       }
     } catch (err) {
       if (responseOrder.current.isCurrent(epoch))
@@ -112,16 +109,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       return responseOrder.current.enqueueWrite(async () => {
         setIsLoading(false);
         try {
-          const res = await fetch("/api/settings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(submitted),
-          });
-          if (!res.ok)
+          let responsePayload: unknown;
+          try {
+            responsePayload = await apiFetch("/api/settings", {
+              method: "POST",
+              body: submitted,
+            });
+          } catch {
             throw new Error(
               "Speichern nicht bestätigt; Einstellungen neu laden, bevor du erneut speicherst"
             );
-          const confirmed = confirmedSettings(await res.json(), submitted);
+          }
+          const confirmed = confirmedSettings(responsePayload, submitted);
           setError(null);
           setSettings((prev) => (prev ? { ...prev, ...confirmed } : null));
           setStoredInvalidKeys((previous) =>

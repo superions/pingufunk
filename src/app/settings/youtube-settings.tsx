@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { YoutubeMappingReport } from "./youtube-mapping-report";
 import { YoutubeChannelsCard, YoutubeInventoryCard, YoutubeMappingsCard } from "./youtube-sections";
 import {
@@ -30,25 +31,29 @@ class CatalogueRequestError extends Error {
     this.status = status;
   }
 }
-async function requestCatalogue(body?: unknown) {
-  const response = await fetch(
-    "/api/youtube/catalogue",
-    body === undefined
-      ? { cache: "no-store", signal: AbortSignal.timeout(10000) }
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Pingufunk-Catalogue": "1" },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(35000),
-        }
-  );
-  const value = await response.json();
-  if (!response.ok)
-    throw new CatalogueRequestError(
-      response.status,
-      typeof value.error === "string" ? value.error : "Katalogantwort unbestätigt."
+async function requestCatalogue<T = Record<string, unknown>>(body?: unknown): Promise<T> {
+  try {
+    return await apiFetch<T>(
+      "/api/youtube/catalogue",
+      body === undefined
+        ? { timeoutMs: 10_000 }
+        : {
+            method: "POST",
+            headers: { "X-Pingufunk-Catalogue": "1" },
+            body,
+            timeoutMs: 35_000,
+          }
     );
-  return value;
+  } catch (err) {
+    if (err instanceof ApiClientError) {
+      const payload = err.payload as { error?: unknown } | null;
+      throw new CatalogueRequestError(
+        err.status,
+        typeof payload?.error === "string" ? payload.error : "Katalogantwort unbestätigt."
+      );
+    }
+    throw err;
+  }
 }
 
 export function YoutubeSettings() {
@@ -125,14 +130,10 @@ export function YoutubeSettings() {
       return;
     }
     const controller = new AbortController();
-    void fetch(`/api/youtube/catalogue?page=${page}`, {
-      cache: "no-store",
+    void apiFetch<unknown>(`/api/youtube/catalogue?page=${page}`, {
       signal: controller.signal,
     })
-      .then(async (response) => {
-        if (!response.ok) throw new Error();
-        return youtubePageSchema.parse(await response.json());
-      })
+      .then((raw) => youtubePageSchema.parse(raw))
       .then((value) => {
         if (!controller.signal.aborted) setInventory(value);
       })

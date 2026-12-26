@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -156,20 +157,18 @@ export async function testProviderConnection(
     };
   }
   try {
-    const response = await fetch("/api/settings/test-connection", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target }),
-    });
-    const data = (await response.json().catch(() => null)) as {
+    const data = await apiFetch<{
       ok?: boolean;
       detail?: string;
       latencyMs?: number;
-    } | null;
+    } | null>("/api/settings/test-connection", {
+      method: "POST",
+      body: { target },
+    });
     if (!data || typeof data.ok !== "boolean") {
       return {
         state: "error",
-        detail: `Unerwartete Server-Antwort (HTTP ${response.status}).`,
+        detail: "Unerwartete Server-Antwort.",
       };
     }
     return {
@@ -177,10 +176,13 @@ export async function testProviderConnection(
       detail: data.detail || (data.ok ? "Verbindung erfolgreich." : "Prüfung fehlgeschlagen."),
       latencyMs: typeof data.latencyMs === "number" ? data.latencyMs : undefined,
     };
-  } catch {
+  } catch (err) {
     return {
       state: "error",
-      detail: "Verbindungstest konnte nicht gestartet werden.",
+      detail:
+        err instanceof ApiClientError
+          ? `Unerwartete Server-Antwort (HTTP ${err.status}).`
+          : "Verbindungstest konnte nicht gestartet werden.",
     };
   }
 }

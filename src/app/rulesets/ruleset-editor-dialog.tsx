@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, Play, Save, X, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
 import {
   CANONICAL_MATCHING_STRATEGIES,
@@ -138,21 +139,18 @@ export function RulesetEditorDialog({
 
     setTesting(true);
     try {
-      const res = await fetch("/api/rulesets/test", {
+      const data = await apiFetch<DryRunResponse>("/api/rulesets/test", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           topic: topic.trim(),
           matchingStrategy,
           seasonRegex,
           episodeRegex,
           filters: parsedFilters,
           titleRegexRules: parsedRules,
-        }),
+        },
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setDryRun(data as DryRunResponse);
+      setDryRun(data);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Katalog-Test fehlgeschlagen.");
     } finally {
@@ -179,10 +177,9 @@ export function RulesetEditorDialog({
 
     setSaving(true);
     try {
-      const res = await fetch("/api/rulesets", {
+      await apiFetch("/api/rulesets", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           ...(initial ? { id: initial.id } : {}),
           topic: topic.trim(),
           tvdbId: parsedTvdbId,
@@ -193,10 +190,8 @@ export function RulesetEditorDialog({
           episodeRegex,
           filters: parsedFilters,
           titleRegexRules: parsedRules,
-        }),
+        },
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       await onSaved();
       onClose();
     } catch (err) {

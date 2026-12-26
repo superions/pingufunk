@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { FolderSearch, Loader2, Trash2 } from "lucide-react";
 import { formatSize } from "@/lib/formatters";
+import { apiFetch } from "@/lib/api-client";
 
 interface OrphanFileItem {
   scope: "complete" | "temp";
@@ -58,11 +59,11 @@ export function OrphanFilesCard() {
     setError(null);
     if (!preserveNotice) setNotice(null);
     try {
-      const res = await fetch("/api/system/orphans", { cache: "no-store" });
-      const data = (await res.json().catch(() => null)) as
-        (OrphanScanResponse & { error?: string }) | null;
-      if (!res.ok || !data || !Array.isArray(data.items)) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
+      const data = await apiFetch<(OrphanScanResponse & { error?: string }) | null>(
+        "/api/system/orphans"
+      );
+      if (!data || !Array.isArray(data.items)) {
+        throw new Error(data?.error || "Prüfung fehlgeschlagen");
       }
       setScan(data);
       setSelected(new Set());
@@ -108,22 +109,20 @@ export function OrphanFilesCard() {
     setError(null);
     setNotice(null);
     try {
-      const res = await fetch("/api/system/orphans", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items: selectedItems.map(({ scope, relativePath }) => ({ scope, relativePath })),
-        }),
-      });
-      const data = (await res.json().catch(() => null)) as {
+      const data = await apiFetch<{
         status?: boolean;
         deleted?: number;
         skipped?: number;
         freedBytes?: number;
         error?: string;
-      } | null;
-      if (!res.ok || !data?.status) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
+      } | null>("/api/system/orphans", {
+        method: "POST",
+        body: {
+          items: selectedItems.map(({ scope, relativePath }) => ({ scope, relativePath })),
+        },
+      });
+      if (!data?.status) {
+        throw new Error(data?.error || "Löschen fehlgeschlagen");
       }
       const deleted = data.deleted ?? 0;
       const skipped = data.skipped ?? 0;

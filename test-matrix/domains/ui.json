@@ -41,6 +41,7 @@
         "src/components/**",
         "src/hooks/**",
         "src/contexts/**",
+        "src/lib/api-client.ts",
         "src/proxy.ts",
         "next.config.ts",
         "postcss.config.mjs"

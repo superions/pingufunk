@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
 import { RefreshCw, Search, Settings2, Trash2, ExternalLink, Pencil, Plus } from "lucide-react";
 import { RulesetEditorDialog, STRATEGY_LABELS, type RulesetRecord } from "./ruleset-editor-dialog";
@@ -63,11 +64,7 @@ export default function RulesetsPage() {
     setIsLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/rulesets", { cache: "no-store" });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = await res.json();
+      const data = await apiFetch<unknown>("/api/rulesets");
       setRulesets(Array.isArray(data) ? data : []);
       setFilteredRulesets(Array.isArray(data) ? data : []);
     } catch {
@@ -118,10 +115,9 @@ export default function RulesetsPage() {
     setError(null);
 
     try {
-      const res = await fetch(`/api/rulesets?id=${encodeURIComponent(deleteConfirm.ruleset.id)}`, {
+      await apiFetch(`/api/rulesets?id=${encodeURIComponent(deleteConfirm.ruleset.id)}`, {
         method: "DELETE",
       });
-      if (!res.ok) throw new Error("Delete rejected");
       await fetchRulesets();
     } catch {
       setError(

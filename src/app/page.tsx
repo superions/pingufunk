@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Download, Search, ArrowRight, RefreshCw, Clock } from "lucide-react";
 import { formatSize, formatDateShort } from "@/lib/formatters";
+import { apiFetch } from "@/lib/api-client";
 import { getStatusBadge } from "@/components/shared/status-badge";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import { formatExpiryBadge } from "@/lib/expiry-format";
@@ -50,9 +51,9 @@ export default function Dashboard() {
 
   const fetchExpiring = useCallback(async () => {
     try {
-      const response = await fetch("/api/inventory?expiringWithinDays=7", { cache: "no-store" });
-      if (!response.ok) return;
-      const data = (await response.json()) as InventoryAvailabilityResponse;
+      const data = await apiFetch<InventoryAvailabilityResponse>(
+        "/api/inventory?expiringWithinDays=7"
+      );
       const merged: ExpiringPreviewItem[] = [
         ...(data.series ?? [])
           .filter((item): item is typeof item & { earliestAvailableUntil: string } =>
@@ -87,13 +88,12 @@ export default function Dashboard() {
 
   const fetchData = useCallback(async () => {
     try {
-      const response = await fetch("/api/downloads?queueLimit=10&historyLimit=5", {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json();
-      setQueue(data.queue?.slots || []);
-      setHistory((data.history?.slots || []).slice(0, 5));
+      const data = await apiFetch<{
+        queue?: { slots?: QueueSlot[] };
+        history?: { slots?: HistorySlot[] };
+      }>("/api/downloads?queueLimit=10&historyLimit=5");
+      setQueue(data?.queue?.slots || []);
+      setHistory((data?.history?.slots || []).slice(0, 5));
       setLoadError(null);
     } catch {
       setLoadError("Download-Status konnte nicht geladen werden. Bitte erneut versuchen.");

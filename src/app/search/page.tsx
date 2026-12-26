@@ -12,6 +12,7 @@ import { formatDuration, formatSize, formatDate } from "@/lib/formatters";
 import { formatExpiryBadge } from "@/lib/expiry-format";
 import type { UiNzbDownloads } from "@/types";
 import { useContentSearch } from "@/hooks/use-content-search";
+import { apiFetch } from "@/lib/api-client";
 import { SearchCoverageNotice } from "@/components/search-coverage-notice";
 import { enqueueUiNzb, UiEnqueueError, type UiEnqueueRequest } from "@/lib/ui-enqueue";
 import { UncertainEnqueue } from "@/components/uncertain-enqueue";
@@ -80,9 +81,8 @@ export default function SearchPage() {
 
   useEffect(() => {
     let active = true;
-    fetch("/api/downloads?queueLimit=1&historyLimit=1", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { categories?: unknown } | null) => {
+    apiFetch<{ categories?: unknown }>("/api/downloads?queueLimit=1&historyLimit=1")
+      .then((data) => {
         if (!active || !data || !Array.isArray(data.categories)) return;
         const cats = data.categories.filter(
           (entry): entry is string => typeof entry === "string" && entry.trim().length > 0

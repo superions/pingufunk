@@ -33,6 +33,7 @@ import {
   LanguageSettingsCard,
 } from "./matching-settings-cards";
 import { parseSystemInformation, type SystemInformation } from "@/lib/system-information";
+import { apiFetch } from "@/lib/api-client";
 
 export default function SettingsPage() {
   const {
@@ -73,14 +74,8 @@ export default function SettingsPage() {
     setIsReadingSystem(true);
     setSystemError(null);
     try {
-      const res = await fetch("/api/system", {
-        cache: "no-store",
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = parseSystemInformation(await res.json());
+      const raw = await apiFetch<unknown>("/api/system", { timeoutMs: 5_000 });
+      const data = parseSystemInformation(raw);
       if (!data) throw new Error("System snapshot unconfirmed");
       if (generation === systemGeneration.current) setSystemInfo(data);
     } catch {
@@ -99,13 +94,9 @@ export default function SettingsPage() {
     setShowClearConfirm(false);
     setIsClearing(true);
     try {
-      const res = await fetch("/api/cache", { method: "DELETE" });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = await res.json();
+      const data = await apiFetch<{ success?: boolean }>("/api/cache", { method: "DELETE" });
 
-      if (data.success) {
+      if (data?.success) {
         setClearResult({
           show: true,
           success: true,

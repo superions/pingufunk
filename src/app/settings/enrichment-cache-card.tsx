@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import * as T from "@/components/ui/table";
 import * as Alert from "@/components/ui/alert-dialog";
 import { Loader2, RefreshCw, Trash2 } from "lucide-react";
@@ -40,14 +41,10 @@ export function EnrichmentCacheCard() {
     setBusy("load");
     if (!keepFeedback) setFeedback(null);
     try {
-      const res = await fetch("/api/cache", {
-        cache: "no-store",
-        signal: AbortSignal.timeout(5000),
-      });
-      const data = (await res.json().catch(() => null)) as CachePayload | null;
+      const data = await apiFetch<CachePayload | null>("/api/cache", { timeoutMs: 5_000 });
       const health = data?.enrichmentHealth;
-      if (!res.ok || !health?.totals || !Array.isArray(health.modules)) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!health?.totals || !Array.isArray(health.modules)) {
+        throw new Error(data?.error || "Unerwartete Antwort");
       }
       if (gen === genRef.current) setSummary(health);
     } catch (err) {
@@ -74,16 +71,12 @@ export function EnrichmentCacheCard() {
     setFeedback(null);
     try {
       const qs = target === "all" ? "" : `&sourceModule=${encodeURIComponent(target)}`;
-      const res = await fetch(`/api/cache?scope=enrichment${qs}`, {
+      const data = await apiFetch<CachePayload | null>(`/api/cache?scope=enrichment${qs}`, {
         method: "DELETE",
-        signal: AbortSignal.timeout(15_000),
+        timeoutMs: 15_000,
       });
-      const data = (await res.json().catch(() => null)) as CachePayload | null;
       if (clearGen !== genRef.current) return;
-      if (res.status === 503) {
-        return setFeedback({ kind: "error", text: data?.error || MAINTENANCE });
-      }
-      if (!res.ok || !data?.success) throw new Error(data?.error || `HTTP ${res.status}`);
+      if (!data?.success) throw new Error(data?.error || "Cache-Reset abgelehnt");
       const n = typeof data.deletedCount === "number" ? data.deletedCount : 0;
       const label = target === "all" ? "Alle Sender" : moduleLabel(target);
       const countText = n === 1 ? "1 Eintrag" : `${n} Einträge`;
@@ -91,7 +84,11 @@ export function EnrichmentCacheCard() {
       await loadHealth(true);
     } catch (err) {
       if (clearGen === genRef.current) {
-        setFeedback({ kind: "error", text: `Cache-Reset fehlgeschlagen${errSuffix(err)}` });
+        if (err instanceof ApiClientError && err.status === 503) {
+          setFeedback({ kind: "error", text: err.message || MAINTENANCE });
+        } else {
+          setFeedback({ kind: "error", text: `Cache-Reset fehlgeschlagen${errSuffix(err)}` });
+        }
       }
     } finally {
       if (clearGen === genRef.current) setBusy((prev) => (prev === "clear" ? null : prev));

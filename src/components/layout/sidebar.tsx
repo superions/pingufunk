@@ -15,6 +15,7 @@ import {
   FileSearch,
   LogOut,
 } from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -60,11 +61,11 @@ export function Sidebar({ className }: SidebarProps) {
     let cancelled = false;
     void (async () => {
       try {
-        const res = await fetch("/api/auth/session", { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { enabled?: boolean; authenticated?: boolean };
+        const data = await apiFetch<{ enabled?: boolean; authenticated?: boolean }>(
+          "/api/auth/session"
+        );
         if (!cancelled) {
-          setCanLogout(Boolean(data.enabled && data.authenticated));
+          setCanLogout(Boolean(data?.enabled && data?.authenticated));
         }
       } catch {
         // Ignore transient session lookup failures; proxy enforces auth server-side.
@@ -83,7 +84,9 @@ export function Sidebar({ className }: SidebarProps) {
     if (loggingOut) return;
     setLoggingOut(true);
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      /* Redirect to /login even if session was already invalidated. */
     } finally {
       window.location.assign("/login");
     }
