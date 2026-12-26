@@ -17,9 +17,9 @@ import {
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { recordActivity } from "@/lib/activity-log";
-import { downloadSource, transferSource } from "@/transports/dispatch";
+import { downloadSource, getTransportDescriptor, transferSource } from "@/transports/dispatch";
 import type { CatalogueDownloadMetadata } from "@/catalogue/types";
-import type { MkvContainerMetadata } from "@/types/provider";
+import type { JobTransport, MkvContainerMetadata } from "@/types/provider";
 import type { WorkerLease } from "../worker-lease";
 import { assertSufficientDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
@@ -38,7 +38,7 @@ import {
 export async function processOwnedDownload(
   downloadId: string,
   lease: WorkerLease,
-  family?: string
+  family?: JobTransport
 ): Promise<void> {
   lease.checkTransfer();
   if (runtime.cancelledJobs.has(downloadId)) {
@@ -69,6 +69,7 @@ export async function processOwnedDownload(
       }
       const expectations = readPersistedJobSpec(download.mediaExpectations, download.url);
       const source = downloadSource(download.url, expectations);
+      const transport = getTransportDescriptor(source.family);
       if (family && source.family !== family)
         throw new SourceDownloadError("Queued source changed before transfer");
 
@@ -103,10 +104,11 @@ export async function processOwnedDownload(
       const expectedDiskBytes = Number(download.totalSize > 0 ? download.totalSize : download.size);
       await assertSufficientDiskSpace([downloadTempPath, downloadBasePath], expectedDiskBytes);
 
-      // Revalidate frozen programme binding before transfer (MP4 & HLS).
+      // Revalidate frozen programme binding before transfer when supported by the transport.
       if (
         expectations?.programmeBinding &&
-        (source.family === "mediathek" || source.family === "hls")
+        transport.supportsProgrammeRevalidation &&
+        "url" in source
       ) {
         const [{ revalidateMediathekProgramme }, { queryContent }] = await Promise.all([
           import("@/matching/pipeline"),
@@ -134,7 +136,7 @@ export async function processOwnedDownload(
       // Single optional local catalogue lookup supplies subtitle URL, broadcaster, and broadcast date
       // without extra queries or external API calls.
       let catalogueMeta: CatalogueDownloadMetadata | null = null;
-      if (source.family === "mediathek" || source.family === "hls") {
+      if (transport.supportsCatalogueMetadata) {
         try {
           const { getCatalogueStore } = await import("@/catalogue/store");
           catalogueMeta = await getCatalogueStore().findDownloadMetadataByVideoUrl(download.url);

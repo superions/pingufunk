@@ -176,6 +176,13 @@ export type HostLookupFn = (
   hostname: string
 ) => Promise<Array<{ address: string; family: number }>>;
 
+let testHostLookup: HostLookupFn | null = null;
+
+/** Test-only hook for deterministic DNS-rebinding & SSRF verification without external DNS. */
+export function setHostLookupImplementationForTests(fn: HostLookupFn | null): void {
+  testHostLookup = isVitestRuntime() ? fn : null;
+}
+
 /**
  * Runtime SSRF + DNS-rebinding guard for outbound media downloads.
  * Validates URL syntax/host statically and resolves DNS to ensure every target IP is public.
@@ -204,7 +211,10 @@ export async function assertSafePublicDownloadTarget(
   if (!options?.lookupHost && isMediaQaContainerHarness()) {
     return url;
   }
-  const lookup = options?.lookupHost ?? ((host: string) => dns.lookup(host, { all: true }));
+  const lookup =
+    options?.lookupHost ??
+    (isVitestRuntime() && testHostLookup ? testHostLookup : null) ??
+    ((host: string) => dns.lookup(host, { all: true }));
   const resolved = await lookup(hostname);
   if (!resolved.length) {
     throw new Error("Could not resolve download host");

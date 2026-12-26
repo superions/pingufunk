@@ -119,10 +119,17 @@ export type EnumSettingValue<K extends EnumSettingKey> =
   (typeof SETTING_DEFINITIONS)[K]["choices"][number];
 
 export const DOWNLOAD_WORKER_SETTINGS = {
-  mediathek: "download.parallel.mp4",
+  mp4: "download.parallel.mp4",
   hls: "download.parallel.hls",
   youtube: "download.parallel.youtube",
 } as const satisfies Record<string, WritableSettingKey>;
+
+/** Client-safe transport lane metadata shared by Settings UI and TRANSPORT_REGISTRY. */
+export const DOWNLOAD_TRANSPORT_META = [
+  { id: "mp4", label: "MP4", parallelSettingKey: DOWNLOAD_WORKER_SETTINGS.mp4 },
+  { id: "hls", label: "HLS", parallelSettingKey: DOWNLOAD_WORKER_SETTINGS.hls },
+  { id: "youtube", label: "YouTube", parallelSettingKey: DOWNLOAD_WORKER_SETTINGS.youtube },
+] as const;
 
 export function isWritableSettingKey(key: string): key is WritableSettingKey {
   return Object.hasOwn(SETTING_DEFINITIONS, key);

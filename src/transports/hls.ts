@@ -1,13 +1,15 @@
 import path from "node:path";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { assertSafePublicDownloadTarget } from "@/lib/ip-safety";
-import { getStreamHeight, srfUrnFromUrl, isStreamingUrl } from "@/lib/stream-url";
+import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/stream-url";
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/lib/download-failure";
 import { getHlsSlotLimitKbps } from "@/lib/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream } from "./hls-downloader";
+
+const HTTP_URL_SCHEME = /^https?:/i;
 
 const streamErrors = new Set([
   "Stream download interrupted",
@@ -30,26 +32,34 @@ function streamFailure(value: string | undefined): string {
     : "HLS download failed";
 }
 
+async function assertResolvedHttpTarget(url: string): Promise<void> {
+  if (!HTTP_URL_SCHEME.test(url)) {
+    throw new SourceDownloadError("Blocked download target");
+  }
+  try {
+    await assertSafePublicDownloadTarget(url);
+  } catch {
+    throw new SourceDownloadError("Blocked download target");
+  }
+}
+
 /** HLS streaming transport owning playlist resolution and local FFmpeg muxing. */
 export const hlsDownloadAdapter: SourceDownloadAdapter = {
   async transfer(source, context) {
     if (source.family !== "hls" || !isStreamingUrl(source.url))
       throw new SourceDownloadError("Wrong download source");
     context.signal.throwIfAborted();
-    const urn = srfUrnFromUrl(source.url);
     const maxHeight = getStreamHeight(source.url);
-    const streamUrl = urn
-      ? urn.replace(/^urn:/, "srgssr:")
-      : maxHeight
-        ? source.url.split("#")[0]
-        : source.url;
-    if (!urn) {
-      try {
-        await assertSafePublicDownloadTarget(streamUrl);
-      } catch {
-        throw new SourceDownloadError("Blocked download target");
-      }
+    const streamUrl = maxHeight ? source.url.split("#")[0] : source.url;
+
+    // Phase 1 SSRF guard: validate every HTTP(S) target before resolveSourceStream runs.
+    // Only synthetic srgssr:urn:srf:video:... references defer network target checks to Phase 2.
+    if (HTTP_URL_SCHEME.test(streamUrl)) {
+      await assertResolvedHttpTarget(streamUrl);
+    } else if (!isSrfSyntheticUrnUrl(streamUrl)) {
+      throw new SourceDownloadError("Blocked download target");
     }
+
     const container = await context.getContainer();
     const extension = `.${container}`;
     const outputPath = path.join(context.stagingDirectory, context.filename + extension);
@@ -64,17 +74,17 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       !resolvedStream?.originalVersion &&
       Boolean(resolvedStream?.secondaryAudio) &&
       (await isOriginalAudioEnabled());
-    try {
-      await assertSafePublicDownloadTarget(finalVideoUrl);
-      if (resolvedStream?.audioUrl) {
-        await assertSafePublicDownloadTarget(resolvedStream.audioUrl);
-      }
-      if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
-        await assertSafePublicDownloadTarget(resolvedStream.secondaryAudio.url);
-      }
-    } catch {
-      throw new SourceDownloadError("Blocked download target");
+
+    // Phase 2 SSRF guard: every resolved stream URL must be a public HTTP(S) target;
+    // unresolved synthetic srgssr:/urn: references fail closed here.
+    await assertResolvedHttpTarget(finalVideoUrl);
+    if (resolvedStream?.audioUrl) {
+      await assertResolvedHttpTarget(resolvedStream.audioUrl);
     }
+    if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
+      await assertResolvedHttpTarget(resolvedStream.secondaryAudio.url);
+    }
+
     const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
     const result = await downloadHlsStream(
       finalVideoUrl,

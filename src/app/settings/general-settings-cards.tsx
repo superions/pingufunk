@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, Save } from "lucide-react";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
+import { DOWNLOAD_TRANSPORT_META } from "@/lib/settings-schema";
 import { HistoryRetentionCard } from "./history-retention-card";
 import { BandwidthSettingsCard } from "./bandwidth-settings-card";
 import { NotificationsSettingsCard } from "./notifications-settings-card";
@@ -132,22 +133,16 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
           </label>
 
           <div className="grid grid-cols-3 gap-4">
-            {(
-              [
-                ["download.parallel.mp4", "MP4"],
-                ["download.parallel.hls", "HLS"],
-                ["download.parallel.youtube", "YouTube"],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key} className="text-sm font-medium">
+            {DOWNLOAD_TRANSPORT_META.map(({ id, label, parallelSettingKey }) => (
+              <label key={id} className="text-sm font-medium">
                 Parallele Downloads: {label}
                 <Input
                   type="number"
                   min={1}
                   max={16}
                   step={1}
-                  value={getFieldValue(key)}
-                  onChange={(event) => setFieldValue(key, event.target.value)}
+                  value={getFieldValue(parallelSettingKey)}
+                  onChange={(event) => setFieldValue(parallelSettingKey, event.target.value)}
                   className="mt-1"
                 />
               </label>
@@ -185,9 +180,7 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
                 "download.convertToMkv",
                 "download.includeSubtitles",
                 "download.includeOriginalAudio",
-                "download.parallel.mp4",
-                "download.parallel.hls",
-                "download.parallel.youtube",
+                ...DOWNLOAD_TRANSPORT_META.map((transport) => transport.parallelSettingKey),
                 "download.categories",
               ])
             }

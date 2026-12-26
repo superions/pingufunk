@@ -54,7 +54,7 @@ for (const provider of backends)
         await import("../../src/server/worker-lease");
       const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
       const { youtubeDownloadAdapter } = await import("../../src/transports/youtube");
-      const { mediathekDownloadAdapter } = await import("../../src/transports/mp4");
+      const { mp4DownloadAdapter } = await import("../../src/transports/mp4");
       const { hlsDownloadAdapter } = await import("../../src/transports/hls");
       const source: YoutubeSourceReference = {
         version: 1,
@@ -110,12 +110,12 @@ for (const provider of backends)
           await writeFile(file, "finished youtube bytes");
           return { path: file, extension: ".webm" };
         });
-      const mediathek = vi
-        .spyOn(mediathekDownloadAdapter, "transfer")
+      const mp4 = vi
+        .spyOn(mp4DownloadAdapter, "transfer")
         .mockImplementation(async (_source, context) => {
           mp4Started.add(context.filename);
           mp4Admissions.push(context.filename);
-          begun.add("mediathek");
+          begun.add("mp4");
           if (context.filename === "Synthetic.Second.Mediathek") {
             begun.add("second-media");
             await new Promise<void>((resolve, reject) => {
@@ -123,7 +123,7 @@ for (const provider of backends)
               context.signal.addEventListener(
                 "abort",
                 () => {
-                  aborted.add("mediathek");
+                  aborted.add("mp4");
                   reject(new Error("Owned shutdown"));
                 },
                 { once: true }
@@ -208,9 +208,13 @@ for (const provider of backends)
         const sentinel = path.join(root, "existing.partial");
         await writeFile(sentinel, "preserved bytes");
         running = manager.startDownloadProcessing();
-        await vi.waitFor(() => expect(begun).toEqual(new Set(["youtube", "mediathek", "hls"])));
+        await vi.waitFor(() => expect(begun).toEqual(new Set(["youtube", "mp4", "hls"])));
         await vi.waitFor(() => expect(mp4Started.size).toBe(mp4Limit));
-        expect(manager.getWorkerRuntimeState().workerLimits.mediathek).toBe(mp4Limit);
+        expect(manager.getWorkerRuntimeState().workerLimits).toEqual({
+          mp4: mp4Limit,
+          hls: 1,
+          youtube: 1,
+        });
         expect(
           (await prisma.download.findUniqueOrThrow({ where: { id: "parallel-media-3" } })).status
         ).toBe("queued");
@@ -281,9 +285,7 @@ for (const provider of backends)
           }
         } else await manager.shutdownDownloadProcessing();
         await running;
-        expect(aborted).toEqual(
-          stop === "abort" ? new Set(["youtube", "mediathek", "hls"]) : new Set()
-        );
+        expect(aborted).toEqual(stop === "abort" ? new Set(["youtube", "mp4", "hls"]) : new Set());
         expect((await prisma.download.findUnique({ where: { id: "youtube" } }))?.status).toBe(
           stop === "abort" ? "failed" : "completed"
         );
@@ -305,7 +307,7 @@ for (const provider of backends)
         getDownloadWorkerState().shuttingDown = false;
         getDownloadWorkerState().drainRequested = false;
         youtube.mockRestore();
-        mediathek.mockRestore();
+        mp4.mockRestore();
         hls.mockRestore();
         if (pg) {
           await prisma.download.deleteMany();
@@ -2041,6 +2043,363 @@ process.stdout.write(JSON.stringify({
         await prisma.sourceEnrichment.deleteMany();
         await prisma.$executeRawUnsafe('DELETE FROM "CatalogueItem"');
         await prisma.$executeRawUnsafe('DELETE FROM "CatalogueSyncState"');
+      }
+      await prisma.$disconnect();
+      delete (globalThis as { prisma?: unknown }).prisma;
+      vi.unstubAllEnvs();
+      vi.resetModules();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 45000);
+
+  it(`enforces 2-phase HLS SSRF guard, SRF redirect/URN resolution, and per-lane limits on ${provider}`, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-e34-hls-ssrf-"));
+    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
+    pg?.searchParams.set("schema", "p17_source_workers");
+    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
+    const { ffmpegPath, ffprobePath } = await resolveTestFfmpegTools(root);
+    vi.stubEnv("PINGUFUNK_FFMPEG_PATH", ffmpegPath);
+    vi.stubEnv("PINGUFUNK_FFPROBE_PATH", ffprobePath);
+    vi.resetModules();
+    delete (globalThis as { prisma?: unknown }).prisma;
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    const fixtureMp4 = path.join(root, "fixture-hls.mp4");
+    expect(
+      spawnSync(
+        ffmpegPath,
+        [
+          "-y",
+          "-v",
+          "error",
+          "-f",
+          "lavfi",
+          "-i",
+          "color=size=160x90:rate=5",
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=frequency=440:sample_rate=44100",
+          "-t",
+          "0.5",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-c:a",
+          "aac",
+          fixtureMp4,
+        ],
+        { encoding: "utf8", timeout: 20000 }
+      ).status
+    ).toBe(0);
+
+    const ytdlpLog = path.join(root, "ytdlp-invocations.log");
+    const ytdlpFixture = path.join(root, "yt-dlp-fixture");
+    await writeFile(
+      ytdlpFixture,
+      `#!${process.execPath}
+const fs = require('node:fs');
+const output = process.argv[process.argv.indexOf('-o') + 1];
+const targetUrl = process.argv[process.argv.length - 1];
+fs.appendFileSync(${JSON.stringify(ytdlpLog)}, targetUrl + '\\n');
+fs.copyFileSync(${JSON.stringify(fixtureMp4)}, output);
+`,
+      { mode: 0o700 }
+    );
+
+    const srfOkId = "11111111-2222-3333-4444-555555555555";
+    const srfUrnOkId = "22222222-3333-4444-5555-666666666666";
+    const srfPrivateId = "33333333-4444-5555-6666-777777777777";
+    const srfMissingId = "44444444-5555-6666-7777-888888888888";
+
+    const { setHostLookupImplementationForTests } = await import("../../src/lib/ip-safety");
+    setHostLookupImplementationForTests(async (hostname: string) => {
+      if (hostname === "www.srf.ch" || hostname === "cdn-srf.example") {
+        return [{ address: "93.184.216.34", family: 4 }];
+      }
+      if (hostname === "rebind.example") {
+        return [{ address: "127.0.0.1", family: 4 }];
+      }
+      if (hostname === "internal-resolved.example") {
+        return [{ address: "10.0.0.5", family: 4 }];
+      }
+      return [{ address: "93.184.216.34", family: 4 }];
+    });
+
+    const fetchedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        fetchedUrls.push(url);
+        if (url.includes(srfOkId) || url.includes(srfUrnOkId)) {
+          const urn = url.includes(srfOkId)
+            ? `urn:srf:video:${srfOkId}`
+            : `urn:srf:video:${srfUrnOkId}`;
+          return new Response(
+            JSON.stringify({
+              chapterUrn: urn,
+              chapterList: [
+                {
+                  urn,
+                  resourceList: [
+                    {
+                      url: "https://cdn-srf.example/srf/master.m3u8",
+                      protocol: "HLS",
+                      quality: "HD",
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (url.includes(srfPrivateId)) {
+          const urn = `urn:srf:video:${srfPrivateId}`;
+          return new Response(
+            JSON.stringify({
+              chapterUrn: urn,
+              chapterList: [
+                {
+                  urn,
+                  resourceList: [
+                    {
+                      url: "https://internal-resolved.example/private.m3u8",
+                      protocol: "HLS",
+                      quality: "HD",
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (url.includes(srfMissingId)) {
+          return new Response("Not found", { status: 404 });
+        }
+        return new Response("Unexpected fetch", { status: 500 });
+      })
+    );
+
+    const { prisma } = await import("../../src/lib/db");
+    const manager = await import("../../src/server/download-manager");
+    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+    const { clearSettingsCache } = await import("../../src/lib/settings");
+    const { mp4DownloadAdapter } = await import("../../src/transports/mp4");
+    const { hlsDownloadAdapter } = await import("../../src/transports/hls");
+    const { youtubeDownloadAdapter } = await import("../../src/transports/youtube");
+
+    try {
+      await prisma.config.createMany({
+        data: [
+          { key: "download.path", value: root },
+          { key: "download.ytdlpPath", value: ytdlpFixture },
+          { key: "download.convertToMkv", value: "true" },
+          { key: "download.includeSubtitles", value: "false" },
+          { key: "provider.srf.enabled", value: "true" },
+          { key: "download.parallel.hls", value: "1" },
+        ],
+      });
+      clearSettingsCache();
+
+      // (a) SRF redirect URL & synthetic srgssr URN both resolve via srfSource.resolveStream + pass SSRF checks.
+      // (b) HTTP(S) URL whose DNS rebinds to 127.0.0.1 is rejected in Phase 1 BEFORE resolveSourceStream (0 fetches).
+      // (c) Private-IP resolved stream AND unresolved srgssr URN fail closed in Phase 2 (0 yt-dlp calls).
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "e34-phase1-rebind",
+            title: "Rebind.Blocked.HLS",
+            category: "sonarr",
+            url: "https://rebind.example/live.m3u8",
+            createdAt: new Date(1),
+          },
+          {
+            id: "e34-srf-redirect",
+            title: "SRF.Redirect.Episode",
+            category: "sonarr",
+            url: `https://www.srf.ch/play/tv/redirect/detail/${srfOkId}#rundfunkarr-height=720`,
+            createdAt: new Date(2),
+          },
+          {
+            id: "e34-srf-urn",
+            title: "SRF.Synthetic.URN.Episode",
+            category: "sonarr",
+            url: `srgssr:urn:srf:video:${srfUrnOkId}#rundfunkarr-height=1080`,
+            createdAt: new Date(3),
+          },
+          {
+            id: "e34-srf-private-resolved",
+            title: "SRF.Private.Resolved",
+            category: "sonarr",
+            url: `srgssr:urn:srf:video:${srfPrivateId}`,
+            createdAt: new Date(4),
+          },
+          {
+            id: "e34-srf-unresolved-urn",
+            title: "SRF.Unresolved.URN",
+            category: "sonarr",
+            url: `srgssr:urn:srf:video:${srfMissingId}`,
+            createdAt: new Date(5),
+          },
+        ],
+      });
+
+      await manager.startDownloadProcessing();
+
+      const rebindRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "e34-phase1-rebind" },
+      });
+      expect(rebindRow.status).toBe("failed");
+      expect(rebindRow.error).toBe("Blocked download target");
+      expect(fetchedUrls.some((u) => u.includes("rebind.example"))).toBe(false);
+
+      const srfRedirectRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "e34-srf-redirect" },
+      });
+      expect(srfRedirectRow.status).toBe("completed");
+      expect(srfRedirectRow.filePath?.endsWith(".mkv")).toBe(true);
+
+      const srfUrnRow = await prisma.download.findUniqueOrThrow({ where: { id: "e34-srf-urn" } });
+      expect(srfUrnRow.status).toBe("completed");
+      expect(srfUrnRow.filePath?.endsWith(".mkv")).toBe(true);
+
+      const privateResolvedRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "e34-srf-private-resolved" },
+      });
+      expect(privateResolvedRow.status).toBe("failed");
+      expect(privateResolvedRow.error).toBe("Blocked download target");
+
+      const unresolvedUrnRow = await prisma.download.findUniqueOrThrow({
+        where: { id: "e34-srf-unresolved-urn" },
+      });
+      expect(unresolvedUrnRow.status).toBe("failed");
+      expect(unresolvedUrnRow.error).toBe("Blocked download target");
+
+      const invokedTargets = (await readFile(ytdlpLog, "utf8")).trim().split("\n");
+      expect(invokedTargets.every((u) => u === "https://cdn-srf.example/srf/master.m3u8")).toBe(
+        true
+      );
+      expect(invokedTargets.length).toBeGreaterThanOrEqual(2);
+
+      // (d) All 3 transport lanes (mp4, hls, youtube) simultaneously enforce download.parallel.* limits.
+      await prisma.config.upsert({
+        where: { key: "download.parallel.mp4" },
+        create: { key: "download.parallel.mp4", value: "2" },
+        update: { value: "2" },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.parallel.hls" },
+        create: { key: "download.parallel.hls", value: "2" },
+        update: { value: "2" },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.parallel.youtube" },
+        create: { key: "download.parallel.youtube", value: "2" },
+        update: { value: "2" },
+      });
+      await prisma.config.update({
+        where: { key: "download.convertToMkv" },
+        data: { value: "false" },
+      });
+      clearSettingsCache();
+
+      const activePerLane = { mp4: 0, hls: 0, youtube: 0 };
+      const maxPerLane = { mp4: 0, hls: 0, youtube: 0 };
+      let releaseLaneBarrier!: () => void;
+      const laneBarrier = new Promise<void>((resolve) => {
+        releaseLaneBarrier = resolve;
+      });
+
+      const makeLaneSpy = (
+        lane: "mp4" | "hls" | "youtube",
+        adapter: { transfer: typeof mp4DownloadAdapter.transfer }
+      ) =>
+        vi.spyOn(adapter, "transfer").mockImplementation(async (_source, context) => {
+          activePerLane[lane] += 1;
+          maxPerLane[lane] = Math.max(maxPerLane[lane], activePerLane[lane]);
+          await laneBarrier;
+          const file = path.join(context.stagingDirectory, `${context.filename}.webm`);
+          await writeFile(file, `lane-${lane}`);
+          activePerLane[lane] -= 1;
+          return { path: file, extension: ".webm" };
+        });
+
+      const mp4Spy = makeLaneSpy("mp4", mp4DownloadAdapter);
+      const hlsSpy = makeLaneSpy("hls", hlsDownloadAdapter);
+      const ytSpy = makeLaneSpy("youtube", youtubeDownloadAdapter);
+      const ytRef = syntheticYoutubeSource();
+      const ytSpec = JSON.stringify(syntheticYoutubeExpectations());
+
+      try {
+        await prisma.download.createMany({
+          data: [0, 1, 2].flatMap((i) => [
+            {
+              id: `e34-lane-mp4-${i}`,
+              title: `Lane.MP4.${i}`,
+              category: "sonarr",
+              url: `https://synthetic.invalid/lane-${i}.mp4`,
+              createdAt: new Date(100 + i),
+            },
+            {
+              id: `e34-lane-hls-${i}`,
+              title: `Lane.HLS.${i}`,
+              category: "sonarr",
+              url: `https://synthetic.invalid/lane-${i}.m3u8`,
+              createdAt: new Date(200 + i),
+            },
+            {
+              id: `e34-lane-yt-${i}`,
+              title: `Lane.YT.${i}`,
+              category: "radarr",
+              url: youtubeWatchUrl(ytRef),
+              mediaExpectations: ytSpec,
+              createdAt: new Date(300 + i),
+            },
+          ]),
+        });
+
+        const laneRun = manager.startDownloadProcessing();
+        await vi.waitFor(() => {
+          expect(activePerLane).toEqual({ mp4: 2, hls: 2, youtube: 2 });
+        });
+        expect(manager.getWorkerRuntimeState().workerLimits).toEqual({
+          mp4: 2,
+          hls: 2,
+          youtube: 2,
+        });
+        releaseLaneBarrier();
+        await laneRun;
+        expect(maxPerLane).toEqual({ mp4: 2, hls: 2, youtube: 2 });
+      } finally {
+        releaseLaneBarrier?.();
+        mp4Spy.mockRestore();
+        hlsSpy.mockRestore();
+        ytSpy.mockRestore();
+      }
+    } finally {
+      setHostLookupImplementationForTests(null);
+      vi.unstubAllGlobals();
+      await manager.shutdownDownloadProcessing();
+      getDownloadWorkerState().shuttingDown = false;
+      getDownloadWorkerState().drainRequested = false;
+      if (pg) {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
       }
       await prisma.$disconnect();
       delete (globalThis as { prisma?: unknown }).prisma;

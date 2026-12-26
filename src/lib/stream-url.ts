@@ -12,6 +12,14 @@ export function srfUrnFromUrl(value: string): string | null {
   }
 }
 
+const SRF_SYNTHETIC_URN_PATTERN =
+  /^srgssr:urn:srf:video:[A-Za-z0-9-]{4,128}(?:#rundfunkarr-height=(?:480|720|1080))?$/;
+
+/** Match synthetic SRG-SSR URN references that must be resolved to HTTPS HLS URLs before download. */
+export function isSrfSyntheticUrnUrl(value: string): boolean {
+  return SRF_SYNTHETIC_URN_PATTERN.test(value);
+}
+
 function isHlsUrl(value: string): boolean {
   try {
     return new URL(value).pathname.toLowerCase().endsWith(".m3u8");
@@ -21,7 +29,7 @@ function isHlsUrl(value: string): boolean {
 }
 
 export function isStreamingUrl(value: string): boolean {
-  return isHlsUrl(value) || srfUrnFromUrl(value) !== null;
+  return isHlsUrl(value) || srfUrnFromUrl(value) !== null || isSrfSyntheticUrnUrl(value);
 }
 
 /** Supported transports are always eligible; the legacy argument is ignored. */

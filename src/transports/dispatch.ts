@@ -5,31 +5,77 @@ import { youtubeWatchUrl, rejectUntypedYoutubeUrl } from "@/lib/youtube-source";
 import { readPersistedJobSpec, type JobSpec } from "@/lib/job-spec";
 import { safeFileExtension } from "@/lib/download-paths";
 import { SourceDownloadError } from "@/lib/download-failure";
+import { DOWNLOAD_TRANSPORT_META, type WritableSettingKey } from "@/lib/settings-schema";
 import type {
+  JobTransport,
   SourceDownloadAdapter,
   SourceDownloadArtifact,
   SourceDownloadContext,
   SourceDownloadReference,
 } from "@/types/provider";
-import { mediathekDownloadAdapter } from "./mp4";
+import { mp4DownloadAdapter } from "./mp4";
 import { hlsDownloadAdapter } from "./hls";
 import { youtubeDownloadAdapter } from "./youtube";
 
-// Fixed composition of protocol transports (MP4, HLS, YouTube).
-const adapters: ReadonlyMap<string, SourceDownloadAdapter> = new Map([
-  ["mediathek", mediathekDownloadAdapter],
-  ["hls", hlsDownloadAdapter],
-  ["youtube", youtubeDownloadAdapter],
-]);
+interface TransportDescriptor {
+  readonly id: JobTransport;
+  readonly label: string;
+  readonly parallelSettingKey: WritableSettingKey;
+  readonly adapter: SourceDownloadAdapter;
+  readonly supportsCatalogueMetadata: boolean;
+  readonly supportsProgrammeRevalidation: boolean;
+}
+
+const TRANSPORT_ADAPTERS: Record<
+  JobTransport,
+  Pick<
+    TransportDescriptor,
+    "adapter" | "supportsCatalogueMetadata" | "supportsProgrammeRevalidation"
+  >
+> = {
+  mp4: {
+    adapter: mp4DownloadAdapter,
+    supportsCatalogueMetadata: true,
+    supportsProgrammeRevalidation: true,
+  },
+  hls: {
+    adapter: hlsDownloadAdapter,
+    supportsCatalogueMetadata: true,
+    supportsProgrammeRevalidation: true,
+  },
+  youtube: {
+    adapter: youtubeDownloadAdapter,
+    supportsCatalogueMetadata: false,
+    supportsProgrammeRevalidation: false,
+  },
+};
+
+/** Declarative composition of all protocol transports (MP4, HLS, YouTube). */
+export const TRANSPORT_REGISTRY: Readonly<Record<JobTransport, TransportDescriptor>> =
+  Object.fromEntries(
+    DOWNLOAD_TRANSPORT_META.map((meta) => [
+      meta.id,
+      {
+        ...meta,
+        ...TRANSPORT_ADAPTERS[meta.id],
+      },
+    ])
+  ) as Record<JobTransport, TransportDescriptor>;
+
+export function getTransportDescriptor(family: JobTransport): TransportDescriptor {
+  return TRANSPORT_REGISTRY[family];
+}
 
 /** Each registered transport owns an independent FIFO lane with configurable capacity. */
-export const downloadSourceFamilies = [...adapters.keys()];
+export const downloadSourceFamilies: readonly JobTransport[] = DOWNLOAD_TRANSPORT_META.map(
+  (meta) => meta.id
+);
 
-export function downloadWorkerFamily(url: string, persisted: string | null): string {
+export function downloadWorkerFamily(url: string, persisted: string | null): JobTransport {
   try {
     return downloadSource(url, readPersistedJobSpec(persisted, url)).family;
   } catch {
-    return "mediathek";
+    return "mp4";
   }
 }
 
@@ -39,7 +85,7 @@ export function downloadSource(url: string, spec: JobSpec | null): SourceDownloa
   if (!source) {
     rejectUntypedYoutubeUrl(url);
     const isHls = spec?.transport === "hls" || isStreamingUrl(url);
-    return { family: isHls ? "hls" : "mediathek", url };
+    return { family: isHls ? "hls" : "mp4", url };
   }
   if (url !== youtubeWatchUrl(source)) throw new SourceDownloadError("Source reference mismatch");
   return source;
@@ -50,8 +96,8 @@ export async function transferSource(
   source: SourceDownloadReference,
   context: SourceDownloadContext
 ): Promise<SourceDownloadArtifact> {
-  const adapter = adapters.get(source.family);
-  if (!adapter) throw new SourceDownloadError("Unsupported download source");
+  const descriptor = TRANSPORT_REGISTRY[source.family];
+  if (!descriptor) throw new SourceDownloadError("Unsupported download source");
   if (
     !context.filename ||
     [".", ".."].includes(context.filename) ||
@@ -59,7 +105,7 @@ export async function transferSource(
   )
     throw new SourceDownloadError("Invalid staging filename");
   context.signal.throwIfAborted();
-  const artifact = await adapter.transfer(source, context);
+  const artifact = await descriptor.adapter.transfer(source, context);
   context.signal.throwIfAborted();
   if (
     path.dirname(path.resolve(artifact.path)) !== path.resolve(context.stagingDirectory) ||

@@ -7,9 +7,9 @@ import { SourceDownloadError, transferFailureMessage } from "@/lib/download-fail
 import type { SourceDownloadAdapter } from "@/types/provider";
 
 /** Direct HTTP MP4 transport with an independent FIFO worker lane. */
-export const mediathekDownloadAdapter: SourceDownloadAdapter = {
+export const mp4DownloadAdapter: SourceDownloadAdapter = {
   async transfer(source, context) {
-    if (source.family !== "mediathek" || isStreamingUrl(source.url))
+    if (source.family !== "mp4" || isStreamingUrl(source.url))
       throw new SourceDownloadError("Wrong download source");
     context.signal.throwIfAborted();
     const extension = safeFileExtension(new URL(source.url).pathname);

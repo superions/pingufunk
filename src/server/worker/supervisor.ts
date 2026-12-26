@@ -1,10 +1,15 @@
 import { prisma } from "@/lib/db";
 import { productSettingsContext } from "@/lib/product-settings-context";
-import { configuredSetting, DOWNLOAD_WORKER_SETTINGS } from "@/lib/settings-schema";
+import { configuredSetting } from "@/lib/settings-schema";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { getSetting } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
-import { downloadSourceFamilies, downloadWorkerFamily } from "@/transports/dispatch";
+import {
+  downloadSourceFamilies,
+  downloadWorkerFamily,
+  TRANSPORT_REGISTRY,
+} from "@/transports/dispatch";
+import type { JobTransport } from "@/types/provider";
 import { acquireWorkerLease, type WorkerLease } from "../worker-lease";
 import { pruneDownloadHistory } from "../history-retention";
 import {
@@ -81,8 +86,9 @@ async function processQueue(): Promise<void> {
   if (!lease) return;
   runtime.activeLease = lease;
   runtime.ownershipState = "held";
-  const active = new Map<string, { family: string; work: Promise<void> }>();
-  const finished: Array<{ id: string; family: string; failed: boolean; error?: unknown }> = [];
+  const active = new Map<string, { family: JobTransport; work: Promise<void> }>();
+  const finished: Array<{ id: string; family: JobTransport; failed: boolean; error?: unknown }> =
+    [];
   let wake: (() => void) | undefined;
   try {
     for (const [id, error] of runtime.pendingFailures) {
@@ -100,13 +106,18 @@ async function processQueue(): Promise<void> {
       runtime.workerLimits = Object.fromEntries(
         await productSettingsContext.exit(() =>
           Promise.all(
-            Object.entries(DOWNLOAD_WORKER_SETTINGS).map(async ([family, key]) => [
-              family,
-              Number(configuredSetting(key, await getSetting(key))),
+            Object.values(TRANSPORT_REGISTRY).map(async (descriptor) => [
+              descriptor.id,
+              Number(
+                configuredSetting(
+                  descriptor.parallelSettingKey,
+                  await getSetting(descriptor.parallelSettingKey)
+                )
+              ),
             ])
           )
         )
-      );
+      ) as Record<JobTransport, number>;
       const available = new Map(
         downloadSourceFamilies.map((family) => [
           family,

@@ -67,7 +67,7 @@ export interface ContentSearchAdapter {
 
 /** Existing persisted jobs have a Mediathek URL, not an inferred YouTube extractor target. */
 export type SourceDownloadReference =
-  { family: "mediathek" | "hls"; url: string } | YoutubeSourceReference;
+  { family: "mp4" | "hls"; url: string } | YoutubeSourceReference;
 
 export type JobTransport = "mp4" | "hls" | "youtube";
 

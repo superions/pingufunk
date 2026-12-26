@@ -1009,7 +1009,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E3.4 — Einheitliche `TRANSPORT_REGISTRY` (`mp4`/`hls`/`youtube`) & SSRF-sichere SRF-HLS-Entkopplung.**
+- [x] **E3.4 — Einheitliche `TRANSPORT_REGISTRY` (`mp4`/`hls`/`youtube`) & SSRF-sichere SRF-HLS-Entkopplung.**
 
   - **Abhängigkeit:** `E2.1` (`transports`/`server`-Grenze), `E3.2` (typsichere Settings).
   - **Zielowner & betroffene Dateien:**

@@ -1,14 +1,15 @@
+import type { JobTransport } from "@/types/provider";
 import type { WorkerLease } from "./worker-lease";
 import { DEFAULT_PRODUCT_SETTINGS, DOWNLOAD_WORKER_SETTINGS } from "@/lib/settings-schema";
 
 // One fenced supervisor with independently configured transport capacities.
-const defaultWorkerLimits = () =>
+const defaultWorkerLimits = (): Record<JobTransport, number> =>
   Object.fromEntries(
     Object.entries(DOWNLOAD_WORKER_SETTINGS).map(([family, key]) => [
       family,
       Number(DEFAULT_PRODUCT_SETTINGS[key]),
     ])
-  );
+  ) as Record<JobTransport, number>;
 
 // Semaphore implementation for limiting concurrent downloads
 class Semaphore {
@@ -56,8 +57,8 @@ interface DownloadWorkerState {
   cancelledJobs: Set<string>;
   queuePaused: boolean;
   queuePausedHydrated: boolean;
-  sourceWorkers: Set<string>;
-  workerLimits: Record<string, number>;
+  sourceWorkers: Set<JobTransport>;
+  workerLimits: Record<JobTransport, number>;
   shutdownHandlersInstalled: boolean;
 }
 
