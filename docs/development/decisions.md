@@ -13,7 +13,8 @@ Pingufunk im Format _Kontext / Entscheidung / Konsequenzen_.
   Staging-Dateien beschädigen.
 - **Entscheidung:** Pingufunk unterstützt genau **eine schreibende Instanz** pro
   Datenbank und sichert diese über einen exklusiven, zeitbegrenzten DB-Lease
-  (`WorkerLease` in `src/server/worker-lease.ts`) mit Heartbeat ab.
+  (`Config["internal.workerLease.v1"]` in `src/server/worker-lease.ts`) mit
+  Heartbeat ab.
 - **Konsequenzen:** Klare Ownership für Dateisystem, Bandbreiten-Pacer und
   SSE-Hub ohne externen Broker (kein Redis/RabbitMQ). PostgreSQL allein macht
   die In-Process-Download-Queue nicht multi-replica-fähig; Skalierung erfolgt
@@ -105,10 +106,11 @@ Pingufunk im Format _Kontext / Entscheidung / Konsequenzen_.
   verletzt Integritätsanforderungen (CWE-494), und unklare `$PATH`-Funde
   erschweren reproduzierbare Bare-Metal-Setups.
 - **Entscheidung:** Der Container baut `ffmpeg`/`ffprobe` reproduzierbar im
-  `media-tools`-Stage (Alpine) und setzt explizite Pfade (`PINGUFUNK_FFMPEG_PATH`,
-  `PINGUFUNK_FFPROBE_PATH`); Pingufunk lädt niemals unverifizierte FFmpeg-Binaries
-  nach und scannt kein `$PATH`. Kuratierte Rulesets sind standardmäßig lokal im
-  Image gebündelt (`RULESETS_URL` ist Opt-in); `SHOWS_URL` ist überschreibbar
-  mit sicherem Offline-Fallback auf `data/shows.json`.
+  `media-tools`-Stage (Alpine), bündelt ein SHA-256-verifiziertes `yt-dlp`-Binary
+  und setzt explizite Pfade (`PINGUFUNK_FFMPEG_PATH`, `PINGUFUNK_FFPROBE_PATH`);
+  Pingufunk lädt niemals unverifizierte FFmpeg-Binaries nach und scannt kein
+  `$PATH`. Sowohl `data/rulesets.json` als auch `data/shows.json` sind
+  standardmäßig lokal im Image gebündelt (`RULESETS_URL` und `SHOWS_URL` sind
+  strikter Opt-in mit sicherem Offline-Fallback).
 - **Konsequenzen:** Deterministische Medienverarbeitung im Container und auf
   Bare-Metal, nachvollziehbares Egress-Verhalten und robuste Offline-Fähigkeit.

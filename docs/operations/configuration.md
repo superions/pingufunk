@@ -38,32 +38,35 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 ### Downloads, Medienwerkzeuge & Worker-Lease
 
-| Variable                              | Standard                                         | Beschreibung                                                                                                            |
-| ------------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `DOWNLOAD_FOLDER_PATH`                | `/downloads` (Container) / `./downloads`         | Zweistufiger Vertrag: Fallback-Basisverzeichnis, wenn DB-Setting `download.path` leer/Standard ist; DB-Wert hat Vorrang |
-| `DOWNLOAD_TEMP_PATH`                  | `<DOWNLOAD_FOLDER_PATH>/incomplete`              | Temporäres Staging-Verzeichnis für laufende Transfers                                                                   |
-| `DOWNLOAD_FOLDER_PATH_MAPPING`        | ungesetzt                                        | Optionaler Pfad-Präfix, den SABnzbd-History als `storage` an Sonarr/Radarr meldet                                       |
-| `PINGUFUNK_FFMPEG_PATH`               | `./ffmpeg/ffmpeg` (`/usr/bin/ffmpeg` im Image)   | Expliziter Pfad zur FFmpeg-Binary (kein automatischer `$PATH`-Scan)                                                     |
-| `PINGUFUNK_FFPROBE_PATH`              | `./ffmpeg/ffprobe` (`/usr/bin/ffprobe` im Image) | Expliziter Pfad zur FFprobe-Binary                                                                                      |
-| `PINGUFUNK_WORKER_LEASE_TTL_MS`       | `60000`                                          | Gültigkeitsdauer des exklusiven DB-Worker-Leases in Millisekunden                                                       |
-| `PINGUFUNK_WORKER_LEASE_MARGIN_MS`    | `10000`                                          | Sicherheitsabstand vor Lease-Ablauf in Millisekunden                                                                    |
-| `PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS` | `15000`                                          | Erneuerungsintervall des Worker-Heartbeats in Millisekunden                                                             |
+| Variable                              | Standard                                         | Beschreibung                                                                                                           |
+| ------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `DOWNLOAD_FOLDER_PATH`                | `/downloads` (Container) / `./downloads`         | Dreistufige Auflösung: DB `download.path` → Env `DOWNLOAD_FOLDER_PATH` → `<cwd>/downloads` (`/app/downloads` im Image) |
+| `DOWNLOAD_TEMP_PATH`                  | `<DOWNLOAD_FOLDER_PATH>/incomplete`              | Temporäres Staging-Verzeichnis für laufende Transfers                                                                  |
+| `DOWNLOAD_FOLDER_PATH_MAPPING`        | ungesetzt                                        | Optionaler Pfad-Präfix, den SABnzbd-History als `storage` an Sonarr/Radarr meldet                                      |
+| `PINGUFUNK_FFMPEG_PATH`               | `./ffmpeg/ffmpeg` (`/usr/bin/ffmpeg` im Image)   | Expliziter Pfad zur FFmpeg-Binary (kein automatischer `$PATH`-Scan)                                                    |
+| `PINGUFUNK_FFPROBE_PATH`              | `./ffmpeg/ffprobe` (`/usr/bin/ffprobe` im Image) | Expliziter Pfad zur FFprobe-Binary                                                                                     |
+| `PINGUFUNK_WORKER_LEASE_TTL_MS`       | `30000`                                          | Gültigkeitsdauer des exklusiven DB-Worker-Leases in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)       |
+| `PINGUFUNK_WORKER_LEASE_MARGIN_MS`    | `5000`                                           | Sicherheitsabstand vor Lease-Ablauf in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                    |
+| `PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS` | `5000`                                           | Erneuerungsintervall des Worker-Heartbeats in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)             |
 
-> **Zweistufiger `DOWNLOAD_FOLDER_PATH`-Vertrag:** Im Container prüft
+> **Dreistufiger `DOWNLOAD_FOLDER_PATH`-Vertrag:** Im Container prüft
 > `entrypoint.sh` die Schreibrechte für `DOWNLOAD_FOLDER_PATH` und
-> `DOWNLOAD_TEMP_PATH`. Zur Laufzeit verwendet der Download-Worker das in der
-> Datenbank gespeicherte `download.path` (Standard `/downloads`) und fällt nur
-> bei leerem DB-Wert auf `DOWNLOAD_FOLDER_PATH` zurück. Beide Werte sollten im
-> Container konsistent auf denselben Mount (z. B. `/app/downloads`) zeigen.
+> `DOWNLOAD_TEMP_PATH`. Zur Laufzeit löst `getDownloadBasePath()` in exakt
+> drei Stufen auf: (1) DB-Setting `download.path` (falls gesetzt; Standard
+> `/downloads` in neuen UI-Saves), (2) `DOWNLOAD_FOLDER_PATH`, (3) Fallback
+> `<cwd>/downloads` (im Container `/app/downloads`). Beide Werte (`download.path`
+> und `DOWNLOAD_FOLDER_PATH`) sollten im Container auf denselben Mount zeigen
+> (Standard `/downloads`), damit keine Dateien im Container-Layer unter
+> `/app/downloads` landen.
 
 ### Logging & externe Metadaten-Seeds
 
-| Variable       | Standard                        | Beschreibung                                                                                |
-| -------------- | ------------------------------- | ------------------------------------------------------------------------------------------- |
-| `LOG_LEVEL`    | `info`                          | Minimales Log-Level: `info`, `warn` oder `error` (ungültige Werte fallen auf `info` zurück) |
-| `LOG_FORMAT`   | `pretty`                        | Ausgabeformat: `pretty` (menschenlesbar) oder `json` (NDJSON für Loki/Vector/Logstash)      |
-| `SHOWS_URL`    | GitHub raw `data/shows.json`    | Optionale HTTP(S)-URL für kuratierte Show-Metadaten (stündlicher Refresh, Offline-Fallback) |
-| `RULESETS_URL` | gebündelte `data/rulesets.json` | Optionale HTTP(S)-URL für externe Rulesets (Opt-in; ungesetzt = rein lokal gebündelt)       |
+| Variable       | Standard                        | Beschreibung                                                                                         |
+| -------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `LOG_LEVEL`    | `info`                          | Minimales Log-Level: `debug`, `info`, `warn` oder `error` (ungültige Werte fallen auf `info` zurück) |
+| `LOG_FORMAT`   | `pretty`                        | Ausgabeformat: `pretty` (menschenlesbar) oder `json` (NDJSON mit `ts`, `level`, `scope`, `msg`)      |
+| `SHOWS_URL`    | gebündelte `data/shows.json`    | Optionale HTTP(S)-URL für kuratierte Show-Metadaten (strikter Opt-in; ungesetzt = rein lokal)        |
+| `RULESETS_URL` | gebündelte `data/rulesets.json` | Optionale HTTP(S)-URL für externe Rulesets (strikter Opt-in; ungesetzt = rein lokal gebündelt)       |
 
 ---
 
@@ -76,25 +79,28 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 - Niemals direkte Env-Var **und** `*_FILE` gleichzeitig setzen (Konflikt bricht ab).
 - `*_FILE` muss ein absoluter Pfad auf eine reguläre Datei sein (keine Symlinks,
-  keine Verzeichnisse, nicht leer).
+  keine Verzeichnisse, nicht leer). Im Container müssen alle App-Secrets außer
+  `DATABASE_URL_FILE` (wird von `entrypoint.sh` vor dem Privilegienwechsel
+  aufgelöst) für `PUID:PGID` lesbar sein (z. B. Eigentümer `PUID:PGID`, Modus
+  `0400`/`0600`).
 - Secrets werden niemals über `/api/settings` im Klartext zurückgegeben und
   niemals in Logs, Fehlermeldungen oder `GET /api/settings/export` ausgegeben.
 
-| #   | Umgebungsvariable                  | Secret-Datei-Variante                   | Zweck & Geltung                                                              |
-| --- | ---------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------- |
-| 1   | `DATABASE_URL`                     | `DATABASE_URL_FILE`                     | SQLite- oder PostgreSQL-Verbindungs-URL (Env-only)                           |
-| 2   | `PINGUFUNK_API_KEY`                | `PINGUFUNK_API_KEY_FILE`                | API-Key für Newznab & SABnzbd (Env-only; ohne Key im LAN offen)              |
-| 3   | `PINGUFUNK_UI_PASSWORD`            | `PINGUFUNK_UI_PASSWORD_FILE`            | Browser-Login für Web-UI & interne APIs (Env-only; sonst offen/Forward-Auth) |
-| 4   | `PINGUFUNK_WEBHOOK_URL`            | `PINGUFUNK_WEBHOOK_URL_FILE`            | Ziel-URL für Benachrichtigungen (inkl. Telegram-Bot-Token im Pfad)           |
-| 5   | `PINGUFUNK_WEBHOOK_TOKEN`          | `PINGUFUNK_WEBHOOK_TOKEN_FILE`          | Bearer / `X-Gotify-Key` / Pushover `<app_token>:<user_key>`                  |
-| 6   | `PINGUFUNK_TVDB_KEY`               | `PINGUFUNK_TVDB_KEY_FILE`               | TVDB-v4-API-Key (Env schlägt optionalen Legacy-DB-Eintrag)                   |
-| 7   | `PINGUFUNK_TVDB_PIN`               | `PINGUFUNK_TVDB_PIN_FILE`               | Optionale TVDB-Subscriber-PIN                                                |
-| 8   | `PINGUFUNK_TMDB_READ_TOKEN`        | `PINGUFUNK_TMDB_READ_TOKEN_FILE`        | TMDB-v3-Read-Access-Token (Film- & Serien-Metadaten)                         |
-| 9   | `PINGUFUNK_SONARR_API_KEY`         | `PINGUFUNK_SONARR_API_KEY_FILE`         | Read-Only-API-Key für Sonarr v3+                                             |
-| 10  | `PINGUFUNK_RADARR_API_KEY`         | `PINGUFUNK_RADARR_API_KEY_FILE`         | Read-Only-API-Key für Radarr v3+                                             |
-| 11  | `PINGUFUNK_SRGSSR_CONSUMER_KEY`    | `PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE`    | SRG-SSR OAuth Consumer Key für optionale SRF-Live-Suche                      |
-| 12  | `PINGUFUNK_SRGSSR_CONSUMER_SECRET` | `PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE` | SRG-SSR OAuth Consumer Secret für optionale SRF-Live-Suche                   |
-| 13  | `PINGUFUNK_STREAMING_PROXY_URL`    | `PINGUFUNK_STREAMING_PROXY_URL_FILE`    | Proxy-URL für `yt-dlp`/HLS/SRF (ohne eingebettete Zugangsdaten!)             |
+| #   | Umgebungsvariable                  | Secret-Datei-Variante                   | Zweck & Geltung                                                                          |
+| --- | ---------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 1   | `DATABASE_URL`                     | `DATABASE_URL_FILE`                     | SQLite- oder PostgreSQL-Verbindungs-URL (Env-only)                                       |
+| 2   | `PINGUFUNK_API_KEY`                | `PINGUFUNK_API_KEY_FILE`                | API-Key für Newznab & SABnzbd (Env schlägt optionalen Legacy-DB-Eintrag; ohne Key offen) |
+| 3   | `PINGUFUNK_UI_PASSWORD`            | `PINGUFUNK_UI_PASSWORD_FILE`            | Browser-Login für Web-UI & interne APIs (Env-only; sonst offen/Forward-Auth)             |
+| 4   | `PINGUFUNK_WEBHOOK_URL`            | `PINGUFUNK_WEBHOOK_URL_FILE`            | Ziel-URL für Benachrichtigungen (inkl. Telegram-Bot-Token im Pfad)                       |
+| 5   | `PINGUFUNK_WEBHOOK_TOKEN`          | `PINGUFUNK_WEBHOOK_TOKEN_FILE`          | Bearer / `X-Gotify-Key` / Pushover `<app_token>:<user_key>`                              |
+| 6   | `PINGUFUNK_TVDB_KEY`               | `PINGUFUNK_TVDB_KEY_FILE`               | TVDB-v4-API-Key (Env schlägt optionalen Legacy-DB-Eintrag)                               |
+| 7   | `PINGUFUNK_TVDB_PIN`               | `PINGUFUNK_TVDB_PIN_FILE`               | Optionale TVDB-Subscriber-PIN                                                            |
+| 8   | `PINGUFUNK_TMDB_READ_TOKEN`        | `PINGUFUNK_TMDB_READ_TOKEN_FILE`        | TMDB-v3-Read-Access-Token (Film- & Serien-Metadaten)                                     |
+| 9   | `PINGUFUNK_SONARR_API_KEY`         | `PINGUFUNK_SONARR_API_KEY_FILE`         | Read-Only-API-Key für Sonarr v3+                                                         |
+| 10  | `PINGUFUNK_RADARR_API_KEY`         | `PINGUFUNK_RADARR_API_KEY_FILE`         | Read-Only-API-Key für Radarr v3+                                                         |
+| 11  | `PINGUFUNK_SRGSSR_CONSUMER_KEY`    | `PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE`    | SRG-SSR OAuth Consumer Key für optionale SRF-Live-Suche                                  |
+| 12  | `PINGUFUNK_SRGSSR_CONSUMER_SECRET` | `PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE` | SRG-SSR OAuth Consumer Secret für optionale SRF-Live-Suche                               |
+| 13  | `PINGUFUNK_STREAMING_PROXY_URL`    | `PINGUFUNK_STREAMING_PROXY_URL_FILE`    | Proxy-URL für `yt-dlp`/HLS/SRF (ohne eingebettete Zugangsdaten!)                         |
 
 ---
 
@@ -106,47 +112,47 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 
 ### Downloads, Medienverarbeitung & Bandbreite (18 Keys)
 
-| Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                    |
-| ---------------------------------- | ---------------------------------------------- | ------------ | ------------------------------------------------------------------------------- |
-| `download.path`                    | Pfad (max. 4096 B, kein Schema)                | `/downloads` | Zielverzeichnis für fertige Downloads                                           |
-| `download.ytdlpPath`               | Pfad (leer = auto)                             | `""`         | Optionaler Pfad zu einer eigenen `yt-dlp`-Binary                                |
-| `download.quality`                 | `all` \| `best` \| `1080p` \| `720p` \| `480p` | `all`        | Qualitätsfilter für ausgegebene Newznab-Releases                                |
-| `download.convertToMkv`            | Boolean                                        | `true`       | Verlustfreies Remuxen von MP4 nach MKV (deaktivieren z. B. bei externem Tdarr)  |
-| `download.includeSubtitles`        | Boolean                                        | `true`       | Untertitel laden (TTML/VTT → SRT), in MKV muxen bzw. als `.srt`-Sidecar ablegen |
-| `download.includeOriginalAudio`    | Boolean                                        | `false`      | Zweite verifizierte Originaltonspur im MKV behalten (ARD/ZDF MP4, ARTE/ZDF HLS) |
-| `download.parallel.mp4`            | Ganzzahl `1..16`                               | `4`          | Parallele Download-Slots in der MP4-Lane                                        |
-| `download.parallel.hls`            | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der HLS-Lane                                        |
-| `download.parallel.youtube`        | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der YouTube-Lane                                    |
-| `download.categories`              | Kommaliste (max. 32 Namen)                     | `""`         | Zusätzliche SABnzbd-Kategorien neben `sonarr`, `tv`, `radarr`, `movies`         |
-| `download.historyRetentionDays`    | Ganzzahl `0..365` Tage                         | `0`          | DB-only-Aufbewahrung abgeschlossener History-Einträge (`0` = unbegrenzt)        |
-| `download.historyMaxEntries`       | Ganzzahl `0..10000`                            | `0`          | Maximale Anzahl gespeicherter History-Zeilen in der DB (`0` = unbegrenzt)       |
-| `download.speedLimitKbps`          | Ganzzahl `0..1000000` KB/s                     | `0`          | Globales Bandbreitenlimit (`0` = unbegrenzt)                                    |
-| `download.schedule.enabled`        | Boolean                                        | `false`      | Zeitgesteuertes Bandbreitenlimit aktivieren                                     |
-| `download.schedule.startTime`      | `HH:MM` (`00:00`–`23:59`)                      | `07:00`      | Beginn des Zeitfensters (Container-`TZ`; unterstützt Über-Nacht-Fenster)        |
-| `download.schedule.endTime`        | `HH:MM` (`00:00`–`23:59`)                      | `23:00`      | Ende des Zeitfensters                                                           |
-| `download.schedule.speedLimitKbps` | Ganzzahl `0..1000000` KB/s                     | `0`          | Bandbreitenlimit innerhalb des Zeitfensters (`0` = unbegrenzt)                  |
-| `download.enableHLS`               | Boolean (Legacy-Kompatibilität)                | `true`       | Beibehaltener Bestandsschlüssel; HLS benötigt kein separates Opt-in mehr        |
+| Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                                                    |
+| ---------------------------------- | ---------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------- |
+| `download.path`                    | Pfad (max. 4096 B, kein Schema)                | `/downloads` | Zielverzeichnis für fertige Downloads                                                                           |
+| `download.ytdlpPath`               | Pfad (leer = auto)                             | `""`         | Optionaler Pfad zu einer eigenen `yt-dlp`-Binary                                                                |
+| `download.quality`                 | `all` \| `best` \| `1080p` \| `720p` \| `480p` | `all`        | Qualitätsfilter für ausgegebene Newznab-Releases                                                                |
+| `download.convertToMkv`            | Boolean                                        | `true`       | Verlustfreies Remuxen von MP4 nach MKV (deaktivieren z. B. bei externem Tdarr)                                  |
+| `download.includeSubtitles`        | Boolean                                        | `true`       | Untertitel laden (TTML/VTT → SRT), in MKV muxen bzw. als `.srt`-Sidecar ablegen                                 |
+| `download.includeOriginalAudio`    | Boolean                                        | `false`      | Zweite verifizierte Originaltonspur im MKV behalten (ARD/ZDF MP4, ARTE/ZDF HLS)                                 |
+| `download.parallel.mp4`            | Ganzzahl `1..16`                               | `4`          | Parallele Download-Slots in der MP4-Lane                                                                        |
+| `download.parallel.hls`            | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der HLS-Lane                                                                        |
+| `download.parallel.youtube`        | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der YouTube-Lane                                                                    |
+| `download.categories`              | Kommaliste (max. 32 Namen)                     | `""`         | Zusätzliche SABnzbd-Kategorien neben `sonarr`, `tv`, `radarr`, `movies`, `sonarr_blackhole`, `radarr_blackhole` |
+| `download.historyRetentionDays`    | Ganzzahl `0..365` Tage                         | `0`          | DB-only-Aufbewahrung abgeschlossener History-Einträge (`0` = unbegrenzt)                                        |
+| `download.historyMaxEntries`       | Ganzzahl `0..10000`                            | `0`          | Maximale Anzahl gespeicherter History-Zeilen in der DB (`0` = unbegrenzt)                                       |
+| `download.speedLimitKbps`          | Ganzzahl `0..1000000` KB/s                     | `0`          | Globales Bandbreitenlimit (`0` = unbegrenzt)                                                                    |
+| `download.schedule.enabled`        | Boolean                                        | `false`      | Zeitgesteuertes Bandbreitenlimit aktivieren                                                                     |
+| `download.schedule.startTime`      | `HH:MM` (`00:00`–`23:59`)                      | `07:00`      | Beginn des Zeitfensters (Container-`TZ`; unterstützt Über-Nacht-Fenster)                                        |
+| `download.schedule.endTime`        | `HH:MM` (`00:00`–`23:59`)                      | `23:00`      | Ende des Zeitfensters                                                                                           |
+| `download.schedule.speedLimitKbps` | Ganzzahl `0..1000000` KB/s                     | `0`          | Bandbreitenlimit innerhalb des Zeitfensters (`0` = unbegrenzt)                                                  |
+| `download.enableHLS`               | Boolean (Legacy-Kompatibilität)                | `true`       | Beibehaltener Bestandsschlüssel; HLS benötigt kein separates Opt-in mehr                                        |
 
 ### Quellen & Provider (4 Keys)
 
-| Setting-Key                      | Typ / Bereich | Default | Beschreibung                                                                |
-| -------------------------------- | ------------- | ------- | --------------------------------------------------------------------------- |
-| `provider.mediathekview.enabled` | Boolean       | `true`  | Lokalen Mediathek-Katalog (ARD/ZDF/ARTE/3sat/KiKA/Phoenix usw.) aktivieren  |
-| `provider.orf.enabled`           | Boolean       | `false` | Natives ORF-ON-Sendermodul aktivieren (in DE oft geoblockt; Proxy beachten) |
-| `provider.srf.enabled`           | Boolean       | `true`  | SRF-Live-Suche aktivieren (erfordert konfigurierte SRG-SSR-OAuth-Secrets)   |
-| `provider.youtube.enabled`       | Boolean       | `false` | Kuratiertes YouTube-Quellenregister aktivieren                              |
+| Setting-Key                      | Typ / Bereich | Default | Beschreibung                                                                                                         |
+| -------------------------------- | ------------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
+| `provider.mediathekview.enabled` | Boolean       | `true`  | Lokalen Mediathek-Katalog (ARD/ZDF/ARTE/3sat/KiKA/Phoenix usw.) aktivieren                                           |
+| `provider.orf.enabled`           | Boolean       | `false` | Natives ORF-ON-Sendermodul aktivieren (in DE oft geoblockt; Proxy beachten)                                          |
+| `provider.srf.enabled`           | Boolean       | `true`  | SRF-Sendermodul aktivieren (öffentliches `il.srgssr.ch`-Enrichment ohne Secrets; Live-Suche erfordert SRG-SSR-OAuth) |
+| `provider.youtube.enabled`       | Boolean       | `false` | Kuratiertes YouTube-Quellenregister aktivieren                                                                       |
 
 ### Matching & Sprachpolitik (7 Keys)
 
-| Setting-Key                        | Typ / Bereich           | Default              | Beschreibung                                                                       |
-| ---------------------------------- | ----------------------- | -------------------- | ---------------------------------------------------------------------------------- |
-| `matching.strategy`                | `fuzzy` \| `strict`     | `fuzzy`              | Titel-Abgleichsmodus für generische Suchen                                         |
-| `matching.threshold`               | Dezimal `0..1`          | `0.7`                | Ähnlichkeitsschwellwert für Fuzzy-Matching                                         |
-| `matching.minDuration`             | Ganzzahl `≥ 0` s        | `300`                | Mindestdauer bei Suchtreffern in Sekunden                                          |
-| `matching.movie.tolerancePercent`  | Ganzzahl `0..25` %      | `10`                 | Laufzeittoleranz beim Film-Matching (`0` = exakt; sonst 5-s-Boden, max. 25 %)      |
-| `matching.sonarr.tolerancePercent` | Ganzzahl `0..25` %      | `10`                 | Laufzeittoleranz beim Serien-Episoden-Matching                                     |
-| `matching.movie.yearTolerance`     | Ganzzahl `1..5` Jahre   | `1`                  | Zulässige Abweichung gegen das kanonische Erscheinungsjahr eines Films             |
-| `matching.languagePolicy`          | JSON (`LanguagePolicy`) | alle Zusätze `false` | Steuert Sichtbarkeit von OV, OmU, AD, Gebärdensprache, Klarer Sprache & Altbestand |
+| Setting-Key                        | Typ / Bereich           | Default                                                                   | Beschreibung                                                                       |
+| ---------------------------------- | ----------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `matching.strategy`                | `fuzzy` \| `strict`     | `fuzzy`                                                                   | Titel-Abgleichsmodus für generische Suchen                                         |
+| `matching.threshold`               | Dezimal `0..1`          | `0.7`                                                                     | Ähnlichkeitsschwellwert für Fuzzy-Matching                                         |
+| `matching.minDuration`             | Ganzzahl `≥ 0` s        | `300`                                                                     | Mindestdauer bei Suchtreffern in Sekunden                                          |
+| `matching.movie.tolerancePercent`  | Ganzzahl `0..25` %      | `10`                                                                      | Laufzeittoleranz beim Film-Matching (`0` = exakt; sonst 5-s-Boden, max. 25 %)      |
+| `matching.sonarr.tolerancePercent` | Ganzzahl `0..25` %      | `10`                                                                      | Laufzeittoleranz beim Serien-Episoden-Matching                                     |
+| `matching.movie.yearTolerance`     | Ganzzahl `1..5` Jahre   | `1`                                                                       | Zulässige Abweichung gegen das kanonische Erscheinungsjahr eines Films             |
+| `matching.languagePolicy`          | JSON (`LanguagePolicy`) | `includeClearSpeech: true`, `includeUnverifiedLegacy: true`; Rest `false` | Steuert Sichtbarkeit von OV, OmU, AD, Gebärdensprache, Klarer Sprache & Altbestand |
 
 ### Arr-Integrationen, Katalog & Caches (9 Keys)
 

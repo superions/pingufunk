@@ -1,8 +1,9 @@
 # Testing, Test-Matrix, CI & Releases
 
 Dieses Dokument beschreibt die lokale und CI-Testpyramide (Vitest 5 +
-`test-matrix/`), die 3-stufige Forgejo-CI, den öffentlichen GitHub-Export,
-GHCR-Releases sowie die Skript-Architektur unter `scripts/`.
+`test-matrix/`), die 2-stufige Forgejo-CI (`runtime_changed`, `db_changed`),
+den öffentlichen GitHub-Export, GHCR-Releases sowie die Skript-Architektur
+unter `scripts/`.
 
 ---
 
@@ -29,8 +30,9 @@ GHCR-Releases sowie die Skript-Architektur unter `scripts/`.
 - **V8-Coverage (`quality.coverage`):**
   `./scripts/pf test --suite quality.coverage --strict` (bzw.
   `yarn test:coverage`) misst V8-Coverage über ganz `src/**/*.{ts,tsx}`
-  (Unit + UI + SQLite-Integration) gegen feste Non-Regression-Thresholds in
-  `vitest.config.mts` (`statements`, `branches`, `functions`, `lines`).
+  (Unit + UI + SQLite-Integration) gegen globale und pro-Säule kalibrierte
+  Non-Regression-Thresholds in `vitest.config.mts` und läuft als festes
+  CI-Gate im `checks`-Job von `.forgejo/workflows/ci.yml`.
 
 ### Typische lokale Prüfbefehle
 
@@ -46,29 +48,32 @@ GHCR-Releases sowie die Skript-Architektur unter `scripts/`.
 
 ---
 
-## 2. Forgejo-CI, 3-Stufen-Scope & öffentlicher Release-Flow
+## 2. Forgejo-CI, 2-Stufen-Scope & öffentlicher Release-Flow
 
 Das eigene Forgejo-Repository ist die alleinige Entwicklungsquelle; GitHub
 (`superions/pingufunk`) ist ausschließlich ein schreibgeschützter
 Fast-Forward-Export des öffentlichen Quellcodes. Dependency-Updates laufen
 ausschließlich über Forgejo.
 
-### 3-stufige Scope-Erkennung (`scripts/ci-detect-scope.mjs`)
+### 2-stufige Scope-Erkennung (`scripts/ci-detect-scope.mjs`)
 
 Der vorgeschaltete `scope`-Job klassifiziert jeden Push **fail-open** (bei
 fehlendem, abgebrochenem oder ungeprüftem Vorgänger-CI-Lauf laufen stets alle
-Stufen):
+Stufen); `scripts/test/verify-ci-workflows.mjs` prüft zudem automatisch, dass
+jede `@/lib/db`-importierende Produktdatei in `DB_PATTERNS` erfasst ist:
 
 1. **Reine Doku-/Planungs-/Skill-Änderungen (`runtime_changed=false`):**
    `docs/**`, `todo/**`, `.agents/**`, `artwork/**`, `README*.md`, `AGENTS.md`,
    `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, `LICENSE`.
-   Läuft nur `checks` und auf `main` den GitHub-Export.
+   Läuft nur `checks` (Fast-/Contract-Matrix + `quality.coverage`) und auf
+   `main` den GitHub-Export.
 2. **Normale Runtime-/UI-/Container-Änderungen (`runtime_changed=true`, `db_changed=false`):**
-   `checks` und `container-build` (Multi-Stage-Image-Build `deps`, `media-tools`,
-   `migrator`, `builder`, `runner` + 6-s-Auto-Migrate-/Download-/Restart-/`SIGTERM`-Smoke
-   via `scripts/ci-fast-container-smoke.sh`) laufen **parallel**; auf `main`
-   folgt danach `release` (GitHub-Export + GHCR-Publish der exakt getesteten
-   `tested_image_id`).
+   `checks` und `container-build` (Multi-Stage-Build des `runner`-Images
+   `deps` → `media-tools` → `builder` → `runner` + 6-s-Auto-Migrate-/Download-/
+   Restart-/`SIGTERM`-Smoke via `scripts/ci-fast-container-smoke.sh`) laufen
+   **parallel**; auf `main` folgt danach `release` (GitHub-Export +
+   GHCR-Publish der exakt getesteten `tested_image_id`). Das `migrator`-Target
+   wird separat in `integration.yml` gebaut und verifiziert.
 3. **Datenbank-/Prisma-/Store-/Lockfile-Änderungen (`db_changed=true`):**
    Zusätzlich läuft `postgresql-integration` (`database.postgresql --strict`
    gegen einen disposable `postgres:18-alpine`-Container) **parallel** zu
@@ -107,12 +112,12 @@ Der manuell startbare Workflow `Pingufunk extended integration` unterstützt den
 
 ## 3. Übersicht der Skript-Gruppen unter `scripts/`
 
-| Verzeichnis / Präfix                                                                                                                                                                                                                                                                                                                   | Zweck                                                                                                                                                                                                             |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/pf`, `scripts/pf.mjs`                                                                                                                                                                                                                                                                                                         | Zentraler Entwickler-Wrapper für Preflight, Check, Lint, Typecheck, Tests, Build & DB                                                                                                                             |
-| `scripts/tooling/*`                                                                                                                                                                                                                                                                                                                    | Preflight, Oxlint/Prettier-Runner, `tsgo`, Architecture-Guard, Legacy-Guard, Docs-Guard, Canary-CLI                                                                                                               |
-| `scripts/test/*`                                                                                                                                                                                                                                                                                                                       | Domänen-Test-Matrix-Engine, Scheduler, Budget-Prüfung, Prozessgruppen-Timeout, Ratchet, Workflow- & Matrix-Self-Checks                                                                                            |
-| `scripts/application-entrypoint.mjs`, `scripts/database-*.mjs`, `scripts/check-*-schema.mjs`, `scripts/create-prisma-client.mjs`, `scripts/download-directories.mjs`, `scripts/resolve-database-url.mjs`, `scripts/load-database-environment.mjs`, `scripts/migrate-entrypoint.sh`, `scripts/postgresql-*.mjs`, `scripts/sqlite-*.mjs` | **Geschützte Laufzeit- & Migrations-Skripte (`PROTECTED_RUNTIME_SCRIPTS`)** — werden in das Container-Image kopiert und von `scripts/tooling/forbid-legacy-tooling.mjs` gegen Umbenennung oder Löschung geschützt |
-| `scripts/ci-*.{mjs,sh}`                                                                                                                                                                                                                                                                                                                | Forgejo-Scope-Erkennung, Fast-Container-Smoke, GHCR-Manifest/Publish und GitHub-Export                                                                                                                            |
-| `scripts/*-smoke.{mjs,sh}`, `scripts/*-provider.mjs`, `scripts/run-integration-suites.sh`                                                                                                                                                                                                                                              | Erweiterte Container- und Arr-Integrations-Smokes (`integration.yml`)                                                                                                                                             |
-| `scripts/validate-data.ts`                                                                                                                                                                                                                                                                                                             | Zod- & Regex-Validator für `data/shows.json`, `data/rulesets.json`, `data/youtube-sources.json`                                                                                                                   |
+| Verzeichnis / Präfix                                                                                                                                                                                                                                                                                                                                                        | Zweck                                                                                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scripts/pf`, `scripts/pf.mjs`                                                                                                                                                                                                                                                                                                                                              | Zentraler Entwickler-Wrapper für Preflight, Check, Lint, Typecheck, Tests, Build & DB                                                                                                                             |
+| `scripts/tooling/*`                                                                                                                                                                                                                                                                                                                                                         | Preflight, Oxlint/Prettier-Runner, `tsgo`, Architecture-Guard, Legacy-Guard, Docs-Guard, Canary-CLI                                                                                                               |
+| `scripts/test/*`                                                                                                                                                                                                                                                                                                                                                            | Domänen-Test-Matrix-Engine, Scheduler, Budget-Prüfung, Prozessgruppen-Timeout, Ratchet, Workflow- & Matrix-Self-Checks                                                                                            |
+| `scripts/application-entrypoint.mjs`, `scripts/database-auto-migrate.mjs`, `scripts/database-*.mjs`, `scripts/check-*-schema.mjs`, `scripts/create-prisma-client.mjs`, `scripts/download-directories.mjs`, `scripts/resolve-database-url.mjs`, `scripts/load-database-environment.mjs`, `scripts/migrate-entrypoint.sh`, `scripts/postgresql-*.mjs`, `scripts/sqlite-*.mjs` | **Geschützte Laufzeit- & Migrations-Skripte (`PROTECTED_RUNTIME_SCRIPTS`)** — werden in das Container-Image kopiert und von `scripts/tooling/forbid-legacy-tooling.mjs` gegen Umbenennung oder Löschung geschützt |
+| `scripts/ci-*.{mjs,sh}`                                                                                                                                                                                                                                                                                                                                                     | Forgejo-Scope-Erkennung, Fast-Container-Smoke, GHCR-Manifest/Publish und GitHub-Export                                                                                                                            |
+| `scripts/*-smoke.{mjs,sh}`, `scripts/*-provider.mjs`, `scripts/run-integration-suites.sh`                                                                                                                                                                                                                                                                                   | Erweiterte Container- und Arr-Integrations-Smokes (`integration.yml`)                                                                                                                                             |
+| `scripts/validate-data.ts`                                                                                                                                                                                                                                                                                                                                                  | Zod- & Regex-Validator für `data/shows.json`, `data/rulesets.json`, `data/youtube-sources.json`                                                                                                                   |

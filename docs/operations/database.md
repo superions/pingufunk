@@ -22,20 +22,27 @@ Verbindungsfehler führen **niemals** zu einem stillen Backend-Wechsel.
 
 ### Validierte PostgreSQL-URL-Parameter (`scripts/database-config.mjs`)
 
-| Parameter          | Default  | Erlaubter Bereich / Regel                                                          |
-| ------------------ | -------- | ---------------------------------------------------------------------------------- |
-| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                        |
-| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                          |
-| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                          |
-| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden                                                         |
-| `sslmode`          | (leer)   | Nur `disable`, `prefer` oder `require`; `verify-ca`/`verify-full` werden abgelehnt |
-| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*`)                                    |
-| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                        |
+| Parameter          | Default  | Erlaubter Bereich / Regel                                                              |
+| ------------------ | -------- | -------------------------------------------------------------------------------------- |
+| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                            |
+| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                              |
+| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                              |
+| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden                                                             |
+| `sslmode`          | (leer)   | Nur `disable`, `prefer` oder `require`; `verify-ca`/`verify-full` werden abgelehnt     |
+| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`) |
+| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                            |
 
 > **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=require` (TLS) oder
 > `sslmode=disable` (expliziter Klartext im isolierten Netz) setzen.
 > `sslmode=prefer` ist für Cutovers unzulässig, da der Client still auf Klartext
 > zurückfallen kann.
+
+### PostgreSQL-Rolle & Zieldatenbank vorbereiten (Least Privilege)
+
+```sql
+CREATE ROLE pingufunk_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '<starkes-passwort>';
+CREATE DATABASE pingufunk OWNER pingufunk_app;
+```
 
 ---
 
@@ -51,9 +58,11 @@ Pingufunk verwendet zwei strikt getrennte, append-only Prisma-7-Migrationsketten
 
 ### Operative Modelle (Bestandteil von Backup & SQLite→PostgreSQL-Migration)
 
-`TvdbSeries`, `TvdbEpisode`, `Download`, `EnqueueIntent`, `Config`,
-`GeneratedRuleset`, `TopicCategory` (sowie `WorkerLease` / `MigrationCheckpoint`
-als Laufzeit-Steuertabellen).
+`TvdbSeries`, `TvdbEpisode`, `Download`, `EnqueueIntent`, `Config` (inkl. des
+exklusiven Worker-Leases unter Schlüssel `internal.workerLease.v1`),
+`GeneratedRuleset`, `TopicCategory`. Auf PostgreSQL existiert zusätzlich die
+PG-only-Tabelle `MigrationCheckpoint` zur Markierung des ersten
+Anwendungs-Schreibzugriffs.
 
 ### Rekonstruierbare Caches & Snapshots (bauen sich selbstständig neu auf)
 
@@ -73,7 +82,10 @@ als Laufzeit-Steuertabellen).
 ## 3. Ausführbares Runbook: Optionaler SQLite→PostgreSQL-Cutover
 
 Ein produktiver Datenbankwechsel erfolgt kontrolliert, ohne `db push` und ohne
-`migrate reset`. Alle untenstehenden Kommandos entsprechen exakt den realen
+`migrate reset`. Alle untenstehenden Kommandos setzen einen lokalen
+**Node-26-Repository-Checkout** (`yarn install --immutable`) **oder** das
+lokal gebaute One-Shot-Image `migrator` (`docker build --target migrator`,
+Skriptpfad `/app/scripts/...`) voraus und entsprechen exakt den realen
 CLI-Einstiegen unter `scripts/`:
 
 ### Schritt 1 — Schreibstopp & konsistenter SQLite-Snapshot
@@ -95,7 +107,8 @@ und `sha256` als JSON aus.
 ### Schritt 2 — Optional: Baseline-Übergang für historische SQLite-DBs ohne Ledger
 
 Nur erforderlich, falls der Snapshot aus einer sehr alten Installation ohne
-`_prisma_migrations`-Ledger stammt:
+`_prisma_migrations`-Ledger stammt (ansonsten direkt mit Schritt 3 und
+`source.sqlite` fortfahren):
 
 ```bash
 node scripts/sqlite-baseline.mjs \
@@ -104,6 +117,9 @@ node scripts/sqlite-baseline.mjs \
   /srv/pingufunk/migration-run-01/baselined.sqlite \
   --confirm-writers-stopped
 ```
+
+Falls Schritt 2 ausgeführt wurde, in den Schritten 3–6 statt `source.sqlite`
+den Pfad `baselined.sqlite` samt dessen neuer SHA-256-Prüfsumme verwenden.
 
 ### Schritt 3 — Read-Only-Preflight gegen das PostgreSQL-Ziel
 
@@ -171,8 +187,8 @@ DATABASE_URL_FILE=/srv/secrets/pingufunk_database_url \
 
 ### Schritt 7 — Kontrollierter Start & Schreibfreigabe
 
-1. Pingufunk mit `docker-compose.postgresql.yml` im Lesemodus
-   (`PINGUFUNK_WRITES_ENABLED=0`) starten.
+1. Pingufunk mit `docker-compose.postgresql.yml` (erfordert Docker Compose
+   ≥ 2.24.4 für `!reset`) im Lesemodus (`PINGUFUNK_WRITES_ENABLED=0`) starten.
 2. `/api/health?mode=ready`, `/api/system`, `/settings`, `/downloads` und
    `/rulesets` prüfen.
 3. Erst nach bestandener Sichtprüfung `PINGUFUNK_WRITES_ENABLED=1` setzen und
@@ -206,8 +222,9 @@ node scripts/postgresql-snapshot.mjs \
   beim nächsten Start automatisch neu geladen und spart hunderte Megabyte im
   Backup.
 - **Konfigurations-Export:** Über `GET /api/settings/export` (oder `/settings`
-  → _Konfiguration sichern_) lässt sich ein geheimnisfreies JSON-Backup
-  (`pingufunk_config_v1`: Settings, Rulesets, YouTube-Register) sichern.
+  → Tab _System_ → _Konfiguration sichern / wiederherstellen_) lässt sich ein
+  geheimnisfreies JSON-Backup (`pingufunk_config_v1`: Settings, Rulesets,
+  YouTube-Register) sichern.
 - **Secrets getrennt sichern:** Die bis zu 13 Secret-Dateien (`*_FILE`) gehören
   ausschließlich in das verschlüsselte Offline-/Host-Backup, niemals in die
   Datenbank oder das JSON-Config-Backup.

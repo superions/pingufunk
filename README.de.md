@@ -55,6 +55,7 @@ PINGUFUNK_AUTO_MIGRATE=1 docker compose up -d
 ```bash
 yarn install --immutable
 ./scripts/pf preflight
+mkdir -p prisma/data
 ./scripts/pf db:migrate
 ./scripts/pf dev
 ```
@@ -63,29 +64,29 @@ Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch, so
 
 ### Wichtige Umgebungsvariablen
 
-| Variable                             | Beschreibung                                                                                            | Standard                           |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| `PUID` / `PGID`                      | Benutzer-/Gruppen-ID für Dateiberechtigungen im Container                                               | `1001` (`1000` in Compose)         |
-| `DOWNLOAD_FOLDER_PATH`               | Fallback-Verzeichnis für fertige Downloads, wenn DB-`download.path` ungesetzt ist                       | `/downloads`                       |
-| `DOWNLOAD_TEMP_PATH`                 | Verzeichnis für laufende Transfers (`incomplete`)                                                       | `$DOWNLOAD_FOLDER_PATH/incomplete` |
-| `DOWNLOAD_FOLDER_PATH_MAPPING`       | Container-zu-Host-Pfadmapping für die SABnzbd-History-Antwort                                           | nicht gesetzt                      |
-| `DATABASE_URL_FILE`                  | Absoluter Pfad zu gemounteter Nicht-Symlink-Secret-Datei mit DB-URL                                     | nicht gesetzt                      |
-| `DATABASE_URL`                       | `file:...` (SQLite) oder `postgresql://...` (PostgreSQL)                                                | lokale SQLite-Datei                |
-| `DATABASE_PROVIDER`                  | Optionale strikte Zusicherung (`sqlite` oder `postgresql`); muss zur URL passen                         | aus URL abgeleitet                 |
-| `PINGUFUNK_AUTO_MIGRATE`             | Opt-in für automatische append-only Migration beim Containerstart (`0` oder `1`)                        | `0`                                |
-| `PINGUFUNK_WRITES_ENABLED`           | Expliziter Schreibschalter (`0` = strikter Lesemodus / Maintenance)                                     | SQLite `1`, PostgreSQL `0`         |
-| `PINGUFUNK_PUBLIC_URL`               | Optionale öffentliche URL für Newznab-Links, CSRF & `addurl` (eigene Subdomain für Web-UI)              | Request-Origin                     |
-| `SHOWS_URL` / `RULESETS_URL`         | Kuratierte Show-URL (stündlicher GitHub-Default; für Egress-Kontrolle überschreibbar) / Opt-in-Rulesets | GitHub `shows.json` / gebündelt    |
-| `PINGUFUNK_API_KEY_FILE`             | Optionale Secret-Datei (`PINGUFUNK_API_KEY`) für Newznab & SABnzbd                                      | nicht gesetzt (im LAN offen)       |
-| `PINGUFUNK_UI_PASSWORD_FILE`         | Optionales Web-UI-Passwort (`PINGUFUNK_UI_PASSWORD`) für Browser-Login                                  | nicht gesetzt (offen/Forward-Auth) |
-| `PINGUFUNK_WEBHOOK_URL_FILE`         | Optionale Webhook-URL (`generic`/`ntfy`/`gotify`/`discord`/`telegram`/`pushover`, ohne 3xx)             | nicht gesetzt                      |
-| `PINGUFUNK_WEBHOOK_TOKEN_FILE`       | Optionales Bearer- / `X-Gotify-Key`- / Pushover-`<app_token>:<user_key>`-Token                          | nicht gesetzt                      |
-| `PINGUFUNK_TVDB_KEY_FILE`            | Serverseitige Secret-Datei für TVDB API-Key (`PINGUFUNK_TVDB_PIN_FILE` opt.)                            | nicht gesetzt                      |
-| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Serverseitige Secret-Datei für TMDB Read Access Token                                                   | nicht gesetzt                      |
-| `PINGUFUNK_SONARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Sonarr-Anbindung                                               | nicht gesetzt                      |
-| `PINGUFUNK_RADARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Radarr-Anbindung                                               | nicht gesetzt                      |
-| `PINGUFUNK_SRGSSR_*_FILE`            | Serverseitige Secret-Dateien für SRG-SSR Consumer Key & Secret (SRF)                                    | nicht gesetzt                      |
-| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optionaler Proxy für `yt-dlp`-HLS-/SRF-Streams (ohne eingebettete Passwörter)                           | nicht gesetzt                      |
+| Variable                             | Beschreibung                                                                                     | Standard                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------- |
+| `PUID` / `PGID`                      | Benutzer-/Gruppen-ID für Dateiberechtigungen im Container                                        | `1001` (`1000` in Compose)         |
+| `DOWNLOAD_FOLDER_PATH`               | Fallback-Verzeichnis für fertige Downloads, wenn DB-`download.path` ungesetzt ist                | `/downloads`                       |
+| `DOWNLOAD_TEMP_PATH`                 | Verzeichnis für laufende Transfers (`incomplete`)                                                | `$DOWNLOAD_FOLDER_PATH/incomplete` |
+| `DOWNLOAD_FOLDER_PATH_MAPPING`       | Container-zu-Host-Pfadmapping für die SABnzbd-History-Antwort                                    | nicht gesetzt                      |
+| `DATABASE_URL_FILE`                  | Absoluter Pfad zu gemounteter Nicht-Symlink-Secret-Datei mit DB-URL                              | nicht gesetzt                      |
+| `DATABASE_URL`                       | `file:...` (SQLite) oder `postgresql://...` (PostgreSQL)                                         | lokale SQLite-Datei                |
+| `DATABASE_PROVIDER`                  | Optionale strikte Zusicherung (`sqlite` oder `postgresql`); muss zur URL passen                  | aus URL abgeleitet                 |
+| `PINGUFUNK_AUTO_MIGRATE`             | Opt-in für automatische append-only Migration beim Containerstart (`0` oder `1`)                 | `0`                                |
+| `PINGUFUNK_WRITES_ENABLED`           | Expliziter Schreibschalter (`0` = strikter Lesemodus / Maintenance)                              | SQLite `1`, PostgreSQL `0`         |
+| `PINGUFUNK_PUBLIC_URL`               | Optionale öffentliche URL für Newznab-Links, CSRF & `addurl` (eigene Subdomain für Web-UI)       | Request-Origin                     |
+| `SHOWS_URL` / `RULESETS_URL`         | Optionale Opt-in-URLs für externe Show-/Ruleset-Seeds (Standard: lokal gebündelte `data/*.json`) | gebündelte `data/*.json`           |
+| `PINGUFUNK_API_KEY_FILE`             | Optionale Secret-Datei (`PINGUFUNK_API_KEY`) für Newznab & SABnzbd                               | nicht gesetzt (im LAN offen)       |
+| `PINGUFUNK_UI_PASSWORD_FILE`         | Optionales Web-UI-Passwort (`PINGUFUNK_UI_PASSWORD`) für Browser-Login                           | nicht gesetzt (offen/Forward-Auth) |
+| `PINGUFUNK_WEBHOOK_URL_FILE`         | Optionale Webhook-URL (`generic`/`ntfy`/`gotify`/`discord`/`telegram`/`pushover`, ohne 3xx)      | nicht gesetzt                      |
+| `PINGUFUNK_WEBHOOK_TOKEN_FILE`       | Optionales Bearer- / `X-Gotify-Key`- / Pushover-`<app_token>:<user_key>`-Token                   | nicht gesetzt                      |
+| `PINGUFUNK_TVDB_KEY_FILE`            | Serverseitige Secret-Datei für TVDB API-Key (`PINGUFUNK_TVDB_PIN_FILE` opt.)                     | nicht gesetzt                      |
+| `PINGUFUNK_TMDB_READ_TOKEN_FILE`     | Serverseitige Secret-Datei für TMDB Read Access Token                                            | nicht gesetzt                      |
+| `PINGUFUNK_SONARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Sonarr-Anbindung                                        | nicht gesetzt                      |
+| `PINGUFUNK_RADARR_API_KEY_FILE`      | Serverseitige Secret-Datei für Read-Only Radarr-Anbindung                                        | nicht gesetzt                      |
+| `PINGUFUNK_SRGSSR_*_FILE`            | Serverseitige Secret-Dateien für SRG-SSR Consumer Key & Secret (SRF)                             | nicht gesetzt                      |
+| `PINGUFUNK_STREAMING_PROXY_URL_FILE` | Optionaler Proxy für `yt-dlp`-HLS-/SRF-Streams (ohne eingebettete Passwörter)                    | nicht gesetzt                      |
 
 Eine vollständige kommentierte Vorlage liegt in [.env.example](.env.example). Alle 13 Server-Secrets verbleiben strikt serverseitig, schlagen bei Fehlkonfiguration fail-closed fehl und werden in Logs, Diagnosen und UI-Antworten automatisch redaktiert. Alle mutierenden Web-UI-APIs prüfen standardmäßig Origin/Host gegen CSRF. Für Reverse-Proxy-Forward-Auth (Authelia, Authentik, Traefik) bleibt `PINGUFUNK_UI_PASSWORD_FILE` ungesetzt; außerhalb eines vertrauenswürdigen LANs ohne Forward-Auth stets **beide** Secrets (`PINGUFUNK_API_KEY_FILE` und `PINGUFUNK_UI_PASSWORD_FILE`) konfigurieren.
 
@@ -100,7 +101,7 @@ Eine vollständige kommentierte Vorlage liegt in [.env.example](.env.example). A
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Newznab**    | `GET /api/newznab?t=caps\|tvsearch\|movie\|search\|get\|details`, `/api/newznab/api`, `/api/newznab/fake_nzb_download` (optional `apikey` oder `X-Api-Key`-Header)                                                                                                                                  |
 | **SABnzbd**    | `GET /api?mode=version\|get_config\|get_cats\|fullstatus\|queue\|history\|pause\|resume`, `POST /api?mode=addfile\|addurl&cat=...`                                                                                                                                                                  |
-| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET/DELETE /api/system/orphans`, `GET /api/diagnostics`, `POST /api/diagnostics/match-explain`, `GET /api/events` (SSE)                                                                                                                           |
+| **System/Ops** | `GET /api/health?mode=ready`, `GET /api/system`, `GET/POST /api/system/orphans`, `GET /api/diagnostics`, `POST /api/diagnostics/match-explain`, `GET /api/events` (SSE)                                                                                                                             |
 | **Sync/UI**    | `GET/POST /api/downloads`, `GET /api/inventory?expiringWithinDays=7`, `GET/POST/DELETE /api/rulesets`, `POST /api/rulesets/test`, `POST /api/settings/test-connection`, `GET /api/settings/export`, `POST /api/settings/import`, `POST /api/notifications/test`, `/api/auth/{login,logout,session}` |
 
 ## Projektstruktur

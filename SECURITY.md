@@ -18,11 +18,18 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
 - **Automatische Redaktion:** `src/lib/logger.ts` und alle API-Fehlerpfade
   redaktieren bekannte Secrets, Datenbank-URLs, Bearer-Tokens, Query-`apikey`s,
   Telegram-Bot-Tokens und Discord-Webhook-Tokens.
-- **CSRF- & Authentifizierungsschutz:** Mutierende Web-UI- und SABnzbd-Routen
-  prüfen `Sec-Fetch-Site`, `Origin` und `Referer`. Außerhalb eines
-  vertrauenswürdigen LANs ohne Reverse-Proxy-Forward-Auth müssen **sowohl**
-  `PINGUFUNK_API_KEY_FILE` (für Newznab/SAB) **als auch**
-  `PINGUFUNK_UI_PASSWORD_FILE` (für Web-UI & interne APIs) gesetzt sein.
+- **CSRF-, Header- & Authentifizierungsschutz:** Mutierende Web-UI- und
+  SABnzbd-Routen prüfen `Sec-Fetch-Site`, `Origin` und `Referer`. Alle Antworten
+  liefern `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
+  `Referrer-Policy: no-referrer`, `Permissions-Policy`, eine
+  `Content-Security-Policy` sowie bei HTTPS `Strict-Transport-Security` (HSTS).
+  Außerhalb eines vertrauenswürdigen LANs ohne Reverse-Proxy-Forward-Auth müssen
+  **sowohl** `PINGUFUNK_API_KEY_FILE` (für Newznab/SAB) **als auch**
+  `PINGUFUNK_UI_PASSWORD_FILE` (für Web-UI & interne APIs, inkl. Per-IP- und
+  globalem Login-Rate-Limit) gesetzt sein.
+- **Expliziter Schreibschalter (Read-Only-Wartungsmodus):**
+  `PINGUFUNK_WRITES_ENABLED=0` (Standard bei PostgreSQL) blockiert sämtliche
+  Schreib-APIs, Hintergrund-Syncs und Download-Worker fail-closed (`HTTP 503`).
 - **SSRF- & Medien-Schutz:** Downloads, HLS-Auflösungen, Webhook-Zustellungen
   (`redirect: "error"`) und In-Process-`addurl`-Aufrufe erzwingen strikte
   IP-/Origin-Prüfungen und laden keine unverifizierten Binaries nach.

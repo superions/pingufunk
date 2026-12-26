@@ -23,11 +23,12 @@ Fehler-Playbooks für häufige Störungen zusammen.
 
 ### Strukturierte Logs & Webhooks
 
-- Mit `LOG_FORMAT=json` schreibt `src/lib/logger.ts` zeilenweises NDJSON inkl.
-  `timestamp`, `level`, `scope`, `message` und automatisch redaktierten
-  Metadaten (geeignet für Loki, Vector, Fluent Bit oder `journald`).
+- Mit `LOG_FORMAT=json` schreibt `src/lib/logger.ts` zeilenweises NDJSON mit den
+  Feldern `ts`, `level`, `scope`, `msg` und automatisch redaktierten
+  Kontext-Metadaten (geeignet für Loki, Vector, Fluent Bit oder `journald`).
 - Über `LOG_LEVEL=warn` lässt sich das Grundrauschen reduzieren (`info` ist
-  Standard).
+  Standard; `LOG_LEVEL=debug` aktiviert zusätzliche Diagnosemeldungen wie
+  gecachte Quellen-Fehlschläge).
 - Optionale Webhooks (`PINGUFUNK_WEBHOOK_URL_FILE`, 6 Formate: `generic`,
   `ntfy`, `gotify`, `discord`, `telegram`, `pushover`) alarmieren bei
   dauerhaft fehlgeschlagenen Downloads, wiederholten Sync-Fehlern (≥ 3×) und
@@ -60,8 +61,10 @@ Fehler-Playbooks für häufige Störungen zusammen.
   1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` gesetzt und ohne
      eingebettete Zugangsdaten formuliert ist (Proxy-URLs mit `user:pass@`
      werden aus Sicherheitsgründen abgelehnt).
-  2. Verbindung über `/settings` (oder `POST /api/proxy-test`) prüfen — läuft
-     auch im Lesemodus (`PINGUFUNK_WRITES_ENABLED=0`).
+  2. Verbindung per `POST /api/proxy-test` (z. B. via `curl` oder
+     Browser-DevTools; in `/settings` existiert kein eigener Proxy-Test-Button)
+     prüfen — arbeitet rein lesend und läuft auch im Wartungsmodus
+     (`PINGUFUNK_WRITES_ENABLED=0`).
 - **Behebung:** Geeigneten geographisch passenden Proxy ohne eingebettete
   URL-Credentials über `PINGUFUNK_STREAMING_PROXY_URL_FILE` bereitstellen;
   anschließend betroffenen Sender-Cache unter `/settings` → _Cache_ leeren.
@@ -113,10 +116,13 @@ Fehler-Playbooks für häufige Störungen zusammen.
 - **Prüfung:**
   1. In `/shows` auf **Match prüfen** klicken — öffnet den schreibfreien
      Match-Debugger (`/logs` → Tab _Match-Diagnose_) mit exaktem
-     Ablehnungsgrund (`topic_mismatch`, `runtime_mismatch`, `year_conflict`,
-     `language_rejected`).
-  2. Sprachpolitik unter `/settings` → _Matching_ prüfen (OV, OmU, AD und
-     Gebärdensprache sind standardmäßig deaktiviert).
+     `blockReason` (`topic_mismatch`, `year_conflict`, `runtime_mismatch`,
+     `runtime_missing`, `identity_unverified`) sowie je Kandidat
+     `rejectionStage` (`"stream" | "matching" | "language_policy"`) und
+     `rejectionReason`.
+  2. Sprachpolitik unter `/settings` → _Matching_ prüfen (`OV`, `OmU`, `AD` und
+     `Gebärdensprache` sind standardmäßig deaktiviert; `Klare Sprache` und
+     `Altbestand` sind standardmäßig aktiv).
 - **Behebung:** Falls ein spezifisches Mediathek-Topic-Format abweicht, über
   den 1-Klick-Entwurf im Match-Debugger ein eigenes Ruleset in `/rulesets`
   testen (`Gegen Katalog testen`) und speichern; Toleranzen nur bewusst

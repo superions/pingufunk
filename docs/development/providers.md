@@ -16,15 +16,16 @@ ist ausschließlich die Fassade `src/sources/registry.ts` (samt
 
 Jedes `SourceModule` deklariert sein Verhalten vollständig über Metadaten:
 
-| Feld                     | Zweck                                                                               |
-| ------------------------ | ----------------------------------------------------------------------------------- |
-| `id` / `displayName`     | Kanonische Modul-ID und client-sicherer Anzeigename (`SOURCE_MODULE_DISPLAY_NAMES`) |
-| `enrichmentProfile`      | Concurrency-Limit, Timeout und Batch-Verhalten hinter der Fehler-Firewall           |
-| `enabledSettingKey`      | Optionaler DB-Schalter (z. B. `provider.orf.enabled`, `provider.youtube.enabled`)   |
-| `providerCard`           | Deklarative Darstellung & Reihenfolge (`order`) für `/api/providers`                |
-| `canaryChannels`         | Zielsender für den manuellen Contract-Canary (`./scripts/pf canary-sources`)        |
-| `matches` / `enrich`     | Erkennung & Faktenextraktion (optional `resolveStream` für HLS/Streaming)           |
-| `verifiedProviderItemId` | Strikte Prüfung kanonischer Sender-Item-IDs ohne Fremd-Fallback                     |
+| Feld                   | Zweck                                                                                  |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `id` / `displayName`   | Kanonische Modul-ID und client-sicherer Anzeigename (`SOURCE_MODULE_DISPLAY_NAMES`)    |
+| `name` / `description` | Vollständiger Modulname und Beschreibung für Status- und Provider-Übersichten          |
+| `enrichmentProfile`    | Concurrency-Limit, Timeout, Generic-Fallback und Warmup-Lane (`http` \| `subprocess`)  |
+| `enabledSettingKey`    | Optionaler DB-Schalter (z. B. `provider.orf.enabled`, `provider.youtube.enabled`)      |
+| `providerCard`         | Deklarative Darstellung (`id`, `name`, `country`, `order?`, `capabilities`) für API/UI |
+| `canaryChannels`       | Zielsender für den manuellen Contract-Canary (`./scripts/pf canary-sources`)           |
+| `matches` / `enrich`   | Erkennung & Faktenextraktion → liefert `SourceFacts` (inkl. `verifiedProviderItemId`)  |
+| `resolveStream`        | Optionale HLS-/Streaming-Auflösung (inkl. mehrspuriger Audio-/Untertitel-Tracks)       |
 
 **Fehler-Firewall (`src/sources/registry.ts`):** Jeder Modul-Aufruf läuft mit
 begrenzter Parallelität und Einzel-Timeout. Stürzt ein Modul ab oder überschreitet
@@ -69,10 +70,12 @@ begrenzten Negativ-Cooldown und lässt alle übrigen Treffer unberührt weiterla
 - **Auflösungs-Buckets:** Standard-Breiten-/Höhen-Buckets (`2160p`, `1080p`,
   `720p`, `576p`, `480p`) erkennen Cinemascope (`1920×800` → `1080p`,
   `1280×536` → `720p`) und 4:3-HD (`1440×1080` → `1080p`) zuverlässig.
-- **Sprachpolitik (`src/lib/language-policy.ts`):** Audiodeskription,
-  Gebärdensprache, Originalton ohne Deutsch und reine Untertitelfassungen sind
-  standardmäßig ausgeschlossen (`false`) und nur nach ausdrücklicher Aktivierung
-  in `/settings` sichtbar.
+- **Sprachpolitik (`src/lib/language-policy.ts`):** Audiodeskription (`AD`),
+  Gebärdensprache (`DGS`), Originalton ohne Deutsch (`OV`) und reine
+  Untertitelfassungen (`OmU`) sind standardmäßig ausgeschlossen (`false`) und
+  nur nach ausdrücklicher Aktivierung in `/settings` sichtbar; `Klare Sprache`
+  (`includeClearSpeech`) und `Altbestand` (`includeUnverifiedLegacy`) sind
+  standardmäßig aktiv (`true`).
 
 ---
 

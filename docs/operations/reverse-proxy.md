@@ -100,7 +100,8 @@ pingufunk.example.invalid {
 	}
 
 	handle /api/events {
-		# Optional: forward_auth hier für Browser-Sessions belassen
+		# Optional: forward_auth hier für Browser-Sessions belassen.
+		# Hinweis: Auf diesem Pfad KEIN `encode gzip`/`encode zstd` aktivieren!
 		reverse_proxy 127.0.0.1:6767 {
 			flush_interval -1
 			transport http {
@@ -122,7 +123,8 @@ pingufunk.example.invalid {
 
 ```nginx
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name pingufunk.example.invalid;
 
     # TLS-Zertifikate hier einbinden
@@ -131,6 +133,7 @@ server {
 
     # SSE Live-Events: kein Buffering, kein Gzip, langer Read-Timeout
     location = /api/events {
+        # Optional: auth_request hier genauso wie in location / einbinden
         proxy_pass http://127.0.0.1:6767;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
@@ -145,7 +148,8 @@ server {
     }
 
     # Newznab, SABnzbd & Healthcheck (ohne Forward-Auth, mit PINGUFUNK_API_KEY)
-    location ~ ^/api(/newznab(/.*)?|/download|/health)?$ {
+    # Hinweis: optionale Trailing-Slashes beachten (z. B. /api/ oder /api/newznab/)
+    location ~ ^/api(/newznab(/.*)?|/download/?|/health/?|/?)$ {
         proxy_pass http://127.0.0.1:6767;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -170,18 +174,21 @@ server {
 
 ---
 
-## 5. HTTP-Security-Header (Next.js `next.config.ts`)
+## 5. HTTP-Security-Header (`next.config.ts` & `src/proxy.ts`)
 
 Pingufunk setzt für alle Antworten standardmäßig folgende Security-Header:
 
-| Header                   | Wert                                       | Schutzwirkung                              |
-| ------------------------ | ------------------------------------------ | ------------------------------------------ |
-| `X-Content-Type-Options` | `nosniff`                                  | Verhindert MIME-Type-Sniffing              |
-| `X-Frame-Options`        | `DENY`                                     | Blockiert Clickjacking per `<iframe>`      |
-| `Referrer-Policy`        | `strict-origin-when-cross-origin`          | Schützt interne Pfade und Query-Parameter  |
-| `Permissions-Policy`     | `camera=(), microphone=(), geolocation=()` | Deaktiviert ungenutzte Browser-Sensor-APIs |
+| Header                      | Wert / Herkunft                                                                                 | Schutzwirkung                                            |
+| --------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `X-Content-Type-Options`    | `nosniff` (`next.config.ts`)                                                                    | Verhindert MIME-Type-Sniffing                            |
+| `X-Frame-Options`           | `DENY` (`next.config.ts`)                                                                       | Blockiert Clickjacking per `<iframe>`                    |
+| `Referrer-Policy`           | `no-referrer` (`next.config.ts`)                                                                | Unterbindet Referrer-Weitergabe vollständig              |
+| `Permissions-Policy`        | `camera=(), microphone=(), geolocation=()` (`next.config.ts`)                                   | Deaktiviert ungenutzte Browser-Sensor-APIs               |
+| `Content-Security-Policy`   | `default-src 'self'; frame-ancestors 'none'; object-src 'none'; …` (`src/proxy.ts`)             | Begrenzt Skript-, Style-, Medien- und Verbindungsquellen |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` (`src/proxy.ts`, automatisch auf HTTPS-Anfragen gesendet) | Erzwingt HTTPS-Transport bei aktivem TLS / HTTPS-Proxy   |
 
 Zusätzlich erzwingt `src/lib/csrf-guard.ts` für alle mutierenden Web-UI- und
-SAB-Routen eine Origin-/Host-Prüfung (Cross-Site → `HTTP 403`). Setze
-`Strict-Transport-Security` (HSTS) bei reinem HTTPS-Betrieb direkt auf dem
-TLS-terminierenden Reverse Proxy.
+SAB-Routen eine Origin-/Host-Prüfung (Cross-Site → `HTTP 403`). Bei
+Reverse-Proxy-Betrieb `X-Forwarded-Proto: https` (oder eine `https://`-
+`PINGUFUNK_PUBLIC_URL`) setzen, damit `Secure`-Cookies und HSTS zuverlässig
+greifen.

@@ -24,8 +24,12 @@ KI-Agenten. Wiederverwendbare Arbeitsabläufe liegen projektlokal unter
 ### Referenz-Dokumentation
 
 - **Dokumentations-Hub:** [docs/README.md](../docs/README.md)
-- **Betriebsdokumentation:** [docs/operations/](../docs/operations/deployment.md)
-  (Deployment, Konfiguration, Reverse Proxy, [Datenbankbetrieb](../docs/operations/database.md), Troubleshooting)
+- **Betriebsdokumentation:**
+  [Deployment](../docs/operations/deployment.md),
+  [Konfiguration](../docs/operations/configuration.md),
+  [Reverse Proxy](../docs/operations/reverse-proxy.md),
+  [Datenbankbetrieb](../docs/operations/database.md),
+  [Troubleshooting](../docs/operations/troubleshooting.md)
 - **Entwicklungsdokumentation:** [Architektur](../docs/development/architecture.md),
   [Sendermodule](../docs/development/providers.md),
   [API-Referenz](../docs/development/api-reference.md),

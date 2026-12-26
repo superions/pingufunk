@@ -41,30 +41,30 @@ mkdir -p prisma/data
 
 ### Verfügbare Befehle (`./scripts/pf` & `package.json`)
 
-| Befehl                                                   | Beschreibung                                                                                  |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `./scripts/pf dev`                                       | Startet den Development Server (Next 16.5 + React Compiler)                                   |
-| `./scripts/pf start`                                     | Startet den gebauten Production Server über `scripts/application-entrypoint.mjs`              |
-| `./scripts/pf build`                                     | Führt Preflight und den Next.js-16.5-Production-Build aus                                     |
-| `./scripts/pf preflight`                                 | Prüft Node 26, Yarn-Lockfile-Parität und generierte Prisma-7-Clients                          |
-| `./scripts/pf check`                                     | Führt Preflight, Legacy-/Architektur-Guards, Knip, Oxlint, Prettier, Typecheck & Validate aus |
-| `./scripts/pf precommit`                                 | Führt Legacy-Tooling-Guard und `lint-staged` auf gestagten Dateien aus                        |
-| `./scripts/pf lint`                                      | Führt Oxlint (`--deny-warnings`), `oxlint-tsgolint` (type-aware) und Prettier-Check aus       |
-| `yarn lint:fix`                                          | Führt Oxlint mit Auto-Fix aus                                                                 |
-| `yarn format`                                            | Formatiert Code mit Prettier (`--cache`)                                                      |
-| `yarn format:check`                                      | Prüft Formatierung mit Prettier (`--cache`)                                                   |
-| `./scripts/pf typecheck`                                 | Führt TypeScript-7-Typecheck (`tsgo`) aus                                                     |
-| `./scripts/pf validate`                                  | Validiert `data/shows.json`, `data/rulesets.json` und `data/youtube-sources.json`             |
-| `./scripts/pf test --tier fast --tier contract --strict` | Führt die komplette Fast-/Contract-Test-Matrix (inkl. `unit-ui` und SQLite-Tests) aus         |
-| `./scripts/pf test --suite ui.unit --strict`             | Führt ausschließlich die `happy-dom`-UI-/Hook-Tests aus                                       |
-| `./scripts/pf test --suite database.postgresql --strict` | Führt die PostgreSQL-18-Integrationssuite gegen einen disposable Container aus                |
-| `./scripts/pf test --suite quality.coverage --strict`    | Führt V8-Coverage über ganz `src/` inkl. Non-Regression-Thresholds aus                        |
-| `./scripts/pf vitest [args]`                             | Führt den gescopeten Vitest-5-Diagnose-Wrapper für gezielte Einzelspecs aus                   |
-| `./scripts/pf canary-sources`                            | Manueller Sender-Contract-Canary (`--source`, `--fixture`, `--strict`, `--json`)              |
-| `./scripts/pf db:migrate`                                | Wendet ausstehende Datenbank-Migrationen über `scripts/database-migrate.mjs` an               |
-| `./scripts/pf db:generate`                               | Regeneriert SQLite- und PostgreSQL-Prisma-7-Clients samt DMMF-Snapshots                       |
-| `./scripts/pf audit`                                     | Prüft Laufzeit- und Dev-Abhängigkeiten per `yarn npm audit --all --recursive --severity low`  |
-| `./scripts/pf guard`                                     | Prüft Legacy-Tooling-Verbot und geschützte Container-Skriptpfade                              |
+| Befehl                                                   | Beschreibung                                                                                        |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `./scripts/pf dev`                                       | Startet den Development Server (Next 16.5 + React Compiler)                                         |
+| `./scripts/pf start`                                     | Startet den gebauten Production Server über `scripts/application-entrypoint.mjs`                    |
+| `./scripts/pf build`                                     | Führt Preflight und den Next.js-16.5-Production-Build aus                                           |
+| `./scripts/pf preflight`                                 | Prüft Node 26, Yarn-Lockfile-Parität und generierte Prisma-7-Clients                                |
+| `./scripts/pf check`                                     | Führt Preflight, Legacy-/Architektur-/Docs-Guards, Knip, Oxlint, Prettier, Typecheck & Validate aus |
+| `./scripts/pf precommit`                                 | Führt Legacy-Tooling-Guard und `lint-staged` auf gestagten Dateien aus                              |
+| `./scripts/pf lint`                                      | Führt Oxlint (`--deny-warnings`), `oxlint-tsgolint` (type-aware) und Prettier-Check aus             |
+| `yarn lint:fix`                                          | Führt Oxlint mit Auto-Fix aus                                                                       |
+| `yarn format`                                            | Formatiert Code mit Prettier (`--cache`)                                                            |
+| `yarn format:check`                                      | Prüft Formatierung mit Prettier (`--cache`)                                                         |
+| `./scripts/pf typecheck`                                 | Führt TypeScript-7-Typecheck (`tsgo`) aus                                                           |
+| `./scripts/pf validate`                                  | Validiert `data/shows.json`, `data/rulesets.json` und `data/youtube-sources.json`                   |
+| `./scripts/pf test --tier fast --tier contract --strict` | Führt die komplette Fast-/Contract-Test-Matrix (inkl. `unit-ui` und SQLite-Tests) aus               |
+| `./scripts/pf test --suite ui.unit --strict`             | Führt ausschließlich die `happy-dom`-UI-/Hook-Tests aus                                             |
+| `./scripts/pf test --suite database.postgresql --strict` | Führt die PostgreSQL-18-Integrationssuite gegen einen disposable Container aus                      |
+| `./scripts/pf test --suite quality.coverage --strict`    | Führt V8-Coverage über ganz `src/` inkl. Non-Regression-Thresholds aus                              |
+| `./scripts/pf vitest [args]`                             | Führt den gescopeten Vitest-5-Diagnose-Wrapper für gezielte Einzelspecs aus                         |
+| `./scripts/pf canary-sources`                            | Manueller Sender-Contract-Canary (`--source`, `--fixture`, `--strict`, `--json`)                    |
+| `./scripts/pf db:migrate`                                | Wendet ausstehende Datenbank-Migrationen über `scripts/database-migrate.mjs` an                     |
+| `./scripts/pf db:generate`                               | Regeneriert SQLite- und PostgreSQL-Prisma-7-Clients samt DMMF-Snapshots                             |
+| `./scripts/pf audit`                                     | Prüft Laufzeit- und Dev-Abhängigkeiten per `yarn npm audit --all --recursive --severity low`        |
+| `./scripts/pf guard`                                     | Prüft Legacy-Tooling-Verbot und geschützte Container-Skriptpfade                                    |
 
 Der Dependency-Audit gehört zur normalen CI (`audit.dependencies`) und bricht
 bereits bei LOW-Befunden ab (`--all --recursive --severity low`, inkl.
@@ -91,9 +91,9 @@ Async-/Promise-Regeln und Prettier `3.10` (`--cache`). ESLint und
 
 ### Workflow
 
-1. Fork das Repository
-2. Erstelle einen Feature Branch: `git checkout -b feature/mein-feature`
-3. Mache deine Änderungen
+1. Forke das Repository
+2. Erstelle einen Feature-Branch: `git checkout -b feature/mein-feature`
+3. Nimm deine Änderungen vor
 4. Stelle sicher, dass alle Checks bestehen:
    ```bash
    ./scripts/pf check
@@ -101,7 +101,7 @@ Async-/Promise-Regeln und Prettier `3.10` (`--cache`). ESLint und
    ./scripts/pf build
    ```
 5. Committe deine Änderungen mit Conventional Commits
-6. Push zu deinem Fork
+6. Pushe in deinen Fork
 7. Erstelle einen Pull Request
 
 ### Conventional Commits

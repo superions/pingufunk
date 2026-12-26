@@ -97,42 +97,42 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-  participant Arr as "Sonarr / Radarr / Prowlarr"
-  participant Proto as "protocol/newznab"
-  participant Meta as "metadata & inventory"
-  participant Cat as "catalogue & sources"
-  participant Match as "matching/pipeline"
-  participant Enrich as "SourceEnrichment + Worker"
+  participant Arr as Sonarr / Radarr / Prowlarr
+  participant Proto as protocol/newznab
+  participant Meta as metadata & inventory
+  participant Cat as catalogue & sources
+  participant Match as matching/pipeline
+  participant Enrich as SourceEnrichment + Worker
 
-  Arr->>Proto: "GET /api/newznab?t=tvsearch|movie|search"
-  Proto->>Meta: "Kanonische Serien-/Film-Metadaten + Arr-Snapshot"
-  Proto->>Cat: "Lokale Suche in CatalogueStore (+ optional SRF/YouTube)"
-  Cat-->>Proto: "Kandidaten mit warmen SourceEnrichment-Fakten"
-  Proto->>Match: "Stufe 1 Bindings -> Stufe 2 Kanonisch -> Stufe 3 Rulesets -> Stufe 4 Roh"
-  Match->>Enrich: "Begrenzte Live-Anreicherung + Hintergrund-Demand-Queue"
-  Enrich-->>Match: "Verifizierte Sprache, Auflösung, Fassungsflags"
-  Match-->>Proto: "Gefilterte Releases nach LanguagePolicy"
-  Proto-->>Arr: "Newznab XML mit zustandslosem t=get Token"
+  Arr->>Proto: GET /api/newznab?t=tvsearch|movie|search
+  Proto->>Meta: Kanonische Serien-/Film-Metadaten + Arr-Snapshot
+  Proto->>Cat: Lokale Suche in CatalogueStore (+ optional SRF/YouTube)
+  Cat-->>Proto: Kandidaten mit warmen SourceEnrichment-Fakten
+  Proto->>Match: Stufe 1 Bindings -> Stufe 2 Kanonisch -> Stufe 3 Rulesets -> Stufe 4 Roh
+  Match->>Enrich: Begrenzte Live-Anreicherung + Hintergrund-Demand-Queue
+  Enrich-->>Match: Verifizierte Sprache, Auflösung, Fassungsflags
+  Match-->>Proto: Gefilterte Releases nach LanguagePolicy
+  Proto-->>Arr: Newznab XML mit zustandslosem t=get Token
 ```
 
 ### B. SABnzbd-Enqueue → `WorkerLease` → Transport → Atomarer Abschluss
 
 ```mermaid
 sequenceDiagram
-  participant Client as "Sonarr / Radarr / Web-UI"
-  participant Sab as "protocol/sab-api & downloads"
-  participant Lease as "server/worker-lease"
-  participant Runner as "server/worker/job-runner"
-  participant Trans as "transports (mp4/hls/youtube)"
-  participant Post as "Postprocessing & Completion"
+  participant Client as Sonarr / Radarr / Web-UI
+  participant Sab as protocol/sab-api & downloads
+  participant Lease as server/worker-lease
+  participant Runner as server/worker/job-runner
+  participant Trans as transports (mp4/hls/youtube)
+  participant Post as Postprocessing & Completion
 
-  Client->>Sab: "POST /api?mode=addfile|addurl (oder /api/downloads)"
-  Sab->>Sab: "JobSpec (job_spec_v1) + EnqueueIntent atomar speichern"
-  Lease->>Runner: "Exklusiver DB-Lease aktiv -> Slot in Transport-Lane starten"
-  Runner->>Trans: "Disk-Space-Guard -> Transfer mit Retry/Resume & Bandwidth-Pacer"
-  Trans-->>Runner: "Geprüftes Staging-Artefakt (kein Symlink, > 0 Bytes)"
-  Runner->>Post: "Optional MKV-Remux, deutsches Audio-Tagging, SRT-Untertitel, Dual-Audio"
-  Post->>Post: "Atomarer Move in Zielordner -> DB-Status completed unter Lease"
+  Client->>Sab: POST /api?mode=addfile|addurl (oder /api/downloads)
+  Sab->>Sab: JobSpec (job_spec_v1) + EnqueueIntent atomar speichern
+  Lease->>Runner: Exklusiver DB-Lease aktiv -> Slot in Transport-Lane starten
+  Runner->>Trans: Disk-Space-Guard -> Transfer mit Retry/Resume & Bandwidth-Pacer
+  Trans-->>Runner: Geprüftes Staging-Artefakt (kein Symlink, > 0 Bytes)
+  Runner->>Post: Optional MKV-Remux, deutsches Audio-Tagging, SRT-Untertitel, Dual-Audio
+  Post->>Post: Atomarer Move in Zielordner -> DB-Status completed unter Lease
 ```
 
 ### C. Hintergrund-Syncs & Wartungsschleifen
@@ -140,6 +140,7 @@ sequenceDiagram
 ```mermaid
 flowchart LR
   Boot["instrumentation.ts (nur bei WRITES_ENABLED=1 & BOOT_QUEUE=1)"]
+  Worker["Download-Supervisor (MP4/HLS/YouTube-Lanes unter WorkerLease)"]
   CatLoop["Katalog-Sync: Filmliste-akt täglich + diff stündlich"]
   InvLoop["Arr-Inventory-Sync: Read-Only Snapshot (Default 15 Min)"]
   EnrichLoop["Demand-Enrichment-Worker: fehlende Arr-Titel vorwärmen"]
@@ -147,10 +148,11 @@ flowchart LR
   RetLoop["6-Stunden-Scheduler: DB-only History-Retention"]
   YTL["Optionaler YouTube-Registry-Refresh"]
 
+  Boot --> Worker
   Boot --> CatLoop
   Boot --> InvLoop
   Boot --> EnrichLoop
-  Boot --> ExpiryLoop
+  EnrichLoop --> ExpiryLoop
   Boot --> RetLoop
   Boot --> YTL
 ```
@@ -162,21 +164,21 @@ bereits gestartete Subsysteme deterministisch in umgekehrter Reihenfolge zurück
 
 ## 3. Domänen-Glossar & Invarianten-Katalog
 
-| Begriff / Invariante                  | Owner                                                                         | Verbindliche Garantie                                                                                                                                                                                                          |
-| ------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **`JobSpec` (`job_spec_v1`)**         | `src/lib/job-spec.ts`                                                         | Flache, typisierte Transfer-Spezifikation (`transport`, `audioLanguage`, `youtubeRef`, `programmeBinding`). Ein Lese-Adapter erhält historische Queue-/History-Zeilen.                                                         |
-| **`WorkerLease`**                     | `src/server/worker-lease.ts`                                                  | Exklusiver DB-Lease mit Heartbeat und Sicherheitsmarge; verhindert parallele Doppelverarbeitung durch zwei Prozesse.                                                                                                           |
-| **`WriteGate`**                       | `src/lib/write-gate.ts`                                                       | `PINGUFUNK_WRITES_ENABLED=0` erzwingt strikten Lesemodus ohne DB-Schreibzugriffe, Hintergrund-Syncs oder Worker-Boot.                                                                                                          |
-| **`EnqueueIntent`**                   | `src/downloads/enqueue-intent.ts`                                             | Idempotente Enqueue-Quittungen (`X-Pingufunk-Enqueue-Key`) gegen Doppel-Einreihungen bei Client-Retries.                                                                                                                       |
-| **`SourceEnrichment`**                | `src/sources/enrichment-store.ts`                                             | Persistenter Quellen-Cache (Sprache, Auflösung, Fassungen, `availableUntil`, `resolvedUrl`-Alias, Negativ-Cooldown ≥ 60 s).                                                                                                    |
-| **`urlIdentityHash`**                 | `src/sources/enrichment-store.ts`                                             | Stabile URL-Identität ohne kurzlebige Query-Tokens; Grundlage für Cache-Treffer und Multi-Slot-Deduplizierung.                                                                                                                 |
-| **`HttpRequestBudget`**               | `src/types/budget.ts`                                                         | Begrenzt externe HTTP-Abrufe und Laufzeit pro Suche/RSS-Lauf, damit Teilausfälle keine HTTP-503-Kaskaden auslösen.                                                                                                             |
-| **`DecisionDiagnostics`**             | `src/lib/decision-diagnostics-runtime.ts`                                     | Kompakte Entscheidungs- und Ablehnungsbilanz pro Suche für Live-Aktivität (`/logs`) und Dry-Run-Match-Debugger.                                                                                                                |
-| **Fail-Closed-Sprachpolitik**         | `src/lib/language-policy.ts`                                                  | `GERMAN` wird ausschließlich bei belastbarem Sprachnachweis vergeben. OV, OmU, AD, Gebärdensprache und Klare Sprache sind standardmäßig aus und niemals über Titelwort-Blacklists versteckt.                                   |
-| **Bestandsparität (`match_blocked`)** | `src/orchestration/{availability,episode-availability,movie-availability}.ts` | `/shows` nutzt dieselbe Matching-/Sequel-/Laufzeit-Logik wie Newznab. Blockierte Treffer melden den exakten Grund (`topic_mismatch`, `year_conflict`, `runtime_mismatch`, `runtime_missing`) und verfälschen kein Ablaufdatum. |
-| **Process Singleton & DB-Identität**  | `src/lib/{process-singleton,database-identity}.ts`                            | Next.js-Chunk-übergreifende Singletons liegen über `globalThis` und setzen sich bei Wechsel der DB-Identität automatisch zurück.                                                                                               |
-| **Einheitlicher API-Vertrag**         | `src/lib/{errors,api-handler,api-client}.ts`                                  | `PingufunkError` (mit `code`, `httpStatus`, `safeMessage`), `withApiHandler` (CSRF, Write-Gate, Fehler-Redaktion) und clientseitiges `apiFetch` / `apiFetchResponse`.                                                          |
-| **Server-/Client-Grenze**             | `next.config.ts`, `src/proxy.ts`                                              | Secrets, DB-Zugriffe und Identitätsentscheidungen bleiben strikt serverseitig; 4 HTTP-Security-Header + Origin/Host-CSRF-Guard schützen alle Browser-Routen.                                                                   |
+| Begriff / Invariante                  | Owner                                                                         | Verbindliche Garantie                                                                                                                                                                                                                          |
+| ------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`JobSpec` (`job_spec_v1`)**         | `src/lib/job-spec.ts`                                                         | Flache, typisierte Transfer-Spezifikation (`transport`, `audioLanguage`, `youtubeRef`, `programmeBinding`). Ein Lese-Adapter erhält historische Queue-/History-Zeilen.                                                                         |
+| **`WorkerLease`**                     | `src/server/worker-lease.ts`                                                  | Exklusiver DB-Lease mit Heartbeat und Sicherheitsmarge; verhindert parallele Doppelverarbeitung durch zwei Prozesse.                                                                                                                           |
+| **`WriteGate`**                       | `src/lib/write-gate.ts`                                                       | `PINGUFUNK_WRITES_ENABLED=0` erzwingt strikten Lesemodus ohne DB-Schreibzugriffe, Hintergrund-Syncs oder Worker-Boot.                                                                                                                          |
+| **`EnqueueIntent`**                   | `src/downloads/enqueue-intent.ts`                                             | Idempotente Enqueue-Quittungen (`X-Pingufunk-Enqueue-Key`) gegen Doppel-Einreihungen bei Client-Retries.                                                                                                                                       |
+| **`SourceEnrichment`**                | `src/sources/enrichment-store.ts`                                             | Persistenter Quellen-Cache (Sprache, Auflösung, Fassungen, `availableUntil`, `resolvedUrl`-Alias, Negativ-Cooldown ≥ 60 s).                                                                                                                    |
+| **`urlIdentityHash`**                 | `src/sources/enrichment-store.ts`                                             | Stabile URL-Identität ohne kurzlebige Query-Tokens; Grundlage für Cache-Treffer und Multi-Slot-Deduplizierung.                                                                                                                                 |
+| **`HttpRequestBudget`**               | `src/lib/fetch-retry.ts` (`src/types/budget.ts`)                              | Begrenzt externe HTTP-Abrufe und Laufzeit pro Suche/RSS-Lauf, damit Teilausfälle keine HTTP-503-Kaskaden auslösen.                                                                                                                             |
+| **`DecisionDiagnostics`**             | `src/lib/decision-diagnostics-runtime.ts`                                     | Kompakte Entscheidungs- und Ablehnungsbilanz pro Suche für Live-Aktivität (`/logs`) und Dry-Run-Match-Debugger.                                                                                                                                |
+| **Fail-Closed-Sprachpolitik**         | `src/lib/language-policy.ts`                                                  | `GERMAN` wird ausschließlich bei belastbarem Sprachnachweis vergeben. OV, OmU, AD und Gebärdensprache sind standardmäßig aus (`false`); Klare Sprache und Altbestand sind standardmäßig aktiv (`true`). Keine versteckten Wort-Blacklists.     |
+| **Bestandsparität (`match_blocked`)** | `src/orchestration/{availability,episode-availability,movie-availability}.ts` | `/shows` nutzt dieselbe Matching-/Sequel-/Laufzeit-Logik wie Newznab. Blockierte Treffer melden den exakten Grund (`topic_mismatch`, `year_conflict`, `runtime_mismatch`, `runtime_missing`, `identity_unverified`) ohne falsches Ablaufdatum. |
+| **Process Singleton & DB-Identität**  | `src/lib/{process-singleton,database-identity}.ts`                            | Next.js-Chunk-übergreifende Singletons liegen über `globalThis` und setzen sich bei Wechsel der DB-Identität automatisch zurück.                                                                                                               |
+| **Einheitlicher API-Vertrag**         | `src/lib/{errors,api-handler,api-client}.ts`                                  | `PingufunkError` (mit `code`, `httpStatus`, `safeMessage`), `withApiHandler` (CSRF, Write-Gate, Fehler-Redaktion) und clientseitiges `apiFetch` / `apiFetchResponse`.                                                                          |
+| **Server-/Client-Grenze**             | `next.config.ts`, `src/proxy.ts`, `architecture.guard`                        | Secrets, DB-Zugriffe und Identitätsentscheidungen bleiben serverseitig (`"use client"`-Server-Import-Guard); 6 HTTP-Security-Header (inkl. CSP & konditionalem HSTS) + Origin/Host-CSRF-Guard schützen alle Browser-Routen.                    |
 
 ---
 

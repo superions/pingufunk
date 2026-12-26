@@ -14,12 +14,15 @@ Pingufunk veröffentlicht mehrstufig gebaute OCI-Images unter `ghcr.io/superions
 | `ghcr.io/superions/pingufunk:sha-<commit>@sha256:…` | Unveränderlicher Digest | Produktionsbetrieb mit nachvollziehbarem Rollback-Zeitpunkt |
 
 - Das Produktions-Image (`runner`) enthält ausschließlich die Next.js-16.5-Standalone-Ausgabe,
-  die Rust-freien Prisma-7-Clients, FFmpeg/FFprobe und die geprüften Container-Skripte
+  die Rust-freien Prisma-7-Clients, FFmpeg/FFprobe, ein SHA-256-verifiziertes
+  `yt-dlp`-Binary (`/app/ytdlp/yt-dlp`) und die geprüften Container-Skripte
   — weder `npm`, `yarn`, `corepack` noch Entwicklungs-Tooling.
+  GHCR veröffentlicht ausschließlich das `runner`-Image; das One-Shot-Target
+  `migrator` wird bei Bedarf lokal aus dem Dockerfile gebaut (siehe Abschnitt 4).
 - **Einzel-Instanz-Vertrag:** Pingufunk ist auf **genau eine schreibende Instanz**
-  pro Datenbank ausgelegt. Ein exklusiver DB-Lease (`WorkerLease`) schützt bei
-  Neustarts vor paralleler Doppelverarbeitung; mehrere Repliken erhöhen nicht
-  den Durchsatz und werden nicht unterstützt.
+  pro Datenbank ausgelegt. Ein exklusiver DB-Lease (`Config["internal.workerLease.v1"]`)
+  schützt bei Neustarts vor paralleler Doppelverarbeitung; mehrere Repliken
+  erhöhen nicht den Durchsatz und werden nicht unterstützt.
 
 ## 2. Docker Compose mit SQLite (Standard)
 
@@ -61,8 +64,9 @@ SQLite und PostgreSQL 18 sind gleichwertig unterstützt. Für PostgreSQL wird
 2. Schema vor dem ersten Start initialisieren (entweder via `migrator`-Target
    oder einmalig mit `PINGUFUNK_AUTO_MIGRATE=1`).
 3. Container zunächst im sicheren Lesemodus starten (`docker-compose.postgresql.yml`
-   setzt standardmäßig `PINGUFUNK_WRITES_ENABLED=0` und entfernt `DATABASE_URL`
-   per `!reset null`):
+   erfordert **Docker Compose ≥ 2.24.4** für `!reset null`, entfernt damit das
+   SQLite-`DATABASE_URL` aus der Basis-Compose-Datei und setzt standardmäßig
+   `PINGUFUNK_WRITES_ENABLED=${PINGUFUNK_WRITES_ENABLED:-0}`):
 
    ```bash
    export PINGUFUNK_DATABASE_URL_SECRET_FILE=/srv/secrets/pingufunk_database_url
@@ -71,7 +75,8 @@ SQLite und PostgreSQL 18 sind gleichwertig unterstützt. Für PostgreSQL wird
 
 4. Readiness und Logs prüfen (`/api/health?mode=ready`, `/api/system`).
 5. Erst nach erfolgreicher Prüfung `PINGUFUNK_WRITES_ENABLED=1` explizit setzen
-   und den Container neu starten.
+   (z. B. per `export PINGUFUNK_WRITES_ENABLED=1` oder in der `.env`) und den
+   Container neu starten.
 
 Alle Details zu Verbindungs-Parametern, Cutover und Rollback stehen in
 [database.md](database.md).
@@ -89,6 +94,22 @@ Alle Details zu Verbindungs-Parametern, Cutover und Rollback stehen in
 Beide Wege brechen **fail-closed** ab, wenn eine bestehende Datenbank ohne
 `_prisma_migrations`-Ledger, mit fehlgeschlagener Migration oder mit veränderter
 Prüfsumme vorgefunden wird.
+
+### Beispiel: One-Shot-Target `migrator` lokal bauen & ausführen
+
+Da GHCR bewusst nur das minimale `runner`-Image veröffentlicht, wird das
+`migrator`-Target bei Bedarf direkt aus dem Repository-Checkout gebaut:
+
+```bash
+docker build --target migrator -t pingufunk-migrator .
+
+# PostgreSQL (Secret-Datei read-only mounten):
+docker run --rm \
+  -e DATABASE_PROVIDER=postgresql \
+  -e DATABASE_URL_FILE=/run/secrets/pingufunk_database_url \
+  -v /srv/secrets/pingufunk_database_url:/run/secrets/pingufunk_database_url:ro \
+  pingufunk-migrator
+```
 
 ## 5. `PUID`/`PGID` & nicht-destruktive Volume-Berechtigungen
 
@@ -116,12 +137,14 @@ Voraussetzungen auf dem Host:
 - Node.js 26 LTS (siehe `.node-version`) und Yarn `4.19.0`
 - Installiertes `ffmpeg` und `ffprobe` (Pfade explizit setzen — Pingufunk scannt
   für FFmpeg kein `$PATH`)
-- Optional `yt-dlp` (sonst lädt Pingufunk ein SHA-256-geprüftes Binary in den
-  konfigurierten Pfad bzw. `download.ytdlpPath`)
+- Optional `yt-dlp` (fehlt das Binary im Bare-Metal-Betrieb, lädt Pingufunk bei
+  leerem `download.ytdlpPath` und `PINGUFUNK_WRITES_ENABLED=1` automatisch ein
+  SHA-256-verifiziertes Release-Asset von GitHub nach `./ytdlp/yt-dlp`)
 
 ```bash
 yarn install --immutable
 ./scripts/pf build
+mkdir -p prisma/data
 ./scripts/pf db:migrate
 ```
 
@@ -130,6 +153,9 @@ Für den regulären Start dient `scripts/application-entrypoint.mjs`
 
 - Liest `.env` / `DATABASE_URL_FILE`, validiert `DATABASE_PROVIDER` und prüft
   das Datenbankschema ohne DDL auszuführen.
+- Bei PostgreSQL muss `PINGUFUNK_WRITES_ENABLED=1` explizit in der Umgebung
+  (z. B. in `/etc/pingufunk/pingufunk.env`) gesetzt werden, da PostgreSQL sonst
+  im Lesemodus startet.
 - Setzt bei aktivem Schreibmodus (`PINGUFUNK_WRITES_ENABLED=1`) automatisch
   `PINGUFUNK_BOOT_QUEUE=1` und `NEXT_MANUAL_SIG_HANDLE=1`, damit Download-Worker
   und geordneter `SIGTERM`-Shutdown funktionieren.
@@ -167,19 +193,20 @@ WantedBy=multi-user.target
 Im regulären Betrieb stellt Pingufunk ausschließlich folgende ausgehende
 Verbindungen her:
 
-| Ziel                                              | Auslöser / Rhythmus                           | Steuerbar über                                          |
-| ------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------- |
-| MediathekView-Verteiler (`Filmliste-akt`/`diff`)  | Täglicher Voll-Sync + stündliches Diff        | Lokaler Katalog (Säule 3)                               |
-| Öffentlich-rechtliche Sender-APIs & CDNs          | Demand-Enrichment, Suchen & Downloads         | `provider.*.enabled` in `/settings`                     |
-| `raw.githubusercontent.com` (`SHOWS_URL` Default) | Stündliche Aktualisierung von `shows.json`    | `SHOWS_URL` überschreiben (z. B. lokaler/interner Host) |
-| Externe Rulesets (`RULESETS_URL`)                 | **Deaktiviert** (Opt-in; Standard: gebündelt) | `RULESETS_URL` leer lassen für reine Offline-Rulesets   |
-| TVDB / TMDB / SRG-SSR                             | Nur bei konfigurierten Keys / Metadaten-Miss  | Optionale Secret-Files                                  |
-| Sonarr / Radarr / Webhooks                        | Nur bei expliziter Aktivierung                | `/settings` + Secret-Files                              |
+| Ziel                                             | Auslöser / Rhythmus                           | Steuerbar über                                         |
+| ------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------ |
+| MediathekView-Verteiler (`Filmliste-akt`/`diff`) | Täglicher Voll-Sync + stündliches Diff        | Lokaler Katalog (Säule 3)                              |
+| Öffentlich-rechtliche Sender-APIs & CDNs         | Demand-Enrichment, Suchen & Downloads         | `provider.*.enabled` in `/settings`                    |
+| Externe Show-Seeds (`SHOWS_URL`)                 | **Deaktiviert** (Opt-in; Standard: gebündelt) | `SHOWS_URL` leer lassen für reine Offline-`shows.json` |
+| Externe Rulesets (`RULESETS_URL`)                | **Deaktiviert** (Opt-in; Standard: gebündelt) | `RULESETS_URL` leer lassen für reine Offline-Rulesets  |
+| `github.com/yt-dlp/yt-dlp/releases`              | Nur Bare-Metal bei fehlendem `yt-dlp` & R/W   | Im Container gebündelt; lokal via `download.ytdlpPath` |
+| TVDB / TMDB / SRG-SSR                            | Nur bei konfigurierten Keys / Metadaten-Miss  | Optionale Secret-Files                                 |
+| Sonarr / Radarr / Webhooks                       | Nur bei expliziter Aktivierung                | `/settings` + Secret-Files                             |
 
-> **Egress-Hinweis:** Wer keine periodischen GitHub-Abrufe für kuratierte
-> Show-Metadaten wünscht, kann `SHOWS_URL` auf einen internen HTTP-Endpunkt
-> umleiten; bei fehlendem Netzwerk greift Pingufunk automatisch auf die im Image
-> gebündelte `data/shows.json` zurück.
+> **Egress-Hinweis:** Sowohl `data/shows.json` als auch `data/rulesets.json`
+> sind fest im Image gebündelt und lösen ohne explizit gesetztes `SHOWS_URL` /
+> `RULESETS_URL` keinerlei GitHub-Abrufe aus. Im Produktions-Container ist zudem
+> `yt-dlp` bereits vorinstalliert.
 
 ## Weiterführende Betriebsdokumentation
 

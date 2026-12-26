@@ -80,7 +80,7 @@ request determines scope; a plan or skill never supplies deployment permission.
 - Prefer small, coherent commits and causal regression tests.
 - Follow `CONTRIBUTING.md`: German documentation, English code/comments and
   Conventional Commit messages. The user-facing README is explicitly maintained
-  in both German and English under P18.
+  in both German and English (`README.de.md` and `README.md`).
 - Do not push to upstream or open upstream issues/PRs without user direction.
 - Preserve unrelated dirty work. Do not reset, clean, force-push or rewrite
   published history to simplify a task. Inspect branch, remotes and changes first.
@@ -107,8 +107,8 @@ request determines scope; a plan or skill never supplies deployment permission.
 - Do not copy the private proxy source wholesale into this public fork. Extract
   behavior into independently implemented fixes and sanitized regression cases.
 - Use Node.js 26 LTS (`.node-version`) and Yarn `4.19.0` (`yarn install --immutable`).
-  Run `./scripts/pf preflight`, `./scripts/pf test --tier fast --tier contract --strict`,
-  `./scripts/pf lint`, `./scripts/pf typecheck`, and `./scripts/pf build` as appropriate
+  Run `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
+  `./scripts/pf test --suite quality.coverage --strict`, and `./scripts/pf build` as appropriate
   (backed by `test-matrix/`, Vitest 5, Oxlint + `oxlint-tsgolint`, Prettier 3.10,
   TypeScript 7, Next 16.5 with React Compiler, and Prisma 7 with driver adapters).
   Report existing failures separately from regressions caused by a change.

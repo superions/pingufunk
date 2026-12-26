@@ -1,4 +1,4 @@
-# Erweiterungs-Handbuch (5 Rezepte)
+# Erweiterungs-Handbuch (6 Rezepte)
 
 Diese Schritt-für-Schritt-Rezepte zeigen, wie Pingufunk entlang der
 4-Säulen-Architektur und der deklarativen Registries erweitert wird, ohne
@@ -8,24 +8,32 @@ Architekturgrenzen oder Drift-Guards zu verletzen.
 
 ## Rezept 1: Neues Sendermodul hinzufügen
 
-Dank des deklarativen `SourceModule`-Modells genügt **ein neuer Ordner plus ein
-Eintrag in `src/sources/modules.ts`** — ohne Änderungen an `/api/providers`,
-UI-Anzeigenamen oder dem Canary-Dispatcher.
+Dank des deklarativen `SourceModule`-Modells bleibt die Erweiterung sauber
+gekapselt — `/api/providers` und UI-Anzeigenamen werden automatisch aus der
+Registry gespeist.
 
 1. **Modul-ID registrieren:** Neue ID zu `SOURCE_MODULE_IDS` und
    `SOURCE_MODULE_DISPLAY_NAMES` in `src/sources/types.ts` ergänzen (strikt
-   client-sicher, keine Node-Imports).
+   client-sicher, keine Node-Imports) sowie den privaten Modulordner in
+   `PRIVATE_SOURCE_MODULE_RE` (`scripts/tooling/verify-architecture-boundaries.mjs`)
+   kapseln.
 2. **Modulordner anlegen:** `src/sources/<id>/index.ts` implementiert
-   `SourceModule`:
-   - `id`, `displayName`, `enrichmentProfile` (Concurrency & Timeout),
-     `enabledSettingKey` (optional), `providerCard` (`order`, `title`,
-     `description`), `canaryChannels` (optional),
-   - `matches(item)`, `enrich(item, context)` (optional `resolveStream`,
-     `verifiedProviderItemId`).
+   `SourceModule` (`src/sources/types.ts`):
+   - Pflichtfelder: `id`, `displayName`, `name`, `description`,
+     `enrichmentProfile` (`timeoutMs`, `maxConcurrency`, `fallbackToGeneric`,
+     `warmupLane`), `matches(item)`, `enrich(item, ctx)`.
+   - Optionale Felder: `supportsStreaming`, `enabledSettingKey`,
+     `providerCard` (`id`, `name`, `country`, `order?`, `capabilities`),
+     `canaryChannels`, `enrichRenditions`, `resolveStream`, `isEnabled`,
+     `getStatus`.
+   - `enrich()` liefert `SourceFacts` (inkl. optionalem `verifiedProviderItemId`,
+     `audioTracks`, `subtitleTracks`, `availableUntil`).
    - Gemeinsamen HLS-Parser (`src/lib/hls-manifest.ts`) und `fetchWithRetry`
      wiederverwenden; niemals direkt aus `src/server/` importieren.
 3. **In `src/sources/modules.ts` eintragen:** Modul zur zentralen Liste
    hinzufügen (vor `genericSource`, das stets als letzter Fallback dient).
+   Falls der Sender vom manuellen Canary abgedeckt werden soll, zusätzlich
+   `src/sources/canary.ts` und `scripts/tooling/canary-sources.mjs` ergänzen.
 4. **Tests & Matrix ergänzen:** Unit-Test `src/sources/<id>/<id>.test.ts` mit
    synthetischen Fixtures anlegen, in `test-matrix/domains/catalogue-sources.json`
    (`sources.unit`) eintragen und mit
@@ -73,9 +81,10 @@ Alle nicht-geheimen Einstellungen haben genau eine Wahrheitsquelle in
    - Dadurch ist der Key sofort in `WritableSettingKey`, `getSetting<K>`,
      `getBooleanSetting`, `getNumberSetting`, `getEnumSetting` sowie im
      JSON-Backup (`src/lib/config-backup.ts`) typsicher verdrahtet.
-2. **Cache-Invalidierung prüfen (`src/lib/settings.ts`):**
+2. **Cache-Invalidierung prüfen (`src/app/api/settings/route.ts`):**
    - Falls ein Subsystem Werte im Speicher cacht, den Key in
-     `invalidateSettingConsumers` gezielt verdrahten.
+     `invalidateSettingConsumers` (`src/app/api/settings/route.ts`) gezielt
+     verdrahten.
 3. **UI-Anbindung (`src/app/settings/`):**
    - Bestehende `useSettingsForm`-Validierung (`normalizeSetting` +
      `aria-invalid` + `role="alert"`) nutzen; neue Karten modular ≤ 320 LOC
@@ -135,3 +144,50 @@ Protokoll-Transporte werden zentral über `DOWNLOAD_TRANSPORT_META`
    ```bash
    ./scripts/pf test --suite matrix.self-check --suite test.quality-ratchet --strict
    ```
+
+---
+
+## Rezept 6: Neue interne Web-UI-API-Route & Frontend-Anbindung
+
+1. **Route mit `withApiHandler` (`src/lib/api-handler.ts`) anlegen:**
+   - Alle internen Web-UI-Routen unter `src/app/api/<pfad>/route.ts` nutzen
+     `withApiHandler({ scope, csrf, requireWrites, querySchema, bodySchema })`.
+   - Automatisch garantiert: Origin/Host-CSRF (`403`), Write-Gate (`503`),
+     Zod-Validierung (`400`), `Cache-Control: no-store`, typisiertes
+     `PingufunkError`-Mapping und redaktiertes Logging.
+   - Bei dynamischen Pfadsegmenten (z. B. `[id]`) den Context-Typparameter
+     `withApiHandler<{ params: Promise<{ id: string }> }>(...)` nutzen.
+   - Multi-Statement-Schreibtransaktionen laufen über `writeTransaction()`
+     (`src/lib/db.ts`), damit das PostgreSQL-`MigrationCheckpoint`-Audit-Gate
+     vor jedem Commit greift.
+2. **Auth-Grenze in `src/proxy.ts` prüfen:**
+   - Neue Routen unter `/api/*` sind bei aktivem `PINGUFUNK_UI_PASSWORD(_FILE)`
+     standardmäßig geschützt (`401`). Ausnahmen nur für explizite externe
+     Protokoll-/Health-Endpunkte hinzufügen.
+3. **Frontend-Aufrufe über `apiFetch` / `apiFetchResponse` (`src/lib/api-client.ts`):**
+   - Erzwingt `cache: "no-store"`, Timeout + Caller-`AbortSignal`, striktes
+     JSON-Parsing (lehnt fehlerhaftes HTTP-200-HTML ab) und automatischen
+     `/login`-Redirect bei abgelaufener Session (`401`).
+4. **Tests, CI-Scope & Dokumentation aktualisieren:**
+   - Route in `docs/development/api-reference.md` eintragen (vom
+     bidirektionalen `docs.guard` erzwungen).
+   - Route und Unit-Test in `test-matrix/domains/*.json` eintragen (von
+     `matrix.self-check` erzwungen); importiert die Route `@/lib/db`, zusätzlich
+     in `DB_PATTERNS` (`scripts/ci-detect-scope.mjs`, von `ci.workflows`
+     erzwungen) aufnehmen.
+
+---
+
+## Verbindliche Laufzeit-Konventionen
+
+- **Prozess-Singletons (`createProcessSingleton`):** Modul-Zustand, der über
+  Turbopack-/Next.js-Server-Chunks hinweg konsistent bleiben muss (Pools,
+  Caches, Worker-Status, Rate-Limits), liegt über `createProcessSingleton`
+  (`src/lib/process-singleton.ts`) auf `globalThis` und bindet DB-abhängige
+  Caches an `getDatabaseCacheScope()` (`src/lib/database-identity.ts`).
+- **Schreibtransaktionen (`writeTransaction`):** Alle Prisma-Schreibtransaktionen
+  nutzen `writeTransaction()` aus `src/lib/db.ts`.
+- **Domänen-Grenzen & Owner:** Architekturgrenzen prüft
+  `scripts/tooling/verify-architecture-boundaries.mjs` (`architecture.guard`,
+  inkl. `"use client"`-Server-Import-Verbot); Domänen-Zuständigkeiten stehen in
+  `test-matrix/owners.json`.
