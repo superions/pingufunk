@@ -892,7 +892,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E3.2 — Typsichere Settings-API, strenger `SettingsContext`/`useSettingsForm` & gezielte Cache-Invalidierung.**
+- [x] **E3.2 — Typsichere Settings-API, strenger `SettingsContext`/`useSettingsForm` & gezielte Cache-Invalidierung.**
 
   - **Abhängigkeit:** `E1.5` (`useSettingsForm` in `src/hooks/`), `E3.1`
     (`CREDENTIAL_ENV as const` & `CredentialSettingKey`).

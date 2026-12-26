@@ -5,7 +5,8 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 let configuredTmdbKey: string | null = "eyJsynthetic-read-access-token";
 
 vi.mock("@/lib/settings", () => ({
-  getSetting: async (key: string) => (key === "api.tmdb.key" ? configuredTmdbKey : null),
+  getSetting: async () => null,
+  getCredentialSetting: async (key: string) => (key === "api.tmdb.key" ? configuredTmdbKey : null),
 }));
 
 import { getShowInfoByTvdbId } from "./series";

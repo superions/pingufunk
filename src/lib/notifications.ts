@@ -3,13 +3,12 @@ import { describeError, logger, redactText, registerRuntimeSecret } from "./logg
 import { loadSentNotificationMap, mergeSentNotificationKeys } from "./notification-dedup";
 import {
   formatWebhookRequest,
-  NOTIFICATION_FORMATS,
   NotificationFormatError,
   parsePushoverCredentials,
   type NotificationFormat,
   type NotificationPayload,
 } from "./notification-formats";
-import { getSetting } from "./settings";
+import { getBooleanSetting, getEnumSetting, getSetting } from "./settings";
 import { createProcessSingleton } from "./process-singleton";
 import { writesEnabled } from "./write-gate";
 
@@ -85,10 +84,11 @@ export async function getWebhookStatus(): Promise<WebhookStatus> {
 }
 
 async function resolveNotificationFormat(): Promise<NotificationFormat> {
-  const raw = (await getSetting("notifications.format")) ?? "generic";
-  return (NOTIFICATION_FORMATS as readonly string[]).includes(raw)
-    ? (raw as NotificationFormat)
-    : "generic";
+  try {
+    return await getEnumSetting("notifications.format");
+  } catch {
+    return "generic";
+  }
 }
 
 /**
@@ -216,7 +216,7 @@ export async function notifyDownloadFailed(
   fetchImpl?: typeof fetch
 ): Promise<boolean> {
   try {
-    const enabled = (await getSetting("notifications.onDownloadFailed")) === "true";
+    const enabled = await getBooleanSetting("notifications.onDownloadFailed");
     if (!enabled) return false;
     const config = await getWebhookConfig();
     if (config.state !== "enabled") return false;
@@ -265,7 +265,7 @@ export async function notifyExpiringSoonItems(
     if (!writesEnabled() || items.length === 0) {
       return { sentCount: 0, skippedDuplicates: 0 };
     }
-    const enabled = (await getSetting("notifications.onExpiringSoon")) === "true";
+    const enabled = await getBooleanSetting("notifications.onExpiringSoon");
     if (!enabled) return { sentCount: 0, skippedDuplicates: 0 };
     const config = await getWebhookConfig();
     if (config.state !== "enabled") return { sentCount: 0, skippedDuplicates: 0 };
@@ -375,7 +375,7 @@ export async function notifySyncFailure(
   inFlightSyncFailureKeys.add(dedupKey);
 
   try {
-    const enabled = (await getSetting("notifications.onSyncFailed")) === "true";
+    const enabled = await getBooleanSetting("notifications.onSyncFailed");
     if (!enabled) return false;
     const config = await getWebhookConfig();
     if (config.state !== "enabled") return false;

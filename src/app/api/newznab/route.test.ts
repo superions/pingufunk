@@ -36,6 +36,7 @@ const radarrMocks = vi.hoisted(() => ({ getRadarrMovie: vi.fn() }));
 const downloadMocks = vi.hoisted(() => ({ addToQueue: vi.fn() }));
 vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn(async () => null),
+  getCredentialSetting: vi.fn(async () => null),
   withSettingsSnapshot: vi.fn(async (operation: () => Promise<unknown>) => operation()),
 }));
 

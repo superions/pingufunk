@@ -19,6 +19,7 @@ vi.mock("@/lib/settings", () => ({
       }) as Record<string, string>
     )[key] ?? null,
   getMinDurationSeconds: async () => 300,
+  getCredentialSetting: async () => null,
   getConfiguredLanguagePolicy: async () => DEFAULT_LANGUAGE_POLICY,
   withSettingsSnapshot: async <T>(operation: () => Promise<T>) => operation(),
 }));

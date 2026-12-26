@@ -1,6 +1,6 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { getStreamHeight, withStreamQuality, srfUrnFromUrl } from "@/lib/stream-url";
-import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { getCredentialSetting, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { classifyLanguageEdition } from "@/lib/language-editions";
@@ -79,8 +79,8 @@ async function isSrfPublicEnrichmentEnabled(): Promise<boolean> {
 /** OAuth live search strictly requires provider.srf.enabled !== "false" AND SRG-SSR OAuth credentials. */
 export async function isSrfEnabled(): Promise<boolean> {
   if (!(await isSrfPublicEnrichmentEnabled())) return false;
-  const consumerKey = await getSetting("api.srgssr.consumerKey");
-  const consumerSecret = await getSetting("api.srgssr.consumerSecret");
+  const consumerKey = await getCredentialSetting("api.srgssr.consumerKey");
+  const consumerSecret = await getCredentialSetting("api.srgssr.consumerSecret");
   return Boolean(consumerKey?.trim() && consumerSecret?.trim());
 }
 

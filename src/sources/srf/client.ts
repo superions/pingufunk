@@ -8,7 +8,7 @@
  * Product: SRG SSR PUBLIC API V2
  */
 
-import { getSetting } from "@/lib/settings";
+import { getCredentialSetting } from "@/lib/settings";
 import { registerCacheClearHook } from "@/lib/cache";
 import { createHash } from "node:crypto";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
@@ -34,8 +34,8 @@ async function getApiCredentials(): Promise<{
   consumerKey: string;
   consumerSecret: string;
 } | null> {
-  const consumerKey = (await getSetting("api.srgssr.consumerKey"))?.trim();
-  const consumerSecret = (await getSetting("api.srgssr.consumerSecret"))?.trim();
+  const consumerKey = (await getCredentialSetting("api.srgssr.consumerKey"))?.trim();
+  const consumerSecret = (await getCredentialSetting("api.srgssr.consumerSecret"))?.trim();
 
   if (!consumerKey || !consumerSecret) {
     return null;

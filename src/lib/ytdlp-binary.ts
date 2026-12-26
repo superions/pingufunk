@@ -3,7 +3,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { createHash } from "crypto";
 import release from "./ytdlp-release.json" with { type: "json" };
-import { getSetting } from "@/lib/settings";
+import { getCredentialSetting, getSetting } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
 import { writesEnabled } from "@/lib/write-gate";
 
@@ -34,7 +34,7 @@ export async function getConfiguredYtdlpPath(): Promise<string> {
 }
 
 export async function getYtdlpProxyUrl(): Promise<string | null> {
-  const proxyUrl = await getSetting("download.proxyUrl");
+  const proxyUrl = await getCredentialSetting("download.proxyUrl");
   if (!proxyUrl?.trim()) return null;
   const parsed = new URL(proxyUrl.trim());
   if (

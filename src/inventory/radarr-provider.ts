@@ -4,7 +4,7 @@ import { getSetting } from "@/lib/settings";
 import { externalCredential } from "@/lib/credential-settings";
 import { cacheContextEpoch, metadataCacheKey } from "@/lib/cache";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
-import { RADARR_DEFAULT_SETTINGS, validateRadarrSetting } from "@/lib/radarr-settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
@@ -85,12 +85,10 @@ export async function getRadarrLibrarySnapshot(
   try {
     const epoch = cacheContextEpoch();
     const url = await getSetting("integration.radarr.url");
-    const limitKey = "integration.radarr.inventoryMaxMiB";
-    const limit = validateRadarrSetting(
-      limitKey,
-      (await getSetting(limitKey)) ?? RADARR_DEFAULT_SETTINGS[limitKey]
+    const limit = configuredSetting(
+      "integration.radarr.inventoryMaxMiB",
+      await getSetting("integration.radarr.inventoryMaxMiB")
     );
-    if (!limit) throw new RadarrUnavailableError();
     const maximumBytes = Number(limit) * 1024 * 1024;
     const credential = await externalCredential("PINGUFUNK_RADARR_API_KEY");
     if (!url || !credential.configured || !credential.value) throw new RadarrUnavailableError();
@@ -150,12 +148,10 @@ export async function getRadarrMonitoredMovies(
   try {
     const epoch = cacheContextEpoch();
     const url = await getSetting("integration.radarr.url");
-    const limitKey = "integration.radarr.inventoryMaxMiB";
-    const limit = validateRadarrSetting(
-      limitKey,
-      (await getSetting(limitKey)) ?? RADARR_DEFAULT_SETTINGS[limitKey]
+    const limit = configuredSetting(
+      "integration.radarr.inventoryMaxMiB",
+      await getSetting("integration.radarr.inventoryMaxMiB")
     );
-    if (!limit) throw new RadarrUnavailableError();
     const maximumBytes = Number(limit) * 1024 * 1024;
     const credential = await externalCredential("PINGUFUNK_RADARR_API_KEY");
     if (!url || !credential.configured || !credential.value) throw new RadarrUnavailableError();

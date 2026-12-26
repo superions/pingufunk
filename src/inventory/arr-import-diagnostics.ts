@@ -53,10 +53,11 @@ export async function diagnoseArrImport(
   if (expectedProgramme && app !== "sonarr")
     return { state: "conflicting", reason: "file_mismatch" };
   const epoch = cacheContextEpoch();
-  if ((await getSetting(`integration.${app}.enabled`)) !== "true")
-    return unknown("integration_disabled");
+  const enabledKey = app === "sonarr" ? "integration.sonarr.enabled" : "integration.radarr.enabled";
+  const urlKey = app === "sonarr" ? "integration.sonarr.url" : "integration.radarr.url";
+  if ((await getSetting(enabledKey)) !== "true") return unknown("integration_disabled");
   try {
-    const base = await getSetting(`integration.${app}.url`),
+    const base = await getSetting(urlKey),
       credential = await externalCredential(`PINGUFUNK_${app.toUpperCase()}_API_KEY`);
     if (!base || !credential.value) throw Error();
     const client = createReadOnlyArrJsonClient(base, credential.value);

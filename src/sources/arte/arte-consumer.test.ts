@@ -9,6 +9,7 @@ import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 const fixtures = vi.hoisted(() => ({ shows: new Map<number, TvdbData>(), rules: [] as Ruleset[] }));
 vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn(async (key: string) => (key === "download.quality" ? "720p" : null)),
+  getCredentialSetting: vi.fn(async () => null),
   getMinDurationSeconds: vi.fn(async () => 300),
   getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
 }));

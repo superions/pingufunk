@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { CredentialConfigurationError, credentialOverride } from "./credential-settings";
 import { registerRuntimeSecret } from "./logger";
-import { getSetting } from "./settings";
+import { getCredentialSetting } from "./settings";
 
 export type ApiKeyCheckResult =
   | { ok: true; configured: boolean; queryApiKey?: string }
@@ -31,7 +31,9 @@ export async function verifyApiKey(
   try {
     // External env/secret-file override takes strict precedence and fails closed on misconfiguration.
     const override = await credentialOverride("api.pingufunk.key");
-    expected = override.configured ? override.value : await getSetting("api.pingufunk.key");
+    expected = override.configured
+      ? override.value
+      : await getCredentialSetting("api.pingufunk.key");
   } catch (error) {
     if (error instanceof CredentialConfigurationError) {
       return { ok: false, reason: "misconfigured" };

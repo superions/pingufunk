@@ -47,7 +47,7 @@ vi.mock("fs/promises", () => ({
   readdir,
   stat,
 }));
-vi.mock("@/lib/settings", () => ({ getSetting }));
+vi.mock("@/lib/settings", () => ({ getSetting, getCredentialSetting: getSetting }));
 
 let child: EventEmitter & {
   stdout: EventEmitter;

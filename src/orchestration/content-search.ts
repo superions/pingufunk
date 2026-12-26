@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { getIndexerBaseUrl } from "@/lib/indexer-url";
 import { cacheContextEpoch } from "@/lib/cache";
 import { getDatabaseIdentity } from "@/lib/database-identity";
-import { getConfiguredLanguagePolicy, getSetting } from "@/lib/settings";
+import { getConfiguredLanguagePolicy, getCredentialSetting, getSetting } from "@/lib/settings";
+import { isWritableSettingKey } from "@/lib/settings-schema";
+import { isCredentialSettingKey } from "@/lib/settings-redaction";
 import { LANGUAGE_POLICY_SETTING_KEY } from "@/lib/language-policy";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { selectLanguageVariants } from "@/lib/language-editions";
@@ -59,11 +61,17 @@ export async function searchCacheContext(): Promise<string> {
   const sonarrEnabled = (await getSetting("integration.sonarr.enabled")) === "true";
   const radarrEnabled = (await getSetting("integration.radarr.enabled")) === "true";
   const values = await Promise.all(
-    keys.map((key) =>
-      (key === "api.sonarr.key" && !sonarrEnabled) || (key === "api.radarr.key" && !radarrEnabled)
-        ? Promise.resolve(null)
-        : getSetting(key)
-    )
+    keys.map((key) => {
+      if (
+        (key === "api.sonarr.key" && !sonarrEnabled) ||
+        (key === "api.radarr.key" && !radarrEnabled)
+      ) {
+        return Promise.resolve(null);
+      }
+      if (isCredentialSettingKey(key)) return getCredentialSetting(key);
+      if (isWritableSettingKey(key)) return getSetting(key);
+      return Promise.resolve(null);
+    })
   );
   return createHash("sha256")
     .update(

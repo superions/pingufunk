@@ -25,6 +25,7 @@ vi.mock("@/lib/settings", () => ({
         "provider.youtube.enabled": "false",
       }) as Record<string, string>
     )[key] ?? null,
+  getCredentialSetting: async () => null,
 }));
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {

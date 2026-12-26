@@ -13,13 +13,14 @@ import {
   invalidSettingKeys,
   isWritableSettingKey,
 } from "@/lib/settings-schema";
-import { clearSettingsCache, getSetting } from "@/lib/settings";
+import { clearSettingsCache, getCredentialSetting } from "@/lib/settings";
 import { clearTTLCache, clearMetadataCaches, rulesetsCache } from "@/lib/cache";
 import {
   CREDENTIAL_ENV,
   isCredentialSettingKey,
   isMaskedSetting,
   maskSetting,
+  type CredentialSettingKey,
 } from "@/lib/settings-redaction";
 
 // Default settings
@@ -44,12 +45,35 @@ function visibleSetting(key: string, value: string): string {
   return maskSetting(key, value);
 }
 
-function invalidateSettingConsumers(keys: string[]): void {
+/** Invalidate only the caches and snapshots affected by the changed setting keys. */
+function invalidateSettingConsumers(keys: readonly string[]): void {
   clearSettingsCache();
-  clearMetadataCaches();
-  clearRssPageSnapshots();
-  clearTvSearchPageSnapshots();
-  rulesetsCache.clear();
+  if (keys.length === 0) return;
+
+  const touchesMetadataOrProviders = keys.some(
+    (key) =>
+      key.startsWith("api.") ||
+      key.startsWith("integration.") ||
+      key.startsWith("matching.") ||
+      key.startsWith("provider.") ||
+      key.startsWith("cache.")
+  );
+  const touchesSearchSnapshots =
+    touchesMetadataOrProviders ||
+    keys.some(
+      (key) =>
+        key === "download.quality" || key === "download.enableHLS" || key.startsWith("catalogue.")
+    );
+  const touchesRulesets = keys.some(
+    (key) => key.startsWith("matching.") || key.startsWith("cache.")
+  );
+
+  if (touchesMetadataOrProviders) clearMetadataCaches();
+  if (touchesSearchSnapshots) {
+    clearRssPageSnapshots();
+    clearTvSearchPageSnapshots();
+  }
+  if (touchesRulesets) rulesetsCache.clear();
   if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();
 }
 
@@ -60,9 +84,9 @@ function settingsHeaders(settings: Record<string, string>): Record<string, strin
   };
 }
 
-async function credentialPresence(key: string) {
+async function credentialPresence(key: CredentialSettingKey) {
   try {
-    const value = (await getSetting(key)) ?? "";
+    const value = (await getCredentialSetting(key)) ?? "";
     return { value: visibleSetting(key, value), status: value ? "present" : "missing" };
   } catch (error) {
     if (
@@ -135,7 +159,7 @@ export async function GET(request: NextRequest) {
     }
     const arrCredentials: string[] = [];
     let pingufunkApiKeyStatus = "missing";
-    for (const key of Object.keys(CREDENTIAL_ENV)) {
+    for (const key of Object.keys(CREDENTIAL_ENV) as CredentialSettingKey[]) {
       const credential = await credentialPresence(key);
       settings[key] = credential.value;
       if (["api.sonarr.key", "api.radarr.key"].includes(key))

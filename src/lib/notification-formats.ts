@@ -1,6 +1,6 @@
 import { redactText } from "./logger";
 
-export const NOTIFICATION_FORMATS = [
+const NOTIFICATION_FORMATS = [
   "generic",
   "ntfy",
   "gotify",

@@ -11,56 +11,15 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { confirmedSettings } from "@/lib/settings-confirmation";
-import { invalidSettingKeys, isWritableSettingKey } from "@/lib/settings-schema";
+import {
+  invalidSettingKeys,
+  isWritableSettingKey,
+  type WritableSettingKey,
+} from "@/lib/settings-schema";
+import type { CredentialSettingKey } from "@/lib/settings-redaction";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
 
-interface Settings {
-  // General
-  "download.path": string;
-  "download.quality": string;
-  "download.convertToMkv": string;
-  "download.includeSubtitles": string;
-  "download.includeOriginalAudio": string;
-  "download.parallel.mp4": string;
-  "download.parallel.hls": string;
-  "download.parallel.youtube": string;
-  "download.categories": string;
-  "download.historyRetentionDays": string;
-  "download.historyMaxEntries": string;
-  "download.speedLimitKbps": string;
-  "download.schedule.enabled": string;
-  "download.schedule.startTime": string;
-  "download.schedule.endTime": string;
-  "download.schedule.speedLimitKbps": string;
-
-  // API Keys
-  "api.tvdb.key": string;
-  "api.tvdb.pin": string;
-  "api.tmdb.key": string;
-
-  // Matching
-  "matching.strategy": string;
-  "matching.threshold": string;
-  "matching.minDuration": string;
-  "matching.languagePolicy": string;
-
-  // Cache & Catalogue
-  "catalogue.minDurationSeconds": string;
-  "cache.ttl.metadata": string;
-
-  // Notifications
-  "notifications.format": string;
-  "notifications.telegramChatId": string;
-  "notifications.onDownloadFailed": string;
-  "notifications.onExpiringSoon": string;
-  "notifications.onSyncFailed": string;
-  "notifications.expiringDays": string;
-
-  // System
-  "system.setupComplete": string;
-
-  [key: string]: string;
-}
+type Settings = Record<WritableSettingKey, string> & Partial<Record<CredentialSettingKey, string>>;
 
 export type PingufunkApiKeyStatus = "present" | "missing" | "invalid" | "unknown";
 
@@ -68,13 +27,13 @@ interface SettingsContextType {
   settings: Settings | null;
   isLoading: boolean;
   error: string | null;
-  invalidKeys: string[];
+  invalidKeys: WritableSettingKey[];
   arrCredentials: Record<"sonarr" | "radarr", "present" | "missing" | "invalid" | "unknown">;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
-  updateSetting: (key: string, value: string) => Promise<void>;
-  updateSettings: (updates: Partial<Settings>) => Promise<void>;
+  updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
+  updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
   refreshSettings: () => Promise<void>;
 }
 
@@ -85,7 +44,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [storedInvalidKeys, setStoredInvalidKeys] = useState<string[]>([]);
+  const [storedInvalidKeys, setStoredInvalidKeys] = useState<WritableSettingKey[]>([]);
   const [arrCredentials, setArrCredentials] = useState<SettingsContextType["arrCredentials"]>({
     sonarr: "unknown",
     radarr: "unknown",
@@ -145,39 +104,42 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     void fetchSettings();
   }, [fetchSettings, pathname]);
 
-  const updateSettings = useCallback((updates: Partial<Settings>): Promise<void> => {
-    // Preserve response order, including successive writes of the same key.
-    // A failed batch does not poison the queue and is never retried automatically.
-    const submitted = { ...updates };
-    return responseOrder.current.enqueueWrite(async () => {
-      setIsLoading(false);
-      try {
-        const res = await fetch("/api/settings", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(submitted),
-        });
-        if (!res.ok)
-          throw new Error(
-            "Speichern nicht bestätigt; Einstellungen neu laden, bevor du erneut speicherst"
-          );
-        const confirmed = confirmedSettings(await res.json(), submitted);
-        setError(null);
-        setSettings((prev) => (prev ? { ...prev, ...confirmed } : null));
-        setStoredInvalidKeys((previous) =>
-          previous.filter((key) => !Object.hasOwn(confirmed, key))
-        );
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Unknown error");
-        throw err;
-      } finally {
+  const updateSettings = useCallback(
+    (updates: Partial<Record<WritableSettingKey, string>>): Promise<void> => {
+      // Preserve response order, including successive writes of the same key.
+      // A failed batch does not poison the queue and is never retried automatically.
+      const submitted = { ...updates };
+      return responseOrder.current.enqueueWrite(async () => {
         setIsLoading(false);
-      }
-    });
-  }, []);
+        try {
+          const res = await fetch("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(submitted),
+          });
+          if (!res.ok)
+            throw new Error(
+              "Speichern nicht bestätigt; Einstellungen neu laden, bevor du erneut speicherst"
+            );
+          const confirmed = confirmedSettings(await res.json(), submitted);
+          setError(null);
+          setSettings((prev) => (prev ? { ...prev, ...confirmed } : null));
+          setStoredInvalidKeys((previous) =>
+            previous.filter((key) => !Object.hasOwn(confirmed, key))
+          );
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Unknown error");
+          throw err;
+        } finally {
+          setIsLoading(false);
+        }
+      });
+    },
+    []
+  );
 
   const updateSetting = useCallback(
-    (key: string, value: string) => updateSettings({ [key]: value }),
+    (key: WritableSettingKey, value: string) => updateSettings({ [key]: value }),
     [updateSettings]
   );
 

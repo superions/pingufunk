@@ -25,16 +25,17 @@ type Definition = {
   max?: number;
   choices?: readonly string[];
 };
-const bool = (defaultValue: boolean): Definition => ({
-  kind: "boolean",
+const bool = (defaultValue: boolean) => ({
+  kind: "boolean" as const,
   defaultValue: String(defaultValue),
 });
-const integer = (
-  defaultValue: number,
-  min: number,
-  max: number,
-  unit: Definition["unit"]
-): Definition => ({ kind: "integer", defaultValue: String(defaultValue), min, max, unit });
+const integer = (defaultValue: number, min: number, max: number, unit: Definition["unit"]) => ({
+  kind: "integer" as const,
+  defaultValue: String(defaultValue),
+  min,
+  max,
+  unit,
+});
 
 /** Public, nonsecret product settings. Unknown historical DB keys remain readable only. */
 export const SETTING_DEFINITIONS = {
@@ -101,8 +102,21 @@ export const SETTING_DEFINITIONS = {
   "notifications.onSyncFailed": bool(false),
   "notifications.expiringDays": integer(3, 1, 14, "days"),
   "system.setupComplete": bool(false),
-} satisfies Record<string, Definition>;
+} as const satisfies Record<string, Definition>;
 export type WritableSettingKey = keyof typeof SETTING_DEFINITIONS;
+export type BooleanSettingKey = {
+  [K in WritableSettingKey]: (typeof SETTING_DEFINITIONS)[K]["kind"] extends "boolean" ? K : never;
+}[WritableSettingKey];
+export type NumericSettingKey = {
+  [K in WritableSettingKey]: (typeof SETTING_DEFINITIONS)[K]["kind"] extends "integer" | "decimal"
+    ? K
+    : never;
+}[WritableSettingKey];
+export type EnumSettingKey = {
+  [K in WritableSettingKey]: (typeof SETTING_DEFINITIONS)[K]["kind"] extends "enum" ? K : never;
+}[WritableSettingKey];
+export type EnumSettingValue<K extends EnumSettingKey> =
+  (typeof SETTING_DEFINITIONS)[K]["choices"][number];
 
 export const DOWNLOAD_WORKER_SETTINGS = {
   mediathek: "download.parallel.mp4",
@@ -118,7 +132,7 @@ export const DEFAULT_PRODUCT_SETTINGS: Record<WritableSettingKey, string> = Obje
   Object.entries(SETTING_DEFINITIONS).map(([key, definition]) => [key, definition.defaultValue])
 ) as Record<WritableSettingKey, string>;
 
-class SettingConfigurationError extends Error {
+export class SettingConfigurationError extends Error {
   constructor(key: WritableSettingKey) {
     super(`Invalid stored setting: ${key}`);
   }

@@ -251,7 +251,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
                 isValidTelegramChatId(telegramChatIdValue);
               void handleSave([
                 "notifications.format",
-                ...(includeChatId ? ["notifications.telegramChatId"] : []),
+                ...(includeChatId ? (["notifications.telegramChatId"] as const) : []),
                 "notifications.onDownloadFailed",
                 "notifications.onSyncFailed",
                 "notifications.onExpiringSoon",

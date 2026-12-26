@@ -13,11 +13,11 @@ import {
 
 /** A confirmed card write clears only its unchanged submitted fields. */
 function clearSubmittedFields(
-  previous: Record<string, string>,
-  submitted: Record<string, string>
-): Record<string, string> {
-  const remaining = { ...previous };
-  for (const [key, value] of Object.entries(submitted)) {
+  previous: Partial<Record<WritableSettingKey, string>>,
+  submitted: Partial<Record<WritableSettingKey, string>>
+): Partial<Record<WritableSettingKey, string>> {
+  const remaining: Partial<Record<WritableSettingKey, string>> = { ...previous };
+  for (const [key, value] of Object.entries(submitted) as Array<[WritableSettingKey, string]>) {
     if (remaining[key] === value) delete remaining[key];
   }
   return remaining;
@@ -34,22 +34,24 @@ export function useSettingsForm({
     null
   );
   // Local form state
-  const [formState, setFormState] = useState<Record<string, string>>({});
+  const [formState, setFormState] = useState<Partial<Record<WritableSettingKey, string>>>({});
 
-  const getFieldValue = (key: string) => {
+  const getFieldValue = (key: WritableSettingKey): string => {
     return formState[key] ?? settings?.[key] ?? "";
   };
 
-  const setFieldValue = (key: string, value: string) => {
+  const setFieldValue = (key: WritableSettingKey, value: string): void => {
     setFormState((prev) => ({ ...prev, [key]: value }));
   };
 
   const formError = (keys: readonly WritableSettingKey[]) =>
     keys.some((key) => normalizeSetting(key, getFieldValue(key)) === null);
   const integrationFormError = (app: "sonarr" | "radarr") => {
-    const urlKey = `integration.${app}.url` as WritableSettingKey;
-    const enabledKey = `integration.${app}.enabled` as WritableSettingKey;
-    const sizeKey =
+    const urlKey: WritableSettingKey =
+      app === "sonarr" ? "integration.sonarr.url" : "integration.radarr.url";
+    const enabledKey: WritableSettingKey =
+      app === "sonarr" ? "integration.sonarr.enabled" : "integration.radarr.enabled";
+    const sizeKey: WritableSettingKey =
       app === "sonarr" ? "integration.sonarr.windowDays" : "integration.radarr.inventoryMaxMiB";
     if (formError([enabledKey, urlKey, sizeKey]))
       return "Ungültige Eingabe: Grenzen und HTTP(S)-URL ohne Zugangsdaten, Query oder Fragment prüfen.";
@@ -71,7 +73,7 @@ export function useSettingsForm({
     );
   };
 
-  const handleSave = async (keys: string[]): Promise<boolean> => {
+  const handleSave = async (keys: readonly WritableSettingKey[]): Promise<boolean> => {
     // Keep the focused button mounted/enabled while rejecting repeated activation.
     // State alone is too late for two activations in the same render turn.
     if (saving.current) return false;
@@ -79,10 +81,11 @@ export function useSettingsForm({
     setIsSaving(true);
     setSaveFeedback(null);
     try {
-      const updates: Record<string, string> = {};
+      const updates: Partial<Record<WritableSettingKey, string>> = {};
       for (const key of keys) {
-        if (formState[key] !== undefined) {
-          updates[key] = formState[key];
+        const value = formState[key];
+        if (value !== undefined) {
+          updates[key] = value;
         }
       }
       if (Object.keys(updates).length > 0) {

@@ -9,7 +9,13 @@ import {
   DEFAULT_PRODUCT_SETTINGS,
   configuredSetting,
   isWritableSettingKey,
+  type BooleanSettingKey,
+  type EnumSettingKey,
+  type EnumSettingValue,
+  type NumericSettingKey,
+  type WritableSettingKey,
 } from "./settings-schema";
+import type { CredentialSettingKey } from "./settings-redaction";
 import { productSettingsContext } from "./product-settings-context";
 import { getDatabaseIdentity } from "./database-identity";
 import { createProcessSingleton } from "./process-singleton";
@@ -65,8 +71,7 @@ function putSetting(key: string, value: string | null): void {
   }
 }
 
-/** Coalesce lookups and keep misses short-lived; invalidation beats late reads. */
-export async function getSetting(key: string): Promise<string | null> {
+async function readSettingRaw(key: string): Promise<string | null> {
   const snapshot = productSettingsContext.getStore();
   if (snapshot && isWritableSettingKey(key)) return snapshot.values[key];
   const external = await credentialOverride(key);
@@ -92,17 +97,44 @@ export async function getSetting(key: string): Promise<string | null> {
   return lookup;
 }
 
-export async function getSettings(keys: string[]): Promise<Record<string, string | null>> {
+/** Coalesce lookups for nonsecret product settings; invalidation beats late reads. */
+export async function getSetting<K extends WritableSettingKey>(key: K): Promise<string | null> {
+  return readSettingRaw(key);
+}
+
+/** Coalesce lookups for server-only credential settings (external env/file wins over legacy DB). */
+export async function getCredentialSetting(key: CredentialSettingKey): Promise<string | null> {
+  return readSettingRaw(key);
+}
+
+export async function getSettings<K extends WritableSettingKey | CredentialSettingKey>(
+  keys: readonly K[]
+): Promise<Record<K, string | null>> {
   const entries = await Promise.all(
-    [...new Set(keys)].map(async (key) => [key, await getSetting(key)])
+    [...new Set(keys)].map(async (key) => [key, await readSettingRaw(key)] as const)
   );
-  return Object.fromEntries(entries);
+  return Object.fromEntries(entries) as Record<K, string | null>;
+}
+
+/** Fail-closed boolean setting reader backed by `SETTING_DEFINITIONS` defaults. */
+export async function getBooleanSetting(key: BooleanSettingKey): Promise<boolean> {
+  return configuredSetting(key, await getSetting(key)) === "true";
+}
+
+/** Fail-closed numeric setting reader backed by `SETTING_DEFINITIONS` defaults and bounds. */
+export async function getNumberSetting(key: NumericSettingKey): Promise<number> {
+  return Number(configuredSetting(key, await getSetting(key)));
+}
+
+/** Fail-closed enum setting reader backed by `SETTING_DEFINITIONS` defaults and choices. */
+export async function getEnumSetting<K extends EnumSettingKey>(
+  key: K
+): Promise<EnumSettingValue<K>> {
+  return configuredSetting(key, await getSetting(key)) as EnumSettingValue<K>;
 }
 
 export async function getMinDurationSeconds(): Promise<number> {
-  return Number(
-    configuredSetting("matching.minDuration", await getSetting("matching.minDuration"))
-  );
+  return getNumberSetting("matching.minDuration");
 }
 
 /** One database statement captures the nonsecret policy for an entire search.
@@ -137,15 +169,15 @@ export async function withSettingsSnapshot<T>(operation: () => Promise<T>): Prom
 }
 
 export async function isMkvConversionEnabled(): Promise<boolean> {
-  return (await getSetting("download.convertToMkv")) !== "false";
+  return getBooleanSetting("download.convertToMkv");
 }
 
 export async function isSubtitlesEnabled(): Promise<boolean> {
-  return (await getSetting("download.includeSubtitles")) !== "false";
+  return getBooleanSetting("download.includeSubtitles");
 }
 
 export async function isOriginalAudioEnabled(): Promise<boolean> {
-  return (await getSetting("download.includeOriginalAudio")) === "true";
+  return getBooleanSetting("download.includeOriginalAudio");
 }
 
 export async function getConfiguredLanguagePolicy(): Promise<LanguagePolicy> {

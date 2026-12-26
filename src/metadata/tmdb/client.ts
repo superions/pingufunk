@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { getSetting } from "@/lib/settings";
+import { getCredentialSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 
 const TMDB_API_URL = "https://api.themoviedb.org/3";
 
 export async function getTmdbApiKey(): Promise<string | null> {
-  const token = await getSetting("api.tmdb.key");
+  const token = await getCredentialSetting("api.tmdb.key");
   // Legacy v3 API keys require a URL query parameter. Only read-access
   // bearer tokens may be used across this server-side credential boundary.
   return token?.startsWith("eyJ") ? token : null;

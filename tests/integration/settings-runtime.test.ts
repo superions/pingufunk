@@ -1643,6 +1643,84 @@ for (const provider of backends) {
       });
     }
 
+    // E3.2: Typed setting readers (defaults + fail-closed SettingConfigurationError) & targeted cache invalidation
+    {
+      const { clearSettingsCache, getBooleanSetting, getEnumSetting, getNumberSetting } =
+        await import("../../src/lib/settings");
+      const { SettingConfigurationError } = await import("../../src/lib/settings-schema");
+      const { cacheContextEpoch, tvdbCache } = await import("../../src/lib/cache");
+      const { POST: postSettings } = await import("../../src/app/api/settings/route");
+
+      await prisma.config.deleteMany();
+      clearSettingsCache();
+
+      // Missing rows select DEFAULT_PRODUCT_SETTINGS cleanly.
+      expect(await getBooleanSetting("download.convertToMkv")).toBe(true);
+      expect(await getBooleanSetting("download.includeOriginalAudio")).toBe(false);
+      expect(await getNumberSetting("matching.minDuration")).toBe(300);
+      expect(await getEnumSetting("download.quality")).toBe("all");
+
+      // Corrupt stored DB values fail closed with SettingConfigurationError.
+      await prisma.config.createMany({
+        data: [
+          { key: "download.convertToMkv", value: "not-a-boolean" },
+          { key: "matching.minDuration", value: "-5" },
+          { key: "download.quality", value: "4k-invalid" },
+        ],
+      });
+      clearSettingsCache();
+      await expect(getBooleanSetting("download.convertToMkv")).rejects.toBeInstanceOf(
+        SettingConfigurationError
+      );
+      await expect(getNumberSetting("matching.minDuration")).rejects.toBeInstanceOf(
+        SettingConfigurationError
+      );
+      await expect(getEnumSetting("download.quality")).rejects.toBeInstanceOf(
+        SettingConfigurationError
+      );
+      await prisma.config.deleteMany();
+      clearSettingsCache();
+
+      // Targeted invalidation: changing notifications.expiringDays preserves tvdbCache & epoch,
+      // while changing matching.minDuration clears them.
+      const epochBefore = cacheContextEpoch();
+      tvdbCache.set("e32-cache-probe", {
+        id: 999_001,
+        name: "Synthetic Probe",
+        germanName: "Synthetic Probe",
+        aliases: [],
+        episodes: [],
+      });
+
+      const notifyRes = await postSettings(
+        new NextRequest("http://fixture.invalid/api/settings", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://fixture.invalid",
+          },
+          body: JSON.stringify({ "notifications.expiringDays": "5" }),
+        })
+      );
+      expect(notifyRes.status).toBe(200);
+      expect(tvdbCache.get("e32-cache-probe")).toBeDefined();
+      expect(cacheContextEpoch()).toBe(epochBefore);
+
+      const matchingRes = await postSettings(
+        new NextRequest("http://fixture.invalid/api/settings", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://fixture.invalid",
+          },
+          body: JSON.stringify({ "matching.minDuration": "240" }),
+        })
+      );
+      expect(matchingRes.status).toBe(200);
+      expect(tvdbCache.get("e32-cache-probe")).toBeUndefined();
+      expect(cacheContextEpoch()).toBeGreaterThan(epochBefore);
+    }
+
     await prisma.sourceEnrichment.deleteMany();
     await prisma.arrMovie.deleteMany();
     await prisma.generatedRuleset.deleteMany();

@@ -2,7 +2,7 @@ import { LRUCache } from "lru-cache";
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL, metadataCacheKey } from "@/lib/cache";
-import { getSetting } from "@/lib/settings";
+import { getCredentialSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 import type { RequestBudgetLike } from "@/types/budget";
 import { logger } from "@/lib/logger";
@@ -137,7 +137,7 @@ export async function getBaseSeriesMetadata(
   if (persisted) return supplementLocalShow(localShow, persisted);
 
   let providerUnavailable = false;
-  const tvdbApiKey = await getSetting("api.tvdb.key");
+  const tvdbApiKey = await getCredentialSetting("api.tvdb.key");
   if (tvdbApiKey) {
     try {
       const tvdbResult = await getTvdbShow(tvdbId, budget);
@@ -151,7 +151,7 @@ export async function getBaseSeriesMetadata(
     }
   }
 
-  const tmdbApiKey = await getSetting("api.tmdb.key");
+  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
   if (tmdbApiKey?.startsWith("eyJ")) {
     try {
       const tmdbResult = await getTmdbShow(tvdbId, budget, knownTmdbId);

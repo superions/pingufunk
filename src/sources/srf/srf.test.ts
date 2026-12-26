@@ -12,6 +12,7 @@ const settingsState: Record<string, string | null> = {
 
 vi.mock("@/lib/settings", () => ({
   getSetting: async (key: string) => settingsState[key] ?? null,
+  getCredentialSetting: async (key: string) => settingsState[key] ?? null,
   getMinDurationSeconds: async () => 120,
 }));
 
