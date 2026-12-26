@@ -1480,7 +1480,7 @@ automatisierte UI-/Hook-Tests (`unit-ui`) und V8-Coverage über ganz `src/`.
       `./scripts/pf test --suite database.postgresql --strict` (Dev-Host/CI —
       zwingend wegen der 4 geänderten `postgresql-*.test.ts`-Dateien!).
 
-- [ ] **E5.2 — Automatisierte UI-Komponenten- & Hook-Test-Suite (`unit-ui`).**
+- [x] **E5.2 — Automatisierte UI-Komponenten- & Hook-Test-Suite (`unit-ui`).**
 
   - **Abhängigkeit:** `E1.5` (Hydration-/Abort-Fixes), `E4.6` (`useDownloads` &
     entflochtene UI).

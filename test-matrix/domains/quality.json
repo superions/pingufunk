@@ -146,21 +146,22 @@
       "id": "unit.all",
       "tier": "fast",
       "owner_domain": "quality",
-      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated --project unit-ui",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": true,
-      "default_inclusion_reason": "Runs all unit tests in one consolidated Vitest 5 invocation (unit-shared + unit-isolated).",
+      "default_inclusion_reason": "Runs all unit tests in one consolidated Vitest 5 invocation (unit-shared + unit-isolated + unit-ui).",
       "required_services": [],
       "timeout_seconds": 120,
       "execution_class": "cpu-bounded",
-      "cleanup_isolation_rule": "In-memory/tempdir unit specs; worker threads clean up per file.",
+      "cleanup_isolation_rule": "In-memory/tempdir unit specs and happy-dom UI specs; worker threads clean up per file.",
       "subsumes_suites": [
         "metadata.unit",
         "sources.unit",
         "protocol.unit",
         "transports.unit",
-        "database.schema"
+        "database.schema",
+        "ui.unit"
       ]
     },
     {
@@ -201,7 +202,7 @@
     {
       "id": "quality.test-files",
       "reason": "Test file changes must satisfy the non-increase test quality ratchet.",
-      "paths": ["src/**/*.test.ts", "tests/**/*.test.ts"],
+      "paths": ["src/**/*.test.ts", "src/**/*.test.tsx", "tests/**/*.test.ts"],
       "select_suites": ["test.quality-ratchet"]
     },
     {

@@ -80,6 +80,14 @@ function classifyDomain(relPath) {
   ) {
     return "downloads-transports";
   }
+  if (
+    (relPath.startsWith("src/app/") && relPath.endsWith(".test.tsx")) ||
+    (relPath.startsWith("src/components/") && relPath.endsWith(".test.tsx")) ||
+    relPath.startsWith("src/hooks/") ||
+    relPath.startsWith("src/contexts/")
+  ) {
+    return "ui";
+  }
   return "database";
 }
 

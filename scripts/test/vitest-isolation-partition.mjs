@@ -14,7 +14,8 @@ const IGNORED_DIRS = new Set([
   "output",
 ]);
 
-const SPEC_FILE_RE = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
+// Excludes .tsx/.jsx specs intentionally so UI tests run exclusively in the happy-dom `unit-ui` project.
+const SPEC_FILE_RE = /\.(?:spec|test)\.[cm]?[jt]s$/;
 
 /**
  * Detects unit tests that mutate module registries, globals, or process.env

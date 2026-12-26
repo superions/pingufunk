@@ -3,6 +3,22 @@
   "domain": "ui",
   "suites": [
     {
+      "id": "ui.unit",
+      "tier": "fast",
+      "tier_default": false,
+      "replacement_notes": "Selected by --changed on UI paths; excluded from --tier fast default because unit.all already runs --project unit-ui.",
+      "owner_domain": "ui",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-ui",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies React contexts, hooks, and desktop UI components under happy-dom.",
+      "required_services": [],
+      "timeout_seconds": 60,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Isolated happy-dom Vitest workers with mocked API fetches."
+    },
+    {
       "id": "ui.build",
       "tier": "integration",
       "owner_domain": "ui",
@@ -37,6 +53,7 @@
       "reason": "UI page, component, hook, context or Next.js config changes require lint, typecheck and standalone build verification.",
       "paths": [
         "src/app/**/*.tsx",
+        "src/app/downloads/use-downloads.ts",
         "src/app/globals.css",
         "src/components/**",
         "src/hooks/**",
@@ -46,7 +63,14 @@
         "next.config.ts",
         "postcss.config.mjs"
       ],
-      "select_suites": ["lint.oxlint", "lint.type-aware", "lint.format", "typecheck", "ui.build"]
+      "select_suites": [
+        "lint.oxlint",
+        "lint.type-aware",
+        "lint.format",
+        "typecheck",
+        "ui.unit",
+        "ui.build"
+      ]
     }
   ]
 }

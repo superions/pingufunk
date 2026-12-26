@@ -102,12 +102,20 @@
       "decision": "light-parallel wave 1"
     },
     {
+      "suite_id": "ui.unit",
+      "baseline_ms": 2500,
+      "warn_budget_ms": 8000,
+      "strict_budget_ms": 20000,
+      "cost_center": "vitest-5-happy-dom-ui",
+      "decision": "changed-path UI unit suite (subsumed by unit.all in --tier fast)"
+    },
+    {
       "suite_id": "unit.all",
-      "baseline_ms": 1950,
-      "warn_budget_ms": 6000,
-      "strict_budget_ms": 12000,
-      "cost_center": "vitest-5-unit",
-      "decision": "serial phase 2 (subsumes pillar unit suites)"
+      "baseline_ms": 3500,
+      "warn_budget_ms": 10000,
+      "strict_budget_ms": 25000,
+      "cost_center": "vitest-5-unit+ui",
+      "decision": "serial phase 2 (subsumes pillar unit suites and ui.unit)"
     },
     {
       "suite_id": "sqlite.all",

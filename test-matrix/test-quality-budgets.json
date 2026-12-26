@@ -31,6 +31,12 @@
       "empty_catch": 0,
       "source_string_assertion": 0,
       "long_unit_sleep": 0
+    },
+    "ui": {
+      "skipped_or_focused": 0,
+      "empty_catch": 0,
+      "source_string_assertion": 0,
+      "long_unit_sleep": 0
     }
   }
 }

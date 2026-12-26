@@ -66,6 +66,18 @@ export default defineConfig({
       {
         extends: true,
         test: {
+          name: "unit-ui",
+          environment: "happy-dom",
+          pool: "threads",
+          isolate: true,
+          testTimeout: 10_000,
+          include: ["src/**/*.test.tsx"],
+          exclude: commonExcludes,
+        },
+      },
+      {
+        extends: true,
+        test: {
           name: "integration-sqlite",
           pool: "forks",
           isolate: true,
