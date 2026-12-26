@@ -86,4 +86,50 @@ describe("api-client (apiFetch & apiFetchResponse) (E4.5)", () => {
     // Timeout aborts automatically
     await expect(apiFetch("/api/hang", { timeoutMs: 25 })).rejects.toThrow();
   });
+
+  it("rejects malformed JSON on HTTP 200 and handles HTTP 204 without throwing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(new Response("<html>proxy login</html>", { status: 200 }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    );
+
+    await expect(apiFetch("/api/system")).rejects.toMatchObject({
+      name: "ApiClientError",
+      status: 200,
+      payload: null,
+    });
+
+    const empty = await apiFetchResponse<void>("/api/empty");
+    expect(empty.status).toBe(204);
+    expect(empty.data).toBeUndefined();
+  });
+
+  it("redirects protected API 401s to /login while skipping /api/auth/* routes", async () => {
+    const assign = vi.fn();
+    vi.stubGlobal("window", {
+      location: { pathname: "/settings", search: "?tab=system", assign },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "Auth required" }), { status: 401 })
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: "Bad password" }), { status: 401 })
+        )
+    );
+
+    await expect(apiFetch("/api/auth/login", { method: "POST" })).rejects.toMatchObject({
+      status: 401,
+    });
+    expect(assign).not.toHaveBeenCalled();
+
+    await expect(apiFetch("/api/settings")).rejects.toMatchObject({ status: 401 });
+    expect(assign).toHaveBeenCalledWith("/login?next=%2Fsettings%3Ftab%3Dsystem");
+  });
 });

@@ -236,10 +236,19 @@ export async function loadGeneratedRulesets(): Promise<void> {
       );
     }
   } catch (error) {
+    // Preserve last-known-good generated rulesets in memory on transient DB failure.
     logger.warn("Rulesets", "Error loading generated rulesets", describeError(error));
-    state.generatedRulesetsByTopic = new Map();
     throw new Error("Generated rules unavailable");
   }
+}
+
+/** Reset in-memory rulesets snapshots so the next lookup reloads bundled and generated rules. */
+export function clearRulesetsMemoryCache(): void {
+  const state = getRulesetsState();
+  state.rulesetsByTopic = new Map();
+  state.generatedRulesetsByTopic = new Map();
+  state.lastFetchTime = 0;
+  state.activeSource = null;
 }
 
 async function refreshRulesetsIfNeeded(): Promise<void> {

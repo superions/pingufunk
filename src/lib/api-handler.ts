@@ -28,10 +28,11 @@ interface ApiHandlerOptions<
 
 type InferOrUndefined<T> = T extends z.ZodType ? z.infer<T> : undefined;
 
-interface ApiHandlerContext<TQuery, TBody> {
+interface ApiHandlerContext<TQuery, TBody, TContext = undefined> {
   readonly request: NextRequest;
   readonly query: InferOrUndefined<TQuery>;
   readonly body: InferOrUndefined<TBody>;
+  readonly context: TContext;
 }
 
 function formatZodIssue(error: z.ZodError, fallback: string): string {
@@ -57,11 +58,27 @@ export function withApiHandler<
   TBody extends z.ZodType | undefined = undefined,
 >(
   options: ApiHandlerOptions<TQuery, TBody>,
-  handler: (ctx: ApiHandlerContext<TQuery, TBody>) => Promise<NextResponse>
-): (request?: NextRequest) => Promise<NextResponse> {
+  handler: (ctx: ApiHandlerContext<TQuery, TBody, undefined>) => Promise<NextResponse>
+): (request?: NextRequest) => Promise<NextResponse>;
+export function withApiHandler<
+  TContext,
+  TQuery extends z.ZodType | undefined = undefined,
+  TBody extends z.ZodType | undefined = undefined,
+>(
+  options: ApiHandlerOptions<TQuery, TBody>,
+  handler: (ctx: ApiHandlerContext<TQuery, TBody, TContext>) => Promise<NextResponse>
+): (request: NextRequest, context: TContext) => Promise<NextResponse>;
+export function withApiHandler<
+  TQuery extends z.ZodType | undefined = undefined,
+  TBody extends z.ZodType | undefined = undefined,
+  TContext = undefined,
+>(
+  options: ApiHandlerOptions<TQuery, TBody>,
+  handler: (ctx: ApiHandlerContext<TQuery, TBody, TContext>) => Promise<NextResponse>
+): (request?: NextRequest, context?: TContext) => Promise<NextResponse> {
   const fail = (msg: string, status: number) => jsonError(msg, status, options.includeStatusFalse);
 
-  return async (request?: NextRequest): Promise<NextResponse> => {
+  return async (request?: NextRequest, context?: TContext): Promise<NextResponse> => {
     if (options.csrf) {
       if (!request) return fail("Anfragekontext fehlt.", 400);
       const csrfBlocked = checkCsrfOrigin(request);
@@ -109,7 +126,12 @@ export function withApiHandler<
     }
 
     try {
-      const response = await handler({ request: request as NextRequest, query, body });
+      const response = await handler({
+        request: request as NextRequest,
+        query,
+        body,
+        context: context as TContext,
+      });
       response.headers.set("Cache-Control", "no-store");
       return response;
     } catch (error) {

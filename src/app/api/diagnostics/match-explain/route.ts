@@ -1,8 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { withApiHandler } from "@/lib/api-handler";
 import { explainMatch } from "@/matching/explain";
-import { describeError, logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -24,33 +23,16 @@ const matchExplainSchema = z.discriminatedUnion("kind", [
  * Strictly zero-write, zero-grab dry-run endpoint for explaining matching decisions.
  * Intentionally works even when `PINGUFUNK_WRITES_ENABLED=0`.
  */
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Ungültiger JSON-Body" }, { status: 400 });
+export const POST = withApiHandler(
+  {
+    scope: "Diagnostics",
+    csrf: true,
+    bodySchema: matchExplainSchema,
+    invalidBodyMessage: "Ungültiger JSON-Body",
+    errorMessage: "Match-Diagnose konnte nicht ausgeführt werden.",
+  },
+  async ({ body }) => {
+    const result = await explainMatch(body);
+    return NextResponse.json(result);
   }
-
-  const parsed = matchExplainSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Ungültige Match-Diagnose-Anfrage" },
-      { status: 400 }
-    );
-  }
-
-  try {
-    const result = await explainMatch(parsed.data);
-    return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
-  } catch (error) {
-    logger.warn("Diagnostics", "Match explain failed", { ...describeError(error) });
-    return NextResponse.json(
-      { error: "Match-Diagnose konnte nicht ausgeführt werden." },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
-    );
-  }
-}
+);

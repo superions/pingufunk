@@ -1,12 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
-import {
-  CredentialConfigurationError,
-  credentialOverride,
-  externalCredential,
-} from "@/lib/credential-settings";
-import { getSetting } from "@/lib/settings";
+import { CredentialConfigurationError, externalCredential } from "@/lib/credential-settings";
+import { getCredentialSetting, getSetting } from "@/lib/settings";
 import { arrApiUrl, ArrRequestError } from "@/lib/read-only-arr-client";
 import { redactText } from "@/lib/logger";
 
@@ -76,13 +72,13 @@ async function testArrTarget(
 }
 
 async function testTvdb(signal: AbortSignal): Promise<{ ok: boolean; detail: string }> {
-  const key = await credentialOverride("api.tvdb.key");
-  const pin = await credentialOverride("api.tvdb.pin");
-  if (!key.configured || !key.value) {
+  const key = (await getCredentialSetting("api.tvdb.key"))?.trim() ?? "";
+  const pin = (await getCredentialSetting("api.tvdb.pin"))?.trim() ?? "";
+  if (!key) {
     return { ok: false, detail: "TVDB API-Key nicht serverseitig konfiguriert." };
   }
-  const body: Record<string, string> = { apikey: key.value };
-  if (pin.configured && pin.value) body.pin = pin.value;
+  const body: Record<string, string> = { apikey: key };
+  if (pin) body.pin = pin;
 
   const response = await fetch("https://api4.thetvdb.com/v4/login", {
     method: "POST",
@@ -102,13 +98,19 @@ async function testTvdb(signal: AbortSignal): Promise<{ ok: boolean; detail: str
 }
 
 async function testTmdb(signal: AbortSignal): Promise<{ ok: boolean; detail: string }> {
-  const token = await credentialOverride("api.tmdb.key");
-  if (!token.configured || !token.value) {
+  const token = (await getCredentialSetting("api.tmdb.key"))?.trim() ?? "";
+  if (!token) {
     return { ok: false, detail: "TMDB Read Access Token nicht serverseitig konfiguriert." };
+  }
+  if (!token.startsWith("eyJ")) {
+    return {
+      ok: false,
+      detail: "TMDB erfordert ein v4 Read Access Token (Bearer-JWT), keinen v3-Query-Key.",
+    };
   }
   const response = await fetch("https://api.themoviedb.org/3/configuration", {
     method: "GET",
-    headers: { Authorization: `Bearer ${token.value}`, Accept: "application/json" },
+    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
     redirect: "error",
     signal,
   });
@@ -123,12 +125,12 @@ async function testTmdb(signal: AbortSignal): Promise<{ ok: boolean; detail: str
 }
 
 async function testSrgSsr(signal: AbortSignal): Promise<{ ok: boolean; detail: string }> {
-  const key = await credentialOverride("api.srgssr.consumerKey");
-  const secret = await credentialOverride("api.srgssr.consumerSecret");
-  if (!key.configured || !key.value || !secret.configured || !secret.value) {
+  const key = (await getCredentialSetting("api.srgssr.consumerKey"))?.trim() ?? "";
+  const secret = (await getCredentialSetting("api.srgssr.consumerSecret"))?.trim() ?? "";
+  if (!key || !secret) {
     return { ok: false, detail: "SRG-SSR Consumer Key/Secret nicht vollständig konfiguriert." };
   }
-  const basic = Buffer.from(`${key.value}:${secret.value}`).toString("base64");
+  const basic = Buffer.from(`${key}:${secret}`).toString("base64");
   const response = await fetch(
     "https://api.srgssr.ch/oauth/v1/accesstoken?grant_type=client_credentials",
     {

@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
 import { prisma } from "@/lib/db";
-import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
+import { clearMetadataCaches } from "@/lib/cache";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { rulesetSaveSchema } from "@/matching/ruleset-eval";
 import { loadGeneratedRulesets } from "@/matching/rulesets";
 
 async function refreshRulesetCaches(): Promise<void> {
   await loadGeneratedRulesets();
-  rulesetsCache.clear();
   clearMetadataCaches();
 }
 

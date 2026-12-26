@@ -1,14 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 
-const { state, access, mkdir } = vi.hoisted(() => ({
+const { state, access, mkdir, unlink } = vi.hoisted(() => ({
   state: {
     calls: [] as string[][],
     autoClose: true,
-    child: null as (EventEmitter & { kill: ReturnType<typeof vi.fn> }) | null,
+    child: null as (EventEmitter & { stderr: EventEmitter; kill: ReturnType<typeof vi.fn> }) | null,
   },
   access: vi.fn(async () => undefined),
   mkdir: vi.fn(async () => undefined),
+  unlink: vi.fn(async () => undefined),
 }));
 
 vi.mock("child_process", () => ({
@@ -29,7 +30,7 @@ vi.mock("child_process", () => ({
 vi.mock("fs/promises", () => ({
   access,
   mkdir,
-  unlink: vi.fn(async () => undefined),
+  unlink,
 }));
 
 import {
@@ -48,6 +49,7 @@ beforeEach(() => {
   access.mockReset();
   access.mockResolvedValue(undefined);
   mkdir.mockClear();
+  unlink.mockClear();
 });
 
 it("labels a provider-selected German audio stream while copying its content", async () => {
@@ -361,5 +363,26 @@ describe("FFmpeg language metadata", () => {
         "0",
       ])
     );
+  });
+
+  it("preserves source MP4 for caller cleanup and caches Duration past the 64 KB stderr tail", async () => {
+    state.autoClose = false;
+    const progress: number[] = [];
+    const done = convertMp4ToMkv("/synthetic/source.mp4", "/synthetic/out.mkv", (pct) =>
+      progress.push(pct)
+    );
+    await vi.waitFor(() => expect(state.child).not.toBeNull());
+    state.child!.stderr.emit("data", Buffer.from("  Duration: 01:00:00.00, start: 0.000000\n"));
+    // Roll stderr past 64 KB so Duration falls out of the tail buffer.
+    state.child!.stderr.emit("data", Buffer.from("x".repeat(70_000)));
+    state.child!.stderr.emit(
+      "data",
+      Buffer.from("frame=100 time=00:30:00.00 bitrate=1000kbits/s\n")
+    );
+    state.child!.emit("close", 0);
+
+    expect(await done).toEqual({ success: true, outputPath: "/synthetic/out.mkv" });
+    expect(progress).toEqual([50]);
+    expect(unlink).not.toHaveBeenCalled();
   });
 });

@@ -38,9 +38,49 @@ export function useLiveEvents({
     }
 
     const source = new EventSource("/api/events");
+    let disposed = false;
+    let sessionProbeInFlight = false;
+
+    const probeSessionOnError = async () => {
+      try {
+        const res = await fetch("/api/auth/session", { cache: "no-store" });
+        if (disposed) return;
+        if (res.status === 401) {
+          source.close();
+          return;
+        }
+        if (!res.ok) return;
+        const body = (await res.json().catch(() => null)) as {
+          enabled?: unknown;
+          authenticated?: unknown;
+        } | null;
+        if (body?.enabled === true && body.authenticated === false) {
+          source.close();
+          if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+            const returnPath = `${window.location.pathname}${window.location.search}`;
+            try {
+              window.location.assign(`/login?next=${encodeURIComponent(returnPath)}`);
+            } catch {
+              /* Ignore navigation restrictions in test environments. */
+            }
+          }
+        }
+      } catch {
+        /* Transient network failures are retried by EventSource automatically. */
+      } finally {
+        sessionProbeInFlight = false;
+      }
+    };
 
     const handleOpen = () => setConnected(true);
-    const handleError = () => setConnected(false);
+    const handleError = () => {
+      setConnected(false);
+      // EventSource cannot inspect HTTP status codes directly: probe session state so an expired
+      // UI cookie closes the stream instead of looping 401 reconnects forever.
+      if (disposed || sessionProbeInFlight || typeof fetch !== "function") return;
+      sessionProbeInFlight = true;
+      void probeSessionOnError();
+    };
 
     const handleQueueUpdated = () => {
       queueHandlerRef.current?.();
@@ -64,6 +104,7 @@ export function useLiveEvents({
     source.addEventListener("activity.recorded", handleActivityRecorded as EventListener);
 
     return () => {
+      disposed = true;
       source.removeEventListener("open", handleOpen);
       source.removeEventListener("error", handleError);
       source.removeEventListener("queue.updated", handleQueueUpdated);

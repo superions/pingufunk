@@ -292,7 +292,8 @@ async function getResponse(request: NextRequest) {
 
     case "history": {
       if (name && !writesEnabled()) return sabError("Maintenance: writes disabled", 503);
-      if ((name === "delete" || name === "retry") && value) {
+      if (name === "delete" || name === "retry") {
+        if (!value) return sabError("Missing item id", 400);
         return handleHistoryAction(name, value, delFiles);
       }
       const options = parseDownloadRead(searchParams, "history");
@@ -305,6 +306,12 @@ async function getResponse(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const response = await handlePost(request);
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function handlePost(request: NextRequest): Promise<NextResponse> {
   if (checkCsrfOrigin(request)) {
     return sabError("Cross-origin request blocked", 403);
   }

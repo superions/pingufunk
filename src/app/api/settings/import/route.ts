@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clearMetadataCaches, rulesetsCache } from "@/lib/cache";
+import { withApiHandler } from "@/lib/api-handler";
+import { clearMetadataCaches, clearSearchSnapshots, clearTTLCache } from "@/lib/cache";
 import { prisma, writeTransaction } from "@/lib/db";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { writesEnabled } from "@/lib/write-gate";
 import { clearSettingsCache } from "@/lib/settings";
 import {
@@ -10,63 +10,124 @@ import {
   parseConfigBackup,
   type ConfigBackupRuleset,
 } from "@/lib/config-backup";
-import { YOUTUBE_REGISTRY_KEY } from "@/lib/youtube-catalogue";
-import { describeError, logger } from "@/lib/logger";
+import { YOUTUBE_REGISTRY_KEY, youtubeRegistrySchema } from "@/lib/youtube-catalogue";
 import { loadGeneratedRulesets } from "@/matching/rulesets";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-
-  const dryRunParam = request.nextUrl.searchParams.get("dryRun");
-  const dryRun = dryRunParam === "1" || dryRunParam === "true";
-
-  if (!dryRun && !writesEnabled()) {
-    return NextResponse.json(
-      {
-        error:
-          "Wartungsmodus aktiv: Schreibvorgänge sind deaktiviert (PINGUFUNK_WRITES_ENABLED=0).",
-      },
-      { status: 503, headers: { "Cache-Control": "no-store" } }
-    );
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("Backup-Datei überschreitet das Limit von 2 MiB.");
   }
+}
 
-  let rawText: string;
+/** Stream-read request body with hard byte cap so oversized payloads cannot exhaust RAM. */
+async function readBoundedText(request: NextRequest, maxBytes: number): Promise<string> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "");
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    throw new BodyTooLargeError();
+  }
+  if (!request.body) {
+    const text = await request.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) throw new BodyTooLargeError();
+    return text;
+  }
+  const reader = request.body.getReader();
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
   try {
-    rawText = await request.text();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new BodyTooLargeError();
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
+}
+
+function hasValidPersistedYoutubeRegistry(
+  configRows: ReadonlyArray<{ key: string; value: string }>
+): boolean {
+  const row = configRows.find((entry) => entry.key === YOUTUBE_REGISTRY_KEY);
+  if (!row) return false;
+  try {
+    return youtubeRegistrySchema.safeParse(JSON.parse(row.value)).success;
   } catch {
-    return NextResponse.json(
-      { error: "Import-Body konnte nicht gelesen werden." },
-      { status: 400 }
-    );
+    return false;
   }
+}
 
-  if (Buffer.byteLength(rawText, "utf8") > MAX_CONFIG_BACKUP_BYTES) {
-    return NextResponse.json(
-      { error: "Backup-Datei überschreitet das Limit von 2 MiB." },
-      { status: 413 }
-    );
-  }
+export const POST = withApiHandler(
+  {
+    scope: "Settings",
+    csrf: true,
+    errorMessage: "Konfigurations-Import fehlgeschlagen; keine Änderungen wurden übernommen.",
+  },
+  async ({ request }) => {
+    const dryRunParam = request.nextUrl.searchParams.get("dryRun");
+    const dryRun = dryRunParam === "1" || dryRunParam === "true";
 
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch {
-    return NextResponse.json({ error: "Ungültiges JSON-Dokument." }, { status: 400 });
-  }
+    if (!dryRun && !writesEnabled()) {
+      return NextResponse.json(
+        {
+          error:
+            "Wartungsmodus aktiv: Schreibvorgänge sind deaktiviert (PINGUFUNK_WRITES_ENABLED=0).",
+        },
+        { status: 503 }
+      );
+    }
 
-  const validated = parseConfigBackup(parsedJson);
-  if (!validated.ok) {
-    return NextResponse.json({ error: validated.error }, { status: 400 });
-  }
+    let rawText: string;
+    try {
+      rawText = await readBoundedText(request, MAX_CONFIG_BACKUP_BYTES);
+    } catch (error) {
+      if (error instanceof BodyTooLargeError) {
+        return NextResponse.json({ error: error.message }, { status: 413 });
+      }
+      return NextResponse.json(
+        { error: "Import-Body konnte nicht gelesen werden." },
+        { status: 400 }
+      );
+    }
 
-  try {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      return NextResponse.json({ error: "Ungültiges JSON-Dokument." }, { status: 400 });
+    }
+
+    const validated = parseConfigBackup(parsedJson);
+    if (!validated.ok) {
+      return NextResponse.json({ error: validated.error }, { status: 400 });
+    }
+
     const [configRows, rulesetRows] = await Promise.all([
       prisma.config.findMany({ select: { key: true, value: true } }),
       prisma.generatedRuleset.findMany(),
     ]);
+
+    if (
+      validated.data.settings["provider.youtube.enabled"] === "true" &&
+      validated.data.youtube === null &&
+      !hasValidPersistedYoutubeRegistry(configRows)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            'provider.youtube.enabled="true" erfordert eine gültige YouTube-Registry im Backup oder in der Datenbank.',
+        },
+        { status: 400 }
+      );
+    }
 
     const currentRulesets: ConfigBackupRuleset[] = rulesetRows.map((row) => ({
       topic: row.topic,
@@ -83,10 +144,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const diff = computeConfigBackupDiff({ configRows, rulesets: currentRulesets }, validated.data);
 
     if (dryRun) {
-      return NextResponse.json(
-        { ok: true, dryRun: true, diff },
-        { headers: { "Cache-Control": "no-store" } }
-      );
+      return NextResponse.json({ ok: true, dryRun: true, diff });
     }
 
     await writeTransaction(async (tx) => {
@@ -141,20 +199,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     });
 
     clearSettingsCache();
+    clearTTLCache();
+    clearMetadataCaches();
+    clearSearchSnapshots();
     if (validated.data.rulesets.length > 0) {
       await loadGeneratedRulesets();
-      rulesetsCache.clear();
-      clearMetadataCaches();
     }
-    return NextResponse.json(
-      { ok: true, dryRun: false, diff },
-      { headers: { "Cache-Control": "no-store" } }
-    );
-  } catch (error) {
-    logger.error("Settings", "Config import failed", { ...describeError(error) });
-    return NextResponse.json(
-      { error: "Konfigurations-Import fehlgeschlagen; keine Änderungen wurden übernommen." },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
-    );
+    return NextResponse.json({ ok: true, dryRun: false, diff });
   }
-}
+);

@@ -28,6 +28,7 @@ describe("/api/proxy-test route", () => {
     const okRes = await GET(new NextRequest("http://localhost:3000/api/proxy-test"));
     expect(okRes.status).toBe(200);
     expect(await okRes.json()).toEqual({ success: true, version: "2026.01.01" });
+    expect(testYtdlpMock).toHaveBeenCalledWith({ allowInstall: false });
 
     testYtdlpMock.mockRejectedValueOnce(new Error("spawn failed with secret-token=leak123"));
     const errRes = await GET(new NextRequest("http://localhost:3000/api/proxy-test"));

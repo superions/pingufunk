@@ -5,12 +5,17 @@ import { createHash } from "crypto";
 import release from "./ytdlp-release.json" with { type: "json" };
 import { getCredentialSetting, getSetting } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
+import { bindOwnedProcessAbort } from "@/lib/owned-process";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { writesEnabled } from "@/lib/write-gate";
 
 const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
 const YTDLP_DIR = path.join(/*turbopackIgnore: true*/ APP_DIR, "ytdlp");
 const YTDLP_PATH = path.join(YTDLP_DIR, isWindows ? "yt-dlp.exe" : "yt-dlp");
+const YTDLP_VERSION_TIMEOUT_MS = 10_000;
+const YTDLP_PROXY_TIMEOUT_MS = 30_000;
+const MAX_VERSION_STDOUT_BYTES = 1024;
 
 function releaseAsset(): keyof typeof release.sha256 {
   if (process.platform === "win32" && process.arch === "x64") return "yt-dlp.exe";
@@ -23,7 +28,9 @@ function releaseAsset(): keyof typeof release.sha256 {
   throw new Error("Unsupported yt-dlp platform; configure download.ytdlpPath");
 }
 
-let installing: Promise<boolean> | null = null;
+function getInstallState(): { installing: Promise<boolean> | null } {
+  return createProcessSingleton("ytdlp.binary", () => ({ installing: null }));
+}
 
 export async function getConfiguredYtdlpPath(): Promise<string> {
   const customPath = await getSetting("download.ytdlpPath");
@@ -63,11 +70,12 @@ export async function ensureYtdlpExists(): Promise<boolean> {
     }
 
     logger.info("yt-dlp", `Not found at ${ytdlpPath}. Starting download...`);
-    if (!installing)
-      installing = downloadYtdlp().finally(() => {
-        installing = null;
+    const state = getInstallState();
+    if (!state.installing)
+      state.installing = downloadYtdlp().finally(() => {
+        state.installing = null;
       });
-    return installing;
+    return state.installing;
   }
 }
 
@@ -101,27 +109,56 @@ async function downloadYtdlp(): Promise<boolean> {
   }
 }
 
-export async function testYtdlp(): Promise<{ success: boolean; version?: string; error?: string }> {
-  const ytdlpExists = await ensureYtdlpExists();
-  if (!ytdlpExists) {
+async function hasYtdlpBinary(allowInstall: boolean): Promise<string | null> {
+  const ytdlpPath = await getConfiguredYtdlpPath();
+  if (!allowInstall) {
+    return fs.access(ytdlpPath).then(
+      () => ytdlpPath,
+      () => null
+    );
+  }
+  const exists = await ensureYtdlpExists();
+  return exists ? ytdlpPath : null;
+}
+
+export async function testYtdlp(options?: {
+  allowInstall?: boolean;
+}): Promise<{ success: boolean; version?: string; error?: string }> {
+  const ytdlpPath = await hasYtdlpBinary(options?.allowInstall ?? true);
+  if (!ytdlpPath) {
     return { success: false, error: "yt-dlp not available" };
   }
 
-  const ytdlpPath = await getConfiguredYtdlpPath();
-
   return new Promise((resolve) => {
-    const proc = spawn(/*turbopackIgnore: true*/ ytdlpPath, ["--version"]);
+    let settled = false;
+    const controller = new AbortController();
+    const proc = spawn(/*turbopackIgnore: true*/ ytdlpPath, ["--version"], {
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    bindOwnedProcessAbort(proc, controller.signal);
+
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      controller.abort(new Error("yt-dlp version timeout"));
+      resolve({ success: false, error: "yt-dlp timed out" });
+    }, YTDLP_VERSION_TIMEOUT_MS);
+    timeout.unref?.();
 
     let stdout = "";
-
-    proc.stdout.on("data", (data) => {
-      stdout += data.toString();
+    proc.stdout?.on("data", (data: Buffer | string) => {
+      if (stdout.length < MAX_VERSION_STDOUT_BYTES) {
+        stdout += data.toString().slice(0, MAX_VERSION_STDOUT_BYTES - stdout.length);
+      }
     });
 
-    proc.stderr.resume();
-
     proc.on("close", (code) => {
-      if (code === 0 && stdout) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      if (code === 0 && stdout.trim()) {
         resolve({ success: true, version: stdout.trim() });
       } else {
         resolve({ success: false, error: `yt-dlp exited with code ${code}` });
@@ -129,48 +166,53 @@ export async function testYtdlp(): Promise<{ success: boolean; version?: string;
     });
 
     proc.on("error", () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
       resolve({ success: false, error: "yt-dlp process failed" });
     });
   });
 }
 
 export async function testProxy(
-  testUrl: string = "https://www.srf.ch"
+  testUrl: string = "https://www.srf.ch",
+  options?: { allowInstall?: boolean }
 ): Promise<{ success: boolean; error?: string }> {
   const proxyUrl = await getYtdlpProxyUrl();
   if (!proxyUrl) {
     return { success: false, error: "No proxy configured" };
   }
 
-  const ytdlpExists = await ensureYtdlpExists();
-  if (!ytdlpExists) {
+  const ytdlpPath = await hasYtdlpBinary(options?.allowInstall ?? true);
+  if (!ytdlpPath) {
     return { success: false, error: "yt-dlp not available" };
   }
 
-  const ytdlpPath = await getConfiguredYtdlpPath();
-
   return new Promise((resolve) => {
-    let resolved = false;
-    const proc = spawn(/*turbopackIgnore: true*/ ytdlpPath, [
-      "--proxy",
-      proxyUrl,
-      "--simulate",
-      "--no-warnings",
-      testUrl,
-    ]);
+    let settled = false;
+    const controller = new AbortController();
+    const proc = spawn(
+      /*turbopackIgnore: true*/ ytdlpPath,
+      ["--proxy", proxyUrl, "--simulate", "--no-warnings", testUrl],
+      {
+        detached: process.platform !== "win32",
+        windowsHide: true,
+        stdio: ["ignore", "ignore", "ignore"],
+      }
+    );
+    bindOwnedProcessAbort(proc, controller.signal);
 
     const timeout = setTimeout(() => {
-      if (resolved) return;
-      resolved = true;
-      proc.kill();
+      if (settled) return;
+      settled = true;
+      controller.abort(new Error("Proxy test timeout"));
       resolve({ success: false, error: "Connection timeout" });
-    }, 30000);
-
-    proc.stderr.resume();
+    }, YTDLP_PROXY_TIMEOUT_MS);
+    timeout.unref?.();
 
     proc.on("close", (code) => {
-      if (resolved) return;
-      resolved = true;
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
       if (code === 0) {
         resolve({ success: true });
@@ -180,8 +222,8 @@ export async function testProxy(
     });
 
     proc.on("error", () => {
-      if (resolved) return;
-      resolved = true;
+      if (settled) return;
+      settled = true;
       clearTimeout(timeout);
       resolve({ success: false, error: "yt-dlp process failed" });
     });

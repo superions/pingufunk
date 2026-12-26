@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import { withApiHandler } from "@/lib/api-handler";
 import { prisma } from "@/lib/db";
 import { buildConfigBackupExport, type ConfigBackupRuleset } from "@/lib/config-backup";
-import { describeError, logger } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(): Promise<NextResponse> {
-  try {
+export const GET = withApiHandler(
+  { scope: "Settings", errorMessage: "Konfigurations-Export fehlgeschlagen." },
+  async () => {
     const [configRows, rulesetRows] = await Promise.all([
       prisma.config.findMany({ select: { key: true, value: true } }),
       prisma.generatedRuleset.findMany(),
@@ -30,14 +31,7 @@ export async function GET(): Promise<NextResponse> {
       headers: {
         "Content-Type": "application/json; charset=utf-8",
         "Content-Disposition": 'attachment; filename="pingufunk-config-v1.json"',
-        "Cache-Control": "no-store",
       },
     });
-  } catch (error) {
-    logger.error("Settings", "Config export failed", { ...describeError(error) });
-    return NextResponse.json(
-      { error: "Konfigurations-Export fehlgeschlagen." },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
-    );
   }
-}
+);

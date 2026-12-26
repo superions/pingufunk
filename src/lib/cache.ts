@@ -5,7 +5,7 @@ import { getDatabaseCacheScope } from "./database-identity";
 import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
-import type { TvdbData, TmdbMovieData, Ruleset } from "@/types";
+import type { TvdbData, TmdbMovieData } from "@/types";
 
 // Default TTL values (in seconds)
 const DEFAULT_METADATA_TTL = Number(SETTING_DEFINITIONS["cache.ttl.metadata"].defaultValue);
@@ -78,7 +78,6 @@ interface CacheProcessState {
   metadataMissCache: LRUCache<string, { expiresAt: number }>;
   metadataInFlight: Map<string, Promise<unknown>>;
   cacheEpoch: number;
-  rulesetsCache: LRUCache<string, Ruleset[]>;
 }
 
 const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
@@ -91,10 +90,6 @@ const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
   metadataMissCache: new LRUCache<string, { expiresAt: number }>({ max: 256 }),
   metadataInFlight: new Map<string, Promise<unknown>>(),
   cacheEpoch: 0,
-  rulesetsCache: new LRUCache<string, Ruleset[]>({
-    max: 10,
-    ttl: 60 * 60 * 1000, // 1 hour
-  }),
 }));
 
 function syncCacheDatabaseIdentity(): void {
@@ -105,7 +100,6 @@ function syncCacheDatabaseIdentity(): void {
     cacheState.lastTTLFetch = 0;
     cacheState.tvdbCache.clear();
     cacheState.metadataMissCache.clear();
-    cacheState.rulesetsCache.clear();
   }
 }
 
@@ -234,6 +228,3 @@ export function clearMetadataCaches(): void {
   // Keep old in-flight entries counted until they settle; their epoch-bound
   // keys can no longer be consumed after this invalidation.
 }
-
-// Cache for rulesets (1 hour TTL - not configurable)
-export const rulesetsCache = cacheState.rulesetsCache;

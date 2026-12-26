@@ -3,17 +3,9 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { RefreshCw } from "lucide-react";
-import packageJson from "../../../package.json";
+import { formatSize } from "@/lib/formatters";
 import type { SystemInformation } from "@/lib/system-information";
 import { ConfigBackupCard } from "./config-backup-card";
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return "0 B";
-  const k = 1024;
-  const sizes = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
-}
 
 function formatUptime(seconds: number): string {
   const days = Math.floor(seconds / 86400);
@@ -97,7 +89,7 @@ export function SystemInfoCard({
             <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Pingufunk</p>
-                <p className="font-medium">{packageJson.version}</p>
+                <p className="font-medium">{systemInfo?.version.app ?? "..."}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Node.js</p>
@@ -170,7 +162,7 @@ export function SystemInfoCard({
               <div>
                 <p className="text-xs text-muted-foreground">Größe</p>
                 <p className="font-medium">
-                  {systemInfo ? formatBytes(systemInfo.database.sizeBytes) : "..."}
+                  {systemInfo ? formatSize(systemInfo.database.sizeBytes) : "..."}
                 </p>
               </div>
               <div>

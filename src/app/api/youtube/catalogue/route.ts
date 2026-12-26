@@ -3,6 +3,7 @@ import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { writesEnabled } from "@/lib/write-gate";
 import {
   YOUTUBE_REGISTRY_BYTES,
   youtubeSaveSchema,
@@ -71,54 +72,51 @@ export const GET = withApiHandler({ scope: "YouTubeCatalogue" }, async ({ reques
   }
 });
 
-export const POST = withApiHandler(
-  {
-    scope: "YouTubeCatalogue",
-    requireWrites: true,
-    maintenanceMessage: "Schreibzugriff ist deaktiviert.",
-  },
-  async ({ request }) => {
-    const csrfBlocked = checkCsrfOrigin(request);
-    if (
-      csrfBlocked ||
-      request.headers.get("X-Pingufunk-Catalogue") !== "1" ||
-      request.headers.get("sec-fetch-site") === "same-site"
-    )
-      return NextResponse.json({ error: "Katalogänderungen nur aus Pingufunk." }, { status: 403 });
-    let body: z.infer<typeof actionSchema>;
-    try {
-      body = actionSchema.parse(
-        await readBoundedProviderJson(
-          new Response(request.body, { headers: request.headers }),
-          Date.now() + 5000,
-          YOUTUBE_REGISTRY_BYTES,
-          request.signal
-        )
-      );
-    } catch {
-      return NextResponse.json(
-        {
-          error:
-            "Ungültige Eingabe: Kanal-/Quellen-ID, Ziel-ID und Registergrenzen prüfen (64 Kanäle, 256 Zuordnungen, max. 1 MiB).",
-        },
-        { status: 400 }
-      );
-    }
-    try {
-      switch (body.action) {
-        case "save":
-          return NextResponse.json({ success: true, snapshot: await saveYoutubeCatalogue(body) });
-        case "inspect":
-          return NextResponse.json(await inspectYoutubeSource(body.url));
-        case "refresh":
-          await refreshYoutubeCatalogue(body.revision);
-          return NextResponse.json({ success: true }, { status: 202 });
-        case "cancel":
-          await cancelYoutubeCatalogue();
-          return NextResponse.json({ success: true });
-      }
-    } catch (error) {
-      return failure(error);
-    }
+export const POST = withApiHandler({ scope: "YouTubeCatalogue" }, async ({ request }) => {
+  // Enforce CSRF + Pingufunk-origin header before write-gate so cross-origin requests always fail with 403.
+  const csrfBlocked = checkCsrfOrigin(request);
+  if (
+    csrfBlocked ||
+    request.headers.get("X-Pingufunk-Catalogue") !== "1" ||
+    request.headers.get("sec-fetch-site") === "same-site"
+  )
+    return NextResponse.json({ error: "Katalogänderungen nur aus Pingufunk." }, { status: 403 });
+  if (!writesEnabled()) {
+    return NextResponse.json({ error: "Schreibzugriff ist deaktiviert." }, { status: 503 });
   }
-);
+  let body: z.infer<typeof actionSchema>;
+  try {
+    body = actionSchema.parse(
+      await readBoundedProviderJson(
+        new Response(request.body, { headers: request.headers }),
+        Date.now() + 5000,
+        YOUTUBE_REGISTRY_BYTES,
+        request.signal
+      )
+    );
+  } catch {
+    return NextResponse.json(
+      {
+        error:
+          "Ungültige Eingabe: Kanal-/Quellen-ID, Ziel-ID und Registergrenzen prüfen (64 Kanäle, 256 Zuordnungen, max. 1 MiB).",
+      },
+      { status: 400 }
+    );
+  }
+  try {
+    switch (body.action) {
+      case "save":
+        return NextResponse.json({ success: true, snapshot: await saveYoutubeCatalogue(body) });
+      case "inspect":
+        return NextResponse.json(await inspectYoutubeSource(body.url));
+      case "refresh":
+        await refreshYoutubeCatalogue(body.revision);
+        return NextResponse.json({ success: true }, { status: 202 });
+      case "cancel":
+        await cancelYoutubeCatalogue();
+        return NextResponse.json({ success: true });
+    }
+  } catch (error) {
+    return failure(error);
+  }
+});

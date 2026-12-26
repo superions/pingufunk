@@ -1,7 +1,13 @@
 import type { ToolCapabilities } from "./tool-capabilities-types";
 
 export interface SystemInformation {
-  version: { node: string; ffmpeg: string | null; ffprobe: string | null; ytdlp: string | null };
+  version: {
+    app?: string;
+    node: string;
+    ffmpeg: string | null;
+    ffprobe: string | null;
+    ytdlp: string | null;
+  };
   capabilities: ToolCapabilities;
   database: {
     sizeBytes: number;
@@ -30,8 +36,16 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
   const data = input as SystemInformation;
   const count = (value: unknown) =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const appVersion =
+    data.version?.app === undefined
+      ? undefined
+      : typeof data.version.app === "string" &&
+          /^\d+\.\d+\.\d+(?:-[a-z\d._-]{1,32})?$/i.test(data.version.app)
+        ? data.version.app
+        : null;
   if (
     !data.version ||
+    appVersion === null ||
     !/^v\d+\.\d+\.\d+(?:-[a-z\d._-]{1,32})?$/i.test(data.version.node ?? "") ||
     !data.database ||
     ![
@@ -79,6 +93,7 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
   }
   return {
     version: {
+      ...(appVersion !== undefined ? { app: appVersion } : {}),
       node: data.version.node,
       ffmpeg: capabilities.ffmpeg.version,
       ffprobe: capabilities.ffprobe.version,

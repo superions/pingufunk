@@ -18,6 +18,30 @@ const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
 const FFMPEG_DIR = path.join(/*turbopackIgnore: true*/ APP_DIR, "ffmpeg");
 const FFMPEG_PATH = path.join(FFMPEG_DIR, isWindows ? "ffmpeg.exe" : "ffmpeg");
+/** Upper bound for stream-copy/mux invocations so a stalled FFmpeg process cannot hold a worker slot forever. */
+const FFMPEG_PROCESS_TIMEOUT_MS = 30 * 60 * 1000;
+
+function createBoundedSignal(
+  signal: AbortSignal | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort(signal?.reason ?? new Error("Operation aborted"));
+  if (signal?.aborted) {
+    onParentAbort();
+  } else if (signal) {
+    signal.addEventListener("abort", onParentAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(new Error("FFmpeg timed out")), timeoutMs);
+  timer.unref?.();
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onParentAbort);
+    },
+  };
+}
 
 export function getFfmpegPath(): string {
   return getToolBinaryPath("ffmpeg") || FFMPEG_PATH;
@@ -56,43 +80,48 @@ export async function correctGermanAudioTag(
 ): Promise<void> {
   const ffmpegPath = getFfmpegPath();
   await fs.access(ffmpegPath);
-  const bounded = AbortSignal.any([
-    ...(signal ? [signal] : []),
-    AbortSignal.timeout(10 * 60 * 1000),
-  ]);
-  bounded.throwIfAborted();
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      /*turbopackIgnore: true*/ ffmpegPath,
-      [
-        "-nostdin",
-        "-v",
-        "error",
-        "-protocol_whitelist",
-        "file",
-        "-i",
-        inputPath,
-        "-map",
-        "0",
-        "-map_metadata",
-        "0",
-        "-c",
-        "copy",
-        "-metadata:s:a:0",
-        "language=deu",
-        "-n",
-        outputPath,
-      ],
-      { detached: process.platform !== "win32", windowsHide: true }
-    );
-    bindOwnedProcessAbort(child, bounded);
-    child.stderr.on("data", () => {});
-    child.once("error", () => reject(new Error("Audio language tagging failed")));
-    child.once("close", (code) => {
-      if (code === 0 && !bounded.aborted) resolve();
-      else reject(new Error("Audio language tagging failed"));
+  const bounded = createBoundedSignal(signal, 10 * 60 * 1000);
+  try {
+    bounded.signal.throwIfAborted();
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        /*turbopackIgnore: true*/ ffmpegPath,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-protocol_whitelist",
+          "file",
+          "-i",
+          inputPath,
+          "-map",
+          "0",
+          "-map_metadata",
+          "0",
+          "-c",
+          "copy",
+          "-metadata:s:a:0",
+          "language=deu",
+          "-n",
+          outputPath,
+        ],
+        {
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          stdio: ["ignore", "ignore", "pipe"],
+        }
+      );
+      bindOwnedProcessAbort(child, bounded.signal);
+      child.stderr.on("data", () => {});
+      child.once("error", () => reject(new Error("Audio language tagging failed")));
+      child.once("close", (code) => {
+        if (code === 0 && !bounded.signal.aborted) resolve();
+        else reject(new Error("Audio language tagging failed"));
+      });
     });
-  });
+  } finally {
+    bounded.cleanup();
+  }
 }
 
 export async function convertMp4ToMkv(
@@ -122,36 +151,45 @@ export async function convertMp4ToMkv(
       resolve({ success: false, error: "Conversion interrupted" });
       return;
     }
+    const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
     // Stream copy preserves source tracks without re-encoding; optional secondary audio,
     // subtitles, and sanitized MKV container tags are muxed in the same pass.
+    // The caller (`job-runner.ts`) owns deleting `mp4Path` after the converted file moves safely.
     const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata, secondaryAudio);
 
     logger.info("FFmpeg", `Starting conversion: ${mp4Path} -> ${mkvPath}`);
     const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
     });
-    bindOwnedProcessAbort(proc, signal);
+    bindOwnedProcessAbort(proc, bounded.signal);
 
     let stderr = "";
+    let totalSeconds: number | null = null;
 
     proc.stderr.on("data", (data) => {
-      stderr = (stderr + data.toString()).slice(-65536);
+      const chunk = data.toString();
+      stderr = (stderr + chunk).slice(-65536);
 
-      // Parse progress from FFmpeg output
-      // FFmpeg outputs progress to stderr
-      const durationMatch = stderr.match(/Duration: (\d+):(\d+):(\d+)/);
-      const timeMatch = data.toString().match(/time=(\d+):(\d+):(\d+)/);
+      // Cache Duration once outside the rolling 64 KB stderr tail so long remuxes keep reporting progress.
+      if (totalSeconds === null) {
+        const durationMatch = stderr.match(/Duration: (\d+):(\d+):(\d+)/);
+        if (durationMatch) {
+          totalSeconds =
+            parseInt(durationMatch[1], 10) * 3600 +
+            parseInt(durationMatch[2], 10) * 60 +
+            parseInt(durationMatch[3], 10);
+        }
+      }
 
-      if (durationMatch && timeMatch && onProgress) {
-        const totalSeconds =
-          parseInt(durationMatch[1]) * 3600 +
-          parseInt(durationMatch[2]) * 60 +
-          parseInt(durationMatch[3]);
-        const currentSeconds =
-          parseInt(timeMatch[1]) * 3600 + parseInt(timeMatch[2]) * 60 + parseInt(timeMatch[3]);
-
-        if (totalSeconds > 0) {
+      if (totalSeconds !== null && totalSeconds > 0 && onProgress) {
+        const timeMatch = chunk.match(/time=(\d+):(\d+):(\d+)/);
+        if (timeMatch) {
+          const currentSeconds =
+            parseInt(timeMatch[1], 10) * 3600 +
+            parseInt(timeMatch[2], 10) * 60 +
+            parseInt(timeMatch[3], 10);
           const percent = Math.min(100, Math.round((currentSeconds / totalSeconds) * 100));
           onProgress(percent);
         }
@@ -159,27 +197,18 @@ export async function convertMp4ToMkv(
     });
 
     proc.on("close", (code) => {
-      void (async () => {
-        if (code === 0 && !signal?.aborted) {
-          logger.info("FFmpeg", `Conversion completed: ${mkvPath}`);
-
-          // Delete original MP4 file
-          try {
-            await fs.unlink(mp4Path);
-            logger.info("FFmpeg", `Deleted original file: ${mp4Path}`);
-          } catch (error) {
-            logger.warn("FFmpeg", "Could not delete original file", describeError(error));
-          }
-
-          resolve({ success: true, outputPath: mkvPath });
-        } else {
-          logger.error("FFmpeg", `Conversion failed with code ${code}`);
-          resolve({ success: false, error: `FFmpeg exited with code ${code}` });
-        }
-      })();
+      bounded.cleanup();
+      if (code === 0 && !bounded.signal.aborted) {
+        logger.info("FFmpeg", `Conversion completed: ${mkvPath}`);
+        resolve({ success: true, outputPath: mkvPath });
+      } else {
+        logger.error("FFmpeg", `Conversion failed with code ${code}`);
+        resolve({ success: false, error: `FFmpeg exited with code ${code}` });
+      }
     });
 
     proc.on("error", (error) => {
+      bounded.cleanup();
       logger.error("FFmpeg", "Process error", describeError(error));
       resolve({ success: false, error: "FFmpeg process failed" });
     });
@@ -204,21 +233,25 @@ export async function muxSubtitlesIntoMkv(
       resolve({ success: false, error: "Mux interrupted" });
       return;
     }
+    const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
     const args = buildMuxSubtitlesIntoMkvArgs(inputMkvPath, outputMkvPath, subtitles, mkvMetadata);
     const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
     });
-    bindOwnedProcessAbort(proc, signal);
+    bindOwnedProcessAbort(proc, bounded.signal);
     proc.stderr.on("data", () => {});
     proc.on("close", (code) => {
-      if (code === 0 && !signal?.aborted) {
+      bounded.cleanup();
+      if (code === 0 && !bounded.signal.aborted) {
         resolve({ success: true, outputPath: outputMkvPath });
       } else {
         resolve({ success: false, error: `FFmpeg exited with code ${code}` });
       }
     });
     proc.on("error", () => {
+      bounded.cleanup();
       resolve({ success: false, error: "FFmpeg process failed" });
     });
   });
@@ -254,6 +287,7 @@ export async function mergeVideoAudio(
       resolve({ success: false, error: "Mux interrupted" });
       return;
     }
+    const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
     const args = buildMergeVideoAudioArgs(
       videoPath,
       audioPath,
@@ -267,13 +301,15 @@ export async function mergeVideoAudio(
     const proc = spawn(/*turbopackIgnore: true*/ ffmpegPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
     });
-    bindOwnedProcessAbort(proc, signal);
+    bindOwnedProcessAbort(proc, bounded.signal);
 
     proc.stderr.on("data", () => {});
 
     proc.on("close", (code) => {
-      if (code === 0 && !signal?.aborted) {
+      bounded.cleanup();
+      if (code === 0 && !bounded.signal.aborted) {
         logger.info("FFmpeg", `Mux completed: ${outputPath}`);
         resolve({ success: true, outputPath });
       } else {
@@ -283,6 +319,7 @@ export async function mergeVideoAudio(
     });
 
     proc.on("error", (error) => {
+      bounded.cleanup();
       logger.error("FFmpeg", "Process error", describeError(error));
       resolve({ success: false, error: "FFmpeg process failed" });
     });

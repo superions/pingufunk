@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import packageJson from "../../../../package.json";
+import { withApiHandler } from "@/lib/api-handler";
 import { prisma, databaseSizeBytes } from "@/lib/db";
 import { getPublicUrl } from "@/lib/env";
 import { getToolCapabilities, unavailableToolCapabilities } from "@/server/tool-capabilities";
@@ -12,11 +14,13 @@ function sanitizedPublicUrl(): string | null {
 }
 
 // GET /api/system - Get system information
-export async function GET() {
-  const headers = { "Cache-Control": "no-store" };
-  const toolsPromise = boundedRuntimeRead(getToolCapabilities()).catch(unavailableToolCapabilities);
-  const schemaPromise = getSchemaReadiness();
-  try {
+export const GET = withApiHandler(
+  { scope: "System", errorMessage: "System information temporarily unavailable" },
+  async () => {
+    const toolsPromise = boundedRuntimeRead(getToolCapabilities()).catch(
+      unavailableToolCapabilities
+    );
+    const schemaPromise = getSchemaReadiness();
     const [
       shows,
       episodes,
@@ -49,36 +53,29 @@ export async function GET() {
     );
     if (!schema.ready) throw new Error("Runtime schema unavailable");
 
-    return NextResponse.json(
-      {
-        version: {
-          node: process.version,
-          ffmpeg: tools.ffmpeg.version,
-          ffprobe: tools.ffprobe.version,
-          ytdlp: tools.ytdlp.version,
-        },
-        capabilities: tools,
-        runtime: runtimeState(schema),
-        database: {
-          sizeBytes,
-          shows,
-          episodes,
-          configEntries,
-          historicalMetadata: true,
-        },
-        downloads: { completed, inQueue, failed },
-        ...(inventory ? { inventory } : {}),
-        ...(catalogue ? { catalogue } : {}),
-        enrichment: getEnrichmentWorkerStatus(),
-        publicUrl: sanitizedPublicUrl(),
-        uptime: process.uptime(),
+    return NextResponse.json({
+      version: {
+        app: packageJson.version,
+        node: process.version,
+        ffmpeg: tools.ffmpeg.version,
+        ffprobe: tools.ffprobe.version,
+        ytdlp: tools.ytdlp.version,
       },
-      { headers }
-    );
-  } catch {
-    return NextResponse.json(
-      { error: "System information temporarily unavailable" },
-      { status: 500, headers }
-    );
+      capabilities: tools,
+      runtime: runtimeState(schema),
+      database: {
+        sizeBytes,
+        shows,
+        episodes,
+        configEntries,
+        historicalMetadata: true,
+      },
+      downloads: { completed, inQueue, failed },
+      ...(inventory ? { inventory } : {}),
+      ...(catalogue ? { catalogue } : {}),
+      enrichment: getEnrichmentWorkerStatus(),
+      publicUrl: sanitizedPublicUrl(),
+      uptime: process.uptime(),
+    });
   }
-}
+);

@@ -189,6 +189,7 @@ async function handleGet(request: NextRequest) {
       headers: {
         "Content-Type": "application/x-nzb",
         "Content-Disposition": `attachment; filename="${nzbAttachmentFilename()}"`,
+        "Cache-Control": "no-store",
       },
     });
   }

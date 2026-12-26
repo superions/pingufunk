@@ -48,6 +48,7 @@ export async function GET(request: NextRequest) {
     headers: {
       "Content-Type": "application/x-nzb",
       "Content-Disposition": `attachment; filename="${fileName}"`,
+      "Cache-Control": "no-store",
     },
   });
 }

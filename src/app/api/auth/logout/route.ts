@@ -1,15 +1,9 @@
-import { NextRequest, NextResponse } from "next/server";
-import { checkCsrfOrigin } from "@/lib/csrf-guard";
+import { NextResponse } from "next/server";
+import { withApiHandler } from "@/lib/api-handler";
 import { isHttpsRequest, UI_SESSION_COOKIE_NAME } from "@/lib/ui-auth";
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
-  const csrfBlocked = checkCsrfOrigin(request);
-  if (csrfBlocked) return csrfBlocked;
-
-  const response = NextResponse.json(
-    { success: true },
-    { headers: { "Cache-Control": "no-store" } }
-  );
+export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ request }) => {
+  const response = NextResponse.json({ success: true });
   response.cookies.set(UI_SESSION_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
@@ -18,4 +12,4 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     maxAge: 0,
   });
   return response;
-}
+});

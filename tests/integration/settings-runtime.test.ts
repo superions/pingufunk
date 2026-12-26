@@ -477,7 +477,21 @@ for (const provider of backends) {
     const { POST: testConn } = await import("../../src/app/api/settings/test-connection/route");
     const originalFetch = globalThis.fetch;
     try {
-      process.env.PINGUFUNK_TMDB_READ_TOKEN = "secret-tmdb-token-xyz";
+      // Legacy non-JWT TMDB v3 key must be rejected just like `src/metadata/tmdb/client.ts`.
+      process.env.PINGUFUNK_TMDB_READ_TOKEN = "legacy-v3-tmdb-key-xyz";
+      const legacyTmdb = await (
+        await testConn(
+          new NextRequest("http://localhost/api/settings/test-connection", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ target: "tmdb" }),
+          })
+        )
+      ).json();
+      expect(legacyTmdb.ok).toBe(false);
+      expect(legacyTmdb.detail).toContain("Bearer-JWT");
+
+      process.env.PINGUFUNK_TMDB_READ_TOKEN = "eyJ-secret-tmdb-token-xyz";
       globalThis.fetch = (async () =>
         new Response(JSON.stringify({ images: {} }), { status: 200 })) as typeof fetch;
       const okConn = await testConn(
@@ -490,7 +504,7 @@ for (const provider of backends) {
       const okConnData = await okConn.json();
       expect(okConn.status).toBe(200);
       expect(okConnData.ok).toBe(true);
-      expect(JSON.stringify(okConnData)).not.toContain("secret-tmdb-token-xyz");
+      expect(JSON.stringify(okConnData)).not.toContain("eyJ-secret-tmdb-token-xyz");
 
       globalThis.fetch = (async () =>
         new Response("Unauthorized", { status: 401 })) as typeof fetch;
@@ -518,7 +532,7 @@ for (const provider of backends) {
       const badCredText = await badCredRes.text();
       expect(JSON.parse(badCredText).ok).toBe(false);
       expect(badCredText).not.toContain("tmdb.secret");
-      expect(badCredText).not.toContain("secret-tmdb-token-xyz");
+      expect(badCredText).not.toContain("eyJ-secret-tmdb-token-xyz");
     } finally {
       globalThis.fetch = originalFetch;
       delete process.env.PINGUFUNK_TMDB_READ_TOKEN;

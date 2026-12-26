@@ -10,6 +10,7 @@ import { emitQueueUpdated } from "@/lib/live-events";
 import { describeError, logger } from "@/lib/logger";
 import {
   cancelActiveDownload,
+  clearCancelledDownload,
   isQueuePaused,
   isQueuePausedHydrated,
   QUEUE_PAUSED_CONFIG_KEY,
@@ -228,6 +229,8 @@ export async function deleteQueueItems(
 
     // 4. Delete DB row unconditionally (deleteMany handles already-removed rows idempotently).
     await prisma.download.deleteMany({ where: { id: download.id } });
+    // Avoid unbounded cancelledJobs growth when deleting jobs that never started running.
+    if (!settling) clearCancelledDownload(download.id);
     deleted++;
   }
   if (deleted > 0) emitQueueUpdated("queue.deleted");

@@ -13,12 +13,7 @@ import {
   isWritableSettingKey,
 } from "@/lib/settings-schema";
 import { clearSettingsCache, getCredentialSetting } from "@/lib/settings";
-import {
-  clearMetadataCaches,
-  clearSearchSnapshots,
-  clearTTLCache,
-  rulesetsCache,
-} from "@/lib/cache";
+import { clearMetadataCaches, clearSearchSnapshots, clearTTLCache } from "@/lib/cache";
 import {
   CREDENTIAL_ENV,
   isCredentialSettingKey,
@@ -68,15 +63,10 @@ function invalidateSettingConsumers(keys: readonly string[]): void {
       (key) =>
         key === "download.quality" || key === "download.enableHLS" || key.startsWith("catalogue.")
     );
-  const touchesRulesets = keys.some(
-    (key) => key.startsWith("matching.") || key.startsWith("cache.")
-  );
-
   if (touchesMetadataOrProviders) clearMetadataCaches();
   if (touchesSearchSnapshots) {
     clearSearchSnapshots();
   }
-  if (touchesRulesets) rulesetsCache.clear();
   if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();
 }
 

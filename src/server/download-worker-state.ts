@@ -122,3 +122,8 @@ export function cancelActiveDownload(downloadId: string): Promise<void> | null {
   }
   return runtime.activeWork.get(downloadId) ?? null;
 }
+
+/** Release cancellation tombstone once a non-running queued job row is deleted from the DB. */
+export function clearCancelledDownload(downloadId: string): void {
+  getDownloadWorkerState().cancelledJobs.delete(downloadId);
+}

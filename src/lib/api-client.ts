@@ -1,4 +1,20 @@
 const DEFAULT_TIMEOUT_MS = 15_000;
+let lastUnauthorizedRedirectAt = 0;
+
+function redirectToLoginOnSessionExpiry(url: string): void {
+  if (typeof window === "undefined") return;
+  if (url.startsWith("/api/auth/") || window.location.pathname === "/login") return;
+  const now = Date.now();
+  if (now - lastUnauthorizedRedirectAt < 2_000) return;
+  lastUnauthorizedRedirectAt = now;
+  const next = `${window.location.pathname}${window.location.search}`;
+  const target = `/login?next=${encodeURIComponent(next)}`;
+  try {
+    window.location.assign(target);
+  } catch {
+    /* Non-browser test environments may not implement navigation. */
+  }
+}
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -54,7 +70,8 @@ function extractErrorMessage(payload: unknown, status: number): string {
 /**
  * Typed client-side API request helper returning `{ data, headers, status }`.
  * Enforces `cache: "no-store"`, combines caller `AbortSignal` with an automatic timeout,
- * parses JSON fail-safely, and throws `ApiClientError` on non-2xx responses.
+ * parses JSON strictly on 2xx responses (rejecting malformed payloads), redirects to `/login`
+ * on expired UI sessions (HTTP 401), and throws `ApiClientError` on non-2xx responses.
  */
 export async function apiFetchResponse<T>(
   url: string,
@@ -85,13 +102,36 @@ export async function apiFetchResponse<T>(
     ...(serializedBody !== undefined ? { body: serializedBody } : {}),
   });
 
-  const payload = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
+    const payload = (await response.json().catch(() => null)) as unknown;
+    if (response.status === 401) {
+      redirectToLoginOnSessionExpiry(url);
+    }
     throw new ApiClientError({
       status: response.status,
       message: extractErrorMessage(payload, response.status),
       headers: response.headers,
       payload,
+    });
+  }
+
+  if (response.status === 204) {
+    return {
+      data: undefined as T,
+      headers: response.headers,
+      status: response.status,
+    };
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new ApiClientError({
+      status: response.status,
+      message: "Ungültige JSON-Antwort vom Server.",
+      headers: response.headers,
+      payload: null,
     });
   }
 
