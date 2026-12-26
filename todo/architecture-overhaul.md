@@ -1,5 +1,7 @@
 # Pingufunk: Architektur-Umbau & KISS-Neuausrichtung (Phasen-TODOs)
 
+> **Status: ABGESCHLOSSEN**
+
 Stand: 2026-12-05. Grundlage sind die vollständige Auswertung der bisherigen
 Betriebs- und Entwicklungsverläufe, die Codebasis-Prüfung ab `57e583c` sowie die
 Nutzerentscheidungen zur radikalen KISS-Vereinfachung, zur **4-Säulen-Trennung**,

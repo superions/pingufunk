@@ -1,5 +1,7 @@
 # Pingufunk: Release-Hardening, Rest-Fixes & Abschluss-Gates (Phasen-TODOs)
 
+> **Status: ABGESCHLOSSEN**
+
 Gültig gegen den jeweils aktuellen Stand von `origin/main` (bewusst ohne
 festgeschriebene Basis-Commit-SHAs).
 

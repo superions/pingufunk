@@ -1,12 +1,11 @@
 # Pingufunk: Code-Exzellenz, Erweiterbarkeit & 10/10 Dokumentation (Phasen-TODOs)
 
-> **Status: GEPLANT (Nachfolgevertrag nach `todo/systematic-matching-and-enrichment.md`, vollständig abgeschlossen)**
+> **Status: AKTIV**
 > Gültig gegen den aktuellen Stand von `origin/main` (bewusst ohne
 > festgeschriebene Commit-SHAs). Der Vorgängervertrag
 > `todo/systematic-matching-and-enrichment.md` (`S1.1`–`S4.2`) ist vollständig
-> abgeschlossen; `E0.1` schaltet diesen Vertrag direkt auf `Status: AKTIV` und
-> aktualisiert `AGENTS.md` sowie die Status-Banner aller 6 abgeschlossenen
-> Vorgänger.
+> abgeschlossen und zusammen mit allen fünf früheren Vorgängern als
+> `Status: ABGESCHLOSSEN` markiert.
 
 Dieses Dokument ist der umfassende, codeverankerte Phasenvertrag, um Pingufunk
 bei **Codequalität, Wartbarkeit, Erweiterbarkeit sowie Entwicklungs- und
@@ -194,7 +193,7 @@ sauberen Durchgang ohne Vorab-Doku für ungebaute Verträge und ohne Wegwerf-Par
 
 ## Aktivierung (`E0`)
 
-- [ ] **E0.1 — Vertragsaktivierung & Status-Hygiene nach Abschluss von `todo/systematic-matching-and-enrichment.md`.**
+- [x] **E0.1 — Vertragsaktivierung & Status-Hygiene nach Abschluss von `todo/systematic-matching-and-enrichment.md`.**
 
   - **Abhängigkeit:** keine (sofort startbar — `todo/systematic-matching-and-enrichment.md`
     `S1.1`–`S4.2` ist bereits vollständig abgeschlossen auf `origin/main`).

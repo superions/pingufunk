@@ -1,5 +1,7 @@
 # Pingufunk: Systematische Anreicherung, Laufzeit- & Lokalisierungs-Matching (Phasen-TODOs)
 
+> **Status: ABGESCHLOSSEN**
+
 Gültig gegen den jeweils aktuellen Stand von `origin/main` (bewusst ohne
 festgeschriebene Commit-SHAs).
 

@@ -1,5 +1,7 @@
 # Pingufunk: Funktionsausbau — Quellen-Parität, UI-Self-Service, Hygiene & Medien-Features (Phasen-TODOs)
 
+> **Status: ABGESCHLOSSEN**
+
 Gültig gegen den jeweils aktuellen Stand von `origin/main` (bewusst ohne
 festgeschriebene Commit-SHAs).
 
