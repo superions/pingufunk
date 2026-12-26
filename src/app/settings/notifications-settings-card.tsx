@@ -157,6 +157,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
         )}
         <label
           htmlFor="notifications-on-download-failed"
+          aria-label="Bei dauerhaft fehlgeschlagenem Download benachrichtigen"
           className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
         >
           <span>
@@ -180,6 +181,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
         </label>
         <label
           htmlFor="notifications-on-sync-failed"
+          aria-label="Bei wiederholten Katalog-/Arr-Sync-Störungen benachrichtigen"
           className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
         >
           <span>
@@ -203,6 +205,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
         </label>
         <label
           htmlFor="notifications-on-expiring-soon"
+          aria-label="Bei bald ablaufenden Mediathek-Titeln benachrichtigen"
           className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
         >
           <span>

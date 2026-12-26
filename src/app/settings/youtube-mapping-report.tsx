@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { youtubeReportSchema, type YoutubeReport } from "@/lib/youtube-report";
@@ -66,7 +66,7 @@ function ReportPage({
   const [report, setReport] = useState<YoutubeReport | null>(null);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
-  const heading = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
   }, []);
@@ -95,9 +95,9 @@ function ReportPage({
     <Card>
       <CardHeader>
         <div className="flex items-center justify-between gap-3">
-          <CardTitle ref={heading} tabIndex={-1} role="heading" aria-level={3}>
+          <h3 ref={heading} tabIndex={-1} className="font-semibold leading-none tracking-tight">
             Zuordnungsbericht
-          </CardTitle>
+          </h3>
           <Button variant="outline" size="sm" onClick={onClose}>
             Bericht schließen
           </Button>
@@ -116,7 +116,9 @@ function ReportPage({
         >
           Bericht neu laden
         </Button>
-        {loading && <p role="status">Kanonische Metadaten und gespeicherten Index prüfen …</p>}
+        {loading && (
+          <output className="block">Kanonische Metadaten und gespeicherten Index prüfen …</output>
+        )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             Bericht nicht bestätigt. Bei geändertem Register zuerst den YouTube-Stand neu laden.
@@ -127,9 +129,7 @@ function ReportPage({
             <p className="font-medium">
               {report.name} · {report.kind === "series" ? "TVDB" : "TMDB"} {report.targetId}
             </p>
-            <p role="status" className="text-sm">
-              {reportStates[report.state]}
-            </p>
+            <output className="block text-sm">{reportStates[report.state]}</output>
             <p className="text-sm text-muted-foreground">
               {report.kind === "series"
                 ? "Kanonische Ausstrahlungsreihenfolge. "

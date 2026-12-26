@@ -206,31 +206,34 @@ export default function SearchPage() {
           <CardTitle className="text-lg">Mediathek durchsuchen</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Medientyp">
-            {(
-              [
-                ["all", "Alle"],
-                ["series", "Serien"],
-                ["movie", "Filme"],
-              ] as const
-            ).map(([value, label]) => (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={mediaType === value ? "default" : "outline"}
-                aria-pressed={mediaType === value}
-                onClick={() => selectMediaType(value)}
-              >
-                {label}
-              </Button>
-            ))}
-            {mediaType === "movie" && (
-              <span className="text-xs text-muted-foreground">
-                Filtert auf Mindestlaufzeit für Filme
-              </span>
-            )}
-          </div>
+          <fieldset className="border-0 p-0 m-0 min-w-0">
+            <legend className="sr-only">Medientyp</legend>
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  ["all", "Alle"],
+                  ["series", "Serien"],
+                  ["movie", "Filme"],
+                ] as const
+              ).map(([value, label]) => (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={mediaType === value ? "default" : "outline"}
+                  aria-pressed={mediaType === value}
+                  onClick={() => selectMediaType(value)}
+                >
+                  {label}
+                </Button>
+              ))}
+              {mediaType === "movie" && (
+                <span className="text-xs text-muted-foreground">
+                  Filtert auf Mindestlaufzeit für Filme
+                </span>
+              )}
+            </div>
+          </fieldset>
           <div className="flex gap-2">
             <Input
               placeholder="Titel, Thema oder Sendung eingeben..."
@@ -246,36 +249,35 @@ export default function SearchPage() {
             </Button>
           </div>
           {channels.length > 0 && (
-            <div
-              className="flex flex-wrap items-center gap-1.5 pt-1"
-              role="group"
-              aria-label="Sender filtern"
-            >
-              <span className="text-xs text-muted-foreground mr-1">Sender:</span>
-              <Button
-                type="button"
-                size="sm"
-                variant={selectedChannel === "" ? "default" : "outline"}
-                className="h-7 px-2.5 text-xs"
-                aria-pressed={selectedChannel === ""}
-                onClick={() => selectChannel("")}
-              >
-                Alle Sender
-              </Button>
-              {channels.map((ch) => (
+            <fieldset className="border-0 p-0 m-0 min-w-0 pt-1">
+              <legend className="sr-only">Sender filtern</legend>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted-foreground mr-1">Sender:</span>
                 <Button
-                  key={ch}
                   type="button"
                   size="sm"
-                  variant={selectedChannel === ch ? "default" : "outline"}
+                  variant={selectedChannel === "" ? "default" : "outline"}
                   className="h-7 px-2.5 text-xs"
-                  aria-pressed={selectedChannel === ch}
-                  onClick={() => selectChannel(ch)}
+                  aria-pressed={selectedChannel === ""}
+                  onClick={() => selectChannel("")}
                 >
-                  {ch}
+                  Alle Sender
                 </Button>
-              ))}
-            </div>
+                {channels.map((ch) => (
+                  <Button
+                    key={ch}
+                    type="button"
+                    size="sm"
+                    variant={selectedChannel === ch ? "default" : "outline"}
+                    className="h-7 px-2.5 text-xs"
+                    aria-pressed={selectedChannel === ch}
+                    onClick={() => selectChannel(ch)}
+                  >
+                    {ch}
+                  </Button>
+                ))}
+              </div>
+            </fieldset>
           )}
           {searchError && (
             <p role="alert" className="text-sm text-destructive mt-2">
@@ -288,9 +290,9 @@ export default function SearchPage() {
             </p>
           )}
           {confirmation && (
-            <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">
+            <output className="block text-sm text-emerald-600 dark:text-emerald-400 mt-2">
               {confirmation}
-            </p>
+            </output>
           )}
           {uncertain && (
             <div className="mt-3">

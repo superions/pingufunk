@@ -189,19 +189,22 @@ export default function LogsPage() {
                     API-Keys, Tokens und Zugangsdaten werden automatisch durch [REDACTED] ersetzt.
                   </CardDescription>
                 </div>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Ereignisfilter">
-                  {FILTERS.map((entry) => (
-                    <Button
-                      key={entry.key}
-                      size="sm"
-                      variant={filter === entry.key ? "default" : "outline"}
-                      aria-pressed={filter === entry.key}
-                      onClick={() => setFilter(entry.key)}
-                    >
-                      {entry.label}
-                    </Button>
-                  ))}
-                </div>
+                <fieldset className="border-0 p-0 m-0 min-w-0">
+                  <legend className="sr-only">Ereignisfilter</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {FILTERS.map((entry) => (
+                      <Button
+                        key={entry.key}
+                        size="sm"
+                        variant={filter === entry.key ? "default" : "outline"}
+                        aria-pressed={filter === entry.key}
+                        onClick={() => setFilter(entry.key)}
+                      >
+                        {entry.label}
+                      </Button>
+                    ))}
+                  </div>
+                </fieldset>
               </div>
             </CardHeader>
             <CardContent>

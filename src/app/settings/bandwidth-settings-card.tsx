@@ -84,6 +84,7 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
 
         <label
           htmlFor="download-schedule-enabled"
+          aria-label="Zeitfenster-Limit aktivieren"
           className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
         >
           <span>

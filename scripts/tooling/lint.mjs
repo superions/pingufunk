@@ -84,7 +84,7 @@ if (!formatOnly && !typeAwareOnly) {
         : ["src", "tests", "scripts"];
 
   if (lintTargets.length > 0) {
-    const oxlintArgs = [...(fix ? ["--fix"] : []), ...lintTargets];
+    const oxlintArgs = ["--deny-warnings", ...(fix ? ["--fix"] : []), ...lintTargets];
     const status = await runBin("oxlint", "oxlint", oxlintArgs, "oxlint");
     if (status !== 0) process.exit(status);
   } else {

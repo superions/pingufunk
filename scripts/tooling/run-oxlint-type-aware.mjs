@@ -72,11 +72,11 @@ const oxlintBin = resolvePackageBin("oxlint", "oxlint");
 // skip loading JS plugins via a minimal config so the Go checker runs at full speed.
 const cliArgs = [
   "--type-aware",
+  "--deny-warnings",
   "--config",
   resolve(REPO_ROOT, "scripts/tooling/oxlint-type-aware.json"),
   "-A",
   "all",
-  "--quiet",
   ...TYPE_AWARE_RULES.flatMap((rule) => ["-D", rule]),
   ...targetFiles,
 ];

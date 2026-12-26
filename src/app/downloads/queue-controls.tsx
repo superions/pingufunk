@@ -94,23 +94,17 @@ export function QueueStatusHeader({
   return (
     <div className="space-y-3">
       {!writesEnabled && (
-        <div
-          role="status"
-          className="flex items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
-        >
+        <output className="flex items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
           <span>
             <strong>Wartungsmodus aktiv:</strong> Schreibvorgänge sind serverseitig deaktiviert (
             <code>PINGUFUNK_WRITES_ENABLED=0</code>). Queue-Aktionen sind schreibgeschützt.
           </span>
-        </div>
+        </output>
       )}
 
       {summary.paused && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm"
-        >
+        <output className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">
           <div className="flex items-center gap-2">
             <Pause className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>
@@ -127,7 +121,7 @@ export function QueueStatusHeader({
             <Play className="w-4 h-4 mr-1" />
             Queue fortsetzen
           </Button>
-        </div>
+        </output>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 rounded-lg border bg-card p-4">

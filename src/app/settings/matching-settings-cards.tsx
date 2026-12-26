@@ -661,8 +661,14 @@ export function LanguageSettingsCard({ form }: MatchingCardProps) {
       </CardHeader>
       <CardContent className="space-y-4">
         {LANGUAGE_PREFERENCES.map(({ key, title, description }) => (
-          <label key={key} className="flex items-start gap-3 rounded-md border p-3">
+          <label
+            key={key}
+            htmlFor={`language-pref-${key}`}
+            aria-label={title}
+            className="flex items-start gap-3 rounded-md border p-3"
+          >
             <input
+              id={`language-pref-${key}`}
               type="checkbox"
               checked={getLanguagePolicy()[key]}
               onChange={(event) => setLanguagePreference(key, event.target.checked)}

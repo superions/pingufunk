@@ -367,9 +367,9 @@ export function YoutubeSettings() {
             </p>
           )}
           {!registry ? (
-            <p role="status">
+            <output className="block">
               {feedback ? "Kein bestätigtes Register geladen." : "Kanalregister wird geladen …"}
-            </p>
+            </output>
           ) : (
             <>
               <label className="flex items-center gap-2 text-sm font-medium">
@@ -418,7 +418,7 @@ export function YoutubeSettings() {
                     {pending.kind === "series" ? "Serie aus Playlist" : "Film aus Video"} zuordnen
                   </legend>
                   {identity && (
-                    <p role="status" className="text-sm text-muted-foreground">
+                    <output className="block text-sm text-muted-foreground">
                       {identity.state === "bound"
                         ? identity.origin === "preset"
                           ? "Programm-ID aus geprüfter Vorgabe. Episoden und Medien noch ungeprüft."
@@ -430,7 +430,7 @@ export function YoutubeSettings() {
                           : identity.state === "metadata_unavailable"
                             ? "Kanonische Metadaten nicht verfügbar. Keine ID geraten; gezielte Eingabe bleibt möglich."
                             : "Kein eindeutiger Metadatentreffer. Programm-ID gezielt eingeben."}
-                    </p>
+                    </output>
                   )}
                   {identity?.state === "ambiguous" &&
                     identity.candidates.map((candidate) => (
@@ -444,16 +444,22 @@ export function YoutubeSettings() {
                         {candidate.year ? ` (${candidate.year})` : ""} · {candidate.targetId}
                       </Button>
                     ))}
-                  <label className="block text-sm">
-                    Programmname
+                  <div>
+                    <label htmlFor="yt-pending-name" className="block text-sm">
+                      Programmname
+                    </label>
                     <Input
+                      id="yt-pending-name"
                       value={pending.name}
                       onChange={(event) => setPending({ ...pending, name: event.target.value })}
                     />
-                  </label>
-                  <label className="block text-sm">
-                    {pending.kind === "series" ? "TVDB-ID" : "TMDB-ID"}
+                  </div>
+                  <div>
+                    <label htmlFor="yt-pending-target" className="block text-sm">
+                      {pending.kind === "series" ? "TVDB-ID" : "TMDB-ID"}
+                    </label>
                     <Input
+                      id="yt-pending-target"
                       type="number"
                       min="1"
                       step="1"
@@ -462,7 +468,7 @@ export function YoutubeSettings() {
                         setPending(changeYoutubeTarget(pending, Number(event.target.value)))
                       }
                     />
-                  </label>
+                  </div>
                   <p className="break-all font-mono text-xs text-muted-foreground">
                     {pending.sourceId}
                   </p>

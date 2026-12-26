@@ -179,33 +179,32 @@ export default function ShowsPage() {
         <TabsContent value="wanted" className="space-y-4">
           <Card>
             <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
-              <div
-                className="flex flex-wrap items-center gap-2"
-                role="group"
-                aria-label="Verfügbarkeit filtern"
-              >
-                {(
-                  [
-                    ["all", "Alle"],
-                    ["available", "Verfügbar"],
-                    ["expiring", "Bald ablaufend (≤ 7 Tage)"],
-                    ["not_found", "Nicht gefunden"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <Button
-                    key={value}
-                    size="sm"
-                    variant={availabilityFilter === value ? "default" : "outline"}
-                    onClick={() => setAvailabilityFilter(value)}
-                  >
-                    {value === "expiring" && <Clock className="w-3.5 h-3.5 mr-1" />}
-                    {label}
-                    {value === "expiring" && inventory && inventory.summary.expiringSoonCount > 0
-                      ? ` (${inventory.summary.expiringSoonCount})`
-                      : ""}
-                  </Button>
-                ))}
-              </div>
+              <fieldset className="border-0 p-0 m-0 min-w-0">
+                <legend className="sr-only">Verfügbarkeit filtern</legend>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      ["all", "Alle"],
+                      ["available", "Verfügbar"],
+                      ["expiring", "Bald ablaufend (≤ 7 Tage)"],
+                      ["not_found", "Nicht gefunden"],
+                    ] as const
+                  ).map(([value, label]) => (
+                    <Button
+                      key={value}
+                      size="sm"
+                      variant={availabilityFilter === value ? "default" : "outline"}
+                      onClick={() => setAvailabilityFilter(value)}
+                    >
+                      {value === "expiring" && <Clock className="w-3.5 h-3.5 mr-1" />}
+                      {label}
+                      {value === "expiring" && inventory && inventory.summary.expiringSoonCount > 0
+                        ? ` (${inventory.summary.expiringSoonCount})`
+                        : ""}
+                    </Button>
+                  ))}
+                </div>
+              </fieldset>
               <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
@@ -216,28 +215,27 @@ export default function ShowsPage() {
                   <ArrowUpDown className="w-3.5 h-3.5 mr-1" />
                   Nach Ablaufdatum
                 </Button>
-                <div
-                  className="flex flex-wrap items-center gap-2"
-                  role="group"
-                  aria-label="Medientyp filtern"
-                >
-                  {(
-                    [
-                      ["all", "Serien & Filme"],
-                      ["series", "Nur Serien"],
-                      ["movies", "Nur Filme"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <Button
-                      key={value}
-                      size="sm"
-                      variant={kindFilter === value ? "secondary" : "outline"}
-                      onClick={() => setKindFilter(value)}
-                    >
-                      {label}
-                    </Button>
-                  ))}
-                </div>
+                <fieldset className="border-0 p-0 m-0 min-w-0">
+                  <legend className="sr-only">Medientyp filtern</legend>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(
+                      [
+                        ["all", "Serien & Filme"],
+                        ["series", "Nur Serien"],
+                        ["movies", "Nur Filme"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <Button
+                        key={value}
+                        size="sm"
+                        variant={kindFilter === value ? "secondary" : "outline"}
+                        onClick={() => setKindFilter(value)}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                </fieldset>
               </div>
             </CardContent>
           </Card>

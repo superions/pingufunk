@@ -304,9 +304,7 @@ export default function DownloadsPage() {
         </p>
       )}
       {!actionError && actionNotice && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {actionNotice}
-        </p>
+        <output className="block text-sm text-muted-foreground">{actionNotice}</output>
       )}
 
       <form

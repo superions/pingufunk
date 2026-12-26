@@ -164,16 +164,22 @@ export function YoutubeMappingsCard({
                 )}
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <label className="text-sm">
-                  Programmname
+                <div>
+                  <label htmlFor={`yt-map-name-${index}`} className="text-sm">
+                    Programmname
+                  </label>
                   <Input
+                    id={`yt-map-name-${index}`}
                     value={mapping.name}
                     onChange={(event) => onUpdateMapping(index, { name: event.target.value })}
                   />
-                </label>
-                <label className="text-sm">
-                  {mapping.kind === "series" ? "TVDB-ID" : "TMDB-ID"}
+                </div>
+                <div>
+                  <label htmlFor={`yt-map-target-${index}`} className="text-sm">
+                    {mapping.kind === "series" ? "TVDB-ID" : "TMDB-ID"}
+                  </label>
                   <Input
+                    id={`yt-map-target-${index}`}
                     type="number"
                     min="1"
                     step="1"
@@ -182,7 +188,7 @@ export function YoutubeMappingsCard({
                       onUpdateMapping(index, { targetId: Number(event.target.value) })
                     }
                   />
-                </label>
+                </div>
               </div>
               <p className="text-sm">
                 Uploader-Kanal:{" "}
@@ -331,10 +337,10 @@ export function YoutubeInventoryCard({
             Nächster Scan ab {new Date(snapshot.nextRefreshAt).toLocaleString("de-DE")}.
           </p>
         )}
-        <p role="status" className="text-sm">
+        <output className="block text-sm">
           {snapshot.scan.message} {snapshot.scan.completedMappings} Zuordnungen ·{" "}
           {snapshot.scan.batches} Batches · {snapshot.scan.entries} Einträge
-        </p>
+        </output>
         {snapshot.lastCompleteAt && (
           <p className="text-xs text-muted-foreground">
             Letzter vollständiger Scan: {new Date(snapshot.lastCompleteAt).toLocaleString("de-DE")}.{" "}

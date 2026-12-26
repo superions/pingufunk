@@ -72,8 +72,7 @@ export function ConnectionTestButton({
         {testing ? "Prüfe…" : label}
       </Button>
       {result && (
-        <p
-          role="status"
+        <output
           className={`flex items-center gap-1.5 text-xs ${
             result.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"
           }`}
@@ -86,7 +85,7 @@ export function ConnectionTestButton({
           <span>
             {result.detail} ({result.latencyMs} ms)
           </span>
-        </p>
+        </output>
       )}
     </div>
   );

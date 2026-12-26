@@ -196,9 +196,9 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
             )}
 
             <div className="flex flex-wrap items-end gap-3">
-              <div className="space-y-1">
-                <span className="text-sm font-medium block">Medientyp</span>
-                <div className="flex gap-2" role="group" aria-label="Medientyp">
+              <fieldset className="space-y-1 border-0 p-0 m-0 min-w-0">
+                <legend className="text-sm font-medium block mb-1">Medientyp</legend>
+                <div className="flex gap-2">
                   <Button
                     type="button"
                     size="sm"
@@ -216,7 +216,7 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
                     Film (TMDB)
                   </Button>
                 </div>
-              </div>
+              </fieldset>
 
               <div className="space-y-1 w-40">
                 <label htmlFor="match-id-input" className="text-sm font-medium">

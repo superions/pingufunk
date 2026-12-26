@@ -30,8 +30,11 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
         </CardHeader>
         <CardContent className="space-y-4">
           <div>
-            <label className="text-sm font-medium">Download-Pfad</label>
+            <label htmlFor="download-path" className="text-sm font-medium">
+              Download-Pfad
+            </label>
             <Input
+              id="download-path"
               value={getFieldValue("download.path")}
               onChange={(e) => setFieldValue("download.path", e.target.value)}
               placeholder="/downloads"
@@ -42,8 +45,11 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             </p>
           </div>
           <div>
-            <label className="text-sm font-medium">Bevorzugte Qualität</label>
+            <label htmlFor="download-quality" className="text-sm font-medium">
+              Bevorzugte Qualität
+            </label>
             <select
+              id="download-quality"
               value={getFieldValue("download.quality")}
               onChange={(e) => setFieldValue("download.quality", e.target.value)}
               className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
@@ -58,7 +64,11 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               Welche Qualitäten sollen im Newznab-Feed angezeigt werden?
             </p>
           </div>
-          <label className="flex items-center justify-between gap-4 rounded-md border border-input p-3">
+          <label
+            htmlFor="download-convert-to-mkv"
+            aria-label="MP4 in MKV konvertieren"
+            className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+          >
             <span>
               <span className="block text-sm font-medium">MP4 in MKV konvertieren</span>
               <span className="block text-xs text-muted-foreground mt-1">
@@ -67,6 +77,7 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               </span>
             </span>
             <input
+              id="download-convert-to-mkv"
               type="checkbox"
               checked={getFieldValue("download.convertToMkv") !== "false"}
               onChange={(e) => setFieldValue("download.convertToMkv", String(e.target.checked))}
@@ -75,6 +86,7 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
           </label>
           <label
             htmlFor="download-include-subtitles"
+            aria-label="Untertitel herunterladen und einbetten"
             className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
           >
             <span>
@@ -96,6 +108,7 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
           </label>
           <label
             htmlFor="download-include-original-audio"
+            aria-label="Originalton als zweite Tonspur beibehalten"
             className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
           >
             <span>
@@ -212,8 +225,11 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             />
           </label>
           <div>
-            <label className="text-sm font-medium">yt-dlp Pfad (optional)</label>
+            <label htmlFor="download-ytdlp-path" className="text-sm font-medium">
+              yt-dlp Pfad (optional)
+            </label>
             <Input
+              id="download-ytdlp-path"
               value={getFieldValue("download.ytdlpPath")}
               onChange={(e) => setFieldValue("download.ytdlpPath", e.target.value)}
               placeholder="Leer = automatischer Download"
@@ -224,7 +240,7 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             </p>
           </div>
           <div>
-            <label className="text-sm font-medium">Streaming-Proxy (optional)</label>
+            <p className="text-sm font-medium">Streaming-Proxy (optional)</p>
             <p className="text-xs text-muted-foreground mt-1">
               Serverseitig über PINGUFUNK_STREAMING_PROXY_URL_FILE konfigurieren. Proxy-URLs mit
               Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten führen würde.

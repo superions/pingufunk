@@ -248,8 +248,11 @@ export default function SettingsPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div>
-                    <label className="text-sm font-medium">Matching-Strategie</label>
+                    <label htmlFor="matching-strategy" className="text-sm font-medium">
+                      Matching-Strategie
+                    </label>
                     <select
+                      id="matching-strategy"
                       value={getFieldValue("matching.strategy")}
                       onChange={(e) => setFieldValue("matching.strategy", e.target.value)}
                       className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
@@ -262,8 +265,11 @@ export default function SettingsPage() {
                     </p>
                   </div>
                   <div>
-                    <label className="text-sm font-medium">Schwellwert</label>
+                    <label htmlFor="matching-threshold" className="text-sm font-medium">
+                      Schwellwert
+                    </label>
                     <Input
+                      id="matching-threshold"
                       type="number"
                       min="0"
                       max="1"
@@ -277,8 +283,11 @@ export default function SettingsPage() {
                     </p>
                   </div>
                   <div>
-                    <label className="text-sm font-medium">Mindestdauer (Sekunden)</label>
+                    <label htmlFor="matching-min-duration" className="text-sm font-medium">
+                      Mindestdauer (Sekunden)
+                    </label>
                     <Input
+                      id="matching-min-duration"
                       type="number"
                       value={getFieldValue("matching.minDuration")}
                       onChange={(e) => setFieldValue("matching.minDuration", e.target.value)}
@@ -342,8 +351,11 @@ export default function SettingsPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div>
-                    <label className="text-sm font-medium">Metadaten-Cache (Sekunden)</label>
+                    <label htmlFor="cache-ttl-metadata" className="text-sm font-medium">
+                      Metadaten-Cache (Sekunden)
+                    </label>
                     <Input
+                      id="cache-ttl-metadata"
                       type="number"
                       value={getFieldValue("cache.ttl.metadata")}
                       onChange={(e) => setFieldValue("cache.ttl.metadata", e.target.value)}

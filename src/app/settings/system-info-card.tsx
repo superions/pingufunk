@@ -60,12 +60,12 @@ export function SystemInfoCard({
             </p>
           )}
           {isReadingSystem && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <output className="block text-sm text-muted-foreground">
               Systeminformationen werden geprüft…
-            </p>
+            </output>
           )}
           {systemInfo && (
-            <div className="space-y-1 text-sm" role="status">
+            <output className="block space-y-1 text-sm">
               <p>
                 Liveness: Prozess antwortet. DB/Schema:{" "}
                 {systemInfo.runtime.schema.ready
@@ -89,7 +89,7 @@ export function SystemInfoCard({
               <p className="text-muted-foreground">
                 Dies ist kein prozessübergreifender Besitz- oder Arr-Importnachweis.
               </p>
-            </div>
+            </output>
           )}
 
           <div>

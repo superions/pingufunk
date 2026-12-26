@@ -207,9 +207,9 @@ export function RulesetEditorDialog({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overflow-y-auto"
-      role="dialog"
+    <dialog
+      open
+      className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-black/50 p-4 overflow-y-auto"
       aria-modal="true"
       aria-labelledby="ruleset-dialog-title"
     >
@@ -443,6 +443,6 @@ export function RulesetEditorDialog({
           )}
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -422,7 +422,7 @@ scharfstellen.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E1.4 — Alle 40 `jsx-a11y`-Warnungen beheben & `--deny-warnings` im Lint-Gate erzwingen.**
+- [x] **E1.4 — Alle 40 `jsx-a11y`-Warnungen beheben & `--deny-warnings` im Lint-Gate erzwingen.**
 
   - **Abhängigkeit:** `E0.1` (danach sofort parallel innerhalb von Phase 1
     startbar).
