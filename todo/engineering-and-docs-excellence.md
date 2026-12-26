@@ -1232,7 +1232,7 @@ Zerlegung aller verbliebenen Orchestrator- und UI-Monolithen auf ≤ 450 LOC.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E4.3 — Transfer- & Worker-Monolithen modular schneiden (`src/transports/download-transfer.ts`, `job-runner.ts`, `enrichment-worker.ts`).**
+- [x] **E4.3 — Transfer- & Worker-Monolithen modular schneiden (`src/transports/download-transfer.ts`, `job-runner.ts`, `enrichment-worker.ts`).**
 
   - **Abhängigkeit:** `E2.1` (`src/transports/download-transfer.ts`,
     `src/lib/bandwidth-pacer.ts`), `E4.1` (`PingufunkError`).

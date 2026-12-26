@@ -1,3 +1,4 @@
+import { sleepAbortable } from "@/lib/abort-sleep";
 import {
   computeHlsPerSlotLimitKbps,
   resolveActiveSpeedLimitBytesPerSec,
@@ -8,24 +9,6 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 
 const MAX_SLEEP_SLICE_MS = 250;
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    return Promise.reject(signal.reason ?? new Error("Aborted"));
-  }
-  if (ms <= 0) return Promise.resolve();
-  return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new Error("Aborted"));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
 
 /** Load the active bandwidth policy directly from the cached settings store. */
 async function loadBandwidthPolicy(): Promise<BandwidthPolicy> {

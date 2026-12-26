@@ -1,7 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isVitestRuntime } from "@/lib/env";
-import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
+import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -19,14 +18,6 @@ const SECONDARY_MP4_TIMEOUT_MS = 120_000;
 
 interface StagedSecondaryAudio extends SecondaryAudioInput {
   cleanup: () => Promise<void>;
-}
-
-function isLoopbackTestHttpUrl(url: URL): boolean {
-  return (
-    isVitestRuntime() &&
-    url.protocol === "http:" &&
-    (url.hostname === "127.0.0.1" || url.hostname === "localhost")
-  );
 }
 
 function isSafeSecondaryMp4Url(raw: string, mainDownloadUrl: string): boolean {

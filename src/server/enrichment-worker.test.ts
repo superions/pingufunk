@@ -36,6 +36,13 @@ const hoisted = vi.hoisted(() => {
   const state = {
     chunkCalls: [] as ObservedChunkCall[],
     onAfterChunk: null as ((callIndex: number, call: ObservedChunkCall) => void) | null,
+    settings: {} as Record<string, string | null>,
+    expiringNotified: [] as unknown[],
+    defaultStore: null as CatalogueStore | null,
+    availabilityResult: { series: [], movies: [] } as {
+      series: Array<{ tvdbId: number; title: string; earliestAvailableUntil: string | null }>;
+      movies: Array<{ tmdbId: number; title: string; earliestAvailableUntil: string | null }>;
+    },
     zdfHandler: async (
       _item: ApiResultItem,
       _ctx: SourceEnrichmentContext
@@ -125,7 +132,27 @@ vi.mock("@/lib/db", () => ({
 }));
 
 vi.mock("@/lib/settings", () => ({
-  getSetting: async () => null,
+  getSetting: async (key: string) => hoisted.state.settings[key] ?? null,
+}));
+
+vi.mock("@/lib/notifications", () => ({
+  getWebhookConfig: async () => ({
+    state: "enabled",
+    url: "https://hook.example.invalid",
+    token: null,
+  }),
+  notifyExpiringSoonItems: async (items: unknown[]) => {
+    hoisted.state.expiringNotified.push(...items);
+    return { sentCount: items.length, skippedDuplicates: 0 };
+  },
+}));
+
+vi.mock("@/orchestration/availability", () => ({
+  computeInventoryAvailability: async () => hoisted.state.availabilityResult,
+}));
+
+vi.mock("@/catalogue/store", () => ({
+  getCatalogueStore: () => hoisted.state.defaultStore,
 }));
 
 vi.mock("@/inventory/store", () => ({
@@ -168,6 +195,7 @@ vi.mock("@/sources/registry", async () => {
 });
 
 import {
+  dispatchExpiringSoonNotifications,
   drainDemandQueue,
   enqueueDemandEnrichment,
   getEnrichmentWorkerStatus,
@@ -290,6 +318,9 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     hoisted.state.cachedRows.clear();
     hoisted.state.chunkCalls = [];
     hoisted.state.onAfterChunk = null;
+    hoisted.state.settings = {};
+    hoisted.state.expiringNotified = [];
+    hoisted.state.availabilityResult = { series: [], movies: [] };
     hoisted.state.zdfHandler = async () => hoisted.defaultOkFacts("zdf");
     hoisted.state.youtubeHandler = async () => hoisted.defaultOkFacts("youtube");
     hoisted.state.wantedEpisodes = [
@@ -474,6 +505,9 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     // 3. Mid-chunk abort cancels in-flight items promptly (< 200ms, never waiting 4s) without cooldown.
     hoisted.state.chunkCalls = [];
     hoisted.state.onAfterChunk = null;
+    hoisted.state.settings = {};
+    hoisted.state.expiringNotified = [];
+    hoisted.state.availabilityResult = { series: [], movies: [] };
     const midController = new AbortController();
     const midItems = Array.from({ length: 8 }, (_, i) => makeMediathekItem(200 + i));
     let abortedSignalSeen = false;
@@ -690,5 +724,44 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     expect(status.lastWarmRunAt).not.toBeNull();
     expect(status.lastWarmCandidateCount).toBe(10);
     expect(status.lastWarmEnrichedCount).toBe(2);
+  });
+
+  it("decouples expiry notifications from warmWantedInventoryEnrichment onto an independent periodic trigger (E4.3)", async () => {
+    vi.useFakeTimers();
+    const soonIso = new Date(Date.now() + 2 * 86_400_000).toISOString();
+    hoisted.state.settings["notifications.onExpiringSoon"] = "true";
+    hoisted.state.settings["notifications.expiringDays"] = "3";
+    hoisted.state.availabilityResult = {
+      series: [{ tvdbId: 77001, title: "Terra X", earliestAvailableUntil: soonIso }],
+      movies: [],
+    };
+
+    // 1. Running warmWantedInventoryEnrichment must NOT trigger expiry webhooks as a side effect.
+    const store = makeCatalogueStore([makeCatalogueEntry(1)]);
+    const warmPromise = warmWantedInventoryEnrichment({ store });
+    await vi.runAllTimersAsync();
+    expect(await warmPromise).toEqual({ candidates: 1, enriched: 1 });
+    expect(hoisted.state.expiringNotified).toHaveLength(0);
+
+    // 2. Independent dispatch triggers notifications cleanly.
+    await dispatchExpiringSoonNotifications(store);
+    expect(hoisted.state.expiringNotified).toHaveLength(1);
+    expect(hoisted.state.expiringNotified[0]).toMatchObject({
+      dedupKey: "series:77001",
+      title: "Terra X",
+      mediaType: "series",
+    });
+
+    // 3. Periodic interval in startEnrichmentWorker fires independently after 60m and stops cleanly.
+    hoisted.state.defaultStore = store;
+    hoisted.state.expiringNotified = [];
+    startEnrichmentWorker();
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(hoisted.state.expiringNotified).toHaveLength(1);
+
+    await stopEnrichmentWorker();
+    hoisted.state.expiringNotified = [];
+    await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+    expect(hoisted.state.expiringNotified).toHaveLength(0);
   });
 });

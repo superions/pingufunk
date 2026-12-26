@@ -35,6 +35,13 @@ import {
   sanitizeProgressUpdate,
 } from "./recovery";
 
+class JobCancelledError extends Error {
+  constructor() {
+    super("Download cancelled");
+    this.name = "JobCancelledError";
+  }
+}
+
 export async function processOwnedDownload(
   downloadId: string,
   lease: WorkerLease,
@@ -57,6 +64,9 @@ export async function processOwnedDownload(
     let failureMessage = "Download processing failed";
 
     const isCancelled = () => jobController.signal.aborted || runtime.cancelledJobs.has(downloadId);
+    const assertNotCancelled = () => {
+      if (isCancelled()) throw new JobCancelledError();
+    };
 
     try {
       // Get download info
@@ -195,10 +205,7 @@ export async function processOwnedDownload(
           }
         },
       });
-      if (isCancelled()) {
-        await cleanupCancelledStagingDir(tempJobDir);
-        return;
-      }
+      assertNotCancelled();
       lease.checkTransfer();
       let stagedPath = artifact.path;
       let extension = artifact.extension;
@@ -215,18 +222,12 @@ export async function processOwnedDownload(
             catalogueMeta?.urlSubtitle ?? null
           )
         : [];
-      if (isCancelled()) {
-        await cleanupCancelledStagingDir(tempJobDir);
-        return;
-      }
+      assertNotCancelled();
 
       if (extension.toLowerCase() === ".mp4" && (await getContainer()) === "mkv") {
         const convertedPath = path.join(tempJobDir, `${filename}.mkv`);
         await assertNewOutputPath(convertedPath);
-        if (isCancelled()) {
-          await cleanupCancelledStagingDir(tempJobDir);
-          return;
-        }
+        assertNotCancelled();
         lease.checkTransfer();
         const markedConverting = await lease.mutate((tx) =>
           tx.download.updateMany({
@@ -234,10 +235,11 @@ export async function processOwnedDownload(
             data: { status: "converting" },
           })
         );
-        if (markedConverting.count === 0 || isCancelled()) {
+        if (markedConverting.count === 0) {
           await cleanupCancelledStagingDir(tempJobDir);
           return;
         }
+        assertNotCancelled();
         emitQueueUpdated("converting");
         const conversion = await convertMp4ToMkvWithOptionalDualAudio({
           downloadId,
@@ -251,10 +253,7 @@ export async function processOwnedDownload(
           signal: jobSignal,
           isCancelled,
         });
-        if (isCancelled()) {
-          await cleanupCancelledStagingDir(tempJobDir);
-          return;
-        }
+        assertNotCancelled();
         if (!conversion.success) {
           await fs.unlink(stagedPath).catch(() => {});
           await markAsFailed(downloadId, conversion.error || "Conversion failed", lease);
@@ -284,10 +283,7 @@ export async function processOwnedDownload(
         }
       }
 
-      if (isCancelled()) {
-        await cleanupCancelledStagingDir(tempJobDir);
-        return;
-      }
+      assertNotCancelled();
       await correctAudioLanguage(
         stagedPath,
         tempJobDir,
@@ -296,10 +292,7 @@ export async function processOwnedDownload(
         lease,
         jobSignal
       );
-      if (isCancelled()) {
-        await cleanupCancelledStagingDir(tempJobDir);
-        return;
-      }
+      assertNotCancelled();
 
       // Every backend converges on the same owned move and completion path.
       const finalPath = path.join(completeJobDir, filename + extension);
@@ -354,7 +347,7 @@ export async function processOwnedDownload(
       });
     } catch (error) {
       // Explicit user cancellation must clean staging files and never write a late "failed" row.
-      if (isCancelled()) {
+      if (error instanceof JobCancelledError || isCancelled()) {
         await cleanupCancelledStagingDir(tempJobDir);
         logger.info("Download", "Cancelled active download", { jobId: downloadId });
         return;

@@ -37,6 +37,7 @@ const MAX_DEMAND_BATCH_SIZE = 32;
 const MAX_WANTED_CANDIDATES_PER_RUN = 120;
 const DEMAND_FLUSH_DELAY_MS = 250;
 const PERIODIC_WARM_INTERVAL_MS = 30 * 60 * 1000;
+const PERIODIC_EXPIRY_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * Per-chunk profiles sized within the 15s HttpRequestBudget ceiling:
@@ -67,6 +68,7 @@ interface EnrichmentWorkerRuntimeState {
   demandQueue: Map<string, ApiResultItem>;
   demandTimer: ReturnType<typeof setTimeout> | null;
   periodicTimer: ReturnType<typeof setInterval> | null;
+  expiryNotificationTimer: ReturnType<typeof setInterval> | null;
   workerController: AbortController | null;
   unsubscribeCatalogue: (() => void) | null;
   unsubscribeInventory: (() => void) | null;
@@ -93,6 +95,7 @@ function getWorkerState(): EnrichmentWorkerRuntimeState {
     demandQueue: new Map<string, ApiResultItem>(),
     demandTimer: null,
     periodicTimer: null,
+    expiryNotificationTimer: null,
     workerController: null,
     unsubscribeCatalogue: null,
     unsubscribeInventory: null,
@@ -315,8 +318,6 @@ export async function warmWantedInventoryEnrichment(options?: {
         outcome: "ok",
       });
 
-      await dispatchExpiringSoonNotifications(store);
-
       return { candidates: totalCandidates, enriched };
     } catch (error) {
       const details = describeError(error);
@@ -333,7 +334,11 @@ export async function warmWantedInventoryEnrichment(options?: {
   return run;
 }
 
-async function dispatchExpiringSoonNotifications(store: CatalogueStore): Promise<void> {
+/**
+ * Check monitored missing inventory items expiring soon and dispatch deduplicated webhooks.
+ * Runs on its own periodic interval trigger decoupled from warmup side effects.
+ */
+export async function dispatchExpiringSoonNotifications(store?: CatalogueStore): Promise<void> {
   try {
     if (!writesEnabled()) return;
     const enabled = (await getSetting("notifications.onExpiringSoon")) === "true";
@@ -341,13 +346,14 @@ async function dispatchExpiringSoonNotifications(store: CatalogueStore): Promise
     const webhook = await getWebhookConfig();
     if (webhook.state !== "enabled") return;
 
+    const effectiveStore = store ?? getCatalogueStore();
     const rawDays = Number((await getSetting("notifications.expiringDays")) ?? "3");
     const expiringWithinDays =
       Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 14 ? rawDays : 3;
     const now = new Date();
     const nowMs = now.getTime();
     const availability = await computeInventoryAvailability({
-      store,
+      store: effectiveStore,
       availability: "available",
       expiringWithinDays,
       now,
@@ -406,6 +412,11 @@ export function startEnrichmentWorker(): void {
   state.unsubscribeInventory = onInventorySynced(triggerWarm);
   state.periodicTimer = setInterval(triggerWarm, PERIODIC_WARM_INTERVAL_MS);
   state.periodicTimer.unref();
+  state.expiryNotificationTimer = setInterval(
+    () => void dispatchExpiringSoonNotifications(),
+    PERIODIC_EXPIRY_CHECK_INTERVAL_MS
+  );
+  state.expiryNotificationTimer.unref();
 }
 
 export async function stopEnrichmentWorker(): Promise<void> {
@@ -418,6 +429,10 @@ export async function stopEnrichmentWorker(): Promise<void> {
   if (state.periodicTimer) {
     clearInterval(state.periodicTimer);
     state.periodicTimer = null;
+  }
+  if (state.expiryNotificationTimer) {
+    clearInterval(state.expiryNotificationTimer);
+    state.expiryNotificationTimer = null;
   }
   state.unsubscribeCatalogue?.();
   state.unsubscribeCatalogue = null;
