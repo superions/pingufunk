@@ -11,6 +11,7 @@ import {
   type MediathekProgrammeBinding,
 } from "@/lib/mediathek-programme";
 import { logger } from "@/lib/logger";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import type { TvdbData } from "@/types";
 
 interface LocalShow {
@@ -28,15 +29,25 @@ interface LocalShow {
   }>;
 }
 
-let localShows: Map<number, LocalShow> = new Map();
-let localShowsLoaded = false;
-let bundledLocalShowsCache: Map<number, LocalShow> | null = null;
-let bundledLocalShowsPromise: Promise<Map<number, LocalShow>> | null = null;
-let lastShowsFetchTime = 0;
-const SHOWS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+interface ShowsCatalogueState {
+  localShows: Map<number, LocalShow>;
+  localShowsLoaded: boolean;
+  bundledLocalShowsCache: Map<number, LocalShow> | null;
+  bundledLocalShowsPromise: Promise<Map<number, LocalShow>> | null;
+  lastShowsFetchTime: number;
+}
 
-const DEFAULT_GITHUB_SHOWS_URL =
-  "https://raw.githubusercontent.com/superions/pingufunk/main/data/shows.json";
+function getShowsState(): ShowsCatalogueState {
+  return createProcessSingleton<ShowsCatalogueState>("metadata.showsCatalogue", () => ({
+    localShows: new Map<number, LocalShow>(),
+    localShowsLoaded: false,
+    bundledLocalShowsCache: null,
+    bundledLocalShowsPromise: null,
+    lastShowsFetchTime: 0,
+  }));
+}
+
+const SHOWS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
 const localShowsSchema = z
   .array(
@@ -61,9 +72,11 @@ const localShowsSchema = z
   )
   .max(10_000);
 
-async function fetchShowsFromGitHub(budget?: RequestBudgetLike): Promise<LocalShow[] | null> {
+async function fetchConfiguredRemoteShows(
+  showsUrl: string,
+  budget?: RequestBudgetLike
+): Promise<LocalShow[] | null> {
   try {
-    const showsUrl = getShowsUrl() || DEFAULT_GITHUB_SHOWS_URL;
     const url = new URL(showsUrl);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash)
       throw new ProviderResponseError();
@@ -93,30 +106,28 @@ async function fetchShowsFromGitHub(budget?: RequestBudgetLike): Promise<LocalSh
 }
 
 export async function loadLocalShows(budget?: RequestBudgetLike): Promise<void> {
+  const state = getShowsState();
   const now = Date.now();
-  if (localShowsLoaded && now - lastShowsFetchTime < SHOWS_REFRESH_INTERVAL_MS) return;
+  if (state.localShowsLoaded && now - state.lastShowsFetchTime < SHOWS_REFRESH_INTERVAL_MS) return;
 
   try {
-    let shows = await fetchShowsFromGitHub(budget);
+    // Bundled data/shows.json is pinned to the image; remote updates require explicit SHOWS_URL opt-in.
+    const configuredUrl = getShowsUrl();
+    let shows = configuredUrl ? await fetchConfiguredRemoteShows(configuredUrl, budget) : null;
     if (budget && Date.now() >= budget.deadlineAt) throw new ProviderResponseError();
 
-    if (!shows || !getShowsUrl()) {
-      const remote = shows;
+    if (!shows) {
       const showsPath = path.join(process.cwd(), "data", "shows.json");
       const fileContent = await fs.readFile(showsPath, "utf-8");
       shows = localShowsSchema.parse(JSON.parse(fileContent));
-      if (remote) {
-        const known = new Set(remote.map((show) => show.tvdbId));
-        shows = [...remote, ...shows.filter((show) => !known.has(show.tvdbId))];
-      }
     }
 
-    localShows = new Map();
-    for (const show of shows!) {
-      localShows.set(show.tvdbId, show);
+    state.localShows = new Map();
+    for (const show of shows) {
+      state.localShows.set(show.tvdbId, show);
     }
-    localShowsLoaded = true;
-    lastShowsFetchTime = now;
+    state.localShowsLoaded = true;
+    state.lastShowsFetchTime = now;
   } catch {
     logger.error("Metadata", "Failed to load local shows catalogue");
     if (budget) throw new ProviderResponseError();
@@ -141,29 +152,30 @@ function localShowMetadata(show: LocalShow): TvdbData {
 }
 
 export function getLocalShow(tvdbId: number): TvdbData | null {
-  const show = localShows.get(tvdbId);
+  const show = getShowsState().localShows.get(tvdbId);
   return show ? localShowMetadata(show) : null;
 }
 
 export async function readBundledLocalShow(tvdbId: number): Promise<TvdbData | null> {
   const loaded = getLocalShow(tvdbId);
   if (loaded) return loaded;
-  if (!bundledLocalShowsCache) {
-    bundledLocalShowsPromise ??= fs
+  const state = getShowsState();
+  if (!state.bundledLocalShowsCache) {
+    state.bundledLocalShowsPromise ??= fs
       .readFile(path.join(process.cwd(), "data", "shows.json"), "utf8")
       .then((file) => {
-        const shows = JSON.parse(file) as LocalShow[];
+        const shows = localShowsSchema.parse(JSON.parse(file));
         const map = new Map(shows.map((item) => [item.tvdbId, item]));
-        bundledLocalShowsCache = map;
+        state.bundledLocalShowsCache = map;
         return map;
       })
       .catch((error) => {
-        bundledLocalShowsPromise = null;
+        state.bundledLocalShowsPromise = null;
         throw error;
       });
-    await bundledLocalShowsPromise;
+    await state.bundledLocalShowsPromise;
   }
-  const show = bundledLocalShowsCache!.get(tvdbId);
+  const show = state.bundledLocalShowsCache!.get(tvdbId);
   return show ? localShowMetadata(show) : null;
 }
 
@@ -207,7 +219,7 @@ export function supplementLocalShow(local: TvdbData | null, provider: TvdbData):
 
 export async function getCatalogueShowIdentities(budget?: RequestBudgetLike) {
   await loadLocalShows(budget);
-  return [...localShows.values()].map((show) => ({
+  return [...getShowsState().localShows.values()].map((show) => ({
     targetId: show.tvdbId,
     names: [...new Set([show.germanName, show.name, ...show.aliases].filter(Boolean))],
     year: show.episodes

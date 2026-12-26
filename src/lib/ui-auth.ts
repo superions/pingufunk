@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { NextRequest } from "next/server";
 import { CredentialConfigurationError, externalCredential } from "./credential-settings";
 import { getPublicUrl } from "./env";
+import { createProcessSingleton } from "./process-singleton";
 
 export const UI_SESSION_COOKIE_NAME = "pingufunk_ui_session";
 export const UI_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -9,9 +10,10 @@ export const UI_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const TOKEN_VERSION = "v1";
 const MAX_CLOCK_SKEW_SECONDS = 60;
 
-// Bounded per-IP login failure tracker to throttle online brute-force attempts.
+// Bounded per-client + global login failure tracker to throttle online brute-force attempts.
 const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_RATE_MAX_FAILURES = 10;
+const LOGIN_GLOBAL_MAX_FAILURES = 30;
 const LOGIN_RATE_MAX_KEYS = 1024;
 
 interface RateEntry {
@@ -19,14 +21,24 @@ interface RateEntry {
   windowStartMs: number;
 }
 
-const loginFailures = new Map<string, RateEntry>();
+interface LoginRateState {
+  perClient: Map<string, RateEntry>;
+  global: RateEntry | null;
+}
+
+function getLoginRateState(): LoginRateState {
+  return createProcessSingleton<LoginRateState>("auth.loginRateLimits", () => ({
+    perClient: new Map<string, RateEntry>(),
+    global: null,
+  }));
+}
 
 export type UiAuthConfig =
   { state: "disabled" } | { state: "misconfigured" } | { state: "enabled"; password: string };
 
 export type UiAuthStatus = "present" | "missing" | "invalid";
 
-function constantTimeEquals(left: string, right: string): boolean {
+export function constantTimeEquals(left: string, right: string): boolean {
   const leftDigest = createHash("sha256").update(left, "utf8").digest();
   const rightDigest = createHash("sha256").update(right, "utf8").digest();
   return timingSafeEqual(leftDigest, rightDigest);
@@ -104,38 +116,51 @@ export function verifyUiSessionToken(
   return constantTimeEquals(providedSignature, expectedSignature);
 }
 
+/**
+ * Determine whether the incoming request is served over HTTPS.
+ * Direct HTTPS URLs and HTTPS `PINGUFUNK_PUBLIC_URL` can never be downgraded by a spoofed
+ * `X-Forwarded-Proto: http` header; proxy headers only upgrade internal HTTP hops.
+ */
 export function isHttpsRequest(request: NextRequest): boolean {
-  const forwardedProto = request.headers
-    .get("x-forwarded-proto")
-    ?.split(",")[0]
-    ?.trim()
-    .toLowerCase();
-  if (forwardedProto === "https") return true;
-  if (forwardedProto === "http") return false;
   if (request.nextUrl.protocol === "https:") return true;
-  const publicUrl = getPublicUrl();
-  return publicUrl?.protocol === "https:";
+  if (getPublicUrl()?.protocol === "https:") return true;
+  const forwarded = request.headers.get("x-forwarded-proto");
+  if (!forwarded) return false;
+  const hops = forwarded
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  return hops[hops.length - 1] === "https";
 }
 
-/** Extract a bounded client identifier for login rate limiting without trusting spoofed long strings. */
+/**
+ * Extract a bounded client identifier for login rate limiting.
+ * Uses the rightmost `X-Forwarded-For` entry (appended by the immediate reverse proxy)
+ * rather than the attacker-controllable leftmost entry.
+ */
 export function loginClientKey(request: NextRequest): string {
-  const raw =
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "local";
+  const xff = request.headers.get("x-forwarded-for");
+  const xffHops = xff
+    ? xff
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean)
+    : [];
+  const raw = xffHops[xffHops.length - 1] || request.headers.get("x-real-ip")?.trim() || "local";
   return raw.slice(0, 128) || "local";
 }
 
 function pruneRateEntries(nowMs: number): void {
-  for (const [key, entry] of loginFailures) {
+  const { perClient } = getLoginRateState();
+  for (const [key, entry] of perClient) {
     if (nowMs - entry.windowStartMs >= LOGIN_RATE_WINDOW_MS) {
-      loginFailures.delete(key);
+      perClient.delete(key);
     }
   }
-  while (loginFailures.size >= LOGIN_RATE_MAX_KEYS) {
-    const oldest = loginFailures.keys().next().value;
+  while (perClient.size >= LOGIN_RATE_MAX_KEYS) {
+    const oldest = perClient.keys().next().value;
     if (!oldest) break;
-    loginFailures.delete(oldest);
+    perClient.delete(oldest);
   }
 }
 
@@ -143,11 +168,24 @@ export function checkLoginRateLimit(
   clientKey: string,
   nowMs = Date.now()
 ): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
-  const entry = loginFailures.get(clientKey);
+  const state = getLoginRateState();
+  if (state.global) {
+    const globalElapsed = nowMs - state.global.windowStartMs;
+    if (globalElapsed >= LOGIN_RATE_WINDOW_MS) {
+      state.global = null;
+    } else if (state.global.count >= LOGIN_GLOBAL_MAX_FAILURES) {
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Math.ceil((LOGIN_RATE_WINDOW_MS - globalElapsed) / 1000)),
+      };
+    }
+  }
+
+  const entry = state.perClient.get(clientKey);
   if (!entry) return { allowed: true };
   const elapsed = nowMs - entry.windowStartMs;
   if (elapsed >= LOGIN_RATE_WINDOW_MS) {
-    loginFailures.delete(clientKey);
+    state.perClient.delete(clientKey);
     return { allowed: true };
   }
   if (entry.count >= LOGIN_RATE_MAX_FAILURES) {
@@ -158,21 +196,32 @@ export function checkLoginRateLimit(
 }
 
 export function recordLoginFailure(clientKey: string, nowMs = Date.now()): void {
-  const existing = loginFailures.get(clientKey);
+  const state = getLoginRateState();
+  if (state.global && nowMs - state.global.windowStartMs < LOGIN_RATE_WINDOW_MS) {
+    state.global.count += 1;
+  } else {
+    state.global = { count: 1, windowStartMs: nowMs };
+  }
+
+  const existing = state.perClient.get(clientKey);
   if (existing && nowMs - existing.windowStartMs < LOGIN_RATE_WINDOW_MS) {
     existing.count += 1;
     return;
   }
   pruneRateEntries(nowMs);
-  loginFailures.set(clientKey, { count: 1, windowStartMs: nowMs });
+  state.perClient.set(clientKey, { count: 1, windowStartMs: nowMs });
 }
 
 export function clearLoginFailures(clientKey: string): void {
-  loginFailures.delete(clientKey);
+  const state = getLoginRateState();
+  state.perClient.delete(clientKey);
+  state.global = null;
 }
 
 export function resetLoginRateLimitsForTest(): void {
-  loginFailures.clear();
+  const state = getLoginRateState();
+  state.perClient.clear();
+  state.global = null;
 }
 
 /** Reject protocol-relative, external, or auth-loop redirect targets after login. */

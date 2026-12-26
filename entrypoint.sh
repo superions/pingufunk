@@ -9,6 +9,9 @@ fail() {
 PUID=${PUID:-1001}
 PGID=${PGID:-1001}
 
+case "$PUID" in ''|*[!0-9]*) fail "Invalid PUID" ;; esac
+case "$PGID" in ''|*[!0-9]*) fail "Invalid PGID" ;; esac
+
 echo "Starting with UID: $PUID, GID: $PGID"
 
 # Get or create group with desired GID
@@ -54,20 +57,20 @@ case "${PINGUFUNK_AUTO_MIGRATE:-0}" in
         ;;
     1|true|TRUE)
         echo "Applying pending database migrations (PINGUFUNK_AUTO_MIGRATE enabled)..."
-        su-exec "$USER_NAME" node /app/scripts/database-auto-migrate.mjs || fail "Automatic database migration failed"
+        su-exec "$PUID:$PGID" node /app/scripts/database-auto-migrate.mjs || fail "Automatic database migration failed"
         ;;
     *)
         fail "Invalid PINGUFUNK_AUTO_MIGRATE configuration"
         ;;
 esac
 
-su-exec "$USER_NAME" node /app/scripts/check-database-schema.mjs || fail "Database schema check failed"
+su-exec "$PUID:$PGID" node /app/scripts/check-database-schema.mjs || fail "Database schema check failed"
 
 if [ "$PINGUFUNK_WRITES_ENABLED" = 1 ]; then
     # Only newly created required directories acquire the execution user's owner.
     # Existing media, adjacent paths and volume permissions remain untouched.
     node /app/scripts/download-directories.mjs prepare "$PUID" "$PGID" || fail "Download directory initialization failed"
-    su-exec "$USER_NAME" node /app/scripts/download-directories.mjs check || fail "Download directories are not writable by the configured execution user"
+    su-exec "$PUID:$PGID" node /app/scripts/download-directories.mjs check || fail "Download directories are not writable by the configured execution user"
 fi
 
-exec su-exec "$USER_NAME" "$@"
+exec su-exec "$PUID:$PGID" "$@"

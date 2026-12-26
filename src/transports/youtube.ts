@@ -45,7 +45,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
         { chunkSize: 10 * 1024 * 1024, pace: paceDownloadBytes }
       );
       if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
-      completedBytes += (await fs.stat(file)).size;
+      completedBytes += (await fs.stat(/*turbopackIgnore: true*/ file)).size;
     }
     const mkvMetadata = context.mkvMetadata
       ? { broadcaster: "YouTube", ...context.mkvMetadata }

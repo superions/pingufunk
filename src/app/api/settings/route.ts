@@ -1,4 +1,3 @@
-import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/protocol/newznab/mediathek";
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
 import { prisma, writeTransaction } from "@/lib/db";
@@ -14,7 +13,12 @@ import {
   isWritableSettingKey,
 } from "@/lib/settings-schema";
 import { clearSettingsCache, getCredentialSetting } from "@/lib/settings";
-import { clearTTLCache, clearMetadataCaches, rulesetsCache } from "@/lib/cache";
+import {
+  clearMetadataCaches,
+  clearSearchSnapshots,
+  clearTTLCache,
+  rulesetsCache,
+} from "@/lib/cache";
 import {
   CREDENTIAL_ENV,
   isCredentialSettingKey,
@@ -70,8 +74,7 @@ function invalidateSettingConsumers(keys: readonly string[]): void {
 
   if (touchesMetadataOrProviders) clearMetadataCaches();
   if (touchesSearchSnapshots) {
-    clearRssPageSnapshots();
-    clearTvSearchPageSnapshots();
+    clearSearchSnapshots();
   }
   if (touchesRulesets) rulesetsCache.clear();
   if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();

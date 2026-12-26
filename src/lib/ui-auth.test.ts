@@ -8,6 +8,8 @@ import {
   clearLoginFailures,
   createUiSessionToken,
   getUiAuthConfig,
+  isHttpsRequest,
+  loginClientKey,
   recordLoginFailure,
   resetLoginRateLimitsForTest,
   sanitizeNextPath,
@@ -24,6 +26,7 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
   afterEach(async () => {
     delete process.env.PINGUFUNK_UI_PASSWORD;
     delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
+    delete process.env.PINGUFUNK_PUBLIC_URL;
     resetLoginRateLimitsForTest();
     while (tempDirs.length > 0) {
       const dir = tempDirs.pop()!;
@@ -140,5 +143,76 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(sanitizeNextPath("https://evil.example")).toBe("/");
     expect(sanitizeNextPath("/login?next=/")).toBe("/");
     expect(sanitizeNextPath("/api/settings")).toBe("/");
+  });
+
+  it("resists leftmost X-Forwarded-For spoofing, enforces a global brute-force cap, and prevents HTTPS downgrade", async () => {
+    const spoofedA = new NextRequest("http://localhost:3000/api/auth/login", {
+      headers: { "x-forwarded-for": "1.1.1.1, 192.168.2.50" },
+    });
+    const spoofedB = new NextRequest("http://localhost:3000/api/auth/login", {
+      headers: { "x-forwarded-for": "2.2.2.2, 192.168.2.50" },
+    });
+    expect(loginClientKey(spoofedA)).toBe("192.168.2.50");
+    expect(loginClientKey(spoofedB)).toBe("192.168.2.50");
+
+    // Global cap blocks distributed spoofing across distinct client keys after 30 failures.
+    const now = 1_800_000_000_000;
+    for (let i = 0; i < 30; i++) {
+      recordLoginFailure(`10.0.0.${i}`, now);
+    }
+    expect(checkLoginRateLimit("10.9.9.9", now + 1000).allowed).toBe(false);
+
+    // Direct HTTPS or HTTPS PINGUFUNK_PUBLIC_URL cannot be downgraded by X-Forwarded-Proto: http.
+    expect(
+      isHttpsRequest(
+        new NextRequest("https://rundfunk.example/api/auth/login", {
+          headers: { "x-forwarded-proto": "http" },
+        })
+      )
+    ).toBe(true);
+    process.env.PINGUFUNK_PUBLIC_URL = "https://rundfunk.example";
+    expect(
+      isHttpsRequest(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          headers: { "x-forwarded-proto": "http" },
+        })
+      )
+    ).toBe(true);
+    delete process.env.PINGUFUNK_PUBLIC_URL;
+    expect(
+      isHttpsRequest(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          headers: { "x-forwarded-proto": "http, https" },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it("emits CSP on every response, HSTS on HTTPS requests, and preserves query strings containing '?'", async () => {
+    const httpRes = await proxy(new NextRequest("http://localhost:3000/"));
+    expect(httpRes.headers.get("content-security-policy")).toContain("default-src 'self'");
+    expect(httpRes.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(httpRes.headers.get("content-security-policy")).not.toContain("'unsafe-eval'");
+    expect(httpRes.headers.get("strict-transport-security")).toBeNull();
+
+    const httpsRes = await proxy(
+      new NextRequest("https://rundfunk.example/", {
+        headers: { "x-forwarded-proto": "https" },
+      })
+    );
+    expect(httpsRes.headers.get("strict-transport-security")).toContain("max-age=31536000");
+
+    process.env.PINGUFUNK_UI_PASSWORD = "pw-query-test";
+    const token = createUiSessionToken("pw-query-test");
+    const loginRedirect = await proxy(
+      new NextRequest(
+        `http://localhost:3000/login?next=${encodeURIComponent("/search?q=was?jetzt&a=1")}`,
+        { headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token}` } }
+      )
+    );
+    expect(loginRedirect.status).toBe(307);
+    expect(loginRedirect.headers.get("location")).toBe(
+      "http://localhost:3000/search?q=was?jetzt&a=1"
+    );
   });
 });

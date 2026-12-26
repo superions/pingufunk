@@ -1,5 +1,5 @@
 import { LRUCache } from "lru-cache";
-import { cacheContextEpoch } from "@/lib/cache";
+import { cacheContextEpoch, registerSearchSnapshotClearHook } from "@/lib/cache";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
@@ -57,6 +57,7 @@ export function clearRssPageSnapshots(): void {
 
 onCatalogueSynced(() => clearRssPageSnapshots());
 onInventorySynced(() => clearRssPageSnapshots());
+registerSearchSnapshotClearHook(clearRssPageSnapshots);
 
 function getRssSnapshot(mode: "tv" | "movie" | "mixed", offset: number): NewznabItem[] | null {
   // Always compute fresh items on page 0 so each new RSS poll reflects current state;

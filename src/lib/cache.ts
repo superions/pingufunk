@@ -71,6 +71,7 @@ class DynamicTTLCache<T> {
 interface CacheProcessState {
   databaseIdentity: string | null;
   extraClearHooks: Set<() => void>;
+  searchSnapshotClearHooks: Set<() => void>;
   cachedMetadataTTL: number | null;
   lastTTLFetch: number;
   tvdbCache: DynamicTTLCache<TvdbData | TmdbMovieData>;
@@ -83,6 +84,7 @@ interface CacheProcessState {
 const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
   databaseIdentity: getDatabaseCacheScope(),
   extraClearHooks: new Set<() => void>(),
+  searchSnapshotClearHooks: new Set<() => void>(),
   cachedMetadataTTL: null,
   lastTTLFetch: 0,
   tvdbCache: new DynamicTTLCache<TvdbData | TmdbMovieData>(1000, getMetadataTTL),
@@ -110,6 +112,17 @@ function syncCacheDatabaseIdentity(): void {
 /** Allow upper layers (e.g. Pillar 3 source enrichment) to clear their memory cache without reverse imports in `src/lib/`. */
 export function registerCacheClearHook(hook: () => void): void {
   cacheState.extraClearHooks.add(hook);
+}
+
+/** Register short-lived search/RSS pagination snapshot clear hooks without pulling Pillar 4 protocol graphs into `/api/settings`. */
+export function registerSearchSnapshotClearHook(hook: () => void): void {
+  cacheState.searchSnapshotClearHooks.add(hook);
+}
+
+export function clearSearchSnapshots(): void {
+  for (const hook of cacheState.searchSnapshotClearHooks) {
+    hook();
+  }
 }
 
 async function fetchTTLSettings(): Promise<{ metadataTTL: number }> {

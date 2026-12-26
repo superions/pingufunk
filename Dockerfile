@@ -59,6 +59,7 @@ RUN mkdir -p /app/standalone-out && \
       echo "Files in subdirectory" && \
       cd /app/.next/standalone/*/ && tar cf - . | tar xf - -C /app/standalone-out/; \
     fi && \
+    rm -rf /app/standalone-out/src /app/standalone-out/tests /app/standalone-out/docker /app/standalone-out/downloads && \
     ls -la /app/standalone-out/
 
 # Stage 3: Runner
@@ -98,7 +99,8 @@ RUN case "$(apk --print-arch)" in \
     && checksum=$(node -p 'require("/tmp/ytdlp-release.json").sha256[process.argv[1]]' "$asset") \
     && curl -fL "https://github.com/yt-dlp/yt-dlp/releases/download/${version}/${asset}" -o /usr/local/bin/yt-dlp \
     && echo "$checksum  /usr/local/bin/yt-dlp" | sha256sum -c - \
-    && chmod +x /usr/local/bin/yt-dlp
+    && chmod +x /usr/local/bin/yt-dlp \
+    && rm -f /tmp/ytdlp-release.json
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1

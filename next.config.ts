@@ -19,6 +19,30 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/*": ["./generated/sqlite/**/*", "./generated/postgresql/**/*"],
   },
+  outputFileTracingExcludes: {
+    "*": [
+      "src/**",
+      "downloads/**",
+      "coverage/**",
+      "tests/**",
+      "test-matrix/**",
+      "docs/**",
+      "todo/**",
+      "artwork/**",
+      "assets/**",
+      "docker/**",
+      "output/**",
+      ".git/**",
+      ".yarn/**",
+      "*.md",
+      "*.tsbuildinfo",
+      "yarn.lock",
+      "knip.json",
+      "vitest.config.mts",
+      "Dockerfile*",
+      "docker-compose*.yml",
+    ],
+  },
   async headers() {
     return [
       {

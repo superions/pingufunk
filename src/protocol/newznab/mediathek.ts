@@ -4,11 +4,7 @@ export {
   fetchMovieSearchForRssSync,
   fetchMixedSearchForRssSync,
 } from "./rss-sync";
-export {
-  clearTvSearchPageSnapshots,
-  fetchSearchResultsById,
-  fetchSearchResultsByString,
-} from "./tv-search-orchestrator";
+export { fetchSearchResultsById, fetchSearchResultsByString } from "./tv-search-orchestrator";
 export {
   fetchMixedSearchByQuery,
   fetchMovieSearchResults,

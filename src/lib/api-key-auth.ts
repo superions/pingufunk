@@ -1,18 +1,12 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { CredentialConfigurationError, credentialOverride } from "./credential-settings";
 import { registerRuntimeSecret } from "./logger";
 import { getCredentialSetting } from "./settings";
+import { constantTimeEquals } from "./ui-auth";
 
 export type ApiKeyCheckResult =
   | { ok: true; configured: boolean; queryApiKey?: string }
   | { ok: false; reason: "unauthorized" | "misconfigured" };
-
-function constantTimeEquals(left: string, right: string): boolean {
-  const leftDigest = createHash("sha256").update(left, "utf8").digest();
-  const rightDigest = createHash("sha256").update(right, "utf8").digest();
-  return timingSafeEqual(leftDigest, rightDigest);
-}
 
 /**
  * Shared optional API-key guard for Newznab and SABnzbd endpoints.

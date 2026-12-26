@@ -1,5 +1,5 @@
 import { LRUCache } from "lru-cache";
-import { cacheContextEpoch } from "@/lib/cache";
+import { cacheContextEpoch, registerSearchSnapshotClearHook } from "@/lib/cache";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
@@ -74,6 +74,7 @@ export function clearTvSearchPageSnapshots(): void {
 
 onCatalogueSynced(() => clearTvSearchPageSnapshots());
 onInventorySynced(() => clearTvSearchPageSnapshots());
+registerSearchSnapshotClearHook(clearTvSearchPageSnapshots);
 
 function getTvSearchSnapshot(key: string, offset: number): NewznabItem[] | null {
   if (offset <= 0) return null;

@@ -295,7 +295,7 @@ export async function processOwnedDownload(
       assertNotCancelled();
 
       // Every backend converges on the same owned move and completion path.
-      const finalPath = path.join(completeJobDir, filename + extension);
+      const finalPath = path.join(/*turbopackIgnore: true*/ completeJobDir, filename + extension);
       lease.checkTransfer();
       await moveIntoJobDir(
         stagedPath,
@@ -313,7 +313,7 @@ export async function processOwnedDownload(
         )) {
           await moveIntoJobDir(
             track.path,
-            path.join(completeJobDir, sidecarName),
+            path.join(/*turbopackIgnore: true*/ completeJobDir, sidecarName),
             tempJobDir,
             downloadBasePath,
             categoryDir,

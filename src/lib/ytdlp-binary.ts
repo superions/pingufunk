@@ -9,7 +9,7 @@ import { writesEnabled } from "@/lib/write-gate";
 
 const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
-const YTDLP_DIR = path.join(APP_DIR, "ytdlp");
+const YTDLP_DIR = path.join(/*turbopackIgnore: true*/ APP_DIR, "ytdlp");
 const YTDLP_PATH = path.join(YTDLP_DIR, isWindows ? "yt-dlp.exe" : "yt-dlp");
 
 function releaseAsset(): keyof typeof release.sha256 {
@@ -110,7 +110,7 @@ export async function testYtdlp(): Promise<{ success: boolean; version?: string;
   const ytdlpPath = await getConfiguredYtdlpPath();
 
   return new Promise((resolve) => {
-    const proc = spawn(ytdlpPath, ["--version"]);
+    const proc = spawn(/*turbopackIgnore: true*/ ytdlpPath, ["--version"]);
 
     let stdout = "";
 
@@ -151,7 +151,13 @@ export async function testProxy(
 
   return new Promise((resolve) => {
     let resolved = false;
-    const proc = spawn(ytdlpPath, ["--proxy", proxyUrl, "--simulate", "--no-warnings", testUrl]);
+    const proc = spawn(/*turbopackIgnore: true*/ ytdlpPath, [
+      "--proxy",
+      proxyUrl,
+      "--simulate",
+      "--no-warnings",
+      testUrl,
+    ]);
 
     const timeout = setTimeout(() => {
       if (resolved) return;

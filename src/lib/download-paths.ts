@@ -33,7 +33,7 @@ export async function getDownloadBasePath(): Promise<string> {
   return (
     (await getSetting("download.path")) ||
     getDownloadFolderPathEnv() ||
-    path.join(process.cwd(), "downloads")
+    path.join(/*turbopackIgnore: true*/ process.cwd(), "downloads")
   );
 }
 

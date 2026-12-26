@@ -16,7 +16,7 @@ export type { SecondaryAudioInput };
 
 const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
-const FFMPEG_DIR = path.join(APP_DIR, "ffmpeg");
+const FFMPEG_DIR = path.join(/*turbopackIgnore: true*/ APP_DIR, "ffmpeg");
 const FFMPEG_PATH = path.join(FFMPEG_DIR, isWindows ? "ffmpeg.exe" : "ffmpeg");
 
 export function getFfmpegPath(): string {
@@ -63,7 +63,7 @@ export async function correctGermanAudioTag(
   bounded.throwIfAborted();
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
-      ffmpegPath,
+      /*turbopackIgnore: true*/ ffmpegPath,
       [
         "-nostdin",
         "-v",
@@ -127,7 +127,7 @@ export async function convertMp4ToMkv(
     const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata, secondaryAudio);
 
     logger.info("FFmpeg", `Starting conversion: ${mp4Path} -> ${mkvPath}`);
-    const proc = spawn(getFfmpegPath(), args, {
+    const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
@@ -205,7 +205,7 @@ export async function muxSubtitlesIntoMkv(
       return;
     }
     const args = buildMuxSubtitlesIntoMkvArgs(inputMkvPath, outputMkvPath, subtitles, mkvMetadata);
-    const proc = spawn(getFfmpegPath(), args, {
+    const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
@@ -264,7 +264,7 @@ export async function mergeVideoAudio(
     );
 
     logger.info("FFmpeg", `Muxing video+audio: ${videoPath} + ${audioPath} -> ${outputPath}`);
-    const proc = spawn(ffmpegPath, args, {
+    const proc = spawn(/*turbopackIgnore: true*/ ffmpegPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
     });
