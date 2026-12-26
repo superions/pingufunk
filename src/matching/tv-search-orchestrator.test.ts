@@ -113,6 +113,10 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
   beforeEach(() => {
     vi.clearAllMocks();
     clearTvSearchPageSnapshots();
+    mocks.getAllTopics.mockReturnValue([]);
+    mocks.getRulesetsForTopic.mockReturnValue([]);
+    mocks.getRulesetsForTopicAndTvdbId.mockReturnValue([]);
+    mocks.getOrGenerateRulesetForShow.mockResolvedValue(null);
     mocks.enrichTvMatches.mockImplementation(async (matches) => matches);
     mocks.enrichTvCandidates.mockImplementation(async (items) => items);
   });
@@ -157,6 +161,163 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
         tatortShow
       )
     ).toBe(true);
+    // S3.1: Verified rule topics allow neutral candidates under that topic while still blocking unrelated topics
+    expect(
+      matchesUnknownTvCandidate(
+        makeItem({ topic: "Maria Wern, Kripo Gotland", title: "Unnummerierte Folge" }),
+        { query: null, tvdbId: 83172, season: "10", episode: null },
+        { ...tatortShow, id: 83172, name: "Maria Wern", germanName: "Maria Wern" },
+        ["Maria Wern, Kripo Gotland"]
+      )
+    ).toBe(true);
+  });
+
+  it("enforces Stage-3 runtime guard on manual SeasonAndEpisodeNumber rulesets (S3.1)", async () => {
+    const { applyRulesetFilters } = await import("./series-rulesets");
+    const mariaWernShow: TvdbData = {
+      id: 83172,
+      name: "Maria Wern",
+      germanName: "Maria Wern",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["8:1", "10:1", "10:2", "10:3", "10:4"],
+      episodes: [
+        {
+          seasonNumber: 8,
+          episodeNumber: 1,
+          name: "Old Two-Parter",
+          aired: new Date("2021-01-01T18:00:00Z"),
+          runtime: 44,
+          metadataSource: "sonarr",
+        },
+        {
+          seasonNumber: 10,
+          episodeNumber: 1,
+          name: "English Ep 1",
+          aired: new Date("2026-09-01T18:00:00Z"),
+          runtime: 87,
+          metadataSource: "sonarr",
+        },
+        {
+          seasonNumber: 10,
+          episodeNumber: 2,
+          name: "English Ep 2",
+          aired: new Date("2026-09-08T18:00:00Z"),
+          runtime: 87,
+          metadataSource: "sonarr",
+        },
+        {
+          seasonNumber: 10,
+          episodeNumber: 3,
+          name: "English Ep 3",
+          aired: new Date("2026-09-15T18:00:00Z"),
+          runtime: null,
+          metadataSource: "sonarr",
+        },
+        {
+          seasonNumber: 10,
+          episodeNumber: 4,
+          name: "English Ep 4",
+          aired: new Date("2026-09-22T18:00:00Z"),
+          runtime: 0,
+          metadataSource: "sonarr",
+        },
+      ],
+    };
+    const manualRuleset = {
+      id: 999,
+      mediaId: 83172,
+      topic: "Maria Wern, Kripo Gotland",
+      priority: 1,
+      filters: "[]",
+      titleRegexRules: "[]",
+      seasonRegex: String.raw`\(S(\d{1,4})/E\d{1,4}\)`,
+      episodeRegex: String.raw`\(S\d{1,4}/E(\d{1,4})\)`,
+      matchingStrategy: "SeasonAndEpisodeNumber" as const,
+      media: {
+        media_id: 83172,
+        media_name: "Maria Wern",
+        media_type: "tv",
+        media_tvdbId: 83172,
+        media_tmdbId: 33804,
+        media_imdbId: null,
+      },
+    };
+    mocks.getAllTopics.mockReturnValue(["Maria Wern, Kripo Gotland"]);
+    mocks.getRulesetsForTopic.mockReturnValue([manualRuleset] as never);
+    mocks.getRulesetsForTopicAndTvdbId.mockReturnValue([manualRuleset] as never);
+
+    // Call applyRulesetFilters WITHOUT ruleTopics (forcing Stage-3 ruleset path) as well as WITH
+    // ruleTopics (testing both Stage-2 and Stage-3 duration enforcement).
+    const candidates: ApiResultItem[] = [
+      makeItem({
+        topic: "Maria Wern, Kripo Gotland",
+        title: "Blutsbande (S10/E01)",
+        duration: 87 * 60,
+        url_video: "https://cdn.example.invalid/mw-s10e01.mp4",
+      }),
+      makeItem({
+        topic: "Maria Wern, Kripo Gotland",
+        title: "Folge Zwei (S10/E02)",
+        duration: 88 * 60,
+        url_video: "https://cdn.example.invalid/mw-s10e02.mp4",
+      }),
+      makeItem({
+        topic: "Maria Wern, Kripo Gotland",
+        title: "Folge Drei (S10/E03)",
+        duration: 88 * 60,
+        url_video: "https://cdn.example.invalid/mw-s10e03.mp4",
+      }),
+      makeItem({
+        topic: "Maria Wern, Kripo Gotland",
+        title: "Folge Vier (S10/E04)",
+        duration: 87 * 60,
+        url_video: "https://cdn.example.invalid/mw-s10e04.mp4",
+      }),
+      // 88m feature film claiming S08/E01 (44m episode) -> MUST be rejected in Stage 2 AND Stage 3!
+      makeItem({
+        topic: "Maria Wern, Kripo Gotland",
+        title: "Spielfilm-Cut (S08/E01)",
+        duration: 88 * 60,
+        url_video: "https://cdn.example.invalid/mw-s08e01-bad.mp4",
+      }),
+      // 44m half-length clip claiming S10/E03 (inferred 87m season) -> MUST be rejected in Stage 2 AND Stage 3!
+      makeItem({
+        topic: "Maria Wern, Kripo Gotland",
+        title: "Kurzfassung (S10/E03)",
+        duration: 44 * 60,
+        url_video: "https://cdn.example.invalid/mw-s10e03-short.mp4",
+      }),
+    ];
+
+    const stage3Only = await applyRulesetFilters(
+      candidates,
+      mariaWernShow,
+      true,
+      83172,
+      new HttpRequestBudget(8),
+      []
+    );
+    expect(
+      stage3Only.matchedEpisodes.map(
+        (m) =>
+          `S${String(m.episode.seasonNumber).padStart(2, "0")}E${String(m.episode.episodeNumber).padStart(2, "0")}`
+      )
+    ).toEqual(["S10E01", "S10E02", "S10E03", "S10E04"]);
+
+    const withStage2RuleTopics = await applyRulesetFilters(
+      candidates,
+      mariaWernShow,
+      true,
+      83172,
+      new HttpRequestBudget(8),
+      ["Maria Wern, Kripo Gotland"]
+    );
+    expect(
+      withStage2RuleTopics.matchedEpisodes.map(
+        (m) =>
+          `S${String(m.episode.seasonNumber).padStart(2, "0")}E${String(m.episode.episodeNumber).padStart(2, "0")}`
+      )
+    ).toEqual(["S10E01", "S10E02", "S10E03", "S10E04"]);
   });
 
   it("filters contradicting years and short extras/clips from season neutral candidates while preserving mistitled full-length episodes", async () => {

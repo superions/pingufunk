@@ -104,14 +104,15 @@ export function matchesGenericSearchContext(
 export function matchesUnknownTvCandidate(
   item: ApiResultItem,
   context: TvSearchContext,
-  show?: TvdbData
+  show?: TvdbData,
+  ruleTopics: readonly string[] = []
 ): boolean {
   if (getDailyDateKey(context) !== undefined) return false;
   const parsed = parseEpisodeFromTitle(item.title);
   if (parsed.episodes.length > 0) return false;
   const names = show
-    ? [show.name, show.germanName, ...show.aliases.map((alias) => alias.name)]
-    : [context.query];
+    ? [show.name, show.germanName, ...show.aliases.map((alias) => alias.name), ...ruleTopics]
+    : [context.query, ...ruleTopics];
   const norm = (value: string) =>
     value.normalize("NFKC").toLocaleLowerCase("de-DE").replace(/\s+/g, " ").trim();
   const topic = norm(item.topic);

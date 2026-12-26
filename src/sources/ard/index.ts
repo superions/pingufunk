@@ -32,7 +32,8 @@ import {
   type ArdEdition,
 } from "./media";
 import { resolveArdHls, type ArdHlsResolution } from "./hls";
-import { ardVideoId, getArdSource, type ArdMedia } from "./page-gateway";
+import { buildArdExpandedSlotItem, selectLiveArdRenditions } from "./live-fallback";
+import { ardVideoId, fetchArdSourceResult, type ArdMedia } from "./page-gateway";
 
 export {
   ardEdition,
@@ -232,12 +233,32 @@ export const ardSource: SourceModule = {
     const id = ardVideoId(item.url_website);
     if (!id) return null;
     const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
-    const source = await getArdSource(id, budget, ctx.signal);
-    if (!source) return null;
+    const sourceResult = await fetchArdSourceResult(id, budget, ctx.signal);
+    if (sourceResult.status === "unavailable") {
+      return {
+        sourceModule: "ard",
+        audioLanguage: null,
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "unavailable",
+      };
+    }
+    if (sourceResult.status !== "ok") return null;
+    const source = sourceResult.data;
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
+    const matchedSlotUrls = urls.filter(
+      (url) => matchArdMediaEntries(source.media, url).length > 0
+    );
+    const liveFallback =
+      matchedSlotUrls.length === 0
+        ? (selectLiveArdRenditions(source.media, item)[0] ?? null)
+        : null;
     const primaryUrl =
+      liveFallback?.liveUrl ??
       urls.find((url) => ardEdition(source.media, url) !== null) ??
-      urls.find((url) => matchArdMediaEntries(source.media, url).length > 0) ??
+      matchedSlotUrls[0] ??
       urls[0];
     if (!primaryUrl) return null;
 
@@ -255,8 +276,11 @@ export const ardSource: SourceModule = {
       budget,
       ctx.signal
     );
+    const effectiveOriginalVersion =
+      slot.originalVersion ||
+      (liveFallback?.catalogueEdition === "original_version" && slot.audioLanguage !== "de");
 
-    const videoDimensions = urls
+    const videoDimensions = (liveFallback ? [liveFallback.liveUrl] : urls)
       .map((url) => {
         const dim = ardDimensions(source.media, url);
         return dim ? { url, ...dim } : null;
@@ -267,12 +291,9 @@ export const ardSource: SourceModule = {
     }
     const primaryDim = videoDimensions.find((d) => d.url === primaryUrl) ?? videoDimensions[0];
 
-    const matchedSlotUrls = urls.filter(
-      (url) => matchArdMediaEntries(source.media, url).length > 0
-    );
     const effectiveAvailability = buildEffectiveArdAvailability(
       source.availability,
-      matchedSlotUrls
+      liveFallback ? [liveFallback.liveUrl] : matchedSlotUrls
     );
 
     const extraPayload: Record<string, unknown> = {};
@@ -287,7 +308,7 @@ export const ardSource: SourceModule = {
       ...(slot.subtitleLanguages.length > 0 ? { subtitleLanguages: slot.subtitleLanguages } : {}),
       ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
       ...(slot.audioTracks.length > 0 ? { audioTracks: slot.audioTracks } : {}),
-      originalVersion: slot.originalVersion,
+      originalVersion: effectiveOriginalVersion,
       audioDescription: slot.audioDescription,
       signLanguage: slot.signLanguage,
       clearSpeech: slot.clearSpeech,
@@ -296,6 +317,7 @@ export const ardSource: SourceModule = {
       videoDimensions,
       availableUntil: source.availableUntil,
       sourceAvailability: effectiveAvailability,
+      ...(liveFallback ? { resolvedUrl: liveFallback.liveUrl } : {}),
       ...(slot.audioEvidence ? { sourceAudioEvidence: slot.audioEvidence } : {}),
       ...(Object.keys(extraPayload).length > 0 ? { extraJson: JSON.stringify(extraPayload) } : {}),
       status: "ok",
@@ -311,8 +333,10 @@ export const ardSource: SourceModule = {
     const isSupportedSlot = (url: string) => isArdProgressiveMp4(url) || isArdHlsUrl(url);
     if (!slots.some((slot) => item[slot] && isSupportedSlot(item[slot]))) return null;
     const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
-    const source = await getArdSource(id, budget, ctx.signal);
-    if (!source) return null;
+    const sourceResult = await fetchArdSourceResult(id, budget, ctx.signal);
+    if (sourceResult.status === "unavailable") return [];
+    if (sourceResult.status !== "ok") return null;
+    const source = sourceResult.data;
 
     const subtitleTracks = mergeArdSubtitleTracks(
       source.subtitleTracks,
@@ -321,11 +345,12 @@ export const ardSource: SourceModule = {
     const ovAudioTrack = extractArdOriginalAudioTrack(source.media);
     const output: ApiResultItem[] = [];
     const conflictFallbacks: ApiResultItem[] = [];
-    for (const slot of slots) {
-      const url = item[slot];
-      if (!url || !isSupportedSlot(url)) continue;
-      if (!matchArdMediaEntries(source.media, url).length) continue;
 
+    const buildExpandedItem = async (
+      slot: (typeof slots)[number],
+      url: string,
+      opts?: { resolvedFromUrl?: string; forceOriginalVersion?: boolean }
+    ) => {
       const resolved = await resolveArdSlotFacts(
         id,
         source.media,
@@ -335,53 +360,37 @@ export const ardSource: SourceModule = {
         budget,
         ctx.signal
       );
-      const slotBase: ApiResultItem = {
-        ...item,
-        url_video_hd: slot === "url_video_hd" ? url : "",
-        url_video: slot === "url_video" ? url : "",
-        url_video_low: slot === "url_video_low" ? url : "",
-        sourceAvailability: buildEffectiveArdAvailability(source.availability, [url], true),
-      };
-      if (!resolved.hasEditionInfo && !resolved.effectiveDim && !resolved.bandwidthBps) {
-        // Keep matched Page-Gateway conflicts fail-closed without falling through to generic MP4 probing.
-        if (resolved.classified.status === "conflict") conflictFallbacks.push(slotBase);
-        continue;
-      }
+      const built = buildArdExpandedSlotItem(
+        item,
+        slot,
+        url,
+        source.availability,
+        resolved,
+        subtitleTracks,
+        opts
+      );
+      if (built.expanded) output.push(built.expanded);
+      else if (built.conflict) conflictFallbacks.push(built.conflict);
+    };
 
-      output.push({
-        ...slotBase,
-        ...(resolved.hasEditionInfo
-          ? {
-              ...(resolved.audioLanguage !== null ? { audioLanguage: resolved.audioLanguage } : {}),
-              // Omit undeclared false track-kind flags so title-based AD/Clear-Speech/OV detection
-              // in classifyLanguageEdition stays active (matching warm DB hydration).
-              ...(resolved.hasDeclaredOriginalVersion || resolved.originalVersion
-                ? { originalVersion: resolved.originalVersion }
-                : {}),
-              ...(resolved.hasDeclaredTrackKind || resolved.audioDescription
-                ? { audioDescription: resolved.audioDescription }
-                : {}),
-              ...(resolved.signLanguage ? { signLanguage: true } : {}),
-              ...(resolved.hasDeclaredTrackKind || resolved.clearSpeech
-                ? { clearSpeech: resolved.clearSpeech }
-                : {}),
-              ...(resolved.audioEvidence ? { sourceAudioEvidence: resolved.audioEvidence } : {}),
-            }
-          : {}),
-        ...(resolved.effectiveDim
-          ? { sourceVideoDimensions: [{ url, ...resolved.effectiveDim }] }
-          : {}),
-        ...(resolved.bandwidthBps ? { bandwidthBps: resolved.bandwidthBps } : {}),
-        ...(resolved.subtitleLanguages[0]
-          ? { subtitleLanguage: resolved.subtitleLanguages[0] }
-          : {}),
-        ...(resolved.subtitleLanguages.length > 0
-          ? { subtitleLanguages: resolved.subtitleLanguages }
-          : {}),
-        ...(subtitleTracks.length > 0 ? { sourceSubtitleTracks: subtitleTracks } : {}),
-        ...(resolved.audioTracks.length > 0 ? { sourceAudioTracks: resolved.audioTracks } : {}),
-      });
+    let matchedAnySlot = false;
+    for (const slot of slots) {
+      const url = item[slot];
+      if (!url || !isSupportedSlot(url)) continue;
+      if (!matchArdMediaEntries(source.media, url).length) continue;
+      matchedAnySlot = true;
+      await buildExpandedItem(slot, url);
     }
+
+    if (!matchedAnySlot && output.length === 0 && conflictFallbacks.length === 0) {
+      for (const candidate of selectLiveArdRenditions(source.media, item)) {
+        await buildExpandedItem(candidate.slot, candidate.liveUrl, {
+          resolvedFromUrl: candidate.staleSlotUrl,
+          forceOriginalVersion: candidate.catalogueEdition === "original_version",
+        });
+      }
+    }
+
     return output.length ? output : conflictFallbacks.length ? conflictFallbacks : null;
   },
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {

@@ -91,8 +91,8 @@ export function RulesetEditorDialog({
     setShowName(source?.showName ?? "");
     setGermanName(initial?.germanName ?? "");
     setMatchingStrategy(normalizeInitialStrategy(initial?.matchingStrategy));
-    setSeasonRegex(initial?.seasonRegex ?? "");
-    setEpisodeRegex(initial?.episodeRegex ?? "");
+    setSeasonRegex(initial ? (initial.seasonRegex ?? "") : (draft?.seasonRegex ?? ""));
+    setEpisodeRegex(initial ? (initial.episodeRegex ?? "") : (draft?.episodeRegex ?? ""));
     setFilters(initial ? initial.filters || "[]" : (draft?.filtersJson ?? "[]"));
     setTitleRegexRules(initial?.titleRegexRules || "[]");
     setFormError(null);

@@ -1,21 +1,34 @@
-import { resolutionBucket } from "@/lib/rendition-quality";
+import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import { getCatalogueStore } from "@/catalogue/store";
 import {
   catalogueEntryToApiItem,
   normalizeCatalogueText,
   type CatalogueStore,
 } from "@/catalogue/types";
-import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
+import { getStoredEnrichments } from "@/sources/enrichment-store";
 import { youtubeSearchAdapter } from "@/orchestration/youtube/search";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
 import type { ApiResultItem } from "@/types";
 import {
+  buildSeriesAvailabilitySearchTerms,
+  buildSourceBadges,
+  EXPIRING_SOON_DAYS,
+  isWithinDays,
+  loadBatchedSeriesAvailabilityContext,
+  primaryItemUrl,
+} from "./availability-context";
+import {
   buildMatchExplainHref,
   computeSeriesEpisodeAvailability,
+  deriveSeriesAvailabilitySummary,
+  type MatchBlockReason,
+  type SeriesAvailabilityStatus,
   type WantedEpisodeAvailability,
+  type WantedEpisodeInput,
 } from "./episode-availability";
 
-export type { WantedEpisodeAvailability };
+export type { MatchBlockReason, SeriesAvailabilityStatus, WantedEpisodeAvailability };
 
 export interface SourceAvailabilityBadge {
   source: string;
@@ -40,7 +53,8 @@ export interface WantedSeriesAvailability {
     airDate: string | null;
   }>;
   episodes: WantedEpisodeAvailability[];
-  status: "available" | "ad_or_ov_only" | "not_found";
+  status: SeriesAvailabilityStatus;
+  blockReason?: MatchBlockReason;
   earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
@@ -76,118 +90,6 @@ export interface InventoryAvailabilityResponse {
   };
 }
 
-function primaryUrl(item: ApiResultItem): string {
-  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
-}
-
-function sourceDisplayName(channel: string, sourceModule?: string): string {
-  if (sourceModule === "youtube") return "YouTube";
-  if (sourceModule === "arte" || /^arte/i.test(channel)) return "ARTE";
-  if (sourceModule === "srf" || /^srf/i.test(channel)) return "SRF";
-  if (sourceModule === "orf" || /^orf/i.test(channel)) return channel || "ORF";
-  if (sourceModule === "zdf") return channel || "ZDF";
-  if (sourceModule === "ard") return channel || "ARD";
-  return channel || "Mediathek";
-}
-
-const EXPIRING_SOON_DAYS = 7;
-const MS_PER_DAY = 86_400_000;
-
-function futureIsoOrNull(date: Date | null | undefined, nowMs: number): string | null {
-  if (!date) return null;
-  const time = date.getTime();
-  if (!Number.isFinite(time) || time <= nowMs) return null;
-  return date.toISOString();
-}
-
-function earliestIso(a: string | null, b: string | null): string | null {
-  if (!a) return b;
-  if (!b) return a;
-  return Date.parse(a) <= Date.parse(b) ? a : b;
-}
-
-function isWithinDays(iso: string | null, nowMs: number, days: number): boolean {
-  if (!iso) return false;
-  const ts = Date.parse(iso);
-  return Number.isFinite(ts) && ts > nowMs && ts <= nowMs + days * MS_PER_DAY;
-}
-
-function buildSourceBadges(
-  items: ApiResultItem[],
-  enrichmentMap: Awaited<ReturnType<typeof getStoredEnrichments>>,
-  nowMs: number
-): {
-  status: "available" | "ad_or_ov_only" | "not_found";
-  badges: SourceAvailabilityBadge[];
-  earliestAvailableUntil: string | null;
-} {
-  if (items.length === 0) {
-    return { status: "not_found", badges: [], earliestAvailableUntil: null };
-  }
-  const bySource = new Map<string, SourceAvailabilityBadge>();
-  let hasStandardAvailable = false;
-  let earliestAvailableUntil: string | null = null;
-
-  for (const item of items) {
-    const url = primaryUrl(item);
-    const hash = url ? urlIdentityHash(url) : "";
-    const enriched = hash ? enrichmentMap.get(hash) : undefined;
-    const isYoutube = item.sourceProviderId === "youtube";
-    const sourceModule = isYoutube ? "youtube" : (enriched?.sourceModule ?? "generic");
-    const source = sourceDisplayName(item.channel, sourceModule);
-    const resolution =
-      enriched?.width && enriched?.height
-        ? resolutionBucket(enriched.width, enriched.height)
-        : null;
-    const resLabel = resolution && resolution !== "UNKNOWN" ? resolution : null;
-    const audioLanguage = enriched?.audioLanguage ?? item.audioLanguage ?? null;
-    const isAdOrOvOnly = Boolean(
-      enriched &&
-      (enriched.audioDescription ||
-        enriched.signLanguage ||
-        (enriched.originalVersion && audioLanguage !== "de"))
-    );
-    const availableUntil = futureIsoOrNull(enriched?.availableUntil, nowMs);
-    earliestAvailableUntil = earliestIso(earliestAvailableUntil, availableUntil);
-    if (!isAdOrOvOnly) hasStandardAvailable = true;
-
-    const parts = [source];
-    if (resLabel) parts.push(resLabel);
-    if (isAdOrOvOnly) {
-      parts.push(
-        enriched?.audioDescription ? "nur AD" : enriched?.signLanguage ? "nur DGS" : "nur OV"
-      );
-    } else if (audioLanguage) {
-      parts.push(audioLanguage.toUpperCase());
-    }
-    const label = parts.join(" ");
-    const key = `${source}:${isAdOrOvOnly ? "alt" : "std"}`;
-    const existing = bySource.get(key);
-    // Prefer higher resolution or enriched entries for the same broadcaster, retaining earliest expiry.
-    if (!existing || (!existing.resolution && resLabel)) {
-      bySource.set(key, {
-        source,
-        sourceModule,
-        resolution: resLabel,
-        audioLanguage,
-        adOrOvOnly: isAdOrOvOnly,
-        availableUntil: earliestIso(existing?.availableUntil ?? null, availableUntil),
-        label,
-        url,
-      });
-    } else if (availableUntil) {
-      existing.availableUntil = earliestIso(existing.availableUntil, availableUntil);
-    }
-  }
-
-  const badges = [...bySource.values()];
-  return {
-    status: hasStandardAvailable ? "available" : "ad_or_ov_only",
-    badges,
-    earliestAvailableUntil,
-  };
-}
-
 /**
  * Derive per-source availability purely from ArrInventory (Säule 2) × CatalogueStore + YouTube (Säule 3b)
  * × SourceEnrichment (Säule 3a). Never stores or mutates an independent ownership state.
@@ -211,32 +113,27 @@ export async function computeInventoryAvailability(options?: {
       : undefined;
   const nowMs = (options?.now ?? new Date()).getTime();
 
-  const [catalogueStatus, wantedEpisodes, wantedMovies, youtubeItems] = await Promise.all([
-    store.status().catch(() => ({ itemCount: 0 })),
-    typeFilter === "movies" ? Promise.resolve([]) : listWantedArrEpisodes(),
-    typeFilter === "series"
-      ? Promise.resolve([])
-      : listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
-    youtubeSearchAdapter
-      .searchWindow([], 500, { deferLanguageSelection: true }, true)
-      .then((res) => res.items)
-      .catch(() => [] as ApiResultItem[]),
-  ]);
+  const [catalogueStatus, wantedEpisodes, wantedMovies, youtubeItems, minDuration, rawTolerance] =
+    await Promise.all([
+      store.status().catch(() => ({ itemCount: 0 })),
+      typeFilter === "movies" ? Promise.resolve([]) : listWantedArrEpisodes(),
+      typeFilter === "series"
+        ? Promise.resolve([])
+        : listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
+      youtubeSearchAdapter
+        .searchWindow([], 500, { deferLanguageSelection: true }, true)
+        .then((res) => res.items)
+        .catch(() => [] as ApiResultItem[]),
+      getMinDurationSeconds().catch(() => 300),
+      getSetting("matching.sonarr.tolerancePercent").catch(() => null),
+    ]);
+  const sonarrTolerance = Number(
+    configuredSetting("matching.sonarr.tolerancePercent", rawTolerance)
+  );
 
-  // Group wanted episodes by series tvdbId.
   const seriesGroups = new Map<
     number,
-    {
-      title: string;
-      aliases: string[];
-      syncedAt: Date;
-      episodes: Array<{
-        seasonNumber: number;
-        episodeNumber: number;
-        title: string;
-        airDate: string | null;
-      }>;
-    }
+    { title: string; aliases: string[]; syncedAt: Date; episodes: WantedEpisodeInput[] }
   >();
   for (const { series, episode } of wantedEpisodes) {
     let group = seriesGroups.get(series.tvdbId);
@@ -254,21 +151,31 @@ export async function computeInventoryAvailability(options?: {
       episodeNumber: episode.episodeNumber,
       title: episode.title,
       airDate: episode.airDate,
+      runtimeMinutes: episode.runtimeMinutes,
     });
   }
 
-  // Gather candidate items from local CatalogueStore + YouTube catalogue.
+  const batchedContext = await loadBatchedSeriesAvailabilityContext(
+    [...seriesGroups.keys()],
+    sonarrTolerance
+  );
+
   const seriesCandidates = new Map<number, ApiResultItem[]>();
   const movieCandidates = new Map<number, ApiResultItem[]>();
   const allUrls: string[] = [];
 
   for (const [tvdbId, group] of seriesGroups) {
-    const terms = [
-      ...new Set([group.title, ...group.aliases].map((t) => t.trim()).filter(Boolean)),
-    ];
+    const extraAliases = batchedContext.extraAliasesBySeries.get(tvdbId) ?? [];
+    const ruleTopics = batchedContext.ruleTopicsBySeries.get(tvdbId) ?? [];
+    const terms = buildSeriesAvailabilitySearchTerms(
+      group.title,
+      group.aliases,
+      extraAliases,
+      ruleTopics
+    );
     const items: ApiResultItem[] = [];
     if (catalogueStatus.itemCount > 0) {
-      for (const term of terms.slice(0, 2)) {
+      for (const term of terms) {
         const entries = await store.search({
           queries: [{ fields: ["topic", "title"], query: term }],
           limit: 30,
@@ -287,10 +194,10 @@ export async function computeInventoryAvailability(options?: {
         items.push(yt);
       }
     }
-    const deduped = [...new Map(items.map((item) => [primaryUrl(item), item])).values()];
+    const deduped = [...new Map(items.map((item) => [primaryItemUrl(item), item])).values()];
     seriesCandidates.set(tvdbId, deduped);
     for (const item of deduped) {
-      const url = primaryUrl(item);
+      const url = primaryItemUrl(item);
       if (url) allUrls.push(url);
     }
   }
@@ -323,30 +230,38 @@ export async function computeInventoryAvailability(options?: {
         items.push(yt);
       }
     }
-    const deduped = [...new Map(items.map((item) => [primaryUrl(item), item])).values()];
+    const deduped = [...new Map(items.map((item) => [primaryItemUrl(item), item])).values()];
     movieCandidates.set(movie.tmdbId, deduped);
     for (const item of deduped) {
-      const url = primaryUrl(item);
+      const url = primaryItemUrl(item);
       if (url) allUrls.push(url);
     }
   }
 
   const enrichmentMap = await getStoredEnrichments(allUrls);
+  const buildBadges = (items: ApiResultItem[]) => buildSourceBadges(items, enrichmentMap, nowMs);
 
   const allSeriesResults: WantedSeriesAvailability[] = [];
   for (const [tvdbId, group] of seriesGroups) {
     const candidates = seriesCandidates.get(tvdbId) ?? [];
-    const { status, badges, earliestAvailableUntil } = buildSourceBadges(
-      candidates,
-      enrichmentMap,
-      nowMs
-    );
+    const extraAliases = batchedContext.extraAliasesBySeries.get(tvdbId) ?? [];
+    const ruleTopics = batchedContext.ruleTopicsBySeries.get(tvdbId) ?? [];
+    const matchContext = {
+      title: group.title,
+      aliases: [...new Set([...group.aliases, ...extraAliases])],
+      ruleTopics,
+      seasonConsistentRuntimes: batchedContext.seasonRuntimesBySeries.get(tvdbId),
+      minDurationSeconds: minDuration,
+      tolerancePercent: sonarrTolerance,
+    };
     const episodes = computeSeriesEpisodeAvailability(
       tvdbId,
       group.episodes,
       candidates,
-      (matchedItems) => buildSourceBadges(matchedItems, enrichmentMap, nowMs)
+      buildBadges,
+      matchContext
     );
+    const seriesSummary = deriveSeriesAvailabilitySummary(episodes, candidates, buildBadges);
     allSeriesResults.push({
       kind: "series",
       tvdbId,
@@ -354,9 +269,10 @@ export async function computeInventoryAvailability(options?: {
       missingEpisodeCount: group.episodes.length,
       sampleEpisodes: group.episodes.slice(-5),
       episodes,
-      status,
-      earliestAvailableUntil,
-      sources: badges,
+      status: seriesSummary.status,
+      ...(seriesSummary.blockReason ? { blockReason: seriesSummary.blockReason } : {}),
+      earliestAvailableUntil: seriesSummary.earliestAvailableUntil,
+      sources: seriesSummary.sources,
       searchHref: `/search?q=${encodeURIComponent(group.title)}`,
       matchExplainHref: buildMatchExplainHref({ kind: "series", tvdbId }),
       syncedAt: group.syncedAt.toISOString(),
@@ -365,10 +281,8 @@ export async function computeInventoryAvailability(options?: {
 
   const allMovieResults: WantedMovieAvailability[] = [];
   for (const movie of wantedMovies) {
-    const { status, badges, earliestAvailableUntil } = buildSourceBadges(
-      movieCandidates.get(movie.tmdbId) ?? [],
-      enrichmentMap,
-      nowMs
+    const { status, badges, earliestAvailableUntil } = buildBadges(
+      movieCandidates.get(movie.tmdbId) ?? []
     );
     allMovieResults.push({
       kind: "movie",
@@ -385,10 +299,7 @@ export async function computeInventoryAvailability(options?: {
     });
   }
 
-  const matchesFilter = (
-    status: "available" | "ad_or_ov_only" | "not_found",
-    earliest: string | null
-  ) => {
+  const matchesFilter = (status: SeriesAvailabilityStatus, earliest: string | null) => {
     if (expiringWithinDays !== undefined && !isWithinDays(earliest, nowMs, expiringWithinDays)) {
       return false;
     }
@@ -413,8 +324,10 @@ export async function computeInventoryAvailability(options?: {
   };
 
   const expiringSoonCount =
-    allSeriesResults.filter((s) =>
-      isWithinDays(s.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
+    allSeriesResults.filter(
+      (s) =>
+        (s.status === "available" || s.status === "ad_or_ov_only") &&
+        isWithinDays(s.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
     ).length +
     allMovieResults.filter((m) => isWithinDays(m.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS))
       .length;

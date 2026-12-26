@@ -3,8 +3,6 @@ import { DEFAULT_LANGUAGE_POLICY, type LanguagePolicy } from "@/lib/language-pol
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { classifyLanguageEdition, isLanguageEditionVisible } from "@/lib/language-editions";
-import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
-import { arteVideoId } from "@/sources/arte";
 import { parseEpisodeFromTitle } from "@/matching/release-title";
 import type { ApiResultItem, MatchedEpisodeInfo, TvdbData } from "@/types";
 import {
@@ -16,10 +14,58 @@ import {
 import {
   eligibleRenditionUrl,
   hasMediathekProgrammeBinding,
+  hasSeriesTopicOwnership,
   matchBoundSourceEpisode,
   seriesMatchMeta,
   sourceProductionYear,
 } from "./series-programme";
+
+/** Normalize an episode runtime to a positive finite minute count, or `null` when absent/zero. */
+export function normalizePositiveRuntime(runtime: number | null | undefined): number | null {
+  return runtime !== null && runtime !== undefined && Number.isFinite(runtime) && runtime > 0
+    ? runtime
+    : null;
+}
+
+/**
+ * Derive strictly intra-season expected runtimes (minutes) for homogeneous regular seasons
+ * (`seasonNumber > 0`, never specials or cross-season averages).
+ * A season yields its median runtime ONLY when every known positive episode runtime in that
+ * exact season lies within `tolerancePercent` of the median, keeping mixed-format seasons
+ * (e.g. 44-min two-parters vs 88-min feature cuts) fail-closed.
+ */
+export function buildSeasonConsistentRuntimes(
+  episodes: ReadonlyArray<{ seasonNumber: number; runtime: number | null }>,
+  tolerancePercent: number
+): Map<number, number> {
+  const bySeason = new Map<number, number[]>();
+  for (const episode of episodes) {
+    if (episode.seasonNumber <= 0) continue;
+    const rt = normalizePositiveRuntime(episode.runtime);
+    if (rt === null) continue;
+    let list = bySeason.get(episode.seasonNumber);
+    if (!list) {
+      list = [];
+      bySeason.set(episode.seasonNumber, list);
+    }
+    list.push(rt);
+  }
+
+  const consistent = new Map<number, number>();
+  for (const [seasonNumber, runtimes] of bySeason) {
+    const sorted = [...runtimes].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const median =
+      sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+    const allWithinTolerance = sorted.every(
+      (rt) => verifiedDurationCheck(rt * 60, median * 60, 0, tolerancePercent).accepted
+    );
+    if (allWithinTolerance) {
+      consistent.set(seasonNumber, median);
+    }
+  }
+  return consistent;
+}
 
 function addTitleIndexKey(
   index: Map<string, Set<TvdbData["episodes"][number]>>,
@@ -62,15 +108,19 @@ function buildEpisodeTitleIndexes(
   };
 
   for (const episode of targetEpisodes) {
-    if (skipPlaceholders && isPlaceholderEpisodeTitle(episode.name, episode.episodeNumber)) {
-      continue;
+    const candidateNames = [episode.name, ...(episode.alternateNames ?? [])];
+    for (const candidateName of candidateNames) {
+      if (!candidateName.trim()) continue;
+      if (skipPlaceholders && isPlaceholderEpisodeTitle(candidateName, episode.episodeNumber)) {
+        continue;
+      }
+      const full = normalizeEpisodeTitle(candidateName);
+      const fullNum = normalizeEpisodeTitleWithNumbers(candidateName);
+      const tail = full.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
+      const tailNum = fullNum.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
+      addTarget(byTitle, episode, full, tail);
+      addTarget(byTitleNum, episode, fullNum, tailNum);
     }
-    const full = normalizeEpisodeTitle(episode.name);
-    const fullNum = normalizeEpisodeTitleWithNumbers(episode.name);
-    const tail = full.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
-    const tailNum = fullNum.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
-    addTarget(byTitle, episode, full, tail);
-    addTarget(byTitleNum, episode, fullNum, tailNum);
   }
 
   return { byTitle, byTitleNum };
@@ -121,13 +171,27 @@ export function matchSonarrEpisodes(
       !blocked.has(`${episode.seasonNumber}:${episode.episodeNumber}`)
   );
 
-  const episodeInfos = episodes.map((episode) => ({
-    episode,
-    airedYear: episode.aired ? new Date(episode.aired).getUTCFullYear() : null,
-    isPlaceholder: isPlaceholderEpisodeTitle(episode.name, episode.episodeNumber),
-    hasValidRuntime:
-      episode.runtime !== null && Number.isFinite(episode.runtime) && episode.runtime > 0,
-  }));
+  const seasonConsistentRuntimes = buildSeasonConsistentRuntimes(episodes, tolerancePercent);
+  const episodeInfos = episodes.map((episode) => {
+    const ownRuntime = normalizePositiveRuntime(episode.runtime);
+    const inferredRuntime =
+      ownRuntime === null && episode.seasonNumber > 0
+        ? (seasonConsistentRuntimes.get(episode.seasonNumber) ?? null)
+        : null;
+    const allNames = [episode.name, ...(episode.alternateNames ?? [])];
+    const hasConcreteName = allNames.some(
+      (name) => name.trim() !== "" && !isPlaceholderEpisodeTitle(name, episode.episodeNumber)
+    );
+    return {
+      episode,
+      airedYear: episode.aired ? new Date(episode.aired).getUTCFullYear() : null,
+      isPlaceholder: !hasConcreteName,
+      ownRuntime,
+      inferredRuntime,
+      hasValidRuntime: ownRuntime !== null || inferredRuntime !== null,
+    };
+  });
+  const episodeInfoByRef = new Map(episodeInfos.map((info) => [info.episode, info]));
   let placeholderCount = 0;
   let concreteCount = 0;
   for (const info of episodeInfos) {
@@ -168,14 +232,8 @@ export function matchSonarrEpisodes(
       continue;
     }
 
-    // Topic ownership check (exact/alias topic or verified ARTE shared-topic evidence)
-    if (!(
-      nameSet.has(normalizeMatchText(candidate.topic)) ||
-      (isSharedSeriesTopic(candidate.topic) &&
-        candidate.arteVerifiedVideoId &&
-        candidate.arteVerifiedVideoId === arteVideoId(candidate.url_website) &&
-        hasSharedTopicSeriesEvidence(candidate, show))
-    )) {
+    // Topic ownership check (exact/alias/rule topic or verified ARTE shared-topic evidence)
+    if (!hasSeriesTopicOwnership(candidate, show, ruleTopics, nameSet)) {
       recordDecision("identity", "alias_conflict", "conflicting");
       continue;
     }
@@ -327,9 +385,17 @@ export function matchSonarrEpisodes(
 
     recordDecision("identity", "identity_verified", "proven");
     const episode = possible[0];
+    const matchedInfo = episodeInfoByRef.get(episode);
+    const matchedByTitle = Boolean(
+      matchedInfo && !matchedInfo.isPlaceholder && titleMatches.has(episode)
+    );
+    // Apply intra-season inferred runtime only when the episode lacks its own positive runtime
+    // and relied on coordinate matching (never reject an exact title match on a longer finale).
+    const effectiveRuntime =
+      matchedInfo?.ownRuntime ?? (matchedByTitle ? null : (matchedInfo?.inferredRuntime ?? null));
     const durationOk = verifiedDurationCheck(
       item.duration,
-      episode.runtime === null ? null : episode.runtime * 60,
+      effectiveRuntime === null ? null : effectiveRuntime * 60,
       minimumSeconds,
       tolerancePercent
     ).accepted;
@@ -337,10 +403,10 @@ export function matchSonarrEpisodes(
       "runtime",
       !durationOk
         ? "runtime_outside_tolerance"
-        : episode.runtime
+        : effectiveRuntime !== null
           ? "runtime_verified"
           : "runtime_missing",
-      !durationOk ? "conflicting" : episode.runtime ? "proven" : "missing"
+      !durationOk ? "conflicting" : effectiveRuntime !== null ? "proven" : "missing"
     );
     if (!durationOk) continue;
 

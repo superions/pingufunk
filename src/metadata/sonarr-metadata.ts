@@ -221,23 +221,63 @@ export function mergeSonarrShow(
   if (!supplemental) return base;
   if (base && base.id !== supplemental.series.tvdbId) throw new SonarrUnavailableError();
   const episodes = [...(base?.episodes ?? [])];
-  const existing = new Map(episodes.map((episode) => [coordinate(episode), episode]));
+  const existingIndex = new Map(episodes.map((episode, idx) => [coordinate(episode), idx]));
   const blocked = new Set(base?.sonarrBlockedCoordinates ?? []);
   for (const episode of supplemental.episodes) {
     const key = coordinate(episode);
-    const original = existing.get(key);
-    if (original) {
+    const originalIdx = existingIndex.get(key);
+    if (originalIdx !== undefined) {
+      const original = episodes[originalIdx];
       // A broadcast day can precede/follow the UTC day; retain the UTC instant for RSS.
-      const airedDay = episode.airedDay ?? episode.aired?.toISOString().slice(0, 10);
+      const originalAiredDay = original.aired
+        ? new Date(original.aired).toISOString().slice(0, 10)
+        : null;
+      const airedDay = episode.airedDay ?? episode.aired?.toISOString().slice(0, 10) ?? null;
+      const airDateConflicts = Boolean(
+        originalAiredDay && airedDay && originalAiredDay !== airedDay
+      );
+      const isLocalizedGermanBase =
+        original.nameLanguage === "de" || base?.episodeNameLanguage === "de";
+      // TMDB de-DE episode titles legitimately differ from Sonarr's English TVDB titles on the
+      // same verified coordinate; allow cross-language merge ONLY when both share the exact air day.
+      const localizedMatch =
+        isLocalizedGermanBase &&
+        Boolean(originalAiredDay && airedDay && originalAiredDay === airedDay);
       if (
-        (!isPlaceholderEpisodeTitle(original.name, original.episodeNumber) &&
+        airDateConflicts ||
+        (!localizedMatch &&
+          !isPlaceholderEpisodeTitle(original.name, original.episodeNumber) &&
           !isPlaceholderEpisodeTitle(episode.title, episode.episodeNumber) &&
-          !equivalentEpisodeTitles(original.name, episode.title)) ||
-        (original.aired &&
-          airedDay &&
-          new Date(original.aired).toISOString().slice(0, 10) !== airedDay)
-      )
+          !equivalentEpisodeTitles(original.name, episode.title))
+      ) {
         blocked.add(key);
+        continue;
+      }
+      // Clone entry before augmenting so cached TvdbData episodes are never mutated in place.
+      const nextAltNames = [...(original.alternateNames ?? [])];
+      if (
+        episode.title.trim() &&
+        !isPlaceholderEpisodeTitle(episode.title, episode.episodeNumber) &&
+        episode.title !== original.name &&
+        !nextAltNames.includes(episode.title)
+      ) {
+        nextAltNames.push(episode.title);
+      }
+      const sonarrRuntime =
+        episode.expectedRuntimeSeconds !== null && episode.expectedRuntimeSeconds > 0
+          ? episode.expectedRuntimeSeconds / 60
+          : null;
+      const nextRuntime = sonarrRuntime ?? original.runtime;
+      if (
+        nextAltNames.length !== (original.alternateNames?.length ?? 0) ||
+        nextRuntime !== original.runtime
+      ) {
+        episodes[originalIdx] = {
+          ...original,
+          ...(nextAltNames.length > 0 ? { alternateNames: nextAltNames } : {}),
+          runtime: nextRuntime,
+        };
+      }
       continue;
     }
     episodes.push({

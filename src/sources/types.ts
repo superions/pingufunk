@@ -58,6 +58,10 @@ export interface SourceFacts {
   sourceAvailability?: SourceAvailability;
   sourceAudioEvidence?: SourceAudioEvidence;
   arteVerifiedVideoId?: string;
+  /** Canonical live media URL when a stale Filmliste URL was resolved via official source API. */
+  resolvedUrl?: string;
+  /** Primary broadcaster module that fell back to generic probing (bounds self-healing retries). */
+  fallbackFrom?: SourceModuleId;
   extraJson?: string | null;
   status: "ok" | "unavailable" | "error";
 }

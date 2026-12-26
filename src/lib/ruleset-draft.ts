@@ -8,12 +8,35 @@
 const MAX_TVDB_ID = 2_147_483_647;
 export const RULESET_DRAFT_MAX_TEXT_LENGTH = 200;
 export const RULESET_DRAFT_MAX_CHANNEL_LENGTH = 64;
+export const RULESET_DRAFT_SE_PRESETS = ["paren_slash", "compact", "staffel_folge"] as const;
+export type RulesetDraftSePreset = (typeof RULESET_DRAFT_SE_PRESETS)[number];
+
+/** Closed allowlist of ReDoS-safe S/E capture presets; raw regex URL params are never accepted. */
+const SE_PRESET_PATTERNS: Record<
+  RulesetDraftSePreset,
+  { seasonRegex: string; episodeRegex: string }
+> = {
+  paren_slash: {
+    seasonRegex: String.raw`\(S(\d{1,4})/E\d{1,4}\)`,
+    episodeRegex: String.raw`\(S\d{1,4}/E(\d{1,4})\)`,
+  },
+  compact: {
+    seasonRegex: String.raw`[Ss](\d{1,4})[Ee]\d{1,4}`,
+    episodeRegex: String.raw`[Ss]\d{1,4}[Ee](\d{1,4})`,
+  },
+  staffel_folge: {
+    seasonRegex: String.raw`Staffel\s+(\d{1,4})`,
+    episodeRegex: String.raw`(?:Folge|Episode)\s+(\d{1,4})`,
+  },
+};
+
 export const RULESET_DRAFT_QUERY_KEYS = [
   "draft",
   "tvdbId",
   "topic",
   "showName",
   "channel",
+  "sePreset",
 ] as const;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f-\u009f]/;
 const POSITIVE_INT_PATTERN = /^[1-9]\d{0,9}$/;
@@ -23,6 +46,7 @@ export interface RulesetDraftInput {
   topic: string;
   showName: string;
   channel?: string | null;
+  sePreset?: RulesetDraftSePreset | null;
 }
 
 export interface RulesetDraftFilter {
@@ -38,6 +62,26 @@ export interface RulesetDraft {
   channel: string | null;
   filters: RulesetDraftFilter[];
   filtersJson: string;
+  sePreset?: RulesetDraftSePreset;
+  seasonRegex?: string;
+  episodeRegex?: string;
+}
+
+/** Derive a closed-allowlist S/E preset key from a Mediathek catalogue title when recognizable. */
+export function detectRulesetSePreset(title: string): RulesetDraftSePreset | null {
+  if (/\(S\d{1,4}\/E\d{1,4}\)/.test(title)) return "paren_slash";
+  if (/\b[Ss]\d{1,4}[Ee]\d{1,4}\b/.test(title)) return "compact";
+  if (/\bStaffel\s+\d{1,4}\b/i.test(title) && /\b(?:Folge|Episode)\s+\d{1,4}\b/i.test(title)) {
+    return "staffel_folge";
+  }
+  return null;
+}
+
+function parseSePreset(raw: string | null | undefined): RulesetDraftSePreset | null | undefined {
+  if (raw === null || raw === undefined || raw === "") return null;
+  return (RULESET_DRAFT_SE_PRESETS as readonly string[]).includes(raw)
+    ? (raw as RulesetDraftSePreset)
+    : undefined;
 }
 
 function isValidTvdbId(value: number): boolean {
@@ -83,7 +127,8 @@ function toSearchParams(input: URLSearchParams | string): URLSearchParams {
 /** Builds a relative `/rulesets?draft=1&...` href, or `null` if any field violates bounds. */
 export function buildRulesetDraftHref(input: RulesetDraftInput): string | null {
   const valid = validateFields(input.tvdbId, input.topic, input.showName, input.channel);
-  if (!valid) return null;
+  const sePreset = parseSePreset(input.sePreset);
+  if (!valid || sePreset === undefined) return null;
   const params = new URLSearchParams({
     draft: "1",
     tvdbId: String(valid.tvdbId),
@@ -91,6 +136,7 @@ export function buildRulesetDraftHref(input: RulesetDraftInput): string | null {
     showName: valid.showName,
   });
   if (valid.channel) params.set("channel", valid.channel);
+  if (sePreset) params.set("sePreset", sePreset);
   return `/rulesets?${params.toString()}`;
 }
 
@@ -109,7 +155,8 @@ export function parseRulesetDraftParams(
     params.get("showName"),
     params.get("channel")
   );
-  if (!valid) return null;
+  const sePreset = parseSePreset(params.get("sePreset"));
+  if (!valid || sePreset === undefined) return null;
   const filters: RulesetDraftFilter[] = valid.channel
     ? [{ attribute: "channel", type: "ExactMatch", value: valid.channel }]
     : [];
@@ -120,5 +167,6 @@ export function parseRulesetDraftParams(
     channel: valid.channel,
     filters,
     filtersJson: JSON.stringify(filters),
+    ...(sePreset ? { sePreset, ...SE_PRESET_PATTERNS[sePreset] } : {}),
   };
 }

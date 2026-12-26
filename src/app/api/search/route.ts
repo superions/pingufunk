@@ -11,12 +11,8 @@ import {
 } from "@/orchestration/content-search";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { enrichSourceAudio } from "@/sources/registry";
-import {
-  getStoredEnrichments,
-  urlIdentityHash,
-  type StoredEnrichmentRow,
-} from "@/sources/enrichment-store";
-import { applyStoredFacts } from "@/sources/facts-hydration";
+import { getStoredEnrichments, type StoredEnrichmentRow } from "@/sources/enrichment-store";
+import { hydrateMultiSlotItemFromStore } from "@/sources/enrichment-renditions";
 import { arteVideoId } from "@/sources/arte";
 import { eligibleRenditionItem, resolutionBucket, selectRenditions } from "@/lib/rendition-quality";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
@@ -217,33 +213,33 @@ async function handleSearchRequest(request: NextRequest) {
           ? await getStoredEnrichments(lookupUrls)
           : new Map<string, StoredEnrichmentRow>();
 
-      const findStoredRow = (item: ApiResultItem) => {
-        for (const url of itemSlotUrls(item)) {
-          const row = storedMap.get(urlIdentityHash(url));
-          if (row) return { url, row };
-        }
-        return null;
-      };
-
+      const storedRowByItem = new Map<ApiResultItem, StoredEnrichmentRow>();
       const hydratedItems = window.items.flatMap((item) => {
         if (arteVideoId(item.url_website)) {
           return arteEditions.get(item) ?? [item];
         }
-        const hit = findStoredRow(item);
-        if (!hit) return [item];
-        if (hit.row.status === "unavailable") return [];
-        return [applyStoredFacts(item, hit.row, hit.url)];
+        const { hydrated, stored, unavailable } = hydrateMultiSlotItemFromStore(item, storedMap);
+        if (unavailable) return [];
+        if (stored) storedRowByItem.set(hydrated, stored);
+        return [hydrated];
       });
 
       const broadcastSortKey = (item: ApiResultItem) =>
         item.contentDates?.broadcastAt ?? item.filmlisteTimestamp;
+      const eligiblePairs = hydratedItems
+        .map((hydrated) => ({
+          item: eligibleRenditionItem(hydrated, hlsEnabled),
+          storedRow: storedRowByItem.get(hydrated),
+        }))
+        .filter(
+          ({ item }) =>
+            item.duration >= minDuration && selectRenditions(item, "all", hlsEnabled).length > 0
+        );
+      const storedRowByEligible = new Map<ApiResultItem, StoredEnrichmentRow | undefined>(
+        eligiblePairs.map(({ item, storedRow }) => [item, storedRow])
+      );
       const eligibleAll = selectLanguageVariants(
-        hydratedItems
-          .map((item) => eligibleRenditionItem(item, hlsEnabled))
-          .filter(
-            (item) =>
-              item.duration >= minDuration && selectRenditions(item, "all", hlsEnabled).length > 0
-          ),
+        eligiblePairs.map(({ item }) => item),
         await getConfiguredLanguagePolicy()
       ).sort(
         (a, b) =>
@@ -277,7 +273,7 @@ async function handleSearchRequest(request: NextRequest) {
           item,
           hlsEnabled,
           providerForm,
-          arteVideoId(item.url_website) ? undefined : findStoredRow(item)?.row,
+          arteVideoId(item.url_website) ? undefined : storedRowByEligible.get(item),
           nowMs,
           categories.get(item.topic)
         )

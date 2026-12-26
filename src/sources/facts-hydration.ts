@@ -1,6 +1,88 @@
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import type { ApiResultItem } from "@/types";
-import { mediaSourceIdentity, type StoredEnrichmentRow } from "./enrichment-store";
-import type { SourceAudioTrack, SourceFacts, SourceSubtitleTrack } from "./types";
+import { ardVideoId } from "./ard/page-gateway";
+import { mediaSourceIdentity, urlIdentityHash, type StoredEnrichmentRow } from "./enrichment-store";
+import type {
+  SourceAudioEvidence,
+  SourceAudioTrack,
+  SourceFacts,
+  SourceModuleId,
+  SourceSubtitleTrack,
+} from "./types";
+
+const RENDITION_SLOTS = ["url_video_hd", "url_video", "url_video_low"] as const;
+
+interface ParsedExtraJson {
+  sourceRef?: ApiResultItem["sourceRef"];
+  renditions?: ApiResultItem["sourceRenditions"];
+  fingerprint?: string;
+  duration?: number;
+  bandwidthBps?: number;
+  subtitleTracks?: SourceSubtitleTrack[];
+  audioTracks?: SourceAudioTrack[];
+  resolvedUrl?: string;
+  sourceAudioEvidence?: unknown;
+  fallbackFrom?: SourceModuleId;
+}
+
+function parseExtraJson(raw: string | null | undefined): ParsedExtraJson | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as ParsedExtraJson)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Validate a cached/live rewritten HTTPS media URL (no private hosts, ports, credentials, or hashes). */
+export function isSafeResolvedHttpsUrl(raw: unknown): raw is string {
+  if (typeof raw !== "string" || !raw || /\s/.test(raw)) return false;
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.hash &&
+      !isPrivateOrLoopbackHostname(url.hostname) &&
+      /\.(?:mp4|m3u8)$/i.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restore non-YouTube provider audio evidence from `SourceEnrichment.extraJson` strictly
+ * fail-closed: requires a canonical provider, non-empty videoId/language, and exact
+ * `mediaIdentity === mediaSourceIdentity(effectiveUrl)`.
+ */
+export function parseStoredSourceAudioEvidence(
+  raw: unknown,
+  effectiveUrl: string
+): SourceAudioEvidence | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !effectiveUrl) return undefined;
+  const provider = Reflect.get(raw, "provider");
+  const videoId = Reflect.get(raw, "videoId");
+  const language = Reflect.get(raw, "language");
+  const mediaIdentity = Reflect.get(raw, "mediaIdentity");
+  if (
+    (provider !== "ard_media" && provider !== "zdf_media" && provider !== "arte_hbbtv") ||
+    typeof videoId !== "string" ||
+    !videoId.trim() ||
+    typeof language !== "string" ||
+    !language.trim() ||
+    typeof mediaIdentity !== "string" ||
+    mediaIdentity !== mediaSourceIdentity(effectiveUrl)
+  ) {
+    return undefined;
+  }
+  return { provider, videoId, language, mediaIdentity };
+}
 
 /** Fail-closed proof: true only when a hydrated YouTube item has verified selection & audio evidence. */
 export function isVerifiedYoutubeHydration(item: ApiResultItem): boolean {
@@ -13,10 +95,40 @@ export function isVerifiedYoutubeHydration(item: ApiResultItem): boolean {
 }
 
 /**
- * Decide whether a cached `SourceEnrichment` row already settles background enrichment work:
+ * Detect legacy pre-S1.2 generic fallback rows on canonical ARD items (`audioLanguage: null`
+ * without `fallbackFrom: "ard"`) so they self-heal once via `ardSource` without looping.
+ */
+export function isLegacyUnhealedArdGenericRow(
+  item: ApiResultItem,
+  row: StoredEnrichmentRow | undefined
+): boolean {
+  if (!row || row.status !== "ok") return false;
+  if (row.sourceModule !== "generic" || row.audioLanguage !== null) return false;
+  if (ardVideoId(item.url_website) === null) return false;
+  const extra = parseExtraJson(row.extraJson);
+  return extra?.fallbackFrom !== "ard";
+}
+
+/** Extract a validated HTTPS `resolvedUrl` alias from a cached `SourceEnrichment` row. */
+export function readStoredResolvedUrl(row: StoredEnrichmentRow): string | null {
+  const extra = parseExtraJson(row.extraJson);
+  return isSafeResolvedHttpsUrl(extra?.resolvedUrl) ? extra.resolvedUrl : null;
+}
+
+/** True when a cached generic fallback row was explicitly recorded for `moduleId` (anti-loop). */
+export function isSettledModuleGenericFallback(
+  row: StoredEnrichmentRow | undefined,
+  moduleId: SourceModuleId
+): boolean {
+  if (!row || row.status !== "ok" || row.sourceModule !== "generic") return false;
+  return parseExtraJson(row.extraJson)?.fallbackFrom === moduleId;
+}
+
+/**
+ * Decide whether a cached `SourceEnrichment` row already settles enrichment work:
  * - `unavailable` (negative cache): settled so workers never waste chunk slots re-probing.
- * - `ok`: settled for Mediathek items; for YouTube items only when `isVerifiedYoutubeHydration`
- *   passes so legacy/corrupt rows lacking a valid `selection` self-heal instead of looping.
+ * - `ok`: settled for Mediathek items unless an ARD item holds a legacy unhealed `generic`
+ *   row lacking `audioLanguage`; for YouTube items only when `isVerifiedYoutubeHydration` passes.
  */
 export function isStoredEnrichmentSettled(
   item: ApiResultItem,
@@ -29,7 +141,29 @@ export function isStoredEnrichmentSettled(
   if (item.sourceProviderId === "youtube" || Boolean(item.sourceRef)) {
     return isVerifiedYoutubeHydration(applyStoredFacts(item, row, url));
   }
+  if (isLegacyUnhealedArdGenericRow(item, row)) return false;
   return true;
+}
+
+function rewriteMatchingSlots(
+  item: ApiResultItem,
+  sourceUrl: string,
+  resolvedUrl: string
+): ApiResultItem {
+  const sourceHash = sourceUrl ? urlIdentityHash(sourceUrl) : "";
+  const next: ApiResultItem = { ...item };
+  let replaced = false;
+  for (const slot of RENDITION_SLOTS) {
+    if (item[slot] && sourceHash && urlIdentityHash(item[slot]) === sourceHash) {
+      next[slot] = resolvedUrl;
+      replaced = true;
+    }
+  }
+  if (!replaced) {
+    const firstActive = RENDITION_SLOTS.find((slot) => Boolean(item[slot]));
+    if (firstActive) next[firstActive] = resolvedUrl;
+  }
+  return next;
 }
 
 export function applyStoredFacts(
@@ -37,24 +171,16 @@ export function applyStoredFacts(
   row: StoredEnrichmentRow,
   url: string
 ): ApiResultItem {
+  const extra = parseExtraJson(row.extraJson);
+  const resolvedUrl =
+    !item.sourceRef && isSafeResolvedHttpsUrl(extra?.resolvedUrl) ? extra.resolvedUrl : null;
+  const effectiveUrl = resolvedUrl ?? url;
+  const baseItem = resolvedUrl ? rewriteMatchingSlots(item, url, resolvedUrl) : item;
   const dimensions =
-    row.width && row.height && url ? [{ url, width: row.width, height: row.height }] : undefined;
-  let extra: {
-    sourceRef?: ApiResultItem["sourceRef"];
-    renditions?: ApiResultItem["sourceRenditions"];
-    fingerprint?: string;
-    duration?: number;
-    bandwidthBps?: number;
-    subtitleTracks?: SourceSubtitleTrack[];
-    audioTracks?: SourceAudioTrack[];
-  } | null = null;
-  if (row.extraJson) {
-    try {
-      extra = JSON.parse(row.extraJson);
-    } catch {
-      extra = null;
-    }
-  }
+    row.width && row.height && effectiveUrl
+      ? [{ url: effectiveUrl, width: row.width, height: row.height }]
+      : undefined;
+
   let subtitleLanguages: string[] | undefined;
   if (row.subtitleLanguagesJson) {
     try {
@@ -69,6 +195,7 @@ export function applyStoredFacts(
       subtitleLanguages = undefined;
     }
   }
+
   const cachedRef =
     extra?.sourceRef && "selection" in extra.sourceRef ? extra.sourceRef : undefined;
   let ytRef:
@@ -78,30 +205,19 @@ export function applyStoredFacts(
   let ytFingerprint: string | undefined;
   if (cachedRef) {
     if (
-      item.sourceRef &&
-      (cachedRef.videoId !== item.sourceRef.videoId ||
-        cachedRef.channelId !== item.sourceRef.channelId)
+      baseItem.sourceRef &&
+      (cachedRef.videoId !== baseItem.sourceRef.videoId ||
+        cachedRef.channelId !== baseItem.sourceRef.channelId)
     ) {
-      // Fail closed: never leak scalar audio/subtitle/dimension facts from a mismatched channel/video row.
-      return item;
+      return baseItem;
     }
-    // Preserve the current bound YoutubeSourceIdentity (mappingRevision, programme, playlistId)
-    // while reusing the cached selection so playlist refreshes never fail validateYoutubeEnqueue.
-    const baseIdentity = item.sourceRef
-      ? (() => {
-          const { selection: _ignored, ...identity } = item.sourceRef as typeof cachedRef;
-          return identity;
-        })()
-      : (() => {
-          const { selection: _ignored, ...identity } = cachedRef;
-          return identity;
-        })();
+    const { selection: _ignored, ...baseIdentity } = (baseItem.sourceRef ??
+      cachedRef) as typeof cachedRef;
     ytRef = { ...baseIdentity, selection: cachedRef.selection };
     try {
-      ytFingerprint = mediaSourceIdentity(item.url_website, ytRef);
+      ytFingerprint = mediaSourceIdentity(baseItem.url_website, ytRef);
     } catch {
-      // Malformed or legacy cached selection: discard cache row cleanly so caller can re-probe.
-      return item;
+      return baseItem;
     }
     if (Array.isArray(extra?.renditions)) {
       const rebound = extra.renditions
@@ -116,13 +232,18 @@ export function applyStoredFacts(
       if (rebound.length > 0) ytRenditions = rebound;
     }
   }
+
+  const restoredAudioEvidence = !ytRef
+    ? parseStoredSourceAudioEvidence(extra?.sourceAudioEvidence, effectiveUrl)
+    : undefined;
+
   return {
-    ...item,
+    ...baseItem,
     ...(row.audioLanguage ? { audioLanguage: row.audioLanguage } : {}),
     ...(subtitleLanguages
       ? {
           subtitleLanguages,
-          ...(item.subtitleLanguage ? {} : { subtitleLanguage: subtitleLanguages[0] }),
+          ...(baseItem.subtitleLanguage ? {} : { subtitleLanguage: subtitleLanguages[0] }),
         }
       : {}),
     ...(typeof extra?.bandwidthBps === "number" && extra.bandwidthBps > 0
@@ -138,9 +259,10 @@ export function applyStoredFacts(
     ...(row.audioDescription ? { audioDescription: true } : {}),
     ...(row.signLanguage ? { signLanguage: true } : {}),
     ...(row.clearSpeech ? { clearSpeech: true } : {}),
-    ...(dimensions && !item.sourceVideoDimensions?.length
+    ...(dimensions && !baseItem.sourceVideoDimensions?.length
       ? { sourceVideoDimensions: dimensions }
       : {}),
+    ...(restoredAudioEvidence ? { sourceAudioEvidence: restoredAudioEvidence } : {}),
     ...(ytRef
       ? {
           sourceRef: ytRef,
@@ -161,22 +283,7 @@ export function applyStoredFacts(
 }
 
 export function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResultItem {
-  let extra: {
-    sourceRef?: ApiResultItem["sourceRef"];
-    renditions?: ApiResultItem["sourceRenditions"];
-    fingerprint?: string;
-    duration?: number;
-    bandwidthBps?: number;
-    subtitleTracks?: SourceSubtitleTrack[];
-    audioTracks?: SourceAudioTrack[];
-  } | null = null;
-  if (facts.extraJson) {
-    try {
-      extra = JSON.parse(facts.extraJson);
-    } catch {
-      extra = null;
-    }
-  }
+  const extra = parseExtraJson(facts.extraJson);
   const subtitleTracks = facts.subtitleTracks?.length
     ? facts.subtitleTracks
     : Array.isArray(extra?.subtitleTracks) && extra.subtitleTracks.length > 0
@@ -187,8 +294,19 @@ export function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResu
     : Array.isArray(extra?.audioTracks) && extra.audioTracks.length > 0
       ? extra.audioTracks
       : undefined;
+  const resolvedUrl = isSafeResolvedHttpsUrl(facts.resolvedUrl) ? facts.resolvedUrl : null;
+  let baseItem = item;
+  if (resolvedUrl) {
+    const firstActive = RENDITION_SLOTS.find((slot) => Boolean(item[slot])) ?? "url_video";
+    baseItem = {
+      ...item,
+      url_video_hd: firstActive === "url_video_hd" ? resolvedUrl : "",
+      url_video: firstActive === "url_video" ? resolvedUrl : "",
+      url_video_low: firstActive === "url_video_low" ? resolvedUrl : "",
+    };
+  }
   return {
-    ...item,
+    ...baseItem,
     ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
     ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
     ...(facts.subtitleLanguages?.length ? { subtitleLanguages: facts.subtitleLanguages } : {}),

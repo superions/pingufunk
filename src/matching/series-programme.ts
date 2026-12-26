@@ -11,13 +11,43 @@ import { isStreamingUrl } from "@/lib/stream-url";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { youtubeSourceIdentitySchema } from "@/lib/youtube-source";
 import { classifyLanguageEdition } from "@/lib/language-editions";
+import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { parseEpisodeFromTitle } from "@/matching/release-title";
+import { arteVideoId } from "@/sources/arte";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { type ApiResultItem, type MatchedEpisodeInfo, type TvdbData } from "@/types";
+import { normalizeMatchText } from "./title-normalize";
 
 export const compactWhitespace = (value: string) =>
   value.normalize("NFC").trim().replace(/\s+/g, " ");
+
+/**
+ * Single authoritative topic-ownership gate for series candidates: exact match against
+ * show/alias/verified-rule topics, or a shared Mediathek topic backed by verified ARTE
+ * adapter video ID and title-prefix evidence.
+ */
+export function hasSeriesTopicOwnership(
+  candidate: ApiResultItem,
+  show: TvdbData,
+  ruleTopics: readonly string[] = [],
+  precomputedNames?: ReadonlySet<string>
+): boolean {
+  const nameSet =
+    precomputedNames ??
+    new Set(
+      [show.name, show.germanName, ...show.aliases.map((alias) => alias.name), ...ruleTopics]
+        .filter((name): name is string => !!name)
+        .map(normalizeMatchText)
+    );
+  if (nameSet.has(normalizeMatchText(candidate.topic))) return true;
+  return Boolean(
+    isSharedSeriesTopic(candidate.topic) &&
+    candidate.arteVerifiedVideoId &&
+    candidate.arteVerifiedVideoId === arteVideoId(candidate.url_website) &&
+    hasSharedTopicSeriesEvidence(candidate, show)
+  );
+}
 
 export function seriesMatchMeta(show: TvdbData) {
   return {

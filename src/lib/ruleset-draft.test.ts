@@ -1,11 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRulesetDraftHref,
+  detectRulesetSePreset,
   parseRulesetDraftParams,
   RULESET_DRAFT_MAX_CHANNEL_LENGTH,
   RULESET_DRAFT_MAX_TEXT_LENGTH,
+  RULESET_DRAFT_SE_PRESETS,
 } from "./ruleset-draft";
-import { filterMatches, rulesetFilterSchema } from "@/matching/ruleset-eval";
+import {
+  evaluateRulesetDraftAgainstItem,
+  filterMatches,
+  rulesetFilterSchema,
+  validateSafeRegex,
+} from "@/matching/ruleset-eval";
 import type { ApiResultItem, Filter } from "@/types";
 
 function makeCatalogueItem(channel: string): ApiResultItem {
@@ -347,5 +354,67 @@ describe("ruleset-draft URL contract", () => {
         )
       ).toBeNull();
     }
+  });
+
+  it("maps closed allowlist sePreset keys to ReDoS-safe regexes while ignoring raw regex query params (S3.1)", () => {
+    expect(detectRulesetSePreset("Blutsbande (S10/E01)")).toBe("paren_slash");
+    expect(detectRulesetSePreset("Blutsbande S10E01")).toBe("compact");
+    expect(detectRulesetSePreset("Blutsbande - Staffel 10, Folge 2")).toBe("staffel_folge");
+    expect(detectRulesetSePreset("Blutsbande")).toBeNull();
+
+    const sampleTitles: Record<(typeof RULESET_DRAFT_SE_PRESETS)[number], string> = {
+      paren_slash: "Blutsbande (S10/E03)",
+      compact: "Blutsbande S10E03",
+      staffel_folge: "Blutsbande - Staffel 10, Folge 3",
+    };
+
+    for (const preset of RULESET_DRAFT_SE_PRESETS) {
+      const href = buildRulesetDraftHref({
+        tvdbId: 83172,
+        topic: "Maria Wern, Kripo Gotland",
+        showName: "Maria Wern",
+        channel: "ARD",
+        sePreset: preset,
+      });
+      expect(href).toContain(`sePreset=${preset}`);
+      // Raw seasonRegex/episodeRegex query params injected alongside sePreset must be ignored
+      const parsed = parseRulesetDraftParams(
+        `${href}&seasonRegex=(a%2B)%2B$&episodeRegex=(b%2B)%2B$`
+      );
+      expect(parsed?.sePreset).toBe(preset);
+      expect(parsed?.seasonRegex).toBeTruthy();
+      expect(parsed?.episodeRegex).toBeTruthy();
+      expect(validateSafeRegex(parsed!.seasonRegex!).ok).toBe(true);
+      expect(validateSafeRegex(parsed!.episodeRegex!).ok).toBe(true);
+
+      const dryRun = evaluateRulesetDraftAgainstItem(
+        {
+          ...makeCatalogueItem("ARD"),
+          topic: "Maria Wern, Kripo Gotland",
+          title: sampleTitles[preset],
+        },
+        {
+          topic: parsed!.topic,
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: parsed!.filters,
+          seasonRegex: parsed!.seasonRegex!,
+          episodeRegex: parsed!.episodeRegex!,
+          titleRegexRules: [],
+        }
+      );
+      expect(dryRun).toMatchObject({ matched: true, season: 10, episode: 3 });
+    }
+
+    // Unknown or duplicate sePreset must fail closed
+    expect(
+      parseRulesetDraftParams(
+        "?draft=1&tvdbId=83172&topic=Maria+Wern&showName=Maria+Wern&sePreset=arbitrary_regex"
+      )
+    ).toBeNull();
+    expect(
+      parseRulesetDraftParams(
+        "?draft=1&tvdbId=83172&topic=Maria+Wern&showName=Maria+Wern&sePreset=compact&sePreset=paren_slash"
+      )
+    ).toBeNull();
   });
 });

@@ -28,6 +28,8 @@ export interface LocalShow {
 
 let localShows: Map<number, LocalShow> = new Map();
 let localShowsLoaded = false;
+let bundledLocalShowsCache: Map<number, LocalShow> | null = null;
+let bundledLocalShowsPromise: Promise<Map<number, LocalShow>> | null = null;
 let lastShowsFetchTime = 0;
 const SHOWS_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -144,9 +146,22 @@ export function getLocalShow(tvdbId: number): TvdbData | null {
 export async function readBundledLocalShow(tvdbId: number): Promise<TvdbData | null> {
   const loaded = getLocalShow(tvdbId);
   if (loaded) return loaded;
-  const file = await fs.readFile(path.join(process.cwd(), "data", "shows.json"), "utf8");
-  const shows = JSON.parse(file) as LocalShow[];
-  const show = shows.find((item) => item.tvdbId === tvdbId);
+  if (!bundledLocalShowsCache) {
+    bundledLocalShowsPromise ??= fs
+      .readFile(path.join(process.cwd(), "data", "shows.json"), "utf8")
+      .then((file) => {
+        const shows = JSON.parse(file) as LocalShow[];
+        const map = new Map(shows.map((item) => [item.tvdbId, item]));
+        bundledLocalShowsCache = map;
+        return map;
+      })
+      .catch((error) => {
+        bundledLocalShowsPromise = null;
+        throw error;
+      });
+    await bundledLocalShowsPromise;
+  }
+  const show = bundledLocalShowsCache!.get(tvdbId);
   return show ? localShowMetadata(show) : null;
 }
 

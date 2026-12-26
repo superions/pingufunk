@@ -6,7 +6,12 @@ import { selectRenditions, type QualityPreference } from "@/lib/rendition-qualit
 import type { ApiResultItem, MatchedEpisodeInfo } from "@/types";
 import { sourceModules } from "./modules";
 import { genericSource } from "./generic";
-import { applyLiveFacts, applyStoredFacts, isVerifiedYoutubeHydration } from "./facts-hydration";
+import {
+  buildExpandedPersistenceEntries,
+  primaryItemUrl,
+  resolveWarmMultiSlotItems,
+} from "./enrichment-renditions";
+import { applyLiveFacts, applyStoredFacts, isStoredEnrichmentSettled } from "./facts-hydration";
 import {
   getStoredEnrichments,
   isInNegativeCooldown,
@@ -71,10 +76,6 @@ function getYoutubeEnrichmentSemaphore(): SubprocessSemaphore {
       },
     };
   })());
-}
-
-function primaryItemUrl(item: ApiResultItem): string {
-  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
 }
 
 class EnrichmentTimeoutError extends Error {
@@ -148,50 +149,31 @@ async function withFirewallTimeout<T>(
 async function persistExpandedRenditions(
   moduleId: SourceModule["id"],
   url: string,
-  expanded: ApiResultItem[]
+  expanded: ApiResultItem[],
+  originalItem?: ApiResultItem
 ): Promise<ApiResultItem[]> {
   if (expanded.length === 0) {
-    await saveStoredEnrichment(
-      url,
-      {
-        sourceModule: moduleId,
-        audioLanguage: null,
-        originalVersion: false,
-        audioDescription: false,
-        signLanguage: false,
-        clearSpeech: false,
-        status: "unavailable",
-      },
-      900
-    );
+    const unavailable = {
+      sourceModule: moduleId,
+      audioLanguage: null,
+      originalVersion: false,
+      audioDescription: false,
+      signLanguage: false,
+      clearSpeech: false,
+      status: "unavailable" as const,
+    };
+    const slots = [
+      originalItem?.url_video_hd,
+      originalItem?.url_video,
+      originalItem?.url_video_low,
+    ].filter((u): u is string => Boolean(u));
+    for (const targetUrl of new Set(slots.length > 0 ? slots : [url])) {
+      await saveStoredEnrichment(targetUrl, unavailable, 900);
+    }
     return [];
   }
-  for (const row of expanded) {
-    const dim = row.sourceVideoDimensions?.[0];
-    const avail = row.sourceAvailability;
-    const availableUntil =
-      avail?.state === "declared_rights" && avail.endsAt !== null
-        ? new Date(avail.endsAt * 1000)
-        : null;
-    await saveStoredEnrichment(primaryItemUrl(row), {
-      sourceModule: moduleId,
-      audioLanguage: row.audioLanguage ?? null,
-      subtitleLanguage: row.subtitleLanguage ?? null,
-      subtitleLanguages: row.subtitleLanguages,
-      subtitleTracks: row.sourceSubtitleTracks,
-      audioTracks: row.sourceAudioTracks,
-      originalVersion: row.originalVersion ?? false,
-      audioDescription: row.audioDescription ?? false,
-      signLanguage: row.signLanguage ?? false,
-      clearSpeech: row.clearSpeech ?? false,
-      width: dim?.width ?? null,
-      height: dim?.height ?? null,
-      availableUntil,
-      ...(typeof row.bandwidthBps === "number" && row.bandwidthBps > 0
-        ? { extraJson: JSON.stringify({ bandwidthBps: row.bandwidthBps }) }
-        : {}),
-      status: "ok",
-    });
+  for (const entry of buildExpandedPersistenceEntries(moduleId, expanded, originalItem)) {
+    await saveStoredEnrichment(entry.url, entry.facts);
   }
   return expanded;
 }
@@ -204,24 +186,29 @@ async function runModuleEnrichment(
 ): Promise<ApiResultItem[]> {
   if (mod.enrichRenditions) {
     const expanded = await mod.enrichRenditions(item, ctx);
-    if (expanded !== null) return persistExpandedRenditions(mod.id, url, expanded);
+    if (expanded !== null) return persistExpandedRenditions(mod.id, url, expanded, item);
   } else {
     const facts = await mod.enrich(item, ctx);
     if (facts) {
       await saveStoredEnrichment(url, facts);
+      if (facts.resolvedUrl && urlIdentityHash(facts.resolvedUrl) !== urlIdentityHash(url)) {
+        await saveStoredEnrichment(facts.resolvedUrl, { ...facts, resolvedUrl: undefined });
+      }
       return facts.status === "unavailable" ? [] : [applyLiveFacts(item, facts)];
     }
   }
   if (mod.id === "generic" || mod.id === "youtube") return [item];
   const fallbackFacts = await genericSource.enrich(item, ctx);
   if (!fallbackFacts) return [item];
-  await saveStoredEnrichment(url, fallbackFacts);
-  return [applyLiveFacts(item, fallbackFacts)];
+  const taggedFacts = { ...fallbackFacts, fallbackFrom: mod.id };
+  await saveStoredEnrichment(url, taggedFacts);
+  return [applyLiveFacts(item, taggedFacts)];
 }
 
 async function tryGenericFallback(
   item: ApiResultItem,
   url: string,
+  sourceModule: SourceModule["id"],
   budget: HttpRequestBudget | undefined,
   timeoutMs: number,
   signal?: AbortSignal
@@ -240,8 +227,9 @@ async function tryGenericFallback(
       signal
     );
     if (!facts) return null;
-    await saveStoredEnrichment(url, facts);
-    return [applyLiveFacts(item, facts)];
+    const taggedFacts = { ...facts, fallbackFrom: sourceModule };
+    await saveStoredEnrichment(url, taggedFacts);
+    return [applyLiveFacts(item, taggedFacts)];
   } catch {
     return null;
   }
@@ -311,6 +299,7 @@ async function enrichQueueEntry(
       const fallback = await tryGenericFallback(
         item,
         url,
+        mod.id,
         budget,
         options?.timeoutMs ?? DEFAULT_HTTP_ITEM_TIMEOUT_MS,
         options?.signal
@@ -363,26 +352,9 @@ export async function enrichSourceAudio(
     // Multi-rendition items (e.g. ARTE/ARD rows carrying separate DE and FR slots) must preserve
     // per-slot separation on warm DB cache hits so non-German slots are never relabelled German.
     if (mod.enrichRenditions && new Set(activeSlots.map((slot) => item[slot])).size > 1) {
-      const slotRows = activeSlots.map((slot) => ({
-        slot,
-        slotUrl: item[slot],
-        slotCached: storedByHash.get(urlIdentityHash(item[slot])),
-      }));
-      if (slotRows.some((entry) => entry.slotCached?.status === "unavailable")) {
-        output.set(item, []);
-        continue;
-      }
-      if (slotRows.every((entry) => entry.slotCached?.status === "ok")) {
-        output.set(
-          item,
-          slotRows.map(({ slot, slotUrl, slotCached }) =>
-            applyStoredFacts(
-              { ...item, url_video_hd: "", url_video: "", url_video_low: "", [slot]: slotUrl },
-              slotCached!,
-              slotUrl
-            )
-          )
-        );
+      const warm = resolveWarmMultiSlotItems(item, activeSlots, mod.id, storedByHash);
+      if (warm !== null) {
+        output.set(item, warm);
         continue;
       }
     } else {
@@ -391,12 +363,9 @@ export async function enrichSourceAudio(
         output.set(item, []);
         continue;
       }
-      if (cached?.status === "ok") {
-        const hydrated = applyStoredFacts(item, cached, url);
-        if (mod.id !== "youtube" || isVerifiedYoutubeHydration(hydrated)) {
-          output.set(item, [hydrated]);
-          continue;
-        }
+      if (cached?.status === "ok" && isStoredEnrichmentSettled(item, cached, url)) {
+        output.set(item, [applyStoredFacts(item, cached, url)]);
+        continue;
       }
     }
     if (!url || (hash && isInNegativeCooldown(hash))) {

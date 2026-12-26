@@ -14,10 +14,52 @@ import {
   getGeneratedRulesetByTvdbId,
 } from "@/matching/ruleset-generator";
 
-// In-memory storage for rulesets indexed by topic
-let rulesetsByTopic: Map<string, Ruleset[]> = new Map();
-let generatedRulesetsByTopic: Map<string, Ruleset[]> = new Map();
-let lastFetchTime: number = 0;
+interface RulesetsGlobalState {
+  loadedDatabaseUrl: string | null;
+  rulesetsByTopic: Map<string, Ruleset[]>;
+  generatedRulesetsByTopic: Map<string, Ruleset[]>;
+  lastFetchTime: number;
+  activeSource: { kind: "bundled" | "configured"; sha256: string } | null;
+  loading: Promise<void> | null;
+  initPromise: Promise<void> | null;
+}
+
+const RULESETS_STATE_KEY = Symbol.for("pingufunk.rulesets-state.v1");
+
+/**
+ * Process-wide ruleset cache shared across Next.js server chunks (API routes, Newznab,
+ * inventory, match-explain). Binds to `DATABASE_URL` so disposable test databases auto-reset
+ * without clearing on `clearMetadataCaches()` (which `/api/rulesets` calls right after reload).
+ */
+function getRulesetsState(): RulesetsGlobalState {
+  const g = globalThis as Record<symbol, RulesetsGlobalState | undefined>;
+  const currentDbUrl = process.env.DATABASE_URL ?? null;
+  let state = g[RULESETS_STATE_KEY];
+  if (!state) {
+    state = {
+      loadedDatabaseUrl: currentDbUrl,
+      rulesetsByTopic: new Map(),
+      generatedRulesetsByTopic: new Map(),
+      lastFetchTime: 0,
+      activeSource: null,
+      loading: null,
+      initPromise: null,
+    };
+    g[RULESETS_STATE_KEY] = state;
+    return state;
+  }
+  if (state.loadedDatabaseUrl !== currentDbUrl) {
+    state.loadedDatabaseUrl = currentDbUrl;
+    state.rulesetsByTopic = new Map();
+    state.generatedRulesetsByTopic = new Map();
+    state.lastFetchTime = 0;
+    state.activeSource = null;
+    state.loading = null;
+    state.initPromise = null;
+  }
+  return state;
+}
+
 const REFRESH_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 const rulesetSchema = z.object({
@@ -53,16 +95,23 @@ const rulesetSchema = z.object({
 });
 const catalogueSchema = z.array(rulesetSchema).max(10_000);
 
-let activeSource: { kind: "bundled" | "configured"; sha256: string } | null = null;
 /** Content fingerprint, never a potentially credential-bearing source URL. */
-export function getRulesetSource(): typeof activeSource {
+export function getRulesetSource(): { kind: "bundled" | "configured"; sha256: string } | null {
+  const activeSource = getRulesetsState().activeSource;
   return activeSource ? { ...activeSource } : null;
 }
 
 /** Bind response caches to external and generated rules, including refreshes. */
 export function getRulesetContext(): string {
+  const state = getRulesetsState();
   return createHash("sha256")
-    .update(JSON.stringify([activeSource, [...rulesetsByTopic], [...generatedRulesetsByTopic]]))
+    .update(
+      JSON.stringify([
+        state.activeSource,
+        [...state.rulesetsByTopic],
+        [...state.generatedRulesetsByTopic],
+      ])
+    )
     .digest("hex");
 }
 
@@ -91,7 +140,7 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
     const rulesets = catalogueSchema.parse(
       await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024)
     );
-    activeSource = {
+    getRulesetsState().activeSource = {
       kind: "configured",
       sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
     };
@@ -106,7 +155,7 @@ async function loadFromLocalFile(): Promise<Ruleset[]> {
   const rulesetsPath = path.join(process.cwd(), "data", "rulesets.json");
   const fileContent = await fs.readFile(rulesetsPath, "utf-8");
   const rulesets = catalogueSchema.parse(JSON.parse(fileContent));
-  activeSource = {
+  getRulesetsState().activeSource = {
     kind: "bundled",
     sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
   };
@@ -115,36 +164,38 @@ async function loadFromLocalFile(): Promise<Ruleset[]> {
 }
 
 function indexRulesets(allRulesets: Ruleset[]): void {
+  const state = getRulesetsState();
   // Clear and rebuild the topic map
-  rulesetsByTopic = new Map();
+  state.rulesetsByTopic = new Map();
 
   // Group rulesets by topic and sort by priority
   for (const ruleset of allRulesets) {
-    const existing = rulesetsByTopic.get(ruleset.topic) || [];
+    const existing = state.rulesetsByTopic.get(ruleset.topic) || [];
     existing.push(ruleset);
-    rulesetsByTopic.set(ruleset.topic, existing);
+    state.rulesetsByTopic.set(ruleset.topic, existing);
   }
 
   // Sort each topic's rulesets by priority
-  for (const [topic, rulesets] of rulesetsByTopic) {
-    rulesetsByTopic.set(
+  for (const [topic, rulesets] of state.rulesetsByTopic) {
+    state.rulesetsByTopic.set(
       topic,
       rulesets.sort((a, b) => a.priority - b.priority)
     );
   }
 
   console.log(
-    `[Rulesets] Indexed ${allRulesets.length} rulesets for ${rulesetsByTopic.size} topics`
+    `[Rulesets] Indexed ${allRulesets.length} rulesets for ${state.rulesetsByTopic.size} topics`
   );
 }
 
-let loading: Promise<void> | null = null;
 export function loadRulesets(): Promise<void> {
-  if (!loading)
-    loading = loadRulesetSnapshot().finally(() => {
-      loading = null;
+  const state = getRulesetsState();
+  if (!state.loading) {
+    state.loading = loadRulesetSnapshot().finally(() => {
+      state.loading = null;
     });
-  return loading;
+  }
+  return state.loading;
 }
 
 async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
@@ -163,7 +214,7 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
     // Also load generated rulesets from database
     await loadGeneratedRulesets();
 
-    lastFetchTime = Date.now();
+    getRulesetsState().lastFetchTime = Date.now();
   } catch {
     console.error("[Rulesets] Error loading rulesets");
     if (budget) throw new Error("Rules unavailable within search budget");
@@ -171,40 +222,43 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
 }
 
 export async function loadGeneratedRulesets(): Promise<void> {
+  const state = getRulesetsState();
   try {
     const generated = await getGeneratedRulesets();
-    generatedRulesetsByTopic = new Map();
+    state.generatedRulesetsByTopic = new Map();
 
     for (const ruleset of generated) {
-      const existing = generatedRulesetsByTopic.get(ruleset.topic) || [];
+      const existing = state.generatedRulesetsByTopic.get(ruleset.topic) || [];
       existing.push(ruleset);
-      generatedRulesetsByTopic.set(ruleset.topic, existing);
+      state.generatedRulesetsByTopic.set(ruleset.topic, existing);
     }
 
     if (generated.length > 0) {
       console.log(
-        `[Rulesets] Loaded ${generated.length} generated rulesets for ${generatedRulesetsByTopic.size} topics`
+        `[Rulesets] Loaded ${generated.length} generated rulesets for ${state.generatedRulesetsByTopic.size} topics`
       );
     }
   } catch {
     console.warn("[Rulesets] Error loading generated rulesets");
-    generatedRulesetsByTopic = new Map();
+    state.generatedRulesetsByTopic = new Map();
     throw new Error("Generated rules unavailable");
   }
 }
 
 export async function refreshRulesetsIfNeeded(): Promise<void> {
+  const state = getRulesetsState();
   const now = Date.now();
-  if (now - lastFetchTime > REFRESH_INTERVAL_MS) {
+  if (now - state.lastFetchTime > REFRESH_INTERVAL_MS) {
     console.log("[Rulesets] Refreshing rulesets (hourly update)");
     await loadRulesets();
   }
 }
 
 export function getRulesetsForTopic(topic: string): Ruleset[] {
+  const state = getRulesetsState();
   // Check generated rulesets first (higher priority for user-specific matches)
-  const generated = generatedRulesetsByTopic.get(topic) || [];
-  const external = rulesetsByTopic.get(topic) || [];
+  const generated = state.generatedRulesetsByTopic.get(topic) || [];
+  const external = state.rulesetsByTopic.get(topic) || [];
 
   // Generated rulesets take priority, then external
   return [...generated, ...external];
@@ -217,9 +271,10 @@ export function getRulesetsForTopicAndTvdbId(topic: string, tvdbId: number): Rul
 }
 
 export function getAllTopics(): string[] {
+  const state = getRulesetsState();
   // Combine topics from both sources
-  const externalTopics = Array.from(rulesetsByTopic.keys());
-  const generatedTopics = Array.from(generatedRulesetsByTopic.keys());
+  const externalTopics = Array.from(state.rulesetsByTopic.keys());
+  const generatedTopics = Array.from(state.generatedRulesetsByTopic.keys());
   return [...new Set([...externalTopics, ...generatedTopics])];
 }
 
@@ -227,15 +282,16 @@ export function getAllTopics(): string[] {
  * Check if we have a ruleset for a TVDB ID (from any source)
  */
 export function hasRulesetForTvdbId(tvdbId: number): boolean {
+  const state = getRulesetsState();
   // Check generated rulesets
-  for (const rulesets of generatedRulesetsByTopic.values()) {
+  for (const rulesets of state.generatedRulesetsByTopic.values()) {
     if (rulesets.some((r) => r.media?.media_tvdbId === tvdbId)) {
       return true;
     }
   }
 
   // Check external rulesets
-  for (const rulesets of rulesetsByTopic.values()) {
+  for (const rulesets of state.rulesetsByTopic.values()) {
     if (rulesets.some((r) => r.media?.media_tvdbId === tvdbId)) {
       return true;
     }
@@ -248,11 +304,12 @@ export function hasRulesetForTvdbId(tvdbId: number): boolean {
  * Add a generated ruleset to the in-memory cache
  */
 export function addGeneratedRuleset(ruleset: Ruleset): void {
-  const existing = (generatedRulesetsByTopic.get(ruleset.topic) || []).filter(
+  const state = getRulesetsState();
+  const existing = (state.generatedRulesetsByTopic.get(ruleset.topic) || []).filter(
     (entry) => entry.id !== ruleset.id && entry.media.media_tvdbId !== ruleset.media.media_tvdbId
   );
   existing.push(ruleset);
-  generatedRulesetsByTopic.set(ruleset.topic, existing);
+  state.generatedRulesetsByTopic.set(ruleset.topic, existing);
   console.log(`[Rulesets] Added generated ruleset for topic "${ruleset.topic}"`);
 }
 
@@ -293,16 +350,14 @@ export async function getOrGenerateRulesetForShow(
 }
 
 export function isRulesetsLoaded(): boolean {
-  return rulesetsByTopic.size > 0;
+  return getRulesetsState().rulesetsByTopic.size > 0;
 }
 
-// Initialize rulesets on first import
-let initPromise: Promise<void> | null = null;
-
 export async function ensureRulesetsLoaded(budget?: HttpRequestBudget): Promise<void> {
+  const state = getRulesetsState();
   if (isRulesetsLoaded()) {
     // Search callers do not launch a separate, unaccounted maintenance request.
-    if (budget && Date.now() - lastFetchTime > REFRESH_INTERVAL_MS)
+    if (budget && Date.now() - state.lastFetchTime > REFRESH_INTERVAL_MS)
       return loadRulesetSnapshot(budget);
     if (!budget) refreshRulesetsIfNeeded().catch(() => console.error("Failed to refresh rulesets"));
     return;
@@ -310,11 +365,11 @@ export async function ensureRulesetsLoaded(budget?: HttpRequestBudget): Promise<
 
   if (budget) return loadRulesetSnapshot(budget);
 
-  if (!initPromise) {
-    initPromise = loadRulesets().finally(() => {
-      initPromise = null;
+  if (!state.initPromise) {
+    state.initPromise = loadRulesets().finally(() => {
+      state.initPromise = null;
     });
   }
 
-  await initPromise;
+  await state.initPromise;
 }

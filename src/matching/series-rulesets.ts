@@ -4,9 +4,14 @@ import { parseGermanDate } from "@/lib/german-date";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
+import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { shouldSkipItem } from "@/matching/mediathek-release";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
-import { matchSonarrEpisodes } from "./series-episode-match";
+import {
+  buildSeasonConsistentRuntimes,
+  matchSonarrEpisodes,
+  normalizePositiveRuntime,
+} from "./series-episode-match";
 import {
   hasMediathekProgrammeBinding,
   matchBoundSourceEpisode,
@@ -21,6 +26,7 @@ import {
 } from "@/matching/rulesets";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { buildTitleFromRegexRules, extractValueUsingRegex, filterMatches } from "./ruleset-eval";
+import { matchRulesetEpisodeByTitle } from "./title-normalize";
 import {
   findEpisodeByAirDate,
   findEpisodeBySeasonAndNumber,
@@ -43,65 +49,120 @@ function findEpisodeByAbsoluteNumber(
   return ordered[absoluteNumber - 1] ?? null;
 }
 
-function normalizeForComparison(str: string): string {
-  return str
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
-    .replace(/\s+/g, " ")
-    .trim();
+function isCoordinateRulesetStrategy(strategy: string): boolean {
+  return strategy === "SeasonAndEpisodeNumber" || strategy === "ByAbsoluteEpisodeNumber";
 }
 
-function levenshteinDistance(a: string, b: string): number {
-  const matrix: number[][] = [];
-  for (let i = 0; i <= b.length; i++) matrix[i] = [i];
-  for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
-  for (let i = 1; i <= b.length; i++) {
-    for (let j = 1; j <= a.length; j++) {
-      matrix[i][j] =
-        b.charAt(i - 1) === a.charAt(j - 1)
-          ? matrix[i - 1][j - 1]
-          : Math.min(matrix[i - 1][j - 1] + 1, matrix[i][j - 1] + 1, matrix[i - 1][j] + 1);
-    }
+function getEffectiveRulesetEpisodeRuntime(
+  episode: TvdbEpisode,
+  ruleset: Ruleset,
+  show: TvdbData,
+  tolerance: number,
+  seasonRuntimeCache: Map<number, Map<number, number>>
+): number | null {
+  const ownRuntime = normalizePositiveRuntime(episode.runtime);
+  if (ownRuntime !== null) return ownRuntime;
+  if (!isCoordinateRulesetStrategy(ruleset.matchingStrategy) || episode.seasonNumber <= 0) {
+    return null;
   }
-  return matrix[b.length][a.length];
+  let bySeason = seasonRuntimeCache.get(show.id);
+  if (!bySeason) {
+    const blocked = new Set(show.sonarrBlockedCoordinates ?? []);
+    const activeEpisodes = show.episodes.filter(
+      (ep) => !blocked.has(`${ep.seasonNumber}:${ep.episodeNumber}`)
+    );
+    bySeason = buildSeasonConsistentRuntimes(activeEpisodes, tolerance);
+    seasonRuntimeCache.set(show.id, bySeason);
+  }
+  return bySeason.get(episode.seasonNumber) ?? null;
 }
 
-function calculateSimilarity(str1: string, str2: string): number {
-  const s1 = normalizeForComparison(str1);
-  const s2 = normalizeForComparison(str2);
-  if (s1 === s2) return 1.0;
-  if (!s1 || !s2) return 0.0;
-  const maxLen = Math.max(s1.length, s2.length);
-  return (maxLen - levenshteinDistance(s1, s2)) / maxLen;
-}
+type RulesetAttemptOutcome =
+  | { kind: "matched"; match: MatchedEpisodeInfo }
+  | { kind: "runtime_rejected"; episode: TvdbEpisode; expectedMinutes: number }
+  | { kind: "none" };
 
-function matchEpisodeByTitle(
-  extractedTitle: string,
-  episodes: TvdbEpisode[],
+/**
+ * Evaluate one ruleset against one item/show including the Stage-3 runtime guard
+ * (prevents rulesets from bypassing Stage-2 duration verification, e.g. 88m film -> 44m episode).
+ */
+function tryMatchRulesetForShow(
+  item: ApiResultItem,
+  ruleset: Ruleset,
+  show: TvdbData,
+  minDuration: number,
+  tolerance: number,
   strategy: "fuzzy" | "strict",
-  threshold: number
-): TvdbEpisode | null {
-  const normalizedExtracted = normalizeForComparison(extractedTitle);
-  if (!normalizedExtracted) return null;
-  if (strategy === "strict") {
-    return episodes.find((ep) => normalizeForComparison(ep.name) === normalizedExtracted) ?? null;
+  threshold: number,
+  seasonRuntimeCache: Map<number, Map<number, number>>
+): RulesetAttemptOutcome {
+  const episode = matchItemAgainstRuleset(item, ruleset, show, strategy, threshold);
+  if (!episode) return { kind: "none" };
+  if (show.sonarrBlockedCoordinates?.includes(`${episode.seasonNumber}:${episode.episodeNumber}`)) {
+    return { kind: "none" };
   }
-  let bestMatch: TvdbEpisode | null = null;
-  let bestScore = 0;
-  let tied = false;
-  for (const ep of episodes) {
-    const score = calculateSimilarity(extractedTitle, ep.name);
-    if (score >= threshold) {
-      if (score > bestScore) {
-        bestScore = score;
-        bestMatch = ep;
-        tied = false;
-      } else if (score === bestScore) {
-        tied = true;
-      }
+  const effectiveRuntime = getEffectiveRulesetEpisodeRuntime(
+    episode,
+    ruleset,
+    show,
+    tolerance,
+    seasonRuntimeCache
+  );
+  if (
+    effectiveRuntime !== null &&
+    !verifiedDurationCheck(item.duration, effectiveRuntime * 60, minDuration, tolerance).accepted
+  ) {
+    return { kind: "runtime_rejected", episode, expectedMinutes: effectiveRuntime };
+  }
+  return {
+    kind: "matched",
+    match: {
+      episode,
+      item,
+      showName: show.germanName || show.name,
+      releaseShowName: show.sonarrReleaseName,
+      matchedTitle: item.title,
+      tvdbId: show.id,
+      ...seriesMatchMeta(show),
+    },
+  };
+}
+
+/**
+ * Pure read-only Stage-3 ruleset evaluation for one item against one series (0 DB writes, no
+ * auto-generation). Shared by `explain-series.ts` so the Match-Debugger matches live Stage-3
+ * runtime enforcement verbatim.
+ */
+export function evaluateSeriesRulesetsReadOnly(
+  item: ApiResultItem,
+  show: TvdbData,
+  minDuration: number,
+  tolerance: number,
+  strategy: "fuzzy" | "strict",
+  threshold: number,
+  seasonRuntimeCache = new Map<number, Map<number, number>>()
+): {
+  matched: MatchedEpisodeInfo | null;
+  runtimeRejected: { episode: TvdbEpisode; expectedMinutes: number } | null;
+} {
+  let runtimeRejected: { episode: TvdbEpisode; expectedMinutes: number } | null = null;
+  for (const ruleset of getRulesetsForTopicAndTvdbId(item.topic, show.id)) {
+    const outcome = tryMatchRulesetForShow(
+      item,
+      ruleset,
+      show,
+      minDuration,
+      tolerance,
+      strategy,
+      threshold,
+      seasonRuntimeCache
+    );
+    if (outcome.kind === "matched") return { matched: outcome.match, runtimeRejected: null };
+    if (outcome.kind === "runtime_rejected") {
+      runtimeRejected ??= { episode: outcome.episode, expectedMinutes: outcome.expectedMinutes };
     }
   }
-  return tied ? null : bestMatch;
+  return { matched: null, runtimeRejected };
 }
 
 function matchItemAgainstRuleset(
@@ -156,7 +217,7 @@ function matchItemAgainstRuleset(
           ? (findEpisodeByAirDate(tvdbData, new Date(epoch * 1000)) ?? null)
           : null;
       }
-      return matchEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
+      return matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
     }
     default: {
       const seasonStr = extractValueUsingRegex(item, ruleset.seasonRegex);
@@ -170,7 +231,7 @@ function matchItemAgainstRuleset(
         }
       }
       const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
-      const byTitle = matchEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
+      const byTitle = matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
       if (byTitle) return byTitle;
       const epoch = sourceEpoch(item);
       return epoch !== null && epoch !== undefined
@@ -217,6 +278,7 @@ export async function applyRulesetFilters(
   const claimedItems = new Set<ApiResultItem>();
   const claimedSourceKeys = new Set<string>();
   const tvdbCache = new Map<number, TvdbData | null>();
+  const seasonRuntimeCache = new Map<number, Map<number, number>>();
   if (tvdbData) tvdbCache.set(tvdbData.id, tvdbData);
 
   // Stage 1 & Stage 2 when target show metadata is provided directly
@@ -318,19 +380,18 @@ export async function applyRulesetFilters(
         }
         break;
       }
-      const episode = matchItemAgainstRuleset(item, ruleset, show, strategy, threshold);
-      if (episode) {
-        const coord = `${episode.seasonNumber}:${episode.episodeNumber}`;
-        if (show.sonarrBlockedCoordinates?.includes(coord)) continue;
-        matchedEpisodes.push({
-          episode,
-          item,
-          showName: show.germanName || show.name,
-          releaseShowName: show.sonarrReleaseName,
-          matchedTitle: item.title,
-          tvdbId: show.id,
-          ...seriesMatchMeta(show),
-        });
+      const outcome = tryMatchRulesetForShow(
+        item,
+        ruleset,
+        show,
+        minDuration,
+        tolerance,
+        strategy,
+        threshold,
+        seasonRuntimeCache
+      );
+      if (outcome.kind === "matched") {
+        matchedEpisodes.push(outcome.match);
         matchedByRule = true;
         break;
       }

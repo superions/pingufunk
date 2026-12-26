@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { buildRulesetDraftHref } from "@/lib/ruleset-draft";
+import { buildRulesetDraftHref, detectRulesetSePreset } from "@/lib/ruleset-draft";
 import type { MatchExplainResult } from "@/matching/explain";
 import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 
@@ -326,6 +326,7 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
                         topic: candidate.topic,
                         showName: result.target.title,
                         channel: candidate.channel,
+                        sePreset: detectRulesetSePreset(candidate.title),
                       })
                     : null;
 

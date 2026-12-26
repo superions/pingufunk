@@ -24,9 +24,19 @@ Treffer unberührt weiterlaufen.
    (`matchArdMediaEntries`: erst exakter URL-Treffer, bei Miss Abgleich über
    `stableUrlIdentity` gegen rotierte Query-Tokens bei weiterhin strikter
    Trennung unbekannter Selektoren wie `&audio=other` und Fail-Closed bei
-   widersprüchlichen Editionen/Maßen), klare Trennung von Standard,
-   Audiodeskription und Klarer Sprache (`origLang=de` wird nicht als `OV`
-   markiert), gezielter MP4-Header-Fallback (`probeMp4MediaFacts`) ausschließlich
+   widersprüchlichen Editionen/Maßen), **kanonischer Live-Rendition-Auflösung**
+   (`src/sources/ard/live-fallback.ts`) bei veralteten/re-kodierten Filmlisten-URLs
+   (wenn kein exakter/`stableUrlIdentity`-Treffer und kein Konflikt vorliegt,
+   wählt der Evaluator streng fail-closed bei identischem `(origin, mediaClass)`
+   und strikter Fassungsisolation `standard`/`audio_description`/`clear_speech`/
+   `original_version` — niemals `sign_language` — die kanonischen Live-Renditions
+   des ARD-Players nach `resolutionBucket(width, height)` inkl. Cinemascope
+   `1920×800` → HD aus), **expliziter `unavailable`-Negativ-Cache-Semantik**
+   (`fetchArdSourceResult` meldet HTTP `404`/`410`, geoblockte oder
+   FSK-/Login-gesperrte Player direkt als `unavailable` ohne unnötigen
+   `generic`-Fallback), klarer
+   Trennung von Standard, Audiodeskription und Klarer Sprache (`origLang=de` wird
+   nicht als `OV` markiert), gezielter MP4-Header-Fallback (`probeMp4MediaFacts`) ausschließlich
    für gematchte progressive MP4s mit fehlender Page-Gateway-Audiodeklaration
    (`audios: []` oder `und`/`unknown`) auf allowlist-geprüften
    `isProbeableMp4`-Hosts (z. B. `ctv-videos.daserste.de`, ohne Lockerung der
@@ -120,9 +130,17 @@ Treffer unberührt weiterlaufen.
 
 ## Persistenter Enrichment-Speicher & Sprachpolitik
 
-- Gewonnene Fakten (Sprache, Auflösung, AD/OV/DGS/Klare Sprache, Ablaufdatum)
-  werden in `SourceEnrichment` (PK `urlHash` ohne kurzlebige Query-Tokens)
-  gespeichert und bei wiederholten Suchen direkt wiederverwendet.
+- Gewonnene Fakten (Sprache, Auflösung, AD/OV/DGS/Klare Sprache, Ablaufdatum,
+  validierte `sourceAudioEvidence` sowie optionale `resolvedUrl`-Alias-Zeilen
+  bei ARD-Live-Rendition-Rewrites) werden in `SourceEnrichment` (PK `urlHash`
+  ohne kurzlebige Query-Tokens) gespeichert und bei wiederholten Suchen direkt
+  wiederverwendet (`src/sources/enrichment-renditions.ts` dedupliziert warme
+  Multi-Slot-Treffer über `stableUrlIdentity` mit Qualitäts-Slot-Präferenz,
+  sodass keine doppelten oder driftenden Newznab-GUIDs entstehen;
+  `src/sources/facts-hydration.ts` heilt Alt-Zeilen mit `sourceModule: "generic"`
+  und `audioLanguage: null` auf kanonischen ARD-Items einmalig über `ardSource`,
+  während legitime Generic-Fallbacks via `fallbackFrom: "ard"` ohne Schleife
+  settled bleiben).
 - Produkt-Default der Sprachpolitik (`src/lib/language-policy.ts`):
   Audiodeskription (`includeAudioDescription: false`), Gebärdensprache
   (`includeSignLanguage: false`), Originalton (`includeOriginalAudio: false`)

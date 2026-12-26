@@ -481,3 +481,219 @@ describe("identity before duration/identity stamping", () => {
     ).toEqual([]);
   });
 });
+
+describe("S2.1 strictly intra-season runtime inference and S2.2 alternateNames matching", () => {
+  const mkEpisode = (
+    seasonNumber: number,
+    episodeNumber: number,
+    name: string,
+    runtime: number | null,
+    extras: Partial<TvdbData["episodes"][number]> = {}
+  ): TvdbData["episodes"][number] => ({
+    name,
+    seasonNumber,
+    episodeNumber,
+    aired: new Date(`2026-09-${String(10 + episodeNumber).padStart(2, "0")}T18:00:00Z`),
+    runtime,
+    metadataSource: "sonarr",
+    ...extras,
+  });
+
+  it("infers runtime within a homogeneous season for runtime: null/0 episodes and rejects off-duration clips", () => {
+    const homogeneous: TvdbData = {
+      id: 83172,
+      name: "Maria Wern",
+      germanName: "Maria Wern",
+      aliases: [{ name: "Maria Wern, Kripo Gotland", language: "deu" }],
+      sonarrVerifiedCoordinates: ["10:1", "10:2", "10:3", "10:4"],
+      episodes: [
+        mkEpisode(10, 1, "English Ep 1", 87),
+        mkEpisode(10, 2, "English Ep 2", 87),
+        mkEpisode(10, 3, "English Ep 3", null),
+        mkEpisode(10, 4, "English Ep 4", 0),
+      ],
+    };
+
+    const e03Candidate: ApiResultItem = {
+      ...item,
+      topic: "Maria Wern, Kripo Gotland",
+      title: "Deutscher Episodentitel Drei (S10/E03)",
+      duration: 88 * 60,
+    };
+    const e04Candidate: ApiResultItem = {
+      ...item,
+      topic: "Maria Wern, Kripo Gotland",
+      title: "Deutscher Episodentitel Vier (S10/E04)",
+      duration: 87 * 60,
+    };
+    const shortClipE03: ApiResultItem = {
+      ...e03Candidate,
+      duration: 44 * 60,
+    };
+
+    const matched = matchSonarrEpisodes(
+      homogeneous,
+      [e03Candidate, e04Candidate, shortClipE03],
+      300,
+      15
+    );
+    expect(
+      matched.map((m) => [m.episode.seasonNumber, m.episode.episodeNumber, m.item.duration])
+    ).toEqual([
+      [10, 3, 88 * 60],
+      [10, 4, 87 * 60],
+    ]);
+  });
+
+  it("stays fail-closed for mixed-runtime seasons and never inherits runtime across seasons", () => {
+    const mixedAndCrossSeason: TvdbData = {
+      id: 83173,
+      name: "Mixed Format Series",
+      germanName: null,
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1", "1:2", "1:3", "2:1"],
+      episodes: [
+        // Season 1 is mixed (44 min vs 88 min) -> no consistent runtime
+        mkEpisode(1, 1, "Two-parter", 44),
+        mkEpisode(1, 2, "Feature length", 88),
+        mkEpisode(1, 3, "Unknown in mixed season", null),
+        // Season 2 has zero known runtimes; must NOT inherit from a prior season
+        mkEpisode(2, 1, "Unknown in season 2", null),
+      ],
+    };
+
+    const singleConsistentPrevSeason: TvdbData = {
+      ...mixedAndCrossSeason,
+      sonarrVerifiedCoordinates: ["1:1", "2:1"],
+      episodes: [mkEpisode(1, 1, "Season 1 Known", 87), mkEpisode(2, 1, "Season 2 Unknown", null)],
+    };
+
+    expect(
+      matchSonarrEpisodes(
+        mixedAndCrossSeason,
+        [
+          {
+            ...item,
+            topic: "Mixed Format Series",
+            title: "Anderer Titel (S01/E03)",
+            duration: 88 * 60,
+          },
+          {
+            ...item,
+            topic: "Mixed Format Series",
+            title: "Anderer Titel (S02/E01)",
+            duration: 88 * 60,
+          },
+        ],
+        300,
+        15
+      )
+    ).toEqual([]);
+
+    expect(
+      matchSonarrEpisodes(
+        singleConsistentPrevSeason,
+        [
+          {
+            ...item,
+            topic: "Mixed Format Series",
+            title: "Anderer Titel (S02/E01)",
+            duration: 87 * 60,
+          },
+        ],
+        300,
+        15
+      )
+    ).toEqual([]);
+  });
+
+  it("keeps explicit positive episode runtime authoritative and preserves exact title matches for runtime: null", () => {
+    const series: TvdbData = {
+      id: 83174,
+      name: "Explicit Runtime Series",
+      germanName: null,
+      aliases: [],
+      sonarrVerifiedCoordinates: ["8:1", "10:1", "10:2", "10:3"],
+      episodes: [
+        mkEpisode(8, 1, "Short Episode", 44),
+        mkEpisode(10, 1, "Regular One", 45),
+        mkEpisode(10, 2, "Regular Two", 45),
+        mkEpisode(10, 3, "Überlanges Finale", null),
+      ],
+    };
+
+    // Explicit 44m episode must still reject an 88m movie-cut candidate
+    expect(
+      matchSonarrEpisodes(
+        series,
+        [
+          {
+            ...item,
+            topic: "Explicit Runtime Series",
+            title: "Film Cut (S08/E01)",
+            duration: 88 * 60,
+          },
+        ],
+        300,
+        15
+      )
+    ).toEqual([]);
+
+    // Exact title match on runtime: null episode must NOT be rejected by inferred 45m season runtime
+    const finaleMatched = matchSonarrEpisodes(
+      series,
+      [
+        {
+          ...item,
+          topic: "Explicit Runtime Series",
+          title: "Explicit Runtime Series: Überlanges Finale",
+          duration: 90 * 60,
+        },
+      ],
+      300,
+      15
+    );
+    expect(finaleMatched).toMatchObject([{ episode: { seasonNumber: 10, episodeNumber: 3 } }]);
+  });
+
+  it("matches episodes by both localized primary name and cross-language alternateNames while skipping placeholders", () => {
+    const bilingual: TvdbData = {
+      id: 83175,
+      name: "Bilingual Series",
+      germanName: "Zweisprachige Serie",
+      aliases: [],
+      episodeNameLanguage: "de",
+      sonarrVerifiedCoordinates: ["10:1"],
+      episodes: [
+        mkEpisode(10, 1, "Blutsbande", 87, {
+          nameLanguage: "de",
+          alternateNames: ["Blood-bound", "Episode 1"],
+          metadataSource: undefined,
+        }),
+      ],
+    };
+
+    const germanHit = matchSonarrEpisodes(
+      bilingual,
+      [{ ...item, topic: "Zweisprachige Serie", title: "Blutsbande", duration: 87 * 60 }],
+      300,
+      15
+    );
+    const englishHit = matchSonarrEpisodes(
+      bilingual,
+      [{ ...item, topic: "Bilingual Series", title: "Blood-bound", duration: 87 * 60 }],
+      300,
+      15
+    );
+    const placeholderMiss = matchSonarrEpisodes(
+      bilingual,
+      [{ ...item, topic: "Bilingual Series", title: "Episode 1", duration: 87 * 60 }],
+      300,
+      15
+    );
+
+    expect(germanHit).toMatchObject([{ episode: { seasonNumber: 10, episodeNumber: 1 } }]);
+    expect(englishHit).toMatchObject([{ episode: { seasonNumber: 10, episodeNumber: 1 } }]);
+    expect(placeholderMiss).toEqual([]);
+  });
+});

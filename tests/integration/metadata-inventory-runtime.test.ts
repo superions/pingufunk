@@ -95,6 +95,34 @@ for (const provider of selectedTestBackends()) {
         const url = new URL(String(input));
         if (url.hostname === "api.themoviedb.org") {
           tmdbCalls++;
+          if (url.pathname === "/3/tv/33804") {
+            return Response.json({
+              id: 33804,
+              name: "Maria Wern",
+              original_name: "Maria Wern",
+              seasons: [{ season_number: 10 }],
+              external_ids: { tvdb_id: 83172 },
+              translations: {
+                translations: [{ iso_639_1: "de", data: { name: "Maria Wern" } }],
+              },
+              alternative_titles: {
+                results: [{ iso_3166_1: "DE", title: "Maria Wern, Kripo Gotland" }],
+              },
+            });
+          }
+          if (url.pathname === "/3/tv/33804/season/10") {
+            return Response.json({
+              episodes: [
+                {
+                  name: "Blutsbande",
+                  season_number: 10,
+                  episode_number: 1,
+                  air_date: "2026-09-25",
+                  runtime: 87,
+                },
+              ],
+            });
+          }
           return Response.json({
             id: 777,
             imdb_id: "tt0000777",
@@ -186,6 +214,59 @@ for (const provider of selectedTestBackends()) {
       const fromDb = await resolveMovie({ tmdbId: 777 }, new HttpRequestBudget());
       expect(fromDb?.germanTitle).toBe("Persistenter Film");
       expect(tmdbCalls - beforeMovieCalls).toBe(2);
+
+      // 3b. S2.2: Persisted TvdbSeries (slug = "tmdb:de") survives cache clear and merges
+      // cross-language Sonarr English episodes on exact airDay without blocking coordinates.
+      const beforeSeriesTmdbCalls = tmdbCalls;
+      await prisma.arrSeries.create({
+        data: {
+          sonarrId: 42,
+          tvdbId: 83172,
+          tmdbId: 33804,
+          title: "Maria Wern",
+          monitored: true,
+          seriesType: "standard",
+          aliasesJson: "[]",
+          syncedAt: new Date(),
+        },
+      });
+      await prisma.arrEpisode.create({
+        data: {
+          sonarrEpisodeId: 8317201,
+          seriesTvdbId: 83172,
+          seasonNumber: 10,
+          episodeNumber: 1,
+          title: "Blood-bound",
+          airDate: "2026-09-25",
+          airDateUtc: new Date("2026-09-25T19:00:00Z"),
+          runtimeMinutes: 87,
+          monitored: true,
+          hasFile: false,
+        },
+      });
+      const resolvedCold = await resolveSeries({ tvdbId: 83172 }, new HttpRequestBudget());
+      expect(tmdbCalls - beforeSeriesTmdbCalls).toBe(2); // direct /tv/33804 + /season/10 (skips /find)
+      expect(resolvedCold?.aliases.map((a) => a.name)).toContain("Maria Wern, Kripo Gotland");
+      expect(resolvedCold?.sonarrBlockedCoordinates).toEqual([]);
+      expect(resolvedCold?.episodes[0]).toMatchObject({
+        name: "Blutsbande",
+        alternateNames: ["Blood-bound"],
+      });
+      const persistedRow = await prisma.tvdbSeries.findUnique({ where: { id: 83172 } });
+      expect(persistedRow?.slug).toBe("tmdb:de");
+
+      // Reload strictly from persistent DB (0 additional TMDB HTTP calls) -> still merges cleanly!
+      clearMetadataCaches();
+      const resolvedWarmDb = await resolveSeries({ tvdbId: 83172 }, new HttpRequestBudget());
+      expect(tmdbCalls - beforeSeriesTmdbCalls).toBe(2);
+      expect(resolvedWarmDb?.episodeNameLanguage).toBe("de");
+      expect(resolvedWarmDb?.sonarrBlockedCoordinates).toEqual([]);
+      expect(resolvedWarmDb?.episodes[0]).toMatchObject({
+        name: "Blutsbande",
+        alternateNames: ["Blood-bound"],
+      });
+      await prisma.arrEpisode.deleteMany({ where: { seriesTvdbId: 83172 } });
+      await prisma.arrSeries.deleteMany({ where: { tvdbId: 83172 } });
 
       // 4. Arr comes back with one deleted movie -> snapshot removes deleted title
       arrOnline = true;
@@ -547,6 +628,379 @@ for (const provider of selectedTestBackends()) {
       expect(await resolveSeries({ tvdbId: 99999 }, new HttpRequestBudget())).toBeNull();
       arrOnline = true;
 
+      // 5e. S3.1: explainMatch reports exact topic-mismatch cause before ruleset creation and
+      // immediately matches all 4 S10 episodes (incl. runtime: 0/null via S2.1) after POST /api/rulesets
+      // without restarting, while still rejecting S08E01 (44m vs 88m) in Stage 3.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      const { explainMatch } = await import("../../src/matching/explain");
+      const { POST: postRulesetRoute, DELETE: deleteRulesetRoute } =
+        await import("../../src/app/api/rulesets/route");
+
+      await prisma.arrSeries.create({
+        data: {
+          sonarrId: 50,
+          tvdbId: 83179,
+          title: "Maria Wern",
+          monitored: true,
+          seriesType: "standard",
+          aliasesJson: "[]",
+          syncedAt: now,
+        },
+      });
+      await prisma.arrEpisode.createMany({
+        data: [
+          {
+            sonarrEpisodeId: 8317900,
+            seriesTvdbId: 83179,
+            seasonNumber: 8,
+            episodeNumber: 1,
+            title: "Short Ep",
+            airDate: "2021-01-01",
+            airDateUtc: new Date("2021-01-01T19:00:00Z"),
+            runtimeMinutes: 44,
+            monitored: true,
+            hasFile: false,
+          },
+          {
+            sonarrEpisodeId: 8317901,
+            seriesTvdbId: 83179,
+            seasonNumber: 10,
+            episodeNumber: 1,
+            title: "English Ep 1",
+            airDate: "2026-09-01",
+            airDateUtc: new Date("2026-09-01T19:00:00Z"),
+            runtimeMinutes: 87,
+            monitored: true,
+            hasFile: false,
+          },
+          {
+            sonarrEpisodeId: 8317902,
+            seriesTvdbId: 83179,
+            seasonNumber: 10,
+            episodeNumber: 2,
+            title: "English Ep 2",
+            airDate: "2026-09-08",
+            airDateUtc: new Date("2026-09-08T19:00:00Z"),
+            runtimeMinutes: 87,
+            monitored: true,
+            hasFile: false,
+          },
+          {
+            sonarrEpisodeId: 8317903,
+            seriesTvdbId: 83179,
+            seasonNumber: 10,
+            episodeNumber: 3,
+            title: "English Ep 3",
+            airDate: "2026-09-15",
+            airDateUtc: new Date("2026-09-15T19:00:00Z"),
+            runtimeMinutes: null,
+            monitored: true,
+            hasFile: false,
+          },
+          {
+            sonarrEpisodeId: 8317904,
+            seriesTvdbId: 83179,
+            seasonNumber: 10,
+            episodeNumber: 4,
+            title: "English Ep 4",
+            airDate: "2026-09-22",
+            airDateUtc: new Date("2026-09-22T19:00:00Z"),
+            runtimeMinutes: 0,
+            monitored: true,
+            hasFile: false,
+          },
+        ],
+      });
+
+      const mariaWernStore: typeof fakeStore = {
+        ...fakeStore,
+        search: async ({ queries }: { queries: Array<{ query: string }> }) => {
+          const q = queries[0]?.query ?? "";
+          if (!q.includes("Maria Wern")) return [];
+          return [
+            {
+              id: "mw-1",
+              channel: "ARD",
+              topic: "Maria Wern, Kripo Gotland",
+              title: "Blutsbande (S10/E01)",
+              description: "",
+              duration: 87 * 60,
+              size: 1_500_000_000,
+              broadcastAt: Math.floor(now.getTime() / 1000),
+              catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+              urlVideo: "https://cdn.example/ard/mw-s10e01.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/mw/1",
+              isNew: false,
+            },
+            {
+              id: "mw-2",
+              channel: "ARD",
+              topic: "Maria Wern, Kripo Gotland",
+              title: "Folge Zwei (S10/E02)",
+              description: "",
+              duration: 88 * 60,
+              size: 1_500_000_000,
+              broadcastAt: Math.floor(now.getTime() / 1000),
+              catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+              urlVideo: "https://cdn.example/ard/mw-s10e02.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/mw/2",
+              isNew: false,
+            },
+            {
+              id: "mw-3",
+              channel: "ARD",
+              topic: "Maria Wern, Kripo Gotland",
+              title: "Folge Drei (S10/E03)",
+              description: "",
+              duration: 88 * 60,
+              size: 1_500_000_000,
+              broadcastAt: Math.floor(now.getTime() / 1000),
+              catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+              urlVideo: "https://cdn.example/ard/mw-s10e03.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/mw/3",
+              isNew: false,
+            },
+            {
+              id: "mw-4",
+              channel: "ARD",
+              topic: "Maria Wern, Kripo Gotland",
+              title: "Folge Vier (S10/E04)",
+              description: "",
+              duration: 87 * 60,
+              size: 1_500_000_000,
+              broadcastAt: Math.floor(now.getTime() / 1000),
+              catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+              urlVideo: "https://cdn.example/ard/mw-s10e04.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/mw/4",
+              isNew: false,
+            },
+            {
+              id: "mw-bad-s08",
+              channel: "ARD",
+              topic: "Maria Wern, Kripo Gotland",
+              title: "Spielfilm (S08/E01)",
+              description: "",
+              duration: 88 * 60,
+              size: 1_500_000_000,
+              broadcastAt: Math.floor(now.getTime() / 1000),
+              catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+              urlVideo: "https://cdn.example/ard/mw-s08e01.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.ardmediathek.de/video/mw/8",
+              isNew: false,
+            },
+          ];
+        },
+      };
+
+      // Before ruleset: topic mismatch reported accurately in explainMatch AND inventory availability
+      const beforeRule = await explainMatch(
+        { kind: "series", tvdbId: 83179 },
+        { store: mariaWernStore }
+      );
+      expect(beforeRule.matchedCount).toBe(0);
+      expect(beforeRule.candidates[0]?.rejectionReason).toBe(
+        "Thema „Maria Wern, Kripo Gotland“ nicht der Serie zugeordnet"
+      );
+
+      // S3.2: Inventory availability marks unmatchable topic-mismatch hits as `match_blocked`
+      // (never green available, earliestAvailableUntil: null, excluded from expiringSoonCount & available filter).
+      await saveStoredEnrichment("https://cdn.example/ard/mw-s10e01.mp4", {
+        sourceModule: "ard",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        width: 1920,
+        height: 1080,
+        availableUntil: inTwoDays,
+      });
+      const availBlocked = await computeInventoryAvailability({
+        store: mariaWernStore,
+        type: "series",
+        now,
+      });
+      const mwBlocked = availBlocked.series.find((s) => s.tvdbId === 83179);
+      expect(mwBlocked).toMatchObject({
+        status: "match_blocked",
+        blockReason: "topic_mismatch",
+        earliestAvailableUntil: null,
+        sources: [],
+      });
+      expect(
+        mwBlocked?.episodes.find((e) => e.seasonNumber === 10 && e.episodeNumber === 1)
+      ).toMatchObject({
+        status: "match_blocked",
+        blockReason: "topic_mismatch",
+        earliestAvailableUntil: null,
+      });
+      expect(availBlocked.summary.expiringSoonCount).toBe(0);
+      const availOnlyBefore = await computeInventoryAvailability({
+        store: mariaWernStore,
+        type: "series",
+        availability: "available",
+        now,
+      });
+      expect(availOnlyBefore.series.some((s) => s.tvdbId === 83179)).toBe(false);
+
+      // Save ruleset via POST /api/rulesets -> immediate propagation without restart
+      const createdRes = await postRulesetRoute(
+        new NextRequest("http://localhost/api/rulesets", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: "http://localhost",
+            Host: "localhost",
+          },
+          body: JSON.stringify({
+            topic: "Maria Wern, Kripo Gotland",
+            tvdbId: 83179,
+            showName: "Maria Wern",
+            matchingStrategy: "SeasonAndEpisodeNumber",
+            seasonRegex: String.raw`\(S(\d{1,4})/E\d{1,4}\)`,
+            episodeRegex: String.raw`\(S\d{1,4}/E(\d{1,4})\)`,
+            filters: [],
+            titleRegexRules: [],
+          }),
+        })
+      );
+      expect(createdRes.status).toBe(201);
+      const createdRule = (await createdRes.json()) as { id: string };
+
+      const afterRule = await explainMatch(
+        { kind: "series", tvdbId: 83179 },
+        { store: mariaWernStore }
+      );
+      expect(afterRule.matchedCount).toBe(4);
+      const rejectedS08 = afterRule.candidates.find((c) => c.title.includes("S08/E01"));
+      expect(rejectedS08?.verdict).toBe("rejected");
+      expect(rejectedS08?.rejectionReason).toContain("Laufzeit außerhalb Toleranz");
+
+      // S3.2: After ruleset creation -> S10E01..S10E04 become `available` (with S10E01 expiry),
+      // while S08E01 (44m vs 88m) stays honestly `match_blocked` (`runtime_mismatch`)!
+      const availAfter = await computeInventoryAvailability({
+        store: mariaWernStore,
+        type: "series",
+        now,
+      });
+      const mwAfter = availAfter.series.find((s) => s.tvdbId === 83179);
+      expect(mwAfter?.status).toBe("available");
+      expect(mwAfter?.earliestAvailableUntil).toBe(inTwoDays.toISOString());
+      expect(availAfter.summary.expiringSoonCount).toBe(1);
+      expect(
+        mwAfter?.episodes.find((e) => e.seasonNumber === 8 && e.episodeNumber === 1)
+      ).toMatchObject({
+        status: "match_blocked",
+        blockReason: "runtime_mismatch",
+      });
+      expect(
+        mwAfter?.episodes.find((e) => e.seasonNumber === 10 && e.episodeNumber === 3)?.status
+      ).toBe("available");
+
+      // S3.2: Even when E01/E02 are already downloaded (`hasFile: true`, 87 min), batched
+      // `prisma.arrEpisode` season runtimes allow wanted E03 (`hasFile: false`, runtime: null) to stay `available`.
+      await prisma.arrEpisode.updateMany({
+        where: { seriesTvdbId: 83179, seasonNumber: 10, episodeNumber: { in: [1, 2] } },
+        data: { hasFile: true },
+      });
+      const availWithOwnedSiblings = await computeInventoryAvailability({
+        store: mariaWernStore,
+        type: "series",
+        now,
+      });
+      const mwOwned = availWithOwnedSiblings.series.find((s) => s.tvdbId === 83179);
+      expect(
+        mwOwned?.episodes.find((e) => e.seasonNumber === 10 && e.episodeNumber === 3)?.status
+      ).toBe("available");
+
+      // Clean up temporary series & ruleset
+      const delRes = await deleteRulesetRoute(
+        new NextRequest(`http://localhost/api/rulesets?id=${createdRule.id}`, {
+          method: "DELETE",
+          headers: { Origin: "http://localhost", Host: "localhost" },
+        })
+      );
+      expect(delRes.status).toBe(200);
+      await prisma.arrEpisode.deleteMany({ where: { seriesTvdbId: 83179 } });
+      await prisma.arrSeries.deleteMany({ where: { tvdbId: 83179 } });
+
+      // S3.2 negative case: an unrelated monitored series whose full-text search hits a different
+      // programme without matching any wanted episode stays `not_found`, never false-positive `match_blocked`.
+      await prisma.arrSeries.create({
+        data: {
+          sonarrId: 51,
+          tvdbId: 83180,
+          title: "Dark",
+          monitored: true,
+          seriesType: "standard",
+          aliasesJson: "[]",
+          syncedAt: now,
+        },
+      });
+      await prisma.arrEpisode.create({
+        data: {
+          sonarrEpisodeId: 8318001,
+          seriesTvdbId: 83180,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          title: "Geheimnisse",
+          airDate: "2017-12-01",
+          airDateUtc: new Date("2017-12-01T19:00:00Z"),
+          runtimeMinutes: 52,
+          monitored: true,
+          hasFile: false,
+        },
+      });
+      const unrelatedStore: typeof fakeStore = {
+        ...fakeStore,
+        search: async ({ queries }: { queries: Array<{ query: string }> }) => {
+          if (!(queries[0]?.query ?? "").includes("Dark")) return [];
+          return [
+            {
+              id: "unrelated-1",
+              channel: "ZDF",
+              topic: "Kulturzeit",
+              title: "Dark Tourism in Europa",
+              description: "",
+              duration: 2700,
+              size: 500_000_000,
+              broadcastAt: Math.floor(now.getTime() / 1000),
+              catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+              urlVideo: "https://cdn.example/zdf/kulturzeit-dark.mp4",
+              urlVideoLow: "",
+              urlVideoHd: "",
+              urlSubtitle: "",
+              urlWebsite: "https://www.zdf.de/kulturzeit/dark",
+              isNew: false,
+            },
+          ];
+        },
+      };
+      const unrelatedAvail = await computeInventoryAvailability({
+        store: unrelatedStore,
+        type: "series",
+        now,
+      });
+      expect(unrelatedAvail.series.find((s) => s.tvdbId === 83180)?.status).toBe("not_found");
+      await prisma.arrEpisode.deleteMany({ where: { seriesTvdbId: 83180 } });
+      await prisma.arrSeries.deleteMany({ where: { tvdbId: 83180 } });
+
       // 6. Disabling Radarr clears stale snapshot
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       await prisma.config.update({
@@ -558,7 +1012,10 @@ for (const provider of selectedTestBackends()) {
       expect(await prisma.arrMovie.count()).toBe(0);
     } finally {
       if (pg) {
+        await prisma.generatedRuleset.deleteMany();
         await prisma.sourceEnrichment.deleteMany();
+        await prisma.tvdbEpisode.deleteMany();
+        await prisma.tvdbSeries.deleteMany();
         await prisma.arrEpisode.deleteMany();
         await prisma.arrSeries.deleteMany();
         await prisma.arrMovie.deleteMany();

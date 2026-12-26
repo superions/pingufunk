@@ -234,7 +234,7 @@ export async function fetchSearchResultsById(
     const neutralItems = unmatchedItems
       .filter((item) => {
         if (
-          !matchesUnknownTvCandidate(item, context, tvdbData) ||
+          !matchesUnknownTvCandidate(item, context, tvdbData, ruleTopics) ||
           !matchesNeutralCoordinatePlausibility(
             item,
             context,

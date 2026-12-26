@@ -6,19 +6,22 @@ import {
   metadataCacheKey,
   tvdbCache,
 } from "@/lib/cache";
-import { fetchWithRetry } from "@/lib/fetch-retry";
+import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
-import type { TvdbData, TvdbEpisode } from "@/types";
+import type { TvdbAlias, TvdbData, TvdbEpisode } from "@/types";
 import {
   getTmdbApiKey as getApiKey,
   getTmdbApiUrl as getApiUrl,
   getTmdbAuthHeaders as getAuthHeaders,
 } from "./client";
 
+const DACH_COUNTRY_CODES = new Set(["DE", "AT", "CH"]);
+
 export async function getShowInfoByTvdbId(
   tvdbId: number,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  knownTmdbId?: number | null
 ): Promise<TvdbData | null> {
   if (tvdbId === undefined || tvdbId === null) {
     return null;
@@ -36,19 +39,99 @@ export async function getShowInfoByTvdbId(
   }
 
   if (hasMetadataMiss(cacheKey)) return null;
-  if (budget) return fetchAndCacheSeriesData(tvdbId, apiKey, cacheKey, budget);
-  return coalesceMetadata(cacheKey, () => fetchAndCacheSeriesData(tvdbId, apiKey, cacheKey)).catch(
-    () => null
+  if (budget) return fetchAndCacheSeriesData(tvdbId, apiKey, cacheKey, budget, knownTmdbId);
+  return coalesceMetadata(cacheKey, () =>
+    fetchAndCacheSeriesData(tvdbId, apiKey, cacheKey, undefined, knownTmdbId)
+  ).catch(() => null);
+}
+
+const tmdbSeriesDetailsSchema = z.object({
+  id: z.number().int().positive(),
+  name: z.string().min(1).max(500),
+  original_name: z.string().max(500).optional(),
+  seasons: z.array(z.object({ season_number: z.number().int().nonnegative() })).max(1000),
+  external_ids: z
+    .object({
+      tvdb_id: z.number().int().positive().nullable().optional(),
+    })
+    .optional(),
+  alternative_titles: z
+    .object({
+      results: z
+        .array(
+          z.object({
+            iso_3166_1: z.string(),
+            title: z.string().max(500),
+          })
+        )
+        .max(500),
+    })
+    .optional(),
+  translations: z
+    .object({
+      translations: z
+        .array(
+          z.object({
+            iso_639_1: z.string(),
+            data: z.object({ name: z.string().max(500).optional() }),
+          })
+        )
+        .max(1000),
+    })
+    .optional(),
+});
+
+type TmdbSeriesDetails = z.infer<typeof tmdbSeriesDetailsSchema>;
+
+async function fetchTmdbSeriesDetails(
+  tmdbId: number,
+  apiKey: string,
+  budget?: HttpRequestBudget
+): Promise<{ status: "ok"; details: TmdbSeriesDetails } | { status: "not_found" }> {
+  const headers = getAuthHeaders(apiKey);
+  const detailsUrl = getApiUrl(
+    `/tv/${tmdbId}?append_to_response=translations,alternative_titles,external_ids`
   );
+  const detailsResponse = await fetchWithRetry(detailsUrl, { headers }, { requestBudget: budget });
+
+  if (detailsResponse.status === 404) {
+    void detailsResponse.body?.cancel().catch(() => {});
+    return { status: "not_found" };
+  }
+  if (!detailsResponse.ok) {
+    void detailsResponse.body?.cancel().catch(() => {});
+    console.error(`[TMDB] Details request failed: ${detailsResponse.status}`);
+    throw new ProviderResponseError();
+  }
+
+  const details = tmdbSeriesDetailsSchema.parse(
+    await readBoundedProviderJson(
+      detailsResponse,
+      budget?.deadlineAt ?? Date.now() + 15_000,
+      5 * 1024 * 1024
+    )
+  );
+  if (details.id !== tmdbId) throw new ProviderResponseError();
+  return { status: "ok", details };
 }
 
 async function fetchAndCacheSeriesData(
   tvdbId: number,
   apiKey: string,
   cacheKey: string,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  knownTmdbId?: number | null
 ): Promise<TvdbData | null> {
   try {
+    // Fast path: use known ArrSeries.tmdbId directly, failing closed on external_ids.tvdb_id mismatch
+    // or 404 by falling back to `/find/{tvdbId}`.
+    if (knownTmdbId && Number.isSafeInteger(knownTmdbId) && knownTmdbId > 0) {
+      const direct = await fetchTmdbSeriesDetails(knownTmdbId, apiKey, budget);
+      if (direct.status === "ok" && direct.details.external_ids?.tvdb_id === tvdbId) {
+        return await buildShowFromDetails(tvdbId, direct.details, apiKey, cacheKey, budget);
+      }
+    }
+
     console.log(`[TMDB] Looking up TVDB ID ${tvdbId}`);
     const headers = getAuthHeaders(apiKey);
     const findUrl = getApiUrl(`/find/${tvdbId}?external_source=tvdb_id`);
@@ -74,78 +157,39 @@ async function fetchAndCacheSeriesData(
           1024 * 1024
         )
       );
-    return await processShowData(tvdbId, findData, apiKey, cacheKey, budget);
-  } catch {
+    if (!Array.isArray(findData.tv_results)) return null;
+    if (findData.tv_results.length === 0) {
+      console.log(`[TMDB] No show found for TVDB ID ${tvdbId}`);
+      cacheMetadataMiss(cacheKey);
+      return null;
+    }
+    if (findData.tv_results.length !== 1) throw new ProviderResponseError();
+
+    const tmdbShow = findData.tv_results[0];
+    console.log(`[TMDB] Found show: "${tmdbShow.name}" (TMDB ID: ${tmdbShow.id})`);
+    const detailsResult = await fetchTmdbSeriesDetails(tmdbShow.id, apiKey, budget);
+    if (detailsResult.status !== "ok") throw new ProviderResponseError();
+    return await buildShowFromDetails(tvdbId, detailsResult.details, apiKey, cacheKey, budget);
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
     console.error("[TMDB] Error fetching data");
     if (budget) throw new ProviderResponseError();
     return null;
   }
 }
 
-async function processShowData(
+async function buildShowFromDetails(
   tvdbId: number,
-  findData: { tv_results: Array<{ id: number; name?: string }> },
+  details: TmdbSeriesDetails,
   apiKey: string,
   cacheKey: string,
   budget?: HttpRequestBudget
 ): Promise<TvdbData | null> {
-  if (!Array.isArray(findData.tv_results)) return null;
-  if (findData.tv_results.length === 0) {
-    console.log(`[TMDB] No show found for TVDB ID ${tvdbId}`);
-    cacheMetadataMiss(cacheKey);
-    return null;
-  }
-  if (findData.tv_results.length !== 1) throw new ProviderResponseError();
-
-  const tmdbShow = findData.tv_results[0];
-  const tmdbId = tmdbShow.id;
-  console.log(`[TMDB] Found show: "${tmdbShow.name}" (TMDB ID: ${tmdbId})`);
-
+  const tmdbId = details.id;
   const headers = getAuthHeaders(apiKey);
-  const detailsUrl = getApiUrl(`/tv/${tmdbId}?append_to_response=translations`);
-  const detailsResponse = await fetchWithRetry(detailsUrl, { headers }, { requestBudget: budget });
 
-  if (!detailsResponse.ok) {
-    void detailsResponse.body?.cancel().catch(() => {});
-    console.error(`[TMDB] Details request failed: ${detailsResponse.status}`);
-    throw new ProviderResponseError();
-  }
-
-  const details = z
-    .object({
-      id: z.number().int().positive(),
-      name: z.string().min(1).max(500),
-      original_name: z.string().max(500).optional(),
-      seasons: z.array(z.object({ season_number: z.number().int().nonnegative() })).max(1000),
-      translations: z
-        .object({
-          translations: z
-            .array(
-              z.object({
-                iso_639_1: z.string(),
-                data: z.object({ name: z.string().max(500).optional() }),
-              })
-            )
-            .max(1000),
-        })
-        .optional(),
-    })
-    .parse(
-      await readBoundedProviderJson(
-        detailsResponse,
-        budget?.deadlineAt ?? Date.now() + 15_000,
-        5 * 1024 * 1024
-      )
-    );
-  if (details.id !== tmdbId) throw new ProviderResponseError();
-
-  // Prefer a real TMDB "de" translation; but when none is populated (common -
-  // translations aren't always filled in), fall back to original_name rather
-  // than the English-localized `name`. For German/Austrian-origin shows
-  // original_name already IS the German title, and it's what actually shows
-  // up in MediathekView's search index - `name` here can be a wholly
-  // different English title (e.g. SOKO Kitzbühel -> "Murder in the
-  // Mountains"), which then fails every downstream Mediathek/provider search.
+  // Prefer a real TMDB "de" translation; when absent, fall back to original_name rather than
+  // English `name` so German/Austrian originals retain their Mediathek search title.
   let germanName = details.original_name || details.name;
   if (details.translations?.translations) {
     const germanTranslation = details.translations.translations.find((t) => t.iso_639_1 === "de");
@@ -154,6 +198,20 @@ async function processShowData(
     }
   }
   console.log(`[TMDB] German name: "${germanName}"`);
+
+  // Extract DACH (`DE`/`AT`/`CH`) alternative titles (e.g. "Maria Wern, Kripo Gotland").
+  const seenAliases = new Set(
+    [details.name, germanName].filter(Boolean).map((v) => v.trim().toLocaleLowerCase("de-DE"))
+  );
+  const aliases: TvdbAlias[] = [];
+  for (const entry of details.alternative_titles?.results ?? []) {
+    if (!DACH_COUNTRY_CODES.has(entry.iso_3166_1.toUpperCase())) continue;
+    const trimmed = entry.title.trim();
+    const key = trimmed.toLocaleLowerCase("de-DE");
+    if (!trimmed || seenAliases.has(key)) continue;
+    seenAliases.add(key);
+    aliases.push({ name: trimmed, language: "deu" });
+  }
 
   const episodes: TvdbEpisode[] = [];
 
@@ -198,13 +256,15 @@ async function processShowData(
         if (ep.season_number !== season.season_number) throw new ProviderResponseError();
         episodes.push({
           name: ep.name || "",
+          nameLanguage: "de",
           aired: ep.air_date ? new Date(ep.air_date) : null,
           runtime: ep.runtime || null,
           seasonNumber: ep.season_number,
           episodeNumber: ep.episode_number,
         });
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof FetchBudgetError) throw error;
       console.error(`[TMDB] Error fetching season ${season.season_number}`);
       if (budget) throw new ProviderResponseError();
       return null;
@@ -216,9 +276,10 @@ async function processShowData(
   const tvdbData: TvdbData = {
     id: tvdbId,
     name: details.name,
-    germanName: germanName,
-    aliases: [],
-    episodes: episodes,
+    germanName,
+    aliases,
+    episodeNameLanguage: "de",
+    episodes,
   };
 
   tvdbCache.set(cacheKey, tvdbData);

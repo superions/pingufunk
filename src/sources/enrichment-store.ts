@@ -240,7 +240,13 @@ export async function saveStoredEnrichment(
         ? JSON.stringify([facts.subtitleLanguage])
         : null;
   let mergedExtraJson = facts.extraJson ?? null;
-  if (facts.subtitleTracks?.length || facts.audioTracks?.length) {
+  if (
+    facts.subtitleTracks?.length ||
+    facts.audioTracks?.length ||
+    facts.resolvedUrl ||
+    facts.sourceAudioEvidence ||
+    facts.fallbackFrom
+  ) {
     let base: Record<string, unknown> = {};
     if (mergedExtraJson) {
       try {
@@ -257,6 +263,15 @@ export async function saveStoredEnrichment(
     }
     if (facts.audioTracks?.length && !base.audioTracks) {
       base.audioTracks = facts.audioTracks;
+    }
+    if (facts.resolvedUrl && !base.resolvedUrl) {
+      base.resolvedUrl = facts.resolvedUrl;
+    }
+    if (facts.sourceAudioEvidence && !base.sourceAudioEvidence) {
+      base.sourceAudioEvidence = facts.sourceAudioEvidence;
+    }
+    if (facts.fallbackFrom && !base.fallbackFrom) {
+      base.fallbackFrom = facts.fallbackFrom;
     }
     mergedExtraJson = JSON.stringify(base);
   }

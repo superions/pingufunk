@@ -10,7 +10,14 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
 
 1. **Säule 1 — Metadaten-Schicht (`src/metadata/`):**
    Quellenunabhängige Fassade über TVDB, TMDB (inkl. persistentem DB-Cache
-   `TvdbSeries`/`TvdbEpisode`/`TmdbMovie`), kuratierte Bindungen in
+   `TvdbSeries`/`TvdbEpisode`/`TmdbMovie`, direkter Nutzung bekannter
+   `ArrSeries.tmdbId` mit fail-closed `external_ids.tvdb_id`-Verifikation und
+   `/find`-Fallback, DACH-`alternative_titles` für `DE`/`AT`/`CH` sowie
+   persistierter Sprach-Provenienz `TvdbSeries.slug = "tmdb:de"` für
+   sprachbewusstes, unveränderliches `mergeSonarrShow` auf exakt identischem
+   `airedDay` bei voller Erhaltung der `P19.1`-Konfliktsperre — vor `S2.2`
+   gecachte `TvdbSeries`-Zeilen erhalten `alternative_titles`/`slug: "tmdb:de"`
+   nach TTL-Ablauf oder Metadaten-Cache-Reset), kuratierte Bindungen in
    `data/shows.json` (inkl. `mediathekProgrammes`) und Arr-Metadaten. Alle
    Downloadquellen (ARD, ARTE, ZDF, SRF, YouTube) greifen auf exakt dieselbe
    Metadaten-Schicht zu.
@@ -42,8 +49,18 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        Ausstrahlungsdatum priorisiert und nur tatsächlich ungecachte Treffer gegen
        das Vorwärm-Budget zählt.
 4. **Säule 4 — Protokoll, Matching, Downloads, Orchestrierung & Transport (`src/matching/`, `src/protocol/`, `src/downloads/`, `src/orchestration/`, `src/transports/*`):**
-   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain,explain-common,explain-movie}.ts`)
+   - Eine lineare, sender-agnostische Matching-Pipeline (`src/matching/{pipeline,series,series-programme,series-episode-match,series-rulesets,series-candidates,movies,title-normalize,explain,explain-common,explain-movie,explain-series}.ts`)
      ohne versteckte Titelwort-Filter und ohne altes `tv-search-delivery`-Journal.
+     Für Serien normalisiert `buildSeasonConsistentRuntimes` (`src/matching/series-episode-match.ts`)
+     Laufzeiten streng staffelintern (nur reguläre Staffeln `seasonNumber > 0`,
+     homogener Median innerhalb Toleranz, niemals staffelübergreifend oder über
+     positive Episodenlaufzeiten hinweg), sodass fehlende `runtime: 0`/`null`-Werte
+     bei laufenden Staffeln sicher aufgelöst werden und gemischte Staffeln
+     fail-closed bleiben; Stage-3-Rulesets (`src/matching/series-rulesets.ts`)
+     erzwingen denselben `verifiedDurationCheck`-Laufzeitschutz wie Stage 2,
+     und der Ruleset-Cache (`src/matching/rulesets.ts`) liegt prozessweit auf
+     `globalThis` (gebunden an `DATABASE_URL`), sodass Änderungen über
+     `POST`/`DELETE /api/rulesets` sofort in allen Server-Chunks wirken.
      Für Filme teilt `resolveMovieTitleMatch` (Single Owner für Live-Suche und
      Dry-Run-Match-Debugger) das strikte Fail-Closed-Stripping dokumentierter
      ÖR-Filmreihen- und `topic`-Präfixe bei unveränderten Laufzeit- und
@@ -115,17 +132,24 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        kompakter Newznab-Such-/Ablehnungsbilanz `detail` aus
        `snapshotCurrentDecisions()` sowie bis zu 3 URL-/API-Key-freien
        `releaseSample`-Titeln im `/logs`-Tab _Live-Aktivität_) und streng
-       schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts`,
-       `POST /api/diagnostics/match-explain` inkl. jahresbasierter Staffeln bis
-       `2999`, echtem `broadcastAt` und bis zu 50 Katalog-Kandidaten je Begriff,
-       Tab _Match-Diagnose_ auf `/logs`).
+       schreibfreier Dry-Run-Match-Debugger (`src/matching/explain.ts` +
+       `src/matching/explain-series.ts`, `POST /api/diagnostics/match-explain`
+       inkl. `TvdbSeries`/`shows.json`/`ArrSeries`-Parität, `verifiedRuleTopics`
+       mit Cap 6, `applyStoredFacts`-Hydration inkl. `resolvedUrl`, Stage-1–3-
+       Auswertung ohne Auto-Generierung, jahresbasierter Staffeln bis `2999` und
+       ursachenspezifischer Ablehnungsgründe, Tab _Match-Diagnose_ auf `/logs`).
      - Ablauf-Radar (`availableUntil`, `earliestAvailableUntil`, `expiringSoonCount`,
        `GET /api/inventory?expiringWithinDays=1..90`) in `/shows` und `/` inkl.
        aufklappbarer Episoden-Verfügbarkeit der neuesten bis zu 50 fehlenden
-       Episoden (`src/orchestration/episode-availability.ts`,
-       `src/app/shows/wanted-series-table.tsx`) und 1-Klick-Deep-Link
-       (`matchExplainHref`) in den Dry-Run-Match-Debugger auf `/logs` sowie
-       konsolidierte Navigation (`/movies` leitet schlank auf `/search?type=movies` um).
+       Episoden (`src/orchestration/availability-context.ts`,
+       `src/orchestration/episode-availability.ts`,
+       `src/app/shows/wanted-series-table.tsx`) mit realer Topic-Ownership- und
+       Laufzeit-Prüfung (unmatchbare Katalog-Treffer erscheinen ehrlich als
+       `match_blocked` mit Grund `topic_mismatch`/`runtime_mismatch`/`runtime_missing`,
+       `earliestAvailableUntil: null` und ohne Verfälschung von `expiringSoonCount`
+       oder `availability=available`) und 1-Klick-Deep-Link (`matchExplainHref`)
+       in den Dry-Run-Match-Debugger auf `/logs` sowie konsolidierte Navigation
+       (`/movies` leitet schlank auf `/search?type=movies` um).
      - Web-UI-Suche (`/search`, `/api/search`) hydriert gecachte
        `SourceEnrichment`-Fakten (Auflösung, Ton-/Untertitelsprachen, Ablaufdatum)
        rein lesend ohne externe Live-Abrufe, unterstützt einen validierten
@@ -139,7 +163,9 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        Angleichung aller 5 kanonischen `MatchingStrategy`-Werte inkl.
        `config-backup.ts`-Roundtrip sowie schreibfreier 1-Klick-Entwurfsbrücke
        von `/logs?tab=match` nach `/rulesets?draft=1&...` über
-       `src/lib/ruleset-draft.ts` (Erstell-Modus ohne Auto-Save).
+       `src/lib/ruleset-draft.ts` (Erstell-Modus ohne Auto-Save inkl. geschlossener
+       Allowlist `sePreset` für ReDoS-sichere S/E-Konstanten bei strikt
+       ignorierten rohen Regex-URL-Parametern).
    - Flaches `JobSpec` (`src/lib/job-spec.ts`, `schema: "job_spec_v1"`) mit
      schlankem Lese-Adapter für historische `v1`–`v7`-Queue-/History-Zeilen und
      3 isolierten Transport-Modulen (`src/transports/{dispatch,mp4,hls,hls-downloader,youtube}.ts`,

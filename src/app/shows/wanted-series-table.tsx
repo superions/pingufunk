@@ -2,7 +2,15 @@
 
 import { Fragment, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ChevronRight, Clock, Search, SearchCheck, Tv } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Search,
+  SearchCheck,
+  Tv,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +23,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatExpiryBadge } from "@/lib/expiry-format";
-import type { WantedSeriesAvailability } from "@/orchestration/availability";
+import type { MatchBlockReason, WantedSeriesAvailability } from "@/orchestration/availability";
 
 interface WantedSeriesTableProps {
   series: WantedSeriesAvailability[];
@@ -23,6 +31,19 @@ interface WantedSeriesTableProps {
 
 function formatEpisodeCode(season: number, episode: number): string {
   return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+}
+
+function matchBlockedLabel(reason?: MatchBlockReason): string {
+  switch (reason) {
+    case "topic_mismatch":
+      return "Katalog: Thema nicht zugeordnet";
+    case "runtime_mismatch":
+      return "Katalog: Laufzeit abweichend";
+    case "runtime_missing":
+      return "Katalog: Laufzeit fehlt";
+    default:
+      return "Katalog: Match blockiert";
+  }
 }
 
 export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
@@ -107,6 +128,14 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                               {badge.label}
                             </Badge>
                           ))
+                        ) : item.status === "match_blocked" ? (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                          >
+                            <AlertTriangle className="w-3 h-3 mr-1" />
+                            {matchBlockedLabel(item.blockReason)}
+                          </Badge>
                         ) : (
                           <Badge variant="outline">nicht gefunden</Badge>
                         )}
@@ -180,6 +209,14 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                                             {badge.label}
                                           </Badge>
                                         ))
+                                      ) : ep.status === "match_blocked" ? (
+                                        <Badge
+                                          variant="outline"
+                                          className="text-xs border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                                        >
+                                          <AlertTriangle className="w-3 h-3 mr-1" />
+                                          {matchBlockedLabel(ep.blockReason)}
+                                        </Badge>
                                       ) : (
                                         <Badge variant="outline" className="text-xs">
                                           nicht gefunden

@@ -116,12 +116,19 @@ export interface ArdSourceData {
   availableUntil: Date | null;
 }
 
-/** Query ARD Page-Gateway tolerantly (handles availableTo: null, mediaCollection: null, block flags). */
-export async function getArdSource(
+export type ArdSourceResult =
+  { status: "ok"; data: ArdSourceData } | { status: "unavailable" } | { status: "invalid" };
+
+/**
+ * Query ARD Page-Gateway tolerantly, distinguishing active players (`ok`), explicit HTTP 404/410
+ * or access-blocked players (`unavailable`, eligible for negative caching), and schema/ID
+ * mismatches (`invalid`).
+ */
+export async function fetchArdSourceResult(
   id: string,
   budget: HttpRequestBudget,
   signal?: AbortSignal
-): Promise<ArdSourceData | null> {
+): Promise<ArdSourceResult> {
   if (ardVideoId(`https://www.ardmediathek.de/video/${id}`) !== id)
     throw new Error("Invalid source identity");
   const response = await fetchWithRetry(
@@ -131,7 +138,7 @@ export async function getArdSource(
   );
   if (response.status === 404 || response.status === 410) {
     void response.body?.cancel().catch(() => {});
-    return null;
+    return { status: "unavailable" };
   }
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});
@@ -140,20 +147,22 @@ export async function getArdSource(
   const page = z
     .object({ widgets: z.array(z.unknown()).max(64) })
     .safeParse(await readBoundedProviderJson(response, budget.deadlineAt, 1024 * 1024, signal));
-  if (!page.success) return null;
+  if (!page.success) return { status: "invalid" };
 
   const players = page.data.widgets.filter(
     (widget) =>
       widget && typeof widget === "object" && Reflect.get(widget, "type") === "player_ondemand"
   );
-  if (players.length !== 1) return null;
+  if (players.length !== 1) return { status: "invalid" };
 
   const parsed = widgetSchema.safeParse(players[0]);
-  if (!parsed.success) return null;
+  if (!parsed.success) return { status: "invalid" };
   const player = parsed.data;
-  if (player.id !== id || player.blockedByLoginOnly || player.blockedByFsk || player.geoblocked)
-    return null;
-  if (!player.mediaCollection?.embedded) return null;
+  if (player.id !== id) return { status: "invalid" };
+  if (player.blockedByLoginOnly || player.blockedByFsk || player.geoblocked) {
+    return { status: "unavailable" };
+  }
+  if (!player.mediaCollection?.embedded) return { status: "invalid" };
 
   const until = sourceInstant(player.availableTo);
   const originalLanguage = normalizeArdLanguage(
@@ -166,21 +175,34 @@ export async function getArdSource(
   const subtitleTracks = extractArdSubtitles(player.mediaCollection.embedded.subtitles);
 
   return {
-    media,
-    subtitleTracks,
-    availableUntil: until !== null ? new Date(until * 1000) : null,
-    availability:
-      until === null || !media.length
-        ? { state: "unknown" }
-        : {
-            state: "declared_rights",
-            provenance: "ard_player",
-            checkedAt: Date.now() / 1000,
-            beginsAt: null,
-            endsAt: until,
-            urls: [...new Set(media.map((entry) => entry.url))],
-          },
+    status: "ok",
+    data: {
+      media,
+      subtitleTracks,
+      availableUntil: until !== null ? new Date(until * 1000) : null,
+      availability:
+        until === null || !media.length
+          ? { state: "unknown" }
+          : {
+              state: "declared_rights",
+              provenance: "ard_player",
+              checkedAt: Date.now() / 1000,
+              beginsAt: null,
+              endsAt: until,
+              urls: [...new Set(media.map((entry) => entry.url))],
+            },
+    },
   };
+}
+
+/** Query ARD Page-Gateway tolerantly (handles availableTo: null, mediaCollection: null, block flags). */
+export async function getArdSource(
+  id: string,
+  budget: HttpRequestBudget,
+  signal?: AbortSignal
+): Promise<ArdSourceData | null> {
+  const result = await fetchArdSourceResult(id, budget, signal);
+  return result.status === "ok" ? result.data : null;
 }
 
 /** Return ARD Page-Gateway main media entries whose declared rights are unknown or still current. */

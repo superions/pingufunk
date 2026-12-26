@@ -80,6 +80,8 @@ export interface ApiResultItem {
   sourceVideoDimensions?: Array<{ url: string; width: number; height: number }>;
   /** Internal source owner only, never accepted from raw catalogue properties. */
   sourceProviderId?: "mediathekview" | "orf" | "srf" | "youtube";
+  /** Internal stale Filmliste slot URL rewritten to a canonical live URL during enrichment. */
+  resolvedFromUrl?: string;
   /** Server-bound stable source identity. No CDN URLs occupy Mediathek slots. */
   sourceRef?:
     | import("@/lib/youtube-source").YoutubeSourceIdentity
@@ -95,6 +97,8 @@ export interface TvdbData {
   germanName: string | null;
   aliases: TvdbAlias[];
   episodes: TvdbEpisode[];
+  /** Explicit language tag for episode titles when base metadata comes from localized TMDB de-DE. */
+  episodeNameLanguage?: "de" | "default";
   /** Curated publisher-to-canonical bindings; instance coordinates still require validation. */
   mediathekProgrammes?: import("@/lib/mediathek-programme").MediathekProgrammeBinding[];
   /** Transient provenance only; never persisted as authoritative base metadata. */
@@ -134,6 +138,10 @@ export interface TvdbAlias {
 
 export interface TvdbEpisode {
   name: string;
+  /** Verified cross-language alternate episode titles (e.g. Sonarr English title merged onto TMDB de-DE). */
+  alternateNames?: string[];
+  /** Language provenance of the primary `name` field for conflict-safe cross-language merges. */
+  nameLanguage?: "de" | "default";
   /** Metadata episode airdate, independent of source publication/rights and not an explicit-search cutoff. */
   aired: Date | null;
   runtime: number | null;

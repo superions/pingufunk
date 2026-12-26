@@ -28,7 +28,7 @@ const baseShows = new LRUCache<string, TvdbData>({ max: 256, ttl: 600_000 });
 // ArrSeries rows that intentionally have no TvdbSeries or bundled shows.json entry.
 const baseShowMisses = new LRUCache<string, true>({ max: 512, ttl: 60_000 });
 
-async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData | null> {
+export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData | null> {
   try {
     const row = await prisma.tvdbSeries.findUnique({
       where: { id: tvdbId },
@@ -49,13 +49,16 @@ async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData | null
         aliases = [];
       }
     }
+    const isLocalizedGerman = row.slug === "tmdb:de";
     return {
       id: row.id,
       name: row.name,
       germanName: row.germanName,
       aliases,
+      ...(isLocalizedGerman ? { episodeNameLanguage: "de" as const } : {}),
       episodes: row.episodes.map((ep) => ({
         name: ep.name ?? "",
+        ...(isLocalizedGerman ? { nameLanguage: "de" as const } : {}),
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
         aired: ep.aired,
@@ -72,6 +75,7 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   const ttlSeconds = Math.max(60, getMetadataTTL());
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+  const languageSlug = data.episodeNameLanguage === "de" ? "tmdb:de" : null;
   try {
     await prisma.$transaction(
       async (tx) => {
@@ -81,6 +85,7 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
             id: data.id,
             name: data.name,
             germanName: data.germanName,
+            slug: languageSlug,
             aliases: JSON.stringify(data.aliases ?? []),
             cachedAt: now,
             expiresAt,
@@ -88,6 +93,7 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
           update: {
             name: data.name,
             germanName: data.germanName,
+            slug: languageSlug,
             aliases: JSON.stringify(data.aliases ?? []),
             cachedAt: now,
             expiresAt,
@@ -118,7 +124,8 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
 
 export async function getBaseSeriesMetadata(
   tvdbId: number,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  knownTmdbId?: number | null
 ): Promise<TvdbData | null> {
   if (!Number.isSafeInteger(tvdbId) || tvdbId < 1) return null;
 
@@ -147,7 +154,7 @@ export async function getBaseSeriesMetadata(
   const tmdbApiKey = await getSetting("api.tmdb.key");
   if (tmdbApiKey?.startsWith("eyJ")) {
     try {
-      const tmdbResult = await getTmdbShow(tvdbId, budget);
+      const tmdbResult = await getTmdbShow(tvdbId, budget, knownTmdbId);
       if (tmdbResult) {
         await persistTvdbSeries(tmdbResult);
         return supplementLocalShow(localShow, tmdbResult);
@@ -234,10 +241,23 @@ export async function resolveSeries(
   const tvdbId = await resolveTvdbIdFromExternalIds(input, budget);
   if (tvdbId === null || !Number.isSafeInteger(tvdbId) || tvdbId < 1) return null;
 
+  // Load ArrSeries first (deferring errors) so ArrSeries.tmdbId is available for direct TMDB
+  // lookup without regressing `{ ...base, sonarrUnavailable: true }` degradation on cold start.
+  let supplemental: SonarrShow | null = null;
+  let arrFailed = false;
+  try {
+    supplemental = arrSource
+      ? await arrSource.getSeries(tvdbId, budget)
+      : await defaultGetArrSeries(tvdbId, budget);
+  } catch {
+    arrFailed = true;
+  }
+
+  const knownTmdbId = input.tmdbId ?? supplemental?.series.tmdbId ?? null;
   let base: TvdbData | null = null;
   let baseUnavailable = false;
   try {
-    base = await getBaseSeriesMetadata(tvdbId, budget);
+    base = await getBaseSeriesMetadata(tvdbId, budget, knownTmdbId);
   } catch {
     budget?.assertAvailable();
     baseUnavailable = true;
@@ -248,11 +268,12 @@ export async function resolveSeries(
     baseShows.set(cacheKey, structuredClone(base));
   }
 
+  if (arrFailed) {
+    if (base) return { ...base, sonarrUnavailable: true };
+    throw new SonarrUnavailableError();
+  }
+  if (baseUnavailable && !supplemental) throw new SonarrUnavailableError();
   try {
-    const supplemental = arrSource
-      ? await arrSource.getSeries(tvdbId, budget)
-      : await defaultGetArrSeries(tvdbId, budget);
-    if (baseUnavailable && !supplemental) throw new SonarrUnavailableError();
     return supplemental ? mergeSonarrShow(base, supplemental) : base;
   } catch {
     if (base) return { ...base, sonarrUnavailable: true };

@@ -1,3 +1,5 @@
+import type { TvdbEpisode } from "@/types";
+
 const GERMAN_NUMBER_WORDS: Readonly<Record<string, string>> = {
   eins: "1",
   eine: "1",
@@ -281,4 +283,76 @@ export function resolveMovieTitleMatch(
     plausible,
     matchedBy: null,
   };
+}
+
+function normalizeRulesetComparison(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  const matrix: number[][] = [];
+  for (let i = 0; i <= b.length; i++) matrix[i] = [i];
+  for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
+  for (let i = 1; i <= b.length; i++) {
+    for (let j = 1; j <= a.length; j++) {
+      matrix[i][j] =
+        b.charAt(i - 1) === a.charAt(j - 1)
+          ? matrix[i - 1][j - 1]
+          : Math.min(matrix[i - 1][j - 1] + 1, matrix[i][j - 1] + 1, matrix[i - 1][j] + 1);
+    }
+  }
+  return matrix[b.length][a.length];
+}
+
+function calculateTitleSimilarity(str1: string, str2: string): number {
+  const s1 = normalizeRulesetComparison(str1);
+  const s2 = normalizeRulesetComparison(str2);
+  if (s1 === s2) return 1.0;
+  if (!s1 || !s2) return 0.0;
+  const maxLen = Math.max(s1.length, s2.length);
+  return (maxLen - levenshteinDistance(s1, s2)) / maxLen;
+}
+
+/** Match an extracted ruleset episode title against primary and cross-language alternate titles. */
+export function matchRulesetEpisodeByTitle(
+  extractedTitle: string,
+  episodes: TvdbEpisode[],
+  strategy: "fuzzy" | "strict",
+  threshold: number
+): TvdbEpisode | null {
+  const normalizedExtracted = normalizeRulesetComparison(extractedTitle);
+  if (!normalizedExtracted) return null;
+  if (strategy === "strict") {
+    return (
+      episodes.find((ep) =>
+        [ep.name, ...(ep.alternateNames ?? [])].some(
+          (candidate) => normalizeRulesetComparison(candidate) === normalizedExtracted
+        )
+      ) ?? null
+    );
+  }
+  let bestMatch: TvdbEpisode | null = null;
+  let bestScore = 0;
+  let tied = false;
+  for (const ep of episodes) {
+    let epBest = 0;
+    for (const candidate of [ep.name, ...(ep.alternateNames ?? [])]) {
+      const score = calculateTitleSimilarity(extractedTitle, candidate);
+      if (score > epBest) epBest = score;
+    }
+    if (epBest >= threshold) {
+      if (epBest > bestScore) {
+        bestScore = epBest;
+        bestMatch = ep;
+        tied = false;
+      } else if (epBest === bestScore) {
+        tied = true;
+      }
+    }
+  }
+  return tied ? null : bestMatch;
 }

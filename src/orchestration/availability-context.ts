@@ -1,0 +1,274 @@
+import { prisma } from "@/lib/db";
+import { resolutionBucket } from "@/lib/rendition-quality";
+import { readBundledLocalShow } from "@/metadata/shows-catalogue";
+import { ensureRulesetsLoaded } from "@/matching/rulesets";
+import { buildSeasonConsistentRuntimes } from "@/matching/series-episode-match";
+import { verifiedRuleTopics } from "@/matching/tv-search-terms";
+import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
+import type { ApiResultItem } from "@/types";
+import type { SourceAvailabilityBadge } from "./availability";
+
+export const MAX_SERIES_AVAILABILITY_SEARCH_TERMS = 6;
+export const EXPIRING_SOON_DAYS = 7;
+const MS_PER_DAY = 86_400_000;
+
+export interface BatchedSeriesAvailabilityContext {
+  seasonRuntimesBySeries: Map<number, Map<number, number>>;
+  extraAliasesBySeries: Map<number, string[]>;
+  ruleTopicsBySeries: Map<number, string[]>;
+}
+
+export function primaryItemUrl(item: ApiResultItem): string {
+  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
+}
+
+function sourceDisplayName(channel: string, sourceModule?: string): string {
+  if (sourceModule === "youtube") return "YouTube";
+  if (sourceModule === "arte" || /^arte/i.test(channel)) return "ARTE";
+  if (sourceModule === "srf" || /^srf/i.test(channel)) return "SRF";
+  if (sourceModule === "orf" || /^orf/i.test(channel)) return channel || "ORF";
+  if (sourceModule === "zdf") return channel || "ZDF";
+  if (sourceModule === "ard") return channel || "ARD";
+  return channel || "Mediathek";
+}
+
+function futureIsoOrNull(date: Date | null | undefined, nowMs: number): string | null {
+  if (!date) return null;
+  const time = date.getTime();
+  if (!Number.isFinite(time) || time <= nowMs) return null;
+  return date.toISOString();
+}
+
+function earliestIso(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return Date.parse(a) <= Date.parse(b) ? a : b;
+}
+
+export function isWithinDays(iso: string | null, nowMs: number, days: number): boolean {
+  if (!iso) return false;
+  const ts = Date.parse(iso);
+  return Number.isFinite(ts) && ts > nowMs && ts <= nowMs + days * MS_PER_DAY;
+}
+
+export function buildSourceBadges(
+  items: ApiResultItem[],
+  enrichmentMap: Awaited<ReturnType<typeof getStoredEnrichments>>,
+  nowMs: number
+): {
+  status: "available" | "ad_or_ov_only" | "not_found";
+  badges: SourceAvailabilityBadge[];
+  earliestAvailableUntil: string | null;
+} {
+  if (items.length === 0) {
+    return { status: "not_found", badges: [], earliestAvailableUntil: null };
+  }
+  const bySource = new Map<string, SourceAvailabilityBadge>();
+  let hasStandardAvailable = false;
+  let earliestAvailableUntil: string | null = null;
+
+  for (const item of items) {
+    const url = primaryItemUrl(item);
+    const hash = url ? urlIdentityHash(url) : "";
+    const enriched = hash ? enrichmentMap.get(hash) : undefined;
+    if (enriched?.status === "unavailable") continue;
+    const isYoutube = item.sourceProviderId === "youtube";
+    const sourceModule = isYoutube ? "youtube" : (enriched?.sourceModule ?? "generic");
+    const source = sourceDisplayName(item.channel, sourceModule);
+    const resolution =
+      enriched?.width && enriched?.height
+        ? resolutionBucket(enriched.width, enriched.height)
+        : null;
+    const resLabel = resolution && resolution !== "UNKNOWN" ? resolution : null;
+    const audioLanguage = enriched?.audioLanguage ?? item.audioLanguage ?? null;
+    const isAdOrOvOnly = Boolean(
+      enriched &&
+      (enriched.audioDescription ||
+        enriched.signLanguage ||
+        (enriched.originalVersion && audioLanguage !== "de"))
+    );
+    const availableUntil = futureIsoOrNull(enriched?.availableUntil, nowMs);
+    earliestAvailableUntil = earliestIso(earliestAvailableUntil, availableUntil);
+    if (!isAdOrOvOnly) hasStandardAvailable = true;
+
+    const parts = [source];
+    if (resLabel) parts.push(resLabel);
+    if (isAdOrOvOnly) {
+      parts.push(
+        enriched?.audioDescription ? "nur AD" : enriched?.signLanguage ? "nur DGS" : "nur OV"
+      );
+    } else if (audioLanguage) {
+      parts.push(audioLanguage.toUpperCase());
+    }
+    const label = parts.join(" ");
+    const key = `${source}:${isAdOrOvOnly ? "alt" : "std"}`;
+    const existing = bySource.get(key);
+    // Prefer higher resolution or enriched entries for the same broadcaster, retaining earliest expiry.
+    if (!existing || (!existing.resolution && resLabel)) {
+      bySource.set(key, {
+        source,
+        sourceModule,
+        resolution: resLabel,
+        audioLanguage,
+        adOrOvOnly: isAdOrOvOnly,
+        availableUntil: earliestIso(existing?.availableUntil ?? null, availableUntil),
+        label,
+        url,
+      });
+    } else if (availableUntil) {
+      existing.availableUntil = earliestIso(existing.availableUntil, availableUntil);
+    }
+  }
+
+  const badges = [...bySource.values()];
+  if (badges.length === 0) {
+    return { status: "not_found", badges: [], earliestAvailableUntil: null };
+  }
+  return {
+    status: hasStandardAvailable ? "available" : "ad_or_ov_only",
+    badges,
+    earliestAvailableUntil,
+  };
+}
+
+function parseTvdbAliasNames(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((entry) =>
+        entry && typeof entry === "object" && typeof Reflect.get(entry, "name") === "string"
+          ? String(Reflect.get(entry, "name")).trim()
+          : ""
+      )
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Load batched read-only availability context across all wanted series (2 bounded DB queries,
+ * 0 N+1 queries, 0 external HTTP calls). Guarded with `try/catch` so isolated unit tests with
+ * partial `prisma` mocks degrade cleanly without throwing.
+ */
+export async function loadBatchedSeriesAvailabilityContext(
+  tvdbIds: readonly number[],
+  tolerancePercent: number
+): Promise<BatchedSeriesAvailabilityContext> {
+  const seasonRuntimesBySeries = new Map<number, Map<number, number>>();
+  const extraAliasesBySeries = new Map<number, string[]>();
+  const ruleTopicsBySeries = new Map<number, string[]>();
+
+  if (tvdbIds.length === 0) {
+    return { seasonRuntimesBySeries, extraAliasesBySeries, ruleTopicsBySeries };
+  }
+
+  const uniqueIds = [...new Set(tvdbIds)];
+  const idChunks: number[][] = [];
+  for (let i = 0; i < uniqueIds.length; i += 500) {
+    idChunks.push(uniqueIds.slice(i, i + 500));
+  }
+
+  // 1. Batched season runtimes including already-downloaded sibling episodes (`hasFile: true`)
+  //    so S2.1 intra-season runtime inference works even when E01/E02 are already on disk.
+  try {
+    const episodesBySeries = new Map<
+      number,
+      Array<{ seasonNumber: number; runtime: number | null }>
+    >();
+    for (const chunk of idChunks) {
+      const rows = await prisma.arrEpisode.findMany({
+        where: { seriesTvdbId: { in: chunk } },
+        select: { seriesTvdbId: true, seasonNumber: true, runtimeMinutes: true },
+      });
+      for (const row of rows) {
+        let list = episodesBySeries.get(row.seriesTvdbId);
+        if (!list) {
+          list = [];
+          episodesBySeries.set(row.seriesTvdbId, list);
+        }
+        list.push({ seasonNumber: row.seasonNumber, runtime: row.runtimeMinutes });
+      }
+    }
+    for (const [tvdbId, eps] of episodesBySeries) {
+      seasonRuntimesBySeries.set(tvdbId, buildSeasonConsistentRuntimes(eps, tolerancePercent));
+    }
+  } catch {
+    /* Isolated unit tests may omit prisma.arrEpisode from mocks; fall back to wanted episodes. */
+  }
+
+  // 2. Batched non-expired TvdbSeries aliases (no episode join) + cached shows.json aliases.
+  try {
+    const now = new Date();
+    for (const chunk of idChunks) {
+      const tvdbRows = await prisma.tvdbSeries.findMany({
+        where: { id: { in: chunk }, expiresAt: { gt: now } },
+        select: { id: true, name: true, germanName: true, aliases: true },
+      });
+      for (const row of tvdbRows) {
+        const names = [row.germanName, row.name, ...parseTvdbAliasNames(row.aliases)].filter(
+          (v): v is string => Boolean(v && v.trim())
+        );
+        if (names.length > 0) extraAliasesBySeries.set(row.id, names);
+      }
+    }
+  } catch {
+    /* Isolated unit tests may omit prisma.tvdbSeries from mocks. */
+  }
+
+  await Promise.all(
+    uniqueIds.map(async (tvdbId) => {
+      try {
+        const local = await readBundledLocalShow(tvdbId);
+        if (!local) return;
+        const existing = extraAliasesBySeries.get(tvdbId) ?? [];
+        const localNames = [
+          local.germanName,
+          local.name,
+          ...local.aliases.map((a) => a.name),
+        ].filter((v): v is string => Boolean(v && v.trim()));
+        extraAliasesBySeries.set(tvdbId, [...existing, ...localNames]);
+      } catch {
+        /* Bundled shows.json lookup is optional. */
+      }
+    })
+  );
+
+  // 3. Process-wide ruleset topics (verified single-series topics only).
+  await ensureRulesetsLoaded().catch(() => {});
+  for (const tvdbId of uniqueIds) {
+    const topics = verifiedRuleTopics({
+      id: tvdbId,
+      name: "",
+      germanName: null,
+      aliases: [],
+      episodes: [],
+    });
+    if (topics.length > 0) ruleTopicsBySeries.set(tvdbId, topics);
+  }
+
+  return { seasonRuntimesBySeries, extraAliasesBySeries, ruleTopicsBySeries };
+}
+
+/** Build deduplicated series catalogue search terms (verified rule topics first, capped at 6). */
+export function buildSeriesAvailabilitySearchTerms(
+  title: string,
+  arrAliases: readonly string[],
+  extraAliases: readonly string[],
+  ruleTopics: readonly string[]
+): string[] {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const raw of [...ruleTopics, title, ...arrAliases, ...extraAliases]) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLocaleLowerCase("de-DE");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(trimmed);
+    if (terms.length >= MAX_SERIES_AVAILABILITY_SEARCH_TERMS) break;
+  }
+  return terms;
+}

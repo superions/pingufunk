@@ -22,7 +22,7 @@ import {
   resolveSourceStream,
   verifySourceAudio,
 } from "@/sources/registry";
-import { generateMovieRssItems } from "@/protocol/newznab";
+import { generateMatchedMovieRssItems, generateMovieRssItems } from "@/protocol/newznab";
 import {
   decodeReleaseFromSearchParams,
   generateFakeNzb,
@@ -1260,4 +1260,396 @@ it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs a
       new HttpRequestBudget()
     )
   ).rejects.toThrow("Source evidence mismatch");
+});
+
+it("resolves canonical live ARD renditions when Filmliste carries stale re-encoded build URLs on the same origin (S1.1)", async () => {
+  const repubId = Buffer.from("crid://ard.de/planARD_s11-reencoded-film_ganzeSendung").toString(
+    "base64url"
+  );
+  const staleHd =
+    "https://ctv-videos.daserste.de/de/2026/08/26/DEGSM272483/DEGSM272483_25515_sendeton_1920x1080-50p-5000kbit.mp4";
+  const staleSd =
+    "https://ctv-videos.daserste.de/de/2026/08/26/DEGSM272483/DEGSM272483_25515_sendeton_1280x720-50p-3200kbit.mp4";
+  const staleLow =
+    "https://ctv-videos.daserste.de/de/2026/08/26/DEGSM272483/DEGSM272483_25515_sendeton_640x360-50p-1200kbit.mp4";
+  // CinemaScope 1920x800 must still bucket into url_video_hd via resolutionBucket.
+  const liveHd =
+    "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/DEGSM272483_33025_sendeton_1920x800-50p-5000kbit.mp4";
+  const liveSd =
+    "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/DEGSM272483_33025_sendeton_1280x720-50p-3200kbit.mp4";
+  const liveAdHd =
+    "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/DEGSM272483_33025_audiodeskription_1920x1080-50p-5000kbit.mp4";
+  const liveOvHd =
+    "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/DEGSM272483_33025_originalversion_1920x1080-50p-5000kbit.mp4";
+
+  const repubPage = {
+    widgets: [
+      {
+        id: repubId,
+        type: "player_ondemand",
+        blockedByLoginOnly: false,
+        blockedByFsk: false,
+        geoblocked: false,
+        availableTo: "2099-02-07T22:59:00Z",
+        mediaCollection: {
+          embedded: {
+            // Note: ovLanguageCode intentionally omitted (matches real Das Erste payload).
+            streams: [
+              {
+                kind: "main",
+                media: [
+                  {
+                    url: liveHd,
+                    mimeType: "video/mp4",
+                    maxHResolutionPx: 1920,
+                    maxVResolutionPx: 800,
+                    audios: [{ languageCode: "deu", kind: "standard" }],
+                  },
+                  {
+                    url: liveSd,
+                    mimeType: "video/mp4",
+                    maxHResolutionPx: 1280,
+                    maxVResolutionPx: 720,
+                    audios: [{ languageCode: "deu", kind: "standard" }],
+                  },
+                  {
+                    url: liveAdHd,
+                    mimeType: "video/mp4",
+                    maxHResolutionPx: 1920,
+                    maxVResolutionPx: 1080,
+                    audios: [{ languageCode: "deu", kind: "audio-description" }],
+                  },
+                  {
+                    url: liveOvHd,
+                    mimeType: "video/mp4",
+                    maxHResolutionPx: 1920,
+                    maxVResolutionPx: 1080,
+                    audios: [{ languageCode: "fra", kind: "standard" }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ],
+  };
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () => Response.json(repubPage))
+  );
+
+  const staleStandard: ApiResultItem = {
+    ...item,
+    channel: "ARD",
+    topic: "Die leisen und die großen Töne",
+    title: "Die leisen und die großen Töne",
+    url_website: `https://www.ardmediathek.de/video/${repubId}`,
+    url_video_hd: staleHd,
+    url_video: staleSd,
+    url_video_low: staleLow,
+  };
+
+  const expanded = await ardSource.enrichRenditions!(staleStandard, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(expanded).toHaveLength(2);
+  expect(expanded![0]).toMatchObject({
+    url_video_hd: liveHd,
+    url_video: "",
+    url_video_low: "",
+    resolvedFromUrl: staleHd,
+    audioLanguage: "de",
+    audioDescription: false,
+    originalVersion: false,
+    sourceVideoDimensions: [{ url: liveHd, width: 1920, height: 800 }],
+    sourceAudioEvidence: {
+      provider: "ard_media",
+      videoId: repubId,
+      language: "de",
+      mediaIdentity: mediaSourceIdentity(liveHd),
+    },
+  });
+  expect(expanded![1]).toMatchObject({
+    url_video_hd: "",
+    url_video: liveSd,
+    url_video_low: "",
+    resolvedFromUrl: staleSd,
+    audioLanguage: "de",
+  });
+
+  // Emitted movie release carries explicit .GERMAN.1080p. and passes worker verifySourceAudio on live URL.
+  const movieReleases = generateMatchedMovieRssItems(
+    {
+      item: expanded![0],
+      score: 100,
+      titleMatch: "exact",
+      durationDiff: 0,
+      identityVerified: true,
+    },
+    {
+      tmdbId: 1000866,
+      imdbId: "tt30327451",
+      title: "En fanfare",
+      germanTitle: "Die leisen und die großen Töne",
+      aliases: [],
+      productionYear: 2024,
+      releaseDate: "2024-11-27",
+      runtime: 102,
+    },
+    "best",
+    true
+  );
+  expect(movieReleases).toHaveLength(1);
+  expect(movieReleases[0].title).toContain(".GERMAN.1080p.");
+  await expect(
+    verifySourceAudio(expanded![0].sourceAudioEvidence!, liveHd, new HttpRequestBudget())
+  ).resolves.toEqual(expanded![0].sourceAudioEvidence!);
+
+  // Single-item ardSource.enrich() stays aligned with enrichRenditions() via resolvedUrl.
+  const singleFacts = await ardSource.enrich(staleStandard, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(singleFacts).toMatchObject({
+    sourceModule: "ard",
+    audioLanguage: "de",
+    resolvedUrl: liveHd,
+    width: 1920,
+    height: 800,
+    sourceAudioEvidence: {
+      provider: "ard_media",
+      videoId: repubId,
+      language: "de",
+      mediaIdentity: mediaSourceIdentity(liveHd),
+    },
+  });
+
+  // AD and OV catalogue rows stay strictly edition-isolated (OV tagged originalVersion: true despite absent ovLanguageCode).
+  const adExpanded = await ardSource.enrichRenditions!(
+    { ...staleStandard, title: "Die leisen und die großen Töne (Audiodeskription)" },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(adExpanded).toHaveLength(1);
+  expect(adExpanded![0]).toMatchObject({
+    url_video_hd: liveAdHd,
+    audioLanguage: "de",
+    audioDescription: true,
+  });
+  expect(adExpanded![0].sourceAudioEvidence).toBeUndefined();
+
+  const ovExpanded = await ardSource.enrichRenditions!(
+    { ...staleStandard, title: "Die leisen und die großen Töne (Originalversion)" },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(ovExpanded).toHaveLength(1);
+  expect(ovExpanded![0]).toMatchObject({
+    url_video_hd: liveOvHd,
+    audioLanguage: "fr",
+    originalVersion: true,
+  });
+  expect(ovExpanded![0].sourceAudioEvidence).toBeUndefined();
+
+  // DGS catalogue row stays fail-closed (null), never relabeled as German standard.
+  expect(
+    await ardSource.enrichRenditions!(
+      { ...staleStandard, title: "Die leisen und die großen Töne (Gebärdensprache)" },
+      { budget: new HttpRequestBudget(6, 5_000) }
+    )
+  ).toBeNull();
+
+  // Blocked / 404 / 410 players return explicit unavailable (`[]` / `status: "unavailable"`) instead of falling back to generic.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [{ ...repubPage.widgets[0], blockedByFsk: true }],
+      })
+    )
+  );
+  expect(
+    await ardSource.enrichRenditions!(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
+  ).toEqual([]);
+  expect(
+    await ardSource.enrich(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
+  ).toMatchObject({ status: "unavailable", sourceModule: "ard" });
+
+  for (const statusCode of [404, 410]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () => new Response("Gone", { status: statusCode }))
+    );
+    expect(
+      await ardSource.enrichRenditions!(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
+    ).toEqual([]);
+    expect(
+      await ardSource.enrich(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
+    ).toMatchObject({ status: "unavailable", sourceModule: "ard" });
+  }
+
+  // Pure foreign-language broadcast: single non-DE language is preserved (never relabeled `de`),
+  // while ambiguous multi-language non-DE streams fail closed.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            ...repubPage.widgets[0],
+            mediaCollection: {
+              embedded: {
+                meta: { ovLanguageCode: "fra" },
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      {
+                        url: "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/live-fr-only.mp4",
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 800,
+                        audios: [{ kind: "standard", languageCode: "fra" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+  const frOnly = await ardSource.enrichRenditions!(staleStandard, {
+    budget: new HttpRequestBudget(6, 5_000),
+  });
+  expect(frOnly).toHaveLength(1);
+  expect(frOnly![0]).toMatchObject({ audioLanguage: "fr", originalVersion: true });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            ...repubPage.widgets[0],
+            mediaCollection: {
+              embedded: {
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      {
+                        url: "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/live-fr.mp4",
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 800,
+                        audios: [{ kind: "standard", languageCode: "fra" }],
+                      },
+                      {
+                        url: "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/live-en.mp4",
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 800,
+                        audios: [{ kind: "standard", languageCode: "eng" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+  expect(
+    await ardSource.enrichRenditions!(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
+  ).toBeNull();
+
+  // Multi-language AD without German fails closed instead of picking an arbitrary language.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            ...repubPage.widgets[0],
+            mediaCollection: {
+              embedded: {
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      {
+                        url: "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/live-ad-fr.mp4",
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 800,
+                        audios: [{ kind: "audio-description", languageCode: "fra" }],
+                      },
+                      {
+                        url: "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/live-ad-en.mp4",
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1280,
+                        maxVResolutionPx: 720,
+                        audios: [{ kind: "audio-description", languageCode: "eng" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+  expect(
+    await ardSource.enrichRenditions!(
+      { ...staleStandard, title: "Die leisen und die großen Töne (Audiodeskription)" },
+      { budget: new HttpRequestBudget(6, 5_000) }
+    )
+  ).toBeNull();
+
+  // Matched undeclared_mp4 slot (unprobeable host, no dims) must NOT trigger live fallback to a sibling URL.
+  const unprobeableStale = "https://cdn-other.ard-mcdn.de/de/2026/08/26/stale.mp4";
+  const unprobeableSibling = "https://cdn-other.ard-mcdn.de/de/2026/11/25/sibling.mp4";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            ...repubPage.widgets[0],
+            mediaCollection: {
+              embedded: {
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      { url: unprobeableStale, mimeType: "video/mp4", audios: [] },
+                      {
+                        url: unprobeableSibling,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 800,
+                        audios: [{ kind: "standard", languageCode: "deu" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+  expect(
+    await ardSource.enrichRenditions!(
+      { ...staleStandard, url_video_hd: unprobeableStale, url_video: "", url_video_low: "" },
+      { budget: new HttpRequestBudget(6, 5_000) }
+    )
+  ).toBeNull();
 });
