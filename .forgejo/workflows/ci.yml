@@ -16,7 +16,6 @@ jobs:
     outputs:
       runtime_changed: ${{ steps.detect.outputs.runtime_changed }}
       db_changed: ${{ steps.detect.outputs.db_changed }}
-      core_changed: ${{ steps.detect.outputs.core_changed }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -48,6 +47,9 @@ jobs:
 
       - name: Run fast and contract test matrix tiers
         run: bash scripts/test/run.sh --tier fast --tier contract --strict
+
+      - name: Enforce V8 coverage thresholds across src/
+        run: bash scripts/test/run.sh --suite quality.coverage --strict
 
   postgresql-integration:
     needs: [scope]

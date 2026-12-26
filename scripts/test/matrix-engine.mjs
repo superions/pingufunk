@@ -157,17 +157,24 @@ export function validateMatrix(matrix) {
 function globToRegExp(glob) {
   let re = "^";
   for (let index = 0; index < glob.length; index += 1) {
-    const char = glob[index];
-    const next = glob[index + 1];
-    if (char === "*" && next === "*") {
+    if (glob.slice(index, index + 4) === "/**/") {
+      re += "(?:/|/.+/)";
+      index += 3;
+    } else if (glob.slice(index, index + 3) === "**/") {
+      re += "(?:.*/)?";
+      index += 2;
+    } else if (glob.slice(index, index + 3) === "/**") {
+      re += "(?:/.*)?";
+      index += 2;
+    } else if (glob[index] === "*" && glob[index + 1] === "*") {
       re += ".*";
       index += 1;
-    } else if (char === "*") {
+    } else if (glob[index] === "*") {
       re += "[^/]*";
-    } else if (char === "?") {
+    } else if (glob[index] === "?") {
       re += ".";
     } else {
-      re += char.replace(/[|\\{}()[\]^$+?.]/g, "\\$&");
+      re += glob[index].replace(/[|\\{}()[\]^$+?.]/g, "\\$&");
     }
   }
   re += "$";

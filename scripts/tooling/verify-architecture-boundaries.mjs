@@ -85,6 +85,33 @@ const ALLOWED_TARGETS = {
 const ALLOWED_EXACT_PATHS = {};
 
 const PRIVATE_SOURCE_MODULE_RE = /^sources\/(?:ard|zdf|arte|srf|orf|youtube|generic)(?:\/|$)/;
+const CLIENT_FORBIDDEN_NODE_BUILTINS = new Set([
+  "fs",
+  "fs/promises",
+  "child_process",
+  "crypto",
+  "path",
+  "os",
+  "net",
+  "http",
+  "https",
+  "stream",
+  "zlib",
+  "sqlite",
+]);
+
+function isUseClientModule(source) {
+  const leading = source.replace(/^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*/g, "");
+  return /^["']use client["']\s*;?/.test(leading);
+}
+
+function isForbiddenClientImport(spec, targetSrcRel) {
+  if (spec.startsWith("node:") || CLIENT_FORBIDDEN_NODE_BUILTINS.has(spec)) return true;
+  if (spec.includes("/generated/") || spec.startsWith("generated/")) return true;
+  if (spec.includes("/scripts/") || spec.startsWith("scripts/")) return true;
+  if (targetSrcRel === "lib/db" || targetSrcRel?.startsWith("server/")) return true;
+  return false;
+}
 
 const NO_APP_LAYERS = new Set(Object.keys(ALLOWED_TARGETS));
 
@@ -227,10 +254,16 @@ for (const absFile of allSrcFiles) {
   if (sourceLayer && !layerGraph.has(sourceLayer)) layerGraph.set(sourceLayer, new Set());
 
   const content = fs.readFileSync(absFile, "utf8");
+  const isClient = isUseClientModule(content);
   const specs = extractImportSpecifiers(content);
 
   for (const spec of specs) {
     const targetSrcRel = normalizeSpecToSrcRel(spec, relFromSrc);
+    if (isClient && isForbiddenClientImport(spec, targetSrcRel)) {
+      violations.push(
+        `Client component src/${relFromSrc} must not import server-only module "${spec}"`
+      );
+    }
     if (!targetSrcRel) continue;
     const targetLayer = targetSrcRel.split("/")[0];
 

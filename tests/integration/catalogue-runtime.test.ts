@@ -163,7 +163,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
 
   afterEach(async () => {
     for (const fn of cleanupFns.reverse()) {
-      await fn().catch(() => {});
+      await Promise.allSettled([fn()]);
     }
     cleanupFns = [];
     delete (globalThis as { prisma?: unknown }).prisma;

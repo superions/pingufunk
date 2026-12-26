@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Verifies Forgejo workflow references, toolchain convergence and 3-tier CI scope detection.
+// Verifies Forgejo workflow references, toolchain convergence and 2-tier CI scope detection.
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -9,7 +9,6 @@ import process from "node:process";
 import {
   detectCiScope,
   hasPassingParentCiRun,
-  isCoreContainerPath,
   isDbPath,
   isNonRuntimePath,
 } from "../ci-detect-scope.mjs";
@@ -17,6 +16,17 @@ import {
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const workflowsDir = path.join(repoRoot, ".forgejo/workflows");
 const errors = [];
+
+function walkProdSrc(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkProdSrc(full, out);
+    else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
 
 const workflowFiles = readdirSync(workflowsDir)
   .filter((name) => /\.ya?ml$/.test(name))
@@ -50,6 +60,11 @@ if (!ciContent.includes("yarn install --immutable")) {
 if (!ciContent.includes("scripts/test/run.sh --tier fast --tier contract --strict")) {
   errors.push(
     ".forgejo/workflows/ci.yml: checks job must run via scripts/test/run.sh --tier fast --tier contract --strict"
+  );
+}
+if (!ciContent.includes("scripts/test/run.sh --suite quality.coverage --strict")) {
+  errors.push(
+    ".forgejo/workflows/ci.yml: checks job must enforce V8 coverage thresholds via --suite quality.coverage --strict"
   );
 }
 if (!ciContent.includes("scripts/test/run.sh --suite database.postgresql --strict")) {
@@ -123,7 +138,7 @@ if (/^\s*schedule:/m.test(integContent)) {
   );
 }
 
-// Causal contract checks for 3-tier scripts/ci-detect-scope.mjs
+// Causal contract checks for 2-tier scripts/ci-detect-scope.mjs
 for (const nonRuntime of [
   "docs/development/testing-and-ci.md",
   "docs/operations/database.md",
@@ -151,40 +166,15 @@ for (const fastRuntimeOnly of [
   "src/server/subtitles.ts",
   "src/server/tool-capabilities.ts",
   "src/lib/ytdlp-binary.ts",
+  "Dockerfile",
+  "src/app/api/newznab/route.ts",
+  "src/transports/ffmpeg.ts",
   "package.json",
   "tests/integration/sqlite-runtime.test.ts",
   "data/shows.json",
 ]) {
   assert.equal(isNonRuntimePath(fastRuntimeOnly), false);
   assert.equal(isDbPath(fastRuntimeOnly), false, `Did not expect DB tier for "${fastRuntimeOnly}"`);
-  assert.equal(
-    isCoreContainerPath(fastRuntimeOnly),
-    false,
-    `Did not expect core container tier for "${fastRuntimeOnly}"`
-  );
-}
-
-for (const coreOnly of [
-  "Dockerfile",
-  ".forgejo/workflows/ci.yml",
-  "src/app/api/newznab/route.ts",
-  "src/app/api/download/route.ts",
-  "src/transports/mp4.ts",
-  "src/transports/ffmpeg.ts",
-  "src/transports/download-transfer.ts",
-  "src/matching/series.ts",
-  "src/orchestration/sonarr-rss.ts",
-  "src/orchestration/tv-search-candidates.ts",
-  "src/protocol/newznab/mediathek.ts",
-  "src/protocol/newznab-xml.ts",
-  "src/downloads/sab-status.ts",
-  "docker/media-tools/APKBUILD",
-  "entrypoint.sh",
-  "scripts/tv-delivery-arr-smoke.mjs",
-]) {
-  assert.equal(isNonRuntimePath(coreOnly), false);
-  assert.equal(isDbPath(coreOnly), false, `Did not expect DB tier for core-only "${coreOnly}"`);
-  assert.equal(isCoreContainerPath(coreOnly), true, `Expected core tier for "${coreOnly}"`);
 }
 
 for (const dbPath of [
@@ -192,8 +182,12 @@ for (const dbPath of [
   "prisma.config.ts",
   "yarn.lock",
   "src/lib/db.ts",
+  "src/lib/cache.ts",
+  "src/lib/settings.ts",
+  "src/lib/notification-dedup.ts",
   "src/lib/write-gate.ts",
   "src/lib/download-paths.ts",
+  "src/catalogue/store.ts",
   "src/catalogue/store-pg.ts",
   "src/catalogue/types.ts",
   "src/sources/enrichment-store.ts",
@@ -203,18 +197,33 @@ for (const dbPath of [
   "src/metadata/movies.ts",
   "src/metadata/arr-bridge.ts",
   "src/metadata/category.ts",
+  "src/matching/explain.ts",
+  "src/matching/explain-series.ts",
+  "src/matching/ruleset-generator.ts",
   "src/downloads/queue-read.ts",
   "src/downloads/queue-mutations.ts",
   "src/downloads/history.ts",
   "src/downloads/categories.ts",
   "src/downloads/enqueue-intent.ts",
   "src/downloads/job-diagnostics.ts",
+  "src/protocol/sab-api.ts",
+  "src/orchestration/availability-context.ts",
   "src/orchestration/youtube/registry-store.ts",
+  "src/orchestration/youtube/registry-refresh.ts",
   "src/server/worker-lease.ts",
   "src/server/worker/supervisor.ts",
   "src/server/runtime-readiness.ts",
   "src/server/history-retention.ts",
+  "src/server/orphan-paths.ts",
   "src/app/api/cache/route.ts",
+  "src/app/api/downloads/route.ts",
+  "src/app/api/health/route.ts",
+  "src/app/api/rulesets/route.ts",
+  "src/app/api/settings/route.ts",
+  "src/app/api/settings/export/route.ts",
+  "src/app/api/settings/import/route.ts",
+  "src/app/api/shows/route.ts",
+  "src/app/api/system/route.ts",
   "scripts/database-auto-migrate.mjs",
   "scripts/check-database-schema.mjs",
   "scripts/test/run-postgresql-suite.sh",
@@ -228,7 +237,21 @@ for (const dbPath of [
   "test-matrix/domains/database.json",
 ]) {
   assert.equal(isDbPath(dbPath), true, `Expected DB tier for "${dbPath}"`);
-  assert.equal(isCoreContainerPath(dbPath), true, `Expected core tier for DB path "${dbPath}"`);
+}
+
+// Automated drift guard: every production file importing `@/lib/db` (or `./db` inside `src/lib/`)
+// MUST match `isDbPath()` so PostgreSQL integration tests can never silently be skipped.
+for (const absPath of walkProdSrc(path.join(repoRoot, "src")).sort()) {
+  const relPath = path.relative(repoRoot, absPath).replaceAll("\\", "/");
+  const content = readFileSync(absPath, "utf8");
+  const importsDb =
+    /\bfrom\s+["']@\/lib\/db["']/.test(content) ||
+    (relPath.startsWith("src/lib/") && /\bfrom\s+["']\.\/db["']/.test(content));
+  if (importsDb && !isDbPath(relPath)) {
+    errors.push(
+      `DB scope drift: "${relPath}" imports @/lib/db but is not matched by DB_PATTERNS in scripts/ci-detect-scope.mjs`
+    );
+  }
 }
 
 // Keep all PostgreSQL and dual-backend integration tests in DB tier while excluding sqlite-runtime.
@@ -262,10 +285,7 @@ const docsScope = await detectCiScope({
   gitDiffImpl: () => ["docs/development/testing-and-ci.md", "todo/release-hardening.md"],
   verifyParentRunImpl: passParent,
 });
-assert.deepEqual(
-  { r: docsScope.runtimeChanged, d: docsScope.dbChanged, c: docsScope.coreChanged },
-  { r: false, d: false, c: false }
-);
+assert.deepEqual({ r: docsScope.runtimeChanged, d: docsScope.dbChanged }, { r: false, d: false });
 
 const uiScope = await detectCiScope({
   beforeSha: baseSha,
@@ -279,21 +299,7 @@ const uiScope = await detectCiScope({
   ],
   verifyParentRunImpl: passParent,
 });
-assert.deepEqual(
-  { r: uiScope.runtimeChanged, d: uiScope.dbChanged, c: uiScope.coreChanged },
-  { r: true, d: false, c: false }
-);
-
-const protocolScope = await detectCiScope({
-  beforeSha: baseSha,
-  headSha,
-  gitDiffImpl: () => ["Dockerfile", "src/app/api/newznab/route.ts"],
-  verifyParentRunImpl: passParent,
-});
-assert.deepEqual(
-  { r: protocolScope.runtimeChanged, d: protocolScope.dbChanged, c: protocolScope.coreChanged },
-  { r: true, d: false, c: true }
-);
+assert.deepEqual({ r: uiScope.runtimeChanged, d: uiScope.dbChanged }, { r: true, d: false });
 
 const dbScope = await detectCiScope({
   beforeSha: baseSha,
@@ -301,10 +307,7 @@ const dbScope = await detectCiScope({
   gitDiffImpl: () => ["src/catalogue/store-pg.ts"],
   verifyParentRunImpl: passParent,
 });
-assert.deepEqual(
-  { r: dbScope.runtimeChanged, d: dbScope.dbChanged, c: dbScope.coreChanged },
-  { r: true, d: true, c: true }
-);
+assert.deepEqual({ r: dbScope.runtimeChanged, d: dbScope.dbChanged }, { r: true, d: true });
 
 const enrichmentStoreScope = await detectCiScope({
   beforeSha: baseSha,
@@ -313,15 +316,11 @@ const enrichmentStoreScope = await detectCiScope({
   verifyParentRunImpl: passParent,
 });
 assert.deepEqual(
-  {
-    r: enrichmentStoreScope.runtimeChanged,
-    d: enrichmentStoreScope.dbChanged,
-    c: enrichmentStoreScope.coreChanged,
-  },
-  { r: true, d: true, c: true }
+  { r: enrichmentStoreScope.runtimeChanged, d: enrichmentStoreScope.dbChanged },
+  { r: true, d: true }
 );
 
-// Fail-open when parent commit did not pass CI (prevents skipped DB/core tests after cancellation)
+// Fail-open when parent commit did not pass CI (prevents skipped DB/runtime tests after cancellation)
 for (const files of [["todo/release-hardening.md"], ["src/app/settings/page.tsx"]]) {
   const unverified = await detectCiScope({
     beforeSha: baseSha,
@@ -330,9 +329,9 @@ for (const files of [["todo/release-hardening.md"], ["src/app/settings/page.tsx"
     verifyParentRunImpl: failParent,
   });
   assert.deepEqual(
-    { r: unverified.runtimeChanged, d: unverified.dbChanged, c: unverified.coreChanged },
-    { r: true, d: true, c: true },
-    `Must fail open all 3 tiers when parent CI is unverified (${files.join(",")})`
+    { r: unverified.runtimeChanged, d: unverified.dbChanged },
+    { r: true, d: true },
+    `Must fail open all tiers when parent CI is unverified (${files.join(",")})`
   );
 }
 
@@ -348,10 +347,7 @@ for (const bad of [
   },
 ]) {
   const res = await detectCiScope({ ...bad, verifyParentRunImpl: passParent });
-  assert.deepEqual(
-    { r: res.runtimeChanged, d: res.dbChanged, c: res.coreChanged },
-    { r: true, d: true, c: true }
-  );
+  assert.deepEqual({ r: res.runtimeChanged, d: res.dbChanged }, { r: true, d: true });
 }
 
 const apiSuccess = await hasPassingParentCiRun({
@@ -389,5 +385,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `CI workflow and 3-tier scope verification passed (${workflowFiles.length} workflow(s) checked).`
+  `CI workflow and 2-tier scope verification passed (${workflowFiles.length} workflow(s) checked).`
 );

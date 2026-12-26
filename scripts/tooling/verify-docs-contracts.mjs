@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
- * Fast, 100% offline documentation drift & link guard (`docs.guard`).
+ * Fast, 100% offline bidirectional documentation drift & link guard (`docs.guard`).
  *
  * Verifies:
- * 1. All SETTING_DEFINITIONS keys are documented in docs/operations/configuration.md.
- * 2. All RUNTIME_ENV_SPEC and SERVER_SECRET_ENVS entries appear in docs/operations/configuration.md
- *    and .env.example, and docker-compose*.yml contains no unknown/phantom env vars.
- * 3. All src/app/api/<route>/route.ts endpoints are listed in docs/development/api-reference.md.
- * 4. All relative Markdown links in README*, CONTRIBUTING, SECURITY, AGENTS, docs/ and .agents/
- *    resolve to existing repository paths, and invalid MatchingStrategy enums never reappear.
+ * 1. Bidirectional settings parity between SETTING_DEFINITIONS / CREDENTIAL_ENV and
+ *    docs/operations/configuration.md (no missing settings AND no stale documented keys).
+ * 2. Word-boundary env/secret parity between RUNTIME_ENV_SPEC / SERVER_SECRET_ENVS and
+ *    docs/operations/configuration.md + .env.example (no missing OR stale PINGUFUNK_* vars),
+ *    plus docker-compose*.yml env hygiene.
+ * 3. Bidirectional API route parity between src/app/api/<route>/route.ts and
+ *    docs/development/api-reference.md.
+ * 4. Relative Markdown links across README*, CHANGELOG, CONTRIBUTING, SECURITY, AGENTS,
+ *    artwork/, docs/, and .agents/, plus invalid MatchingStrategy enum hygiene across all docs/.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -18,6 +21,14 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const CONTAINER_STANDARD_ENVS = new Set(["TZ", "PUID", "PGID", "PORT", "NODE_ENV"]);
 const FORBIDDEN_STRATEGY_RE = /\b(?:DateBased|TitleMatch)\b/;
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasEnvToken(text, envName) {
+  return new RegExp(`(?<![A-Z0-9_])${escapeRegExp(envName)}(?![A-Z0-9_])`).test(text);
+}
 
 function walkFiles(dir, predicate, out = []) {
   if (!existsSync(dir)) return out;
@@ -35,6 +46,12 @@ function extractSettingKeys(schemaSource) {
   );
   if (!blockMatch) return [];
   return [...blockMatch[1].matchAll(/^\s+"([a-zA-Z0-9._-]+)"\s*:/gm)].map((m) => m[1]);
+}
+
+function extractCredentialSettingKeys(redactionSource) {
+  const block =
+    redactionSource.match(/export const CREDENTIAL_ENV\s*=\s*\{([\s\S]*?)\}\s*as const/)?.[1] ?? "";
+  return [...block.matchAll(/"([a-zA-Z0-9._-]+)"\s*:/g)].map((m) => m[1]);
 }
 
 function extractEnvNames(envSource, redactionSource) {
@@ -132,45 +149,74 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
   if (!envExample) errors.push("Missing .env.example");
   if (!apiRef) errors.push("Missing docs/development/api-reference.md");
 
-  // 1. Settings coverage
+  // 1. Bidirectional settings coverage
   const settingKeys = existsSync(schemaPath)
     ? extractSettingKeys(readFileSync(schemaPath, "utf8"))
     : [];
+  const credentialSettingKeys = existsSync(redactionPath)
+    ? extractCredentialSettingKeys(readFileSync(redactionPath, "utf8"))
+    : [];
+  const knownSettingKeys = new Set([...settingKeys, ...credentialSettingKeys]);
   for (const key of settingKeys) {
     if (!configDoc.includes(`\`${key}\``)) {
       errors.push(`Undocumented setting "${key}" in docs/operations/configuration.md`);
     }
   }
+  if (knownSettingKeys.size > 0 && configDoc) {
+    const documentedKeys = new Set(
+      [
+        ...configDoc.matchAll(
+          /`((?:api|cache|catalogue|download|integration|matching|notifications|provider)\.[a-zA-Z0-9._-]+)`/g
+        ),
+      ].map((m) => m[1])
+    );
+    for (const key of documentedKeys) {
+      if (!knownSettingKeys.has(key)) {
+        errors.push(`Stale or unknown setting "${key}" in docs/operations/configuration.md`);
+      }
+    }
+  }
 
-  // 2. Env/secret coverage & docker-compose hygiene
+  // 2. Bidirectional word-boundary env/secret coverage & docker-compose hygiene
   const { allEnv, secrets } =
     existsSync(envPath) && existsSync(redactionPath)
       ? extractEnvNames(readFileSync(envPath, "utf8"), readFileSync(redactionPath, "utf8"))
       : { allEnv: [], secrets: [] };
 
+  const knownEnvTokens = new Set([...allEnv, ...secrets.map((s) => `${s}_FILE`)]);
+
   for (const name of allEnv) {
-    if (!configDoc.includes(name)) {
+    if (!hasEnvToken(configDoc, name)) {
       errors.push(`Undocumented env var "${name}" in docs/operations/configuration.md`);
     }
-    if (!envExample.includes(name)) {
+    if (!hasEnvToken(envExample, name)) {
       errors.push(`Missing env var "${name}" in .env.example`);
     }
   }
   for (const secret of secrets) {
     const fileVar = `${secret}_FILE`;
-    if (!configDoc.includes(fileVar)) {
+    if (!hasEnvToken(configDoc, fileVar)) {
       errors.push(`Undocumented secret file var "${fileVar}" in docs/operations/configuration.md`);
     }
-    if (!envExample.includes(fileVar)) {
+    if (!hasEnvToken(envExample, fileVar)) {
       errors.push(`Missing secret file var "${fileVar}" in .env.example`);
     }
   }
+  if (knownEnvTokens.size > 0) {
+    for (const [label, text] of [
+      ["docs/operations/configuration.md", configDoc],
+      [".env.example", envExample],
+    ]) {
+      const mentioned = new Set(text.match(/\bPINGUFUNK_[A-Z0-9_]+\b/g) ?? []);
+      for (const token of mentioned) {
+        if (!knownEnvTokens.has(token)) {
+          errors.push(`Stale or unknown env var "${token}" in ${label}`);
+        }
+      }
+    }
+  }
 
-  const allowedComposeEnvs = new Set([
-    ...allEnv,
-    ...secrets.map((s) => `${s}_FILE`),
-    ...CONTAINER_STANDARD_ENVS,
-  ]);
+  const allowedComposeEnvs = new Set([...knownEnvTokens, ...CONTAINER_STANDARD_ENVS]);
   const composeFiles = readdirSync(repoRoot)
     .filter((name) => /^docker-compose(?:\.[^.]+)?\.ya?ml$/.test(name))
     .sort();
@@ -183,33 +229,57 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
     }
   }
 
-  // 3. API route completeness
+  // 3. Bidirectional API route completeness
   const apiDir = path.join(repoRoot, "src/app/api");
   const routeFiles = walkFiles(apiDir, (name) => name === "route.ts").sort();
-  for (const routeFile of routeFiles) {
-    const routePath =
-      "/" +
-      path.relative(path.join(repoRoot, "src/app"), path.dirname(routeFile)).replaceAll("\\", "/");
+  const actualRoutes = new Set(
+    routeFiles.map(
+      (routeFile) =>
+        "/" +
+        path.relative(path.join(repoRoot, "src/app"), path.dirname(routeFile)).replaceAll("\\", "/")
+    )
+  );
+  for (const routePath of actualRoutes) {
     if (!apiRef.includes(`\`${routePath}\``)) {
       errors.push(`Undocumented API route "${routePath}" in docs/development/api-reference.md`);
     }
   }
+  if (actualRoutes.size > 0 && apiRef) {
+    const documentedRoutes = new Set(
+      [...apiRef.matchAll(/`(\/api(?:\/[a-zA-Z0-9_[\]-]+)*)`/g)].map((m) => m[1])
+    );
+    for (const docRoute of documentedRoutes) {
+      if (!actualRoutes.has(docRoute)) {
+        errors.push(
+          `Stale or unknown API route "${docRoute}" in docs/development/api-reference.md`
+        );
+      }
+    }
+  }
 
   // 4. Relative Markdown links & MatchingStrategy enum hygiene
+  const docsMdFiles = walkFiles(path.join(repoRoot, "docs"), (name) => name.endsWith(".md"));
   const mdFiles = [
     path.join(repoRoot, "README.md"),
     path.join(repoRoot, "README.de.md"),
+    path.join(repoRoot, "CHANGELOG.md"),
     path.join(repoRoot, "CONTRIBUTING.md"),
     path.join(repoRoot, "SECURITY.md"),
     path.join(repoRoot, "AGENTS.md"),
-    ...walkFiles(path.join(repoRoot, "docs"), (name) => name.endsWith(".md")),
+    path.join(repoRoot, "artwork/README.md"),
+    ...docsMdFiles,
     ...walkFiles(path.join(repoRoot, ".agents"), (name) => name.endsWith(".md")),
   ].sort();
   checkRelativeLinks(repoRoot, mdFiles, errors);
 
-  for (const rel of ["CONTRIBUTING.md", ".github/ISSUE_TEMPLATE/new_show.md"]) {
-    const abs = path.join(repoRoot, rel);
+  const strategyCheckFiles = [
+    path.join(repoRoot, "CONTRIBUTING.md"),
+    path.join(repoRoot, ".github/ISSUE_TEMPLATE/new_show.md"),
+    ...docsMdFiles,
+  ];
+  for (const abs of strategyCheckFiles) {
     if (existsSync(abs) && FORBIDDEN_STRATEGY_RE.test(readFileSync(abs, "utf8"))) {
+      const rel = path.relative(repoRoot, abs).replaceAll("\\", "/");
       errors.push(`Invalid legacy MatchingStrategy name found in ${rel}`);
     }
   }

@@ -10,8 +10,11 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 
-const SKIP_OR_ONLY_RE = /\b(?:it|test|describe)\.(?:skip|only|skipIf|runIf)\s*\(/g;
+const SKIP_OR_ONLY_RE =
+  /\b(?:(?:it|test|describe)\.(?:skip|only|skipIf|runIf)|(?:it|test)\.(?:todo|fails)|xit|xtest|xdescribe|fit|fdescribe)\s*\(/g;
 const EMPTY_CATCH_RE = /catch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}/g;
+const EMPTY_PROMISE_CATCH_RE =
+  /\.catch\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*\}\s*\)/g;
 const SOURCE_STRING_CHECK_RE = /readFileSync\([^)]*(?:["'`]\.\.\/|["'`])(?:[^"'`]*\/)?src\//g;
 const LONG_TIMEOUT_RE = /setTimeout\s*\([^,]+,\s*(\d[\d_]*)\s*\)/g;
 
@@ -42,6 +45,8 @@ function classifyDomain(relPath) {
   if (
     relPath.startsWith("src/catalogue/") ||
     relPath.startsWith("src/sources/") ||
+    relPath === "src/lib/demand-enrichment-hook.test.ts" ||
+    relPath === "src/lib/hls-manifest.test.ts" ||
     relPath.includes("ard-cdn") ||
     relPath.includes("arte-consumer") ||
     relPath === "tests/integration/catalogue-runtime.test.ts" ||
@@ -56,14 +61,25 @@ function classifyDomain(relPath) {
     relPath.startsWith("src/matching/") ||
     relPath.startsWith("src/orchestration/") ||
     relPath.startsWith("src/protocol/") ||
+    relPath.startsWith("src/downloads/") ||
     relPath.startsWith("src/app/api/") ||
+    (relPath.startsWith("src/lib/") &&
+      ![
+        "src/lib/db-schema.test.ts",
+        "src/lib/ytdlp.test.ts",
+        "src/lib/bandwidth-policy.test.ts",
+        "src/lib/observability.test.ts",
+        "src/lib/live-events.test.ts",
+        "src/lib/subtitle-convert.test.ts",
+      ].includes(relPath)) ||
     relPath.includes("movie-matcher") ||
     relPath.includes("sonarr-matcher") ||
     relPath.includes("stability-fixes") ||
     relPath === "tests/integration/media-expectations-runtime.test.ts" ||
     relPath === "tests/integration/enqueue-runtime.test.ts" ||
     relPath === "tests/integration/download-read-runtime.test.ts" ||
-    relPath === "tests/integration/settings-runtime.test.ts"
+    relPath === "tests/integration/settings-runtime.test.ts" ||
+    relPath === "tests/integration/protocol-sab-newznab-runtime.test.ts"
   ) {
     return "matching-protocol";
   }
@@ -72,6 +88,8 @@ function classifyDomain(relPath) {
     relPath.startsWith("src/transports/") ||
     relPath === "src/lib/ytdlp.test.ts" ||
     relPath === "src/lib/bandwidth-policy.test.ts" ||
+    relPath === "src/lib/live-events.test.ts" ||
+    relPath === "src/lib/subtitle-convert.test.ts" ||
     relPath === "src/instrumentation.test.ts" ||
     relPath === "src/lib/observability.test.ts" ||
     relPath === "tests/integration/hls-progress-runtime.test.ts" ||
@@ -125,7 +143,9 @@ export function auditTestQuality({ repoRoot = REPO_ROOT } = {}) {
 
     const source = readFileSync(fullPath, "utf8");
     const skips = (source.match(SKIP_OR_ONLY_RE) ?? []).length;
-    const emptyCatches = (source.match(EMPTY_CATCH_RE) ?? []).length;
+    const emptyCatches =
+      (source.match(EMPTY_CATCH_RE) ?? []).length +
+      (source.match(EMPTY_PROMISE_CATCH_RE) ?? []).length;
     const srcReads = (source.match(SOURCE_STRING_CHECK_RE) ?? []).length;
     const longSleeps = relPath.startsWith("src/")
       ? [...source.matchAll(LONG_TIMEOUT_RE)].filter(

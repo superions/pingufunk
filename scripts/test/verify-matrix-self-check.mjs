@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -94,6 +94,96 @@ for (const sourceFile of [
   assert.ok(
     invIds.has("inventory.sqlite"),
     "src/app/api/inventory/route.ts must select inventory.sqlite"
+  );
+}
+
+// 3b. Glob `/**/` zero-segment matching & completeness invariants (no silent routing gaps or orphaned tests)
+for (const rootFile of [
+  "src/proxy.ts",
+  "src/instrumentation.ts",
+  "src/app/page.tsx",
+  "src/app/layout.tsx",
+]) {
+  const ids = new Set(selectSuites(matrix, { files: [rootFile] }).selected.map((s) => s.id));
+  assert.ok(ids.has("lint.oxlint"), `globToRegExp must match zero-segment /**/ for ${rootFile}`);
+  assert.ok(ids.has("typecheck"), `globToRegExp must select typecheck for ${rootFile}`);
+}
+{
+  const instrTestIds = new Set(
+    selectSuites(matrix, { files: ["src/instrumentation.test.ts"] }).selected.map((s) => s.id)
+  );
+  assert.ok(
+    instrTestIds.has("test.quality-ratchet"),
+    "src/instrumentation.test.ts must trigger test.quality-ratchet"
+  );
+}
+{
+  const walkRepo = (dir, out = []) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkRepo(full, out);
+      else out.push(path.relative(repoRoot, full).replaceAll("\\", "/"));
+    }
+    return out;
+  };
+  const allSrc = walkRepo(path.join(repoRoot, "src"));
+  const allTests = [
+    ...allSrc.filter((f) => /\.test\.tsx?$/.test(f)),
+    ...walkRepo(path.join(repoRoot, "tests")).filter((f) => /\.test\.tsx?$/.test(f)),
+  ];
+  const prodFiles = allSrc.filter((f) => /\.(ts|tsx)$/.test(f) && !/\.test\.tsx?$/.test(f));
+
+  const testExecutingSuites = new Set([
+    "metadata.unit",
+    "sources.unit",
+    "protocol.unit",
+    "transports.unit",
+    "database.schema",
+    "ui.unit",
+    "unit.all",
+    "sqlite.all",
+    "inventory.sqlite",
+    "catalogue.sqlite",
+    "protocol.sqlite",
+    "workers.sqlite",
+    "database.sqlite",
+  ]);
+  const unroutedProd = prodFiles.filter(
+    (f) => !selectSuites(matrix, { files: [f] }).selected.some((s) => testExecutingSuites.has(s.id))
+  );
+  assert.deepEqual(
+    unroutedProd,
+    [],
+    `Every src/ production file must route to at least one test suite, unrouted: ${unroutedProd.join(", ")}`
+  );
+
+  const pillarSuiteCommands = matrix.suites
+    .filter((s) =>
+      [
+        "metadata.unit",
+        "sources.unit",
+        "protocol.unit",
+        "transports.unit",
+        "database.schema",
+        "inventory.sqlite",
+        "catalogue.sqlite",
+        "protocol.sqlite",
+        "workers.sqlite",
+        "database.sqlite",
+      ].includes(s.id)
+    )
+    .map((s) => s.command)
+    .join(" ");
+  const orphanedTests = allTests.filter(
+    (f) =>
+      !f.endsWith(".test.tsx") &&
+      !f.startsWith("tests/integration/postgresql-") &&
+      !pillarSuiteCommands.includes(f)
+  );
+  assert.deepEqual(
+    orphanedTests,
+    [],
+    `Every non-UI/non-PG test file must belong to a pillar suite, orphaned: ${orphanedTests.join(", ")}`
   );
 }
 
@@ -421,6 +511,25 @@ try {
     0,
     `Top-level @/sources/* facades must remain allowed: ${facadeSourceRes.stderr}`
   );
+
+  // Case G: "use client" modules must never import server-only modules or Node built-ins
+  const clientServerRoot = path.join(archTmp, "client-imports-server");
+  mkdirSync(path.join(clientServerRoot, "src/components"), { recursive: true });
+  writeFileSync(
+    path.join(clientServerRoot, "src/components/bad-client.tsx"),
+    '"use client";\nimport { prisma } from "@/lib/db";\nexport const Bad = () => String(Boolean(prisma));\n'
+  );
+  const clientServerRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", clientServerRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.notEqual(
+    clientServerRes.status,
+    0,
+    '"use client" module importing @/lib/db must fail architecture boundary guard'
+  );
+  assert.match(clientServerRes.stderr, /Client component.*must not import server-only module/);
 } finally {
   rmSync(archTmp, { recursive: true, force: true });
 }

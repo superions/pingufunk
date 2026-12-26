@@ -24,7 +24,7 @@
       "tier_default": false,
       "replacement_notes": "Selected by --changed on prisma/db paths; excluded from --tier contract default because sqlite.all already runs all SQLite integration specs.",
       "owner_domain": "database",
-      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/sqlite-runtime.test.ts",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project integration-sqlite tests/integration/sqlite-runtime.test.ts tests/integration/auto-migrate.test.ts",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": false,

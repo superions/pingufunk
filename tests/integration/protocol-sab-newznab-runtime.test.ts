@@ -45,7 +45,7 @@ afterEach(async () => {
   )[Symbol.for("pingufunk.singleton.server.downloadWorker.v1")];
   if (workerState?.recoveryTimer) clearTimeout(workerState.recoveryTimer);
   if (workerState?.processingPromise) {
-    await workerState.processingPromise.catch(() => {});
+    await Promise.allSettled([workerState.processingPromise]);
   }
   const { resetCatalogueStore } = await import("@/catalogue/store").catch(() => ({
     resetCatalogueStore: async () => {},

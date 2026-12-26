@@ -49,6 +49,7 @@
         "src/orchestration/youtube/**",
         "src/app/api/cache/**",
         "src/app/api/catalogue/**",
+        "src/app/api/providers/**",
         "src/app/api/youtube/**",
         "src/lib/demand-enrichment-hook.ts",
         "src/lib/hls-manifest.ts",

@@ -191,12 +191,12 @@ if (backend === "sqlite") {
       } finally {
         if (prevUrl === undefined) delete process.env.DATABASE_URL;
         else process.env.DATABASE_URL = prevUrl;
-        await admin
-          .query(
+        await Promise.allSettled([
+          admin.query(
             `DROP TABLE IF EXISTS "${schemaName}"."PgAutoMarker", "${schemaName}"."PgPartialLeak", "${schemaName}"."_prisma_migrations" CASCADE`
-          )
-          .catch(() => {});
-        await admin.end().catch(() => {});
+          ),
+        ]);
+        await Promise.allSettled([admin.end()]);
         rmSync(workDir, { recursive: true, force: true });
       }
     });

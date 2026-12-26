@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// Classifies a Forgejo push range into three fail-open CI tiers:
+// Classifies a Forgejo push range into two fail-open CI tiers:
 // - runtime_changed: false only for strictly non-runtime docs/todo/skills/meta
-// - db_changed:      true for Prisma/schema/migration/store/worker-DB/dual-backend-test/lockfile changes
-// - core_changed:    true for Dockerfile/protocol/transport/matching/DB/workflow changes
+// - db_changed:      true for Prisma/schema/migration/store/DB-consumer/dual-backend-test/lockfile changes
 //
 // Fails open (all true) on any missing/unreachable base commit, empty diff or
-// unverified parent CI run so a superseded core/DB commit can never skip
+// unverified parent CI run so a superseded DB/runtime commit can never skip
 // PostgreSQL tests, container smokes or GHCR publication.
 
 import { execFileSync } from "node:child_process";
@@ -25,47 +24,31 @@ const NON_RUNTIME_PATTERNS = [
   /^(?:AGENTS|CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY|LICENSE)(?:\.md)?$/,
 ];
 
-// Keep db_changed focused on paths that can affect Prisma schemas, dual-backend
-// SQLite/PostgreSQL persistence stores, PG-specific catalogue FTS, worker leases,
-// or the PostgreSQL/dual-backend integration harness. Pure UI, matching rules,
-// source parsers, and non-DB media/CI paths stay out of db_changed.
+// Keep db_changed aligned with every file that touches Prisma schemas, dual-backend
+// SQLite/PostgreSQL persistence stores, `@/lib/db` consumers, worker leases,
+// or the PostgreSQL/dual-backend integration harness.
 const DB_PATTERNS = [
   /^prisma\//,
   /^prisma\.config\./,
   /^yarn\.lock$/,
-  /^src\/lib\/(?:prisma|database|db|write-gate|download-paths)/,
-  /^src\/catalogue\/(?:store-pg|types)\.ts$/,
+  /^src\/lib\/(?:prisma|database|db|write-gate|download-paths|cache|settings|notification-dedup)/,
+  /^src\/catalogue\/(?:store|store-pg|types)\.ts$/,
   /^src\/sources\/enrichment-store\.ts$/,
   /^src\/inventory\/(?:store|sync)\.ts$/,
   /^src\/metadata\/(?:series|movies|arr-bridge|category)\.ts$/,
+  /^src\/matching\/(?:explain|explain-series|ruleset-generator)\.ts$/,
   /^src\/downloads\/(?:queue-read|queue-mutations|history|categories|enqueue-intent|job-diagnostics)\.ts$/,
-  /^src\/orchestration\/youtube\/registry-store\.ts$/,
-  /^src\/server\/(?:worker-lease|runtime-readiness|history-retention)\.ts$/,
+  /^src\/protocol\/sab-api\.ts$/,
+  /^src\/orchestration\/availability-context\.ts$/,
+  /^src\/orchestration\/youtube\/(?:registry-store|registry-refresh)\.ts$/,
+  /^src\/server\/(?:worker-lease|runtime-readiness|history-retention|orphan-paths)\.ts$/,
   /^src\/server\/worker\//,
-  /^src\/app\/api\/cache\/route\.ts$/,
+  /^src\/app\/api\/(?:cache|downloads|health|rulesets|settings(?:\/(?:export|import))?|shows|system)\/route\.ts$/,
   /^scripts\/(?:create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-database-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,
   /^scripts\/test\/run-postgresql-suite\.sh$/,
   /^tests\/integration\/(?:postgresql-|auto-migrate\.test\.ts$|backend-selection\.ts$)/,
   /^tests\/integration\/(?!sqlite-runtime\.test\.ts$).*-runtime\.test\.ts$/,
   /^test-matrix\/domains\/database\.json$/,
-];
-
-const CORE_CONTAINER_PATTERNS = [
-  ...DB_PATTERNS,
-  /^Dockerfile$/,
-  /^\.dockerignore$/,
-  /^\.forgejo\/workflows\/ci\.yml$/,
-  /^docker\//,
-  /^entrypoint\.sh$/,
-  /^next\.config\./,
-  /^src\/app\/api\/(?:newznab|download|downloads|health|system)\//,
-  /^src\/transports\//,
-  /^src\/matching\//,
-  /^src\/orchestration\/(?:sonarr-rss|tv-search-candidates)\.ts$/,
-  /^src\/protocol\//,
-  /^src\/downloads\//,
-  /^src\/lib\/(?:mp4-|newznab|sab|indexer-url|api-key-auth|settings-schema)/,
-  /^scripts\/(?:media-container-|arr-test-|tv-delivery-|ci-fast-container-|ci-publish-ghcr|ci-export-github|ci-detect-scope)/,
 ];
 
 function normalizePath(rawPath) {
@@ -85,12 +68,6 @@ export function isDbPath(rawPath) {
   const normalized = normalizePath(rawPath);
   if (!normalized) return true;
   return DB_PATTERNS.some((pattern) => pattern.test(normalized));
-}
-
-export function isCoreContainerPath(rawPath) {
-  const normalized = normalizePath(rawPath);
-  if (!normalized) return true;
-  return CORE_CONTAINER_PATTERNS.some((pattern) => pattern.test(normalized));
 }
 
 function defaultGitDiff(beforeSha, headSha, cwd) {
@@ -166,7 +143,6 @@ export async function detectCiScope({
   const failOpen = (reason, files = []) => ({
     runtimeChanged: true,
     dbChanged: true,
-    coreChanged: true,
     reason,
     files,
   });
@@ -189,21 +165,19 @@ export async function detectCiScope({
 
   const runtimeFiles = files.filter((file) => !isNonRuntimePath(file));
   const dbFiles = runtimeFiles.filter((file) => isDbPath(file));
-  const coreFiles = runtimeFiles.filter((file) => isCoreContainerPath(file));
 
-  // If the full tier already runs, no parent API call is needed.
-  if (runtimeFiles.length > 0 && dbFiles.length > 0 && coreFiles.length > 0) {
+  // If both tiers already run, no parent API call is needed.
+  if (runtimeFiles.length > 0 && dbFiles.length > 0) {
     return {
       runtimeChanged: true,
       dbChanged: true,
-      coreChanged: true,
-      reason: `${runtimeFiles.length} runtime path(s) changed (db=${dbFiles.length}, core=${coreFiles.length})`,
+      reason: `${runtimeFiles.length} runtime path(s) changed (db=${dbFiles.length})`,
       files,
     };
   }
 
-  // Skipping ANY gate (docs-only, PG-integration, or full core container smoke)
-  // requires proof that the parent commit already passed ci.yml.
+  // Skipping ANY gate (docs-only or PG-integration) requires proof that the
+  // parent commit already passed ci.yml.
   if (!verifyParentRunImpl) {
     return failOpen("parent CI verification unavailable", files);
   }
@@ -214,13 +188,11 @@ export async function detectCiScope({
 
   const runtimeChanged = runtimeFiles.length > 0;
   const dbChanged = dbFiles.length > 0;
-  const coreChanged = dbChanged || coreFiles.length > 0;
-  const tier = !runtimeChanged ? "docs-only" : coreChanged ? "core" : "fast-runtime";
+  const tier = !runtimeChanged ? "docs-only" : dbChanged ? "db-runtime" : "fast-runtime";
   return {
     runtimeChanged,
     dbChanged,
-    coreChanged,
-    reason: `${tier} (${files.length} file(s), runtime=${runtimeFiles.length}, db=${dbFiles.length}, core=${coreFiles.length}; parent CI passed)`,
+    reason: `${tier} (${files.length} file(s), runtime=${runtimeFiles.length}, db=${dbFiles.length}; parent CI passed)`,
     files,
   };
 }
@@ -249,7 +221,6 @@ if (isDirectEntrypoint()) {
   const lines = [
     `runtime_changed=${result.runtimeChanged ? "true" : "false"}`,
     `db_changed=${result.dbChanged ? "true" : "false"}`,
-    `core_changed=${result.coreChanged ? "true" : "false"}`,
   ];
   if (process.env.GITHUB_OUTPUT) {
     appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join("\n")}\n`, "utf8");
