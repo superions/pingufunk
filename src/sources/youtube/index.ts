@@ -2,14 +2,34 @@ import { getSetting } from "@/lib/settings";
 import { resolveYoutubeMedia } from "./resolve";
 import type { YoutubeSourceReference } from "@/lib/youtube-source";
 import type { ApiResultItem } from "@/types";
-import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import {
+  DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
+} from "../types";
 import { mediaSourceIdentity } from "../enrichment-store";
 
 export const youtubeSource: SourceModule = {
   id: "youtube",
+  displayName: "YouTube",
   name: "YouTube",
   description: "Kuratierte & lokale YouTube-Kanäle/Playlists (nutzt zentrale Metadaten-Schicht)",
   supportsStreaming: true,
+  enrichmentProfile: DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE,
+  enabledSettingKey: "provider.youtube.enabled",
+  providerCard: {
+    id: "youtube",
+    name: "YouTube",
+    country: "DE",
+    order: 30,
+    capabilities: {
+      supportsHls: false,
+      supportsDirectDownload: true,
+      requiresProxy: false,
+      hasOfficialApi: false,
+    },
+  },
   matches(item: ApiResultItem): boolean {
     return item.sourceProviderId === "youtube" || Boolean(item.sourceRef);
   },

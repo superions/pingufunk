@@ -43,8 +43,8 @@ export function hasSeriesTopicOwnership(
   if (nameSet.has(normalizeMatchText(candidate.topic))) return true;
   return Boolean(
     isSharedSeriesTopic(candidate.topic) &&
-    candidate.arteVerifiedVideoId &&
-    candidate.arteVerifiedVideoId === arteVideoId(candidate.url_website) &&
+    candidate.verifiedProviderItemId?.sourceModule === "arte" &&
+    candidate.verifiedProviderItemId.id === arteVideoId(candidate.url_website) &&
     hasSharedTopicSeriesEvidence(candidate, show)
   );
 }

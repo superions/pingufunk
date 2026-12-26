@@ -1,13 +1,14 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
-import type {
-  ResolvedStream,
-  SourceEnrichmentContext,
-  SourceFacts,
-  SourceModule,
-  SourceSubtitleFormat,
-  SourceSubtitleTrack,
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type ResolvedStream,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
+  type SourceSubtitleFormat,
+  type SourceSubtitleTrack,
 } from "../types";
 import { mediaSourceIdentity } from "../enrichment-store";
 import {
@@ -104,9 +105,12 @@ function mergeSubtitleLanguages(
 
 export const arteSource: SourceModule = {
   id: "arte",
+  displayName: "ARTE",
   name: "ARTE Mediathek",
   description: "ARTE Player v2 & Multi-Audio HLS Manifeste",
   supportsStreaming: true,
+  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  canaryChannels: ["arte"],
   matches(item: ApiResultItem): boolean {
     if (arteVideoId(item.url_website) !== null) return true;
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
@@ -141,7 +145,7 @@ export const arteSource: SourceModule = {
         width: parsed.width,
         height: parsed.height,
         videoDimensions: [{ url: hlsUrl, width: parsed.width, height: parsed.height }],
-        arteVerifiedVideoId: id ?? undefined,
+        ...(id ? { verifiedProviderItemId: { sourceModule: "arte", id } } : {}),
         ...(Object.keys(extraPayload).length > 0
           ? { extraJson: JSON.stringify(extraPayload) }
           : {}),
@@ -180,7 +184,7 @@ export const arteSource: SourceModule = {
           width: dim?.width ?? null,
           height: dim?.height ?? null,
           ...(dim ? { videoDimensions: [{ url: progressive, ...dim }] } : {}),
-          arteVerifiedVideoId: id ?? undefined,
+          ...(id ? { verifiedProviderItemId: { sourceModule: "arte", id } } : {}),
           ...(edition.audioLanguage === "de" && id
             ? {
                 sourceAudioEvidence: {
@@ -240,7 +244,7 @@ export const arteSource: SourceModule = {
       height,
       ...(width && height && urls[0] ? { videoDimensions: [{ url: urls[0], width, height }] } : {}),
       availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
-      arteVerifiedVideoId: id,
+      verifiedProviderItemId: { sourceModule: "arte", id },
       status: "ok",
     };
   },
@@ -293,7 +297,9 @@ export const arteSource: SourceModule = {
             : {}),
           ...(facts.sourceAvailability ? { sourceAvailability: facts.sourceAvailability } : {}),
           ...(facts.sourceAudioEvidence ? { sourceAudioEvidence: facts.sourceAudioEvidence } : {}),
-          ...(facts.arteVerifiedVideoId ? { arteVerifiedVideoId: facts.arteVerifiedVideoId } : {}),
+          ...(facts.verifiedProviderItemId
+            ? { verifiedProviderItemId: facts.verifiedProviderItemId }
+            : {}),
         },
       ];
     }
@@ -383,7 +389,7 @@ export const arteSource: SourceModule = {
         ...(version.subtitleLanguage ? { subtitleLanguage: version.subtitleLanguage } : {}),
         originalVersion: version.originalVersion,
         audioDescription: version.audioDescription,
-        arteVerifiedVideoId: id,
+        verifiedProviderItemId: { sourceModule: "arte", id },
         sourceAvailability,
         ...(agreedDim ? { sourceVideoDimensions: [{ url, ...agreedDim }] } : {}),
         ...(version.audioLanguage === "de"

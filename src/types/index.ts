@@ -79,7 +79,7 @@ export interface ApiResultItem {
   signLanguage?: boolean;
   clearSpeech?: boolean;
   /** Transient adapter proof, never accepted from raw MediathekView fields. */
-  arteVerifiedVideoId?: string;
+  verifiedProviderItemId?: { sourceModule: string; id: string };
   /** Server-only exact-rendition proof; untrusted catalogue fields never supply this. */
   sourceAudioEvidence?: SourceAudioEvidence;
   /** Bounded MP4 metadata windows/version, never accepted from raw catalogue fields. */

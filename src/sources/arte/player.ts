@@ -155,7 +155,7 @@ export async function resolveArteSeriesEditions(
           subtitleLanguage: version.subtitleLanguage,
           originalVersion: version.originalVersion,
           audioDescription: version.audioDescription,
-          arteVerifiedVideoId: id,
+          verifiedProviderItemId: { sourceModule: "arte", id },
           sourceAvailability,
           ...(dim ? { sourceVideoDimensions: dim } : {}),
           ...(version.audioLanguage === "de"

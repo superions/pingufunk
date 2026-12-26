@@ -7,7 +7,7 @@ import * as T from "@/components/ui/table";
 import * as Alert from "@/components/ui/alert-dialog";
 import { Loader2, RefreshCw, Trash2 } from "lucide-react";
 import type { EnrichmentHealthSummary } from "@/sources/enrichment-store";
-import type { SourceModuleId } from "@/sources/types";
+import { SOURCE_MODULE_DISPLAY_NAMES, type SourceModuleId } from "@/sources/types";
 
 const COLUMNS = ["Aktiv", "Vollständig", "Unvollständig", "Nicht verfügbar", "Aktion"] as const;
 const MAINTENANCE =
@@ -25,8 +25,7 @@ type CachePayload = {
   deletedCount?: number;
   error?: string;
 };
-const moduleLabel = (id: SourceModuleId): string =>
-  id === "youtube" ? "YouTube" : id === "generic" ? "Generic" : id.toUpperCase();
+const moduleLabel = (id: SourceModuleId): string => SOURCE_MODULE_DISPLAY_NAMES[id];
 const errSuffix = (e: unknown) => (e instanceof Error && e.message ? `: ${e.message}` : "");
 
 export function EnrichmentCacheCard() {

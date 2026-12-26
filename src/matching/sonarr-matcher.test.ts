@@ -357,7 +357,7 @@ describe("identity before duration/identity stamping", () => {
       title: "Synthetic series (3/4) - Translated episode title",
       topic: "Fernsehfilme und Serien - Serien",
       url_website: "https://www.arte.tv/de/videos/123456-003-A/",
-      arteVerifiedVideoId: "123456-003-A",
+      verifiedProviderItemId: { sourceModule: "arte", id: "123456-003-A" },
     };
     expect(matchSonarrEpisodes({ ...show, episodes }, [verified], 300, 10)).toMatchObject([
       { episode: { seasonNumber: 2, episodeNumber: 3 } },
@@ -371,7 +371,7 @@ describe("identity before duration/identity stamping", () => {
     expect(
       matchSonarrEpisodes(
         { ...show, episodes },
-        [{ ...verified, arteVerifiedVideoId: undefined }],
+        [{ ...verified, verifiedProviderItemId: undefined }],
         300,
         10
       )
@@ -394,7 +394,12 @@ describe("identity before duration/identity stamping", () => {
     };
     expect(matchSonarrEpisodes(show, [candidate], 300, 10)).toEqual([]);
     expect(
-      matchSonarrEpisodes(show, [{ ...candidate, arteVerifiedVideoId: "123456-001-A" }], 300, 10)
+      matchSonarrEpisodes(
+        show,
+        [{ ...candidate, verifiedProviderItemId: { sourceModule: "arte", id: "123456-001-A" } }],
+        300,
+        10
+      )
     ).toHaveLength(1);
     expect(
       matchSonarrEpisodes(
@@ -403,7 +408,7 @@ describe("identity before duration/identity stamping", () => {
           {
             ...candidate,
             title: "Foreign series: Missing episode",
-            arteVerifiedVideoId: "123456-001-A",
+            verifiedProviderItemId: { sourceModule: "arte", id: "123456-001-A" },
           },
         ],
         300,

@@ -11,7 +11,12 @@ import {
   type CanaryBroadcaster,
   type CanaryReport,
 } from "./canary";
-import type { SourceFacts, SourceModule, SourceModuleId } from "./types";
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type SourceFacts,
+  type SourceModule,
+  type SourceModuleId,
+} from "./types";
 
 const ARD_ID = Buffer.from("crid://ard.de/synthetic/canary-item").toString("base64url");
 const ARD_MP4 = "https://cdn-ard.example.invalid/canary/standard-1080.mp4";
@@ -120,8 +125,10 @@ const makeAllPassResponses = (): Record<string, MockResponse> => ({
 
 const stubMod = (id: SourceModuleId, enrich: SourceModule["enrich"]): SourceModule => ({
   id,
+  displayName: id.toUpperCase(),
   name: id,
   description: "",
+  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
   matches: () => true,
   enrich,
 });

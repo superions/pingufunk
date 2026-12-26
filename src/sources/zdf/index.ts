@@ -5,12 +5,13 @@ import { getStreamHeight } from "@/lib/stream-url";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import type { ApiResultItem } from "@/types";
 import { getStoredEnrichment } from "../enrichment-store";
-import type {
-  ResolvedStream,
-  SourceAudioTrack,
-  SourceEnrichmentContext,
-  SourceFacts,
-  SourceModule,
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type ResolvedStream,
+  type SourceAudioTrack,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
 } from "../types";
 import { fetchZdfDocument } from "./document";
 import { resolveZdfHls } from "./hls";
@@ -96,9 +97,12 @@ function mergeZdfAudioTracks(
  */
 export const zdfSource: SourceModule = {
   id: "zdf",
+  displayName: "ZDF",
   name: "ZDF / 3sat Mediathek",
   description: "ZDF, ZDFneo, ZDFinfo, ZDFtivi & 3sat (PTMD, Ablaufdaten, Multi-Audio & HLS)",
   supportsStreaming: true,
+  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  canaryChannels: ["zdf", "3sat"],
 
   matches(item: ApiResultItem): boolean {
     if (isZdfChannel(item.channel)) return true;

@@ -1,7 +1,12 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
-import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
+} from "../types";
 
 /**
  * Fallback source module for remaining generic broadcasters (KiKA, Phoenix, etc.).
@@ -9,9 +14,14 @@ import type { SourceEnrichmentContext, SourceFacts, SourceModule } from "../type
  */
 export const genericSource: SourceModule = {
   id: "generic",
+  displayName: "Generic",
   name: "Mediathek Generic",
   description: "KiKA, Phoenix und weitere generische Mediathek-Sender (MP4-Header-Probing)",
   supportsStreaming: false,
+  enrichmentProfile: {
+    ...DEFAULT_HTTP_ENRICHMENT_PROFILE,
+    fallbackToGeneric: false,
+  },
   matches(_item: ApiResultItem): boolean {
     return true;
   },

@@ -37,16 +37,14 @@ export async function assembleTvReleases(
   matches: MatchedEpisodeInfo[],
   budget: HttpRequestBudget,
   quality: QualityPreference,
-  hlsEnabled: boolean,
-  explicitSearch = true
+  hlsEnabled: boolean
 ): Promise<NewznabItem[]> {
   const enriched = await enrichTvMatches(
     matches,
     budget,
     await getConfiguredLanguagePolicy(),
     quality,
-    hlsEnabled,
-    explicitSearch
+    hlsEnabled
   );
   return enriched.flatMap((info) => generateRssItems(info, quality, hlsEnabled));
 }

@@ -263,7 +263,7 @@ export async function fetchSearchResultsById(
       neutralItems.length > 0 ? createNeutralEnrichmentBudget(requestBudget) : null;
     if (neutralItems.length > 0 && neutralBudget) {
       sourceCandidates = (
-        await enrichTvCandidates(neutralItems, neutralBudget, languagePolicy, quality, hlsEnabled)
+        await enrichTvCandidates(neutralItems, neutralBudget, languagePolicy)
       ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
     }
   }
@@ -366,9 +366,7 @@ export async function fetchSearchResultsByString(
               matchesUnknownTvCandidate(item, context))
         ),
         budget,
-        await getConfiguredLanguagePolicy(),
-        quality,
-        hlsEnabled
+        await getConfiguredLanguagePolicy()
       )
     : [];
   const genericItems: NewznabItem[] = hasTextQuery

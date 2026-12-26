@@ -1,5 +1,6 @@
 import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import type { LanguagePolicy } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { selectRenditions, type QualityPreference } from "@/lib/rendition-quality";
@@ -20,63 +21,79 @@ import {
   saveStoredEnrichment,
   urlIdentityHash,
 } from "./enrichment-store";
-import type { SourceEnrichmentContext, SourceModule } from "./types";
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type SourceEnrichmentContext,
+  type SourceModule,
+} from "./types";
 
 const DEFAULT_BATCH_CONCURRENCY = 5;
-const DEFAULT_HTTP_ITEM_TIMEOUT_MS = 4_000;
-const DEFAULT_YOUTUBE_ITEM_TIMEOUT_MS = 10_000;
-const MAX_CONCURRENT_YOUTUBE_ENRICHMENTS = 2;
 
-const YT_SEMAPHORE_KEY = Symbol.for("pingufunk.youtube-enrichment-semaphore.v1");
-type SubprocessSemaphore = {
+type ModuleSemaphore = {
   acquire(signal?: AbortSignal, deadlineAt?: number): Promise<boolean>;
   release(): void;
 };
-const processState = globalThis as typeof globalThis & { [YT_SEMAPHORE_KEY]?: SubprocessSemaphore };
 
-/** Process-wide FIFO semaphore capping concurrent yt-dlp subprocesses across Next.js server chunks. */
-function getYoutubeEnrichmentSemaphore(): SubprocessSemaphore {
-  return (processState[YT_SEMAPHORE_KEY] ??= (() => {
-    let active = 0;
-    const waiters: Array<(acquired: boolean) => void> = [];
-    return {
-      acquire(signal?: AbortSignal, deadlineAt?: number): Promise<boolean> {
-        if (signal?.aborted || (deadlineAt !== undefined && Date.now() >= deadlineAt)) {
-          return Promise.resolve(false);
+function createModuleSemaphore(limit: number): ModuleSemaphore {
+  let active = 0;
+  const waiters: Array<(acquired: boolean) => void> = [];
+  return {
+    acquire(signal?: AbortSignal, deadlineAt?: number): Promise<boolean> {
+      if (signal?.aborted || (deadlineAt !== undefined && Date.now() >= deadlineAt)) {
+        return Promise.resolve(false);
+      }
+      if (active < limit) {
+        active++;
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const waiter = (acquired: boolean) => {
+          if (settled) return;
+          settled = true;
+          if (timer !== undefined) clearTimeout(timer);
+          signal?.removeEventListener("abort", onCancel);
+          resolve(acquired);
+        };
+        const onCancel = () => {
+          const idx = waiters.indexOf(waiter);
+          if (idx !== -1) waiters.splice(idx, 1);
+          waiter(false);
+        };
+        waiters.push(waiter);
+        signal?.addEventListener("abort", onCancel, { once: true });
+        if (deadlineAt !== undefined) {
+          timer = setTimeout(onCancel, Math.max(1, deadlineAt - Date.now()));
         }
-        if (active < MAX_CONCURRENT_YOUTUBE_ENRICHMENTS) {
-          active++;
-          return Promise.resolve(true);
-        }
-        return new Promise<boolean>((resolve) => {
-          let settled = false;
-          let timer: ReturnType<typeof setTimeout> | undefined;
-          const waiter = (acquired: boolean) => {
-            if (settled) return;
-            settled = true;
-            if (timer !== undefined) clearTimeout(timer);
-            signal?.removeEventListener("abort", onCancel);
-            resolve(acquired);
-          };
-          const onCancel = () => {
-            const idx = waiters.indexOf(waiter);
-            if (idx !== -1) waiters.splice(idx, 1);
-            waiter(false);
-          };
-          waiters.push(waiter);
-          signal?.addEventListener("abort", onCancel, { once: true });
-          if (deadlineAt !== undefined) {
-            timer = setTimeout(onCancel, Math.max(1, deadlineAt - Date.now()));
-          }
-        });
-      },
-      release(): void {
-        const next = waiters.shift();
-        if (next) next(true);
-        else active = Math.max(0, active - 1);
-      },
-    };
-  })());
+      });
+    },
+    release(): void {
+      const next = waiters.shift();
+      if (next) next(true);
+      else active = Math.max(0, active - 1);
+    },
+  };
+}
+
+/** Process-wide FIFO semaphore per source module capability cap across Next.js server chunks. */
+function getModuleEnrichmentSemaphore(
+  moduleId: string,
+  maxConcurrency: number
+): ModuleSemaphore | null {
+  const limit = Math.max(1, Math.trunc(maxConcurrency));
+  if (limit >= DEFAULT_BATCH_CONCURRENCY) return null;
+  const registry = createProcessSingleton(
+    "sources.enrichmentSemaphores",
+    () => new Map<string, ModuleSemaphore>()
+  );
+  const key = `${moduleId}:${limit}`;
+  let semaphore = registry.get(key);
+  if (!semaphore) {
+    semaphore = createModuleSemaphore(limit);
+    registry.set(key, semaphore);
+  }
+  return semaphore;
 }
 
 class EnrichmentTimeoutError extends Error {
@@ -99,7 +116,7 @@ function createIsolatedItemBudget(
   if (isParentBudgetExhausted(parentBudget)) return null;
   const reqMs = Number.isFinite(timeoutMs)
     ? Math.max(1, Math.min(Math.trunc(timeoutMs), 15_000))
-    : DEFAULT_HTTP_ITEM_TIMEOUT_MS;
+    : DEFAULT_HTTP_ENRICHMENT_PROFILE.timeoutMs;
   const remMs = parentBudget ? parentBudget.deadlineAt - Date.now() : reqMs;
   if (remMs <= 0) return null;
   const effectiveTimeoutMs = Math.max(1, Math.min(reqMs, Math.trunc(remMs)));
@@ -198,7 +215,7 @@ async function runModuleEnrichment(
       return facts.status === "unavailable" ? [] : [applyLiveFacts(item, facts)];
     }
   }
-  if (mod.id === "generic" || mod.id === "youtube") return [item];
+  if (!mod.enrichmentProfile.fallbackToGeneric) return [item];
   const fallbackFacts = await genericSource.enrich(item, ctx);
   if (!fallbackFacts) return [item];
   const taggedFacts = { ...fallbackFacts, fallbackFrom: mod.id };
@@ -255,22 +272,20 @@ async function enrichQueueEntry(
   budget: RequestBudgetLike | undefined,
   options: BatchEnrichmentOptions | undefined
 ): Promise<ApiResultItem[]> {
-  const needsYoutubePermit = mod.id === "youtube";
-  const youtubeSemaphore = needsYoutubePermit ? getYoutubeEnrichmentSemaphore() : null;
+  const profile = mod.enrichmentProfile;
+  const moduleSemaphore = getModuleEnrichmentSemaphore(mod.id, profile.maxConcurrency);
   if (
     options?.signal?.aborted ||
     isParentBudgetExhausted(budget) ||
-    (youtubeSemaphore && !(await youtubeSemaphore.acquire(options?.signal, budget?.deadlineAt)))
+    (moduleSemaphore && !(await moduleSemaphore.acquire(options?.signal, budget?.deadlineAt)))
   ) {
     return [item];
   }
   try {
-    const defaultTimeoutMs =
-      mod.id === "youtube" ? DEFAULT_YOUTUBE_ITEM_TIMEOUT_MS : DEFAULT_HTTP_ITEM_TIMEOUT_MS;
     const reqMs =
       options?.timeoutMs !== undefined && Number.isFinite(options.timeoutMs)
         ? options.timeoutMs
-        : defaultTimeoutMs;
+        : profile.timeoutMs;
     const scoped = options?.signal?.aborted ? null : createIsolatedItemBudget(budget, 12, reqMs);
     if (!scoped) return [item];
     try {
@@ -296,19 +311,19 @@ async function enrichQueueEntry(
         ...describeError(error),
       });
       // Never compound a primary source timeout/budget exhaustion with a second timeout in genericSource.
-      if (mod.id === "generic" || mod.id === "youtube" || isTimeoutLike) return [item];
+      if (!profile.fallbackToGeneric || isTimeoutLike) return [item];
       const fallback = await tryGenericFallback(
         item,
         url,
         mod.id,
         budget,
-        options?.timeoutMs ?? DEFAULT_HTTP_ITEM_TIMEOUT_MS,
+        options?.timeoutMs ?? DEFAULT_HTTP_ENRICHMENT_PROFILE.timeoutMs,
         options?.signal
       );
       return fallback ?? [item];
     }
   } finally {
-    youtubeSemaphore?.release();
+    moduleSemaphore?.release();
   }
 }
 
@@ -391,9 +406,7 @@ export async function enrichSourceAudio(
 export async function enrichTvCandidates(
   items: ApiResultItem[],
   budget: RequestBudgetLike,
-  policy: LanguagePolicy,
-  _quality?: QualityPreference,
-  _hlsEnabled?: boolean
+  policy: LanguagePolicy
 ): Promise<ApiResultItem[]> {
   const enriched = await enrichSourceAudio(items, budget);
   return selectLanguageVariants(
@@ -408,8 +421,7 @@ export async function enrichTvMatches(
   budget: RequestBudgetLike,
   policy: LanguagePolicy,
   quality: QualityPreference,
-  hlsEnabled: boolean,
-  _foreground = true
+  hlsEnabled: boolean
 ): Promise<MatchedEpisodeInfo[]> {
   const enrichedMap = await enrichSourceAudio([...new Set(matches.map((m) => m.item))], budget);
   return matches.flatMap((match) =>

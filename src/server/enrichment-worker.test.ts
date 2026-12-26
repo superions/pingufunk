@@ -57,16 +57,30 @@ const hoisted = vi.hoisted(() => {
 
   const zdfModule: SourceModule = {
     id: "zdf",
+    displayName: "ZDF",
     name: "ZDF Synthetic",
     description: "",
+    enrichmentProfile: {
+      timeoutMs: 4_000,
+      maxConcurrency: 5,
+      fallbackToGeneric: true,
+      warmupLane: "http",
+    },
     matches: (item) => item.channel === "ZDF",
     enrich: (item, ctx) => state.zdfHandler(item, ctx),
   };
 
   const youtubeModule: SourceModule = {
     id: "youtube",
+    displayName: "YouTube",
     name: "YouTube Synthetic",
     description: "",
+    enrichmentProfile: {
+      timeoutMs: 10_000,
+      maxConcurrency: 2,
+      fallbackToGeneric: false,
+      warmupLane: "subprocess",
+    },
     matches: (item) => item.sourceProviderId === "youtube" || Boolean(item.sourceRef),
     enrich: (item, ctx) => state.youtubeHandler(item, ctx),
   };

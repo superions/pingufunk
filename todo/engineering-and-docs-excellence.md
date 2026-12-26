@@ -942,7 +942,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E3.3 — Deklaratives `SourceModule`-Capability-Modell (client-sichere Metadaten & 1-Modul-Erweiterbarkeit).**
+- [x] **E3.3 — Deklaratives `SourceModule`-Capability-Modell (client-sichere Metadaten & 1-Modul-Erweiterbarkeit).**
 
   - **Abhängigkeit:** `E2.3` (keine privaten Sendermodul-Leaks), `E3.2`
     (typsichere Settings).

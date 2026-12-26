@@ -19,7 +19,7 @@ import {
   urlIdentityHash,
 } from "@/sources/enrichment-store";
 import { isStoredEnrichmentSettled } from "@/sources/facts-hydration";
-import { enrichSourceAudio } from "@/sources/registry";
+import { enrichSourceAudio, resolveSourceWarmupLane } from "@/sources/registry";
 import { recordActivity } from "@/lib/activity-log";
 import {
   clearDemandEnrichmentHandler,
@@ -110,10 +110,6 @@ function primaryUrl(item: ApiResultItem): string {
   return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
 }
 
-function isYoutubeItem(item: ApiResultItem): boolean {
-  return item.sourceProviderId === "youtube" || Boolean(item.sourceRef);
-}
-
 function hasEnrichedFacts(item: ApiResultItem, variants: ApiResultItem[] | undefined): boolean {
   return Boolean(
     variants?.some(
@@ -142,7 +138,7 @@ async function enrichItemsInPartitionedChunks(
   const mediathekItems: ApiResultItem[] = [];
   const youtubeItems: ApiResultItem[] = [];
   for (const item of items) {
-    if (isYoutubeItem(item)) youtubeItems.push(item);
+    if (resolveSourceWarmupLane(item) === "subprocess") youtubeItems.push(item);
     else mediathekItems.push(item);
   }
 

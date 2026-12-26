@@ -3,12 +3,8 @@ import { describeError, redactText } from "@/lib/logger";
 import { productSettingsContext } from "@/lib/product-settings-context";
 import { DEFAULT_PRODUCT_SETTINGS } from "@/lib/settings-schema";
 import type { ApiResultItem } from "@/types";
-import { ardSource } from "./ard";
-import { arteSource } from "./arte";
-import { orfSource } from "./orf";
-import { srfSource } from "./srf";
+import { sourceModules } from "./modules";
 import type { SourceFacts, SourceModule, SourceModuleId } from "./types";
-import { zdfSource } from "./zdf";
 
 export const CANARY_BROADCASTERS = ["ard", "zdf", "3sat", "arte", "srf", "orf"] as const;
 export type CanaryBroadcaster = (typeof CANARY_BROADCASTERS)[number];
@@ -52,14 +48,9 @@ const AUTH_HEADER_RE =
 const COOKIE_RE = /\b((?:set-)?cookie\s*[:=]\s*)[^\r\n]+/gi;
 const UNVERIFIED_LANGS = new Set(["und", "unknown", "mul", "multi", "zxx"]);
 
-const DEFAULT_MODULES: Readonly<Record<CanaryBroadcaster, SourceModule>> = {
-  ard: ardSource,
-  zdf: zdfSource,
-  "3sat": zdfSource,
-  arte: arteSource,
-  srf: srfSource,
-  orf: orfSource,
-};
+const DEFAULT_MODULES: Readonly<Record<CanaryBroadcaster, SourceModule>> = Object.fromEntries(
+  sourceModules.flatMap((mod) => (mod.canaryChannels ?? []).map((channel) => [channel, mod]))
+) as Record<CanaryBroadcaster, SourceModule>;
 
 // In-memory snapshot enables SRF/ORF public enrichment without DB reads or writes.
 const CANARY_SETTINGS_SNAPSHOT = Object.freeze({

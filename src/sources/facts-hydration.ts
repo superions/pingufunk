@@ -322,7 +322,9 @@ export function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResu
     ...(facts.videoDimensions?.length ? { sourceVideoDimensions: facts.videoDimensions } : {}),
     ...(facts.sourceAvailability ? { sourceAvailability: facts.sourceAvailability } : {}),
     ...(facts.sourceAudioEvidence ? { sourceAudioEvidence: facts.sourceAudioEvidence } : {}),
-    ...(facts.arteVerifiedVideoId ? { arteVerifiedVideoId: facts.arteVerifiedVideoId } : {}),
+    ...(facts.verifiedProviderItemId
+      ? { verifiedProviderItemId: facts.verifiedProviderItemId }
+      : {}),
     ...(extra?.sourceRef ? { sourceRef: extra.sourceRef } : {}),
     ...(extra?.renditions ? { sourceRenditions: extra.renditions } : {}),
     ...(extra?.duration ? { duration: extra.duration } : {}),

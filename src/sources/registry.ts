@@ -1,9 +1,8 @@
 import { getSetting } from "@/lib/settings";
+import type { ApiResultItem } from "@/types";
 import type { ResolvedStream, SourceEnrichmentContext } from "./types";
 import { arteVideoId, resolveArteSeriesEditions } from "./arte";
-import { isSrfEnabled, searchSrfItems, srfSource } from "./srf";
-import { orfSource } from "./orf";
-import { youtubeSource } from "./youtube";
+import { isSrfEnabled, searchSrfItems } from "./srf";
 import { readYoutubeMetadata, YoutubeMetadataError } from "./youtube/metadata";
 import { readYoutubeCataloguePage, type YoutubeCatalogueChecks } from "./youtube/catalogue";
 import { resolveYoutubeMedia } from "./youtube/resolve";
@@ -28,6 +27,12 @@ export {
   type YoutubeCatalogueChecks,
 };
 
+/** Resolve the declarative background-warmup execution lane (`http` vs `subprocess`) for an item. */
+export function resolveSourceWarmupLane(item: ApiResultItem): "http" | "subprocess" {
+  const mod = sourceModules.find((candidate) => candidate.matches(item));
+  return mod?.enrichmentProfile.warmupLane ?? "http";
+}
+
 /** Generic HLS stream resolution dispatched across source modules implementing `resolveStream`. */
 export async function resolveSourceStream(
   url: string,
@@ -41,7 +46,7 @@ export async function resolveSourceStream(
   return null;
 }
 
-/** Dynamic status overview of all registered isolated source modules (ARD, ZDF, ARTE, SRF, ORF, YouTube, Generic). */
+/** Dynamic status overview of all registered isolated source modules (ARD, ZDF, ARTE, ORF, SRF, YouTube, Generic). */
 export async function getSourceModulesOverview() {
   return Promise.all(
     sourceModules.map(async (mod) => ({
@@ -54,19 +59,30 @@ export async function getSourceModulesOverview() {
   );
 }
 
-/** Compatibility bridge for GET /api/providers backed directly by the source modules. */
+/** Compatibility bridge for GET /api/providers driven declaratively by `SourceModule.providerCard`. */
 export async function getProvidersOverview() {
   const mvEnabled = await getSetting("provider.mediathekview.enabled").then((v) => v !== "false");
-  const [orfStatus, srfStatus, ytStatus] = await Promise.all([
-    orfSource.getStatus!(),
-    srfSource.getStatus!(),
-    youtubeSource.getStatus!(),
-  ]);
+  const cardModules = sourceModules
+    .filter((mod) => Boolean(mod.providerCard))
+    .sort((a, b) => (a.providerCard?.order ?? 100) - (b.providerCard?.order ?? 100));
+  const moduleCards = await Promise.all(
+    cardModules.map(async (mod) => {
+      const card = mod.providerCard!;
+      const status = mod.getStatus ? await mod.getStatus() : { enabled: true, healthy: true };
+      return {
+        id: card.id,
+        name: card.name,
+        country: card.country,
+        capabilities: card.capabilities,
+        status,
+      };
+    })
+  );
   return [
     {
       id: "mediathekview",
       name: "MediathekView (DE/AT/CH)",
-      country: "DE",
+      country: "DE" as const,
       capabilities: {
         supportsHls: true,
         supportsDirectDownload: true,
@@ -75,41 +91,6 @@ export async function getProvidersOverview() {
       },
       status: { enabled: mvEnabled, healthy: true },
     },
-    {
-      id: "orf",
-      name: orfSource.name,
-      country: "AT",
-      capabilities: {
-        supportsHls: true,
-        supportsDirectDownload: true,
-        requiresProxy: true,
-        hasOfficialApi: false,
-      },
-      status: orfStatus,
-    },
-    {
-      id: "srf",
-      name: srfSource.name,
-      country: "CH",
-      capabilities: {
-        supportsHls: true,
-        supportsDirectDownload: false,
-        requiresProxy: true,
-        hasOfficialApi: true,
-      },
-      status: srfStatus,
-    },
-    {
-      id: "youtube",
-      name: youtubeSource.name,
-      country: "DE",
-      capabilities: {
-        supportsHls: false,
-        supportsDirectDownload: true,
-        requiresProxy: false,
-        hasOfficialApi: false,
-      },
-      status: ytStatus,
-    },
+    ...moduleCards,
   ];
 }

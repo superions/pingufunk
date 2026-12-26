@@ -15,7 +15,13 @@ import {
 } from "@/sources/srf/client";
 import type { ApiResultItem } from "@/types";
 import type { RequestBudgetLike } from "@/types/budget";
-import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type ResolvedStream,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
+} from "../types";
 import {
   BLOCKING_REASONS,
   extractDirectSubtitles,
@@ -108,9 +114,25 @@ export async function searchSrfItems(query: SrfSearchQuery): Promise<ApiResultIt
 
 export const srfSource: SourceModule = {
   id: "srf",
+  displayName: "SRF",
   name: "SRF Play (CH)",
   description: "Schweizer Radio und Fernsehen über öffentliches il.srgssr.ch & SRG-SSR API (HLS)",
   supportsStreaming: true,
+  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  enabledSettingKey: "provider.srf.enabled",
+  providerCard: {
+    id: "srf",
+    name: "SRF Play (CH)",
+    country: "CH",
+    order: 20,
+    capabilities: {
+      supportsHls: true,
+      supportsDirectDownload: false,
+      requiresProxy: true,
+      hasOfficialApi: true,
+    },
+  },
+  canaryChannels: ["srf"],
   matches(item: ApiResultItem): boolean {
     if (item.sourceProviderId === "srf" || /^SRF\b/i.test(item.channel)) return true;
     return extractSrfUrn(item) !== null;

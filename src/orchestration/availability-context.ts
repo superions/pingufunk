@@ -5,6 +5,7 @@ import { ensureRulesetsLoaded } from "@/matching/rulesets";
 import { buildSeasonConsistentRuntimes } from "@/matching/series-episode-match";
 import { verifiedRuleTopics } from "@/matching/tv-search-terms";
 import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
+import { isSourceModuleId, SOURCE_MODULE_DISPLAY_NAMES } from "@/sources/types";
 import type { ApiResultItem } from "@/types";
 
 export interface SourceAvailabilityBadge {
@@ -33,12 +34,17 @@ export function primaryItemUrl(item: ApiResultItem): string {
 }
 
 function sourceDisplayName(channel: string, sourceModule?: string): string {
-  if (sourceModule === "youtube") return "YouTube";
-  if (sourceModule === "arte" || /^arte/i.test(channel)) return "ARTE";
-  if (sourceModule === "srf" || /^srf/i.test(channel)) return "SRF";
-  if (sourceModule === "orf" || /^orf/i.test(channel)) return channel || "ORF";
-  if (sourceModule === "zdf") return channel || "ZDF";
-  if (sourceModule === "ard") return channel || "ARD";
+  if (sourceModule && isSourceModuleId(sourceModule)) {
+    if (sourceModule === "youtube" || sourceModule === "arte" || sourceModule === "srf") {
+      return SOURCE_MODULE_DISPLAY_NAMES[sourceModule];
+    }
+    if (sourceModule === "generic") {
+      return channel || "Mediathek";
+    }
+    return channel || SOURCE_MODULE_DISPLAY_NAMES[sourceModule];
+  }
+  if (/^arte/i.test(channel)) return SOURCE_MODULE_DISPLAY_NAMES.arte;
+  if (/^srf/i.test(channel)) return SOURCE_MODULE_DISPLAY_NAMES.srf;
   return channel || "Mediathek";
 }
 

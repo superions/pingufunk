@@ -142,8 +142,7 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
     [...matchedEpisodes, ...supplementalMatches],
     budget,
     quality,
-    hlsEnabled,
-    false
+    hlsEnabled
   );
   return dedupeNewznabItems(newznabItems).sort(
     (a, b) =>

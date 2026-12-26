@@ -12,8 +12,14 @@ import {
 import { enrichSourceAudio, clearEnrichmentMemoryState, getProvidersOverview } from "./registry";
 import { isInNegativeCooldown, urlIdentityHash } from "./enrichment-store";
 import { genericSource } from "./generic";
+import { sourceModules } from "./modules";
 import { srfSource } from "./srf";
-import type { SourceModule } from "./types";
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE,
+  SOURCE_MODULE_DISPLAY_NAMES,
+  type SourceModule,
+} from "./types";
 
 vi.mock("@/lib/settings", () => ({
   getSetting: async (key: string) =>
@@ -60,8 +66,10 @@ it("isolates throwing and slow source modules in the error firewall without abor
   let failingCalls = 0;
   const failingModule: SourceModule = {
     id: "ard",
+    displayName: "ARD",
     name: "Failing",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: (item) => item.channel === "BROKEN",
     async enrich() {
       failingCalls++;
@@ -70,8 +78,10 @@ it("isolates throwing and slow source modules in the error firewall without abor
   };
   const slowModule: SourceModule = {
     id: "arte",
+    displayName: "ARTE",
     name: "Slow",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: (item) => item.channel === "SLOW",
     async enrich(_item, ctx) {
       await new Promise<void>((resolve, reject) => {
@@ -86,8 +96,10 @@ it("isolates throwing and slow source modules in the error firewall without abor
   };
   const healthyModule: SourceModule = {
     id: "generic",
+    displayName: "Generic",
     name: "Healthy",
     description: "",
+    enrichmentProfile: { ...DEFAULT_HTTP_ENRICHMENT_PROFILE, fallbackToGeneric: false },
     matches: () => true,
     async enrich() {
       return {
@@ -545,8 +557,10 @@ https://media.arte-edge.example/video-ad.m3u8
 it("isolates per-item HTTP request budgets across concurrent workers and skips redundant generic fallback after timeout", async () => {
   const multiAttemptModule: SourceModule = {
     id: "zdf",
+    displayName: "ZDF",
     name: "MultiAttempt",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: (item) => item.channel === "ZDF",
     async enrich(_item, ctx) {
       // 3 attempts per item across 6 items = 18 attempts (> caller's shared budget of 10).
@@ -590,8 +604,10 @@ it("isolates per-item HTTP request budgets across concurrent workers and skips r
   vi.stubGlobal("fetch", fallbackFetchSpy);
   const hangingModule: SourceModule = {
     id: "ard",
+    displayName: "ARD",
     name: "Hanging",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: () => true,
     async enrich(_item, ctx) {
       await new Promise<void>((resolve, reject) => {
@@ -628,8 +644,10 @@ it("enforces max 2 concurrent YouTube enrichments, applies 10s YouTube vs 4s HTT
   const seenTimeouts: number[] = [];
   const ytModule: SourceModule = {
     id: "youtube",
+    displayName: "YouTube",
     name: "YouTube",
     description: "",
+    enrichmentProfile: DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE,
     matches: (item) => item.sourceProviderId === "youtube" || Boolean(item.sourceRef),
     async enrich(_item, ctx) {
       activeYt++;
@@ -679,7 +697,9 @@ it("enforces max 2 concurrent YouTube enrichments, applies 10s YouTube vs 4s HTT
   // 1b. Cross-caller semaphore sharing via globalThis Symbol.for + waiter abort/deadline expiry
   //     must never leak permits.
   expect(
-    (globalThis as Record<symbol, unknown>)[Symbol.for("pingufunk.youtube-enrichment-semaphore.v1")]
+    (globalThis as Record<symbol, unknown>)[
+      Symbol.for("pingufunk.singleton.sources.enrichmentSemaphores.v1")
+    ]
   ).toBeDefined();
   peakYt = 0;
   activeYt = 0;
@@ -803,8 +823,10 @@ it("enforces max 2 concurrent YouTube enrichments, applies 10s YouTube vs 4s HTT
   });
   const budgetErrMod: SourceModule = {
     id: "zdf",
+    displayName: "ZDF",
     name: "ZDF",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: (item) => item === budgetErrItem,
     async enrich() {
       throw new FetchBudgetError();
@@ -828,8 +850,10 @@ it("enforces max 2 concurrent YouTube enrichments, applies 10s YouTube vs 4s HTT
 
   const hangingHttpModule: SourceModule = {
     id: "zdf",
+    displayName: "ZDF",
     name: "ZDF",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: (item) => item.channel === "ZDF",
     async enrich(_item, ctx) {
       httpTimeoutSeen = ctx.timeoutMs ?? 0;
@@ -848,8 +872,10 @@ it("enforces max 2 concurrent YouTube enrichments, applies 10s YouTube vs 4s HTT
   };
   const hangingYtModule: SourceModule = {
     id: "youtube",
+    displayName: "YouTube",
     name: "YouTube",
     description: "",
+    enrichmentProfile: DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE,
     matches: (item) => item.sourceProviderId === "youtube",
     async enrich(_item, ctx) {
       ytTimeoutSeen = ctx.timeoutMs ?? 0;
@@ -937,8 +963,10 @@ it("leaves items neutral without negative cooldown when parent budget is already
   let enrichCalls = 0;
   const healthyMod: SourceModule = {
     id: "zdf",
+    displayName: "ZDF",
     name: "HealthyZdf",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: () => true,
     async enrich() {
       enrichCalls++;
@@ -957,8 +985,10 @@ it("leaves items neutral without negative cooldown when parent budget is already
   };
   const hangingMod: SourceModule = {
     id: "zdf",
+    displayName: "ZDF",
     name: "HangingZdf",
     description: "",
+    enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
     matches: () => true,
     async enrich(_item, ctx) {
       await new Promise<never>((_resolve, reject) => {
@@ -1042,4 +1072,83 @@ it("shares enrichment negative cooldown state across module reloads via globalTh
   expect(storeB.isInNegativeCooldown("cross-bundle-cooldown-key")).toBe(true);
   storeB.clearEnrichmentMemoryState();
   expect(storeA.isInNegativeCooldown("cross-bundle-cooldown-key")).toBe(false);
+});
+
+it("keeps client-safe SOURCE_MODULE_DISPLAY_NAMES in 1:1 parity with built-in SourceModules and runs an injected 8th SourceModule declaratively (E3.3)", async () => {
+  expect(sourceModules).toHaveLength(7);
+  for (const mod of sourceModules) {
+    expect(SOURCE_MODULE_DISPLAY_NAMES[mod.id]).toBe(mod.displayName);
+    expect(mod.enrichmentProfile.timeoutMs).toBeGreaterThan(0);
+    expect(mod.enrichmentProfile.maxConcurrency).toBeGreaterThan(0);
+  }
+
+  let active = 0;
+  let maxObservedActive = 0;
+  let observedTimeoutMs = 0;
+  const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => new Response("", { status: 404 }));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  const customModule: SourceModule = {
+    // Exercise declarative profile independent of built-in module IDs.
+    id: "orf",
+    displayName: "Custom8",
+    name: "Synthetic 8th Broadcaster",
+    description: "Declarative capability test module",
+    enrichmentProfile: {
+      timeoutMs: 1_234,
+      maxConcurrency: 1,
+      fallbackToGeneric: false,
+      warmupLane: "http",
+    },
+    matches: (item) => item.channel === "CUSTOM8",
+    async enrich(item, ctx) {
+      active++;
+      maxObservedActive = Math.max(maxObservedActive, active);
+      observedTimeoutMs = ctx.timeoutMs ?? 0;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active--;
+      if (item.title === "NullResult") {
+        // Must NOT fall back to genericSource MP4 probing because fallbackToGeneric === false.
+        return null;
+      }
+      return {
+        sourceModule: "orf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        width: 1920,
+        height: 1080,
+        status: "ok",
+      };
+    },
+  };
+
+  const items = [1, 2, 3].map((n) =>
+    makeItem({
+      channel: "CUSTOM8",
+      title: `Episode ${n}`,
+      url_video: `https://cdn.custom8.example/ep-${n}.mp4`,
+    })
+  );
+  const nullItem = makeItem({
+    channel: "CUSTOM8",
+    title: "NullResult",
+    url_video: "https://pdvideosdaserste-a.akamaihd.net/custom8-no-fallback.mp4",
+  });
+
+  const enriched = await enrichSourceAudio(
+    [...items, nullItem],
+    new HttpRequestBudget(20, 10_000),
+    { modules: [customModule], concurrency: 4 }
+  );
+
+  expect(maxObservedActive).toBe(1);
+  expect(observedTimeoutMs).toBe(1_234);
+  for (const item of items) {
+    expect(enriched.get(item)?.[0]).toMatchObject({ audioLanguage: "de" });
+  }
+  expect(enriched.get(nullItem)).toEqual([nullItem]);
+  expect(fetchSpy).not.toHaveBeenCalled();
 });

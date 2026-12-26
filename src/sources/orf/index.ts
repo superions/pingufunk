@@ -8,7 +8,13 @@ import { getSetting } from "@/lib/settings";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
 import { getStoredEnrichment } from "../enrichment-store";
-import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type ResolvedStream,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
+} from "../types";
 import {
   extractDirectCatalogueSubtitle,
   extractOrfPageFacts,
@@ -36,9 +42,25 @@ async function isOrfEnabled(): Promise<boolean> {
  */
 export const orfSource: SourceModule = {
   id: "orf",
+  displayName: "ORF",
   name: "ORF ON (AT)",
   description: "Österreichischer Rundfunk über öffentliches on.orf.at JSON-LD & HLS",
   supportsStreaming: true,
+  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  enabledSettingKey: "provider.orf.enabled",
+  providerCard: {
+    id: "orf",
+    name: "ORF ON (AT)",
+    country: "AT",
+    order: 10,
+    capabilities: {
+      supportsHls: true,
+      supportsDirectDownload: true,
+      requiresProxy: true,
+      hasOfficialApi: false,
+    },
+  },
+  canaryChannels: ["orf"],
 
   matches(item: ApiResultItem): boolean {
     if (/^ORF\b/i.test(item.channel)) return true;

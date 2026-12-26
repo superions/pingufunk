@@ -4,13 +4,14 @@ import { describeError, logger } from "@/lib/logger";
 import { isProbeableMp4, probeMp4MediaFacts, type Mp4MediaFacts } from "@/lib/mp4-audio-language";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
-import type {
-  ResolvedStream,
-  SourceAudioTrack,
-  SourceEnrichmentContext,
-  SourceFacts,
-  SourceModule,
-  SourceSubtitleTrack,
+import {
+  DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  type ResolvedStream,
+  type SourceAudioTrack,
+  type SourceEnrichmentContext,
+  type SourceFacts,
+  type SourceModule,
+  type SourceSubtitleTrack,
 } from "../types";
 import { getStoredEnrichment, mediaSourceIdentity } from "../enrichment-store";
 import {
@@ -211,9 +212,12 @@ async function resolveArdSlotFacts(
 
 export const ardSource: SourceModule = {
   id: "ard",
+  displayName: "ARD",
   name: "ARD Mediathek",
   description: "ARD-Verbund (Das Erste, BR, NDR, WDR, SWR, MDR, HR, RBB, SR, ONE)",
   supportsStreaming: true,
+  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  canaryChannels: ["ard"],
   matches(item: ApiResultItem): boolean {
     return ardVideoId(item.url_website) !== null;
   },

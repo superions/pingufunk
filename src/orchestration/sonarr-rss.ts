@@ -91,8 +91,8 @@ function indexRssWindow(items: readonly ApiResultItem[]): IndexedRssWindow {
 
     if (
       isSharedSeriesTopic(item.topic) &&
-      item.arteVerifiedVideoId &&
-      item.arteVerifiedVideoId === arteVideoId(item.url_website)
+      item.verifiedProviderItemId?.sourceModule === "arte" &&
+      item.verifiedProviderItemId.id === arteVideoId(item.url_website)
     ) {
       sharedArteItems.push(item);
     }

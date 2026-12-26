@@ -65,9 +65,7 @@ export async function fetchMixedSearchByQuery(
     await enrichTvCandidates(
       unmatchedItems.filter((item) => matchesGenericSearchContext(item, context)),
       budget,
-      await getConfiguredLanguagePolicy(),
-      quality,
-      hlsEnabled
+      await getConfiguredLanguagePolicy()
     )
   ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
 

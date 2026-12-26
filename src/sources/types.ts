@@ -1,5 +1,6 @@
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { SourceAvailability } from "@/lib/content-dates";
+import type { WritableSettingKey } from "@/lib/settings-schema";
 import type { ApiResultItem } from "@/types";
 import type {
   SourceAudioEvidence,
@@ -29,6 +30,51 @@ export const SOURCE_MODULE_IDS = [
 
 export type SourceModuleId = (typeof SOURCE_MODULE_IDS)[number];
 
+/** Client-safe display names kept in 1:1 parity with each built-in `SourceModule.displayName`. */
+export const SOURCE_MODULE_DISPLAY_NAMES: Readonly<Record<SourceModuleId, string>> = {
+  ard: "ARD",
+  zdf: "ZDF",
+  arte: "ARTE",
+  srf: "SRF",
+  orf: "ORF",
+  youtube: "YouTube",
+  generic: "Generic",
+};
+
+export interface SourceEnrichmentProfile {
+  readonly timeoutMs: number;
+  readonly maxConcurrency: number;
+  readonly fallbackToGeneric: boolean;
+  readonly warmupLane: "http" | "subprocess";
+}
+
+export const DEFAULT_HTTP_ENRICHMENT_PROFILE: SourceEnrichmentProfile = {
+  timeoutMs: 4_000,
+  maxConcurrency: 5,
+  fallbackToGeneric: true,
+  warmupLane: "http",
+};
+
+export const DEFAULT_SUBPROCESS_ENRICHMENT_PROFILE: SourceEnrichmentProfile = {
+  timeoutMs: 10_000,
+  maxConcurrency: 2,
+  fallbackToGeneric: false,
+  warmupLane: "subprocess",
+};
+
+interface SourceProviderCard {
+  readonly id: string;
+  readonly name: string;
+  readonly country: "DE" | "CH" | "AT" | "INT";
+  readonly order?: number;
+  readonly capabilities: {
+    readonly supportsHls: boolean;
+    readonly supportsDirectDownload: boolean;
+    readonly requiresProxy: boolean;
+    readonly hasOfficialApi: boolean;
+  };
+}
+
 /** Runtime guard validating arbitrary input against the canonical broadcaster module list. */
 export function isSourceModuleId(value: string): value is SourceModuleId {
   return (SOURCE_MODULE_IDS as readonly string[]).includes(value);
@@ -57,7 +103,7 @@ export interface SourceFacts {
   availableUntil?: Date | null;
   sourceAvailability?: SourceAvailability;
   sourceAudioEvidence?: SourceAudioEvidence;
-  arteVerifiedVideoId?: string;
+  verifiedProviderItemId?: { sourceModule: SourceModuleId; id: string };
   /** Canonical live media URL when a stale Filmliste URL was resolved via official source API. */
   resolvedUrl?: string;
   /** Primary broadcaster module that fell back to generic probing (bounds self-healing retries). */
@@ -96,9 +142,14 @@ interface SourceProviderStatus {
 
 export interface SourceModule {
   readonly id: SourceModuleId;
+  readonly displayName: string;
   readonly name: string;
   readonly description: string;
   readonly supportsStreaming?: boolean;
+  readonly enrichmentProfile: SourceEnrichmentProfile;
+  readonly enabledSettingKey?: WritableSettingKey;
+  readonly providerCard?: SourceProviderCard;
+  readonly canaryChannels?: readonly string[];
   matches(item: ApiResultItem): boolean;
   enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null>;
   /** Optional multi-rendition expansion (e.g. ARD / ARTE items with separate per-URL facts). */
