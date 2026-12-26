@@ -53,7 +53,7 @@ const metadata = z.object({
   subtitles: z.record(z.string().max(35), z.array(subtitleEntry)).optional(),
 });
 /** Only HTTPS media on YouTube's own CDN; redirects and arbitrary extractor URLs are not transfers. */
-export function youtubeCdnUrl(raw: string): string {
+function youtubeCdnUrl(raw: string): string {
   try {
     const url = new URL(raw);
     if (

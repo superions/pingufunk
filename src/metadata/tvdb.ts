@@ -22,14 +22,10 @@ let cachedToken: string | null = null;
 let tokenExpiry: Date | null = null;
 let tokenCredentialHash: string | null = null;
 
-export function clearTvdbTokenMemoryCache(): void {
+function clearTvdbTokenMemoryCache(): void {
   cachedToken = null;
   tokenExpiry = null;
   tokenCredentialHash = null;
-}
-
-export async function clearTvdbTokenCache(): Promise<void> {
-  clearTvdbTokenMemoryCache();
 }
 
 async function getToken(budget?: RequestBudgetLike): Promise<string | null> {

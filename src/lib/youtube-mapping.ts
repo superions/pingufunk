@@ -23,7 +23,7 @@ export function youtubeTitleKey(value: string): string {
     .replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-export interface YoutubeEpisodeSource {
+interface YoutubeEpisodeSource {
   videoId: string;
   originalTitle: string;
   sourceCoordinates?: { season: number; episode: number };

@@ -118,7 +118,7 @@ export const DEFAULT_PRODUCT_SETTINGS: Record<WritableSettingKey, string> = Obje
   Object.entries(SETTING_DEFINITIONS).map(([key, definition]) => [key, definition.defaultValue])
 ) as Record<WritableSettingKey, string>;
 
-export class SettingConfigurationError extends Error {
+class SettingConfigurationError extends Error {
   constructor(key: WritableSettingKey) {
     super(`Invalid stored setting: ${key}`);
   }

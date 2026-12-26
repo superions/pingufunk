@@ -1,7 +1,7 @@
 import { createProcessSingleton } from "./process-singleton";
 
 export const MAX_LIVE_EVENT_SUBSCRIBERS = 32;
-export const DEFAULT_QUEUE_THROTTLE_MS = 1000;
+const DEFAULT_QUEUE_THROTTLE_MS = 1000;
 
 export interface LiveActivityEvent {
   id: string;
@@ -18,7 +18,7 @@ export interface LiveActivityEvent {
   releaseSample?: string[];
 }
 
-export type LiveEvent =
+type LiveEvent =
   | {
       type: "queue.updated";
       timestamp: string;
@@ -176,7 +176,7 @@ export function resetLiveEventsForTests(): void {
   hub.subscribers.clear();
 }
 
-export const DEFAULT_SSE_HEARTBEAT_MS = 20_000;
+const DEFAULT_SSE_HEARTBEAT_MS = 20_000;
 
 /**
  * Create a bounded Server-Sent Events `Response` backed by the in-process hub.

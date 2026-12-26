@@ -181,7 +181,7 @@ function classifyTrackEdition(
   };
 }
 
-export function buildZdfAvailability(
+function buildZdfAvailability(
   beginsAt: number | null,
   endsAt: number | null,
   urls: string[],

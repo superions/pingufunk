@@ -1,4 +1,4 @@
-import { externalCredential, CredentialConfigurationError } from "./credential-settings";
+import { CredentialConfigurationError } from "./credential-settings";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "./fetch-retry";
 import { readBoundedProviderJson } from "./bounded-provider-json";
 import { parseArrBaseUrl } from "./arr-base-url";
@@ -27,19 +27,6 @@ export function arrApiUrl(baseUrl: string, route: string, query?: URLSearchParam
   } catch {
     throw new ArrRequestError();
   }
-}
-
-/** The Sonarr key has broad rights; this adapter intentionally exposes GET only. */
-export async function fetchReadOnlyArr(
-  baseUrl: string,
-  route: string,
-  credentialEnvName: string,
-  query?: URLSearchParams,
-  budget?: RetryOptions
-): Promise<Response> {
-  const credential = await externalCredential(credentialEnvName);
-  if (!credential.configured || !credential.value) throw new CredentialConfigurationError();
-  return fetchArrResponse(baseUrl, route, credential.value, query, budget);
 }
 
 async function fetchArrResponse(

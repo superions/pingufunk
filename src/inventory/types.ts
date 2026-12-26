@@ -41,7 +41,7 @@ export interface InventoryMovieSnapshot {
   syncedAt: Date;
 }
 
-export interface InventoryAppStatus {
+interface InventoryAppStatus {
   enabled: boolean;
   count: number;
   missingCount: number;

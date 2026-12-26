@@ -7,7 +7,7 @@ import type { ApiResultItem, TmdbMovieData } from "@/types";
 import type { SourceAvailabilityBadge } from "./availability-context";
 import type { EpisodeBadgeBuilder, SeriesAvailabilityStatus } from "./episode-availability";
 
-export const MAX_MOVIE_AVAILABILITY_SEARCH_TERMS = 4;
+const MAX_MOVIE_AVAILABILITY_SEARCH_TERMS = 4;
 
 export type MovieMatchBlockReason =
   "year_conflict" | "runtime_mismatch" | "runtime_missing" | "identity_unverified";

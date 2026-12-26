@@ -2,7 +2,6 @@ import * as fs from "fs/promises";
 import { createHash } from "node:crypto";
 import * as path from "path";
 import { prisma } from "@/lib/db";
-import { assertWritesEnabled } from "@/lib/write-gate";
 import { isMkvConversionEnabled, isSubtitlesEnabled } from "@/lib/settings";
 import { readPersistedJobSpec } from "@/lib/job-spec";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
@@ -21,7 +20,7 @@ import { recordActivity } from "@/lib/activity-log";
 import { downloadSource, transferSource } from "@/transports/dispatch";
 import type { CatalogueDownloadMetadata } from "@/catalogue/types";
 import type { MkvContainerMetadata } from "@/types/provider";
-import { acquireWorkerLease, WorkerOwnershipError, type WorkerLease } from "../worker-lease";
+import type { WorkerLease } from "../worker-lease";
 import { assertSufficientDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
 import { convertMp4ToMkvWithOptionalDualAudio } from "../secondary-audio";
@@ -32,47 +31,9 @@ import {
   cleanupCancelledStagingDir,
   getDownloadTempPath,
   markAsFailed,
-  recoverInterruptedDownloads,
   runtime,
   sanitizeProgressUpdate,
-  triggerQueueRecovery,
 } from "./recovery";
-
-export async function processDownload(downloadId: string): Promise<void> {
-  assertWritesEnabled();
-  const work = executeSingleDownload(downloadId);
-  runtime.directWork.add(work);
-  try {
-    await work;
-  } catch (error) {
-    if (runtime.pendingFailures.size) triggerQueueRecovery();
-    throw error;
-  } finally {
-    runtime.directWork.delete(work);
-  }
-}
-
-export async function executeSingleDownload(downloadId: string): Promise<void> {
-  assertWritesEnabled();
-  await runtime.semaphore.acquire();
-  let lease: WorkerLease | null = null;
-  try {
-    if (runtime.shuttingDown) throw new Error("Worker is shutting down");
-    if (runtime.drainRequested) throw new Error("Worker is draining for planned update");
-    lease = await acquireWorkerLease();
-    if (!lease) throw new WorkerOwnershipError();
-    runtime.activeLease = lease;
-    await recoverInterruptedDownloads(lease);
-    await processOwnedDownload(downloadId, lease);
-  } finally {
-    try {
-      await lease?.release();
-    } finally {
-      if (runtime.activeLease === lease) runtime.activeLease = null;
-      runtime.semaphore.release();
-    }
-  }
-}
 
 export async function processOwnedDownload(
   downloadId: string,

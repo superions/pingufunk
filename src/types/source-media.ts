@@ -29,7 +29,7 @@ export type AvailabilityState =
 export type YoutubeVideoCodec = "h264" | "vp9" | "av1";
 export type YoutubeAudioCodec = "aac" | "opus";
 
-export type YoutubeProgrammeTarget =
+type YoutubeProgrammeTarget =
   | { kind: "series"; targetId: number; season: number; episode: number }
   | { kind: "movie"; targetId: number };
 
@@ -60,7 +60,7 @@ export interface YoutubeSourceReference extends YoutubeSourceIdentity {
   selection: YoutubeSelection;
 }
 
-export interface MediathekProgrammeTarget {
+interface MediathekProgrammeTarget {
   season: number;
   episode: number;
 }
@@ -76,7 +76,7 @@ export interface MediathekProgrammeBinding {
   target: MediathekProgrammeTarget;
 }
 
-export interface MediathekProgrammeIdentity extends MediathekProgrammeBinding {
+interface MediathekProgrammeIdentity extends MediathekProgrammeBinding {
   tvdbId: number;
   topic: string;
 }
@@ -95,10 +95,6 @@ export interface MediathekProgrammePairIdentity {
 }
 
 export type MediathekProgrammeMatch = MediathekProgrammeIdentity | MediathekProgrammePairIdentity;
-
-export interface MediathekProgrammeReference extends MediathekProgrammeIdentity {
-  renditionIdentity: string;
-}
 
 /** Server-verified per-rendition audio evidence owned by Pillar 3 source modules. */
 export type SourceAudioEvidence =

@@ -6,7 +6,7 @@ import { getConfiguredYtdlpPath } from "@/lib/ytdlp-binary";
 import { readBoundedProcess } from "./bounded-process";
 import type { ToolCapabilities, ToolCapability } from "@/lib/tool-capabilities-types";
 
-export type { ToolCapabilities, ToolCapability };
+export type { ToolCapabilities };
 const unavailable: ToolCapability = { state: "failed", version: null };
 let cache: { key: string; expires: number; value: ToolCapabilities } | null = null;
 let pending: { key: string; promise: Promise<ToolCapabilities> } | null = null;

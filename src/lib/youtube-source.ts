@@ -50,8 +50,8 @@ const formatId = z
   .min(1)
   .max(80)
   .regex(/^[A-Za-z0-9._-]+$/);
-export const youtubeVideoCodecSchema = z.enum(["h264", "vp9", "av1"]);
-export const youtubeAudioCodecSchema = z.enum(["aac", "opus"]);
+const youtubeVideoCodecSchema = z.enum(["h264", "vp9", "av1"]);
+const youtubeAudioCodecSchema = z.enum(["aac", "opus"]);
 /** A selected rendition is immutable in an accepted job; signatures are resolved afresh. */
 export const youtubeSelectionSchema = z
   .object({
@@ -76,11 +76,6 @@ export const youtubeSourceReferenceSchema = z
   })
   .strict()
   .refine((value) => (value.programme.kind === "series" ? !!value.playlistId : !value.playlistId));
-export function parseYoutubeSource(value: unknown): YoutubeSourceIdentity | YoutubeSourceReference {
-  return value && typeof value === "object" && "selection" in value
-    ? youtubeSourceReferenceSchema.parse(value)
-    : youtubeSourceIdentitySchema.parse(value);
-}
 export function youtubeWatchUrl(value: Pick<YoutubeSourceIdentity, "videoId">): string {
   return `https://www.youtube.com/watch?v=${youtubeVideoId.parse(value.videoId)}`;
 }

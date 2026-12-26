@@ -62,7 +62,7 @@ export function validateCategory(category: string): void {
 }
 
 /** Recognize only the proxy's bounded legacy private-category shape. */
-export function legacyPrivateCategory(
+function legacyPrivateCategory(
   category: string
 ): { publicCategory: string; directory: string } | null {
   const match = category.match(/^(sonarr|movies)\/([^/]+\.rfjob-[A-Za-z0-9]{1,12})$/);

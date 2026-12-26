@@ -6,7 +6,7 @@ import { isGermanLanguage } from "./languages";
  * consumers may tag a release GERMAN only after separate evidence proves its audio.
  */
 export const LANGUAGE_POLICY_SETTING_KEY = "matching.languagePolicy";
-export const LANGUAGE_POLICY_VERSION = 1 as const;
+const LANGUAGE_POLICY_VERSION = 1 as const;
 
 /** Recognize an explicit German language code/name; source locale is not evidence. */
 export function isGermanLanguageCode(value: unknown): boolean {

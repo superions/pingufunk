@@ -12,7 +12,7 @@ import {
 } from "@/lib/language-policy";
 
 /** A confirmed card write clears only its unchanged submitted fields. */
-export function clearSubmittedFields(
+function clearSubmittedFields(
   previous: Record<string, string>,
   submitted: Record<string, string>
 ): Record<string, string> {

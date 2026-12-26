@@ -16,7 +16,7 @@ import type { StagedSubtitleTrack } from "@/types/provider";
 
 const SECONDARY_MP4_TIMEOUT_MS = 120_000;
 
-export interface StagedSecondaryAudio extends SecondaryAudioInput {
+interface StagedSecondaryAudio extends SecondaryAudioInput {
   cleanup: () => Promise<void>;
 }
 
@@ -86,7 +86,7 @@ function parseOriginalMp4Track(
  * Optionally download a verified smallest OV-MP4 rendition from `SourceEnrichment.extraJson.audioTracks`
  * for single-pass ARD dual-audio MKV muxing. Fails open (returns `null`) so optional OV errors never fail the video.
  */
-export async function stageSecondaryMp4Audio(
+async function stageSecondaryMp4Audio(
   downloadUrl: string,
   stagingDir: string,
   filename: string,

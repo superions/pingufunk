@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { DECISION_REASONS } from "./decision-diagnostics";
 
-export const importDiagnosisSchema = z
+const importDiagnosisSchema = z
   .object({
     state: z.enum(["unknown", "unavailable", "blocked", "reported_import", "conflicting"]),
     reason: z.enum([

@@ -88,7 +88,7 @@ const rulesetTitleRegexJsonString = z
     }
   });
 
-export const configBackupRulesetSchema = z
+const configBackupRulesetSchema = z
   .object({
     topic: z.string().trim().min(1).max(300),
     tvdbId: z.number().int().positive(),
@@ -142,7 +142,7 @@ export interface ConfigBackupDiff {
   youtubeMappings: number;
 }
 
-export function isExportableSettingKey(key: string): key is WritableSettingKey {
+function isExportableSettingKey(key: string): key is WritableSettingKey {
   if (key.startsWith("internal.")) return false;
   if (isCredentialSettingKey(key)) return false;
   if (FORBIDDEN_SECRET_KEY_PATTERN.test(key)) return false;

@@ -797,7 +797,7 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E2.4 — Legacy-`ContentProvider`-Interfaces entfernen & Knip `exports`/`types` (229 Findings) auf 0 bringen.**
+- [x] **E2.4 — Legacy-`ContentProvider`-Interfaces entfernen & Knip `exports`/`types` (229 Findings) auf 0 bringen.**
 
   - **Abhängigkeit:** `E2.3` (`verifySourceAudio`-Gate geklärt).
   - **Zielowner & betroffene Dateien:**

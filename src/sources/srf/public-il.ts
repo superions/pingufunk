@@ -98,7 +98,7 @@ export function isAllowedPublicSrfUrl(raw: string): boolean {
   }
 }
 
-export function isSafeSrfHttpsUrl(raw: string): boolean {
+function isSafeSrfHttpsUrl(raw: string): boolean {
   if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);

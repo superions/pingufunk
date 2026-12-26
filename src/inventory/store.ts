@@ -139,21 +139,6 @@ function mapMovieRow(row: {
   };
 }
 
-export async function getArrSeriesSnapshot(
-  tvdbId: number
-): Promise<InventorySeriesSnapshot | null> {
-  if (!Number.isSafeInteger(tvdbId) || tvdbId <= 0) return null;
-  try {
-    const row = await prisma.arrSeries.findUnique({
-      where: { tvdbId },
-      include: { episodes: { orderBy: [{ seasonNumber: "asc" }, { episodeNumber: "asc" }] } },
-    });
-    return row ? mapSeriesRow(row) : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Resolve an ArrSeries snapshot by external Newznab IDs (`imdbid`, `tmdbid`, `tvmazeid`, `rid`). */
 export async function findArrSeriesByExternalId(lookup: {
   imdbId?: string | null;
@@ -262,25 +247,6 @@ export async function listWantedArrEpisodes(): Promise<
     }));
   } catch {
     return [];
-  }
-}
-
-export async function getArrMovieSnapshot(
-  tmdbId: number | null,
-  imdbId: string | null
-): Promise<InventoryMovieSnapshot | null> {
-  try {
-    if (tmdbId !== null && Number.isSafeInteger(tmdbId) && tmdbId > 0) {
-      const row = await prisma.arrMovie.findUnique({ where: { tmdbId } });
-      if (row) return mapMovieRow(row);
-    }
-    if (imdbId) {
-      const row = await prisma.arrMovie.findFirst({ where: { imdbId } });
-      if (row) return mapMovieRow(row);
-    }
-    return null;
-  } catch {
-    return null;
   }
 }
 

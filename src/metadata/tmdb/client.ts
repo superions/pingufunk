@@ -2,7 +2,7 @@ import { z } from "zod";
 import { getSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 
-export const TMDB_API_URL = "https://api.themoviedb.org/3";
+const TMDB_API_URL = "https://api.themoviedb.org/3";
 
 export async function getTmdbApiKey(): Promise<string | null> {
   const token = await getSetting("api.tmdb.key");

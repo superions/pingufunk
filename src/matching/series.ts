@@ -1,7 +1,5 @@
 export { verifiedDurationCheck as sonarrDurationCheck } from "@/lib/verified-duration";
 export {
-  hasMediathekProgrammeBinding,
-  matchBoundSourceEpisode,
   revalidateMediathekProgramme,
   validateMediathekProgrammeAdmission,
 } from "./series-programme";

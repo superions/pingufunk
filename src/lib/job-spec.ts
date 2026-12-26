@@ -36,7 +36,7 @@ const programmeBindingSchema = z.union([
   }),
 ]);
 
-export const jobSpecSchema = z
+const jobSpecSchema = z
   .object({
     schema: z.literal("job_spec_v1"),
     transport: z.enum(["mp4", "hls", "youtube"]),

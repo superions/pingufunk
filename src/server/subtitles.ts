@@ -88,7 +88,7 @@ function inferFormatFromUrl(url: string): "vtt" | "ttml" | "xml" | "srt" {
  * Resolve subtitle candidates at download time from local `SourceEnrichment` with
  * fallback to `CatalogueStore.urlSubtitle` — zero release-token bloat.
  */
-export async function resolveSubtitleCandidates(
+async function resolveSubtitleCandidates(
   downloadUrl: string,
   prefetchedCatalogueSubtitleUrl?: string | null
 ): Promise<SourceSubtitleTrack[]> {

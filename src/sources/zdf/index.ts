@@ -39,19 +39,11 @@ import {
   normalizeZdfWebsiteUrl,
 } from "./urls";
 
-export {
-  hasZdfHlsHint,
-  isAllowedZdfMetadataUrl,
-  isSafeHttpsMediaUrl,
-  isZdfChannel,
-  isZdfHlsUrl,
-  isZdfProgressiveMp4,
-  normalizeZdfWebsiteUrl,
-} from "./urls";
+export { isAllowedZdfMetadataUrl, normalizeZdfWebsiteUrl } from "./urls";
 export { extractZdfPageDocument, fetchZdfDocument } from "./document";
 export { parseZdfPtmdPayload } from "./ptmd";
 export { extractZdfOriginalAudioTrack } from "./renditions";
-export { inspectZdfHlsManifest, resolveZdfHls } from "./hls";
+export { inspectZdfHlsManifest } from "./hls";
 
 const ZDF_VIDEO_SLOTS: readonly ZdfVideoSlot[] = ["url_video_hd", "url_video", "url_video_low"];
 

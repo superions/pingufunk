@@ -1,6 +1,4 @@
 import { getSetting } from "@/lib/settings";
-import { classifyLanguageEdition } from "@/lib/language-editions";
-import type { ApiResultItem } from "@/types";
 import type { ResolvedStream, SourceEnrichmentContext } from "./types";
 import { arteVideoId, resolveArteSeriesEditions } from "./arte";
 import { isSrfEnabled, searchSrfItems, srfSource } from "./srf";
@@ -9,23 +7,15 @@ import { youtubeSource } from "./youtube";
 import { readYoutubeMetadata, YoutubeMetadataError } from "./youtube/metadata";
 import { readYoutubeCataloguePage, type YoutubeCatalogueChecks } from "./youtube/catalogue";
 import { resolveYoutubeMedia } from "./youtube/resolve";
-import {
-  clearEnrichmentMemoryState,
-  mediaSourceIdentity,
-  urlIdentityHash,
-} from "./enrichment-store";
-import { getSourceModule, selectSourceModule, sourceModules } from "./modules";
+import { clearEnrichmentMemoryState, mediaSourceIdentity } from "./enrichment-store";
+import { sourceModules } from "./modules";
 import { enrichSourceAudio, enrichTvCandidates, enrichTvMatches } from "./batch-enrichment";
 
 export {
-  sourceModules,
-  getSourceModule,
-  selectSourceModule,
   enrichSourceAudio,
   enrichTvCandidates,
   enrichTvMatches,
   mediaSourceIdentity,
-  urlIdentityHash,
   clearEnrichmentMemoryState,
   arteVideoId,
   resolveArteSeriesEditions,
@@ -122,8 +112,4 @@ export async function getProvidersOverview() {
       status: ytStatus,
     },
   ];
-}
-
-export function isItemGermanAudio(item: ApiResultItem): boolean {
-  return classifyLanguageEdition(item).audioLanguage === "de";
 }

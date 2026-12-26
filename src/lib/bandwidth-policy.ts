@@ -1,4 +1,4 @@
-export const MAX_SPEED_LIMIT_KBPS = 1_000_000;
+const MAX_SPEED_LIMIT_KBPS = 1_000_000;
 export const MIN_HLS_LIMIT_RATE_KBPS = 64;
 
 export interface BandwidthPolicy {

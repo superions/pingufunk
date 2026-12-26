@@ -8,22 +8,16 @@
  *   4. Neutral raw candidates
  */
 export {
-  normalizeMatchText,
-  normalizeEpisodeTitle,
-  normalizeEpisodeTitleWithNumbers,
   parseMultiPartNotation,
   movieSourceTitle,
   normalizeMovieTitle,
   resolveMovieTitleMatch,
-  type MovieTitleMatchResolution,
 } from "./title-normalize";
 
 export { matchMovieItems, type MovieMatchResult } from "./movies";
 
 export {
   sonarrDurationCheck,
-  hasMediathekProgrammeBinding,
-  matchBoundSourceEpisode,
   revalidateMediathekProgramme,
   validateMediathekProgrammeAdmission,
   matchSonarrEpisodes,

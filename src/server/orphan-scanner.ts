@@ -14,14 +14,14 @@ import {
   type ReferenceIndex,
 } from "./orphan-paths";
 
-export { normalizeOrphanRelativePath, type OrphanScope };
+export { normalizeOrphanRelativePath };
 
 export const ORPHAN_MIN_AGE_MS = 10 * 60 * 1000;
 const MAX_SCAN_RESULTS = 500;
 const MAX_COMPLETE_DEPTH = 3;
 const MAX_TEMP_DEPTH = 3;
 
-export interface OrphanFileEntry {
+interface OrphanFileEntry {
   scope: OrphanScope;
   relativePath: string;
   sizeBytes: number;

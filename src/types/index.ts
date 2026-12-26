@@ -34,12 +34,12 @@ export interface MediathekApiResponse {
   err: unknown | null;
 }
 
-export interface MediathekApiResult {
+interface MediathekApiResult {
   results: ApiResultItem[];
   queryInfo: QueryInfo;
 }
 
-export interface QueryInfo {
+interface QueryInfo {
   filmlisteTimestamp: number;
   searchEngineTime: number;
   resultCount: number;
@@ -171,18 +171,6 @@ export interface TvSearchContext {
 }
 
 // Ruleset Types
-export interface RulesetApiResponse {
-  rulesets: Ruleset[];
-  pagination: Pagination;
-}
-
-export interface Pagination {
-  currentPage: number;
-  totalPages: number;
-  totalItems: number;
-  itemsPerPage: number;
-}
-
 export interface Ruleset {
   id: number;
   mediaId: number;
@@ -196,7 +184,7 @@ export interface Ruleset {
   media: Media;
 }
 
-export interface Media {
+interface Media {
   media_id: number;
   media_name: string;
   media_type: string;
@@ -266,14 +254,14 @@ export interface NewznabRss {
   channel: NewznabChannel;
 }
 
-export interface NewznabChannel {
+interface NewznabChannel {
   title: string;
   description: string;
   response: NewznabResponse;
   items: NewznabItem[];
 }
 
-export interface NewznabResponse {
+interface NewznabResponse {
   offset: number;
   total: number;
 }
@@ -290,12 +278,12 @@ export interface NewznabItem {
   attributes: NewznabAttribute[];
 }
 
-export interface NewznabGuid {
+interface NewznabGuid {
   isPermaLink: boolean;
   value: string;
 }
 
-export interface NewznabEnclosure {
+interface NewznabEnclosure {
   url: string;
   length: number;
   type: string;
@@ -325,17 +313,6 @@ export function findEpisodeByAirDate(data: TvdbData, airDate: Date): TvdbEpisode
   });
 }
 
-export function findEpisodesByAirYear(data: TvdbData, year: number): TvdbEpisode[] {
-  return data.episodes.filter((ep) => {
-    if (!ep.aired) return false;
-    return new Date(ep.aired).getFullYear() === year;
-  });
-}
-
-export function findEpisodesBySeason(data: TvdbData, seasonNumber: number): TvdbEpisode[] {
-  return data.episodes.filter((ep) => ep.seasonNumber === seasonNumber);
-}
-
 export function findEpisodeBySeasonAndNumber(
   data: TvdbData,
   seasonNumber: number,
@@ -344,12 +321,4 @@ export function findEpisodeBySeasonAndNumber(
   return data.episodes.find(
     (ep) => ep.seasonNumber === seasonNumber && ep.episodeNumber === episodeNumber
   );
-}
-
-export function getPaddedSeason(episode: TvdbEpisode): string {
-  return episode.seasonNumber.toString().padStart(2, "0");
-}
-
-export function getPaddedEpisode(episode: TvdbEpisode): string {
-  return episode.episodeNumber.toString().padStart(2, "0");
 }

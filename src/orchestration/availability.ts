@@ -34,13 +34,7 @@ import {
   type MovieMatchBlockReason,
 } from "./movie-availability";
 
-export type {
-  MatchBlockReason,
-  MovieMatchBlockReason,
-  SeriesAvailabilityStatus,
-  SourceAvailabilityBadge,
-  WantedEpisodeAvailability,
-};
+export type { MatchBlockReason, MovieMatchBlockReason };
 
 export interface WantedSeriesAvailability {
   kind: "series";

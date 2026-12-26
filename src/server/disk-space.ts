@@ -2,9 +2,9 @@ import * as fs from "node:fs/promises";
 import { SourceDownloadError } from "@/lib/download-failure";
 
 /** Minimum free disk headroom required before starting any transfer (512 MiB). */
-export const MIN_FREE_DISK_BYTES = 512 * 1024 * 1024;
+const MIN_FREE_DISK_BYTES = 512 * 1024 * 1024;
 
-export interface DiskSpaceStats {
+interface DiskSpaceStats {
   bavail: number | bigint;
   bsize: number | bigint;
 }
@@ -18,7 +18,7 @@ export function setStatfsImplementationForTests(fn: StatfsFn | null): void {
   activeStatfs = fn ?? ((targetPath) => fs.statfs(targetPath));
 }
 
-export function requiredDiskBytes(expectedSizeBytes: number): number {
+function requiredDiskBytes(expectedSizeBytes: number): number {
   const safeSize =
     Number.isFinite(expectedSizeBytes) && expectedSizeBytes > 0 ? expectedSizeBytes : 0;
   return safeSize > 0 ? Math.ceil(safeSize * 1.2) + MIN_FREE_DISK_BYTES : MIN_FREE_DISK_BYTES;

@@ -3,7 +3,6 @@ import { PRODUCT_NAME } from "@/lib/brand";
 import { appendIndexerApiKey, indexerDownloadUrl } from "@/lib/indexer-url";
 import { languageNewznabName } from "@/lib/languages";
 import {
-  isMovieCategoryRequest,
   matchesRequestedCategories,
   parseNewznabCategoryIds,
   renderCapabilitiesXml,
@@ -12,11 +11,11 @@ import { buildXmlDocument } from "@/lib/xml";
 import type { ApiResultItem, NewznabRss, NewznabItem, NewznabAttribute } from "@/types";
 import { encodeReleaseToken, type NzbRelease } from "@/protocol/nzb-release";
 
-export { parseNewznabCategoryIds, isMovieCategoryRequest };
+export { parseNewznabCategoryIds };
 
 export type NewznabErrorCode = 100 | 200 | 201 | 202 | 203 | 300 | 900;
 
-export function escapeXmlAttr(value: string): string {
+function escapeXmlAttr(value: string): string {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
@@ -26,7 +25,7 @@ export function escapeXmlAttr(value: string): string {
 }
 
 /** Standard Newznab XML error document (`<error code="..." description="..."/>`). */
-export function buildNewznabErrorXml(code: NewznabErrorCode, description: string): string {
+function buildNewznabErrorXml(code: NewznabErrorCode, description: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?><error code="${code}" description="${escapeXmlAttr(description)}"/>`;
 }
 
@@ -251,7 +250,7 @@ export function serializeRss(rss: NewznabRss): string {
 }
 
 /** Filter Newznab items against requested `cat=` IDs using exact parent↔child taxonomy rules. */
-export function filterItemsByCategories(
+function filterItemsByCategories(
   items: NewznabItem[],
   requestedCategoryIds?: readonly string[]
 ): NewznabItem[] {

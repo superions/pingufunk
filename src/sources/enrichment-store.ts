@@ -319,7 +319,7 @@ export async function saveStoredEnrichment(
   }
 }
 
-export interface EnrichmentHealthEntry {
+interface EnrichmentHealthEntry {
   sourceModule: SourceModuleId;
   total: number;
   okComplete: number;

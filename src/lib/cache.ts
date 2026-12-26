@@ -161,7 +161,7 @@ export const tvdbCache = cacheState.tvdbCache;
 
 // Only definitive provider misses belong here. Authentication/network failures
 // remain retryable and never become an empty-success cache entry.
-export const metadataMissCache = cacheState.metadataMissCache;
+const metadataMissCache = cacheState.metadataMissCache;
 
 export function hasMetadataMiss(key: string): boolean {
   const entry = metadataMissCache.get(key);
@@ -176,7 +176,7 @@ export function cacheMetadataMiss(key: string): void {
   if (ttlMs > 0) metadataMissCache.set(key, { expiresAt: Date.now() + ttlMs });
 }
 
-export class MetadataConcurrencyError extends Error {
+class MetadataConcurrencyError extends Error {
   constructor() {
     super("Metadata request capacity exceeded");
   }

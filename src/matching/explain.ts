@@ -9,7 +9,6 @@ import {
   missingExplainResult,
   parseJsonStringArray,
   primaryUrl,
-  type MatchExplainCandidate,
   type MatchExplainRequest,
   type MatchExplainResult,
   type StoredEnrichmentLike,
@@ -18,8 +17,7 @@ import { explainMovie } from "./explain-movie";
 import { buildSeriesExplainSearchTerms, explainSeries, loadReadOnlySeries } from "./explain-series";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 
-export type { MatchExplainCandidate, MatchExplainRequest, MatchExplainResult };
-export { explainMovie };
+export type { MatchExplainRequest, MatchExplainResult };
 
 async function fetchHydratedCatalogueCandidates(
   store: CatalogueStore,

@@ -25,10 +25,6 @@ function releaseAsset(): keyof typeof release.sha256 {
 
 let installing: Promise<boolean> | null = null;
 
-export function getYtdlpPath(): string {
-  return YTDLP_PATH;
-}
-
 export async function getConfiguredYtdlpPath(): Promise<string> {
   const customPath = await getSetting("download.ytdlpPath");
   if (customPath && customPath.trim()) {

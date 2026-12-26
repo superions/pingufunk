@@ -12,7 +12,7 @@ export function srfUrnFromUrl(value: string): string | null {
   }
 }
 
-export function isHlsUrl(value: string): boolean {
+function isHlsUrl(value: string): boolean {
   try {
     return new URL(value).pathname.toLowerCase().endsWith(".m3u8");
   } catch {

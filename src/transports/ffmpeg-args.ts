@@ -56,7 +56,7 @@ export function buildMkvMetadataArgs(metadata?: MkvContainerMetadata): string[] 
 }
 
 /** Build FFmpeg input, map, language, title, and disposition flags for staged SRT tracks. */
-export function buildSubtitleMuxArgs(
+function buildSubtitleMuxArgs(
   subtitles: StagedSubtitleTrack[],
   firstInputIndex: number
 ): { inputs: string[]; maps: string[]; metadata: string[] } {

@@ -10,5 +10,5 @@
   "ignoreDependencies": ["@prisma/client", "lint-staged", "oxlint", "oxlint-tsgolint"],
   "ignoreBinaries": ["xz"],
   "ignoreUnresolved": ["^/qa/"],
-  "exclude": ["exports", "types", "enumMembers"]
+  "exclude": ["enumMembers"]
 }

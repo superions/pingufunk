@@ -11,13 +11,12 @@ import {
   hydrateQueuePausedFromDb,
   markAsFailed,
   recoverInterruptedDownloads,
-  registerQueueRecoveryScheduler,
   runtime,
 } from "./recovery";
 import { processOwnedDownload } from "./job-runner";
 
 /** One delayed wakeup reconciles durable outcomes; it never re-enqueues a job. */
-export function scheduleQueueRecovery(): void {
+function scheduleQueueRecovery(): void {
   if (runtime.shuttingDown || runtime.drainRequested || !writesEnabled() || runtime.recoveryTimer)
     return;
   runtime.recoveryTimer = setTimeout(() => {
@@ -31,8 +30,6 @@ export function scheduleQueueRecovery(): void {
   }, 30_000);
   runtime.recoveryTimer.unref();
 }
-
-registerQueueRecoveryScheduler(scheduleQueueRecovery);
 
 export async function startDownloadProcessing(): Promise<void> {
   assertWritesEnabled();

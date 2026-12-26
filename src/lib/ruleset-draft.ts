@@ -49,7 +49,7 @@ export interface RulesetDraftInput {
   sePreset?: RulesetDraftSePreset | null;
 }
 
-export interface RulesetDraftFilter {
+interface RulesetDraftFilter {
   attribute: "channel";
   type: "ExactMatch";
   value: string;

@@ -128,7 +128,7 @@ async function readBoundedRequestBytes(request: Request): Promise<Uint8Array> {
 }
 
 /** Bound untrusted body bytes before XML/multipart parsing, including chunked and gzip bodies. */
-export async function readNzbBody(request: Request): Promise<string> {
+async function readNzbBody(request: Request): Promise<string> {
   const bytes = await readBoundedRequestBytes(request);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);

@@ -27,7 +27,7 @@ export interface HlsMediaTrack {
   describesMusicAndSound: boolean;
 }
 
-export interface HlsVideoVariant {
+interface HlsVideoVariant {
   uri: string;
   bandwidth: number | null;
   averageBandwidth: number | null;

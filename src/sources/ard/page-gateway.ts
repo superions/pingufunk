@@ -1,11 +1,7 @@
 import { z } from "zod";
 import { fetchWithRetry, type HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
-import {
-  sourceInstant,
-  sourceAvailabilityState,
-  type SourceAvailability,
-} from "@/lib/content-dates";
+import { sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import type { SourceSubtitleTrack } from "../types";
 import { extractArdSubtitles, normalizeArdLanguage } from "./media";
 
@@ -203,20 +199,4 @@ export async function getArdSource(
 ): Promise<ArdSourceData | null> {
   const result = await fetchArdSourceResult(id, budget, signal);
   return result.status === "ok" ? result.data : null;
-}
-
-/** Return ARD Page-Gateway main media entries whose declared rights are unknown or still current. */
-export async function getArdMedia(
-  id: string,
-  budget: HttpRequestBudget,
-  signal?: AbortSignal
-): Promise<ArdMedia[]> {
-  const source = await getArdSource(id, budget, signal);
-  return (
-    source?.media.filter((entry) =>
-      ["unknown", "rights_current"].includes(
-        sourceAvailabilityState(source.availability, entry.url)
-      )
-    ) ?? []
-  );
 }

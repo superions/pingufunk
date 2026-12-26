@@ -35,9 +35,6 @@ export const mediathekProgrammeIdentitySchema = mediathekProgrammeBindingSchema
     topic: z.string().min(1).max(500),
   })
   .strict();
-export const mediathekProgrammeReferenceSchema = mediathekProgrammeIdentitySchema
-  .extend({ renditionIdentity: z.string().regex(/^[a-f0-9]{64}$/) })
-  .strict();
 
 /** A whole programme may bind exactly two adjacent episodes, never an open range. */
 export const mediathekProgrammePairIdentitySchema = mediathekProgrammeIdentitySchema
@@ -49,14 +46,9 @@ export const mediathekProgrammePairIdentitySchema = mediathekProgrammeIdentitySc
       first.season === second.season && second.episode === first.episode + 1,
     "Programme requires two ordered adjacent targets"
   );
-export const mediathekProgrammePairReferenceSchema = mediathekProgrammePairIdentitySchema
-  .safeExtend({ renditionIdentity: z.string().regex(/^[a-f0-9]{64}$/) })
-  .strict();
 
 export type {
   MediathekProgrammeBinding,
-  MediathekProgrammeIdentity,
   MediathekProgrammePairIdentity,
   MediathekProgrammeMatch,
-  MediathekProgrammeReference,
 } from "@/types/source-media";

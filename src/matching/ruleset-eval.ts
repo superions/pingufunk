@@ -4,7 +4,7 @@ import { parseGermanDate } from "@/lib/german-date";
 import { MAX_REGEX_LENGTH, validateSafeRegex } from "@/lib/safe-regex";
 import type { ApiResultItem, Filter, MatchType, TitleRegexRule, TitleRegexRuleType } from "@/types";
 
-export { MAX_REGEX_LENGTH, validateSafeRegex };
+export { validateSafeRegex };
 
 export const CANONICAL_MATCHING_STRATEGIES = [
   "SeasonAndEpisodeNumber",
@@ -16,7 +16,7 @@ export const CANONICAL_MATCHING_STRATEGIES = [
 
 export type CanonicalMatchingStrategy = (typeof CANONICAL_MATCHING_STRATEGIES)[number];
 
-export const RULESET_FIELDS = [
+const RULESET_FIELDS = [
   "channel",
   "topic",
   "title",
@@ -30,13 +30,7 @@ export const RULESET_FIELDS = [
   "url_video_hd",
 ] as const;
 
-export const RULESET_MATCH_TYPES = [
-  "ExactMatch",
-  "Contains",
-  "Regex",
-  "GreaterThan",
-  "LessThan",
-] as const;
+const RULESET_MATCH_TYPES = ["ExactMatch", "Contains", "Regex", "GreaterThan", "LessThan"] as const;
 
 const safeRegexString = z.string().superRefine((value, ctx) => {
   if (value === "") return;
@@ -72,7 +66,7 @@ export const rulesetFilterSchema = z
     }
   });
 
-export const rulesetTitleRegexRuleSchema = z
+const rulesetTitleRegexRuleSchema = z
   .discriminatedUnion("type", [
     z
       .object({
@@ -152,7 +146,7 @@ export const rulesetTestSchema = z
 
 export type RulesetTestDraft = z.infer<typeof rulesetTestSchema>;
 
-export function getFieldValue(item: ApiResultItem, fieldName: string): string {
+function getFieldValue(item: ApiResultItem, fieldName: string): string {
   switch (fieldName) {
     case "channel":
       return item.channel;

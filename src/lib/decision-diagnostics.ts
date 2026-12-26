@@ -1,5 +1,5 @@
 /** Closed facts only: no free text, content IDs, URLs, paths or confidence scores. */
-export const DECISION_STAGES = [
+const DECISION_STAGES = [
   "catalogue",
   "identity",
   "runtime",
@@ -70,37 +70,6 @@ export interface DecisionReport {
   state: "recorded" | "failed";
   events: DecisionEvent[];
   overflow: boolean;
-}
-
-/** Carry only closed causal facts across an exception boundary. */
-export class DecisionFailure extends Error {
-  readonly diagnostic: DecisionEvent;
-  constructor(stage: DecisionStage, reason: DecisionReason, evidence: EvidenceStatus) {
-    const event =
-      parseDecisionEvent({ stage, reason, evidence, count: 1 }) ??
-      ({
-        stage: "request",
-        reason: "request_failed",
-        evidence: "unavailable",
-        count: 1,
-      } as const);
-    // Preserve the shipped source owner's safe exception messages, never caller text.
-    super(
-      event.reason === "source_evidence_mismatch"
-        ? "Source evidence mismatch"
-        : [
-              "source_failed",
-              "source_endpoint_missing",
-              "source_empty",
-              "source_response_invalid",
-            ].includes(event.reason)
-          ? "Source evidence unavailable"
-          : event.reason === "identity_missing"
-            ? "Invalid source identity"
-            : "Operation evidence unavailable"
-    );
-    this.diagnostic = event;
-  }
 }
 
 /** Validate transport/data boundaries, including unexpected extra fields. */

@@ -6,7 +6,6 @@ export {
 } from "./rss-sync";
 export {
   clearTvSearchPageSnapshots,
-  queryTvSourceCandidates,
   fetchSearchResultsById,
   fetchSearchResultsByString,
 } from "./tv-search-orchestrator";

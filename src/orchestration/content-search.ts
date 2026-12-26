@@ -79,8 +79,6 @@ export async function searchCacheContext(): Promise<string> {
     .slice(0, 24);
 }
 
-export { getConfiguredLanguagePolicy };
-
 /**
  * One bounded source window for GUI and indexer consumers. The GUI may explain
  * partial sources; automatic matching must use queryContent's fail-closed wrapper.

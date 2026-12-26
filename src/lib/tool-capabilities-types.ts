@@ -1,4 +1,4 @@
-export type ProcessReadState = "ok" | "missing" | "timeout" | "invalid_response" | "failed";
+type ProcessReadState = "ok" | "missing" | "timeout" | "invalid_response" | "failed";
 
 export interface ToolCapability {
   state: ProcessReadState;

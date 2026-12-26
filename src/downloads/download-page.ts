@@ -8,7 +8,7 @@ export interface DownloadPageMeta {
 }
 
 /** A page acknowledgement must belong to the requested window, not a late GET. */
-export function parseDownloadPage<T>(
+function parseDownloadPage<T>(
   value: unknown,
   start: number,
   limit: number,

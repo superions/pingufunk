@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { rmSync } from "node:fs";
 import { extractSearchTokens, type CatalogueEntry, type CatalogueSearchQuery } from "./types";
 
-export const SYNC_KEY = "filmliste";
+const SYNC_KEY = "filmliste";
 
 export interface SqliteSyncStateRow {
   lastFullSyncAt: string | null;

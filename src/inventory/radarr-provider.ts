@@ -9,7 +9,7 @@ import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
 
-export class RadarrUnavailableError extends Error {
+class RadarrUnavailableError extends Error {
   constructor() {
     super("Optional movie metadata unavailable");
   }

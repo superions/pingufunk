@@ -2,7 +2,7 @@ import type { ApiResultItem } from "@/types";
 import { isGermanLanguageCode, type LanguagePolicy } from "@/lib/language-policy";
 import { languageReleaseTag, normalizeLanguageIso639_1 } from "@/lib/languages";
 
-export type AudioEvidence = "german" | "other" | "unknown";
+type AudioEvidence = "german" | "other" | "unknown";
 
 export interface LanguageEdition {
   audioEvidence: AudioEvidence;

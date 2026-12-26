@@ -18,7 +18,7 @@ export interface SourceAvailabilityBadge {
   url: string;
 }
 
-export const MAX_SERIES_AVAILABILITY_SEARCH_TERMS = 6;
+const MAX_SERIES_AVAILABILITY_SEARCH_TERMS = 6;
 export const EXPIRING_SOON_DAYS = 7;
 const MS_PER_DAY = 86_400_000;
 

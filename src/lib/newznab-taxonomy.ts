@@ -1,7 +1,7 @@
 import { buildXmlDocument } from "./xml";
 import { PRODUCT_NAME } from "./brand";
 
-export interface NewznabSubcategory {
+interface NewznabSubcategory {
   readonly id: string;
   readonly name: string;
 }
@@ -226,14 +226,6 @@ export function classifyCategoryScope(requestedIds: readonly string[]): Category
     else hasOther = true;
   }
   return { hasMovie, hasTv, hasOther, isEmpty: false };
-}
-
-export function isMovieCategoryRequest(categoryIds: readonly string[]): boolean {
-  return classifyCategoryScope(categoryIds).hasMovie;
-}
-
-export function isTvCategoryRequest(categoryIds: readonly string[]): boolean {
-  return classifyCategoryScope(categoryIds).hasTv;
 }
 
 export interface MediaCategoryInput {

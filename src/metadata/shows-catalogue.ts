@@ -12,7 +12,7 @@ import {
 import { logger } from "@/lib/logger";
 import type { TvdbData } from "@/types";
 
-export interface LocalShow {
+interface LocalShow {
   tvdbId: number;
   name: string;
   germanName: string;
@@ -122,7 +122,7 @@ export async function loadLocalShows(budget?: RequestBudgetLike): Promise<void> 
   }
 }
 
-export function localShowMetadata(show: LocalShow): TvdbData {
+function localShowMetadata(show: LocalShow): TvdbData {
   return {
     id: show.tvdbId,
     name: show.name,

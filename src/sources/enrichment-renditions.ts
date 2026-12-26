@@ -39,7 +39,7 @@ function preferredSlotForDimensions(item: ApiResultItem): RenditionSlot | null {
  * the same canonical live URL, preferring the slot matching the resolved quality bucket (then
  * `hd > sd > low`) so cold and warm runs emit identical Newznab GUIDs.
  */
-export function dedupeHydratedRenditions(items: ApiResultItem[]): ApiResultItem[] {
+function dedupeHydratedRenditions(items: ApiResultItem[]): ApiResultItem[] {
   const scoreOf = (item: ApiResultItem, slot: RenditionSlot | null) => {
     const base =
       slot === "url_video_hd" ? 3 : slot === "url_video" ? 2 : slot === "url_video_low" ? 1 : 0;

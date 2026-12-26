@@ -91,12 +91,6 @@ const rulesetSchema = z.object({
 });
 const catalogueSchema = z.array(rulesetSchema).max(10_000);
 
-/** Content fingerprint, never a potentially credential-bearing source URL. */
-export function getRulesetSource(): { kind: "bundled" | "configured"; sha256: string } | null {
-  const activeSource = getRulesetsState().activeSource;
-  return activeSource ? { ...activeSource } : null;
-}
-
 /** Bind response caches to external and generated rules, including refreshes. */
 export function getRulesetContext(): string {
   const state = getRulesetsState();
@@ -189,7 +183,7 @@ function indexRulesets(allRulesets: Ruleset[]): void {
   );
 }
 
-export function loadRulesets(): Promise<void> {
+function loadRulesets(): Promise<void> {
   const state = getRulesetsState();
   if (!state.loading) {
     state.loading = loadRulesetSnapshot().finally(() => {
@@ -247,7 +241,7 @@ export async function loadGeneratedRulesets(): Promise<void> {
   }
 }
 
-export async function refreshRulesetsIfNeeded(): Promise<void> {
+async function refreshRulesetsIfNeeded(): Promise<void> {
   const state = getRulesetsState();
   const now = Date.now();
   if (now - state.lastFetchTime > REFRESH_INTERVAL_MS) {
@@ -283,7 +277,7 @@ export function getAllTopics(): string[] {
 /**
  * Check if we have a ruleset for a TVDB ID (from any source)
  */
-export function hasRulesetForTvdbId(tvdbId: number): boolean {
+function hasRulesetForTvdbId(tvdbId: number): boolean {
   const state = getRulesetsState();
   // Check generated rulesets
   for (const rulesets of state.generatedRulesetsByTopic.values()) {
@@ -305,7 +299,7 @@ export function hasRulesetForTvdbId(tvdbId: number): boolean {
 /**
  * Add a generated ruleset to the in-memory cache
  */
-export function addGeneratedRuleset(ruleset: Ruleset): void {
+function addGeneratedRuleset(ruleset: Ruleset): void {
   const state = getRulesetsState();
   const existing = (state.generatedRulesetsByTopic.get(ruleset.topic) || []).filter(
     (entry) => entry.id !== ruleset.id && entry.media.media_tvdbId !== ruleset.media.media_tvdbId
@@ -352,7 +346,7 @@ export async function getOrGenerateRulesetForShow(
   return null;
 }
 
-export function isRulesetsLoaded(): boolean {
+function isRulesetsLoaded(): boolean {
   return getRulesetsState().rulesetsByTopic.size > 0;
 }
 

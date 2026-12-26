@@ -84,7 +84,7 @@ export function eligibleRenditionItem(item: ApiResultItem, hlsEnabled: boolean):
 }
 
 /** Missing, invalid or conflicting evidence never turns a catalogue slot into pixels. */
-export function renditionDimensions(item: ApiResultItem, url: string) {
+function renditionDimensions(item: ApiResultItem, url: string) {
   const matches = item.sourceVideoDimensions?.filter((entry) => entry.url === url) ?? [];
   if (
     !matches.length ||
@@ -253,16 +253,6 @@ export function itemForRendition(
   };
 }
 
-/** Shared UI/review slot selector; source references never populate legacy video URL slots. */
-export function renditionUrl(
-  item: ApiResultItem,
-  field: "url_video" | "url_video_hd" | "url_video_low"
-): string {
-  return item.sourceRef
-    ? (selectRenditions(item, "all", false).find((row) => row.field === field)?.url ?? "")
-    : item[field];
-}
-
 /** One selector shared by opaque UI downloads and explicit review; legacy slots stay unchanged. */
 export function renditionSelector(
   rendition: ReturnType<typeof selectRenditions>[number]
@@ -273,17 +263,4 @@ export function renditionSelector(
     return key;
   }
   return rendition.field === "url_video_hd" ? "hd" : rendition.field === "url_video" ? "sd" : "low";
-}
-export function selectedRendition(item: ApiResultItem, selector: RenditionSelector) {
-  const choices = selectRenditions(item, "all", false);
-  return (
-    choices.find((row) => renditionSelector(row) === selector) ??
-    (["hd", "sd", "low"].includes(selector)
-      ? choices.find(
-          (row) =>
-            row.field ===
-            (selector === "hd" ? "url_video_hd" : selector === "sd" ? "url_video" : "url_video_low")
-        )
-      : undefined)
-  );
 }

@@ -4,9 +4,7 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
-import { movieSourceTitle, normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
-
-export { movieSourceTitle, normalizeMovieTitle, resolveMovieTitleMatch };
+import { normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
 
 export interface MovieMatchResult {
   item: ApiResultItem;

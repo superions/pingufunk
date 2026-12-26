@@ -11,11 +11,10 @@ import {
   getMediaComposition,
   getBestStreamUrl,
   checkApiStatus,
-  clearTokenCache,
   type SrgssrMediaItem,
 } from "@/sources/srf/client";
 import type { ApiResultItem } from "@/types";
-import type { ProviderSearchQuery } from "@/types/provider";
+import type { RequestBudgetLike } from "@/types/budget";
 import type { ResolvedStream, SourceEnrichmentContext, SourceFacts, SourceModule } from "../types";
 import {
   BLOCKING_REASONS,
@@ -30,7 +29,15 @@ import {
   type SrfHlsInspection,
 } from "./public-il";
 
-export { clearTokenCache, srfUrnFromWebsite };
+export { srfUrnFromWebsite };
+
+interface SrfSearchQuery {
+  requestBudget?: RequestBudgetLike;
+  deadlineAt?: number;
+  query: string;
+  limit?: number;
+  type?: "all" | "movie" | "series";
+}
 
 function extractSrfUrn(item: ApiResultItem): string | null {
   for (const url of [item.url_video_hd, item.url_video, item.url_video_low]) {
@@ -78,7 +85,7 @@ export async function isSrfEnabled(): Promise<boolean> {
 }
 
 /** Search SRF Play via official SRG-SSR API and map directly to ApiResultItem. */
-export async function searchSrfItems(query: ProviderSearchQuery): Promise<ApiResultItem[]> {
+export async function searchSrfItems(query: SrfSearchQuery): Promise<ApiResultItem[]> {
   if (!(await isSrfEnabled())) return [];
   const limit = query.limit || 50;
   const searchQuery = query.query.trim();

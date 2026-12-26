@@ -166,7 +166,7 @@ async function apiRequest<T>(
 // API Response Types
 // ============================================================================
 
-export interface SrgssrSearchResponse {
+interface SrgssrSearchResponse {
   searchResultListMedia?: SrgssrMediaItem[];
   SearchResultListMedia?: SrgssrMediaItem[];
 }
@@ -214,7 +214,7 @@ export interface SrgssrMediaComposition {
   };
 }
 
-export interface SrgssrChapter {
+interface SrgssrChapter {
   id: string;
   mediaType: "VIDEO" | "AUDIO";
   vendor: SrgssrBusinessUnit;
@@ -227,7 +227,7 @@ export interface SrgssrChapter {
   subtitleList?: SrgssrSubtitle[];
 }
 
-export interface SrgssrResource {
+interface SrgssrResource {
   url: string;
   quality: "SD" | "HD" | "HQ";
   protocol: "HLS" | "HTTPS" | "HTTP";
@@ -239,7 +239,7 @@ export interface SrgssrResource {
   tokenType?: string;
 }
 
-export interface SrgssrSubtitle {
+interface SrgssrSubtitle {
   locale: string;
   language: string;
   format: string;
@@ -398,7 +398,7 @@ export async function checkApiStatus(): Promise<{
 /**
  * Clear the token cache (useful for testing or after credential changes)
  */
-export function clearTokenCache(): void {
+function clearTokenCache(): void {
   cachedToken = null;
 }
 

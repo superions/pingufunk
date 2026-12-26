@@ -7,8 +7,6 @@ import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
 
-export { isHlsUrl } from "@/lib/stream-url";
-
 const DOWNLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
 const MAX_STDOUT_LINE_BUFFER = 65_536;
 const YTDLP_PROGRESS_PERCENT =

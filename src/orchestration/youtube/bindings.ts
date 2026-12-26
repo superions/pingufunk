@@ -189,30 +189,3 @@ export async function validateYoutubeEnqueue(
   await assertYoutubeCatalogueRevision(index.revision);
   return index.guardValues;
 }
-
-/** Recheck discovery permission immediately before a background extractor call. Accepted jobs bypass this. */
-export async function assertCurrentYoutubeDiscovery(source: YoutubeSourceIdentity): Promise<void> {
-  const index = await readYoutubeCatalogueIndex();
-  if (!index.enabled || !index.current || !index.indexed) throw Error("YouTube discovery disabled");
-  const mapping = index.registry.programMappings.find(
-    (row) =>
-      row.enabled &&
-      row.kind === source.programme.kind &&
-      row.targetId === source.programme.targetId &&
-      row.channelId === source.channelId &&
-      row.sourceId === (source.playlistId ?? source.videoId)
-  );
-  if (
-    !mapping ||
-    !index.registry.channels.some((row) => row.id === source.channelId && row.enabled) ||
-    !index.rows.some(
-      (row) =>
-        row.mappingKey === youtubeMappingKey(mapping) &&
-        row.videoId === source.videoId &&
-        row.channelId === source.channelId &&
-        row.availability === "listed" &&
-        row.content?.title === source.originalTitle
-    )
-  )
-    throw Error("YouTube discovery changed");
-}

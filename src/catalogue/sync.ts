@@ -12,8 +12,8 @@ import { getCatalogueStore } from "./store";
 import { parseFilmlisteXzStream, type FilmlisteParseStats } from "./filmliste-parser";
 import type { CatalogueStatus, CatalogueStore } from "./types";
 
-export const FILMLISTE_FULL_URL = "https://liste.mediathekview.de/Filmliste-akt.xz";
-export const FILMLISTE_DIFF_URL = "https://liste.mediathekview.de/Filmliste-diff.xz";
+const FILMLISTE_FULL_URL = "https://liste.mediathekview.de/Filmliste-akt.xz";
+const FILMLISTE_DIFF_URL = "https://liste.mediathekview.de/Filmliste-diff.xz";
 
 const FULL_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DIFF_SYNC_INTERVAL_MS = 60 * 60 * 1000;
@@ -50,8 +50,6 @@ export function onCatalogueSynced(listener: CatalogueSyncedListener): () => void
     syncedListeners.delete(listener);
   };
 }
-
-export { isPrivateOrLoopbackIp };
 
 async function assertPublicHttpsUrl(
   rawUrl: string,
@@ -160,10 +158,6 @@ async function* boundedResponseStream(
 let inFlightSync: Promise<CatalogueSyncRunResult> | null = null;
 let activeSyncCount = 0;
 let consecutiveCatalogueFailures = 0;
-
-export function isCatalogueSyncRunning(): boolean {
-  return activeSyncCount > 0;
-}
 
 /** Reset consecutive catalogue sync failure counter (for isolated tests). */
 export function resetCatalogueSyncFailureCounter(): void {

@@ -16,7 +16,7 @@ import { ardVideoId, type ArdMedia } from "./page-gateway";
 
 export type ArdSlotKey = "url_video_hd" | "url_video" | "url_video_low";
 
-export type CatalogueArdEdition =
+type CatalogueArdEdition =
   "standard" | "audio_description" | "clear_speech" | "sign_language" | "original_version";
 
 export interface LiveArdCandidate {
@@ -57,7 +57,7 @@ function urlOriginAndPath(raw: string): { origin: string; originPath: string } |
  * Classify which ARD audio/accessibility edition a Filmliste row represents without
  * inferring language from broadcaster domains or channels.
  */
-export function classifyCatalogueArdEdition(item: ApiResultItem): CatalogueArdEdition {
+function classifyCatalogueArdEdition(item: ApiResultItem): CatalogueArdEdition {
   const edition = classifyLanguageEdition({ ...item, audioLanguage: undefined });
   const id = ardVideoId(item.url_website);
   const decodedId = id ? Buffer.from(id, "base64url").toString("utf8").toLowerCase() : "";

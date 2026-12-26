@@ -48,7 +48,7 @@ export function parseNewznabBaseParams(searchParams: URLSearchParams): NewznabBa
  * Normalize numeric episode tokens (`"02"` -> `"2"`) and daily `MM/DD` tokens (`"09/28"` -> `"9/28"`),
  * preserving arbitrary non-numeric episode values unchanged.
  */
-export function normalizeEpisodeParameter(value: string | null): string | null {
+function normalizeEpisodeParameter(value: string | null): string | null {
   const trimmed = value?.trim() || null;
   if (trimmed === null) return null;
   if (/^\d+$/.test(trimmed)) {
@@ -60,7 +60,7 @@ export function normalizeEpisodeParameter(value: string | null): string | null {
 }
 
 /** Strip leading zeros from safe integer season parameters while preserving non-numeric tokens. */
-export function normalizeSeasonParameter(value: string | null): string | null {
+function normalizeSeasonParameter(value: string | null): string | null {
   const trimmed = value?.trim() || null;
   if (trimmed === null || !/^\d+$/.test(trimmed)) return trimmed;
   const numeric = Number(trimmed);
@@ -68,7 +68,7 @@ export function normalizeSeasonParameter(value: string | null): string | null {
 }
 
 /** Parse an optional single positive 32-bit integer parameter, rejecting duplicates and malformed values. */
-export function parseOptionalPositiveInt(
+function parseOptionalPositiveInt(
   searchParams: URLSearchParams,
   key: string
 ): { value: number | null; error: string | null } {
@@ -90,7 +90,7 @@ export function parseOptionalPositiveInt(
 }
 
 /** Parse an optional single `imdbid` parameter (`tt` + 7-10 digits or bare 7-10 digits) into canonical `tt...` form. */
-export function parseOptionalImdbId(searchParams: URLSearchParams): {
+function parseOptionalImdbId(searchParams: URLSearchParams): {
   value: string | null;
   error: string | null;
 } {

@@ -140,7 +140,7 @@ function isMediaQaContainerHarness(): boolean {
  * Allow loopback HTTP strictly inside explicit Vitest suites or the disposable `--network none`
  * container media-QA harness. Never active in normal production or development runtimes.
  */
-export function isLoopbackTestHttpUrl(url: URL): boolean {
+function isLoopbackTestHttpUrl(url: URL): boolean {
   if (url.protocol !== "http:" || url.username !== "" || url.password !== "") return false;
   if (process.env.VITEST === "true") {
     return url.hostname === "127.0.0.1" || url.hostname === "localhost";

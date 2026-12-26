@@ -3,7 +3,7 @@ import { sourceDay } from "@/lib/content-dates";
 import { equivalentEpisodeTitles, isPlaceholderEpisodeTitle } from "@/lib/episode-title";
 import type { TvdbData } from "@/types";
 
-export class SonarrMetadataError extends Error {
+class SonarrMetadataError extends Error {
   constructor() {
     super("Sonarr metadata identity or schema is invalid");
   }

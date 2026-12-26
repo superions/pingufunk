@@ -38,7 +38,7 @@ function parseExtraJson(raw: string | null | undefined): ParsedExtraJson | null 
 }
 
 /** Validate a cached/live rewritten HTTPS media URL (no private hosts, ports, credentials, or hashes). */
-export function isSafeResolvedHttpsUrl(raw: unknown): raw is string {
+function isSafeResolvedHttpsUrl(raw: unknown): raw is string {
   if (typeof raw !== "string" || !raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
@@ -61,7 +61,7 @@ export function isSafeResolvedHttpsUrl(raw: unknown): raw is string {
  * fail-closed: requires a canonical provider, non-empty videoId/language, and exact
  * `mediaIdentity === mediaSourceIdentity(effectiveUrl)`.
  */
-export function parseStoredSourceAudioEvidence(
+function parseStoredSourceAudioEvidence(
   raw: unknown,
   effectiveUrl: string
 ): SourceAudioEvidence | undefined {
@@ -98,7 +98,7 @@ export function isVerifiedYoutubeHydration(item: ApiResultItem): boolean {
  * Detect legacy pre-S1.2 generic fallback rows on canonical ARD items (`audioLanguage: null`
  * without `fallbackFrom: "ard"`) so they self-heal once via `ardSource` without looping.
  */
-export function isLegacyUnhealedArdGenericRow(
+function isLegacyUnhealedArdGenericRow(
   item: ApiResultItem,
   row: StoredEnrichmentRow | undefined
 ): boolean {

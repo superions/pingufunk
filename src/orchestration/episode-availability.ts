@@ -9,7 +9,7 @@ import { hasSeriesTopicOwnership } from "@/matching/series-programme";
 import type { ApiResultItem, TvdbData } from "@/types";
 import type { SourceAvailabilityBadge } from "./availability-context";
 
-export const MAX_WANTED_EPISODES_PER_SERIES = 50;
+const MAX_WANTED_EPISODES_PER_SERIES = 50;
 
 export type MatchBlockReason = "topic_mismatch" | "runtime_mismatch" | "runtime_missing";
 export type SeriesAvailabilityStatus =

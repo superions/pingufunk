@@ -20,8 +20,7 @@ import { type ApiResultItem, type MatchedEpisodeInfo, type TvdbData } from "@/ty
 import type { ContentSearchFn } from "@/types/provider";
 import { normalizeMatchText } from "./title-normalize";
 
-export const compactWhitespace = (value: string) =>
-  value.normalize("NFC").trim().replace(/\s+/g, " ");
+const compactWhitespace = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
 
 /**
  * Single authoritative topic-ownership gate for series candidates: exact match against
@@ -111,7 +110,7 @@ function matchesMediathekProgramme(item: ApiResultItem, binding: MediathekProgra
   );
 }
 
-export function matchMediathekProgrammeEpisode(
+function matchMediathekProgrammeEpisode(
   item: ApiResultItem,
   show: TvdbData,
   minimum: number,

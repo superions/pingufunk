@@ -98,7 +98,7 @@ function createNeutralEnrichmentBudget(parentBudget: HttpRequestBudget): HttpReq
   );
 }
 
-export async function queryTvSourceCandidates(
+async function queryTvSourceCandidates(
   tvdbData: TvdbData,
   context: TvSearchContext,
   requestBudget: HttpRequestBudget,

@@ -20,7 +20,7 @@ export function isValidDownloadCategory(category: string): boolean {
   );
 }
 
-export const MAX_CUSTOM_CATEGORIES = 32;
+const MAX_CUSTOM_CATEGORIES = 32;
 
 /** Parse and validate comma-separated `download.categories` setting (max 32 unique valid names). */
 export function parseCategoryListSetting(value: string): string[] | null {

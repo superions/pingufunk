@@ -152,7 +152,7 @@ export function normalizeCatalogueText(value: string): string {
 }
 
 /** Fold combining diacritics and German ß so ASCII-stripped Arr queries match umlaut catalogue entries. */
-export function foldCatalogueDiacritics(value: string): string {
+function foldCatalogueDiacritics(value: string): string {
   return normalizeCatalogueText(value)
     .replaceAll("ß", "ss")
     .normalize("NFD")
@@ -187,10 +187,7 @@ function fieldValue(entry: CatalogueEntry, field: string): string {
  * Shared exact post-filter applied on both SQLite and PostgreSQL backends so both
  * return identical domain matches for topic/title/channel clauses, hyphens and umlauts.
  */
-export function matchesCatalogueQueries(
-  entry: CatalogueEntry,
-  queries: ContentQueryField[]
-): boolean {
+function matchesCatalogueQueries(entry: CatalogueEntry, queries: ContentQueryField[]): boolean {
   for (const clause of queries) {
     const raw = clause.query.trim();
     if (!raw) continue;
@@ -226,7 +223,7 @@ const MAX_CATALOGUE_INT32 = 2_147_483_647;
 const MAX_CATALOGUE_BIGINT = 9_223_372_036_854_775_807n;
 
 /** Strip NUL bytes that PostgreSQL UTF-8 text columns reject so both backends stay identical. */
-export function stripCatalogueNul(value: string): string {
+function stripCatalogueNul(value: string): string {
   return value.includes("\0") ? value.replaceAll("\0", "") : value;
 }
 
@@ -240,13 +237,13 @@ export function toCatalogueNonNegativeInt32(value: number): number {
  * Reject bogus future timestamps beyond signed 32-bit Unix epoch (e.g. year 2204)
  * as unknown (0) on both SQLite and PostgreSQL so newest-first ordering stays clean.
  */
-export function toCatalogueEpochInt32(value: number): number {
+function toCatalogueEpochInt32(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   const truncated = Math.trunc(value);
   return truncated > MAX_CATALOGUE_INT32 ? 0 : truncated;
 }
 
-export function toCatalogueNonNegativeSize(value: number): number {
+function toCatalogueNonNegativeSize(value: number): number {
   if (!Number.isFinite(value) || value <= 0) return 0;
   const truncated = Math.trunc(value);
   return Number.isSafeInteger(truncated) ? truncated : 0;

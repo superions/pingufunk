@@ -6,7 +6,7 @@ export const YOUTUBE_INDEX_KEY = "internal.youtube.catalogue.v1";
 export const YOUTUBE_ENABLED_KEY = "provider.youtube.enabled";
 export const YOUTUBE_REGISTRY_BYTES = 1024 * 1024;
 export const YOUTUBE_INDEX_BYTES = 8 * 1024 * 1024;
-export const YOUTUBE_PAGE_SIZE = 100;
+const YOUTUBE_PAGE_SIZE = 100;
 export const YOUTUBE_REFRESH_MS = 6 * 60 * 60 * 1000;
 export const youtubeChannelId = z.string().regex(/^UC[A-Za-z0-9_-]{22}$/);
 export const youtubeVideoId = z.string().regex(/^[A-Za-z0-9_-]{11}$/);
@@ -18,14 +18,14 @@ const label = z
   .max(160)
   .regex(/^[^\x00-\x1f\x7f]+$/);
 
-export const youtubeChannelSchema = z
+const youtubeChannelSchema = z
   .object({
     id: youtubeChannelId,
     name: label,
     enabled: z.boolean(),
   })
   .strict();
-export const youtubeMappingSchema = z.discriminatedUnion("kind", [
+const youtubeMappingSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("series"),
@@ -189,7 +189,7 @@ export const youtubeSnapshotSchema = z
   })
   .strict();
 export type YoutubeSnapshot = z.infer<typeof youtubeSnapshotSchema>;
-export const youtubeIdentitySchema = z
+const youtubeIdentitySchema = z
   .object({
     state: z.enum(["bound", "ambiguous", "metadata_unavailable", "not_found"]),
     origin: z.enum(["local", "preset", "metadata", "none"]),

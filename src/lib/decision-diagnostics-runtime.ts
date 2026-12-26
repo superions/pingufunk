@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
-  DecisionFailure,
   parseDecisionEvent,
   type DecisionEvent,
   type DecisionReport,
@@ -42,18 +41,6 @@ function getRuntimeState(): DecisionDiagnosticsRuntimeState {
   };
   holder[DIAGNOSTICS_STATE_KEY] = created;
   return created;
-}
-
-/** Preserve categorical evidence through safe exceptions and this request's report. */
-export function decisionFailure(
-  stage: DecisionStage,
-  reason: DecisionReason,
-  evidence: EvidenceStatus
-): DecisionFailure {
-  const error = new DecisionFailure(stage, reason, evidence);
-  const event = error.diagnostic;
-  recordDecision(event.stage, event.reason, event.evidence);
-  return error;
 }
 
 /** Aggregate bounded categorical facts in this request only, never a private search string. */

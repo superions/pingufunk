@@ -49,7 +49,7 @@ async function searchMediathekApi(
 /**
  * Find the best matching topic from MediathekView results
  */
-export function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbData): string | null {
+function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbData): string | null {
   if (results.length === 0) return null;
 
   // Get unique topics
@@ -228,7 +228,7 @@ function escapeRegex(str: string): string {
 /**
  * Generate regex patterns based on detected format
  */
-export function generateRegexPatterns(
+function generateRegexPatterns(
   results: ApiResultItem[],
   strategy: string,
   topic: string
@@ -585,19 +585,6 @@ async function generateRulesetFromResults(
 export async function getGeneratedRulesets(): Promise<Ruleset[]> {
   const dbRulesets = await prisma.generatedRuleset.findMany();
   return dbRulesets.map(convertToRuleset);
-}
-
-/**
- * Get generated ruleset for a specific topic
- */
-export async function getGeneratedRulesetByTopic(
-  topic: string,
-  tvdbId: number
-): Promise<Ruleset | null> {
-  const dbRuleset = await prisma.generatedRuleset.findUnique({
-    where: { tvdbId_topic: { tvdbId, topic } },
-  });
-  return dbRuleset ? convertToRuleset(dbRuleset) : null;
 }
 
 /**

@@ -48,7 +48,7 @@ async function readPersistentTmdbMovie(
   }
 }
 
-export async function persistTmdbMovie(movie: TmdbMovieData): Promise<void> {
+async function persistTmdbMovie(movie: TmdbMovieData): Promise<void> {
   if (!writesEnabled() || !Number.isSafeInteger(movie.tmdbId) || movie.tmdbId <= 0) return;
   const ttlSeconds = Math.max(60, getMetadataTTL());
   const now = new Date();

@@ -59,7 +59,6 @@ interface DownloadWorkerState {
   sourceWorkers: Set<string>;
   workerLimits: Record<string, number>;
   shutdownHandlersInstalled: boolean;
-  scheduleQueueRecovery?: () => void;
 }
 
 const STATE_KEY = Symbol.for("pingufunk.download-worker.v2");

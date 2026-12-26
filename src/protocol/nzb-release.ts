@@ -19,7 +19,7 @@ export interface NzbRelease {
 }
 
 const EXPECTATIONS_META_TYPE = "pingufunk-media-expectations";
-export const MAX_RELEASE_TOKEN_LENGTH = 2_048;
+const MAX_RELEASE_TOKEN_LENGTH = 2_048;
 const MAX_RELEASE_TOKEN_DECOMPRESSED_BYTES = 8_192;
 
 // Extract filename and URL from NZB content
@@ -93,7 +93,7 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
   };
 }
 
-export function decodeMediaExpectations(value: string): JobSpec {
+function decodeMediaExpectations(value: string): JobSpec {
   if (value.length > 5500) throw new JobSpecError();
   const decoded = decodeBase64Utf8(value);
   if (decoded === null) throw new JobSpecError();
@@ -101,7 +101,7 @@ export function decodeMediaExpectations(value: string): JobSpec {
 }
 
 /** A declared but malformed/duplicate marker must never downgrade to legacy. */
-export function readNzbMediaExpectations(content: string): JobSpec | undefined {
+function readNzbMediaExpectations(content: string): JobSpec | undefined {
   const declarations = content.match(/<meta\b[^<>]*pingufunk-media-expectations/gi) ?? [];
   if (declarations.length === 0) return undefined;
   if (declarations.length !== 1) throw new JobSpecError();
@@ -114,7 +114,7 @@ export function readNzbMediaExpectations(content: string): JobSpec | undefined {
   return decodeMediaExpectations(marker[2].trim());
 }
 
-export function decodeBase64Utf8(value: string): string | null {
+function decodeBase64Utf8(value: string): string | null {
   if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
     return null;
   }

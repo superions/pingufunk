@@ -1,5 +1,4 @@
-import type { ApiResultItem } from "@/types";
-import type { SourceModule, SourceModuleId } from "./types";
+import type { SourceModule } from "./types";
 import { ardSource } from "./ard";
 import { zdfSource } from "./zdf";
 import { arteSource } from "./arte";
@@ -18,13 +17,3 @@ export const sourceModules: readonly SourceModule[] = [
   youtubeSource,
   genericSource,
 ];
-
-export function getSourceModule(id: SourceModuleId): SourceModule {
-  const found = sourceModules.find((mod) => mod.id === id);
-  if (!found) throw new Error(`Unknown source module: ${id}`);
-  return found;
-}
-
-export function selectSourceModule(item: ApiResultItem): SourceModule {
-  return sourceModules.find((mod) => mod.matches(item)) ?? genericSource;
-}

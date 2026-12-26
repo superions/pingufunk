@@ -34,7 +34,7 @@ export function isSourceModuleId(value: string): value is SourceModuleId {
   return (SOURCE_MODULE_IDS as readonly string[]).includes(value);
 }
 
-export interface SourceDimension {
+interface SourceDimension {
   url: string;
   width: number;
   height: number;
@@ -88,7 +88,7 @@ export interface ResolvedStream {
   subtitleTracks?: SourceSubtitleTrack[];
 }
 
-export interface SourceProviderStatus {
+interface SourceProviderStatus {
   enabled: boolean;
   healthy: boolean;
   message?: string;

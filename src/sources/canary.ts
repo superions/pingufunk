@@ -12,9 +12,9 @@ import { zdfSource } from "./zdf";
 
 export const CANARY_BROADCASTERS = ["ard", "zdf", "3sat", "arte", "srf", "orf"] as const;
 export type CanaryBroadcaster = (typeof CANARY_BROADCASTERS)[number];
-export type CanaryStatus = "pass" | "degraded" | "fail";
+type CanaryStatus = "pass" | "degraded" | "fail";
 
-export interface CanarySourceResult {
+interface CanarySourceResult {
   broadcaster: CanaryBroadcaster;
   sourceModule: SourceModuleId;
   status: CanaryStatus;

@@ -35,20 +35,8 @@ import { resolveArdHls, type ArdHlsResolution } from "./hls";
 import { buildArdExpandedSlotItem, selectLiveArdRenditions } from "./live-fallback";
 import { ardVideoId, fetchArdSourceResult, type ArdMedia } from "./page-gateway";
 
-export {
-  ardEdition,
-  isArdHlsMediaEntry,
-  isArdHlsUrl,
-  isArdProgressiveMp4,
-  matchArdMediaEntries,
-} from "./media";
-export {
-  ardVideoId,
-  getArdMedia,
-  getArdSource,
-  type ArdMedia,
-  type ArdSourceData,
-} from "./page-gateway";
+export { ardEdition, isArdHlsUrl, isArdProgressiveMp4, matchArdMediaEntries } from "./media";
+export { ardVideoId, getArdSource } from "./page-gateway";
 
 async function tryInspectDeclaredHls(
   media: ArdMedia[],

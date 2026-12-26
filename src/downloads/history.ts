@@ -31,7 +31,7 @@ interface BulkRetryResult {
   nzo_ids: string[];
 }
 
-export /** Non-recursively remove a job's own empty directory strictly beneath its category root. */
+/** Non-recursively remove a job's own empty directory strictly beneath its category root. */
 async function removeEmptyJobDirectory(filePath: string, localBasePath: string): Promise<void> {
   const jobDir = path.dirname(filePath);
   const resolvedBase = path.resolve(localBasePath);

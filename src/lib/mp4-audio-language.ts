@@ -32,69 +32,6 @@ export function isProbeableMp4(raw: string): boolean {
   }
 }
 
-function box(data: Buffer, offset: number) {
-  if (offset < 0 || offset + 8 > data.length) return null;
-  let size = data.readUInt32BE(offset);
-  let header = 8;
-  if (size === 1) {
-    if (offset + 16 > data.length) return null;
-    const extended = data.readBigUInt64BE(offset + 8);
-    if (extended > BigInt(Number.MAX_SAFE_INTEGER)) return null;
-    size = Number(extended);
-    header = 16;
-  }
-  if (size < header) return null;
-  return { size, header, type: data.toString("ascii", offset + 4, offset + 8) };
-}
-
-function children(data: Buffer): Array<{ type: string; payload: Buffer }> {
-  const result = [];
-  for (let offset = 0; offset < data.length;) {
-    const current = box(data, offset);
-    if (!current || current.size > data.length - offset || result.length >= 4096)
-      throw new Error("Invalid MP4 metadata");
-    result.push({
-      type: current.type,
-      payload: data.subarray(offset + current.header, offset + current.size),
-    });
-    offset += current.size;
-  }
-  return result;
-}
-
-/** ISO-BMFF mdhd packed language on sound tracks, not a title/channel inference. */
-export function readMp4AudioLanguage(moov: Buffer): string | null {
-  try {
-    const languages: Array<string | null> = [];
-    for (const track of children(moov).filter((b) => b.type === "trak")) {
-      const media = children(track.payload).filter((b) => b.type === "mdia");
-      if (media.length !== 1) return null;
-      const fields = children(media[0].payload);
-      const handlers = fields.filter((b) => b.type === "hdlr");
-      if (handlers.length !== 1 || handlers[0].payload.length < 12) return null;
-      if (handlers[0].payload.toString("ascii", 8, 12) !== "soun") continue;
-      const headers = fields.filter((b) => b.type === "mdhd");
-      if (headers.length !== 1) return null;
-      const header = headers[0].payload;
-      const offset = header[0] === 0 ? 20 : header[0] === 1 ? 32 : -1;
-      if (offset < 0 || header.length < offset + 4) return null;
-      const packed = header.readUInt16BE(offset);
-      if (packed & 0x8000) return null;
-      const letters = [10, 5, 0].map((shift) => (packed >> shift) & 31);
-      if (letters.some((letter) => letter < 1 || letter > 26)) return null;
-      const code = String.fromCharCode(...letters.map((letter) => letter + 96));
-      const language = ["und", "mul", "zxx"].includes(code) ? null : new Intl.Locale(code).language;
-      languages.push(language);
-    }
-    // Mixed or untagged tracks cannot prove one coherent rendition language.
-    return languages.length && languages.every((code) => code && code === languages[0])
-      ? languages[0]
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 class UnsupportedMetadata extends Error {}
 class AssetVersionChanged extends Error {}
 
@@ -491,12 +428,4 @@ async function readMp4MediaFacts(
     recordDecision("rendition", "rendition_unverified", "missing");
   }
   return unknownFacts();
-}
-
-/** Audio-only callers retain their established budget, without optional dimension seeks. */
-export async function probeMp4AudioLanguage(
-  url: string,
-  budget: HttpRequestBudget
-): Promise<string | null> {
-  return (await probeMp4MediaFacts(url, budget, false)).audioLanguage;
 }

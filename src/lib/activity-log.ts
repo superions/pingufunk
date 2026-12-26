@@ -29,8 +29,8 @@ function stripControlChars(value: string): string {
   return out;
 }
 
-export type ActivityCategory = "search" | "download" | "sync" | "error";
-export type ActivityOutcome = "ok" | "partial" | "error";
+type ActivityCategory = "search" | "download" | "sync" | "error";
+type ActivityOutcome = "ok" | "partial" | "error";
 
 export interface ActivityEvent {
   id: string;

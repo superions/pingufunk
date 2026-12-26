@@ -52,7 +52,7 @@ const { ttlMs: TTL_MS, marginMs: MARGIN_MS, heartbeatMs: HEARTBEAT_MS } = resolv
 type Transaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type RawDatabase = Pick<Transaction, "$queryRaw" | "$executeRaw">;
 type LeaseRecord = { version: 1; owner: string; fence: string; expiresAt: number };
-export class WorkerOwnershipError extends Error {
+class WorkerOwnershipError extends Error {
   constructor() {
     super("Worker ownership unavailable");
   }

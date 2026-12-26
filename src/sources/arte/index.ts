@@ -31,14 +31,10 @@ import { normalizeLanguageIso639_1 } from "@/lib/languages";
 
 export {
   arteVideoId,
-  inspectArteHls,
-  isArteProgressiveUrl,
-  parseArteVersion,
   parseArteProgressiveEdition,
   arteHlsAudioMetadata,
   isArteHls,
   parseArteHls,
-  resolveArteHls,
   resolveArteSeriesEditions,
 };
 
