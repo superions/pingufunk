@@ -1080,7 +1080,7 @@ deklarativ, client-/server-sauber und typsicher schneiden.
       `./scripts/pf test --suite database.postgresql --strict` (Dev-Host/CI),
       `./scripts/pf build`.
 
-- [ ] **E3.5 — Client-sicheres `notification-format-meta.ts` & deklarative `NOTIFICATION_FORMAT_REGISTRY`.**
+- [x] **E3.5 — Client-sicheres `notification-format-meta.ts` & deklarative `NOTIFICATION_FORMAT_REGISTRY`.**
 
   - **Abhängigkeit:** `E3.2` (`settings-schema.ts`).
   - **Zielowner & betroffene Dateien:**

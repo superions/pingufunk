@@ -1,11 +1,11 @@
 import { CredentialConfigurationError, externalCredential } from "./credential-settings";
 import { describeError, logger, redactText, registerRuntimeSecret } from "./logger";
 import { loadSentNotificationMap, mergeSentNotificationKeys } from "./notification-dedup";
+import { NOTIFICATION_FORMAT_META, type NotificationFormat } from "./notification-format-meta";
 import {
   formatWebhookRequest,
   NotificationFormatError,
   parsePushoverCredentials,
-  type NotificationFormat,
   type NotificationPayload,
 } from "./notification-formats";
 import { getBooleanSetting, getEnumSetting, getSetting } from "./settings";
@@ -110,14 +110,14 @@ export async function sendWebhookNotification(
     return { ok: false, format, error: "Webhook configuration is invalid" };
   }
 
-  const telegramChatId =
-    format === "telegram"
-      ? (options?.telegramChatId ?? (await getSetting("notifications.telegramChatId")) ?? "")
-      : undefined;
+  const formatMeta = NOTIFICATION_FORMAT_META[format];
+  const telegramChatId = formatMeta.requiresTelegramChatId
+    ? (options?.telegramChatId ?? (await getSetting("notifications.telegramChatId")) ?? "")
+    : undefined;
 
   let request: { headers: Record<string, string>; body: string };
   try {
-    if (format === "pushover" && config.token) {
+    if (formatMeta.requiresTokenPair && config.token) {
       const creds = parsePushoverCredentials(config.token);
       if (creds) {
         registerRuntimeSecret(creds.token);

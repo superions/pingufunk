@@ -2,6 +2,12 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  NOTIFICATION_FORMAT_META,
+  NOTIFICATION_FORMATS,
+  isValidTelegramChatId,
+} from "./notification-format-meta";
+import { NOTIFICATION_FORMAT_REGISTRY } from "./notification-formats";
+import {
   formatWebhookRequest,
   getWebhookConfig,
   getWebhookStatus,
@@ -369,5 +375,20 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     expect(redactText("err pushoverAppTok99 and pushoverUserKey88")).toBe(
       "err [REDACTED] and [REDACTED]"
     );
+  });
+
+  it("keeps NOTIFICATION_FORMAT_META and NOTIFICATION_FORMAT_REGISTRY in 1:1 parity for all 6 formats (E3.5)", () => {
+    expect(Object.keys(NOTIFICATION_FORMAT_REGISTRY)).toEqual([...NOTIFICATION_FORMATS]);
+    expect(Object.keys(NOTIFICATION_FORMAT_META)).toEqual([...NOTIFICATION_FORMATS]);
+    for (const format of NOTIFICATION_FORMATS) {
+      expect(NOTIFICATION_FORMAT_META[format].label.length).toBeGreaterThan(0);
+      expect(NOTIFICATION_FORMAT_META[format].hint.length).toBeGreaterThan(0);
+      expect(typeof NOTIFICATION_FORMAT_REGISTRY[format]).toBe("function");
+    }
+    expect(NOTIFICATION_FORMAT_META.telegram.requiresTelegramChatId).toBe(true);
+    expect(NOTIFICATION_FORMAT_META.pushover.requiresTokenPair).toBe(true);
+    expect(isValidTelegramChatId("-1001234567890")).toBe(true);
+    expect(isValidTelegramChatId("@pingufunk_news")).toBe(true);
+    expect(isValidTelegramChatId("bad chat id")).toBe(false);
   });
 });

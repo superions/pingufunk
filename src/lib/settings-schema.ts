@@ -6,6 +6,7 @@ import {
   DEFAULT_LANGUAGE_POLICY,
   serializeLanguagePolicy,
 } from "./language-policy";
+import { isValidTelegramChatId, NOTIFICATION_FORMATS } from "./notification-format-meta";
 
 type Definition = {
   defaultValue: string;
@@ -94,7 +95,7 @@ export const SETTING_DEFINITIONS = {
   "notifications.format": {
     kind: "enum",
     defaultValue: "generic",
-    choices: ["generic", "ntfy", "gotify", "discord", "telegram", "pushover"],
+    choices: NOTIFICATION_FORMATS,
   },
   "notifications.telegramChatId": { kind: "telegram-chat-id", defaultValue: "" },
   "notifications.onDownloadFailed": bool(false),
@@ -203,7 +204,7 @@ export function normalizeSetting(key: string, value: unknown): string | null | u
     case "telegram-chat-id": {
       const trimmed = value.trim();
       if (trimmed === "") return "";
-      return /^-?\d{1,20}$|^@[A-Za-z0-9_]{5,64}$/.test(trimmed) ? trimmed : null;
+      return isValidTelegramChatId(trimmed) ? trimmed : null;
     }
   }
 }

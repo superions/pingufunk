@@ -7,22 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Bell, Loader2, Save, Send } from "lucide-react";
 import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
-import { isValidTelegramChatId } from "@/lib/notification-formats";
+import {
+  isNotificationFormat,
+  isValidTelegramChatId,
+  NOTIFICATION_FORMAT_META,
+  NOTIFICATION_FORMATS,
+  type NotificationFormat,
+} from "@/lib/notification-format-meta";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
-
-const FORMAT_HINTS: Record<string, string> = {
-  generic:
-    "Generic JSON: Ziel-URL über PINGUFUNK_WEBHOOK_URL_FILE, optionales Bearer-Token über PINGUFUNK_WEBHOOK_TOKEN_FILE.",
-  ntfy: "ntfy: Topic-URL über PINGUFUNK_WEBHOOK_URL_FILE, optionales Bearer-Token über PINGUFUNK_WEBHOOK_TOKEN_FILE.",
-  gotify:
-    "Gotify: Message-Endpoint über PINGUFUNK_WEBHOOK_URL_FILE, App-Token (X-Gotify-Key) über PINGUFUNK_WEBHOOK_TOKEN_FILE.",
-  discord:
-    "Discord: Vollständige Webhook-URL (https://discord.com/api/webhooks/...) über PINGUFUNK_WEBHOOK_URL_FILE setzen.",
-  telegram:
-    "Telegram: Bot-API-URL (https://api.telegram.org/bot<TOKEN>/sendMessage) über PINGUFUNK_WEBHOOK_URL_FILE setzen und Chat-ID unten eintragen.",
-  pushover:
-    "Pushover: Endpoint (https://api.pushover.net/1/messages.json) über PINGUFUNK_WEBHOOK_URL_FILE und <app_token>:<user_key> über PINGUFUNK_WEBHOOK_TOKEN_FILE setzen.",
-};
 
 interface NotificationsSettingsCardProps {
   form: ReturnType<typeof useSettingsForm>;
@@ -36,15 +28,19 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
     ok: boolean;
     message: string;
   } | null>(null);
-  const selectedFormat = getFieldValue("notifications.format") || "generic";
+  const rawFormat = getFieldValue("notifications.format") || "generic";
+  const selectedFormat: NotificationFormat = isNotificationFormat(rawFormat)
+    ? rawFormat
+    : "generic";
+  const selectedMeta = NOTIFICATION_FORMAT_META[selectedFormat];
   const telegramChatIdValue = getFieldValue("notifications.telegramChatId");
   const telegramChatIdInvalid =
-    selectedFormat === "telegram" &&
+    selectedMeta.requiresTelegramChatId &&
     telegramChatIdValue.trim().length > 0 &&
     !isValidTelegramChatId(telegramChatIdValue);
   const telegramChatIdFormError =
     telegramChatIdInvalid ||
-    (selectedFormat === "telegram" && form.formError(["notifications.telegramChatId"]));
+    (selectedMeta.requiresTelegramChatId && form.formError(["notifications.telegramChatId"]));
 
   const handleTestWebhook = async () => {
     if (testingWebhook) return;
@@ -116,18 +112,15 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
             onChange={(event) => setFieldValue("notifications.format", event.target.value)}
             className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           >
-            <option value="generic">Generic JSON (Standard)</option>
-            <option value="ntfy">ntfy</option>
-            <option value="gotify">Gotify</option>
-            <option value="discord">Discord</option>
-            <option value="telegram">Telegram</option>
-            <option value="pushover">Pushover</option>
+            {NOTIFICATION_FORMATS.map((format) => (
+              <option key={format} value={format}>
+                {NOTIFICATION_FORMAT_META[format].label}
+              </option>
+            ))}
           </select>
-          <p className="text-xs text-muted-foreground mt-1">
-            {FORMAT_HINTS[selectedFormat] ?? FORMAT_HINTS.generic}
-          </p>
+          <p className="text-xs text-muted-foreground mt-1">{selectedMeta.hint}</p>
         </div>
-        {selectedFormat === "telegram" && (
+        {selectedMeta.requiresTelegramChatId && (
           <div>
             <label htmlFor="notifications-telegram-chat-id" className="text-sm font-medium block">
               Telegram Chat-ID
@@ -246,7 +239,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
           <Button
             onClick={() => {
               const includeChatId =
-                selectedFormat === "telegram" ||
+                selectedMeta.requiresTelegramChatId ||
                 telegramChatIdValue.trim() === "" ||
                 isValidTelegramChatId(telegramChatIdValue);
               void handleSave([
