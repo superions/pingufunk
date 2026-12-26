@@ -1,11 +1,9 @@
 # Pingufunk: Code-Exzellenz, Erweiterbarkeit & 10/10 Dokumentation (Phasen-TODOs)
 
-> **Status: AKTIV**
-> Gültig gegen den aktuellen Stand von `origin/main` (bewusst ohne
-> festgeschriebene Commit-SHAs). Der Vorgängervertrag
-> `todo/systematic-matching-and-enrichment.md` (`S1.1`–`S4.2`) ist vollständig
-> abgeschlossen und zusammen mit allen fünf früheren Vorgängern als
-> `Status: ABGESCHLOSSEN` markiert.
+> **Status: ABGESCHLOSSEN**
+> Alle 29 Pakete (`E0.1`–`E6.5`) wurden vollständig umgesetzt und verifiziert.
+> Die Vorgängerverträge (`todo/systematic-matching-and-enrichment.md` sowie alle
+> fünf früheren Verträge) sind ebenfalls als `Status: ABGESCHLOSSEN` markiert.
 
 Dieses Dokument ist der umfassende, codeverankerte Phasenvertrag, um Pingufunk
 bei **Codequalität, Wartbarkeit, Erweiterbarkeit sowie Entwicklungs- und
@@ -1857,7 +1855,7 @@ dauerhaft abgesichert.
     - Gates: `./scripts/pf lint --format-only -- docs/ README.md README.de.md CONTRIBUTING.md AGENTS.md .agents/`,
       `./scripts/pf test --suite ci.workflows --suite matrix.self-check --strict`.
 
-- [ ] **E6.5 — Automatisierte Docs-Drift- & Link-Guards (`docs.guard`) & Gesamtvertrags-Closeout.**
+- [x] **E6.5 — Automatisierte Docs-Drift- & Link-Guards (`docs.guard`) & Gesamtvertrags-Closeout.**
 
   - **Abhängigkeit:** `E1.4` (`--deny-warnings` aktiv), `E6.4` (und damit
     transitiv alle 28 vorangehenden Pakete `E0.1`–`E6.4`).

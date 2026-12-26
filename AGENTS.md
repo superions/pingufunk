@@ -9,8 +9,8 @@ selectively review useful changes without requiring upstream compatibility.
 The active architecture overhaul and KISS realignment use Pingufunk's own
 tested contracts. **SQLite and PostgreSQL are equally supported; without
 PostgreSQL configuration use SQLite. Neither is a preferred product backend.**
-Read the active executable phased contract under `todo/`
-(`todo/engineering-and-docs-excellence.md`; completed prior contracts:
+Read any active executable phased contract under `todo/` (completed prior
+contracts: `todo/engineering-and-docs-excellence.md`,
 `todo/systematic-matching-and-enrichment.md`, `todo/operational-excellence.md`,
 `todo/architecture-overhaul.md`, `todo/release-hardening.md`,
 `todo/product-evolution.md`, `todo/feature-expansion.md`) and
@@ -162,9 +162,10 @@ request determines scope; a plan or skill never supplies deployment permission.
   remove stale rationale rather than narrating obvious code or inventing history.
 - Put maintained operational runbooks under `docs/operations/` and development
   references under `docs/development/` (indexed in [docs/README.md](docs/README.md)),
-  and keep agent governance under `.agents/WORKFLOW.md`. The active executable
-  phased contract lives under `todo/` (`todo/engineering-and-docs-excellence.md`).
-  Do not add duplicate TODO indexes, ledgers or done archives without a need.
+  and keep agent governance under `.agents/WORKFLOW.md`. Any new active
+  executable phased contract lives under `todo/` (`todo/engineering-and-docs-excellence.md`
+  is completed). Do not add duplicate TODO indexes, ledgers or done archives
+  without a need.
 
 ## Repository skills
 

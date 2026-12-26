@@ -12,6 +12,7 @@ import {
 } from "../test/vitest-diagnostic-contract.mjs";
 import { checkLegacyTooling } from "./forbid-legacy-tooling.mjs";
 import { parseYarnLockVersions, runPreflight } from "./preflight.mjs";
+import { verifyDocsContracts } from "./verify-docs-contracts.mjs";
 
 function isPidAlive(pid) {
   try {
@@ -295,5 +296,99 @@ test("vitest-diagnostic-contract handles flag ordering and non-scoping value fla
       VitestDiagnosticUsageError,
       `Expected unscoped invocation to fail: ${unscoped.join(" ")}`
     );
+  }
+});
+
+test("verify-docs-contracts passes on real repo and catches undocumented settings, dead compose envs, missing routes, and broken links", () => {
+  const realResult = verifyDocsContracts();
+  assert.equal(
+    realResult.ok,
+    true,
+    `Real repository must satisfy docs.guard: ${realResult.errors.join("; ")}`
+  );
+  assert.ok(realResult.settingsChecked >= 45);
+  assert.ok(realResult.routesChecked >= 32);
+
+  function createDocsFixture(overrides = {}) {
+    const root = mkdtempSync(join(tmpdir(), "pf-docs-guard-"));
+    mkdirSync(join(root, "src/lib"), { recursive: true });
+    mkdirSync(join(root, "src/app/api/health"), { recursive: true });
+    mkdirSync(join(root, "docs/operations"), { recursive: true });
+    mkdirSync(join(root, "docs/development"), { recursive: true });
+
+    writeFileSync(
+      join(root, "src/lib/settings-schema.ts"),
+      overrides.schema ??
+        'export const SETTING_DEFINITIONS = {\n  "download.path": { kind: "path", defaultValue: "/downloads" },\n} as const;\n'
+    );
+    writeFileSync(
+      join(root, "src/lib/settings-redaction.ts"),
+      'export const CREDENTIAL_ENV = {\n  "api.pingufunk.key": "PINGUFUNK_API_KEY",\n} as const;\n'
+    );
+    writeFileSync(
+      join(root, "src/lib/env.ts"),
+      'export const SERVER_SECRET_ENVS = ["PINGUFUNK_API_KEY"] as const;\nexport const RUNTIME_ENV_SPEC = [{ name: "LOG_LEVEL" }] as const;\n'
+    );
+    writeFileSync(join(root, "src/app/api/health/route.ts"), "export async function GET() {}\n");
+    writeFileSync(
+      join(root, "docs/operations/configuration.md"),
+      overrides.configDoc ??
+        "`download.path` `LOG_LEVEL` `PINGUFUNK_API_KEY` `PINGUFUNK_API_KEY_FILE`\n"
+    );
+    writeFileSync(
+      join(root, ".env.example"),
+      overrides.envExample ?? "LOG_LEVEL=info\nPINGUFUNK_API_KEY=\nPINGUFUNK_API_KEY_FILE=\n"
+    );
+    writeFileSync(
+      join(root, "docs/development/api-reference.md"),
+      overrides.apiRef ?? "| `/api/health` | GET |\n"
+    );
+    writeFileSync(
+      join(root, "docker-compose.yml"),
+      overrides.compose ??
+        "services:\n  pingufunk:\n    environment:\n      - TZ=Europe/Berlin\n      - LOG_LEVEL=info\n"
+    );
+    writeFileSync(
+      join(root, "README.md"),
+      overrides.readme ?? "[Config](docs/operations/configuration.md)\n"
+    );
+    return root;
+  }
+
+  const dirs = [];
+  try {
+    const okRoot = createDocsFixture();
+    dirs.push(okRoot);
+    assert.equal(verifyDocsContracts({ repoRoot: okRoot }).ok, true);
+
+    const missingSetting = createDocsFixture({
+      configDoc: "`LOG_LEVEL` `PINGUFUNK_API_KEY` `PINGUFUNK_API_KEY_FILE`\n",
+    });
+    dirs.push(missingSetting);
+    const rSetting = verifyDocsContracts({ repoRoot: missingSetting });
+    assert.equal(rSetting.ok, false);
+    assert.ok(rSetting.errors.some((e) => e.includes('Undocumented setting "download.path"')));
+
+    const deadComposeEnv = createDocsFixture({
+      compose: "services:\n  pingufunk:\n    environment:\n      - TVDB_API_KEY=dead\n",
+    });
+    dirs.push(deadComposeEnv);
+    const rCompose = verifyDocsContracts({ repoRoot: deadComposeEnv });
+    assert.equal(rCompose.ok, false);
+    assert.ok(rCompose.errors.some((e) => e.includes('Unknown or dead env var "TVDB_API_KEY"')));
+
+    const missingRoute = createDocsFixture({ apiRef: "# API\n" });
+    dirs.push(missingRoute);
+    const rRoute = verifyDocsContracts({ repoRoot: missingRoute });
+    assert.equal(rRoute.ok, false);
+    assert.ok(rRoute.errors.some((e) => e.includes('Undocumented API route "/api/health"')));
+
+    const brokenLink = createDocsFixture({ readme: "[Dead](docs/does-not-exist.md)\n" });
+    dirs.push(brokenLink);
+    const rLink = verifyDocsContracts({ repoRoot: brokenLink });
+    assert.equal(rLink.ok, false);
+    assert.ok(rLink.errors.some((e) => e.includes("Broken relative link in README.md")));
+  } finally {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }
 });

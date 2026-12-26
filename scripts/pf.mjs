@@ -9,7 +9,7 @@ const USAGE = `Usage: ./scripts/pf <command> [args...]
 
 Commands:
   preflight           Verify Node 26, lockfile parity, and generated Prisma 7 clients
-  check               Run preflight, legacy tooling guard, architecture guard, dead-code (knip), lint, typecheck, and data validation
+  check               Run preflight, legacy tooling guard, architecture guard, docs guard, dead-code (knip), lint, typecheck, and data validation
   precommit           Run legacy tooling guard and lint-staged on staged Git paths
   lint [flags]        Run Oxlint + oxlint-tsgolint + Prettier (--fix, --changed, --static-only, --oxlint-only, --format-only)
   typecheck [args]    Run TypeScript 7 (tsgo) type check directly
@@ -122,6 +122,7 @@ switch (command) {
       ["preflight", "scripts/tooling/preflight.mjs", [], []],
       ["guard", "scripts/tooling/forbid-legacy-tooling.mjs", [], []],
       ["architecture", "scripts/tooling/verify-architecture-boundaries.mjs", [], []],
+      ["docs", "scripts/tooling/verify-docs-contracts.mjs", [], []],
       ["dead-code", "node_modules/knip/bin/knip.js", [], []],
       ["lint", "scripts/tooling/lint.mjs", restArgs, []],
       ["typecheck", "scripts/tooling/typecheck.mjs", [], []],

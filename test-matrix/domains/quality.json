@@ -31,6 +31,20 @@
       "cleanup_isolation_rule": "Read-only static import scan across src/."
     },
     {
+      "id": "docs.guard",
+      "tier": "fast",
+      "owner_domain": "quality",
+      "command": "node scripts/tooling/verify-docs-contracts.mjs",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": true,
+      "default_inclusion_reason": "Verifies 100% settings/env/secret/API-route documentation coverage, Compose env hygiene, and relative Markdown links offline.",
+      "required_services": [],
+      "timeout_seconds": 30,
+      "execution_class": "light-parallel",
+      "cleanup_isolation_rule": "Read-only offline file inspection; no artifacts mutated."
+    },
+    {
       "id": "lint.format",
       "tier": "fast",
       "owner_domain": "quality",
@@ -220,6 +234,19 @@
       "reason": "Test file changes must satisfy the non-increase test quality ratchet.",
       "paths": ["src/**/*.test.ts", "src/**/*.test.tsx", "tests/**/*.test.ts"],
       "select_suites": ["test.quality-ratchet"]
+    },
+    {
+      "id": "quality.docs",
+      "reason": "Documentation, .env.example, and Compose changes run only the fast offline docs.guard without triggering product build/test suites.",
+      "paths": [
+        "docs/**",
+        "README*.md",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        ".env.example",
+        "docker-compose*.yml"
+      ],
+      "select_suites": ["docs.guard"]
     },
     {
       "id": "quality.dependencies",

@@ -28,22 +28,31 @@ validateMatrix(matrix);
 assert.equal(Object.keys(matrix.owners).length, 8, "Expected exactly 8 owner domains");
 assert.equal(matrix.domainManifests.length, 8, "Expected exactly 8 domain manifests");
 
-// 2. Doc-Only-Boundary: documentation edits must select 0 product suites
-for (const docFile of [
-  "docs/development/architecture.md",
-  "docs/operations/database.md",
+// 2. Doc-Only-Boundary: todo/*.md selects 0 suites; docs/README/CONTRIBUTING select exclusively ["docs.guard"]
+for (const todoFile of [
   "todo/feature-expansion.md",
   "todo/architecture-overhaul.md",
   "todo/release-hardening.md",
+]) {
+  const todoSelection = selectSuites(matrix, { files: [todoFile] });
+  assert.equal(
+    todoSelection.selected.length,
+    0,
+    `Expected 0 suites for planning file "${todoFile}", got: ${todoSelection.selected.map((s) => s.id).join(", ")}`
+  );
+}
+for (const docFile of [
+  "docs/development/architecture.md",
+  "docs/operations/database.md",
   "README.md",
   "README.de.md",
   "CONTRIBUTING.md",
 ]) {
   const docSelection = selectSuites(matrix, { files: [docFile] });
-  assert.equal(
-    docSelection.selected.length,
-    0,
-    `Expected 0 suites for doc-only change "${docFile}", got: ${docSelection.selected.map((s) => s.id).join(", ")}`
+  assert.deepEqual(
+    docSelection.selected.map((s) => s.id),
+    ["docs.guard"],
+    `Expected exclusively ["docs.guard"] for doc-only change "${docFile}", got: ${docSelection.selected.map((s) => s.id).join(", ")}`
   );
 }
 
