@@ -1,0 +1,160 @@
+# Monitoring & Fehlerbehebung (Troubleshooting)
+
+Diese Referenz fasst alle Betriebssignale von Pingufunk sowie 9 konkrete
+Fehler-Playbooks für häufige Störungen zusammen.
+
+---
+
+## 1. Monitoring, Healthchecks & Logs
+
+### Betriebs-Endpunkte
+
+| Endpunkt                              | Zweck                                                                            | Typischer Einsatz            |
+| ------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------- |
+| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                      | Liveness-Probe               |
+| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); blockiert nicht durch Syncs   | Docker/Kubernetes Readiness  |
+| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit | Betriebs-Check & `/settings` |
+| `GET /api/diagnostics`                | Letzte 100 redaktierte Aktivitäten aus dem Ringpuffer                            | Ursachenanalyse & `/logs`    |
+| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                        | Matching-Diagnose in `/logs` |
+
+> **Ehrlicher Hinweis zu Metriken:** Pingufunk bietet derzeit **keinen**
+> Prometheus-`/metrics`-Endpunkt. Für Monitoring eignen sich `/api/health?mode=ready`,
+> strukturierte JSON-Logs (`LOG_FORMAT=json`) und die integrierten Webhooks.
+
+### Strukturierte Logs & Webhooks
+
+- Mit `LOG_FORMAT=json` schreibt `src/lib/logger.ts` zeilenweises NDJSON inkl.
+  `timestamp`, `level`, `scope`, `message` und automatisch redaktierten
+  Metadaten (geeignet für Loki, Vector, Fluent Bit oder `journald`).
+- Über `LOG_LEVEL=warn` lässt sich das Grundrauschen reduzieren (`info` ist
+  Standard).
+- Optionale Webhooks (`PINGUFUNK_WEBHOOK_URL_FILE`, 6 Formate: `generic`,
+  `ntfy`, `gotify`, `discord`, `telegram`, `pushover`) alarmieren bei
+  dauerhaft fehlgeschlagenen Downloads, wiederholten Sync-Fehlern (≥ 3×) und
+  bald ablaufenden überwachten Titeln.
+
+---
+
+## 2. Fehler-Playbooks
+
+### Playbook 1: Sonarr/Radarr importiert fertige Downloads nicht
+
+- **Symptom:** Download steht in Pingufunk auf `completed`, erscheint aber
+  nicht in Sonarr/Radarr oder meldet „No files found are eligible for import“.
+- **Prüfung:**
+  1. In `/downloads` die Job-Diagnose öffnen (`GET /api/downloads/<id>/diagnostics`):
+     prüft realen Dateipfad und Arr-Importstatus.
+  2. Pfade vergleichen: Stimmt der gemeldete Pfad mit dem Mount in Sonarr/Radarr
+     überein? Falls nicht, `DOWNLOAD_FOLDER_PATH_MAPPING` setzen oder den
+     Container-Mount identisch wählen.
+  3. Dateirechte prüfen: Nutzen Pingufunk und Sonarr/Radarr dieselbe `PUID`/`PGID`?
+- **Behebung:** `PUID`/`PGID` und Mount bzw. `DOWNLOAD_FOLDER_PATH_MAPPING`
+  angleichen; bestehende Datei-Rechte auf dem Host-Download-Ordner einmalig
+  korrigieren.
+
+### Playbook 2: Geoblock (`HTTP 403`) bei ORF, SRF oder ARTE
+
+- **Symptom:** Downloads oder Anreicherungen von ORF/SRF schlagen mit `HTTP 403`
+  oder `unavailable` fehl.
+- **Prüfung:**
+  1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` gesetzt und ohne
+     eingebettete Zugangsdaten formuliert ist (Proxy-URLs mit `user:pass@`
+     werden aus Sicherheitsgründen abgelehnt).
+  2. Verbindung über `/settings` (oder `POST /api/proxy-test`) prüfen — läuft
+     auch im Lesemodus (`PINGUFUNK_WRITES_ENABLED=0`).
+- **Behebung:** Geeigneten geographisch passenden Proxy ohne eingebettete
+  URL-Credentials über `PINGUFUNK_STREAMING_PROXY_URL_FILE` bereitstellen;
+  anschließend betroffenen Sender-Cache unter `/settings` → _Cache_ leeren.
+
+### Playbook 3: Disk-Space-Guard blockiert Downloads / verwaiste Dateien
+
+- **Symptom:** Downloads brechen vor Transferstart wegen zu wenig freiem
+  Speicherplatz ab (`assertSufficientDiskSpace`: benötigt
+  `ceil(totalSize * 1.2) + 512 MiB`).
+- **Prüfung:**
+  1. Freien Speicher in Temp- (`DOWNLOAD_TEMP_PATH`) und Zielverzeichnis
+     (`download.path`) prüfen.
+  2. In `/settings` → Tab _System_ die Karte **Verwaiste Dateien**
+     (`GET /api/system/orphans`) auf abgebrochene Transfers älter als 10 Minuten
+     prüfen.
+- **Behebung:** Speicherplatz freigeben und bestätigte verwaiste Dateien über
+  die UI bereinigen; optional DB-History-Retention (`download.historyRetentionDays`
+  / `download.historyMaxEntries`) aktivieren.
+
+### Playbook 4: `SQLITE_BUSY` oder Legacy-Ledger-Abbruch beim Start
+
+- **Symptom:** Start bricht mit „Legacy SQLite database without migration ledger“
+  ab oder meldet Sperrfehler (`SQLITE_BUSY`).
+- **Prüfung:**
+  1. Sicherstellen, dass **kein zweiter** Pingufunk-Container oder CLI-Prozess
+     auf dieselbe SQLite-Datei zugreift.
+  2. Sicherstellen, dass `catalogue.sqlite` nicht auf einem extrem langsamen
+     Netzwerk-Share (NFS/SMB ohne Locking) liegt — SQLite gehört auf lokales
+     Dateisystem.
+- **Behebung:** Zweiten Writer beenden; bei sehr alten Alt-DBs ohne
+  `_prisma_migrations` den expliziten Baseline-Übergang via
+  `scripts/sqlite-baseline.mjs` (siehe [database.md](database.md)) durchführen.
+
+### Playbook 5: Vergifteter oder veralteter `SourceEnrichment`-Cache
+
+- **Symptom:** Ein Sender liefert dauerhaft `UNKNOWN`, falsche Auflösung oder
+  `unavailable`, obwohl die Sendung online wieder abrufbar ist.
+- **Prüfung:** In `/settings` → Tab _Cache_ → **Enrichment-Cache pro Sender**
+  die Spalten _Unvollständig_ und _Nicht verfügbar_ prüfen.
+- **Behebung:** Für den betroffenen Sender (oder alle Sender) auf **Cache
+  leeren** klicken (`DELETE /api/cache?scope=enrichment&sourceModule=<id>`).
+  Optional per `./scripts/pf canary-sources --source <sender>` testen, ob der
+  Sender-Contract intakt ist.
+
+### Playbook 6: Serie oder Film wird in Sonarr/Radarr nicht gefunden
+
+- **Symptom:** Sendung existiert in der Mediathek, erscheint aber nicht im
+  Newznab-Feed oder in `/shows` als `match_blocked`.
+- **Prüfung:**
+  1. In `/shows` auf **Match prüfen** klicken — öffnet den schreibfreien
+     Match-Debugger (`/logs` → Tab _Match-Diagnose_) mit exaktem
+     Ablehnungsgrund (`topic_mismatch`, `runtime_mismatch`, `year_conflict`,
+     `language_rejected`).
+  2. Sprachpolitik unter `/settings` → _Matching_ prüfen (OV, OmU, AD und
+     Gebärdensprache sind standardmäßig deaktiviert).
+- **Behebung:** Falls ein spezifisches Mediathek-Topic-Format abweicht, über
+  den 1-Klick-Entwurf im Match-Debugger ein eigenes Ruleset in `/rulesets`
+  testen (`Gegen Katalog testen`) und speichern; Toleranzen nur bewusst
+  anpassen.
+
+### Playbook 7: `yt-dlp` oder `ffmpeg` nicht verfügbar / fehlgeschlagen
+
+- **Symptom:** HLS- oder YouTube-Downloads oder MKV-Muxing schlagen fehl;
+  `/api/system` meldet fehlendes Tool.
+- **Prüfung:**
+  1. `/api/system` prüfen: zeigt `ffmpeg`, `ffprobe` und `yt-dlp`-Status.
+  2. Im Bare-Metal-Betrieb sicherstellen, dass `PINGUFUNK_FFMPEG_PATH` und
+     `PINGUFUNK_FFPROBE_PATH` explizit gesetzt sind (kein `$PATH`-Scan!).
+- **Behebung:** Korrekte Binary-Pfade setzen; für `yt-dlp` entweder
+  `download.ytdlpPath` leer lassen (automatischer SHA-256-verifizierter
+  Download) oder auf ein aktuelles Host-Binary zeigen.
+
+### Playbook 8: PostgreSQL startet unerwartet im Lesemodus (`HTTP 503`)
+
+- **Symptom:** Suche funktioniert, aber Downloads, Settings-Speichern oder
+  manuelle Syncs liefern `HTTP 503` („Maintenance: writes disabled“).
+- **Ursache:** PostgreSQL startet aus Sicherheitsgründen standardmäßig mit
+  `PINGUFUNK_WRITES_ENABLED=0`.
+- **Behebung:** Nachdem Schema, `/api/health?mode=ready` und Datenbestand
+  geprüft sind, `PINGUFUNK_WRITES_ENABLED=1` explizit in der Umgebung setzen
+  und Pingufunk neu starten.
+
+### Playbook 9: Start bricht ab mit `Database configuration unavailable`
+
+- **Symptom:** Container beendet sich unmittelbar beim Start mit
+  `ERROR: Database configuration unavailable` (ohne die URL zu drucken).
+- **Ursache:** Eine der Fail-Closed-Prüfungen in `scripts/database-config.mjs`
+  hat ausgelöst:
+  - `DATABASE_URL` **und** `DATABASE_URL_FILE` sind gleichzeitig gesetzt
+    (im PostgreSQL-Overlay `DATABASE_URL: !reset null` prüfen!).
+  - `DATABASE_URL_FILE` ist ein Symlink, leer, relativ oder unlesbar.
+  - `DATABASE_PROVIDER` widerspricht dem URL-Protokoll.
+  - Ungültige PG-Query-Parameter (z. B. `pgbouncer=true`,
+    `sslmode=verify-full`, `connection_limit > 20`).
+- **Behebung:** Konfiguration gemäß [database.md](database.md) korrigieren und
+  Container neu starten.

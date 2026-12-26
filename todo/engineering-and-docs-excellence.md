@@ -1687,7 +1687,7 @@ dauerhaft abgesichert.
     - Gates: `./scripts/pf check`,
       `./scripts/pf test --suite ci.workflows --strict`.
 
-- [ ] **E6.2 — 10/10 Betriebsdokumentation (`docs/operations/`).**
+- [x] **E6.2 — 10/10 Betriebsdokumentation (`docs/operations/`).**
 
   - **Abhängigkeit:** `E1.1` (Katalog-Indizes & Store-Parität), `E1.3`
     (`LOG_LEVEL`/`LOG_FORMAT`), `E1.5` (HTTP-Security-Header), `E3.1`
