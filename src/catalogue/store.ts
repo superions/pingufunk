@@ -1,6 +1,6 @@
 import path from "node:path";
 import { databaseProvider } from "@/lib/db";
-import { getDatabaseIdentity } from "@/lib/database-identity";
+import { getDatabaseCacheScope } from "@/lib/database-identity";
 import { getCatalogueSqlitePath } from "@/lib/env";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
@@ -26,7 +26,7 @@ export function resolveSqliteCataloguePath(): string {
 
 export function getCatalogueStore(): CatalogueStore {
   const sqlitePath = databaseProvider === "postgresql" ? null : resolveSqliteCataloguePath();
-  const key = `${databaseProvider}:${getDatabaseIdentity() ?? ""}:${sqlitePath ?? ""}`;
+  const key = `${databaseProvider}:${getDatabaseCacheScope()}:${sqlitePath ?? ""}`;
   if (storeState.activeStore && storeState.storeKey === key) return storeState.activeStore;
   if (storeState.activeStore) {
     void storeState.activeStore.close().catch(() => {});

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getIndexerBaseUrl } from "@/lib/indexer-url";
 import { cacheContextEpoch } from "@/lib/cache";
-import { getDatabaseIdentity } from "@/lib/database-identity";
+import { getDatabaseCacheScope } from "@/lib/database-identity";
 import { getConfiguredLanguagePolicy, getCredentialSetting, getSetting } from "@/lib/settings";
 import { isWritableSettingKey } from "@/lib/settings-schema";
 import { isCredentialSettingKey } from "@/lib/settings-redaction";
@@ -77,7 +77,7 @@ export async function searchCacheContext(): Promise<string> {
     .update(
       JSON.stringify([
         cacheContextEpoch(),
-        getDatabaseIdentity(),
+        getDatabaseCacheScope(),
         getIndexerBaseUrl(),
         values,
         await youtubeSearchContext(),

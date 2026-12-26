@@ -6,7 +6,7 @@ import { z } from "zod";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
-import { getDatabaseIdentity } from "@/lib/database-identity";
+import { getDatabaseCacheScope } from "@/lib/database-identity";
 import { getRulesetsUrl } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
 import { createProcessSingleton } from "@/lib/process-singleton";
@@ -35,9 +35,9 @@ interface RulesetsGlobalState {
  * so disposable test databases auto-reset without clearing on `clearMetadataCaches()`.
  */
 function getRulesetsState(): RulesetsGlobalState {
-  const currentDbIdentity = getDatabaseIdentity();
+  const currentDbScope = getDatabaseCacheScope();
   const state = createProcessSingleton<RulesetsGlobalState>("matching.rulesets", () => ({
-    loadedDatabaseIdentity: currentDbIdentity,
+    loadedDatabaseIdentity: currentDbScope,
     rulesetsByTopic: new Map(),
     generatedRulesetsByTopic: new Map(),
     lastFetchTime: 0,
@@ -45,8 +45,8 @@ function getRulesetsState(): RulesetsGlobalState {
     loading: null,
     initPromise: null,
   }));
-  if (state.loadedDatabaseIdentity !== currentDbIdentity) {
-    state.loadedDatabaseIdentity = currentDbIdentity;
+  if (state.loadedDatabaseIdentity !== currentDbScope) {
+    state.loadedDatabaseIdentity = currentDbScope;
     state.rulesetsByTopic = new Map();
     state.generatedRulesetsByTopic = new Map();
     state.lastFetchTime = 0;

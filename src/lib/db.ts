@@ -3,7 +3,7 @@ import { assertWritesEnabled } from "@/lib/write-gate";
 import { logger } from "@/lib/logger";
 import { resolveDatabaseConfig } from "../../scripts/database-config.mjs";
 import { createPostgresqlClient, createSqliteClient } from "../../scripts/create-prisma-client.mjs";
-import { hashDatabaseConfig } from "@/lib/database-identity";
+import { bumpDatabaseRuntimeGeneration, hashDatabaseConfig } from "@/lib/database-identity";
 
 function configuration() {
   try {
@@ -108,11 +108,17 @@ const identity = hashDatabaseConfig(config);
 if (globalForPrisma.prisma && globalForPrisma.prismaIdentity !== identity)
   throw new Error("Database configuration changed; restart the application");
 
+const createdFreshClient = !globalForPrisma.prisma;
 export const prisma = globalForPrisma.prisma ?? createClient();
 
 if (process.env.NODE_ENV !== "production") {
   globalForPrisma.prisma = prisma;
   globalForPrisma.prismaIdentity = identity;
+  if (createdFreshClient) {
+    // Invalidate DB-backed process singletons when a test resets `globalThis.prisma`
+    // and re-imports `@/lib/db` against the same PostgreSQL schema URL.
+    bumpDatabaseRuntimeGeneration();
+  }
 }
 
 /** Provider-specific size queries stay out of the shared route contract. */

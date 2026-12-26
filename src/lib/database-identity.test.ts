@@ -2,7 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { getDatabaseIdentity } from "./database-identity";
+import {
+  bumpDatabaseRuntimeGeneration,
+  getDatabaseCacheScope,
+  getDatabaseIdentity,
+  getDatabaseRuntimeGeneration,
+} from "./database-identity";
 
 const tempDirs: string[] = [];
 
@@ -44,4 +49,22 @@ it("returns null fail-safe on conflicting or unreadable database configuration w
   vi.stubEnv("DATABASE_URL", "file:./one.sqlite");
   vi.stubEnv("DATABASE_URL_FILE", "/nonexistent/secret-file");
   expect(getDatabaseIdentity()).toBeNull();
+});
+
+it("advances getDatabaseCacheScope on Prisma runtime generation bump while keeping getDatabaseIdentity stable", () => {
+  vi.stubEnv("DATABASE_PROVIDER", undefined);
+  vi.stubEnv("DATABASE_URL_FILE", undefined);
+  vi.stubEnv("DATABASE_URL", "file:./same-schema.sqlite");
+
+  const identityBefore = getDatabaseIdentity();
+  const genBefore = getDatabaseRuntimeGeneration();
+  const scopeBefore = getDatabaseCacheScope();
+
+  const genAfter = bumpDatabaseRuntimeGeneration();
+  const scopeAfter = getDatabaseCacheScope();
+
+  expect(genAfter).toBe(genBefore + 1);
+  expect(getDatabaseIdentity()).toBe(identityBefore);
+  expect(scopeAfter).not.toBe(scopeBefore);
+  expect(scopeAfter).toBe(`${identityBefore}:${genAfter}`);
 });

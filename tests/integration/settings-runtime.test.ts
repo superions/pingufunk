@@ -1726,4 +1726,73 @@ for (const provider of backends) {
     await prisma.generatedRuleset.deleteMany();
     await prisma.config.deleteMany();
   }, 45_000);
+
+  it(`invalidates settings process singleton when globalThis.prisma resets on the same ${provider} URL`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-singleton-reset-"));
+    let url = `file:${path.join(directory, "database.sqlite")}`;
+    if (provider === "postgresql") {
+      const target = new URL(pgUrl!);
+      target.searchParams.set("schema", "p12_settings");
+      url = target.href;
+    }
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30_000,
+      }).status
+    ).toBe(0);
+
+    // Cycle 1: populate the globalThis settings cache against this URL.
+    vi.resetModules();
+    let db = await import("@/lib/db");
+    disconnect = () => db.prisma.$disconnect();
+    let settings = await import("@/lib/settings");
+    await db.prisma.config.upsert({
+      where: { key: "download.path" },
+      create: { key: "download.path", value: "/synthetic-first" },
+      update: { value: "/synthetic-first" },
+    });
+    await db.prisma.config.upsert({
+      where: { key: "download.convertToMkv" },
+      create: { key: "download.convertToMkv", value: "false" },
+      update: { value: "false" },
+    });
+    expect(await settings.getSetting("download.path")).toBe("/synthetic-first");
+    expect(await settings.isMkvConversionEnabled()).toBe(false);
+
+    // Simulate a second integration test reusing the identical DATABASE_URL after
+    // resetting globalThis.prisma + vi.resetModules() without calling clearSettingsCache().
+    await db.prisma.$disconnect();
+    disconnect = undefined;
+    delete (globalThis as { prisma?: unknown }).prisma;
+    vi.resetModules();
+
+    db = await import("@/lib/db");
+    disconnect = () => db.prisma.$disconnect();
+    settings = await import("@/lib/settings");
+    try {
+      await db.prisma.config.upsert({
+        where: { key: "download.path" },
+        create: { key: "download.path", value: "/synthetic-second" },
+        update: { value: "/synthetic-second" },
+      });
+      await db.prisma.config.upsert({
+        where: { key: "download.convertToMkv" },
+        create: { key: "download.convertToMkv", value: "true" },
+        update: { value: "true" },
+      });
+
+      expect(await settings.getSetting("download.path")).toBe("/synthetic-second");
+      expect(await settings.isMkvConversionEnabled()).toBe(true);
+    } finally {
+      await db.prisma.config.deleteMany({
+        where: { key: { in: ["download.path", "download.convertToMkv"] } },
+      });
+    }
+  }, 30_000);
 }

@@ -1,7 +1,7 @@
 import { LRUCache } from "lru-cache";
 import { prisma } from "@/lib/db";
 import { createHash } from "node:crypto";
-import { getDatabaseIdentity } from "./database-identity";
+import { getDatabaseCacheScope } from "./database-identity";
 import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
@@ -81,7 +81,7 @@ interface CacheProcessState {
 }
 
 const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
-  databaseIdentity: getDatabaseIdentity(),
+  databaseIdentity: getDatabaseCacheScope(),
   extraClearHooks: new Set<() => void>(),
   cachedMetadataTTL: null,
   lastTTLFetch: 0,
@@ -96,11 +96,14 @@ const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
 }));
 
 function syncCacheDatabaseIdentity(): void {
-  const current = getDatabaseIdentity();
+  const current = getDatabaseCacheScope();
   if (cacheState.databaseIdentity !== current) {
     cacheState.databaseIdentity = current;
     cacheState.cachedMetadataTTL = null;
     cacheState.lastTTLFetch = 0;
+    cacheState.tvdbCache.clear();
+    cacheState.metadataMissCache.clear();
+    cacheState.rulesetsCache.clear();
   }
 }
 
@@ -190,7 +193,7 @@ export function cacheContextEpoch(): number {
 export function metadataCacheKey(source: string, identity: unknown, context: unknown): string {
   return createHash("sha256")
     .update(
-      JSON.stringify([cacheState.cacheEpoch, source, identity, getDatabaseIdentity(), context])
+      JSON.stringify([cacheState.cacheEpoch, source, identity, getDatabaseCacheScope(), context])
     )
     .digest("hex");
 }

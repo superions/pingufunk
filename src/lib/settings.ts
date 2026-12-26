@@ -17,7 +17,7 @@ import {
 } from "./settings-schema";
 import type { CredentialSettingKey } from "./settings-redaction";
 import { productSettingsContext } from "./product-settings-context";
-import { getDatabaseIdentity } from "./database-identity";
+import { getDatabaseCacheScope } from "./database-identity";
 import { createProcessSingleton } from "./process-singleton";
 
 interface SettingEntry {
@@ -30,15 +30,15 @@ const POSITIVE_TTL_MS = 60_000;
 const NEGATIVE_TTL_MS = 5_000;
 
 function getSettingsState() {
-  const currentDbIdentity = getDatabaseIdentity();
+  const currentDbScope = getDatabaseCacheScope();
   const state = createProcessSingleton("settings", () => ({
-    databaseIdentity: currentDbIdentity,
+    databaseIdentity: currentDbScope,
     settingsCache: new Map<string, SettingEntry>(),
     inFlight: new Map<string, Promise<string | null>>(),
     cacheEpoch: 0,
   }));
-  if (state.databaseIdentity !== currentDbIdentity) {
-    state.databaseIdentity = currentDbIdentity;
+  if (state.databaseIdentity !== currentDbScope) {
+    state.databaseIdentity = currentDbScope;
     state.cacheEpoch++;
     state.settingsCache.clear();
     state.inFlight.clear();
