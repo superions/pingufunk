@@ -125,8 +125,10 @@ if (/^\s*schedule:/m.test(integContent)) {
 
 // Causal contract checks for 3-tier scripts/ci-detect-scope.mjs
 for (const nonRuntime of [
-  "docs/ci-release.md",
+  "docs/development/testing-and-ci.md",
+  "docs/operations/database.md",
   "todo/release-hardening.md",
+  ".agents/WORKFLOW.md",
   ".agents/skills/pingufunk-test-gates/SKILL.md",
   "artwork/logo.svg",
   "README.md",
@@ -257,7 +259,7 @@ const failParent = async () => ({ ok: false, reason: "parent commit has no passi
 const docsScope = await detectCiScope({
   beforeSha: baseSha,
   headSha,
-  gitDiffImpl: () => ["docs/ci-release.md", "todo/release-hardening.md"],
+  gitDiffImpl: () => ["docs/development/testing-and-ci.md", "todo/release-hardening.md"],
   verifyParentRunImpl: passParent,
 });
 assert.deepEqual(
@@ -335,7 +337,7 @@ for (const files of [["todo/release-hardening.md"], ["src/app/settings/page.tsx"
 }
 
 for (const bad of [
-  { beforeSha: "0".repeat(40), headSha, gitDiffImpl: () => ["docs/ci-release.md"] },
+  { beforeSha: "0".repeat(40), headSha, gitDiffImpl: () => ["docs/development/testing-and-ci.md"] },
   { beforeSha: baseSha, headSha, gitDiffImpl: () => [] },
   {
     beforeSha: baseSha,

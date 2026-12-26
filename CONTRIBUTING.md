@@ -241,4 +241,7 @@ Beschreibe:
 
 ## Fragen?
 
-Bei Fragen erstelle gerne ein Issue mit dem Label "question" oder starte eine Discussion.
+Siehe auch den [Dokumentations-Hub](docs/README.md) (insbesondere das
+[Erweiterungs-Handbuch](docs/development/extending.md) und
+[Testing & CI](docs/development/testing-and-ci.md)). Bei Fragen erstelle gerne
+ein Issue mit dem Label "question" oder starte eine Discussion.

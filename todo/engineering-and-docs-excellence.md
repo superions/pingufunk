@@ -1796,7 +1796,7 @@ dauerhaft abgesichert.
       (`flowchart`/`sequenceDiagram`), keine internen TODO-IDs.
     - Gate: `./scripts/pf lint --format-only -- docs/README.md docs/development`.
 
-- [ ] **E6.4 — API-/Extension-/CI-Entwicklungsdoku, AI-Governance-Trennung & atomarer Pfad-/Skill-Cutover.**
+- [x] **E6.4 — API-/Extension-/CI-Entwicklungsdoku, AI-Governance-Trennung & atomarer Pfad-/Skill-Cutover.**
 
   - **Abhängigkeit:** `E5.3` (`unit-ui` & `quality.coverage`), `E6.2`, `E6.3`.
   - **Zielowner & betroffene Dateien:**

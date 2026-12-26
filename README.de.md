@@ -59,7 +59,7 @@ yarn install --immutable
 ./scripts/pf dev
 ```
 
-Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch, solange im Container kein Opt-in `PINGUFUNK_AUTO_MIGRATE=1` gesetzt ist; Migrationen werden ausdrücklich über `./scripts/pf db:migrate` (bzw. das One-Shot-Target `migrator`) ausgeführt. Details zu SQLite, PostgreSQL, Secret-Files und Migrations-Runbooks stehen in [Datenbank-Backends & Migrationen](docs/database.md).
+Normale App-Starts initialisieren oder migrieren keine Datenbank automatisch, solange im Container kein Opt-in `PINGUFUNK_AUTO_MIGRATE=1` gesetzt ist; Migrationen werden ausdrücklich über `./scripts/pf db:migrate` (bzw. das One-Shot-Target `migrator`) ausgeführt. Details zu SQLite, PostgreSQL, Secret-Files und Migrations-Runbooks stehen in [Datenbankbetrieb & Cutover](docs/operations/database.md).
 
 ### Wichtige Umgebungsvariablen
 
@@ -123,10 +123,9 @@ src/
 
 ## Dokumentation & Mitwirkung
 
-- [Architektur-Übersicht](docs/architecture.md)
-- [Datenbank-Backends & Migrationen](docs/database.md)
-- [Quellen, Sendermodule & Arr-Integration](docs/providers.md)
-- [CI & Release-Richtlinie](docs/ci-release.md)
+- [Dokumentations-Hub](docs/README.md)
+- **Betrieb:** [Deployment](docs/operations/deployment.md) · [Konfiguration](docs/operations/configuration.md) · [Reverse Proxy & SSE](docs/operations/reverse-proxy.md) · [Datenbank & Cutover](docs/operations/database.md) · [Troubleshooting](docs/operations/troubleshooting.md)
+- **Entwicklung:** [Architektur](docs/development/architecture.md) · [Sendermodule & Arr](docs/development/providers.md) · [API-Referenz](docs/development/api-reference.md) · [Erweiterungs-Handbuch](docs/development/extending.md) · [Testing & CI](docs/development/testing-and-ci.md) · [ADRs](docs/development/decisions.md)
 - [Sicherheitsrichtlinie](SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Marke & Artwork](artwork/README.md)

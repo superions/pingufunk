@@ -14,9 +14,9 @@ Read the active executable phased contract under `todo/`
 `todo/systematic-matching-and-enrichment.md`, `todo/operational-excellence.md`,
 `todo/architecture-overhaul.md`, `todo/release-hardening.md`,
 `todo/product-evolution.md`, `todo/feature-expansion.md`) and
-the five core reference documents under `docs/` (`docs/architecture.md`,
-`docs/database.md`, `docs/ci-release.md`, `docs/providers.md`,
-`docs/agent-workflow.md`) before changing the relevant behavior. When comparing
+the relevant reference documents under `docs/` ([docs/README.md](docs/README.md),
+`docs/operations/*`, `docs/development/*`) plus `.agents/WORKFLOW.md` before
+changing the relevant behavior. When comparing
 upstream behavior or considering a particular fix, verify the referenced
 revision rather than assuming that a historical defect or feature difference
 still exists.
@@ -160,9 +160,10 @@ request determines scope; a plan or skill never supplies deployment permission.
 - For nontrivial changes review inline contracts, units, ordering, cancellation,
   cache invalidation and persistence invariants. Keep useful English comments;
   remove stale rationale rather than narrating obvious code or inventing history.
-- Put maintained references and runbooks in the five core documents under
-  `docs/`. The active executable phased contract lives under `todo/`
-  (`todo/engineering-and-docs-excellence.md`).
+- Put maintained operational runbooks under `docs/operations/` and development
+  references under `docs/development/` (indexed in [docs/README.md](docs/README.md)),
+  and keep agent governance under `.agents/WORKFLOW.md`. The active executable
+  phased contract lives under `todo/` (`todo/engineering-and-docs-excellence.md`).
   Do not add duplicate TODO indexes, ledgers or done archives without a need.
 
 ## Repository skills
@@ -182,7 +183,7 @@ they do not depend on Myoxus scripts, hosts or a global skill installation.
 | PostgreSQL implementation, migration rehearsal or authorized cutover | [pingufunk-postgresql-migration](.agents/skills/pingufunk-postgresql-migration/SKILL.md)     |
 | Approved plans/raw findings into executable phased TODOs             | [pingufunk-agentic-todo-authoring](.agents/skills/pingufunk-agentic-todo-authoring/SKILL.md) |
 
-The adaptation rationale and exclusions are documented in
-[docs/agent-workflow.md](docs/agent-workflow.md). Subagent delegation is
+The agent workflow and skill conventions are documented in
+[.agents/WORKFLOW.md](.agents/WORKFLOW.md). Subagent delegation is
 explicitly permitted whenever parallel research, isolated implementation, or
 independent verification helps complete the task efficiently and cleanly.

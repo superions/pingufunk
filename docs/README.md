@@ -19,11 +19,14 @@ Für Betreiber, Self-Hoster und Produktions-Rollouts:
 
 Für Entwickler, Reviewer und Maintainer:
 
-| Dokument                                                 | Inhalt                                                                            |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| [Architektur & Invarianten](development/architecture.md) | 4-Säulen-DAG (4 Mermaid-Diagramme), Domänen-Glossar, Invarianten und Stack        |
-| [Sendermodule & Arr-Vertrag](development/providers.md)   | Alle 7 Sendermodule, deklarative Capabilities, `SourceEnrichment`, Arr v3, Canary |
-| [Architektur-Entscheidungen](development/decisions.md)   | 7 kompakte ADRs (Single-Replica, Dual-Backend, Katalog, Sprachpolitik, Tooling)   |
+| Dokument                                                 | Inhalt                                                                                  |
+| -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [Architektur & Invarianten](development/architecture.md) | 4-Säulen-DAG (4 Mermaid-Diagramme), Domänen-Glossar, Invarianten und Stack              |
+| [Sendermodule & Arr-Vertrag](development/providers.md)   | Alle 7 Sendermodule, deklarative Capabilities, `SourceEnrichment`, Arr v3, Canary       |
+| [HTTP-API-Referenz](development/api-reference.md)        | Alle 32 `/api/**`-Endpunkte inkl. Auth-, CSRF- und Write-Gate-Matrix                    |
+| [Erweiterungs-Handbuch](development/extending.md)        | 5 Rezepte: Sendermodul, Dual-Backend-Migration, Setting, Transport, Test-Matrix         |
+| [Testing, CI & Releases](development/testing-and-ci.md)  | 5 Vitest-5-Projekte, V8-Coverage, 3-Stufen-Forgejo-CI, GitHub-Export, GHCR & `scripts/` |
+| [Architektur-Entscheidungen](development/decisions.md)   | 7 kompakte ADRs (Single-Replica, Dual-Backend, Katalog, Sprachpolitik, Tooling)         |
 
 ## Weitere Einstiegspunkte im Repository
 
@@ -32,3 +35,4 @@ Für Entwickler, Reviewer und Maintainer:
 - [Sicherheitsrichtlinie (Security)](../SECURITY.md)
 - [Changelog](../CHANGELOG.md)
 - [Marke & Artwork](../artwork/README.md)
+- [Agenten-Workflow & Skills](../.agents/WORKFLOW.md)

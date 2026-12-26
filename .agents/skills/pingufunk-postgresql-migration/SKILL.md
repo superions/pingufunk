@@ -6,9 +6,9 @@ description: Plan, implement or rehearse Pingufunk's optional SQLite-to-PostgreS
 # Pingufunk PostgreSQL-Migration
 
 PostgreSQL ist eine explizit wählbare Option; SQLite bleibt unterstützt. Lies AGENTS.md und
-vollständig die [Datenbank-Fachreferenz](../../../docs/database.md)
-und den betroffenen Vertrag in den
-[Phasen-TODOs](../../../todo/architecture-overhaul.md) vor der entsprechenden Arbeit.
+vollständig die [Datenbank-Fachreferenz](../../../docs/operations/database.md)
+sowie das [Erweiterungs-Handbuch (Dual-Backend-Migration)](../../../docs/development/extending.md)
+und den aktiven Vertrag unter `todo/` vor der entsprechenden Arbeit.
 Planen/implementieren erlaubt keine Daten-
 migration oder Dienständerung an einer bestehenden Installation.
 

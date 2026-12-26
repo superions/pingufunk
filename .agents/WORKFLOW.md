@@ -1,0 +1,54 @@
+# Agenten-Workflow & Projekt-Skills
+
+Die Repository-[AGENTS.md](../AGENTS.md) ist der verbindliche Einstieg für
+KI-Agenten. Wiederverwendbare Arbeitsabläufe liegen projektlokal unter
+`.agents/skills/` und sind gezielt auf Pingufunk zugeschnitten.
+
+---
+
+## 1. Übernommene Arbeitsprinzipien
+
+- Klare Code-Ownership innerhalb der 4-Säulen-Architektur, serverseitige
+  Autorität für Identität, Sprache, Secrets und Persistenz.
+- Geschützte persistierte Verträge, getrennte append-only Migrationsketten für
+  SQLite und PostgreSQL 18 ohne stilles Fallback.
+- Isolierte, kausale Tests mit echtem Fehlersignal (alle Ratchet-Zähler auf `0`),
+  ehrliche Evidenzwiederverwendung und Verifikation des tatsächlich gebauten
+  bzw. ausgelieferten Bundles.
+- Desktop-only UI-Prüfung, prägnante englische Inline-Verträge, sichere
+  Prozessgruppen-Behandlung und regelmäßige kohärente Git-Checkpoints direkt
+  auf `origin/main` (Ausnahme-Branches nur bei ausdrücklichem Bedarf).
+- Genehmigte Planverträge unter `todo/` werden im Implementierungsmodus nicht
+  still abgeschwächt; operative Rollouts bleiben stets separat freigabepflichtig.
+
+### Referenz-Dokumentation
+
+- **Dokumentations-Hub:** [docs/README.md](../docs/README.md)
+- **Betriebsdokumentation:** [docs/operations/](../docs/operations/deployment.md)
+  (Deployment, Konfiguration, Reverse Proxy, [Datenbankbetrieb](../docs/operations/database.md), Troubleshooting)
+- **Entwicklungsdokumentation:** [Architektur](../docs/development/architecture.md),
+  [Sendermodule](../docs/development/providers.md),
+  [API-Referenz](../docs/development/api-reference.md),
+  [Erweiterungs-Handbuch](../docs/development/extending.md),
+  [Testing & CI](../docs/development/testing-and-ci.md),
+  [ADRs](../docs/development/decisions.md)
+
+---
+
+## 2. Projektlokale Skills (`.agents/skills/`)
+
+| Skill                                                                                | Zuständigkeit                                                                                                      |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| [pingufunk-test-gates](skills/pingufunk-test-gates/SKILL.md)                         | `./scripts/pf`, `test-matrix/`, Yarn 4.19, Vitest 5 (inkl. `unit-ui`), Oxlint + `oxlint-tsgolint`, TS 7, Next 16.5 |
+| [pingufunk-dev-runtime](skills/pingufunk-dev-runtime/SKILL.md)                       | Next-/Container-/Servarr-Diagnose, `./scripts/pf preflight`, hängende Prozesse, stale Bundles                      |
+| [pingufunk-visual-qa](skills/pingufunk-visual-qa/SKILL.md)                           | Desktop-only UI-Verifikation gegen laufendes Bundle, Matched-Screenshots, Console-Prüfung & Cleanup                |
+| [pingufunk-dependency-review](skills/pingufunk-dependency-review/SKILL.md)           | Dependency-Audits, `yarn.lock`, Prisma 7, Next 16.5, native Medienwerkzeuge und `./scripts/pf audit`               |
+| [pingufunk-container-release](skills/pingufunk-container-release/SKILL.md)           | Forgejo-CI, öffentlicher GitHub-Export und geprüfte OCI-/GHCR-Releases                                             |
+| [pingufunk-inline-doc](skills/pingufunk-inline-doc/SKILL.md)                         | Prägnante englische Inline-Verträge in TypeScript/TSX, Shell und SQL                                               |
+| [pingufunk-postgresql-migration](skills/pingufunk-postgresql-migration/SKILL.md)     | Semantische Preserve/Normalize/Reject-Matrix für SQLite→PostgreSQL, Prisma-7-Adapter, Sequenzen & Rollback         |
+| [pingufunk-agentic-todo-authoring](skills/pingufunk-agentic-todo-authoring/SKILL.md) | Codeverankerte deutsche Phasenverträge unter `todo/` ohne Metaindizes oder Done-Archive                            |
+
+Alle acht Skills sind eigenständig, portabel und enthalten keine privaten
+Hosts, Zugangsdaten oder fremden Wrapper. Subagent-Delegation (parallele
+Recherche, isolierte Implementierung, unabhängige Verifikation) ist ausdrücklich
+erlaubt.

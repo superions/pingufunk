@@ -30,8 +30,8 @@ assert.equal(matrix.domainManifests.length, 8, "Expected exactly 8 domain manife
 
 // 2. Doc-Only-Boundary: documentation edits must select 0 product suites
 for (const docFile of [
-  "docs/architecture.md",
-  "docs/database.md",
+  "docs/development/architecture.md",
+  "docs/operations/database.md",
   "todo/feature-expansion.md",
   "todo/architecture-overhaul.md",
   "todo/release-hardening.md",

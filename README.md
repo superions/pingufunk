@@ -59,7 +59,7 @@ yarn install --immutable
 ./scripts/pf dev
 ```
 
-Normal application startups never initialize or migrate databases unless opt-in `PINGUFUNK_AUTO_MIGRATE=1` is set in the container; run migrations explicitly via `./scripts/pf db:migrate` (or the one-shot `migrator` container target). See [Database Backends & Migrations (DE)](docs/database.md) for SQLite and PostgreSQL setup, secret-file configuration, and migration runbooks.
+Normal application startups never initialize or migrate databases unless opt-in `PINGUFUNK_AUTO_MIGRATE=1` is set in the container; run migrations explicitly via `./scripts/pf db:migrate` (or the one-shot `migrator` container target). See [Database Operations & Migrations (DE)](docs/operations/database.md) for SQLite and PostgreSQL setup, secret-file configuration, and migration runbooks.
 
 ### Key Environment Variables
 
@@ -123,10 +123,9 @@ src/
 
 ## Documentation & Contributing
 
-- [Architecture Overview (DE)](docs/architecture.md)
-- [Database Backends & Migrations (DE)](docs/database.md)
-- [Sources, Broadcaster Modules & Arr Integration (DE)](docs/providers.md)
-- [CI & Release Policy (DE)](docs/ci-release.md)
+- [Documentation Hub (DE)](docs/README.md)
+- **Operations (DE):** [Deployment](docs/operations/deployment.md) · [Configuration](docs/operations/configuration.md) · [Reverse Proxy & SSE](docs/operations/reverse-proxy.md) · [Database & Migrations](docs/operations/database.md) · [Troubleshooting](docs/operations/troubleshooting.md)
+- **Development (DE):** [Architecture](docs/development/architecture.md) · [Providers & Arr](docs/development/providers.md) · [API Reference](docs/development/api-reference.md) · [Extending](docs/development/extending.md) · [Testing & CI](docs/development/testing-and-ci.md) · [Decisions (ADRs)](docs/development/decisions.md)
 - [Security Policy (DE)](SECURITY.md)
 - [Changelog (DE)](CHANGELOG.md)
 - [Brand & Artwork (DE)](artwork/README.md)
