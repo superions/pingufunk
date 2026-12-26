@@ -33,8 +33,14 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       reporter: ["text", "html"],
-      include: ["src/lib/**"],
-      exclude: ["**/*.test.ts"],
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["**/*.test.{ts,tsx}", "src/components/ui/**", "src/types/**", "src/app/layout.tsx"],
+      thresholds: {
+        statements: 67,
+        branches: 59,
+        functions: 65,
+        lines: 70,
+      },
     },
     projects: [
       {

@@ -1560,7 +1560,7 @@ automatisierte UI-/Hook-Tests (`unit-ui`) und V8-Coverage über ganz `src/`.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E5.3 — Vollständige `src/`-V8-Coverage & Non-Regression-Thresholds.**
+- [x] **E5.3 — Vollständige `src/`-V8-Coverage & Non-Regression-Thresholds.**
 
   - **Abhängigkeit:** `E1.1`, `E3.3`, `E4.3`, `E4.4`, `E5.1`, `E5.2` (alle
     refaktorierten `src/`-Dateien sowie API-/Unit-/UI-Tests liegen vor).

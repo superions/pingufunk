@@ -20,7 +20,7 @@
     "test": "node scripts/pf.mjs test",
     "test:pg": "bash scripts/test/run-postgresql-suite.sh",
     "test:watch": "node scripts/pf.mjs vitest",
-    "test:coverage": "node scripts/pf.mjs vitest run --project unit-shared --project unit-isolated --project integration-sqlite --coverage",
+    "test:coverage": "node scripts/pf.mjs vitest run --project unit-shared --project unit-isolated --project unit-ui --project integration-sqlite --coverage",
     "vitest": "node scripts/pf.mjs vitest",
     "preinstall": "node -e \"const major=Number(process.versions.node.split('.')[0]); if (!process.env.PINGUFUNK_IGNORE_NODE_VERSION && major !== 26) { console.error('Pingufunk requires Node >=26.0.0 <27.0.0; current ' + process.version + '. Install Node 26 LTS or set PINGUFUNK_IGNORE_NODE_VERSION=1 only for emergency lockfile maintenance.'); process.exit(1); }\"",
     "postinstall": "node scripts/generate-database-clients.mjs",

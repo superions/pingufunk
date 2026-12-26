@@ -184,6 +184,22 @@
         "workers.sqlite",
         "database.sqlite"
       ]
+    },
+    {
+      "id": "quality.coverage",
+      "tier": "integration",
+      "tier_default": false,
+      "replacement_notes": "On-demand/nightly V8 coverage check across src/; excluded from --tier integration default to avoid V8 instrumentation overhead in routine runs.",
+      "owner_domain": "quality",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated --project unit-ui --project integration-sqlite --coverage",
+      "cwd": ".",
+      "blocking_mode": "blocking",
+      "default_gate": false,
+      "default_inclusion_reason": "Verifies full src/ V8 line/branch/function/statement non-regression coverage thresholds across unit, UI, and SQLite suites.",
+      "required_services": [],
+      "timeout_seconds": 240,
+      "execution_class": "cpu-bounded",
+      "cleanup_isolation_rule": "Runs unit, UI, and disposable mkdtemp SQLite integration specs with V8 coverage reporting."
     }
   ],
   "path_rules": [

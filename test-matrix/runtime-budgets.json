@@ -140,6 +140,14 @@
       "strict_budget_ms": 60000,
       "cost_center": "next-16.5-react-compiler",
       "decision": "cpu-bounded production build (6.2s cold / 2.3s warm)"
+    },
+    {
+      "suite_id": "quality.coverage",
+      "baseline_ms": 25000,
+      "warn_budget_ms": 60000,
+      "strict_budget_ms": 120000,
+      "cost_center": "vitest-5-v8-coverage-src",
+      "decision": "on-demand/nightly V8 coverage threshold check across all src/ pillars"
     }
   ]
 }
