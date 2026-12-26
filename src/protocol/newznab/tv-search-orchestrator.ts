@@ -2,12 +2,11 @@ import { LRUCache } from "lru-cache";
 import { cacheContextEpoch } from "@/lib/cache";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
-import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { getConfiguredLanguagePolicy, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { logger } from "@/lib/logger";
 import { configuredSetting } from "@/lib/settings-schema";
 import { classifyLanguageEdition } from "@/lib/language-editions";
 import {
-  getConfiguredLanguagePolicy,
   queryContent,
   queryContentWindow,
   type ContentSearchWindow,
@@ -32,20 +31,20 @@ import {
   convertItemsToRss,
   serializeRss,
   getEmptyRssResult,
-} from "@/protocol/newznab";
+} from "./index";
 import { tvSearchQueries, verifiedRuleTopics } from "@/matching/tv-search-terms";
 import { listArrSeriesSnapshots } from "@/inventory/store";
 import type { ApiResultItem, TvdbData, NewznabItem, TvSearchContext } from "@/types";
 import {
   queryTvSearchCandidates,
   resolveArteCatalogueCandidates,
-} from "@/matching/tv-search-candidates";
+} from "@/orchestration/tv-search-candidates";
 import {
   getQualityPreference,
   isHlsEnabled,
   dedupeNewznabItems,
   assembleTvReleases,
-} from "@/matching/mediathek-release";
+} from "./mediathek-release";
 
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
 const TV_SEARCH_SNAPSHOT_TTL_MS = 60_000;
@@ -209,7 +208,8 @@ export async function fetchSearchResultsById(
     hlsEnabled,
     context.tvdbId,
     requestBudget,
-    ruleTopics
+    ruleTopics,
+    queryContent
   );
   logger.info("Mediathek", `Matched episodes after ruleset filtering: ${matchedEpisodes.length}`);
 
@@ -342,7 +342,9 @@ export async function fetchSearchResultsByString(
     undefined,
     hlsEnabled,
     context.tvdbId,
-    budget
+    budget,
+    [],
+    queryContent
   );
   const matchedDesiredEpisodes = applyDesiredEpisodeFilter(matchedEpisodes, null, context);
   const newznabItems = await assembleTvReleases(

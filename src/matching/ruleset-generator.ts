@@ -1,9 +1,10 @@
 import { prisma } from "@/lib/db";
 import { logger } from "@/lib/logger";
+import { queryMediathekView } from "@/lib/mediathek-client";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
-import { queryContent } from "@/orchestration/content-search";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { Ruleset, TvdbData, ApiResultItem } from "@/types";
+import type { ContentSearchFn } from "@/types/provider";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 
 // Common German show name patterns in MediathekView
@@ -33,9 +34,10 @@ const ABSOLUTE_EPISODE_PATTERNS = [
  */
 async function searchMediathekApi(
   query: string,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  searchContent: ContentSearchFn = queryMediathekView
 ): Promise<ApiResultItem[]> {
-  const results = await queryContent([{ fields: ["topic"], query }], 50, {
+  const results = await searchContent([{ fields: ["topic"], query }], 50, {
     sortBy: "timestamp",
     future: false,
     requestBudget: budget,
@@ -460,7 +462,8 @@ function convertToRuleset(dbRuleset: {
 export async function generateRulesetForShow(
   tvdbId: number,
   showInfo: TvdbData,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  searchContent?: ContentSearchFn
 ): Promise<Ruleset | null> {
   if (!Number.isSafeInteger(tvdbId) || tvdbId < 1 || showInfo.id !== tvdbId) return null;
   logger.info(
@@ -488,14 +491,14 @@ export async function generateRulesetForShow(
   const searchQuery = showInfo.germanName || showInfo.name;
   logger.info("RulesetGenerator", `Searching MediathekView for: "${searchQuery}"`);
 
-  const results = await searchMediathekApi(searchQuery, budget);
+  const results = await searchMediathekApi(searchQuery, budget, searchContent);
   logger.info("RulesetGenerator", `MediathekView returned ${results.length} results`);
 
   if (results.length === 0) {
     // Try English name if German search failed
     if (showInfo.germanName && showInfo.name !== showInfo.germanName) {
       logger.info("RulesetGenerator", `Trying English name: "${showInfo.name}"`);
-      const englishResults = await searchMediathekApi(showInfo.name, budget);
+      const englishResults = await searchMediathekApi(showInfo.name, budget, searchContent);
       if (englishResults.length > 0) {
         return generateRulesetFromResults(tvdbId, showInfo, englishResults);
       }

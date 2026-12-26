@@ -6,7 +6,7 @@ import {
   registerCacheClearHook,
 } from "@/lib/cache";
 import { createProcessSingleton } from "@/lib/process-singleton";
-import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { getConfiguredLanguagePolicy, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import {
@@ -23,7 +23,6 @@ import { getRulesetContext } from "@/matching/rulesets";
 import {
   queryContent,
   searchCacheContext,
-  getConfiguredLanguagePolicy,
   RSS_SOURCE_WINDOW_ATTEMPTS,
 } from "@/orchestration/content-search";
 import { arteVideoId } from "@/sources/arte";

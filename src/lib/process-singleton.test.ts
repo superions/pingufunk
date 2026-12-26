@@ -41,7 +41,7 @@ it("shares runtime registered secrets through the process-wide logger singleton"
 });
 
 it("clears sonarr-rss LRU caches via registerCacheClearHook when clearMetadataCaches runs", async () => {
-  await import("@/matching/sonarr-rss");
+  await import("@/orchestration/sonarr-rss");
 
   const rssState = (globalThis as Record<PropertyKey, unknown>)[
     Symbol.for("pingufunk.singleton.matching.sonarrRss.v1")

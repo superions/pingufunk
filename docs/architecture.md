@@ -67,15 +67,21 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
      Jahresbelegen.
    - Die historische Schatten-Schicht `src/services/` ist vollständig aufgelöst;
      `scripts/tooling/verify-architecture-boundaries.mjs` (`architecture.guard` in
-     `./scripts/pf check` und CI) erzwingt vollständige gerichtete Schicht- und
-     Säulengrenzen zusammen mit Knip 6 (`code.dead-code`):
-     `types` und `lib` importieren nur `lib`/`types` (reine Quellen-Medienverträge
-     in `src/types/source-media.ts`, Prozessgruppen-Steuerung in
-     `src/lib/owned-process.ts`), `catalogue` hat keine `server`-Ausnahmen,
-     `sources` erlaubt als einzige `server`-Ausnahme `server/ytdlp-binary`,
-     `orchestration` bleibt zyklenfrei gegenüber `server`/`protocol`/`downloads`/`app`
-     (Demand-Enrichment-Kopplung über `src/lib/demand-enrichment-hook.ts`), und
-     `downloads` importiert niemals `protocol` oder `app`.
+     `./scripts/pf check` und CI) erzwingt vollständige positive `ALLOWED_TARGETS`
+     für alle 15 Nicht-`app`-Schichten (`types`, `lib`, `metadata`, `catalogue`,
+     `inventory`, `sources`, `matching`, `orchestration`, `transports`, `server`,
+     `downloads`, `protocol`, `contexts`, `hooks`, `components`) bei **0**
+     `ALLOWED_EXACT_PATHS`-Ausnahmen sowie deterministische Layer- und
+     Datei-DFS-Zyklenfreiheit zusammen mit Knip 6 (`code.dead-code`):
+     `types` importiert nur `types`, `lib` nur `types`/`lib`, `sources` und
+     `transports` haben keine `server`-Importe mehr (`ytdlp-binary` liegt in
+     `src/lib/`, `ffmpeg`/`download-transfer` in `src/transports/`),
+     `matching` bleibt rein fachlich oberhalb von `sources`/`catalogue`/`inventory`
+     (0 `orchestration`/`protocol`-Imports), `orchestration` koordiniert Suche,
+     `sonarr-rss`, `tv-search-candidates` und zyklenfreie `availability*`-Module
+     ohne `protocol`/`server`-Importe, `downloads` importiert niemals `protocol`,
+     und die 5 Newznab-Orchestrierer sitzen im obersten Fachlayer
+     `src/protocol/newznab/`.
    - Vollständiges Newznab-/RSS- & SABnzbd-Interface:
      - Kanonische Newznab-Kategorie-Taxonomie (`1000`–`8000` in
        `src/lib/newznab-taxonomy.ts`) als alleinige `<caps>`- und

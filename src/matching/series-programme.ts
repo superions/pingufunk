@@ -17,6 +17,7 @@ import { arteVideoId } from "@/sources/arte";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { type ApiResultItem, type MatchedEpisodeInfo, type TvdbData } from "@/types";
+import type { ContentSearchFn } from "@/types/provider";
 import { normalizeMatchText } from "./title-normalize";
 
 export const compactWhitespace = (value: string) =>
@@ -239,6 +240,7 @@ export function matchBoundSourceEpisode(
 export async function revalidateMediathekProgramme(
   url: string,
   spec: JobSpec,
+  searchContent: ContentSearchFn,
   budget = new HttpRequestBudget(4),
   signal?: AbortSignal
 ): Promise<ApiResultItem> {
@@ -248,8 +250,7 @@ export async function revalidateMediathekProgramme(
     throw new Error("Programme rendition changed");
   }
   signal?.throwIfAborted();
-  const { queryContent } = await import("@/orchestration/content-search");
-  const rows = await queryContent(
+  const rows = await searchContent(
     [
       { fields: ["topic"], query: binding.topic },
       { fields: ["title"], query: binding.source.title },
@@ -276,11 +277,12 @@ export async function revalidateMediathekProgramme(
 export async function validateMediathekProgrammeAdmission(
   url: string,
   spec: JobSpec,
+  searchContent: ContentSearchFn,
   budget = new HttpRequestBudget(32)
 ): Promise<void> {
   const binding = spec.programmeBinding;
   if (!binding) throw new Error("Invalid programme contract");
-  const item = await revalidateMediathekProgramme(url, spec, budget);
+  const item = await revalidateMediathekProgramme(url, spec, searchContent, budget);
   const { openSonarrSession, mergeSonarrShow } = await import("@/inventory/sonarr-provider");
   const session = await openSonarrSession();
   const fresh = session ? await session.show(binding.tvdbId, budget, true) : null;

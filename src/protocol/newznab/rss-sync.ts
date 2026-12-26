@@ -5,14 +5,14 @@ import { onInventorySynced } from "@/inventory/sync";
 import { getMinDurationSeconds } from "@/lib/settings";
 import { queryContent, RSS_SYNC_CANDIDATE_LIMIT } from "@/orchestration/content-search";
 import { getBaseSeriesForRss } from "@/metadata";
-import { getSonarrRssMatches } from "@/matching/sonarr-rss";
+import { getSonarrRssMatches } from "@/orchestration/sonarr-rss";
 import {
   matchMovieItems,
   movieSourceTitle,
   normalizeMovieTitle,
   applyRulesetFilters,
 } from "@/matching/pipeline";
-import { resolveArteCatalogueCandidates } from "@/matching/tv-search-candidates";
+import { resolveArteCatalogueCandidates } from "@/orchestration/tv-search-candidates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { ensureRulesetsLoaded } from "@/matching/rulesets";
 import { convertItemsToRss, serializeRss, getEmptyRssResult } from "@/protocol/newznab";
@@ -28,7 +28,7 @@ import {
   dedupeNewznabItems,
   assembleTvReleases,
   assembleRecentMovieReleases,
-} from "@/matching/mediathek-release";
+} from "./mediathek-release";
 
 const RSS_SNAPSHOT_TTL_MS = 60_000;
 const RSS_SNAPSHOT_MAX_ENTRIES = 16;
@@ -99,7 +99,9 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
     undefined,
     hlsEnabled,
     null,
-    budget
+    budget,
+    undefined,
+    queryContent
   );
 
   // Give optional Sonarr matching an isolated sub-budget that preserves enrichment headroom.

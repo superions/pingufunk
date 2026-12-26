@@ -4,11 +4,13 @@ import { NextRequest } from "next/server";
 import type { ApiResultItem, TvdbData, Ruleset } from "@/types";
 import { MatchingStrategy } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 
 const fixtures = vi.hoisted(() => ({ shows: new Map<number, TvdbData>(), rules: [] as Ruleset[] }));
 vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn(async (key: string) => (key === "download.quality" ? "720p" : null)),
   getMinDurationSeconds: vi.fn(async () => 300),
+  getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
 }));
 vi.mock("@/matching/rulesets", () => ({
   ensureRulesetsLoaded: vi.fn(async () => {}),
@@ -27,7 +29,7 @@ vi.mock("@/metadata", () => ({
   ),
 }));
 vi.mock("@/metadata/category", () => ({ getCategoriesForTopics: vi.fn(async () => new Map()) }));
-import { fetchSearchResultsById, fetchSearchResultsForRssSync } from "@/matching/mediathek";
+import { fetchSearchResultsById, fetchSearchResultsForRssSync } from "@/protocol/newznab/mediathek";
 import { GET as getNzb } from "@/app/api/newznab/fake_nzb_download/route";
 import { parseNzbContent } from "@/protocol/nzb-release";
 

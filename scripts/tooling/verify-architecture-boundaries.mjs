@@ -1,21 +1,14 @@
 #!/usr/bin/env node
 /**
- * Pingufunk 4-pillar & layer architecture boundary guard.
+ * Pingufunk 4-pillar & 15-layer directed acyclic architecture guard.
  *
  * Enforces:
  * 1. Zero files under `src/services/` (permanently dissolved).
- * 2. Directed layer/pillar import boundaries across `src/**\/*.{ts,tsx}`:
- *    - `types`         -> `types`
- *    - `lib`           -> `lib`, `types`
- *    - `metadata`      -> `lib`, `types`, `metadata`
- *    - `inventory`     -> `lib`, `types`, `metadata`, `inventory`
- *    - `catalogue`     -> `lib`, `types`, `catalogue`
- *    - `sources`       -> `lib`, `types`, `metadata`, `sources`
- *    - `transports`    -> `lib`, `types`, `sources`, `transports`
- *    - `server`        -> `lib`, `types`, `metadata`, `catalogue`, `inventory`, `sources`, `matching`, `orchestration`, `transports`, `server`
- *    - `orchestration` -> `lib`, `types`, `metadata`, `inventory`, `catalogue`, `sources`, `matching`, `orchestration`
- *    - `downloads`     -> `lib`, `types`, `inventory`, `matching`, `orchestration`, `server`, `downloads`
- *    - `matching` / `protocol` / `server` -> never `app`
+ * 2. Positive `ALLOWED_TARGETS` for all 15 non-`app` layers under `src/`:
+ *    `types`, `lib`, `metadata`, `catalogue`, `inventory`, `sources`,
+ *    `matching`, `orchestration`, `transports`, `server`, `downloads`,
+ *    `protocol`, `contexts`, `hooks`, `components` (0 `ALLOWED_EXACT_PATHS`).
+ * 3. Deterministic Layer-level and File-level DFS cycle detection across `src/`.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -34,15 +27,26 @@ const SRC_ROOT = path.join(ROOT, "src");
 
 const ALLOWED_TARGETS = {
   types: new Set(["types"]),
-  lib: new Set(["lib", "types"]),
-  metadata: new Set(["lib", "types", "metadata"]),
-  inventory: new Set(["lib", "types", "metadata", "inventory"]),
-  catalogue: new Set(["lib", "types", "catalogue"]),
-  sources: new Set(["lib", "types", "metadata", "sources"]),
-  transports: new Set(["lib", "types", "sources", "transports"]),
-  server: new Set([
-    "lib",
+  lib: new Set(["types", "lib"]),
+  metadata: new Set(["types", "lib", "metadata"]),
+  catalogue: new Set(["types", "lib", "catalogue"]),
+  inventory: new Set(["types", "lib", "metadata", "inventory"]),
+  sources: new Set(["types", "lib", "metadata", "sources"]),
+  matching: new Set(["types", "lib", "metadata", "catalogue", "inventory", "sources", "matching"]),
+  orchestration: new Set([
     "types",
+    "lib",
+    "metadata",
+    "catalogue",
+    "inventory",
+    "sources",
+    "matching",
+    "orchestration",
+  ]),
+  transports: new Set(["types", "lib", "sources", "transports"]),
+  server: new Set([
+    "types",
+    "lib",
     "metadata",
     "catalogue",
     "inventory",
@@ -52,43 +56,35 @@ const ALLOWED_TARGETS = {
     "transports",
     "server",
   ]),
-  orchestration: new Set([
-    "lib",
-    "types",
-    "metadata",
-    "inventory",
-    "catalogue",
-    "sources",
-    "matching",
-    "orchestration",
-  ]),
   downloads: new Set([
-    "lib",
     "types",
+    "lib",
     "inventory",
     "matching",
     "orchestration",
     "server",
     "downloads",
   ]),
+  protocol: new Set([
+    "types",
+    "lib",
+    "metadata",
+    "catalogue",
+    "inventory",
+    "sources",
+    "matching",
+    "orchestration",
+    "downloads",
+    "protocol",
+  ]),
+  contexts: new Set(["types", "lib", "contexts"]),
+  hooks: new Set(["types", "lib", "contexts", "hooks"]),
+  components: new Set(["types", "lib", "contexts", "hooks", "components"]),
 };
 
 const ALLOWED_EXACT_PATHS = {};
 
-const NO_APP_LAYERS = new Set([
-  "types",
-  "lib",
-  "metadata",
-  "inventory",
-  "catalogue",
-  "sources",
-  "transports",
-  "matching",
-  "protocol",
-  "downloads",
-  "orchestration",
-  "server",
-]);
+const NO_APP_LAYERS = new Set(Object.keys(ALLOWED_TARGETS));
 
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -116,6 +112,19 @@ function normalizeSpecToSrcRel(spec, fileRelFromSrc) {
   return null;
 }
 
+function resolveTargetFile(targetSrcRel, knownFiles) {
+  for (const candidate of [
+    targetSrcRel,
+    `${targetSrcRel}.ts`,
+    `${targetSrcRel}.tsx`,
+    `${targetSrcRel}/index.ts`,
+    `${targetSrcRel}/index.tsx`,
+  ]) {
+    if (knownFiles.has(candidate)) return candidate;
+  }
+  return null;
+}
+
 function extractImportSpecifiers(source) {
   // Strip block and single-line comments to avoid false positives in JSDoc examples.
   const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
@@ -131,6 +140,50 @@ function extractImportSpecifiers(source) {
     }
   }
   return specs;
+}
+
+function canonicalCycleKey(cycleNodes) {
+  // cycleNodes ends with a repeat of cycleNodes[0]; rotate core so lexicographically smallest is first.
+  const core = cycleNodes.slice(0, -1);
+  let minIdx = 0;
+  for (let i = 1; i < core.length; i++) {
+    if (core[i] < core[minIdx]) minIdx = i;
+  }
+  const rotated = [...core.slice(minIdx), ...core.slice(0, minIdx), core[minIdx]];
+  return rotated.join(" -> ");
+}
+
+function detectCycles(graph) {
+  const nodes = [...graph.keys()].sort();
+  const state = new Map(); // 0=unvisited, 1=visiting, 2=visited
+  const stack = [];
+  const found = new Set();
+
+  function dfs(node) {
+    state.set(node, 1);
+    stack.push(node);
+    const neighbors = [...(graph.get(node) ?? [])].sort();
+    for (const next of neighbors) {
+      const nextState = state.get(next) ?? 0;
+      if (nextState === 1) {
+        const idx = stack.indexOf(next);
+        if (idx !== -1) {
+          found.add(canonicalCycleKey([...stack.slice(idx), next]));
+        }
+      } else if (nextState === 0) {
+        dfs(next);
+      }
+    }
+    stack.pop();
+    state.set(node, 2);
+  }
+
+  for (const node of nodes) {
+    if ((state.get(node) ?? 0) === 0) {
+      dfs(node);
+    }
+  }
+  return [...found].sort();
 }
 
 const violations = [];
@@ -151,14 +204,26 @@ if (fs.existsSync(servicesDir)) {
 }
 
 // 2. Scan production TS/TSX modules under src/.
-const allSrcFiles = walkFiles(SRC_ROOT).filter((file) => {
-  const rel = path.relative(SRC_ROOT, file).replaceAll(path.sep, "/");
-  return /\.(ts|tsx)$/.test(rel) && !/\.test\.tsx?$/.test(rel);
-});
+const allSrcFiles = walkFiles(SRC_ROOT)
+  .filter((file) => {
+    const rel = path.relative(SRC_ROOT, file).replaceAll(path.sep, "/");
+    return /\.(ts|tsx)$/.test(rel) && !/\.test\.tsx?$/.test(rel);
+  })
+  .sort();
+
+const knownFiles = new Set(
+  allSrcFiles.map((file) => path.relative(SRC_ROOT, file).replaceAll(path.sep, "/"))
+);
+const fileGraph = new Map();
+const layerGraph = new Map();
 
 for (const absFile of allSrcFiles) {
   const relFromSrc = path.relative(SRC_ROOT, absFile).replaceAll(path.sep, "/");
-  const sourceLayer = relFromSrc.split("/")[0];
+  const isLayeredFile = relFromSrc.includes("/");
+  const sourceLayer = isLayeredFile ? relFromSrc.split("/")[0] : null;
+  if (!fileGraph.has(relFromSrc)) fileGraph.set(relFromSrc, new Set());
+  if (sourceLayer && !layerGraph.has(sourceLayer)) layerGraph.set(sourceLayer, new Set());
+
   const content = fs.readFileSync(absFile, "utf8");
   const specs = extractImportSpecifiers(content);
 
@@ -167,17 +232,25 @@ for (const absFile of allSrcFiles) {
     if (!targetSrcRel) continue;
     const targetLayer = targetSrcRel.split("/")[0];
 
+    const resolvedFile = resolveTargetFile(targetSrcRel, knownFiles);
+    if (resolvedFile && resolvedFile !== relFromSrc) {
+      fileGraph.get(relFromSrc).add(resolvedFile);
+    }
+    if (sourceLayer && targetLayer && sourceLayer !== targetLayer) {
+      layerGraph.get(sourceLayer).add(targetLayer);
+    }
+
     if (targetLayer === "services") {
       violations.push(`src/${relFromSrc} imports forbidden legacy layer "${spec}"`);
       continue;
     }
 
-    if (NO_APP_LAYERS.has(sourceLayer) && targetLayer === "app") {
+    if (sourceLayer && NO_APP_LAYERS.has(sourceLayer) && targetLayer === "app") {
       violations.push(`src/${relFromSrc} (${sourceLayer}) must not import app layer "${spec}"`);
       continue;
     }
 
-    const allowedLayers = ALLOWED_TARGETS[sourceLayer];
+    const allowedLayers = sourceLayer ? ALLOWED_TARGETS[sourceLayer] : undefined;
     if (allowedLayers && !allowedLayers.has(targetLayer)) {
       const exactAllowed = ALLOWED_EXACT_PATHS[sourceLayer];
       if (exactAllowed && exactAllowed.has(targetSrcRel)) {
@@ -190,6 +263,14 @@ for (const absFile of allSrcFiles) {
   }
 }
 
+// 3. Enforce acyclic layer graph and file graph via deterministic DFS.
+for (const cycle of detectCycles(layerGraph)) {
+  violations.push(`Layer import cycle detected: ${cycle}`);
+}
+for (const cycle of detectCycles(fileGraph)) {
+  violations.push(`File import cycle detected: ${cycle}`);
+}
+
 if (violations.length > 0) {
   console.error(`Architecture boundary check failed (${violations.length} violation(s)):`);
   for (const v of violations) {
@@ -199,5 +280,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `Architecture boundary guard passed (${allSrcFiles.length} production files scanned, 0 violations, src/services absent).`
+  `Architecture boundary guard passed (${allSrcFiles.length} production files scanned, 0 violations, 0 layer cycles, 0 file cycles, src/services absent).`
 );

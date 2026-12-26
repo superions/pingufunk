@@ -1,6 +1,6 @@
-import { getMinDurationSeconds } from "@/lib/settings";
+import { getConfiguredLanguagePolicy, getMinDurationSeconds } from "@/lib/settings";
 import { logger } from "@/lib/logger";
-import { getConfiguredLanguagePolicy, queryContent } from "@/orchestration/content-search";
+import { queryContent } from "@/orchestration/content-search";
 import { enrichTvCandidates } from "@/sources/registry";
 import {
   applyRulesetFilters,
@@ -11,14 +11,14 @@ import { ensureRulesetsLoaded } from "@/matching/rulesets";
 import {
   queryTvSearchCandidates,
   resolveArteCatalogueCandidates,
-} from "@/matching/tv-search-candidates";
+} from "@/orchestration/tv-search-candidates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import {
   generateGenericRssItems,
   convertItemsToRss,
   serializeRss,
   getEmptyRssResult,
-} from "@/protocol/newznab";
+} from "./index";
 import { titleSearchTerms } from "@/lib/title-search-terms";
 import type { ApiResultItem, TmdbMovieData, TvSearchContext } from "@/types";
 import {
@@ -28,7 +28,7 @@ import {
   assembleTvReleases,
   assembleMovieReleases,
   assembleGenericMovieReleases,
-} from "@/matching/mediathek-release";
+} from "./mediathek-release";
 
 const QUERY_FIELDS = ["topic", "title"];
 
@@ -56,7 +56,9 @@ export async function fetchMixedSearchByQuery(
     undefined,
     hlsEnabled,
     null,
-    budget
+    budget,
+    [],
+    queryContent
   );
   const tvItems = await assembleTvReleases(matchedEpisodes, budget, quality, hlsEnabled);
   const genericTvItems = (

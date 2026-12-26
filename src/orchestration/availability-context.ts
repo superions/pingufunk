@@ -6,7 +6,17 @@ import { buildSeasonConsistentRuntimes } from "@/matching/series-episode-match";
 import { verifiedRuleTopics } from "@/matching/tv-search-terms";
 import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
 import type { ApiResultItem } from "@/types";
-import type { SourceAvailabilityBadge } from "./availability";
+
+export interface SourceAvailabilityBadge {
+  source: string;
+  sourceModule: string;
+  resolution: string | null;
+  audioLanguage: string | null;
+  adOrOvOnly: boolean;
+  availableUntil: string | null;
+  label: string;
+  url: string;
+}
 
 export const MAX_SERIES_AVAILABILITY_SEARCH_TERMS = 6;
 export const EXPIRING_SOON_DAYS = 7;

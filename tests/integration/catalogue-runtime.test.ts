@@ -651,7 +651,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       // Cycle 2 regression: getSonarrRssMatches in snapshot mode queries aliases via OR (not AND)
       // AND matches against the complete episode list so duplicate titles across owned+missing
       // episodes remain ambiguous instead of mislabeling an already-owned episode.
-      const { getSonarrRssMatches } = await import("@/matching/sonarr-rss");
+      const { getSonarrRssMatches } = await import("@/orchestration/sonarr-rss");
       await replaceSonarrSnapshot([
         {
           series: {

@@ -4,7 +4,7 @@ import { matchMovieItems } from "@/matching/movies";
 import { normalizeMovieTitle, resolveMovieTitleMatch } from "@/matching/title-normalize";
 import type { InventoryMovieSnapshot } from "@/inventory/types";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
-import type { SourceAvailabilityBadge } from "./availability";
+import type { SourceAvailabilityBadge } from "./availability-context";
 import type { EpisodeBadgeBuilder, SeriesAvailabilityStatus } from "./episode-availability";
 
 export const MAX_MOVIE_AVAILABILITY_SEARCH_TERMS = 4;

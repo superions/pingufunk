@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { getIndexerBaseUrl } from "@/lib/indexer-url";
 import { cacheContextEpoch } from "@/lib/cache";
 import { getDatabaseIdentity } from "@/lib/database-identity";
-import { getSetting } from "@/lib/settings";
-import { LANGUAGE_POLICY_SETTING_KEY, readLanguagePolicy } from "@/lib/language-policy";
+import { getConfiguredLanguagePolicy, getSetting } from "@/lib/settings";
+import { LANGUAGE_POLICY_SETTING_KEY } from "@/lib/language-policy";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { eligibleRenditionItem } from "@/lib/rendition-quality";
@@ -79,9 +79,7 @@ export async function searchCacheContext(): Promise<string> {
     .slice(0, 24);
 }
 
-export async function getConfiguredLanguagePolicy() {
-  return readLanguagePolicy(await getSetting(LANGUAGE_POLICY_SETTING_KEY));
-}
+export { getConfiguredLanguagePolicy };
 
 /**
  * One bounded source window for GUI and indexer consumers. The GUI may explain

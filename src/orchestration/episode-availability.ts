@@ -7,7 +7,7 @@ import {
 } from "@/matching/series-episode-match";
 import { hasSeriesTopicOwnership } from "@/matching/series-programme";
 import type { ApiResultItem, TvdbData } from "@/types";
-import type { SourceAvailabilityBadge } from "./availability";
+import type { SourceAvailabilityBadge } from "./availability-context";
 
 export const MAX_WANTED_EPISODES_PER_SERIES = 50;
 

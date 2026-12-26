@@ -61,6 +61,7 @@ const CORE_CONTAINER_PATTERNS = [
   /^src\/app\/api\/(?:newznab|download|downloads|health|system)\//,
   /^src\/transports\//,
   /^src\/matching\//,
+  /^src\/orchestration\/(?:sonarr-rss|tv-search-candidates)\.ts$/,
   /^src\/protocol\//,
   /^src\/downloads\//,
   /^src\/lib\/(?:mp4-|newznab|sab|indexer-url|api-key-auth|settings-schema)/,

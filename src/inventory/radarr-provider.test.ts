@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { parseNewznabXml } from "@/lib/xml";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { mp4RangeResponse, syntheticMp4 } from "../../tests/fixtures/mp4";
 
 const state = vi.hoisted(() => ({ malformed: false, mismatched: false }));
@@ -18,11 +19,12 @@ vi.mock("@/lib/settings", () => ({
       }) as Record<string, string>
     )[key] ?? null,
   getMinDurationSeconds: async () => 300,
+  getConfiguredLanguagePolicy: async () => DEFAULT_LANGUAGE_POLICY,
   withSettingsSnapshot: async <T>(operation: () => Promise<T>) => operation(),
 }));
 vi.mock("@/lib/db", () => ({ prisma: { config: {} } }));
 import { getRadarrMovie } from "@/inventory/radarr-provider";
-import { fetchMovieSearchForRssSync } from "@/matching/mediathek";
+import { fetchMovieSearchForRssSync } from "@/protocol/newznab/mediathek";
 import { clearMetadataCaches } from "@/lib/cache";
 import { GET as getRss } from "@/app/api/newznab/route";
 import { GET as getNzb } from "@/app/api/newznab/fake_nzb_download/route";

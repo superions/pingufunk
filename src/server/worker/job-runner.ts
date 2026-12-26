@@ -147,9 +147,18 @@ export async function processOwnedDownload(
         expectations?.programmeBinding &&
         (source.family === "mediathek" || source.family === "hls")
       ) {
-        const { revalidateMediathekProgramme } = await import("@/matching/pipeline");
+        const [{ revalidateMediathekProgramme }, { queryContent }] = await Promise.all([
+          import("@/matching/pipeline"),
+          import("@/orchestration/content-search"),
+        ]);
         try {
-          await revalidateMediathekProgramme(source.url, expectations, undefined, jobSignal);
+          await revalidateMediathekProgramme(
+            source.url,
+            expectations,
+            queryContent,
+            undefined,
+            jobSignal
+          );
         } catch {
           throw new SourceDownloadError("Programme source no longer verified");
         }

@@ -22,10 +22,10 @@ vi.mock("@/lib/settings", () => ({
     return null;
   }),
   getMinDurationSeconds: vi.fn(async () => 300),
+  getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
 }));
 
 vi.mock("@/orchestration/content-search", () => ({
-  getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
   queryContent: mocks.queryContent,
   queryContentWindow: vi.fn(),
 }));
@@ -64,7 +64,7 @@ import {
   matchSonarrEpisodes,
   matchesNeutralCoordinatePlausibility,
   matchesUnknownTvCandidate,
-} from "./pipeline";
+} from "@/matching/pipeline";
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
   return {
@@ -173,7 +173,7 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
   });
 
   it("enforces Stage-3 runtime guard on manual SeasonAndEpisodeNumber rulesets (S3.1)", async () => {
-    const { applyRulesetFilters } = await import("./series-rulesets");
+    const { applyRulesetFilters } = await import("@/matching/series-rulesets");
     const mariaWernShow: TvdbData = {
       id: 83172,
       name: "Maria Wern",

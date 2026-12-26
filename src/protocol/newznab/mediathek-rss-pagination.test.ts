@@ -16,15 +16,14 @@ vi.mock("@/orchestration/content-search", () => ({
   RSS_SYNC_CANDIDATE_LIMIT: 500,
   queryContent: mocks.queryContent,
   queryContentWindow: vi.fn(),
-  getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
 }));
-vi.mock("@/matching/sonarr-rss", () => ({
+vi.mock("@/orchestration/sonarr-rss", () => ({
   getSonarrRssMatches: mocks.getSonarrRssMatches,
 }));
 vi.mock("@/matching/rulesets", () => ({
   ensureRulesetsLoaded: mocks.ensureRulesetsLoaded,
 }));
-vi.mock("@/matching/tv-search-candidates", () => ({
+vi.mock("@/orchestration/tv-search-candidates", () => ({
   queryTvSearchCandidates: vi.fn(),
   resolveArteCatalogueCandidates: mocks.resolveArteCatalogueCandidates,
 }));
@@ -46,9 +45,10 @@ vi.mock("@/inventory/radarr-provider", () => ({
 vi.mock("@/lib/settings", () => ({
   getMinDurationSeconds: vi.fn(async () => 120),
   getSetting: vi.fn(async () => null),
+  getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
 }));
-vi.mock("@/matching/mediathek-release", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/matching/mediathek-release")>();
+vi.mock("./mediathek-release", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./mediathek-release")>();
   return {
     ...actual,
     getQualityPreference: vi.fn(async () => "720p"),
@@ -60,7 +60,7 @@ import {
   clearRssPageSnapshots,
   fetchMixedSearchForRssSync,
   fetchSearchResultsForRssSync,
-} from "@/matching/mediathek";
+} from "./mediathek";
 import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 
 function makeEpisode(num: number): MatchedEpisodeInfo {

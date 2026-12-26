@@ -221,6 +221,13 @@ export interface ContentSearchOptions {
 
 export type SearchProviderId = "mediathekview" | "orf" | "srf" | "youtube";
 
+/** Dependency-injected content search callback so Pillar 4 `matching` stays below `orchestration`. */
+export type ContentSearchFn = (
+  queries: ContentQueryField[],
+  size: number,
+  options?: ContentSearchOptions
+) => Promise<ApiResultItem[] | null>;
+
 export interface ContentSearchWindow {
   items: ApiResultItem[];
   /** Successful bounded retrieval is not a claim that the complete catalogue was searched. */

@@ -17,6 +17,7 @@ import {
   isWithinDays,
   loadBatchedSeriesAvailabilityContext,
   primaryItemUrl,
+  type SourceAvailabilityBadge,
 } from "./availability-context";
 import {
   buildMatchExplainHref,
@@ -37,19 +38,9 @@ export type {
   MatchBlockReason,
   MovieMatchBlockReason,
   SeriesAvailabilityStatus,
+  SourceAvailabilityBadge,
   WantedEpisodeAvailability,
 };
-
-export interface SourceAvailabilityBadge {
-  source: string;
-  sourceModule: string;
-  resolution: string | null;
-  audioLanguage: string | null;
-  adOrOvOnly: boolean;
-  availableUntil: string | null;
-  label: string;
-  url: string;
-}
 
 export interface WantedSeriesAvailability {
   kind: "series";

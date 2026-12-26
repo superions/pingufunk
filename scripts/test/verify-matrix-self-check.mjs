@@ -59,7 +59,7 @@ assert.ok(!matchingIds.has("database.postgresql"), "matching change must not pul
 for (const protocolFile of [
   "src/lib/api-key-auth.ts",
   "src/lib/newznab-taxonomy.ts",
-  "src/matching/mediathek.ts",
+  "src/protocol/newznab/mediathek.ts",
   "src/app/api/route.ts",
 ]) {
   const ids = new Set(selectSuites(matrix, { files: [protocolFile] }).selected.map((s) => s.id));
@@ -298,6 +298,36 @@ try {
       code: 'export { parseNzbContent } from "@/protocol/nzb-release";\n',
       expected: /downloads\) illegally imports protocol/,
     },
+    {
+      name: "matching-to-protocol",
+      file: "src/matching/bad.ts",
+      code: 'export { serializeRss } from "@/protocol/newznab";\n',
+      expected: /matching\) illegally imports protocol/,
+    },
+    {
+      name: "matching-to-orchestration",
+      file: "src/matching/bad-orch.ts",
+      code: 'export { queryContent } from "@/orchestration/content-search";\n',
+      expected: /matching\) illegally imports orchestration/,
+    },
+    {
+      name: "orchestration-to-protocol",
+      file: "src/orchestration/bad-proto.ts",
+      code: 'export { serializeRss } from "@/protocol/newznab";\n',
+      expected: /orchestration\) illegally imports protocol/,
+    },
+    {
+      name: "server-to-downloads",
+      file: "src/server/bad.ts",
+      code: 'export { getAvailableCategories } from "@/downloads/categories";\n',
+      expected: /server\) illegally imports downloads/,
+    },
+    {
+      name: "transports-to-server",
+      file: "src/transports/bad.ts",
+      code: 'export { acquireWorkerLease } from "@/server/worker-lease";\n',
+      expected: /transports\) illegally imports server/,
+    },
   ];
   for (const testCase of tightenedCases) {
     const caseRoot = path.join(archTmp, testCase.name);
@@ -314,6 +344,31 @@ try {
     );
     assert.match(res.stderr, testCase.expected);
   }
+
+  // Case E: 2-file cycle inside an allowed layer is rejected by DFS cycle detector
+  const cycleRoot = path.join(archTmp, "two-file-cycle");
+  mkdirSync(path.join(cycleRoot, "src/matching"), { recursive: true });
+  writeFileSync(
+    path.join(cycleRoot, "src/matching/a.ts"),
+    'import { b } from "./b";\nexport const a = b + 1;\n'
+  );
+  writeFileSync(
+    path.join(cycleRoot, "src/matching/b.ts"),
+    'import { a } from "./a";\nexport const b = a + 1;\n'
+  );
+  const cycleRes = spawnSync(process.execPath, [archGuardScript, "--root", cycleRoot], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.notEqual(
+    cycleRes.status,
+    0,
+    "2-file cycle inside matching must fail architecture boundary guard"
+  );
+  assert.match(
+    cycleRes.stderr,
+    /File import cycle detected: matching\/a\.ts -> matching\/b\.ts -> matching\/a\.ts/
+  );
 } finally {
   rmSync(archTmp, { recursive: true, force: true });
 }

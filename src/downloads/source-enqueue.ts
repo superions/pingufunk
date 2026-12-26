@@ -17,8 +17,11 @@ async function prepareSourceAdmission(
 ): Promise<SourceAdmission | undefined> {
   assertAdmissibleDownloadUrl(url);
   if (spec?.programmeBinding) {
-    const { validateMediathekProgrammeAdmission } = await import("@/matching/pipeline");
-    await validateMediathekProgrammeAdmission(url, spec);
+    const [{ validateMediathekProgrammeAdmission }, { queryContent }] = await Promise.all([
+      import("@/matching/pipeline"),
+      import("@/orchestration/content-search"),
+    ]);
+    await validateMediathekProgrammeAdmission(url, spec, queryContent);
     return;
   }
   if (!spec?.youtubeRef) {

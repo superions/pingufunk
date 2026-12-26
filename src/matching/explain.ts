@@ -1,7 +1,6 @@
 import { prisma } from "@/lib/db";
-import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { getConfiguredLanguagePolicy, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
-import { getConfiguredLanguagePolicy } from "@/orchestration/content-search";
 import { getCatalogueStore } from "@/catalogue/store";
 import { catalogueEntryToApiItem, type CatalogueStore } from "@/catalogue/types";
 import { getStoredEnrichments } from "@/sources/enrichment-store";

@@ -39,7 +39,7 @@ vi.mock("@/lib/settings", () => ({
   withSettingsSnapshot: vi.fn(async (operation: () => Promise<unknown>) => operation()),
 }));
 
-vi.mock("@/matching/mediathek", () => mediathekMocks);
+vi.mock("@/protocol/newznab/mediathek", () => mediathekMocks);
 vi.mock("@/metadata", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/metadata")>();
   return {

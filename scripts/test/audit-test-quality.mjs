@@ -32,6 +32,7 @@ function classifyDomain(relPath) {
   if (
     relPath.startsWith("src/metadata/") ||
     relPath.startsWith("src/inventory/") ||
+    /^src\/orchestration\/.*availability.*\.test\.ts$/.test(relPath) ||
     relPath === "tests/integration/metadata-inventory-runtime.test.ts" ||
     relPath.includes("arr-resilience") ||
     relPath.includes("radarr-provider")
@@ -53,6 +54,8 @@ function classifyDomain(relPath) {
   }
   if (
     relPath.startsWith("src/matching/") ||
+    relPath.startsWith("src/orchestration/") ||
+    relPath.startsWith("src/protocol/") ||
     relPath.startsWith("src/app/api/") ||
     relPath.includes("movie-matcher") ||
     relPath.includes("sonarr-matcher") ||

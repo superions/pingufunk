@@ -5,8 +5,9 @@ import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
-import { shouldSkipItem } from "@/matching/mediathek-release";
+import { shouldSkipItem } from "@/lib/stream-url";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
+import type { ContentSearchFn } from "@/types/provider";
 import {
   buildSeasonConsistentRuntimes,
   matchSonarrEpisodes,
@@ -258,7 +259,8 @@ export async function applyRulesetFilters(
   hlsEnabled = true,
   filterTvdbId: number | null = null,
   budget?: HttpRequestBudget,
-  ruleTopics: readonly string[] = []
+  ruleTopics: readonly string[] = [],
+  searchContent?: ContentSearchFn
 ): Promise<{ matchedEpisodes: MatchedEpisodeInfo[]; unmatchedItems: ApiResultItem[] }> {
   await ensureRulesetsLoaded(budget);
   const minDuration = await getMinDurationSeconds();
@@ -350,7 +352,8 @@ export async function applyRulesetFilters(
           generatedRulesetForShow = await getOrGenerateRulesetForShow(
             tvdbData.id,
             tvdbData,
-            budget
+            budget,
+            searchContent
           );
         }
         if (

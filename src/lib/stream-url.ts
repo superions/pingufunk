@@ -1,3 +1,5 @@
+import type { ApiResultItem } from "@/types";
+
 /** Return an SRF URN only for the stable video references emitted by our provider. */
 export function srfUrnFromUrl(value: string): string | null {
   try {
@@ -45,4 +47,21 @@ export function withStreamQuality(value: string, quality: "low" | "standard" | "
 export function getStreamHeight(value: string): StreamHeight | undefined {
   const match = value.match(/#rundfunkarr-height=(480|720|1080)$/);
   return match ? (Number(match[1]) as StreamHeight) : undefined;
+}
+
+/** Skip catalogue items with no usable rendition URL or below the configured minimum duration. */
+export function shouldSkipItem(
+  item: Pick<ApiResultItem, "url_video" | "url_video_low" | "url_video_hd" | "duration">,
+  minDuration: number,
+  hlsEnabled = false
+): boolean {
+  if (
+    ![item.url_video, item.url_video_low, item.url_video_hd].some((url) =>
+      isRenditionAllowed(url, hlsEnabled)
+    )
+  ) {
+    return true;
+  }
+  if (minDuration > 0 && item.duration < minDuration) return true;
+  return false;
 }

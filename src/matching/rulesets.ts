@@ -11,6 +11,7 @@ import { describeError, logger } from "@/lib/logger";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { MatchingStrategy } from "@/types";
 import type { Ruleset, TvdbData } from "@/types";
+import type { ContentSearchFn } from "@/types/provider";
 import {
   getGeneratedRulesets,
   generateRulesetForShow,
@@ -321,7 +322,8 @@ export function addGeneratedRuleset(ruleset: Ruleset): void {
 export async function getOrGenerateRulesetForShow(
   tvdbId: number,
   showInfo: TvdbData,
-  budget?: HttpRequestBudget
+  budget?: HttpRequestBudget,
+  searchContent?: ContentSearchFn
 ): Promise<Ruleset | null> {
   // First check if we already have a ruleset (external or generated)
   if (hasRulesetForTvdbId(tvdbId)) {
@@ -339,7 +341,7 @@ export async function getOrGenerateRulesetForShow(
 
   // Try to auto-generate a new ruleset
   logger.info("Rulesets", `No ruleset found for TVDB ${tvdbId}, attempting auto-generation...`);
-  const generated = await generateRulesetForShow(tvdbId, showInfo, budget);
+  const generated = await generateRulesetForShow(tvdbId, showInfo, budget, searchContent);
 
   if (generated) {
     // Add to in-memory cache

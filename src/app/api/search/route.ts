@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCategoriesForTopics, type CategoryType } from "@/metadata/category";
-import { getMinDurationSeconds, withSettingsSnapshot } from "@/lib/settings";
-import { HttpRequestBudget } from "@/lib/fetch-retry";
 import {
   getConfiguredLanguagePolicy,
+  getMinDurationSeconds,
+  withSettingsSnapshot,
+} from "@/lib/settings";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import {
   queryContentWindow,
   contentProviderForItem,
   SEARCH_PROVIDER_IDS,

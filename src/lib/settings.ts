@@ -1,6 +1,11 @@
 import { prisma } from "@/lib/db";
 import { credentialOverride } from "@/lib/credential-settings";
 import {
+  LANGUAGE_POLICY_SETTING_KEY,
+  readLanguagePolicy,
+  type LanguagePolicy,
+} from "@/lib/language-policy";
+import {
   DEFAULT_PRODUCT_SETTINGS,
   configuredSetting,
   isWritableSettingKey,
@@ -141,6 +146,10 @@ export async function isSubtitlesEnabled(): Promise<boolean> {
 
 export async function isOriginalAudioEnabled(): Promise<boolean> {
   return (await getSetting("download.includeOriginalAudio")) === "true";
+}
+
+export async function getConfiguredLanguagePolicy(): Promise<LanguagePolicy> {
+  return readLanguagePolicy(await getSetting(LANGUAGE_POLICY_SETTING_KEY));
 }
 
 export function clearSettingsCache(): void {

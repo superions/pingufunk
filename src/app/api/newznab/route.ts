@@ -8,7 +8,7 @@ import {
   fetchMovieSearchForRssSync,
   fetchMixedSearchForRssSync,
   fetchMixedSearchByQuery,
-} from "@/matching/mediathek";
+} from "@/protocol/newznab/mediathek";
 import { resolveMovie, resolveSeries } from "@/metadata";
 import "@/inventory/arr-metadata-bridge";
 import {

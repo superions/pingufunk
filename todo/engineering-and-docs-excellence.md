@@ -639,7 +639,7 @@ keine davon importiert `server`/`downloads`/`protocol`/`app`).
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **E2.2 — Oberen Domänen-DAG (`matching`/`orchestration`/`protocol`, `availability`-SCC) auflösen & vollständigen DFS-Zyklusguard aktivieren.**
+- [x] **E2.2 — Oberen Domänen-DAG (`matching`/`orchestration`/`protocol`, `availability`-SCC) auflösen & vollständigen DFS-Zyklusguard aktivieren.**
 
   - **Abhängigkeit:** `E1.5` (`src/hooks/use-settings-form.ts`), `E2.1` (unterer
     DAG bereits zyklenfrei).

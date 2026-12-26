@@ -1,13 +1,7 @@
-import { isRenditionAllowed } from "@/lib/stream-url";
-import { getSetting } from "@/lib/settings";
+import { getConfiguredLanguagePolicy, getSetting } from "@/lib/settings";
 import type { ApiResultItem, MatchedEpisodeInfo, NewznabItem, TmdbMovieData } from "@/types";
-import type { QualityPreference } from "@/protocol/newznab";
-import {
-  generateRssItems,
-  generateGenericRssItems,
-  generateMatchedMovieRssItems,
-} from "@/protocol/newznab";
-import { getConfiguredLanguagePolicy } from "@/orchestration/content-search";
+import type { QualityPreference } from "./index";
+import { generateRssItems, generateGenericRssItems, generateMatchedMovieRssItems } from "./index";
 import { enrichTvMatches, enrichSourceAudio } from "@/sources/registry";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import type { MovieMatchResult } from "@/matching/pipeline";
@@ -25,23 +19,6 @@ export async function getQualityPreference(): Promise<QualityPreference> {
     return setting as QualityPreference;
   }
   return "all"; // Default to all qualities
-}
-
-export function shouldSkipItem(
-  item: ApiResultItem,
-  minDuration: number,
-  hlsEnabled: boolean = false
-): boolean {
-  // Keep an item when any rendition is usable; generators apply this same gate
-  // to each URL so a blocked HLS variant cannot discard or re-enter the feed.
-  if (
-    ![item.url_video, item.url_video_low, item.url_video_hd].some((url) =>
-      isRenditionAllowed(url, hlsEnabled)
-    )
-  )
-    return true;
-  if (minDuration > 0 && item.duration < minDuration) return true;
-  return false;
 }
 
 export function dedupeNewznabItems(items: NewznabItem[]): NewznabItem[] {

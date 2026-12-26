@@ -1,5 +1,5 @@
 import { clearTokenCache as clearSrfTokenCache } from "@/sources/srf/client";
-import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/matching/mediathek";
+import { clearRssPageSnapshots, clearTvSearchPageSnapshots } from "@/protocol/newznab/mediathek";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { describeError, logger } from "@/lib/logger";
