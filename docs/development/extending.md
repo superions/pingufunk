@@ -102,11 +102,14 @@ Protokoll-Transporte werden zentral über `DOWNLOAD_TRANSPORT_META`
 (`src/lib/settings-schema.ts`) und `TRANSPORT_REGISTRY`
 (`src/transports/dispatch.ts`) komponiert.
 
-1. **Transport-Familie & Parallelitäts-Setting anlegen:**
-   - `JobTransport` in `src/types/provider.ts` erweitern.
+1. **Transport-Familie, Schema & Parallelitäts-Setting anlegen:**
+   - `JobTransport` und `SourceDownloadReference` in `src/types/provider.ts` erweitern.
+   - `jobSpecSchema` (`transport` und ggf. transport-spezifisches Referenzfeld) in
+     `src/lib/job-spec.ts` ergänzen.
    - Parallelitäts-Key (`download.parallel.<id>`) in `SETTING_DEFINITIONS`,
      `DOWNLOAD_WORKER_SETTINGS` und `DOWNLOAD_TRANSPORT_META` (`src/lib/settings-schema.ts`)
-     ergänzen — die Settings-UI rendert das Feld automatisch.
+     ergänzen — die Settings-UI rendert das Feld automatisch — und in
+     `docs/operations/configuration.md` dokumentieren (`docs.guard`).
 2. **Adapter unter `src/transports/<id>.ts` implementieren:**
    - Implementiert `SourceDownloadAdapter`: akzeptiert `context.signal`,
      schreibt ausschließlich in `context.stagingDirectory`, respektiert

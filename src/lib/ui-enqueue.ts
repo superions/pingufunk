@@ -1,4 +1,4 @@
-import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "./enqueue-request";
+import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "./enqueue-key";
 
 const STORAGE_KEY = "pingufunk.enqueue.v1";
 const CAPACITY = 64;

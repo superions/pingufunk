@@ -163,7 +163,6 @@ for (const fastRuntimeOnly of [
   "src/sources/arte/index.ts",
   "src/sources/zdf/document.ts",
   "src/catalogue/filmliste-parser.ts",
-  "src/server/subtitles.ts",
   "src/server/tool-capabilities.ts",
   "src/lib/ytdlp-binary.ts",
   "Dockerfile",
@@ -181,6 +180,11 @@ for (const dbPath of [
   "prisma/schema.prisma",
   "prisma.config.ts",
   "yarn.lock",
+  "vitest.config.mts",
+  ".forgejo/workflows/ci.yml",
+  "scripts/ci-detect-scope.mjs",
+  "scripts/application-entrypoint.mjs",
+  "scripts/migrate-entrypoint.sh",
   "src/lib/db.ts",
   "src/lib/cache.ts",
   "src/lib/settings.ts",
@@ -189,6 +193,7 @@ for (const dbPath of [
   "src/lib/download-paths.ts",
   "src/catalogue/store.ts",
   "src/catalogue/store-pg.ts",
+  "src/catalogue/sync.ts",
   "src/catalogue/types.ts",
   "src/sources/enrichment-store.ts",
   "src/inventory/store.ts",
@@ -207,7 +212,9 @@ for (const dbPath of [
   "src/downloads/enqueue-intent.ts",
   "src/downloads/job-diagnostics.ts",
   "src/protocol/sab-api.ts",
+  "src/orchestration/availability.ts",
   "src/orchestration/availability-context.ts",
+  "src/orchestration/mediathek-search.ts",
   "src/orchestration/youtube/registry-store.ts",
   "src/orchestration/youtube/registry-refresh.ts",
   "src/server/worker-lease.ts",
@@ -215,10 +222,13 @@ for (const dbPath of [
   "src/server/runtime-readiness.ts",
   "src/server/history-retention.ts",
   "src/server/orphan-paths.ts",
+  "src/server/enrichment-worker.ts",
+  "src/server/subtitles.ts",
   "src/app/api/cache/route.ts",
   "src/app/api/downloads/route.ts",
   "src/app/api/health/route.ts",
   "src/app/api/rulesets/route.ts",
+  "src/app/api/rulesets/test/route.ts",
   "src/app/api/settings/route.ts",
   "src/app/api/settings/export/route.ts",
   "src/app/api/settings/import/route.ts",
@@ -239,17 +249,23 @@ for (const dbPath of [
   assert.equal(isDbPath(dbPath), true, `Expected DB tier for "${dbPath}"`);
 }
 
-// Automated drift guard: every production file importing `@/lib/db` (or `./db` inside `src/lib/`)
-// MUST match `isDbPath()` so PostgreSQL integration tests can never silently be skipped.
+// Automated drift guard: every production file statically or dynamically importing `@/lib/db`
+// (or `./db` inside `src/lib/`), or calling `@/catalogue/store`, MUST match `isDbPath()` so
+// PostgreSQL integration tests can never silently be skipped.
 for (const absPath of walkProdSrc(path.join(repoRoot, "src")).sort()) {
   const relPath = path.relative(repoRoot, absPath).replaceAll("\\", "/");
   const content = readFileSync(absPath, "utf8");
   const importsDb =
     /\bfrom\s+["']@\/lib\/db["']/.test(content) ||
-    (relPath.startsWith("src/lib/") && /\bfrom\s+["']\.\/db["']/.test(content));
+    /\bimport\s*\(\s*["']@\/lib\/db["']\s*\)/.test(content) ||
+    (relPath.startsWith("src/lib/") &&
+      (/\bfrom\s+["']\.\/db["']/.test(content) ||
+        /\bimport\s*\(\s*["']\.\/db["']\s*\)/.test(content))) ||
+    /\bfrom\s+["']@\/catalogue\/store["']/.test(content) ||
+    (relPath.startsWith("src/catalogue/") && /\bfrom\s+["']\.\/store["']/.test(content));
   if (importsDb && !isDbPath(relPath)) {
     errors.push(
-      `DB scope drift: "${relPath}" imports @/lib/db but is not matched by DB_PATTERNS in scripts/ci-detect-scope.mjs`
+      `DB scope drift: "${relPath}" imports @/lib/db or @/catalogue/store but is not matched by DB_PATTERNS in scripts/ci-detect-scope.mjs`
     );
   }
 }
@@ -294,7 +310,6 @@ const uiScope = await detectCiScope({
     "src/app/settings/page.tsx",
     "src/sources/arte/index.ts",
     "src/sources/zdf/document.ts",
-    "src/server/subtitles.ts",
     "src/server/tool-capabilities.ts",
   ],
   verifyParentRunImpl: passParent,

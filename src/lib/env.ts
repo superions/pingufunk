@@ -74,8 +74,9 @@ export const RUNTIME_ENV_SPEC: readonly RuntimeEnvSpecEntry[] = [
   {
     name: "DOWNLOAD_FOLDER_PATH",
     category: "downloads",
-    defaultValue: "/downloads (container) / ./downloads (local)",
-    description: "Fallback base directory for completed downloads when DB download.path is unset.",
+    defaultValue: "<cwd>/downloads (/downloads in Compose)",
+    description:
+      "Fallback base directory for completed downloads when DB download.path is unset (Compose mounts ./downloads:/downloads).",
   },
   {
     name: "DOWNLOAD_TEMP_PATH",

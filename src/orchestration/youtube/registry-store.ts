@@ -14,6 +14,7 @@ import {
   YOUTUBE_INDEX_BYTES,
   YOUTUBE_REFRESH_MS,
   mergeYoutubeRegistry,
+  youtubeLocalRegistrySchema,
   youtubeRegistrySchema,
   youtubeMappingKey,
   youtubeSaveSchema,
@@ -27,9 +28,16 @@ import {
 } from "@/lib/youtube-catalogue";
 
 const seed = youtubeRegistrySchema.parse(seedData);
-export const localRegistrySchema = z
-  .object({ version: z.literal(1), generation: z.uuid(), registry: youtubeRegistrySchema })
-  .strict();
+export const localRegistrySchema = youtubeLocalRegistrySchema;
+
+/** Wrap an imported or updated YouTube registry in the authoritative local persistence envelope. */
+export function serializePersistedYoutubeRegistry(registry: YoutubeRegistry): string {
+  return JSON.stringify({
+    version: 1,
+    generation: randomUUID(),
+    registry: mergeYoutubeRegistry(seed, registry),
+  });
+}
 export const YOUTUBE_PAGE_PREFIX = `${YOUTUBE_INDEX_KEY}.page.`;
 export const YOUTUBE_PAGE_BYTES = 1024 * 1024;
 

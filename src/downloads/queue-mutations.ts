@@ -185,53 +185,57 @@ export async function deleteQueueItems(
   for (const download of rows) {
     // 1. Signal active transfer/ffmpeg/yt-dlp abort BEFORE deleting DB row so no late "failed" write races.
     const settling = cancelActiveDownload(download.id);
-    if (settling) {
-      await Promise.race([
-        settling.catch(() => {}),
-        new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
-      ]);
-    }
-
-    // 2. Clean staging artifacts for this job safely.
-    await cleanupJobStagingDirectory(download.title, download.id, download.category);
-
-    // 3. Optionally remove completed file if one already existed safely (never unlink shared files).
-    if (delFiles && download.filePath) {
-      const localBasePath = await getDownloadBasePath();
-      const pathMapping = getDownloadPathMapping();
-      const localPath = localFilePathForRemoval(
-        { ...download, filePath: download.filePath },
-        localBasePath,
-        pathMapping
-      );
-      const mappedPath = pathMapping
-        ? path.join(pathMapping, path.relative(path.resolve(localBasePath), localPath))
-        : localPath;
-      const otherOwner = await prisma.download.findFirst({
-        where: {
-          id: { not: download.id },
-          filePath: { in: [...new Set([localPath, mappedPath, download.filePath])] },
-        },
-        select: { id: true },
-      });
-      if (otherOwner) {
-        throw new UnsafeDownloadPathError("Download file is also referenced by another job");
+    try {
+      if (settling) {
+        await Promise.race([
+          settling.catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+        ]);
       }
-      if (await assertLocalFileSafeForRemoval(localPath, localBasePath)) {
-        try {
-          await fs.unlink(localPath);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+
+      // 2. Clean staging artifacts for this job safely.
+      await cleanupJobStagingDirectory(download.title, download.id, download.category);
+
+      // 3. Optionally remove completed file if one already existed safely (never unlink shared files).
+      if (delFiles && download.filePath) {
+        const localBasePath = await getDownloadBasePath();
+        const pathMapping = getDownloadPathMapping();
+        const localPath = localFilePathForRemoval(
+          { ...download, filePath: download.filePath },
+          localBasePath,
+          pathMapping
+        );
+        const mappedPath = pathMapping
+          ? path.join(pathMapping, path.relative(path.resolve(localBasePath), localPath))
+          : localPath;
+        const otherOwner = await prisma.download.findFirst({
+          where: {
+            id: { not: download.id },
+            filePath: { in: [...new Set([localPath, mappedPath, download.filePath])] },
+          },
+          select: { id: true },
+        });
+        if (otherOwner) {
+          throw new UnsafeDownloadPathError("Download file is also referenced by another job");
         }
-        await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
+        if (await assertLocalFileSafeForRemoval(localPath, localBasePath)) {
+          try {
+            await fs.unlink(localPath);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+          await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
+        }
       }
-    }
 
-    // 4. Delete DB row unconditionally (deleteMany handles already-removed rows idempotently).
-    await prisma.download.deleteMany({ where: { id: download.id } });
-    // Avoid unbounded cancelledJobs growth when deleting jobs that never started running.
-    if (!settling) clearCancelledDownload(download.id);
-    deleted++;
+      // 4. Delete DB row unconditionally (deleteMany handles already-removed rows idempotently).
+      await prisma.download.deleteMany({ where: { id: download.id } });
+      deleted++;
+    } finally {
+      // Clear tombstone on success or failure when no active worker owns it so a failed delete
+      // never wedges a still-queued job permanently in `cancelledJobs`.
+      if (!settling) clearCancelledDownload(download.id);
+    }
   }
   if (deleted > 0) emitQueueUpdated("queue.deleted");
   return deleted;

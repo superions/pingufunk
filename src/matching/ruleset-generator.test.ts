@@ -123,6 +123,40 @@ describe("ruleset-generator", () => {
     expect((await getGeneratedRulesetByTvdbId(83214))?.media.media_tvdbId).toBe(83214);
   });
 
+  it("persists a newly analyzed ruleset via prisma.generatedRuleset.create with expected payload", async () => {
+    const show = makeShow();
+    const searchFn = vi
+      .fn()
+      .mockResolvedValueOnce([
+        makeMediathekItem({ topic: "Tatort", title: "Tatort (S01/E01)", duration: 5400 }),
+        makeMediathekItem({ topic: "Tatort", title: "Tatort (S01/E02)", duration: 5400 }),
+        makeMediathekItem({ topic: "Tatort", title: "Tatort (S01/E03)", duration: 5400 }),
+      ]);
+    const createdRow = makeDbRow({
+      topic: "Tatort",
+      tvdbId: 83214,
+      matchingStrategy: MatchingStrategy.SeasonAndEpisodeNumber,
+    });
+    createMock.mockResolvedValueOnce(createdRow);
+
+    const generated = await generateRulesetForShow(83214, show, undefined, searchFn);
+    expect(generated?.topic).toBe("Tatort");
+    expect(createMock).toHaveBeenCalledTimes(1);
+    expect(createMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        topic: "Tatort",
+        tvdbId: 83214,
+        showName: "Crime Scene",
+        germanName: "Tatort",
+        matchingStrategy: MatchingStrategy.SeasonAndEpisodeNumber,
+        filters: expect.stringContaining('"GreaterThan"'),
+        episodeRegex: expect.stringMatching(/\S+/),
+        seasonRegex: expect.stringMatching(/\S+/),
+        titleRegexRules: "[]",
+      }),
+    });
+  });
+
   it("falls back to English show name, resolves concurrent P2002 races, and throws 503 when search provider returns null", async () => {
     const show = makeShow();
     const searchFn = vi

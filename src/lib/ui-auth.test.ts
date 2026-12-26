@@ -90,13 +90,17 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     );
     expect(authedApi.status).toBe(200);
 
-    // Arr & health contracts stay completely unaffected by UI auth.
+    // Arr & health contracts stay completely unaffected by UI auth (including trailing slashes).
     for (const exempt of [
       "/api/newznab?t=caps",
+      "/api/newznab/?t=caps",
       "/api/newznab/api?t=caps",
       "/api?mode=version",
+      "/api/?mode=version",
       "/api/download?mode=queue",
+      "/api/download/?mode=queue",
       "/api/health",
+      "/api/health/",
       "/login",
       "/api/auth/session",
     ]) {
@@ -136,13 +140,21 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(checkLoginRateLimit("10.0.0.5", now + 1000).allowed).toBe(true);
   });
 
-  it("sanitizes post-login redirect paths against open redirects", () => {
+  it("sanitizes post-login redirect paths against open redirects and ASCII control characters", () => {
     expect(sanitizeNextPath("/downloads?tab=history")).toBe("/downloads?tab=history");
+    expect(sanitizeNextPath("/search?q=was?jetzt&a=1")).toBe("/search?q=was?jetzt&a=1");
     expect(sanitizeNextPath("//evil.example/phish")).toBe("/");
     expect(sanitizeNextPath("/\\evil.example")).toBe("/");
+    expect(sanitizeNextPath("/\t/evil.example")).toBe("/");
+    expect(sanitizeNextPath("/\n/evil.example")).toBe("/");
+    expect(sanitizeNextPath("/\r/evil.example")).toBe("/");
+    expect(sanitizeNextPath("/\x00/evil.example")).toBe("/");
+    expect(sanitizeNextPath("/foo\\bar")).toBe("/");
     expect(sanitizeNextPath("https://evil.example")).toBe("/");
     expect(sanitizeNextPath("/login?next=/")).toBe("/");
+    expect(sanitizeNextPath("/login/?next=/")).toBe("/");
     expect(sanitizeNextPath("/api/settings")).toBe("/");
+    expect(sanitizeNextPath("/api")).toBe("/");
   });
 
   it("resists leftmost X-Forwarded-For spoofing, enforces a global brute-force cap, and prevents HTTPS downgrade", async () => {

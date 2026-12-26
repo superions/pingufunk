@@ -51,7 +51,10 @@ if (youtube || programme) {
             }).toString("utf8")
           );
           const expected = decoded?.s;
-          if (expected?.schema === "job_spec_v1" && expected.programmeBinding?.kind === "series") {
+          if (
+            expected?.schema === "job_spec_v1" &&
+            expected.youtubeRef?.programme?.kind === "series"
+          ) {
             const title = String(decoded.t ?? "");
             if (!title.startsWith("Synthetic.Series."))
               throw Error("Owned canonical release required");
@@ -63,8 +66,7 @@ if (youtube || programme) {
             request.url = url.pathname + url.search;
             appendFileSync(
               "/qa/youtube-legacy-names.jsonl",
-              JSON.stringify({ id: expected.youtubeRef?.videoId ?? expected.programmeBinding.id }) +
-                "\n"
+              JSON.stringify({ id: expected.youtubeRef.videoId }) + "\n"
             );
           }
         } catch {

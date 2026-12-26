@@ -13,6 +13,7 @@ concurrency:
 jobs:
   scope:
     runs-on: [self-hosted, linux, x64, ci-build]
+    timeout-minutes: 5
     outputs:
       runtime_changed: ${{ steps.detect.outputs.runtime_changed }}
       db_changed: ${{ steps.detect.outputs.db_changed }}
@@ -32,6 +33,7 @@ jobs:
 
   checks:
     runs-on: [self-hosted, linux, x64, ci-build]
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -55,6 +57,7 @@ jobs:
     needs: [scope]
     if: needs.scope.outputs.db_changed == 'true'
     runs-on: [self-hosted, linux, x64, ci-build]
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7

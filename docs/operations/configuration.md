@@ -40,7 +40,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 | Variable                              | Standard                                         | Beschreibung                                                                                                           |
 | ------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `DOWNLOAD_FOLDER_PATH`                | `/downloads` (Container) / `./downloads`         | Dreistufige Auflösung: DB `download.path` → Env `DOWNLOAD_FOLDER_PATH` → `<cwd>/downloads` (`/app/downloads` im Image) |
+| `DOWNLOAD_FOLDER_PATH`                | `<cwd>/downloads` (`/downloads` in Compose)      | Dreistufige Auflösung: DB `download.path` → Env `DOWNLOAD_FOLDER_PATH` → `<cwd>/downloads` (`/app/downloads` im Image) |
 | `DOWNLOAD_TEMP_PATH`                  | `<DOWNLOAD_FOLDER_PATH>/incomplete`              | Temporäres Staging-Verzeichnis für laufende Transfers                                                                  |
 | `DOWNLOAD_FOLDER_PATH_MAPPING`        | ungesetzt                                        | Optionaler Pfad-Präfix, den SABnzbd-History als `storage` an Sonarr/Radarr meldet                                      |
 | `PINGUFUNK_FFMPEG_PATH`               | `./ffmpeg/ffmpeg` (`/usr/bin/ffmpeg` im Image)   | Expliziter Pfad zur FFmpeg-Binary (kein automatischer `$PATH`-Scan)                                                    |
@@ -49,15 +49,15 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 | `PINGUFUNK_WORKER_LEASE_MARGIN_MS`    | `5000`                                           | Sicherheitsabstand vor Lease-Ablauf in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                    |
 | `PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS` | `5000`                                           | Erneuerungsintervall des Worker-Heartbeats in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)             |
 
-> **Dreistufiger `DOWNLOAD_FOLDER_PATH`-Vertrag:** Im Container prüft
-> `entrypoint.sh` die Schreibrechte für `DOWNLOAD_FOLDER_PATH` und
-> `DOWNLOAD_TEMP_PATH`. Zur Laufzeit löst `getDownloadBasePath()` in exakt
-> drei Stufen auf: (1) DB-Setting `download.path` (falls gesetzt; Standard
-> `/downloads` in neuen UI-Saves), (2) `DOWNLOAD_FOLDER_PATH`, (3) Fallback
-> `<cwd>/downloads` (im Container `/app/downloads`). Beide Werte (`download.path`
-> und `DOWNLOAD_FOLDER_PATH`) sollten im Container auf denselben Mount zeigen
-> (Standard `/downloads`), damit keine Dateien im Container-Layer unter
-> `/app/downloads` landen.
+> **Dreistufiger `DOWNLOAD_FOLDER_PATH`-Vertrag:** Sowohl `entrypoint.sh`
+> (`scripts/download-directories.mjs`) beim Containerstart als auch
+> `getDownloadBasePath()` zur Laufzeit lösen in exakt drei Stufen auf:
+> (1) DB-Setting `download.path` (falls in der DB gespeichert; UI-Standard
+> `/downloads`), (2) `DOWNLOAD_FOLDER_PATH`, (3) Fallback `<cwd>/downloads`
+> (im Container `/app/downloads`). Die Compose-Vorlagen (`docker-compose.yml`
+> und `docker-compose.dev.yml`) mounten daher `./downloads:/downloads` mit
+> `DOWNLOAD_FOLDER_PATH=/downloads`, sodass Env-Fallback, `download.path` und
+> Sonarr/Radarr ohne Pfad-Drift auf dasselbe Volume zeigen.
 
 ### Logging & externe Metadaten-Seeds
 

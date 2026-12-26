@@ -461,6 +461,12 @@ async function up(onAllocated) {
     "-e",
     "NODE_OPTIONS=--import /qa/provider.mjs",
     ...(sourceAudio ? ["-e", "PINGUFUNK_ARR_QA_SOURCE_AUDIO=1"] : []),
+    ...(youtube || programme
+      ? [
+          "-e",
+          "SHOWS_URL=https://raw.githubusercontent.com/superions/pingufunk/main/data/shows.json",
+        ]
+      : []),
     ...(youtube ? ["-e", "PINGUFUNK_ARR_QA_YOUTUBE=1"] : []),
     ...(programme
       ? [

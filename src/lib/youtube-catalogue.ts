@@ -91,6 +91,21 @@ export const youtubeRegistrySchema = z
   });
 export type YoutubeRegistry = z.infer<typeof youtubeRegistrySchema>;
 
+/** Authoritative envelope stored in `Config["internal.youtube.registry.v1"]`. */
+export const youtubeLocalRegistrySchema = z
+  .object({ version: z.literal(1), generation: z.uuid(), registry: youtubeRegistrySchema })
+  .strict();
+
+/** Parse a persisted `Config["internal.youtube.registry.v1"]` JSON value strictly. */
+export function parsePersistedYoutubeRegistry(raw: string): YoutubeRegistry | null {
+  try {
+    const parsed = youtubeLocalRegistrySchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data.registry : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Local rows override the same seed identity. New seeds never activate themselves. */
 export function mergeYoutubeRegistry(
   seed: YoutubeRegistry,

@@ -19,8 +19,8 @@ describe("/api/auth/login route", () => {
   });
 
   it("returns enabled=false when UI auth is disabled and 503 when misconfigured", async () => {
-    delete process.env.PINGUFUNK_UI_PASSWORD;
-    delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD", undefined);
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD_FILE", undefined);
     const disabled = await POST(
       new NextRequest("http://localhost:3000/api/auth/login", {
         method: "POST",
@@ -115,5 +115,16 @@ describe("/api/auth/login route", () => {
     expect(setCookieHeader).toContain("HttpOnly");
     expect(setCookieHeader).toContain("Secure");
     expect(setCookieHeader.toLowerCase()).toContain("samesite=lax");
+
+    // Same IP with prior failed attempts gets its failure window cleared after a successful login.
+    for (let i = 0; i < 4; i++) {
+      expect((await loginAttempt("wrong-pass", "203.0.113.30")).status).toBe(401);
+    }
+    expect((await loginAttempt("valid-password-123", "203.0.113.30")).status).toBe(200);
+    // All 10 failures in a fresh window stay 401 (proving the prior 4 failures were cleared).
+    for (let i = 0; i < 10; i++) {
+      expect((await loginAttempt("wrong-pass", "203.0.113.30")).status).toBe(401);
+    }
+    expect((await loginAttempt("valid-password-123", "203.0.113.30")).status).toBe(429);
   });
 });

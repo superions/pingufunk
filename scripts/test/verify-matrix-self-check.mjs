@@ -139,6 +139,7 @@ for (const rootFile of [
     "protocol.unit",
     "transports.unit",
     "database.schema",
+    "database.postgresql",
     "ui.unit",
     "unit.all",
     "sqlite.all",
@@ -155,6 +156,22 @@ for (const rootFile of [
     unroutedProd,
     [],
     `Every src/ production file must route to at least one test suite, unrouted: ${unroutedProd.join(", ")}`
+  );
+  const unroutedArchGuard = prodFiles.filter(
+    (f) => !selectSuites(matrix, { files: [f] }).selected.some((s) => s.id === "architecture.guard")
+  );
+  assert.deepEqual(
+    unroutedArchGuard,
+    [],
+    `Every src/ production file must select architecture.guard under --changed, missing: ${unroutedArchGuard.join(", ")}`
+  );
+  const unroutedTests = allTests.filter(
+    (f) => !selectSuites(matrix, { files: [f] }).selected.some((s) => testExecutingSuites.has(s.id))
+  );
+  assert.deepEqual(
+    unroutedTests,
+    [],
+    `Every test file under src/ and tests/ must route to at least one test suite under --changed, unrouted: ${unroutedTests.join(", ")}`
   );
 
   const pillarSuiteCommands = matrix.suites
@@ -512,7 +529,7 @@ try {
     `Top-level @/sources/* facades must remain allowed: ${facadeSourceRes.stderr}`
   );
 
-  // Case G: "use client" modules must never import server-only modules or Node built-ins
+  // Case G: "use client" modules must never directly or transitively import server-only modules or Node built-ins
   const clientServerRoot = path.join(archTmp, "client-imports-server");
   mkdirSync(path.join(clientServerRoot, "src/components"), { recursive: true });
   writeFileSync(
@@ -530,6 +547,33 @@ try {
     '"use client" module importing @/lib/db must fail architecture boundary guard'
   );
   assert.match(clientServerRes.stderr, /Client component.*must not import server-only module/);
+
+  const clientTransitiveRoot = path.join(archTmp, "client-transitive-node");
+  mkdirSync(path.join(clientTransitiveRoot, "src/components"), { recursive: true });
+  mkdirSync(path.join(clientTransitiveRoot, "src/lib"), { recursive: true });
+  writeFileSync(
+    path.join(clientTransitiveRoot, "src/lib/server-helper.ts"),
+    'import { createGunzip } from "node:zlib";\nexport const helper = () => createGunzip;\n'
+  );
+  writeFileSync(
+    path.join(clientTransitiveRoot, "src/lib/bridge.ts"),
+    'export { helper } from "./server-helper";\n'
+  );
+  writeFileSync(
+    path.join(clientTransitiveRoot, "src/components/bad-transitive.tsx"),
+    '"use client";\nimport { helper } from "@/lib/bridge";\nexport const BadTransitive = () => String(Boolean(helper));\n'
+  );
+  const clientTransitiveRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", clientTransitiveRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.notEqual(
+    clientTransitiveRes.status,
+    0,
+    'Transitive "use client" -> node:zlib chain must fail architecture boundary guard'
+  );
+  assert.match(clientTransitiveRes.stderr, /transitively imports server-only module "node:zlib"/);
 } finally {
   rmSync(archTmp, { recursive: true, force: true });
 }

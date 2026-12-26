@@ -58,7 +58,7 @@ SQLite und PostgreSQL 18 sind gleichwertig unterstützt. Für PostgreSQL wird
 
    ```bash
    install -m 0600 /dev/null /srv/secrets/pingufunk_database_url
-   # Inhalt: postgresql://pingufunk:<passwort>@<pg-host>:5432/pingufunk?sslmode=require
+   # Inhalt: postgresql://pingufunk_app:<passwort>@<pg-host>:5432/pingufunk?sslmode=require
    ```
 
 2. Schema vor dem ersten Start initialisieren (entweder via `migrator`-Target

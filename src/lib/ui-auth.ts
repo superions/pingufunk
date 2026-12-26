@@ -224,15 +224,4 @@ export function resetLoginRateLimitsForTest(): void {
   state.global = null;
 }
 
-/** Reject protocol-relative, external, or auth-loop redirect targets after login. */
-export function sanitizeNextPath(raw: string | null | undefined): string {
-  if (!raw) return "/";
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
-    return "/";
-  }
-  if (trimmed === "/login" || trimmed.startsWith("/login?") || trimmed.startsWith("/api/")) {
-    return "/";
-  }
-  return trimmed;
-}
+export { sanitizeNextPath } from "./ui-redirect";

@@ -53,7 +53,8 @@
         "src/lib/read-only-arr-client.ts",
         "src/lib/arr-base-url.ts",
         "src/lib/sonarr-settings.ts",
-        "src/lib/tvdb-auth.ts"
+        "src/lib/tvdb-auth.ts",
+        "tests/integration/metadata-inventory-runtime.test.ts"
       ],
       "select_suites": ["data.validate", "metadata.unit", "inventory.sqlite"]
     }

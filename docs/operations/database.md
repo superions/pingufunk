@@ -118,8 +118,14 @@ node scripts/sqlite-baseline.mjs \
   --confirm-writers-stopped
 ```
 
-Falls Schritt 2 ausgeführt wurde, in den Schritten 3–6 statt `source.sqlite`
-den Pfad `baselined.sqlite` samt dessen neuer SHA-256-Prüfsumme verwenden.
+Falls Schritt 2 ausgeführt wurde, vor Schritt 3 die **Datei-Prüfsumme** der
+neu erzeugten `baselined.sqlite` berechnen und in den Schritten 3–6 zusammen
+mit deren Pfad verwenden (**nicht** das Feld `dataHash` aus der JSON-Ausgabe
+von `sqlite-baseline.mjs` an `--sha256` übergeben):
+
+```bash
+sha256sum /srv/pingufunk/migration-run-01/baselined.sqlite
+```
 
 ### Schritt 3 — Read-Only-Preflight gegen das PostgreSQL-Ziel
 
@@ -234,12 +240,12 @@ node scripts/postgresql-snapshot.mjs \
 ```bash
 # Backup (Custom-Format, komprimiert)
 pg_dump --format=custom --no-owner --no-privileges \
-  --dbname="postgresql://pingufunk@<pg-host>:5432/pingufunk?sslmode=require" \
+  --dbname="postgresql://pingufunk_app@<pg-host>:5432/pingufunk?sslmode=require" \
   --file="/srv/backups/pingufunk-$(date +%Y%m%d).dump"
 
 # Restore in eine leere Ziel-Datenbank (Container gestoppt)
 pg_restore --clean --if-exists --no-owner --no-privileges \
-  --dbname="postgresql://pingufunk@<pg-host>:5432/pingufunk?sslmode=require" \
+  --dbname="postgresql://pingufunk_app@<pg-host>:5432/pingufunk?sslmode=require" \
   /srv/backups/pingufunk-YYYYMMDD.dump
 ```
 

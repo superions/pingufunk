@@ -8,22 +8,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
-
-function safeNextTarget(raw: string | null): string {
-  if (!raw) return "/";
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
-    return "/";
-  }
-  if (trimmed === "/login" || trimmed.startsWith("/login?") || trimmed.startsWith("/api/")) {
-    return "/";
-  }
-  return trimmed;
-}
+import { sanitizeNextPath } from "@/lib/ui-redirect";
 
 function LoginForm() {
   const searchParams = useSearchParams();
-  const nextPath = safeNextTarget(searchParams.get("next"));
+  const nextPath = sanitizeNextPath(searchParams.get("next"));
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);

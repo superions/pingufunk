@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { readYoutubeMediaMetadata } from "./metadata";
+import { readYoutubeMediaMetadata, YoutubeMetadataError } from "./metadata";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
@@ -340,7 +340,12 @@ export async function resolveYoutubeMedia(
       audioUrl,
       size: (video.filesize ?? 0) + (audio.filesize ?? 0),
     };
-  } catch {
+  } catch (error) {
+    // Propagate transient yt-dlp/proxy/timeout/abort faults unchanged so batch-enrichment
+    // logs them as operational warnings instead of persisting 1-hour DB `unavailable` rows.
+    if (error instanceof YoutubeMetadataError || signal.aborted) {
+      throw error;
+    }
     throw new YoutubeResolutionError();
   }
 }

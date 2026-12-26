@@ -17,10 +17,12 @@ import { applyLiveFacts, applyStoredFacts } from "@/sources/facts-hydration";
 import { syntheticYoutubeExpectations, syntheticYoutubeSource } from "@/../tests/fixtures/youtube";
 
 const readYoutubeMediaMetadataMock = vi.hoisted(() => vi.fn());
-vi.mock("./metadata", () => ({
+vi.mock("./metadata", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./metadata")>()),
   readYoutubeMediaMetadata: readYoutubeMediaMetadataMock,
 }));
 
+import { YoutubeMetadataError } from "./metadata";
 import { resolveYoutubeMedia, YoutubeResolutionError } from "./resolve";
 import { youtubeMediaIdentity } from "./audio";
 import { youtubeSource } from "./index";
@@ -767,6 +769,17 @@ describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", ()
         new AbortController().signal
       )
     ).rejects.toBeInstanceOf(YoutubeResolutionError);
+
+    // Transient yt-dlp/proxy/timeout/abort faults propagate as YoutubeMetadataError (never converted to YoutubeResolutionError)
+    for (const reason of ["runtime", "process", "timeout", "cancelled"] as const) {
+      readYoutubeMediaMetadataMock.mockRejectedValueOnce(new YoutubeMetadataError(reason));
+      await expect(
+        resolveYoutubeMedia(
+          { videoId: VIDEO_ID, channelId: CHANNEL_ID },
+          new AbortController().signal
+        )
+      ).rejects.toMatchObject({ name: "Error", reason });
+    }
   });
 
   it("rebinds cached YouTube selection onto current mappingRevision/playlist identity and rejects channelId mismatch fail-closed (O2.2)", () => {

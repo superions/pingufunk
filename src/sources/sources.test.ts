@@ -1224,6 +1224,49 @@ it("handles deterministic YoutubeResolutionError with negative cooldown and with
         errorName: "YoutubeResolutionError",
       })
     );
+
+    // Transient yt-dlp/proxy/network errors (YoutubeMetadataError) MUST stay at warn level
+    // and must NOT enter the deterministic YoutubeResolutionError debug/unavailable branch.
+    const { YoutubeMetadataError } = await import("./youtube/metadata");
+    const transientYoutubeModule: SourceModule = {
+      ...failingYoutubeModule,
+      async enrich() {
+        throw new YoutubeMetadataError("process");
+      },
+    };
+    const transientItem = makeItem({
+      channel: "YouTube",
+      sourceProviderId: "youtube",
+      url_website: "https://www.youtube.com/watch?v=trans000002",
+      url_video: "",
+      url_video_hd: "",
+      url_video_low: "",
+      sourceRef: {
+        version: 1,
+        family: "youtube",
+        videoId: "trans000002",
+        channelId: "UC" + "z".repeat(22),
+        mappingRevision: "b".repeat(64),
+        programme: { kind: "movie", targetId: 100 },
+        originalTitle: "Transient Video",
+      },
+    });
+    const transientMap = await enrichSourceAudio(
+      [transientItem],
+      new HttpRequestBudget(8, 10_000),
+      {
+        modules: [transientYoutubeModule],
+      }
+    );
+    expect(transientMap.get(transientItem)).toEqual([transientItem]);
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Sources",
+      "Isolated source enrichment failure",
+      expect.objectContaining({
+        sourceModule: "youtube",
+        videoId: "trans000002",
+      })
+    );
   } finally {
     warnSpy.mockRestore();
     debugSpy.mockRestore();

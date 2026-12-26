@@ -23,17 +23,21 @@ describe("config-backup (pingufunk_config_v1)", () => {
         key: YOUTUBE_REGISTRY_KEY,
         value: JSON.stringify({
           version: 1,
-          channels: [{ id: "UC1234567890123456789012", name: "Test Channel", enabled: true }],
-          programMappings: [
-            {
-              kind: "movie",
-              channelId: "UC1234567890123456789012",
-              sourceId: "dQw4w9WgXcQ",
-              name: "Test Film",
-              targetId: 550,
-              enabled: true,
-            },
-          ],
+          generation: "11111111-1111-4111-8111-111111111111",
+          registry: {
+            version: 1,
+            channels: [{ id: "UC1234567890123456789012", name: "Test Channel", enabled: true }],
+            programMappings: [
+              {
+                kind: "movie",
+                channelId: "UC1234567890123456789012",
+                sourceId: "dQw4w9WgXcQ",
+                name: "Test Film",
+                targetId: 550,
+                enabled: true,
+              },
+            ],
+          },
         }),
       },
     ];
@@ -110,6 +114,39 @@ describe("config-backup (pingufunk_config_v1)", () => {
     ]);
     expect(diff.rulesetsAdded).toBe(1);
     expect(diff.rulesetsUpdated).toBe(0);
+
+    // Unchanged YouTube registry inside localRegistrySchema envelope reports youtubeChanged=false
+    const ytRegistry = {
+      version: 1 as const,
+      channels: [{ id: "UC1234567890123456789012", name: "Test Channel", enabled: true }],
+      programMappings: [],
+    };
+    const ytBackup = parseConfigBackup({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {},
+      rulesets: [],
+      youtube: ytRegistry,
+    });
+    expect(ytBackup.ok).toBe(true);
+    if (!ytBackup.ok) return;
+    const unchangedYtDiff = computeConfigBackupDiff(
+      {
+        configRows: [
+          {
+            key: YOUTUBE_REGISTRY_KEY,
+            value: JSON.stringify({
+              version: 1,
+              generation: "22222222-2222-4222-8222-222222222222",
+              registry: ytRegistry,
+            }),
+          },
+        ],
+        rulesets: [],
+      },
+      ytBackup.data
+    );
+    expect(unchangedYtDiff.youtubeChanged).toBe(false);
   });
 
   it("roundtrips all 5 canonical MatchingStrategy values and normalizes legacy ByAirDate", () => {

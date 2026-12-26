@@ -8,6 +8,7 @@ import {
 } from "./settings-schema";
 import { isCredentialSettingKey } from "./settings-redaction";
 import {
+  parsePersistedYoutubeRegistry,
   YOUTUBE_REGISTRY_KEY,
   youtubeRegistrySchema,
   type YoutubeRegistry,
@@ -233,12 +234,8 @@ export function buildConfigBackupExport(input: {
 
   for (const row of [...input.configRows].sort((a, b) => a.key.localeCompare(b.key))) {
     if (row.key === YOUTUBE_REGISTRY_KEY) {
-      try {
-        const parsed = youtubeRegistrySchema.safeParse(JSON.parse(row.value));
-        if (parsed.success) youtube = parsed.data;
-      } catch {
-        /* Ignore malformed legacy YouTube registry during export. */
-      }
+      const parsed = parsePersistedYoutubeRegistry(row.value);
+      if (parsed) youtube = parsed;
       continue;
     }
     if (!isExportableSettingKey(row.key)) continue;
@@ -318,8 +315,12 @@ export function computeConfigBackupDiff(
   }
 
   const currentYoutubeRaw = currentMap.get(YOUTUBE_REGISTRY_KEY) ?? null;
-  const incomingYoutubeRaw = incoming.youtube ? JSON.stringify(incoming.youtube) : null;
-  const youtubeChanged = incoming.youtube !== null && currentYoutubeRaw !== incomingYoutubeRaw;
+  const currentYoutube = currentYoutubeRaw
+    ? parsePersistedYoutubeRegistry(currentYoutubeRaw)
+    : null;
+  const youtubeChanged =
+    incoming.youtube !== null &&
+    JSON.stringify(currentYoutube) !== JSON.stringify(incoming.youtube);
 
   return {
     settingsChanged,

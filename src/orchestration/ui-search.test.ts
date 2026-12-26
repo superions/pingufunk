@@ -258,6 +258,32 @@ describe("ui-search (parseUiSearchParams & executeUiSearch)", () => {
       { providerId: "srf", error: "Provider search failed" },
     ]);
 
+    // Unfiltered search returns both ARD and ZDF and omits expired availableUntil on ZDF item.
+    getStoredEnrichmentsMock.mockResolvedValueOnce(enrichedMap);
+    queryContentWindowMock.mockResolvedValueOnce({
+      items: [ardItem, zdfItem, goneItem],
+      coverage: {
+        sources: [{ providerId: "mediathek", state: "complete", count: 3 }],
+      },
+    });
+    const unfilteredRes = await executeUiSearch(
+      {
+        q: "Tatort",
+        limit: 50,
+        type: "all",
+        provider: null,
+        providerForm: true,
+        channelFilter: "",
+      },
+      fakeBuildNzb
+    );
+    expect(unfilteredRes.status).toBe(200);
+    const unfilteredResults = unfilteredRes.body.results as Array<Record<string, unknown>>;
+    expect(unfilteredResults).toHaveLength(2);
+    const zdfOut = unfilteredResults.find((row) => row.channel === "ZDF");
+    expect(zdfOut).toMatchObject({ channel: "ZDF", resolution: "720p" });
+    expect(zdfOut?.availableUntil).toBeUndefined();
+
     // Total provider outage returns HTTP 502
     queryContentWindowMock.mockResolvedValueOnce({
       items: [],

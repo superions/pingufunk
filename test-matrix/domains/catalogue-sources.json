@@ -51,11 +51,16 @@
         "src/app/api/catalogue/**",
         "src/app/api/providers/**",
         "src/app/api/youtube/**",
-        "src/lib/demand-enrichment-hook.ts",
-        "src/lib/hls-manifest.ts",
+        "src/lib/demand-enrichment-hook*",
+        "src/lib/hls-manifest*",
         "src/lib/source-admission.ts",
         "src/lib/youtube*",
-        "src/lib/mediathek*"
+        "src/lib/mediathek*",
+        "tests/integration/catalogue-runtime.test.ts",
+        "tests/integration/sources-enrichment-runtime.test.ts",
+        "tests/integration/youtube-catalogue-runtime.test.ts",
+        "tests/integration/youtube-mapping-runtime.test.ts",
+        "tests/integration/source-admission-runtime.test.ts"
       ],
       "select_suites": ["sources.unit", "catalogue.sqlite"]
     }

@@ -4,11 +4,11 @@
  *
  * Verifies:
  * 1. Bidirectional settings parity between SETTING_DEFINITIONS / CREDENTIAL_ENV and
- *    docs/operations/configuration.md (no missing settings AND no stale documented keys).
- * 2. Word-boundary env/secret parity between RUNTIME_ENV_SPEC / SERVER_SECRET_ENVS and
- *    docs/operations/configuration.md + .env.example (no missing OR stale PINGUFUNK_* vars),
- *    plus docker-compose*.yml env hygiene.
- * 3. Bidirectional API route parity between src/app/api/<route>/route.ts and
+ *    docs/operations/configuration.md (dynamically derived setting prefixes, fail-closed).
+ * 2. Bidirectional word-boundary env/secret parity between RUNTIME_ENV_SPEC / SERVER_SECRET_ENVS
+ *    and docs/operations/configuration.md + .env.example (including non-PINGUFUNK_* vars),
+ *    plus hardened docker-compose*.yml env hygiene.
+ * 3. Bidirectional API route & HTTP method parity between src/app/api/<route>/route.ts and
  *    docs/development/api-reference.md.
  * 4. Relative Markdown links across README*, CHANGELOG, CONTRIBUTING, SECURITY, AGENTS,
  *    artwork/, docs/, and .agents/, plus invalid MatchingStrategy enum hygiene across all docs/.
@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const CONTAINER_STANDARD_ENVS = new Set(["TZ", "PUID", "PGID", "PORT", "NODE_ENV"]);
 const FORBIDDEN_STRATEGY_RE = /\b(?:DateBased|TitleMatch)\b/;
+const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -72,6 +73,7 @@ function extractEnvNames(envSource, redactionSource) {
   return { allEnv, secrets };
 }
 
+/** Parse Compose `environment:` list/map entries including inline comments, quotes, and same-indent sequences. */
 function extractComposeEnvVars(composeSource) {
   const vars = [];
   const lines = composeSource.split(/\r?\n/);
@@ -80,26 +82,102 @@ function extractComposeEnvVars(composeSource) {
   for (const line of lines) {
     if (/^\s*(?:#.*)?$/.test(line)) continue;
     const indent = line.match(/^(\s*)/)[1].length;
-    if (/^\s+environment\s*:\s*$/.test(line)) {
+    if (/^\s+environment\s*:\s*(?:#.*)?$/.test(line)) {
       inEnv = true;
       envIndent = indent;
       continue;
     }
-    if (inEnv && indent <= envIndent) {
-      inEnv = false;
+    if (inEnv) {
+      const isListItem = /^\s+-\s+/.test(line);
+      if (indent < envIndent || (indent === envIndent && !isListItem)) {
+        inEnv = false;
+      }
     }
     if (!inEnv) continue;
-    const listMatch = line.match(/^\s+-\s+([A-Z][A-Z0-9_]*)(?:=|$)/);
+    const listMatch = line.match(/^\s+-\s+["']?([A-Z][A-Z0-9_]*)(?:=|\s|$|["'])/);
     if (listMatch) {
       vars.push(listMatch[1]);
       continue;
     }
-    const mapMatch = line.match(/^\s+([A-Z][A-Z0-9_]*)\s*:/);
+    const mapMatch = line.match(/^\s+["']?([A-Z][A-Z0-9_]*)["']?\s*:/);
     if (mapMatch) {
       vars.push(mapMatch[1]);
     }
   }
   return vars;
+}
+
+/** Extract all env variable names declared (active or commented) as KEY=... in .env.example. */
+function extractEnvExampleKeys(envExampleSource) {
+  const keys = new Set();
+  for (const line of envExampleSource.split(/\r?\n/)) {
+    const match = line.match(/^\s*(?:#\s*)?([A-Z][A-Z0-9_]{1,})\s*=/);
+    if (match) keys.add(match[1]);
+  }
+  return keys;
+}
+
+/** Extract env variable names documented in env/secret tables of docs/operations/configuration.md. */
+function extractConfigDocTableEnvTokens(configDoc) {
+  const tokens = new Set();
+  const envSections = configDoc.split(/^##\s+3\./m)[0] ?? configDoc;
+  for (const line of envSections.split(/\r?\n/)) {
+    if (!line.trim().startsWith("|")) continue;
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    if (cells.length < 2) continue;
+    // Section 1 tables list the env var in column 0; Section 2 secret table lists them in columns 1 & 2.
+    const candidateCells = /^\d+$/.test(cells[0]) ? cells.slice(1, 3) : [cells[0]];
+    for (const cell of candidateCells) {
+      for (const match of cell.matchAll(/`([A-Z][A-Z0-9_]{1,})`/g)) {
+        tokens.add(match[1]);
+      }
+    }
+  }
+  return tokens;
+}
+
+function extractRouteHttpMethods(routeSource) {
+  const methods = new Set();
+  const stripped = routeSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  for (const method of HTTP_METHODS) {
+    const declRe = new RegExp(
+      `\\bexport\\s+(?:async\\s+function|function|const|let|var)\\s+${method}\\b`
+    );
+    if (declRe.test(stripped)) {
+      methods.add(method);
+      continue;
+    }
+    const reexportRe = new RegExp(`\\bexport\\s*\\{[^}]*\\b${method}\\b[^}]*\\}`);
+    if (reexportRe.test(stripped)) {
+      methods.add(method);
+    }
+  }
+  return methods;
+}
+
+function extractDocumentedRouteMethods(apiRef) {
+  const map = new Map();
+  for (const line of apiRef.split(/\r?\n/)) {
+    if (!line.trim().startsWith("|")) continue;
+    const cells = line
+      .split("|")
+      .slice(1, -1)
+      .map((cell) => cell.trim());
+    if (cells.length < 2) continue;
+    const routeMatch = cells[0].match(/^`(\/api(?:\/[a-zA-Z0-9_[\]-]+)*)`$/);
+    if (!routeMatch) continue;
+    const methods = new Set();
+    for (const m of cells[1].matchAll(/\b(GET|POST|PUT|PATCH|DELETE)\b/g)) {
+      methods.add(m[1]);
+    }
+    if (methods.size > 0) {
+      map.set(routeMatch[1], methods);
+    }
+  }
+  return map;
 }
 
 function stripFencedCode(markdown) {
@@ -149,10 +227,13 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
   if (!envExample) errors.push("Missing .env.example");
   if (!apiRef) errors.push("Missing docs/development/api-reference.md");
 
-  // 1. Bidirectional settings coverage
+  // 1. Bidirectional settings coverage (fail-closed on empty extraction; dynamic prefixes)
   const settingKeys = existsSync(schemaPath)
     ? extractSettingKeys(readFileSync(schemaPath, "utf8"))
     : [];
+  if (settingKeys.length === 0) {
+    errors.push("Failed to extract SETTING_DEFINITIONS keys from src/lib/settings-schema.ts");
+  }
   const credentialSettingKeys = existsSync(redactionPath)
     ? extractCredentialSettingKeys(readFileSync(redactionPath, "utf8"))
     : [];
@@ -163,13 +244,14 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
     }
   }
   if (knownSettingKeys.size > 0 && configDoc) {
-    const documentedKeys = new Set(
-      [
-        ...configDoc.matchAll(
-          /`((?:api|cache|catalogue|download|integration|matching|notifications|provider)\.[a-zA-Z0-9._-]+)`/g
-        ),
-      ].map((m) => m[1])
+    const prefixes = [...new Set([...knownSettingKeys].map((k) => k.split(".")[0]))]
+      .filter(Boolean)
+      .sort();
+    const settingKeyRe = new RegExp(
+      `\`((?:${prefixes.map(escapeRegExp).join("|")})\\.[a-zA-Z0-9._-]+)\``,
+      "g"
     );
+    const documentedKeys = new Set([...configDoc.matchAll(settingKeyRe)].map((m) => m[1]));
     for (const key of documentedKeys) {
       if (!knownSettingKeys.has(key)) {
         errors.push(`Stale or unknown setting "${key}" in docs/operations/configuration.md`);
@@ -182,8 +264,12 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
     existsSync(envPath) && existsSync(redactionPath)
       ? extractEnvNames(readFileSync(envPath, "utf8"), readFileSync(redactionPath, "utf8"))
       : { allEnv: [], secrets: [] };
+  if (allEnv.length === 0) {
+    errors.push("Failed to extract RUNTIME_ENV_SPEC / SERVER_SECRET_ENVS from src/lib/env.ts");
+  }
 
   const knownEnvTokens = new Set([...allEnv, ...secrets.map((s) => `${s}_FILE`)]);
+  const allowedEnvTokens = new Set([...knownEnvTokens, ...CONTAINER_STANDARD_ENVS]);
 
   for (const name of allEnv) {
     if (!hasEnvToken(configDoc, name)) {
@@ -214,39 +300,69 @@ export function verifyDocsContracts({ repoRoot = DEFAULT_REPO_ROOT } = {}) {
         }
       }
     }
+    for (const key of extractEnvExampleKeys(envExample)) {
+      if (!allowedEnvTokens.has(key)) {
+        errors.push(`Stale or unknown env var "${key}" in .env.example`);
+      }
+    }
+    for (const key of extractConfigDocTableEnvTokens(configDoc)) {
+      if (!allowedEnvTokens.has(key)) {
+        errors.push(`Stale or unknown env var "${key}" in docs/operations/configuration.md`);
+      }
+    }
   }
 
-  const allowedComposeEnvs = new Set([...knownEnvTokens, ...CONTAINER_STANDARD_ENVS]);
   const composeFiles = readdirSync(repoRoot)
     .filter((name) => /^docker-compose(?:\.[^.]+)?\.ya?ml$/.test(name))
     .sort();
   for (const composeName of composeFiles) {
     const vars = extractComposeEnvVars(readFileSync(path.join(repoRoot, composeName), "utf8"));
     for (const envName of vars) {
-      if (!allowedComposeEnvs.has(envName)) {
+      if (!allowedEnvTokens.has(envName)) {
         errors.push(`Unknown or dead env var "${envName}" in ${composeName}`);
       }
     }
   }
 
-  // 3. Bidirectional API route completeness
+  // 3. Bidirectional API route & HTTP method parity
   const apiDir = path.join(repoRoot, "src/app/api");
   const routeFiles = walkFiles(apiDir, (name) => name === "route.ts").sort();
-  const actualRoutes = new Set(
-    routeFiles.map(
-      (routeFile) =>
-        "/" +
-        path.relative(path.join(repoRoot, "src/app"), path.dirname(routeFile)).replaceAll("\\", "/")
-    )
-  );
-  for (const routePath of actualRoutes) {
+  if (routeFiles.length === 0) {
+    errors.push("Failed to discover any API route files under src/app/api/");
+  }
+  const actualRouteMethods = new Map();
+  for (const routeFile of routeFiles) {
+    const routePath =
+      "/" +
+      path.relative(path.join(repoRoot, "src/app"), path.dirname(routeFile)).replaceAll("\\", "/");
+    actualRouteMethods.set(routePath, extractRouteHttpMethods(readFileSync(routeFile, "utf8")));
+  }
+  const actualRoutes = new Set(actualRouteMethods.keys());
+  const documentedMethodsByRoute = extractDocumentedRouteMethods(apiRef);
+
+  for (const [routePath, actualMethods] of actualRouteMethods.entries()) {
     if (!apiRef.includes(`\`${routePath}\``)) {
       errors.push(`Undocumented API route "${routePath}" in docs/development/api-reference.md`);
+      continue;
+    }
+    const docMethods = documentedMethodsByRoute.get(routePath);
+    if (docMethods && actualMethods.size > 0) {
+      const actualSorted = [...actualMethods].sort().join(",");
+      const docSorted = [...docMethods].sort().join(",");
+      if (actualSorted !== docSorted) {
+        errors.push(
+          `HTTP method mismatch for "${routePath}" in docs/development/api-reference.md: documented [${docSorted}] vs actual [${actualSorted}]`
+        );
+      }
     }
   }
   if (actualRoutes.size > 0 && apiRef) {
     const documentedRoutes = new Set(
-      [...apiRef.matchAll(/`(\/api(?:\/[a-zA-Z0-9_[\]-]+)*)`/g)].map((m) => m[1])
+      [
+        ...apiRef.matchAll(
+          /`(?:(?:GET|POST|PUT|PATCH|DELETE)\s+)?(\/api(?:\/[a-zA-Z0-9_[\]-]+)*)(?:[?#][^`]*)?`/g
+        ),
+      ].map((m) => m[1])
     );
     for (const docRoute of documentedRoutes) {
       if (!actualRoutes.has(docRoute)) {

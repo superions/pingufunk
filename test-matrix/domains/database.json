@@ -59,6 +59,8 @@
         "src/lib/db.ts",
         "src/lib/db-schema.test.ts",
         "src/lib/write-gate.ts",
+        "scripts/application-entrypoint.mjs",
+        "scripts/migrate-entrypoint.sh",
         "scripts/check-*",
         "scripts/sqlite-*",
         "scripts/postgresql-*",
@@ -66,9 +68,18 @@
         "scripts/resolve-database-url.mjs",
         "scripts/load-database-environment.mjs",
         "scripts/generate-database-clients.mjs",
-        "scripts/create-prisma-client.mjs"
+        "scripts/create-prisma-client.mjs",
+        "tests/integration/sqlite-runtime.test.ts",
+        "tests/integration/auto-migrate.test.ts",
+        "tests/integration/backend-selection.ts"
       ],
       "select_suites": ["database.schema", "database.sqlite", "sqlite.all"]
+    },
+    {
+      "id": "database.postgresql-tests",
+      "reason": "PostgreSQL-only integration tests route to schema parity and the disposable PostgreSQL suite.",
+      "paths": ["tests/integration/postgresql-*.test.ts"],
+      "select_suites": ["database.schema", "database.postgresql"]
     }
   ]
 }

@@ -388,6 +388,69 @@ test("verify-docs-contracts passes on real repo and catches undocumented setting
     const rLink = verifyDocsContracts({ repoRoot: brokenLink });
     assert.equal(rLink.ok, false);
     assert.ok(rLink.errors.some((e) => e.includes("Broken relative link in README.md")));
+
+    // Dynamic setting prefixes (e.g. inventory.*, system.*) catch stale documented keys
+    const staleDynamicPrefix = createDocsFixture({
+      schema:
+        'export const SETTING_DEFINITIONS = {\n  "download.path": { kind: "path", defaultValue: "/downloads" },\n  "inventory.syncIntervalMinutes": { kind: "integer", defaultValue: "15" },\n  "system.setupComplete": { kind: "boolean", defaultValue: "false" },\n} as const;\n',
+      configDoc:
+        "`download.path` `inventory.syncIntervalMinutes` `system.setupComplete` `system.removedFlag` `LOG_LEVEL` `PINGUFUNK_API_KEY` `PINGUFUNK_API_KEY_FILE`\n",
+    });
+    dirs.push(staleDynamicPrefix);
+    const rDynamic = verifyDocsContracts({ repoRoot: staleDynamicPrefix });
+    assert.equal(rDynamic.ok, false);
+    assert.ok(
+      rDynamic.errors.some((e) => e.includes('Stale or unknown setting "system.removedFlag"'))
+    );
+
+    // Stale non-PINGUFUNK_* env var in .env.example and configuration.md table
+    const staleEnv = createDocsFixture({
+      envExample:
+        "LOG_LEVEL=info\nPINGUFUNK_API_KEY=\nPINGUFUNK_API_KEY_FILE=\n# OLD_LEGACY_VAR=1\n",
+      configDoc:
+        "| Variable | Standard |\n| --- | --- |\n| `LOG_LEVEL` | info |\n| `STALE_TABLE_VAR` | 1 |\n`download.path` `PINGUFUNK_API_KEY` `PINGUFUNK_API_KEY_FILE`\n",
+    });
+    dirs.push(staleEnv);
+    const rStaleEnv = verifyDocsContracts({ repoRoot: staleEnv });
+    assert.equal(rStaleEnv.ok, false);
+    assert.ok(
+      rStaleEnv.errors.some((e) => e.includes('Stale or unknown env var "OLD_LEGACY_VAR"'))
+    );
+    assert.ok(
+      rStaleEnv.errors.some((e) => e.includes('Stale or unknown env var "STALE_TABLE_VAR"'))
+    );
+
+    // Compose YAML edge cases: inline comment on environment:, same-indent list, quoted item, pass-through + comment
+    const trickyCompose = createDocsFixture({
+      compose:
+        'services:\n  pingufunk:\n    environment: # inline comment\n    - "DEAD_QUOTED=1"\n    - DEAD_PASSTHROUGH # trailing comment\n',
+    });
+    dirs.push(trickyCompose);
+    const rTrickyCompose = verifyDocsContracts({ repoRoot: trickyCompose });
+    assert.equal(rTrickyCompose.ok, false);
+    assert.ok(
+      rTrickyCompose.errors.some((e) => e.includes('Unknown or dead env var "DEAD_QUOTED"'))
+    );
+    assert.ok(
+      rTrickyCompose.errors.some((e) => e.includes('Unknown or dead env var "DEAD_PASSTHROUGH"'))
+    );
+
+    // Query-string stale API route and HTTP method mismatch
+    const badApiRef = createDocsFixture({
+      apiRef: "| `/api/health` | `POST` |\nMention of `GET /api/ghost?x=1`.\n",
+    });
+    dirs.push(badApiRef);
+    const rBadApi = verifyDocsContracts({ repoRoot: badApiRef });
+    assert.equal(rBadApi.ok, false);
+    assert.ok(rBadApi.errors.some((e) => e.includes('HTTP method mismatch for "/api/health"')));
+    assert.ok(rBadApi.errors.some((e) => e.includes('Stale or unknown API route "/api/ghost"')));
+
+    // Fail-closed when schema extraction returns 0 keys
+    const emptySchema = createDocsFixture({ schema: "export const OTHER = {};\n" });
+    dirs.push(emptySchema);
+    const rEmpty = verifyDocsContracts({ repoRoot: emptySchema });
+    assert.equal(rEmpty.ok, false);
+    assert.ok(rEmpty.errors.some((e) => e.includes("Failed to extract SETTING_DEFINITIONS")));
   } finally {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
   }

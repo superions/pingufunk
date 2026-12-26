@@ -212,27 +212,37 @@ for (const provider of backends) {
     delete process.env.PINGUFUNK_API_KEY_FILE;
 
     // --- E3.4: Config Backup Export -> Reset -> Dry-Run -> Atomic Import (0 secrets!) ---
+    const { loadRegistry, saveYoutubeCatalogue } =
+      await import("../../src/orchestration/youtube/registry-store");
+    const { GET: getYoutubeCatalogue } = await import("../../src/app/api/youtube/catalogue/route");
+    const initialYt = await loadRegistry();
+    await saveYoutubeCatalogue({
+      action: "save",
+      revision: initialYt.revision,
+      enabled: true,
+      registry: {
+        version: 1,
+        channels: [
+          ...initialYt.registry.channels,
+          { id: "UC1234567890123456789012", name: "Backup Channel", enabled: true },
+        ],
+        programMappings: [
+          ...initialYt.registry.programMappings,
+          {
+            kind: "movie",
+            channelId: "UC1234567890123456789012",
+            sourceId: "dQw4w9WgXcQ",
+            name: "Backup Film",
+            targetId: 550,
+            enabled: true,
+          },
+        ],
+      },
+    });
     await prisma.config.createMany({
       data: [
         { key: "api.tvdb.key", value: "legacy-db-tvdb-secret-999" },
         { key: "internal.queue.paused", value: "true" },
-        {
-          key: "internal.youtube.registry.v1",
-          value: JSON.stringify({
-            version: 1,
-            channels: [{ id: "UC1234567890123456789012", name: "Backup Channel", enabled: true }],
-            programMappings: [
-              {
-                kind: "movie",
-                channelId: "UC1234567890123456789012",
-                sourceId: "dQw4w9WgXcQ",
-                name: "Backup Film",
-                targetId: 550,
-                enabled: true,
-              },
-            ],
-          }),
-        },
       ],
     });
     await prisma.generatedRuleset.create({
@@ -262,7 +272,11 @@ for (const provider of backends) {
     expect(exportedJson.schema).toBe("pingufunk_config_v1");
     expect(exportedJson.settings["download.categories"]).toBe("tv-mediathek,dokus");
     expect(exportedJson.rulesets).toHaveLength(1);
-    expect(exportedJson.youtube?.channels).toHaveLength(1);
+    expect(
+      exportedJson.youtube?.channels.some(
+        (c: { id: string }) => c.id === "UC1234567890123456789012"
+      )
+    ).toBe(true);
 
     // Reset settings, rulesets & youtube, then run dryRun (0 DB writes) and real atomic import.
     await prisma.generatedRuleset.deleteMany();
@@ -310,7 +324,20 @@ for (const provider of backends) {
     expect(maintImport.status).toBe(503);
     process.env.PINGUFUNK_WRITES_ENABLED = "1";
 
-    // Real atomic import restores settings, rulesets, and YouTube registry.
+    // provider.youtube.enabled="true" with youtube: null fails 400 when DB has no persisted registry.
+    const ytWithoutRegistry = structuredClone(exportedJson);
+    ytWithoutRegistry.settings["provider.youtube.enabled"] = "true";
+    ytWithoutRegistry.youtube = null;
+    const missingYtRes = await importConfig(
+      new NextRequest("http://localhost/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ytWithoutRegistry),
+      })
+    );
+    expect(missingYtRes.status).toBe(400);
+
+    // Real atomic import restores settings, rulesets, and valid wrapped YouTube registry.
     const realImport = await importConfig(
       new NextRequest("http://localhost/api/settings/import", {
         method: "POST",
@@ -323,9 +350,38 @@ for (const provider of backends) {
       "tv-mediathek,dokus"
     );
     expect(await prisma.generatedRuleset.count({ where: { tvdbId: 424242 } })).toBe(1);
-    expect(
-      (await prisma.config.findUnique({ where: { key: "internal.youtube.registry.v1" } }))?.value
-    ).toContain("Backup Channel");
+
+    // Restored YouTube registry must be readable by loadRegistry() AND GET /api/youtube/catalogue (no 503 corruption).
+    const restoredYt = await loadRegistry();
+    expect(restoredYt.enabled).toBe(true);
+    expect(restoredYt.registry.channels.some((c) => c.id === "UC1234567890123456789012")).toBe(
+      true
+    );
+    const ytApiRes = await getYoutubeCatalogue(
+      new NextRequest("http://localhost/api/youtube/catalogue")
+    );
+    expect(ytApiRes.status).toBe(200);
+
+    // Re-running dryRun against identical state reports youtubeChanged=false.
+    const idempotentDryRun = await importConfig(
+      new NextRequest("http://localhost/api/settings/import?dryRun=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: exportedText,
+      })
+    );
+    expect(idempotentDryRun.status).toBe(200);
+    expect((await idempotentDryRun.json()).diff.youtubeChanged).toBe(false);
+
+    // Now that a valid wrapped registry is persisted in DB, provider.youtube.enabled="true" + youtube:null succeeds.
+    const ytReusePersisted = await importConfig(
+      new NextRequest("http://localhost/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ytWithoutRegistry),
+      })
+    );
+    expect(ytReusePersisted.status).toBe(200);
 
     // --- E3.3: Match-Explainer (strict 0-write dry-run under PINGUFUNK_WRITES_ENABLED=0) ---
     await prisma.arrMovie.create({

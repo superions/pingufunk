@@ -162,6 +162,8 @@ async function replaceRuntime(image) {
     "-e",
     "PINGUFUNK_ARR_QA_PROGRAMME=1",
     "-e",
+    "SHOWS_URL=https://raw.githubusercontent.com/superions/pingufunk/main/data/shows.json",
+    "-e",
     `PINGUFUNK_ARR_QA_PROGRAMME_SCOPE=${scope}`,
     "-e",
     "PINGUFUNK_ARR_QA_TV_DELIVERY=1",

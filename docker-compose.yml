@@ -12,13 +12,14 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=Europe/Berlin
-      - DOWNLOAD_FOLDER_PATH=/app/downloads
-      - DOWNLOAD_FOLDER_PATH_MAPPING=/downloads # Same bind mount path in Sonarr/Radarr
+      - DOWNLOAD_FOLDER_PATH=/downloads
+      # Optional: only needed if Sonarr/Radarr mount the shared download folder at a different path
+      # - DOWNLOAD_FOLDER_PATH_MAPPING=/downloads
       - DATABASE_URL=file:/app/prisma/data/rundfunkarr.db
       - PINGUFUNK_AUTO_MIGRATE=${PINGUFUNK_AUTO_MIGRATE:-0} # Opt-in: set to 1 or run one-shot migrator
       - PINGUFUNK_PUBLIC_URL=${PINGUFUNK_PUBLIC_URL:-}
     volumes:
-      - ./downloads:/app/downloads # Completed and temporary downloads
+      - ./downloads:/downloads # Completed and temporary downloads (matches default download.path=/downloads)
       - ./prisma/data:/app/prisma/data # SQLite persistence (main DB + catalogue.sqlite)
     ports:
       - "6767:6767"

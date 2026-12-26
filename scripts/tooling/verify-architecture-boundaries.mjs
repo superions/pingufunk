@@ -9,8 +9,12 @@
  *    `matching`, `orchestration`, `transports`, `server`, `downloads`,
  *    `protocol`, `contexts`, `hooks`, `components` (0 `ALLOWED_EXACT_PATHS`).
  * 3. Deterministic Layer-level and File-level DFS cycle detection across `src/`.
+ * 4. Transitive `"use client"` boundary enforcement: no `"use client"` module may
+ *    directly or transitively value-import Node built-ins, `@/lib/db`, `@/server/*`,
+ *    `generated/*`, or `scripts/*`.
  */
 import fs from "node:fs";
+import { builtinModules } from "node:module";
 import path from "node:path";
 import process from "node:process";
 
@@ -85,19 +89,11 @@ const ALLOWED_TARGETS = {
 const ALLOWED_EXACT_PATHS = {};
 
 const PRIVATE_SOURCE_MODULE_RE = /^sources\/(?:ard|zdf|arte|srf|orf|youtube|generic)(?:\/|$)/;
-const CLIENT_FORBIDDEN_NODE_BUILTINS = new Set([
-  "fs",
-  "fs/promises",
-  "child_process",
-  "crypto",
-  "path",
-  "os",
-  "net",
-  "http",
-  "https",
-  "stream",
-  "zlib",
+const NODE_BUILTIN_SPECS = new Set([
+  ...builtinModules,
+  ...builtinModules.map((mod) => (mod.startsWith("node:") ? mod.slice(5) : `node:${mod}`)),
   "sqlite",
+  "node:sqlite",
 ]);
 
 function isUseClientModule(source) {
@@ -106,7 +102,7 @@ function isUseClientModule(source) {
 }
 
 function isForbiddenClientImport(spec, targetSrcRel) {
-  if (spec.startsWith("node:") || CLIENT_FORBIDDEN_NODE_BUILTINS.has(spec)) return true;
+  if (spec.startsWith("node:") || NODE_BUILTIN_SPECS.has(spec)) return true;
   if (spec.includes("/generated/") || spec.startsWith("generated/")) return true;
   if (spec.includes("/scripts/") || spec.startsWith("scripts/")) return true;
   if (targetSrcRel === "lib/db" || targetSrcRel?.startsWith("server/")) return true;
@@ -154,21 +150,36 @@ function resolveTargetFile(targetSrcRel, knownFiles) {
   return null;
 }
 
-function extractImportSpecifiers(source) {
+function extractImportEntries(source) {
   // Strip block and single-line comments to avoid false positives in JSDoc examples.
   const stripped = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  const specs = [];
-  const patterns = [
-    /\b(?:import|export)\s+(?:type\s+)?[\s\S]*?\sfrom\s*(["'])([^"']+)\1/g,
-    /\bimport\s*(["'])([^"']+)\1/g,
-    /\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g,
-  ];
-  for (const pattern of patterns) {
-    for (const match of stripped.matchAll(pattern)) {
-      specs.push(match[2]);
+  const entries = [];
+  const fromRe = /\b(?:import|export)\s+(type\s+)?([\s\S]*?)\sfrom\s*(["'])([^"']+)\3/g;
+  for (const match of stripped.matchAll(fromRe)) {
+    const isTopType = Boolean(match[1]);
+    const clause = match[2].trim();
+    const spec = match[4];
+    let runtime = !isTopType;
+    // Detect `{ type Foo, type Bar }` where every specifier is inline type-only.
+    if (runtime && clause.startsWith("{") && clause.endsWith("}")) {
+      const members = clause
+        .slice(1, -1)
+        .split(",")
+        .map((m) => m.trim())
+        .filter(Boolean);
+      if (members.length > 0 && members.every((m) => /^type\s+/.test(m))) {
+        runtime = false;
+      }
     }
+    entries.push({ spec, runtime });
   }
-  return specs;
+  for (const match of stripped.matchAll(/\bimport\s*(["'])([^"']+)\1/g)) {
+    entries.push({ spec: match[2], runtime: true });
+  }
+  for (const match of stripped.matchAll(/\bimport\s*\(\s*(["'])([^"']+)\1\s*\)/g)) {
+    entries.push({ spec: match[2], runtime: true });
+  }
+  return entries;
 }
 
 function canonicalCycleKey(cycleNodes) {
@@ -244,25 +255,34 @@ const knownFiles = new Set(
   allSrcFiles.map((file) => path.relative(SRC_ROOT, file).replaceAll(path.sep, "/"))
 );
 const fileGraph = new Map();
+const runtimeFileGraph = new Map();
+const runtimeForbiddenSpecs = new Map();
 const layerGraph = new Map();
+const useClientRoots = [];
 
 for (const absFile of allSrcFiles) {
   const relFromSrc = path.relative(SRC_ROOT, absFile).replaceAll(path.sep, "/");
   const isLayeredFile = relFromSrc.includes("/");
   const sourceLayer = isLayeredFile ? relFromSrc.split("/")[0] : null;
   if (!fileGraph.has(relFromSrc)) fileGraph.set(relFromSrc, new Set());
+  if (!runtimeFileGraph.has(relFromSrc)) runtimeFileGraph.set(relFromSrc, new Set());
+  if (!runtimeForbiddenSpecs.has(relFromSrc)) runtimeForbiddenSpecs.set(relFromSrc, new Set());
   if (sourceLayer && !layerGraph.has(sourceLayer)) layerGraph.set(sourceLayer, new Set());
 
   const content = fs.readFileSync(absFile, "utf8");
   const isClient = isUseClientModule(content);
-  const specs = extractImportSpecifiers(content);
+  if (isClient) useClientRoots.push(relFromSrc);
+  const entries = extractImportEntries(content);
 
-  for (const spec of specs) {
+  for (const { spec, runtime } of entries) {
     const targetSrcRel = normalizeSpecToSrcRel(spec, relFromSrc);
     if (isClient && isForbiddenClientImport(spec, targetSrcRel)) {
       violations.push(
         `Client component src/${relFromSrc} must not import server-only module "${spec}"`
       );
+    }
+    if (runtime && isForbiddenClientImport(spec, targetSrcRel)) {
+      runtimeForbiddenSpecs.get(relFromSrc).add(spec);
     }
     if (!targetSrcRel) continue;
     const targetLayer = targetSrcRel.split("/")[0];
@@ -270,6 +290,9 @@ for (const absFile of allSrcFiles) {
     const resolvedFile = resolveTargetFile(targetSrcRel, knownFiles);
     if (resolvedFile && resolvedFile !== relFromSrc) {
       fileGraph.get(relFromSrc).add(resolvedFile);
+      if (runtime) {
+        runtimeFileGraph.get(relFromSrc).add(resolvedFile);
+      }
     }
     if (sourceLayer && targetLayer && sourceLayer !== targetLayer) {
       layerGraph.get(sourceLayer).add(targetLayer);
@@ -305,7 +328,28 @@ for (const absFile of allSrcFiles) {
   }
 }
 
-// 3. Enforce acyclic layer graph and file graph via deterministic DFS.
+// 3. Enforce transitive `"use client"` -> server-only/Node-builtin isolation across runtimeFileGraph.
+for (const clientRoot of useClientRoots.sort()) {
+  const visited = new Set([clientRoot]);
+  const queue = [{ node: clientRoot, chain: [clientRoot] }];
+  while (queue.length > 0) {
+    const { node, chain } = queue.shift();
+    if (node !== clientRoot) {
+      for (const badSpec of [...(runtimeForbiddenSpecs.get(node) ?? [])].sort()) {
+        violations.push(
+          `Client component src/${clientRoot} transitively imports server-only module "${badSpec}" via ${chain.map((f) => `src/${f}`).join(" -> ")}`
+        );
+      }
+    }
+    for (const next of [...(runtimeFileGraph.get(node) ?? [])].sort()) {
+      if (visited.has(next)) continue;
+      visited.add(next);
+      queue.push({ node: next, chain: [...chain, next] });
+    }
+  }
+}
+
+// 4. Enforce acyclic layer graph and file graph via deterministic DFS.
 for (const cycle of detectCycles(layerGraph)) {
   violations.push(`Layer import cycle detected: ${cycle}`);
 }
@@ -322,5 +366,5 @@ if (violations.length > 0) {
 }
 
 console.log(
-  `Architecture boundary guard passed (${allSrcFiles.length} production files scanned, 0 violations, 0 layer cycles, 0 file cycles, src/services absent).`
+  `Architecture boundary guard passed (${allSrcFiles.length} production files scanned, ${useClientRoots.length} client roots checked transitively, 0 violations, 0 layer cycles, 0 file cycles, src/services absent).`
 );

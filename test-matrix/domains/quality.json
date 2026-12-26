@@ -203,7 +203,7 @@
       "id": "quality.coverage",
       "tier": "integration",
       "tier_default": false,
-      "replacement_notes": "On-demand/nightly V8 coverage check across src/; excluded from --tier integration default to avoid V8 instrumentation overhead in routine runs.",
+      "replacement_notes": "Blocking Forgejo CI checks step for V8 coverage across src/; excluded from --tier integration default to avoid duplicate V8 instrumentation during local tier runs.",
       "owner_domain": "quality",
       "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated --project unit-ui --project integration-sqlite --coverage",
       "cwd": ".",
@@ -219,9 +219,10 @@
   "path_rules": [
     {
       "id": "quality.code-change",
-      "reason": "TypeScript/TSX source changes require static lint, format check, and typecheck.",
+      "reason": "TypeScript/TSX source changes require static lint, format check, architecture guard, and typecheck.",
       "paths": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"],
       "select_suites": [
+        "architecture.guard",
         "lint.oxlint",
         "lint.type-aware",
         "lint.format",

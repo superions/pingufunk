@@ -10,8 +10,14 @@ import {
   parseConfigBackup,
   type ConfigBackupRuleset,
 } from "@/lib/config-backup";
-import { YOUTUBE_REGISTRY_KEY, youtubeRegistrySchema } from "@/lib/youtube-catalogue";
-import { loadGeneratedRulesets } from "@/matching/rulesets";
+import { describeError, logger } from "@/lib/logger";
+import { parsePersistedYoutubeRegistry, YOUTUBE_REGISTRY_KEY } from "@/lib/youtube-catalogue";
+import { clearRulesetsMemoryCache, loadGeneratedRulesets } from "@/matching/rulesets";
+import {
+  serializePersistedYoutubeRegistry,
+  youtubeCatalogueRuntime,
+} from "@/orchestration/youtube/registry-store";
+import { clearEnrichmentMemoryState } from "@/sources/enrichment-store";
 
 export const dynamic = "force-dynamic";
 
@@ -58,11 +64,7 @@ function hasValidPersistedYoutubeRegistry(
 ): boolean {
   const row = configRows.find((entry) => entry.key === YOUTUBE_REGISTRY_KEY);
   if (!row) return false;
-  try {
-    return youtubeRegistrySchema.safeParse(JSON.parse(row.value)).success;
-  } catch {
-    return false;
-  }
+  return parsePersistedYoutubeRegistry(row.value) !== null;
 }
 
 export const POST = withApiHandler(
@@ -147,63 +149,79 @@ export const POST = withApiHandler(
       return NextResponse.json({ ok: true, dryRun: true, diff });
     }
 
-    await writeTransaction(async (tx) => {
-      for (const [key, value] of Object.entries(validated.data.settings)) {
-        if (value === undefined) continue;
-        await tx.config.upsert({
-          where: { key },
-          create: { key, value },
-          update: { value },
-        });
-      }
+    await writeTransaction(
+      async (tx) => {
+        for (const [key, value] of Object.entries(validated.data.settings)) {
+          if (value === undefined) continue;
+          await tx.config.upsert({
+            where: { key },
+            create: { key, value },
+            update: { value },
+          });
+        }
 
-      for (const ruleset of validated.data.rulesets) {
-        await tx.generatedRuleset.upsert({
-          where: {
-            tvdbId_topic: {
-              tvdbId: ruleset.tvdbId,
-              topic: ruleset.topic,
+        for (const ruleset of validated.data.rulesets) {
+          await tx.generatedRuleset.upsert({
+            where: {
+              tvdbId_topic: {
+                tvdbId: ruleset.tvdbId,
+                topic: ruleset.topic,
+              },
             },
-          },
-          create: {
-            topic: ruleset.topic,
-            tvdbId: ruleset.tvdbId,
-            showName: ruleset.showName,
-            germanName: ruleset.germanName,
-            matchingStrategy: ruleset.matchingStrategy,
-            filters: ruleset.filters,
-            episodeRegex: ruleset.episodeRegex,
-            seasonRegex: ruleset.seasonRegex,
-            titleRegexRules: ruleset.titleRegexRules,
-          },
-          update: {
-            showName: ruleset.showName,
-            germanName: ruleset.germanName,
-            matchingStrategy: ruleset.matchingStrategy,
-            filters: ruleset.filters,
-            episodeRegex: ruleset.episodeRegex,
-            seasonRegex: ruleset.seasonRegex,
-            titleRegexRules: ruleset.titleRegexRules,
-          },
-        });
-      }
+            create: {
+              topic: ruleset.topic,
+              tvdbId: ruleset.tvdbId,
+              showName: ruleset.showName,
+              germanName: ruleset.germanName,
+              matchingStrategy: ruleset.matchingStrategy,
+              filters: ruleset.filters,
+              episodeRegex: ruleset.episodeRegex,
+              seasonRegex: ruleset.seasonRegex,
+              titleRegexRules: ruleset.titleRegexRules,
+            },
+            update: {
+              showName: ruleset.showName,
+              germanName: ruleset.germanName,
+              matchingStrategy: ruleset.matchingStrategy,
+              filters: ruleset.filters,
+              episodeRegex: ruleset.episodeRegex,
+              seasonRegex: ruleset.seasonRegex,
+              titleRegexRules: ruleset.titleRegexRules,
+            },
+          });
+        }
 
-      if (validated.data.youtube !== null) {
-        const serialized = JSON.stringify(validated.data.youtube);
-        await tx.config.upsert({
-          where: { key: YOUTUBE_REGISTRY_KEY },
-          create: { key: YOUTUBE_REGISTRY_KEY, value: serialized },
-          update: { value: serialized },
-        });
-      }
-    });
+        if (validated.data.youtube !== null) {
+          const serialized = serializePersistedYoutubeRegistry(validated.data.youtube);
+          await tx.config.upsert({
+            where: { key: YOUTUBE_REGISTRY_KEY },
+            create: { key: YOUTUBE_REGISTRY_KEY, value: serialized },
+            update: { value: serialized },
+          });
+        }
+      },
+      { timeout: 30_000 }
+    );
 
     clearSettingsCache();
     clearTTLCache();
     clearMetadataCaches();
     clearSearchSnapshots();
+    if (validated.data.youtube !== null) {
+      youtubeCatalogueRuntime.controller?.abort();
+      clearEnrichmentMemoryState();
+    }
     if (validated.data.rulesets.length > 0) {
-      await loadGeneratedRulesets();
+      try {
+        await loadGeneratedRulesets();
+      } catch (error) {
+        clearRulesetsMemoryCache();
+        logger.warn(
+          "Settings",
+          "Backup committed, but post-commit ruleset reload failed; cache invalidated",
+          describeError(error)
+        );
+      }
     }
     return NextResponse.json({ ok: true, dryRun: false, diff });
   }

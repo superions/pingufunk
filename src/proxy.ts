@@ -53,8 +53,13 @@ function attachSecurityHeaders(request: NextRequest, response: NextResponse): Ne
   return response;
 }
 
+function normalizePathname(pathname: string): string {
+  return pathname.length > 1 ? pathname.replace(/\/+$/, "") || "/" : pathname;
+}
+
 function isExemptPath(pathname: string): boolean {
-  if (EXEMPT_EXACT_PATHS.has(pathname)) return true;
+  const normalized = normalizePathname(pathname);
+  if (EXEMPT_EXACT_PATHS.has(normalized)) return true;
   return EXEMPT_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
@@ -80,7 +85,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   // Always let static assets, Arr APIs, health checks and /api/auth/* handle their own contracts.
   if (isExemptPath(pathname)) {
-    if (pathname === "/login" && auth.state === "enabled") {
+    if (normalizePathname(pathname) === "/login" && auth.state === "enabled") {
       const token = request.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
       if (verifyUiSessionToken(token, auth.password)) {
         const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));

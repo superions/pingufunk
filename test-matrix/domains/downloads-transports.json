@@ -42,18 +42,18 @@
       "paths": [
         "src/lib/abort-sleep.ts",
         "src/lib/activity-log.ts",
-        "src/lib/bandwidth-policy.ts",
+        "src/lib/bandwidth-policy*",
         "src/lib/bandwidth-pacer.ts",
         "src/lib/decision-diagnostics.ts",
         "src/lib/decision-diagnostics-runtime.ts",
         "src/lib/download-failure.ts",
+        "src/lib/observability.test.ts",
         "src/lib/owned-process.ts",
         "src/lib/system-information.ts",
         "src/lib/tool-capabilities-types.ts",
-        "src/lib/ytdlp-binary.ts",
-        "src/lib/ytdlp-release.json",
-        "src/lib/live-events.ts",
-        "src/lib/subtitle-convert.ts",
+        "src/lib/ytdlp*",
+        "src/lib/live-events*",
+        "src/lib/subtitle-convert*",
         "src/app/api/downloads/**",
         "src/app/api/events/**",
         "src/app/api/health/**",
@@ -61,9 +61,12 @@
         "src/app/api/system/**",
         "src/server/**",
         "src/transports/**",
-        "src/instrumentation.ts",
+        "src/instrumentation*",
         "src/lib/logger.ts",
-        "tests/fixtures/**"
+        "tests/fixtures/**",
+        "tests/integration/hls-progress-runtime.test.ts",
+        "tests/integration/source-workers-runtime.test.ts",
+        "tests/integration/worker-lease-runtime.test.ts"
       ],
       "select_suites": ["transports.unit", "workers.sqlite"]
     }
