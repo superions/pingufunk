@@ -143,13 +143,17 @@ Import-Hoheit verbleiben bei Sonarr, Radarr und Prowlarr.
        aufklappbarer Episoden-Verfügbarkeit der neuesten bis zu 50 fehlenden
        Episoden (`src/orchestration/availability-context.ts`,
        `src/orchestration/episode-availability.ts`,
-       `src/app/shows/wanted-series-table.tsx`) mit realer Topic-Ownership- und
-       Laufzeit-Prüfung (unmatchbare Katalog-Treffer erscheinen ehrlich als
-       `match_blocked` mit Grund `topic_mismatch`/`runtime_mismatch`/`runtime_missing`,
-       `earliestAvailableUntil: null` und ohne Verfälschung von `expiringSoonCount`
-       oder `availability=available`) und 1-Klick-Deep-Link (`matchExplainHref`)
-       in den Dry-Run-Match-Debugger auf `/logs` sowie konsolidierte Navigation
-       (`/movies` leitet schlank auf `/search?type=movies` um).
+       `src/app/shows/wanted-series-table.tsx`, Topic-Ownership- und Laufzeit-Prüfung
+       mit `match_blocked`-Gründen `topic_mismatch`/`runtime_mismatch`/`runtime_missing`)
+       sowie Film-Bestands-Parität (`src/orchestration/movie-availability.ts`,
+       `src/app/shows/wanted-movies-table.tsx`, Sequel-, Jahr- und Laufzeit-Prüfung
+       über `matchMovieItems` und `resolveMovieTitleMatch` mit `match_blocked`-Gründen
+       `year_conflict`/`runtime_mismatch`/`runtime_missing`/`identity_unverified`;
+       Fremdtreffer/Sequels wie _Men in Black 3_ für _Men in Black_ erscheinen ehrlich
+       als `not_found`). Unmatchbare Treffer setzen stets `earliestAvailableUntil: null`
+       und verfälschen weder `expiringSoonCount` noch `availability=available`; ein
+       1-Klick-Deep-Link (`matchExplainHref`) führt direkt in den Dry-Run-Match-Debugger
+       auf `/logs`, und `/movies` leitet schlank auf `/search?type=movies` um.
      - Web-UI-Suche (`/search`, `/api/search`) hydriert gecachte
        `SourceEnrichment`-Fakten (Auflösung, Ton-/Untertitelsprachen, Ablaufdatum)
        rein lesend ohne externe Live-Abrufe, unterstützt einen validierten

@@ -59,11 +59,17 @@ export async function matchMovieItems(
     .filter(Boolean)
     .map(normalizeMovieTitle)
     .filter(Boolean);
+  const rawYear =
+    movieData.productionYear !== null &&
+    movieData.productionYear !== undefined &&
+    Number.isSafeInteger(movieData.productionYear) &&
+    movieData.productionYear >= 1800
+      ? movieData.productionYear
+      : movieData.releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(movieData.releaseDate)
+        ? Number(movieData.releaseDate.slice(0, 4))
+        : null;
   const year =
-    movieData.productionYear ??
-    (movieData.releaseDate && /^\d{4}-\d{2}-\d{2}$/.test(movieData.releaseDate)
-      ? Number(movieData.releaseDate.slice(0, 4))
-      : null);
+    rawYear !== null && Number.isSafeInteger(rawYear) && rawYear >= 1800 ? rawYear : null;
   const expected =
     movieData.runtime !== null && movieData.runtime > 0 ? movieData.runtime * 60 : null;
   const results: MovieMatchResult[] = [];
@@ -104,12 +110,25 @@ export async function matchMovieItems(
       recordDecision("runtime", "minimum_duration", "conflicting");
       continue;
     }
+    // Non-exact (partial) candidates must stay consistent with known runtime and release year
+    // so short clips, reviews, or wrong-year releases never leak into ID-based movie searches.
+    if (!exact && expected !== null && !duration.expectedVerified) {
+      recordDecision("runtime", "runtime_outside_tolerance", "conflicting");
+      continue;
+    }
+    if (
+      !exact &&
+      source.year !== null &&
+      year !== null &&
+      Math.abs(source.year - year) > yearTolerance
+    ) {
+      recordDecision("identity", "year_conflict", "conflicting");
+      continue;
+    }
     const identityVerified =
       exact &&
       duration.expectedVerified &&
       year !== null &&
-      Number.isSafeInteger(year) &&
-      year >= 1800 &&
       (source.year === null || Math.abs(source.year - year) <= yearTolerance);
     recordDecision(
       "runtime",

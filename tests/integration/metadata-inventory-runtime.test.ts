@@ -1001,6 +1001,317 @@ for (const provider of selectedTestBackends()) {
       await prisma.arrEpisode.deleteMany({ where: { seriesTvdbId: 83180 } });
       await prisma.arrSeries.deleteMany({ where: { tvdbId: 83180 } });
 
+      // Movie inventory parity: sequel/short-clip noise -> not_found; exact-title year/runtime
+      // conflicts -> match_blocked without inflating expiringSoonCount or available filters;
+      // unavailable SourceEnrichment on an otherwise verified movie -> not_found.
+      await prisma.arrMovie.createMany({
+        data: [
+          {
+            tmdbId: 607,
+            radarrId: 1607,
+            imdbId: "tt0119654",
+            title: "Men in Black",
+            originalTitle: "Men in Black",
+            aliasesJson: JSON.stringify(["MIB - Men in Black"]),
+            year: 1997,
+            runtimeMinutes: 98,
+            monitored: true,
+            hasFile: false,
+            syncedAt: now,
+          },
+          {
+            tmdbId: 7001,
+            radarrId: 17001,
+            imdbId: "tt0007001",
+            title: "Der Klassiker",
+            originalTitle: "Der Klassiker",
+            aliasesJson: "[]",
+            year: 1978,
+            runtimeMinutes: 95,
+            monitored: true,
+            hasFile: false,
+            syncedAt: now,
+          },
+          {
+            tmdbId: 7002,
+            radarrId: 17002,
+            imdbId: "tt0007002",
+            title: "Der Laufzeitfall",
+            originalTitle: "Der Laufzeitfall",
+            aliasesJson: "[]",
+            year: 2024,
+            runtimeMinutes: 120,
+            monitored: true,
+            hasFile: false,
+            syncedAt: now,
+          },
+          {
+            tmdbId: 7003,
+            radarrId: 17003,
+            imdbId: "tt0007003",
+            title: "Ohne Laufzeit",
+            originalTitle: "Ohne Laufzeit",
+            aliasesJson: "[]",
+            year: 2024,
+            runtimeMinutes: null,
+            monitored: true,
+            hasFile: false,
+            syncedAt: now,
+          },
+          {
+            tmdbId: 7004,
+            radarrId: 17004,
+            imdbId: "tt0007004",
+            title: "Gesperrter Film",
+            originalTitle: "Gesperrter Film",
+            aliasesJson: "[]",
+            year: 2024,
+            runtimeMinutes: 90,
+            monitored: true,
+            hasFile: false,
+            syncedAt: now,
+          },
+        ],
+      });
+      await saveStoredEnrichment("https://cdn.example/zdf/mib3.mp4", {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        width: 1920,
+        height: 1080,
+        availableUntil: inTwoDays,
+      });
+      await saveStoredEnrichment("https://cdn.example/swr/black-forest.mp4", {
+        sourceModule: "ard",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        width: 1920,
+        height: 1080,
+        availableUntil: inTwoDays,
+      });
+      await saveStoredEnrichment("https://cdn.example/zdf/klassiker-2023.mp4", {
+        sourceModule: "zdf",
+        audioLanguage: "de",
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "ok",
+        width: 1920,
+        height: 1080,
+        availableUntil: inTwoDays,
+      });
+      await saveStoredEnrichment("https://cdn.example/ard/gesperrt.mp4", {
+        sourceModule: "ard",
+        audioLanguage: null,
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        status: "unavailable",
+      });
+
+      const movieParityStore: typeof fakeStore = {
+        ...fakeStore,
+        search: async ({ queries }: { queries: Array<{ query: string }> }) => {
+          const q = queries[0]?.query ?? "";
+          if (q.includes("Men in Black")) {
+            return [
+              {
+                id: "mov-mib3",
+                channel: "ZDFneo",
+                topic: "Spielfilme",
+                title: "Men in Black 3",
+                description: "",
+                duration: 6085,
+                size: 2_000_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/zdf/mib3.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.zdf.de/filme/men-in-black-3-movie-100",
+                isNew: false,
+              },
+              {
+                id: "mov-swr-clip",
+                channel: "SWR",
+                topic: "Landesschau Baden-Württemberg",
+                title: "Die Black Forest Unit hilft Menschen in Not",
+                description: "",
+                duration: 554,
+                size: 100_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/swr/black-forest.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.ardmediathek.de/video/swr-clip",
+                isNew: false,
+              },
+            ];
+          }
+          if (q.includes("Der Klassiker")) {
+            return [
+              {
+                id: "mov-remake",
+                channel: "ZDF",
+                topic: "Spielfilme",
+                title: "Der Klassiker (2023)",
+                description: "",
+                duration: 5700,
+                size: 1_800_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/zdf/klassiker-2023.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.zdf.de/filme/klassiker-2023",
+                isNew: false,
+              },
+            ];
+          }
+          if (q.includes("Der Laufzeitfall")) {
+            return [
+              {
+                id: "mov-short",
+                channel: "ARD",
+                topic: "Spielfilme",
+                title: "Der Laufzeitfall",
+                description: "",
+                duration: 2700,
+                size: 900_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/ard/laufzeitfall.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.ardmediathek.de/video/laufzeitfall",
+                isNew: false,
+              },
+            ];
+          }
+          if (q.includes("Ohne Laufzeit")) {
+            return [
+              {
+                id: "mov-no-rt",
+                channel: "ARD",
+                topic: "Spielfilme",
+                title: "Ohne Laufzeit",
+                description: "",
+                duration: 5400,
+                size: 1_500_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/ard/ohne-laufzeit.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.ardmediathek.de/video/ohne-laufzeit",
+                isNew: false,
+              },
+            ];
+          }
+          if (q.includes("Gesperrter Film")) {
+            return [
+              {
+                id: "mov-unavail",
+                channel: "ARD",
+                topic: "Spielfilme",
+                title: "Gesperrter Film",
+                description: "",
+                duration: 5400,
+                size: 1_500_000_000,
+                broadcastAt: Math.floor(now.getTime() / 1000),
+                catalogueUpdatedAt: Math.floor(now.getTime() / 1000),
+                urlVideo: "https://cdn.example/ard/gesperrt.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                urlWebsite: "https://www.ardmediathek.de/video/gesperrt",
+                isNew: false,
+              },
+            ];
+          }
+          return fakeStore.search({ queries });
+        },
+      };
+
+      const movieAvailAll = await computeInventoryAvailability({
+        store: movieParityStore,
+        type: "movies",
+        availability: "all",
+        now,
+      });
+      expect(movieAvailAll.movies.find((m) => m.tmdbId === 555)).toMatchObject({
+        status: "available",
+        earliestAvailableUntil: inTwentyDays.toISOString(),
+      });
+      expect(movieAvailAll.movies.find((m) => m.tmdbId === 607)).toMatchObject({
+        status: "not_found",
+        sources: [],
+        earliestAvailableUntil: null,
+      });
+      expect(movieAvailAll.movies.find((m) => m.tmdbId === 7001)).toMatchObject({
+        status: "match_blocked",
+        blockReason: "year_conflict",
+        sources: [],
+        earliestAvailableUntil: null,
+      });
+      expect(movieAvailAll.movies.find((m) => m.tmdbId === 7002)).toMatchObject({
+        status: "match_blocked",
+        blockReason: "runtime_mismatch",
+        sources: [],
+        earliestAvailableUntil: null,
+      });
+      expect(movieAvailAll.movies.find((m) => m.tmdbId === 7003)).toMatchObject({
+        status: "match_blocked",
+        blockReason: "runtime_missing",
+        sources: [],
+        earliestAvailableUntil: null,
+      });
+      expect(movieAvailAll.movies.find((m) => m.tmdbId === 7004)).toMatchObject({
+        status: "not_found",
+        sources: [],
+        earliestAvailableUntil: null,
+      });
+      expect(movieAvailAll.summary.availableMovieCount).toBe(1);
+      expect(movieAvailAll.summary.expiringSoonCount).toBe(0);
+
+      const movieAvailOnly = await computeInventoryAvailability({
+        store: movieParityStore,
+        type: "movies",
+        availability: "available",
+        now,
+      });
+      expect(movieAvailOnly.movies.map((m) => m.tmdbId)).toEqual([555]);
+
+      const movieNotFoundOnly = await computeInventoryAvailability({
+        store: movieParityStore,
+        type: "movies",
+        availability: "not_found",
+        now,
+      });
+      expect(movieNotFoundOnly.movies.map((m) => m.tmdbId).sort((a, b) => a - b)).toEqual([
+        607, 7004,
+      ]);
+
+      await prisma.arrMovie.deleteMany({
+        where: { tmdbId: { in: [607, 7001, 7002, 7003, 7004] } },
+      });
+
       // 6. Disabling Radarr clears stale snapshot
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       await prisma.config.update({

@@ -542,3 +542,169 @@ describe("O3.1 – fail-closed public-broadcaster and topic movie prefix matchin
     expect(rejectedWithTol5.rejectionReason).toContain("Toleranz 5 %");
   });
 });
+
+describe("sequel-conflict and plausible movie matching hardening", () => {
+  const menInBlack1997: TmdbMovieData = {
+    tmdbId: 607,
+    imdbId: "tt0119654",
+    title: "Men in Black",
+    germanTitle: "Men in Black",
+    aliases: ["MIB - Men in Black"],
+    runtime: 98,
+    productionYear: 1997,
+    releaseDate: "1997-07-02",
+  };
+
+  const menInBlack3: TmdbMovieData = {
+    tmdbId: 41154,
+    imdbId: "tt1409024",
+    title: "Men in Black 3",
+    germanTitle: "Men in Black 3",
+    aliases: ["Men in Black III"],
+    runtime: 106,
+    productionYear: 2012,
+    releaseDate: "2012-05-23",
+  };
+
+  it.each([
+    ["Men in Black 3", "Spielfilme", ["men in black"]],
+    ["Men in Black II", "Spielfilme", ["men in black"]],
+    ["Men in Black 2: Die Rückkehr", "Spielfilme", ["men in black"]],
+    ["Men in Black 2 – Die Rückkehr", "Spielfilme", ["men in black 1"]],
+    ["Men in Black 2 – Die Rückkehr", "Spielfilme", ["men in black teil 1"]],
+    ["Der Pate – 2. Teil", "Spielfilme", ["der pate"]],
+    ["ZDF-Kino: Men in Black 2 – Die Rückkehr", "Spielfilme", ["men in black"]],
+    ["Men in Black 2 – Spezial", "Spielfilme", ["men in black 3 spezial"]],
+    ["Men in Black 3", "Men in Black", ["men in black"]],
+    ["2", "Men in Black", ["men in black"]],
+    ["II", "Men in Black", ["men in black"]],
+    ["1", "Men in Black 3", ["men in black 3"]],
+    ["Men in Black", "Men in Black 3", ["men in black 3"]],
+    ["Men in Black 3", "Spielfilme", ["men in black 2"]],
+    ["Men in Black", "Spielfilme", ["men in black 3"]],
+    [
+      "Die Black Forest Unit hilft Menschen in Not",
+      "Landesschau Baden-Württemberg",
+      ["men in black"],
+    ],
+    ["Blackout · Wie sicher ist unser Stromnetz?", "Story", ["men in black"]],
+    ["Black Box", "Spielfilm", ["black box gefaehrliche wahrheit"]],
+  ])(
+    "rejects sequel conflicts and weak single-word overlaps as non-plausible: %s",
+    (title, topic, names) => {
+      const res = resolveMovieTitleMatch(title, topic, names);
+      expect(res.exact).toBe(false);
+      expect(res.plausible).toBe(false);
+    }
+  );
+
+  it.each([
+    ["Men in Black 1", "Spielfilme", ["men in black"]],
+    ["1", "Men in Black", ["men in black"]],
+    ["Men in Black – Spezialausgabe", "Spielfilme", ["men in black"]],
+    ["Men in Black 3 – Spezialausgabe", "Spielfilme", ["men in black 3"]],
+    ["Terminator 2 – Tag der Abrechnung", "Spielfilme", ["terminator 2"]],
+    ["Terminator 2", "Spielfilme", ["terminator 2 tag der abrechnung"]],
+    ["Malcolm X – Director's Cut", "Spielfilme", ["malcolm x"]],
+    ["Akte X – Der Film", "Spielfilme", ["akte x"]],
+    ["Apollo 13 – Director's Cut", "Spielfilme", ["apollo 13"]],
+    ["Ocean's 11 – Spezialausgabe", "Spielfilme", ["oceans 11"]],
+    ["District 9 – Extended", "Spielfilme", ["district 9"]],
+    ["Men in Black 3 – Spezialausgabe", "Men in Black 3", ["men in black 3"]],
+    ["Der Film", "Men in Black 3", ["men in black 3"]],
+    ["Der Film", "Malcolm X", ["malcolm x"]],
+  ])(
+    "preserves subtitled numbered/Roman titles and numbered topic matches as plausible: %s",
+    (title, topic, names) => {
+      expect(resolveMovieTitleMatch(title, topic, names)).toMatchObject({
+        exact: false,
+        plausible: true,
+      });
+    }
+  );
+
+  it("keeps exact matches for non-sequel numbers and handles productionYear: 0 without false year conflicts", async () => {
+    expect(resolveMovieTitleMatch("Black 47", "Spielfilme", ["black 47"])).toMatchObject({
+      exact: true,
+      plausible: true,
+    });
+    const zeroYearMovie: TmdbMovieData = {
+      ...menInBlack1997,
+      productionYear: 0,
+      releaseDate: "1997-07-02",
+    };
+    const [partial] = await matchMovieItems(
+      [
+        {
+          ...makeItem(5880, "zero-year-partial"),
+          channel: "ZDF",
+          topic: "Spielfilme",
+          title: "Men in Black – Spezialausgabe (1997)",
+        },
+      ],
+      zeroYearMovie,
+      300
+    );
+    expect(partial).toMatchObject({ titleMatch: "partial", identityVerified: false });
+  });
+
+  it("emits zero candidates for Men in Black (1997) against sequel, unrelated SWR clip, short review, or wrong-year partial", async () => {
+    const candidates: ApiResultItem[] = [
+      {
+        ...makeItem(6085, "zdf-mib3"),
+        channel: "ZDFneo",
+        topic: "Spielfilme",
+        title: "Men in Black 3",
+      },
+      {
+        ...makeItem(6085, "zdf-mib3-ad"),
+        channel: "ZDFneo",
+        topic: "Spielfilme",
+        title: "Men in Black 3 (Audiodeskription)",
+      },
+      {
+        ...makeItem(554, "swr-black-forest"),
+        channel: "SWR",
+        topic: "Landesschau Baden-Württemberg",
+        title: "Die Black Forest Unit hilft Menschen in Not",
+      },
+      {
+        ...makeItem(124, "srf-kinostart"),
+        channel: "SRF",
+        topic: "Keine 3 Minuten",
+        title: "Kinostart: «Men in Black»",
+      },
+      {
+        ...makeItem(554, "short-review"),
+        channel: "ZDF",
+        topic: "Kultur",
+        title: "Men in Black – Filmkritik",
+      },
+      {
+        ...makeItem(5880, "wrong-year-partial"),
+        channel: "ZDF",
+        topic: "Spielfilme",
+        title: "Men in Black – Special (2019)",
+      },
+    ];
+
+    expect(await matchMovieItems(candidates, menInBlack1997, 300)).toEqual([]);
+
+    // Meanwhile, Men in Black 3 (2012) still matches cleanly and verifies its own ZDFneo entry.
+    const mib3Matches = await matchMovieItems(candidates, menInBlack3, 300);
+    expect(mib3Matches).toHaveLength(2);
+    expect(mib3Matches.every((m) => m.identityVerified === true && m.titleMatch === "exact")).toBe(
+      true
+    );
+
+    // Full-length partial within tolerance & without year/sequel conflict remains unverified partial.
+    const fullLengthPartial: ApiResultItem = {
+      ...makeItem(5880, "special-edition"),
+      channel: "ZDF",
+      topic: "Spielfilme",
+      title: "Men in Black – Spezialausgabe",
+    };
+    const [partial] = await matchMovieItems([fullLengthPartial], menInBlack1997, 300);
+    expect(partial).toMatchObject({ titleMatch: "partial", identityVerified: false });
+  });
+});

@@ -1,4 +1,5 @@
 import type { TvdbEpisode } from "@/types";
+import { extractSequelInfo, hasSequelNumberConflict } from "./movie-sequel";
 
 const GERMAN_NUMBER_WORDS: Readonly<Record<string, string>> = {
   eins: "1",
@@ -264,15 +265,32 @@ export function resolveMovieTitleMatch(
     }
   }
 
+  const topicPlausible =
+    normalizedTopic.length > 0 &&
+    validNames.includes(normalizedTopic) &&
+    !hasSequelNumberConflict(normalizedTopic, normalizedTitle, true);
+
   const plausible =
-    (normalizedTopic.length > 0 && validNames.includes(normalizedTopic)) ||
+    topicPlausible ||
     validNames.some((name) => {
-      const words = name.split(" ").filter((word) => word.length >= 3);
+      if (hasSequelNumberConflict(name, normalizedTitle)) return false;
+      // Preserve subtitled variants of multi-token titles (e.g. "Terminator 2 – Tag der Abrechnung",
+      // "Malcolm X – Director's Cut", "Apollo 13 – Director's Cut") without widening 1-word titles.
+      if (name.includes(" ") && normalizedTitle.startsWith(`${name} `)) return true;
+      if (
+        normalizedTitle.includes(" ") &&
+        extractSequelInfo(normalizedTitle).number !== null &&
+        name.startsWith(`${normalizedTitle} `)
+      ) {
+        return true;
+      }
+      const words = [...new Set(name.split(" ").filter((word) => word.length >= 3))];
+      if (words.length < 2) return false;
       const sourceWords = new Set(normalizedTitle.split(" "));
-      return (
-        words.length >= 2 &&
-        words.filter((word) => sourceWords.has(word)).length >= Math.ceil(words.length / 2)
-      );
+      // Require both significant words for 2-word titles (never match "Men in Black" on "black"
+      // alone) and >= 60% unique token coverage for longer titles.
+      const requiredMatches = words.length === 2 ? 2 : Math.ceil(words.length * 0.6);
+      return words.filter((word) => sourceWords.has(word)).length >= requiredMatches;
     });
 
   return {

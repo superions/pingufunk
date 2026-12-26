@@ -14,19 +14,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  RefreshCw,
-  Search,
-  SearchCheck,
-  Tv,
-  Film,
-  ExternalLink,
-  Clock,
-  ArrowUpDown,
-} from "lucide-react";
+import { RefreshCw, Search, Tv, ExternalLink, Clock, ArrowUpDown } from "lucide-react";
 import Link from "next/link";
 import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
-import { formatExpiryBadge } from "@/lib/expiry-format";
+import { WantedMoviesTable } from "./wanted-movies-table";
 import { WantedSeriesTable } from "./wanted-series-table";
 
 interface Show {
@@ -296,83 +287,12 @@ export default function ShowsPage() {
               )}
 
               {inventory.movies.length > 0 && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-base">
-                      <Film className="w-4 h-4" />
-                      Überwachte Filme ({inventory.movies.length})
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="p-0">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Film</TableHead>
-                          <TableHead>Jahr</TableHead>
-                          <TableHead>Quellen-Verfügbarkeit</TableHead>
-                          <TableHead className="text-right">Aktion</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {sortByEarliestExpiry(
-                          inventory.movies,
-                          sortByExpiry || availabilityFilter === "expiring"
-                        ).map((movie) => {
-                          const expiry = formatExpiryBadge(movie.earliestAvailableUntil);
-                          return (
-                            <TableRow key={movie.tmdbId}>
-                              <TableCell className="font-medium">
-                                <div>{movie.title}</div>
-                                <div className="text-xs text-muted-foreground">
-                                  TMDB {movie.tmdbId}
-                                </div>
-                              </TableCell>
-                              <TableCell>{movie.year ?? "—"}</TableCell>
-                              <TableCell>
-                                <div className="flex flex-wrap gap-1.5">
-                                  {expiry && (
-                                    <Badge variant={expiry.urgent ? "destructive" : "outline"}>
-                                      <Clock className="w-3 h-3 mr-1" />
-                                      {expiry.label}
-                                    </Badge>
-                                  )}
-                                  {movie.sources.length > 0 ? (
-                                    movie.sources.map((badge) => (
-                                      <Badge
-                                        key={`${badge.source}-${badge.label}`}
-                                        variant={badge.adOrOvOnly ? "secondary" : "default"}
-                                      >
-                                        {badge.label}
-                                      </Badge>
-                                    ))
-                                  ) : (
-                                    <Badge variant="outline">nicht gefunden</Badge>
-                                  )}
-                                </div>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <div className="inline-flex items-center gap-1.5">
-                                  <Link href={movie.matchExplainHref}>
-                                    <Button size="sm" variant="outline">
-                                      <SearchCheck className="w-3.5 h-3.5 mr-1.5" />
-                                      Match prüfen
-                                    </Button>
-                                  </Link>
-                                  <Link href={movie.searchHref}>
-                                    <Button size="sm" variant="outline">
-                                      <Search className="w-3.5 h-3.5 mr-1.5" />
-                                      Suchen
-                                    </Button>
-                                  </Link>
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          );
-                        })}
-                      </TableBody>
-                    </Table>
-                  </CardContent>
-                </Card>
+                <WantedMoviesTable
+                  movies={sortByEarliestExpiry(
+                    inventory.movies,
+                    sortByExpiry || availabilityFilter === "expiring"
+                  )}
+                />
               )}
             </div>
           )}

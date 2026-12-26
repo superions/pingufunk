@@ -27,8 +27,18 @@ import {
   type WantedEpisodeAvailability,
   type WantedEpisodeInput,
 } from "./episode-availability";
+import {
+  buildMovieAvailabilitySearchTerms,
+  evaluateMovieAvailability,
+  type MovieMatchBlockReason,
+} from "./movie-availability";
 
-export type { MatchBlockReason, SeriesAvailabilityStatus, WantedEpisodeAvailability };
+export type {
+  MatchBlockReason,
+  MovieMatchBlockReason,
+  SeriesAvailabilityStatus,
+  WantedEpisodeAvailability,
+};
 
 export interface SourceAvailabilityBadge {
   source: string;
@@ -68,7 +78,8 @@ export interface WantedMovieAvailability {
   imdbId: string | null;
   title: string;
   year: number | null;
-  status: "available" | "ad_or_ov_only" | "not_found";
+  status: SeriesAvailabilityStatus;
+  blockReason?: MovieMatchBlockReason;
   earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
@@ -113,22 +124,38 @@ export async function computeInventoryAvailability(options?: {
       : undefined;
   const nowMs = (options?.now ?? new Date()).getTime();
 
-  const [catalogueStatus, wantedEpisodes, wantedMovies, youtubeItems, minDuration, rawTolerance] =
-    await Promise.all([
-      store.status().catch(() => ({ itemCount: 0 })),
-      typeFilter === "movies" ? Promise.resolve([]) : listWantedArrEpisodes(),
-      typeFilter === "series"
-        ? Promise.resolve([])
-        : listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
-      youtubeSearchAdapter
-        .searchWindow([], 500, { deferLanguageSelection: true }, true)
-        .then((res) => res.items)
-        .catch(() => [] as ApiResultItem[]),
-      getMinDurationSeconds().catch(() => 300),
-      getSetting("matching.sonarr.tolerancePercent").catch(() => null),
-    ]);
+  const [
+    catalogueStatus,
+    wantedEpisodes,
+    wantedMovies,
+    youtubeItems,
+    minDuration,
+    rawTolerance,
+    rawMovieTolerance,
+    rawMovieYearTolerance,
+  ] = await Promise.all([
+    store.status().catch(() => ({ itemCount: 0 })),
+    typeFilter === "movies" ? Promise.resolve([]) : listWantedArrEpisodes(),
+    typeFilter === "series"
+      ? Promise.resolve([])
+      : listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
+    youtubeSearchAdapter
+      .searchWindow([], 500, { deferLanguageSelection: true }, true)
+      .then((res) => res.items)
+      .catch(() => [] as ApiResultItem[]),
+    getMinDurationSeconds().catch(() => 300),
+    getSetting("matching.sonarr.tolerancePercent").catch(() => null),
+    getSetting("matching.movie.tolerancePercent").catch(() => null),
+    getSetting("matching.movie.yearTolerance").catch(() => null),
+  ]);
   const sonarrTolerance = Number(
     configuredSetting("matching.sonarr.tolerancePercent", rawTolerance)
+  );
+  const movieTolerance = Number(
+    configuredSetting("matching.movie.tolerancePercent", rawMovieTolerance)
+  );
+  const movieYearTolerance = Number(
+    configuredSetting("matching.movie.yearTolerance", rawMovieYearTolerance)
   );
 
   const seriesGroups = new Map<
@@ -203,14 +230,14 @@ export async function computeInventoryAvailability(options?: {
   }
 
   for (const movie of wantedMovies) {
-    const terms = [
-      ...new Set(
-        [movie.title, movie.originalTitle, ...movie.aliases].map((t) => t.trim()).filter(Boolean)
-      ),
-    ];
+    const terms = buildMovieAvailabilitySearchTerms(
+      movie.title,
+      movie.originalTitle,
+      movie.aliases
+    );
     const items: ApiResultItem[] = [];
     if (catalogueStatus.itemCount > 0) {
-      for (const term of terms.slice(0, 2)) {
+      for (const term of terms) {
         const entries = await store.search({
           queries: [{ fields: ["topic", "title"], query: term }],
           limit: 20,
@@ -281,8 +308,15 @@ export async function computeInventoryAvailability(options?: {
 
   const allMovieResults: WantedMovieAvailability[] = [];
   for (const movie of wantedMovies) {
-    const { status, badges, earliestAvailableUntil } = buildBadges(
-      movieCandidates.get(movie.tmdbId) ?? []
+    const evaluated = await evaluateMovieAvailability(
+      movie,
+      movieCandidates.get(movie.tmdbId) ?? [],
+      buildBadges,
+      {
+        minDurationSeconds: minDuration,
+        tolerancePercent: movieTolerance,
+        yearTolerance: movieYearTolerance,
+      }
     );
     allMovieResults.push({
       kind: "movie",
@@ -290,9 +324,10 @@ export async function computeInventoryAvailability(options?: {
       imdbId: movie.imdbId,
       title: movie.title,
       year: movie.year,
-      status,
-      earliestAvailableUntil,
-      sources: badges,
+      status: evaluated.status,
+      ...(evaluated.blockReason ? { blockReason: evaluated.blockReason } : {}),
+      earliestAvailableUntil: evaluated.earliestAvailableUntil,
+      sources: evaluated.sources,
       searchHref: `/search?type=movies&q=${encodeURIComponent(movie.title)}`,
       matchExplainHref: buildMatchExplainHref({ kind: "movie", tmdbId: movie.tmdbId }),
       syncedAt: movie.syncedAt.toISOString(),
@@ -329,8 +364,11 @@ export async function computeInventoryAvailability(options?: {
         (s.status === "available" || s.status === "ad_or_ov_only") &&
         isWithinDays(s.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
     ).length +
-    allMovieResults.filter((m) => isWithinDays(m.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS))
-      .length;
+    allMovieResults.filter(
+      (m) =>
+        (m.status === "available" || m.status === "ad_or_ov_only") &&
+        isWithinDays(m.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
+    ).length;
 
   return {
     series: sortByExpiryAsc(
