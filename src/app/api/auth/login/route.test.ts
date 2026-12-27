@@ -95,14 +95,17 @@ describe("/api/auth/login route", () => {
         })
       );
 
-    // 10 failed attempts -> 401; 11th -> 429 with Retry-After
-    for (let i = 0; i < 10; i++) {
+    // 5 failed attempts -> 401; 6th immediate attempt triggers progressive 429 with Retry-After,
+    // and 35 rapid attempts from Client A never block an independent Client B.
+    for (let i = 0; i < 5; i++) {
       const res = await loginAttempt("wrong-pass", "203.0.113.10");
       expect(res.status).toBe(401);
     }
-    const locked = await loginAttempt("valid-password-123", "203.0.113.10");
-    expect(locked.status).toBe(429);
-    expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
+    for (let i = 0; i < 30; i++) {
+      const locked = await loginAttempt("wrong-pass", "203.0.113.10");
+      expect(locked.status).toBe(429);
+      expect(Number(locked.headers.get("retry-after"))).toBeGreaterThan(0);
+    }
 
     // Different client IP succeeds over HTTPS and receives verifiable Secure HttpOnly session cookie.
     const okRes = await loginAttempt("valid-password-123", "203.0.113.20", "https");
@@ -121,8 +124,8 @@ describe("/api/auth/login route", () => {
       expect((await loginAttempt("wrong-pass", "203.0.113.30")).status).toBe(401);
     }
     expect((await loginAttempt("valid-password-123", "203.0.113.30")).status).toBe(200);
-    // All 10 failures in a fresh window stay 401 (proving the prior 4 failures were cleared).
-    for (let i = 0; i < 10; i++) {
+    // All 5 failures in a fresh window stay 401 (proving the prior 4 failures were cleared).
+    for (let i = 0; i < 5; i++) {
       expect((await loginAttempt("wrong-pass", "203.0.113.30")).status).toBe(401);
     }
     expect((await loginAttempt("valid-password-123", "203.0.113.30")).status).toBe(429);

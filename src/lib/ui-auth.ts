@@ -10,26 +10,26 @@ export const UI_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 const TOKEN_VERSION = "v1";
 const MAX_CLOCK_SKEW_SECONDS = 60;
 
-// Bounded per-client + global login failure tracker to throttle online brute-force attempts.
+// Bounded per-client login failure tracker with progressive backoff (no global admin DoS lockout).
 const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_BACKOFF_START_FAILURES = 5;
+const LOGIN_BACKOFF_BASE_MS = 2_000;
 const LOGIN_RATE_MAX_FAILURES = 10;
-const LOGIN_GLOBAL_MAX_FAILURES = 30;
 const LOGIN_RATE_MAX_KEYS = 1024;
 
 interface RateEntry {
   count: number;
   windowStartMs: number;
+  blockedUntilMs: number;
 }
 
 interface LoginRateState {
   perClient: Map<string, RateEntry>;
-  global: RateEntry | null;
 }
 
 function getLoginRateState(): LoginRateState {
   return createProcessSingleton<LoginRateState>("auth.loginRateLimits", () => ({
     perClient: new Map<string, RateEntry>(),
-    global: null,
   }));
 }
 
@@ -116,21 +116,77 @@ export function verifyUiSessionToken(
   return constantTimeEquals(providedSignature, expectedSignature);
 }
 
+function rightmostHeaderValue(value: string | null): string | null {
+  if (!value) return null;
+  const hops = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return hops[hops.length - 1] ?? null;
+}
+
 /**
  * Determine whether the incoming request is served over HTTPS.
  * Direct HTTPS URLs and HTTPS `PINGUFUNK_PUBLIC_URL` can never be downgraded by a spoofed
- * `X-Forwarded-Proto: http` header; proxy headers only upgrade internal HTTP hops.
+ * `X-Forwarded-Proto: http` header; proxy headers only upgrade internal HTTP hops using
+ * the rightmost (immediate reverse proxy) value.
  */
 export function isHttpsRequest(request: NextRequest): boolean {
   if (request.nextUrl.protocol === "https:") return true;
   if (getPublicUrl()?.protocol === "https:") return true;
-  const forwarded = request.headers.get("x-forwarded-proto");
-  if (!forwarded) return false;
-  const hops = forwarded
-    .split(",")
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean);
-  return hops[hops.length - 1] === "https";
+  return rightmostHeaderValue(request.headers.get("x-forwarded-proto"))?.toLowerCase() === "https";
+}
+
+function parseOriginCandidate(proto: string, host: string): string | null {
+  if (!host || /[\s/@\\]/.test(host)) return null;
+  try {
+    const parsed = new URL(`${proto}//${host}`);
+    if (
+      (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+      !parsed.hostname ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve the external origin for browser redirects behind reverse proxies.
+ * Priority: explicit `PINGUFUNK_PUBLIC_URL` -> rightmost `X-Forwarded-Proto` +
+ * rightmost `X-Forwarded-Host` / `Host` -> `request.nextUrl.origin`.
+ * Prevents redirecting clients to container bind addresses such as `http://0.0.0.0:6767`.
+ */
+export function resolveRequestPublicOrigin(request: NextRequest): string {
+  const configuredPublic = getPublicUrl();
+  if (configuredPublic) return configuredPublic.origin;
+
+  const forwardedHost = rightmostHeaderValue(request.headers.get("x-forwarded-host"));
+  const directHost = rightmostHeaderValue(request.headers.get("host"));
+  const host = forwardedHost ?? directHost;
+  if (host) {
+    const forwardedProto = rightmostHeaderValue(
+      request.headers.get("x-forwarded-proto")
+    )?.toLowerCase();
+    const proto = isHttpsRequest(request)
+      ? "https:"
+      : forwardedProto === "http"
+        ? "http:"
+        : request.nextUrl.protocol === "https:"
+          ? "https:"
+          : "http:";
+    const origin = parseOriginCandidate(proto, host);
+    if (origin) return origin;
+  }
+
+  return request.nextUrl.origin;
 }
 
 /**
@@ -139,14 +195,10 @@ export function isHttpsRequest(request: NextRequest): boolean {
  * rather than the attacker-controllable leftmost entry.
  */
 export function loginClientKey(request: NextRequest): string {
-  const xff = request.headers.get("x-forwarded-for");
-  const xffHops = xff
-    ? xff
-        .split(",")
-        .map((part) => part.trim())
-        .filter(Boolean)
-    : [];
-  const raw = xffHops[xffHops.length - 1] || request.headers.get("x-real-ip")?.trim() || "local";
+  const raw =
+    rightmostHeaderValue(request.headers.get("x-forwarded-for")) ||
+    request.headers.get("x-real-ip")?.trim() ||
+    "local";
   return raw.slice(0, 128) || "local";
 }
 
@@ -164,23 +216,17 @@ function pruneRateEntries(nowMs: number): void {
   }
 }
 
+function progressiveBackoffMs(failureCount: number): number {
+  if (failureCount < LOGIN_BACKOFF_START_FAILURES) return 0;
+  const exponent = Math.min(failureCount - LOGIN_BACKOFF_START_FAILURES, 5);
+  return LOGIN_BACKOFF_BASE_MS * 2 ** exponent;
+}
+
 export function checkLoginRateLimit(
   clientKey: string,
   nowMs = Date.now()
 ): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
   const state = getLoginRateState();
-  if (state.global) {
-    const globalElapsed = nowMs - state.global.windowStartMs;
-    if (globalElapsed >= LOGIN_RATE_WINDOW_MS) {
-      state.global = null;
-    } else if (state.global.count >= LOGIN_GLOBAL_MAX_FAILURES) {
-      return {
-        allowed: false,
-        retryAfterSeconds: Math.max(1, Math.ceil((LOGIN_RATE_WINDOW_MS - globalElapsed) / 1000)),
-      };
-    }
-  }
-
   const entry = state.perClient.get(clientKey);
   if (!entry) return { allowed: true };
   const elapsed = nowMs - entry.windowStartMs;
@@ -192,36 +238,32 @@ export function checkLoginRateLimit(
     const retryAfterSeconds = Math.max(1, Math.ceil((LOGIN_RATE_WINDOW_MS - elapsed) / 1000));
     return { allowed: false, retryAfterSeconds };
   }
+  if (entry.blockedUntilMs > nowMs) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((entry.blockedUntilMs - nowMs) / 1000));
+    return { allowed: false, retryAfterSeconds };
+  }
   return { allowed: true };
 }
 
 export function recordLoginFailure(clientKey: string, nowMs = Date.now()): void {
   const state = getLoginRateState();
-  if (state.global && nowMs - state.global.windowStartMs < LOGIN_RATE_WINDOW_MS) {
-    state.global.count += 1;
-  } else {
-    state.global = { count: 1, windowStartMs: nowMs };
-  }
-
   const existing = state.perClient.get(clientKey);
   if (existing && nowMs - existing.windowStartMs < LOGIN_RATE_WINDOW_MS) {
     existing.count += 1;
+    const backoff = progressiveBackoffMs(existing.count);
+    existing.blockedUntilMs = backoff > 0 ? nowMs + backoff : 0;
     return;
   }
   pruneRateEntries(nowMs);
-  state.perClient.set(clientKey, { count: 1, windowStartMs: nowMs });
+  state.perClient.set(clientKey, { count: 1, windowStartMs: nowMs, blockedUntilMs: 0 });
 }
 
 export function clearLoginFailures(clientKey: string): void {
-  const state = getLoginRateState();
-  state.perClient.delete(clientKey);
-  state.global = null;
+  getLoginRateState().perClient.delete(clientKey);
 }
 
 export function resetLoginRateLimitsForTest(): void {
-  const state = getLoginRateState();
-  state.perClient.clear();
-  state.global = null;
+  getLoginRateState().perClient.clear();
 }
 
 export { sanitizeNextPath } from "./ui-redirect";

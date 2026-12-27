@@ -126,18 +126,34 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(newznabRes.status).toBe(200);
   });
 
-  it("throttles repeated login failures and clears the window after success", () => {
-    const now = 1_800_000_000_000;
-    for (let i = 0; i < 10; i++) {
+  it("applies progressive per-client login backoff, hard-locks at 10 failures, and clears after success", () => {
+    let now = 1_800_000_000_000;
+    // Failures 1..4 stay unthrottled so normal admin typos never lock out.
+    for (let i = 0; i < 4; i++) {
       expect(checkLoginRateLimit("10.0.0.5", now).allowed).toBe(true);
       recordLoginFailure("10.0.0.5", now);
     }
-    const blocked = checkLoginRateLimit("10.0.0.5", now + 1000);
-    expect(blocked.allowed).toBe(false);
-    if (!blocked.allowed) expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
+    expect(checkLoginRateLimit("10.0.0.5", now).allowed).toBe(true);
+
+    // Failure 5 activates progressive backoff (2s, 4s, 8s, 16s, 32s).
+    recordLoginFailure("10.0.0.5", now);
+    const afterFifth = checkLoginRateLimit("10.0.0.5", now + 500);
+    expect(afterFifth.allowed).toBe(false);
+    if (!afterFifth.allowed) expect(afterFifth.retryAfterSeconds).toBe(2);
+
+    // Advancing past each progressive delay unlocks until failure 10 triggers the 15-minute lockout.
+    now += 2_500;
+    for (let i = 5; i < 10; i++) {
+      expect(checkLoginRateLimit("10.0.0.5", now).allowed).toBe(true);
+      recordLoginFailure("10.0.0.5", now);
+      now += 35_000;
+    }
+    const hardLocked = checkLoginRateLimit("10.0.0.5", now);
+    expect(hardLocked.allowed).toBe(false);
+    if (!hardLocked.allowed) expect(hardLocked.retryAfterSeconds).toBeGreaterThan(600);
 
     clearLoginFailures("10.0.0.5");
-    expect(checkLoginRateLimit("10.0.0.5", now + 1000).allowed).toBe(true);
+    expect(checkLoginRateLimit("10.0.0.5", now).allowed).toBe(true);
   });
 
   it("sanitizes post-login redirect paths against open redirects and ASCII control characters", () => {
@@ -157,7 +173,7 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(sanitizeNextPath("/api")).toBe("/");
   });
 
-  it("resists leftmost X-Forwarded-For spoofing, enforces a global brute-force cap, and prevents HTTPS downgrade", async () => {
+  it("resists leftmost X-Forwarded-For spoofing, isolates per-client lockouts, and uses rightmost X-Forwarded-Proto", async () => {
     const spoofedA = new NextRequest("http://localhost:3000/api/auth/login", {
       headers: { "x-forwarded-for": "1.1.1.1, 192.168.2.50" },
     });
@@ -167,12 +183,15 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(loginClientKey(spoofedA)).toBe("192.168.2.50");
     expect(loginClientKey(spoofedB)).toBe("192.168.2.50");
 
-    // Global cap blocks distributed spoofing across distinct client keys after 30 failures.
+    // 35 failures from Client A lock Client A out without locking out an independent Client B.
     const now = 1_800_000_000_000;
-    for (let i = 0; i < 30; i++) {
-      recordLoginFailure(`10.0.0.${i}`, now);
+    for (let i = 0; i < 35; i++) {
+      recordLoginFailure("10.0.0.1", now + i);
     }
-    expect(checkLoginRateLimit("10.9.9.9", now + 1000).allowed).toBe(false);
+    const clientA = checkLoginRateLimit("10.0.0.1", now + 1000);
+    expect(clientA.allowed).toBe(false);
+    if (!clientA.allowed) expect(clientA.retryAfterSeconds).toBeGreaterThan(600);
+    expect(checkLoginRateLimit("10.9.9.9", now + 1000).allowed).toBe(true);
 
     // Direct HTTPS or HTTPS PINGUFUNK_PUBLIC_URL cannot be downgraded by X-Forwarded-Proto: http.
     expect(
@@ -186,7 +205,7 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(
       isHttpsRequest(
         new NextRequest("http://localhost:3000/api/auth/login", {
-          headers: { "x-forwarded-proto": "http" },
+          headers: { "x-forwarded-proto": "https, http" },
         })
       )
     ).toBe(true);
@@ -198,6 +217,13 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
         })
       )
     ).toBe(true);
+    expect(
+      isHttpsRequest(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          headers: { "x-forwarded-proto": "https, http" },
+        })
+      )
+    ).toBe(false);
   });
 
   it("emits CSP on every response, HSTS on HTTPS requests, and preserves query strings containing '?'", async () => {

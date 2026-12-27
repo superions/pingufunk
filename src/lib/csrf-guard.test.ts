@@ -44,17 +44,34 @@ describe("CSRF origin guard (E5.1)", () => {
     expect(checkCsrfOrigin(req)).toBeNull();
   });
 
-  it("allows reverse-proxied requests matching X-Forwarded-Host and X-Forwarded-Proto", () => {
+  it("allows reverse-proxied requests matching rightmost X-Forwarded-Host and X-Forwarded-Proto hops", () => {
     const req = new NextRequest("http://127.0.0.1:3000/api/cache", {
       method: "DELETE",
       headers: {
         Host: "127.0.0.1:3000",
-        "X-Forwarded-Host": "tv.home.example",
-        "X-Forwarded-Proto": "https",
+        "X-Forwarded-Host": "spoofed.evil.example, tv.home.example",
+        "X-Forwarded-Proto": "http, https",
         Origin: "https://tv.home.example",
       },
     });
     expect(checkCsrfOrigin(req)).toBeNull();
+    expect(isAllowedOrigin("https://spoofed.evil.example", req)).toBe(false);
+
+    // Rightmost proto "http" overrides spoofed leftmost "https" unless PINGUFUNK_PUBLIC_URL enforces https.
+    const downgraded = new NextRequest("http://127.0.0.1:3000/api/cache", {
+      method: "DELETE",
+      headers: {
+        Host: "127.0.0.1:3000",
+        "X-Forwarded-Host": "tv.home.example",
+        "X-Forwarded-Proto": "https, http",
+        Origin: "https://tv.home.example",
+      },
+    });
+    expect(checkCsrfOrigin(downgraded)?.status).toBe(403);
+    expect(isAllowedOrigin("http://tv.home.example", downgraded)).toBe(true);
+
+    process.env.PINGUFUNK_PUBLIC_URL = "https://tv.home.example";
+    expect(checkCsrfOrigin(downgraded)).toBeNull();
   });
 
   it("allows requests matching PINGUFUNK_PUBLIC_URL", () => {

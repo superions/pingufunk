@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import {
   getUiAuthConfig,
   isHttpsRequest,
+  resolveRequestPublicOrigin,
   sanitizeNextPath,
   UI_SESSION_COOKIE_NAME,
   verifyUiSessionToken,
@@ -89,10 +90,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       const token = request.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
       if (verifyUiSessionToken(token, auth.password)) {
         const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));
-        const target = request.nextUrl.clone();
-        const queryIndex = nextPath.indexOf("?");
-        target.pathname = (queryIndex >= 0 ? nextPath.slice(0, queryIndex) : nextPath) || "/";
-        target.search = queryIndex >= 0 ? nextPath.slice(queryIndex) : "";
+        const target = new URL(nextPath, resolveRequestPublicOrigin(request));
         return attachSecurityHeaders(request, NextResponse.redirect(target));
       }
     }
@@ -139,10 +137,9 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  const loginUrl = request.nextUrl.clone();
-  loginUrl.pathname = "/login";
   const nextTarget = sanitizeNextPath(`${pathname}${search}`);
-  loginUrl.search = nextTarget !== "/" ? `?next=${encodeURIComponent(nextTarget)}` : "";
+  const loginPath = nextTarget !== "/" ? `/login?next=${encodeURIComponent(nextTarget)}` : "/login";
+  const loginUrl = new URL(loginPath, resolveRequestPublicOrigin(request));
   return attachSecurityHeaders(request, NextResponse.redirect(loginUrl));
 }
 

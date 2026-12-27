@@ -3,10 +3,14 @@ import { getPublicUrl } from "./env";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-function firstHeaderValue(value: string | null): string | null {
+// Read the rightmost hop appended by the immediate reverse proxy, matching ui-auth.ts.
+function rightmostHeaderValue(value: string | null): string | null {
   if (!value) return null;
-  const first = value.split(",")[0]?.trim() ?? "";
-  return first.length > 0 ? first : null;
+  const hops = value
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return hops[hops.length - 1] ?? null;
 }
 
 function parseHttpOrigin(raw: string): string | null {
@@ -25,7 +29,9 @@ function buildAllowedOrigins(request: NextRequest): Set<string> {
   const nextOrigin = parseHttpOrigin(request.nextUrl.origin);
   if (nextOrigin) allowed.add(nextOrigin);
 
-  const forwardedProto = firstHeaderValue(request.headers.get("x-forwarded-proto"))?.toLowerCase();
+  const forwardedProto = rightmostHeaderValue(
+    request.headers.get("x-forwarded-proto")
+  )?.toLowerCase();
   const protos = new Set<string>();
   if (forwardedProto === "http" || forwardedProto === "https") {
     protos.add(`${forwardedProto}:`);
@@ -39,8 +45,8 @@ function buildAllowedOrigins(request: NextRequest): Set<string> {
   }
 
   const hosts = [
-    firstHeaderValue(request.headers.get("host")),
-    firstHeaderValue(request.headers.get("x-forwarded-host")),
+    rightmostHeaderValue(request.headers.get("host")),
+    rightmostHeaderValue(request.headers.get("x-forwarded-host")),
     request.nextUrl.host || null,
   ].filter((host): host is string => Boolean(host));
 

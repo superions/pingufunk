@@ -300,7 +300,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host),
       `./scripts/pf build`, Desktop-only Visual QA auf `/settings`.
 
-- [ ] **P1.3 — Reverse-Proxy-Origin, CSRF/HTTPS-Hop-Parität & Per-Client-Login-Backoff**
+- [x] **P1.3 — Reverse-Proxy-Origin, CSRF/HTTPS-Hop-Parität & Per-Client-Login-Backoff** _(umgesetzt & lokal verifiziert)_
   - **Abhängigkeit:** keine — parallel zu `P1.1`/`P1.2` startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/ui-auth.ts` (`isHttpsRequest`, `checkLoginRateLimit`, `recordLoginFailure`, `clearLoginFailures`, neuer Helper `resolveRequestPublicOrigin()`),

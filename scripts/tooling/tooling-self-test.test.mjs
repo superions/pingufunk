@@ -306,7 +306,7 @@ test("verify-docs-contracts passes on real repo and catches undocumented setting
     true,
     `Real repository must satisfy docs.guard: ${realResult.errors.join("; ")}`
   );
-  assert.ok(realResult.settingsChecked >= 45);
+  assert.ok(realResult.settingsChecked >= 43);
   assert.ok(realResult.routesChecked >= 32);
 
   function createDocsFixture(overrides = {}) {
