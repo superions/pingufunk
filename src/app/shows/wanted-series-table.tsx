@@ -12,7 +12,8 @@ import {
   Tv,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -143,17 +144,19 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <Link href={item.matchExplainHref}>
-                          <Button size="sm" variant="outline">
-                            <SearchCheck className="w-3.5 h-3.5 mr-1.5" />
-                            Match prüfen
-                          </Button>
+                        <Link
+                          href={item.matchExplainHref}
+                          className={buttonVariants({ size: "sm", variant: "outline" })}
+                        >
+                          <SearchCheck className="w-3.5 h-3.5 mr-1.5" />
+                          Match prüfen
                         </Link>
-                        <Link href={item.searchHref}>
-                          <Button size="sm" variant="outline">
-                            <Search className="w-3.5 h-3.5 mr-1.5" />
-                            Suchen
-                          </Button>
+                        <Link
+                          href={item.searchHref}
+                          className={buttonVariants({ size: "sm", variant: "outline" })}
+                        >
+                          <Search className="w-3.5 h-3.5 mr-1.5" />
+                          Suchen
                         </Link>
                       </div>
                     </TableCell>
@@ -222,15 +225,15 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                                           nicht gefunden
                                         </Badge>
                                       )}
-                                      <Link href={ep.matchExplainHref}>
-                                        <Button
-                                          size="sm"
-                                          variant="ghost"
-                                          className="h-7 px-2 text-xs"
-                                        >
-                                          <SearchCheck className="w-3.5 h-3.5 mr-1" />
-                                          Match prüfen
-                                        </Button>
+                                      <Link
+                                        href={ep.matchExplainHref}
+                                        className={cn(
+                                          buttonVariants({ size: "sm", variant: "ghost" }),
+                                          "h-7 px-2 text-xs"
+                                        )}
+                                      >
+                                        <SearchCheck className="w-3.5 h-3.5 mr-1" />
+                                        Match prüfen
                                       </Link>
                                     </div>
                                   </div>

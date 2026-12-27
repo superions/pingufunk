@@ -1,17 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CheckCircle2, Loader2, Play, Save, X, XCircle } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Play, Save, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
 import {
   CANONICAL_MATCHING_STRATEGIES,
   type CanonicalMatchingStrategy,
-  type RulesetDryRunCandidate,
 } from "@/matching/ruleset-eval";
 import type { RulesetDraft } from "@/lib/ruleset-draft";
+import { RulesetDryRunPreview, RulesetJsonHelp, type DryRunResponse } from "./ruleset-json-help";
 
 export interface RulesetRecord {
   id: string;
@@ -35,14 +34,6 @@ export const STRATEGY_LABELS: Record<CanonicalMatchingStrategy, string> = {
   ItemTitleEqualsAirdate: "Ausstrahlungsdatum (Airdate)",
   ByAbsoluteEpisodeNumber: "Absolute Episodennummer",
 };
-
-interface DryRunResponse {
-  topic: string;
-  totalEvaluated: number;
-  matchedCount: number;
-  rejectedCount: number;
-  candidates: RulesetDryRunCandidate[];
-}
 
 interface RulesetEditorDialogProps {
   open: boolean;
@@ -82,6 +73,7 @@ export function RulesetEditorDialog({
   const [testing, setTesting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState<DryRunResponse | null>(null);
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   // Draft pre-fills create mode only (initial === null); never attaches an id or auto-saves.
   useEffect(() => {
@@ -100,13 +92,40 @@ export function RulesetEditorDialog({
     setDryRun(null);
   }, [open, initial, draft]);
 
+  // Open as native modal dialog via showModal() for real focus-trap, backdrop and Escape support.
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute("open", "");
+    }
+    const handleCancel = (event: Event) => {
+      event.preventDefault();
+      onClose();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    const handleBackdropClick = (event: MouseEvent) => {
+      if (event.target === dialog) onClose();
+    };
+    dialog.addEventListener("cancel", handleCancel);
+    dialog.addEventListener("keydown", handleKeyDown);
+    dialog.addEventListener("click", handleBackdropClick);
+    return () => {
+      dialog.removeEventListener("cancel", handleCancel);
+      dialog.removeEventListener("keydown", handleKeyDown);
+      dialog.removeEventListener("click", handleBackdropClick);
+      if (dialog.open && typeof dialog.close === "function") {
+        dialog.close();
+      }
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -203,241 +222,181 @@ export function RulesetEditorDialog({
 
   return (
     <dialog
-      open
-      className="fixed inset-0 z-50 m-0 flex h-full w-full max-h-none max-w-none items-center justify-center border-0 bg-black/50 p-4 overflow-y-auto"
+      ref={dialogRef}
+      className="m-auto w-[min(48rem,calc(100vw-2rem))] max-h-[90vh] overflow-y-auto rounded-lg border bg-background p-0 text-foreground shadow-lg backdrop:bg-black/50"
       aria-modal="true"
       aria-labelledby="ruleset-dialog-title"
     >
-      <div className="w-full max-w-3xl rounded-lg border bg-background shadow-lg max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b px-6 py-4">
-          <h2 id="ruleset-dialog-title" className="text-lg font-semibold">
-            {initial ? "Ruleset bearbeiten" : "Neues Ruleset erstellen"}
-          </h2>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onClose}
-            aria-label="Schließen"
-          >
-            <X className="w-4 h-4" />
-          </Button>
+      <div className="flex items-center justify-between border-b px-6 py-4">
+        <h2 id="ruleset-dialog-title" className="text-lg font-semibold">
+          {initial ? "Ruleset bearbeiten" : "Neues Ruleset erstellen"}
+        </h2>
+        <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Schließen">
+          <X className="w-4 h-4" />
+        </Button>
+      </div>
+
+      <form onSubmit={(event) => void handleSave(event)} className="p-6 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1">
+            <label htmlFor="rs-topic" className="text-sm font-medium">
+              Mediathek-Topic
+            </label>
+            <Input
+              id="rs-topic"
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              placeholder="z. B. Tatort"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="rs-tvdb" className="text-sm font-medium">
+              TVDB-ID
+            </label>
+            <Input
+              id="rs-tvdb"
+              inputMode="numeric"
+              value={tvdbId}
+              onChange={(e) => setTvdbId(e.target.value)}
+              placeholder="z. B. 83214"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="rs-show-name" className="text-sm font-medium">
+              Show-Name
+            </label>
+            <Input
+              id="rs-show-name"
+              value={showName}
+              onChange={(e) => setShowName(e.target.value)}
+              placeholder="z. B. Tatort"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="rs-german-name" className="text-sm font-medium">
+              Deutscher Name (optional)
+            </label>
+            <Input
+              id="rs-german-name"
+              value={germanName}
+              onChange={(e) => setGermanName(e.target.value)}
+              placeholder="optional"
+            />
+          </div>
         </div>
 
-        <form onSubmit={(event) => void handleSave(event)} className="p-6 space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label htmlFor="rs-topic" className="text-sm font-medium">
-                Mediathek-Topic
-              </label>
-              <Input
-                id="rs-topic"
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                placeholder="z. B. Tatort"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="rs-tvdb" className="text-sm font-medium">
-                TVDB-ID
-              </label>
-              <Input
-                id="rs-tvdb"
-                inputMode="numeric"
-                value={tvdbId}
-                onChange={(e) => setTvdbId(e.target.value)}
-                placeholder="z. B. 83214"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="rs-show-name" className="text-sm font-medium">
-                Show-Name
-              </label>
-              <Input
-                id="rs-show-name"
-                value={showName}
-                onChange={(e) => setShowName(e.target.value)}
-                placeholder="z. B. Tatort"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="rs-german-name" className="text-sm font-medium">
-                Deutscher Name (optional)
-              </label>
-              <Input
-                id="rs-german-name"
-                value={germanName}
-                onChange={(e) => setGermanName(e.target.value)}
-                placeholder="optional"
-              />
-            </div>
-          </div>
+        <div className="space-y-1">
+          <label htmlFor="rs-strategy" className="text-sm font-medium">
+            Matching-Strategie
+          </label>
+          <select
+            id="rs-strategy"
+            className="block w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+            value={matchingStrategy}
+            onChange={(e) => setMatchingStrategy(e.target.value as CanonicalMatchingStrategy)}
+          >
+            {CANONICAL_MATCHING_STRATEGIES.map((strategy) => (
+              <option key={strategy} value={strategy}>
+                {STRATEGY_LABELS[strategy]} ({strategy})
+              </option>
+            ))}
+          </select>
+        </div>
 
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1">
-            <label htmlFor="rs-strategy" className="text-sm font-medium">
-              Matching-Strategie
+            <label htmlFor="rs-season-regex" className="text-sm font-medium">
+              seasonRegex (Capture-Gruppe 1)
             </label>
-            <select
-              id="rs-strategy"
-              className="block w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-              value={matchingStrategy}
-              onChange={(e) => setMatchingStrategy(e.target.value as CanonicalMatchingStrategy)}
-            >
-              {CANONICAL_MATCHING_STRATEGIES.map((strategy) => (
-                <option key={strategy} value={strategy}>
-                  {STRATEGY_LABELS[strategy]} ({strategy})
-                </option>
-              ))}
-            </select>
+            <Input
+              id="rs-season-regex"
+              value={seasonRegex}
+              onChange={(e) => setSeasonRegex(e.target.value)}
+              placeholder="z. B. S(\d+)"
+              className="font-mono text-xs"
+            />
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label htmlFor="rs-season-regex" className="text-sm font-medium">
-                seasonRegex (Capture-Gruppe 1)
-              </label>
-              <Input
-                id="rs-season-regex"
-                value={seasonRegex}
-                onChange={(e) => setSeasonRegex(e.target.value)}
-                placeholder="z. B. S(\d+)"
-                className="font-mono text-xs"
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="rs-episode-regex" className="text-sm font-medium">
-                episodeRegex (Capture-Gruppe 1)
-              </label>
-              <Input
-                id="rs-episode-regex"
-                value={episodeRegex}
-                onChange={(e) => setEpisodeRegex(e.target.value)}
-                placeholder="z. B. E(\d+)"
-                className="font-mono text-xs"
-              />
-            </div>
+          <div className="space-y-1">
+            <label htmlFor="rs-episode-regex" className="text-sm font-medium">
+              episodeRegex (Capture-Gruppe 1)
+            </label>
+            <Input
+              id="rs-episode-regex"
+              value={episodeRegex}
+              onChange={(e) => setEpisodeRegex(e.target.value)}
+              placeholder="z. B. E(\d+)"
+              className="font-mono text-xs"
+            />
           </div>
+        </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-1">
-              <label htmlFor="rs-filters" className="text-sm font-medium">
-                Filter (JSON-Array)
-              </label>
-              <textarea
-                id="rs-filters"
-                rows={3}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
-                value={filters}
-                onChange={(e) => setFilters(e.target.value)}
-              />
-            </div>
-            <div className="space-y-1">
-              <label htmlFor="rs-title-rules" className="text-sm font-medium">
-                titleRegexRules (JSON-Array)
-              </label>
-              <textarea
-                id="rs-title-rules"
-                rows={3}
-                className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
-                value={titleRegexRules}
-                onChange={(e) => setTitleRegexRules(e.target.value)}
-              />
-            </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="space-y-1">
+            <label htmlFor="rs-filters" className="text-sm font-medium">
+              Filter (JSON-Array)
+            </label>
+            <textarea
+              id="rs-filters"
+              rows={3}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+              value={filters}
+              onChange={(e) => setFilters(e.target.value)}
+            />
           </div>
+          <div className="space-y-1">
+            <label htmlFor="rs-title-rules" className="text-sm font-medium">
+              titleRegexRules (JSON-Array)
+            </label>
+            <textarea
+              id="rs-title-rules"
+              rows={3}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-xs"
+              value={titleRegexRules}
+              onChange={(e) => setTitleRegexRules(e.target.value)}
+            />
+          </div>
+        </div>
 
-          {formError && (
-            <p role="alert" className="text-sm text-destructive">
-              {formError}
-            </p>
-          )}
+        <RulesetJsonHelp />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => void handleDryRun()}
-              disabled={testing || saving}
-            >
-              {testing ? (
+        {formError && (
+          <p role="alert" className="text-sm text-destructive">
+            {formError}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void handleDryRun()}
+            disabled={testing || saving}
+          >
+            {testing ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Play className="w-4 h-4 mr-2" />
+            )}
+            Gegen Katalog testen
+          </Button>
+
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+              Abbrechen
+            </Button>
+            <Button type="submit" disabled={saving}>
+              {saving ? (
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
               ) : (
-                <Play className="w-4 h-4 mr-2" />
+                <Save className="w-4 h-4 mr-2" />
               )}
-              Gegen Katalog testen
+              Speichern
             </Button>
-
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
-                Abbrechen
-              </Button>
-              <Button type="submit" disabled={saving}>
-                {saving ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4 mr-2" />
-                )}
-                Speichern
-              </Button>
-            </div>
           </div>
+        </div>
 
-          {dryRun && (
-            <div className="rounded-md border bg-muted/30 p-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="font-medium">
-                  Dry-Run für &quot;{dryRun.topic}&quot; ({dryRun.totalEvaluated} Katalog-Einträge)
-                </span>
-                <div className="flex gap-1.5">
-                  <Badge variant="default">{dryRun.matchedCount} Treffer</Badge>
-                  <Badge variant="outline">{dryRun.rejectedCount} Abgelehnt</Badge>
-                </div>
-              </div>
-              {dryRun.candidates.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Keine Katalog-Einträge für dieses Topic gefunden.
-                </p>
-              ) : (
-                <div className="max-h-52 overflow-y-auto divide-y rounded border bg-background text-xs">
-                  {dryRun.candidates.map((cand, idx) => (
-                    <div
-                      key={`${cand.channel}-${cand.title}-${idx}`}
-                      className="flex items-start justify-between gap-2 px-3 py-2"
-                    >
-                      <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          {cand.matched ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          ) : (
-                            <XCircle className="w-3.5 h-3.5 text-destructive shrink-0" />
-                          )}
-                          <Badge variant="outline" className="text-[11px]">
-                            {cand.channel}
-                          </Badge>
-                          <span className="font-medium truncate">{cand.title}</span>
-                        </div>
-                        {cand.rejectionReason && (
-                          <p className="text-destructive pl-5">{cand.rejectionReason}</p>
-                        )}
-                      </div>
-                      <div className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                        {cand.season !== null && cand.episode !== null
-                          ? `S${String(cand.season).padStart(2, "0")}E${String(cand.episode).padStart(2, "0")}`
-                          : cand.absoluteEpisode !== null
-                            ? `#${cand.absoluteEpisode}`
-                            : cand.extractedAirDate
-                              ? cand.extractedAirDate
-                              : cand.extractedTitle
-                                ? cand.extractedTitle.slice(0, 32)
-                                : "–"}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </form>
-      </div>
+        {dryRun && <RulesetDryRunPreview dryRun={dryRun} />}
+      </form>
     </dialog>
   );
 }

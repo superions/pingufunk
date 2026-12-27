@@ -5,7 +5,7 @@ import Link from "next/link";
 import packageJson from "../../package.json";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Download, Search, ArrowRight, RefreshCw, Clock } from "lucide-react";
 import { formatSize, formatDateShort } from "@/lib/formatters";
 import { apiFetch } from "@/lib/api-client";
@@ -188,11 +188,12 @@ export default function Dashboard() {
               <Clock className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               Läuft bald ab (≤ 7 Tage)
             </CardTitle>
-            <Link href="/shows?expiring=7">
-              <Button variant="ghost" size="sm">
-                Bestand öffnen
-                <ArrowRight className="w-4 h-4 ml-1" />
-              </Button>
+            <Link
+              href="/shows?expiring=7"
+              className={buttonVariants({ variant: "ghost", size: "sm" })}
+            >
+              Bestand öffnen
+              <ArrowRight className="w-4 h-4 ml-1" />
             </Link>
           </div>
         </CardHeader>
@@ -235,7 +236,13 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg">Aktive Downloads</CardTitle>
-            <Button variant="ghost" size="sm" onClick={() => void fetchData()}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label="Downloads aktualisieren"
+              onClick={() => void fetchData()}
+            >
               <RefreshCw className="w-4 h-4" />
             </Button>
           </div>
@@ -282,11 +289,9 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg">Letzte Aktivitäten</CardTitle>
-            <Link href="/downloads">
-              <Button variant="ghost" size="sm">
-                Alle anzeigen
-                <ArrowRight className="w-4 h-4 ml-1" />
-              </Button>
+            <Link href="/downloads" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+              Alle anzeigen
+              <ArrowRight className="w-4 h-4 ml-1" />
             </Link>
           </div>
         </CardHeader>

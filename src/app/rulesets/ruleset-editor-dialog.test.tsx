@@ -113,4 +113,44 @@ describe("RulesetEditorDialog", () => {
       })
     );
   });
+
+  it("opens native <dialog> via showModal(), closes cleanly on Escape/cancel, and renders JSON quick reference", () => {
+    const onClose = vi.fn();
+    const onSaved = vi.fn(async () => {});
+    const showModalSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    });
+    const closeSpy = vi.fn(function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+    });
+
+    const originalShowModal = HTMLDialogElement.prototype.showModal;
+    const originalClose = HTMLDialogElement.prototype.close;
+    HTMLDialogElement.prototype.showModal = showModalSpy;
+    HTMLDialogElement.prototype.close = closeSpy;
+
+    try {
+      const { container } = render(
+        <RulesetEditorDialog
+          open
+          initial={null}
+          draft={SAMPLE_DRAFT}
+          onClose={onClose}
+          onSaved={onSaved}
+        />
+      );
+
+      expect(showModalSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Kurzreferenz: Gültige JSON-Filter/i)).toBeTruthy();
+      expect(container.textContent).toContain('"attribute":"channel"');
+
+      const dialog = container.querySelector("dialog");
+      expect(dialog).toBeTruthy();
+      fireEvent(dialog!, new Event("cancel", { cancelable: true }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLDialogElement.prototype.showModal = originalShowModal;
+      HTMLDialogElement.prototype.close = originalClose;
+    }
+  });
 });

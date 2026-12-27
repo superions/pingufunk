@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -67,6 +67,9 @@ export default function LogsPage() {
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DecisionReport | null>(null);
   const [visible, setVisible] = useState(true);
+  const eventsAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => eventsAbortRef.current?.abort(), []);
 
   // Read deep-link query params safely on the client (Next 16 static-build safe, zero hydration mismatch).
   useEffect(() => {
@@ -89,18 +92,29 @@ export default function LogsPage() {
   }, []);
 
   const loadEvents = useCallback(async (selectedFilter: FilterKey) => {
+    eventsAbortRef.current?.abort();
+    const controller = new AbortController();
+    eventsAbortRef.current = controller;
     setLoading(true);
     setError(null);
     try {
       const payload = await apiFetch<{ events?: DiagnosticEvent[] }>(
-        `/api/diagnostics?filter=${selectedFilter}`
+        `/api/diagnostics?filter=${selectedFilter}`,
+        { signal: controller.signal }
       );
+      if (controller.signal.aborted) return;
       setEvents(Array.isArray(payload?.events) ? payload.events : []);
     } catch {
+      if (controller.signal.aborted) return;
       setError("Diagnose-Ringpuffer konnte nicht geladen werden.");
       setEvents([]);
     } finally {
-      setLoading(false);
+      if (eventsAbortRef.current === controller) {
+        eventsAbortRef.current = null;
+      }
+      if (!controller.signal.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -194,6 +208,7 @@ export default function LogsPage() {
                     {FILTERS.map((entry) => (
                       <Button
                         key={entry.key}
+                        type="button"
                         size="sm"
                         variant={filter === entry.key ? "default" : "outline"}
                         aria-pressed={filter === entry.key}
@@ -352,7 +367,7 @@ export default function LogsPage() {
               </p>
               <p>
                 <Link href="/settings" className="underline">
-                  Settings
+                  Einstellungen
                 </Link>
                 : aktuelle Runtime-/Tool-/Backendbereitschaft.
               </p>

@@ -94,14 +94,14 @@ async function credentialPresence(key: CredentialSettingKey) {
 
 // GET /api/settings - Fetch all settings or specific key
 export const GET = withApiHandler(
-  { scope: "Settings", errorMessage: "Failed to fetch settings" },
+  { scope: "Settings", errorMessage: "Einstellungen konnten nicht geladen werden." },
   async ({ request }) => {
     const { searchParams } = new URL(request.url);
     const key = searchParams.get("key");
 
     if (key) {
       if (isHiddenSettingKey(key)) {
-        return NextResponse.json({ error: "Setting is not available" }, { status: 404 });
+        return NextResponse.json({ error: "Einstellung ist nicht verfügbar." }, { status: 404 });
       }
       // Fetch single setting
       const config = await prisma.config.findUnique({
@@ -193,17 +193,16 @@ export const POST = withApiHandler(
     scope: "Settings",
     csrf: true,
     requireWrites: true,
-    maintenanceMessage: "Maintenance: writes disabled",
   },
   async ({ request }) => {
     let body: unknown;
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+      return NextResponse.json({ error: "Ungültiger Anfragekörper." }, { status: 400 });
     }
     if (!body || typeof body !== "object" || Array.isArray(body)) {
-      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+      return NextResponse.json({ error: "Ungültiger Anfragekörper." }, { status: 400 });
     }
     const input = body as Record<string, unknown>;
     const single = Object.hasOwn(input, "key");
@@ -214,7 +213,7 @@ export const POST = withApiHandler(
         !Object.hasOwn(input, "value") ||
         Object.keys(input).some((key) => !["key", "value"].includes(key)))
     ) {
-      return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+      return NextResponse.json({ error: "Ungültiger Anfragekörper." }, { status: 400 });
     }
     const submitted = single
       ? [[input.key as string, input.value] as const]
@@ -227,25 +226,31 @@ export const POST = withApiHandler(
         const stored = await prisma.config.findUnique({ where: { key }, select: { value: true } });
         if (!single && value === (stored?.value ?? "false")) continue;
         return NextResponse.json(
-          { error: "Use the YouTube catalogue to save registry and enable atomically" },
+          {
+            error:
+              "YouTube-Registry und Aktivierung bitte gemeinsam über den YouTube-Katalog speichern.",
+          },
           { status: 400 }
         );
       }
       if (isHiddenSettingKey(key)) {
-        return NextResponse.json({ error: "Setting is not available" }, { status: 404 });
+        return NextResponse.json({ error: "Einstellung ist nicht verfügbar." }, { status: 404 });
       }
       // Legacy masked bulk readback is a no-op, never a credential update.
       if (isMaskedSetting(key, value) || (!single && isCredentialSettingKey(key) && value === ""))
         continue;
       if (isCredentialSettingKey(key)) {
         return NextResponse.json(
-          { error: "Configure credentials outside the UI" },
+          { error: "Zugangsdaten bitte ausschließlich serverseitig konfigurieren." },
           { status: 400 }
         );
       }
       const normalized = normalizeSetting(key, value);
       if (normalized === undefined || normalized === null) {
-        return NextResponse.json({ error: "Invalid or unknown setting" }, { status: 400 });
+        return NextResponse.json(
+          { error: "Ungültige oder unbekannte Einstellung." },
+          { status: 400 }
+        );
       }
       entries.push([key, normalized]);
     }
@@ -299,7 +304,11 @@ export const POST = withApiHandler(
       invalidateSettingConsumers(changedKeys);
       logger.error("Settings", "Settings commit unconfirmed", describeError(error));
       return NextResponse.json(
-        { error: "Settings commit unconfirmed; refresh before retrying", committed: "unknown" },
+        {
+          error:
+            "Speichern der Einstellungen unbestätigt; bitte vor einem erneuten Versuch neu laden.",
+          committed: "unknown",
+        },
         { status: 500 }
       );
     }
@@ -312,15 +321,14 @@ export const DELETE = withApiHandler(
     scope: "Settings",
     csrf: true,
     requireWrites: true,
-    maintenanceMessage: "Maintenance: writes disabled",
-    errorMessage: "Failed to reset setting",
+    errorMessage: "Einstellung konnte nicht zurückgesetzt werden.",
   },
   async ({ request }) => {
     const { searchParams } = new URL(request.url);
     const key = searchParams.get("key");
 
     if (!key) {
-      return NextResponse.json({ error: "Key parameter required" }, { status: 400 });
+      return NextResponse.json({ error: "Parameter 'key' erforderlich." }, { status: 400 });
     }
     if (
       isCredentialSettingKey(key) ||
@@ -331,15 +339,18 @@ export const DELETE = withApiHandler(
         {
           error:
             key === "provider.youtube.enabled"
-              ? "Use the YouTube catalogue to save registry and enable atomically"
-              : "Configure credentials outside the UI",
+              ? "YouTube-Registry und Aktivierung bitte gemeinsam über den YouTube-Katalog speichern."
+              : "Zugangsdaten bitte ausschließlich serverseitig konfigurieren.",
         },
         { status: 400 }
       );
     }
 
     if (!isWritableSettingKey(key)) {
-      return NextResponse.json({ error: "Unknown setting is read-only" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Unbekannte Einstellung ist schreibgeschützt." },
+        { status: 400 }
+      );
     }
     try {
       await prisma.config.delete({

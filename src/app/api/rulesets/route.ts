@@ -13,7 +13,7 @@ async function refreshRulesetCaches(): Promise<void> {
 
 // GET /api/rulesets - Fetch all persisted custom/generated rulesets
 export const GET = withApiHandler(
-  { scope: "Rulesets", errorMessage: "Failed to fetch rulesets" },
+  { scope: "Rulesets", errorMessage: "Rulesets konnten nicht geladen werden." },
   async () => {
     const rulesets = await prisma.generatedRuleset.findMany({
       orderBy: { updatedAt: "desc" },
@@ -29,8 +29,7 @@ export const POST = withApiHandler(
     csrf: true,
     requireWrites: true,
     bodySchema: rulesetSaveSchema,
-    maintenanceMessage: "Maintenance: writes disabled",
-    errorMessage: "Failed to save ruleset",
+    errorMessage: "Ruleset konnte nicht gespeichert werden.",
   },
   async ({ body }) => {
     const {
@@ -86,15 +85,14 @@ export const DELETE = withApiHandler(
     scope: "Rulesets",
     csrf: true,
     requireWrites: true,
-    maintenanceMessage: "Maintenance: writes disabled",
-    errorMessage: "Failed to delete ruleset",
+    errorMessage: "Ruleset konnte nicht gelöscht werden.",
   },
   async ({ request }) => {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id")?.trim();
 
     if (!id) {
-      return NextResponse.json({ error: "ID parameter required" }, { status: 400 });
+      return NextResponse.json({ error: "Parameter 'id' erforderlich." }, { status: 400 });
     }
 
     try {

@@ -41,7 +41,7 @@ const navGroups: { items: NavItem[] }[] = [
   },
   {
     items: [
-      { href: "/settings", label: "Settings", icon: Settings },
+      { href: "/settings", label: "Einstellungen", icon: Settings },
       { href: "/setup", label: "Setup", icon: Wand2 },
     ],
   },

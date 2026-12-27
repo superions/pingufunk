@@ -874,7 +874,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       Desktop-only Visual QA auf `/settings`, `/setup` und `/search` inkl.
       Routenwechsel-Prüfung (`pingufunk-visual-qa`).
 
-- [ ] **P3.3 — Einheitliches Deutsch, Barrierefreiheit & Interaktions-Polish (Sidebar, StatusBadge, Logs, Login, Rulesets, UI-APIs)**
+- [x] **P3.3 — Einheitliches Deutsch, Barrierefreiheit & Interaktions-Polish (Sidebar, StatusBadge, Logs, Login, Rulesets, UI-APIs)**
   - **Abhängigkeit:** `P1.2, P1.3, P3.2` (teilt `src/app/api/settings/route.ts`, `src/app/api/auth/login/route.ts`, `src/components/layout/sidebar.tsx`, `src/app/settings/config-backup-card.tsx`).
   - **Zielowner & Dateien/Symbole:**
     - `src/components/layout/sidebar.tsx` (`Settings` → `Einstellungen`),

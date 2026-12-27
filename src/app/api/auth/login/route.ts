@@ -19,7 +19,10 @@ export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ reque
     return NextResponse.json({ success: true, enabled: false });
   }
   if (auth.state === "misconfigured") {
-    return NextResponse.json({ error: "Web UI authentication is misconfigured" }, { status: 503 });
+    return NextResponse.json(
+      { error: "Web-UI-Authentifizierung ist fehlkonfiguriert." },
+      { status: 503 }
+    );
   }
 
   const clientKey = loginClientKey(request);
@@ -38,7 +41,7 @@ export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ reque
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid request body" }, { status: 400 });
+    return NextResponse.json({ error: "Ungültiger Anfragekörper." }, { status: 400 });
   }
 
   if (

@@ -243,7 +243,7 @@ export default function SearchPage() {
               className="flex-1"
               aria-label="Suchbegriff"
             />
-            <Button onClick={() => void handleSearch()} disabled={isSearching}>
+            <Button type="button" onClick={() => void handleSearch()} disabled={isSearching}>
               <Search className="w-4 h-4 mr-2" />
               {isSearching ? "Suche..." : "Suchen"}
             </Button>
@@ -422,6 +422,7 @@ export default function SearchPage() {
                       </select>
                     )}
                     <Button
+                      type="button"
                       size="sm"
                       onClick={() => void handleDownload(result)}
                       disabled={isDownloading || renditionKeys.length === 0}

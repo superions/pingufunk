@@ -52,7 +52,7 @@ function LoginForm() {
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || sessionState === "misconfigured") return;
+    if (submitting || sessionState !== "ready") return;
     setError(null);
     setSubmitting(true);
     try {
@@ -97,11 +97,17 @@ function LoginForm() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
-                disabled={submitting || sessionState === "misconfigured"}
+                disabled={submitting || sessionState !== "ready"}
                 placeholder="Web-UI Passwort eingeben"
                 required
               />
             </div>
+
+            {sessionState === "checking" && (
+              <output className="block text-xs text-muted-foreground">
+                Sitzungsstatus wird geprüft…
+              </output>
+            )}
 
             {error && (
               <p role="alert" className="text-sm text-destructive">
@@ -112,14 +118,14 @@ function LoginForm() {
             <Button
               type="submit"
               className="w-full"
-              disabled={submitting || sessionState === "misconfigured" || !password}
+              disabled={submitting || sessionState !== "ready" || !password}
             >
-              {submitting ? (
+              {submitting || sessionState === "checking" ? (
                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
               ) : (
                 <LogIn className="w-4 h-4 mr-2" />
               )}
-              Anmelden
+              {sessionState === "checking" ? "Prüfe Sitzung…" : "Anmelden"}
             </Button>
           </form>
         </CardContent>

@@ -40,7 +40,9 @@ describe("/api/auth/login route", () => {
       })
     );
     expect(misconfigured.status).toBe(503);
-    expect(await misconfigured.json()).toEqual({ error: "Web UI authentication is misconfigured" });
+    expect(await misconfigured.json()).toEqual({
+      error: "Web-UI-Authentifizierung ist fehlkonfiguriert.",
+    });
   });
 
   it("blocks cross-origin CSRF with 403 and invalid JSON/missing password with 400", async () => {

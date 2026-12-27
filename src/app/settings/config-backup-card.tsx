@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useSettings } from "@/contexts/settings-context";
 import { apiFetch } from "@/lib/api-client";
 import type { ConfigBackupDiff } from "@/lib/config-backup";
@@ -103,11 +103,13 @@ export function ConfigBackupCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <a href="/api/settings/export" download="pingufunk-config-v1.json">
-            <Button type="button" variant="outline">
-              <Download className="w-4 h-4 mr-2" />
-              Konfiguration exportieren (JSON)
-            </Button>
+          <a
+            href="/api/settings/export"
+            download="pingufunk-config-v1.json"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <Download className="w-4 h-4 mr-2" />
+            Konfiguration exportieren (JSON)
           </a>
           <label className="inline-flex items-center gap-2 text-sm">
             <span className="sr-only">Backup-JSON-Datei auswählen</span>
