@@ -253,9 +253,9 @@ export default function DownloadsPage() {
                     "Erneuter Download wurde nicht bestätigt."
                   )
                 }
-                onDeleteItem={(id) =>
+                onDeleteItem={(id, delFiles) =>
                   void runAction(
-                    { action: "delete", target: "history", ids: [id], delFiles: true },
+                    { action: "delete", target: "history", ids: [id], delFiles },
                     id,
                     "Löschen wurde nicht bestätigt."
                   )

@@ -269,6 +269,8 @@ export default function SetupPage() {
             <SetupApiKeysStep
               tvdbConfigured={Boolean(settings["api.tvdb.key"])}
               tmdbConfigured={Boolean(settings["api.tmdb.key"])}
+              tvdbResult={tvdbResult}
+              tmdbResult={tmdbResult}
               isValidating={isValidating}
               isSaving={form.isSaving}
               onBack={() => setCurrentStep(1)}

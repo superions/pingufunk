@@ -40,10 +40,18 @@ export function useLiveEvents({
     const source = new EventSource("/api/events");
     let disposed = false;
     let sessionProbeInFlight = false;
+    let probeController: AbortController | null = null;
 
     const probeSessionOnError = async () => {
+      probeController?.abort();
+      const controller = new AbortController();
+      probeController = controller;
+      const timeoutId = setTimeout(() => controller.abort(), 5_000);
       try {
-        const res = await fetch("/api/auth/session", { cache: "no-store" });
+        const res = await fetch("/api/auth/session", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
         if (disposed) return;
         if (res.status === 401) {
           source.close();
@@ -66,8 +74,10 @@ export function useLiveEvents({
           }
         }
       } catch {
-        /* Transient network failures are retried by EventSource automatically. */
+        /* Transient network failures and unmount aborts are retried by EventSource when active. */
       } finally {
+        clearTimeout(timeoutId);
+        if (probeController === controller) probeController = null;
         sessionProbeInFlight = false;
       }
     };
@@ -105,6 +115,8 @@ export function useLiveEvents({
 
     return () => {
       disposed = true;
+      probeController?.abort();
+      probeController = null;
       source.removeEventListener("open", handleOpen);
       source.removeEventListener("error", handleError);
       source.removeEventListener("queue.updated", handleQueueUpdated);

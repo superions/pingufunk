@@ -61,12 +61,14 @@ export function HistorySection({
   isFresh: boolean;
   hasReadError: boolean;
   onRetryItem: (id: string) => void;
-  onDeleteItem: (id: string) => void;
+  onDeleteItem: (id: string, delFiles: boolean) => void;
   onRetryFailed: () => void;
   onClearCompleted: (delFiles: boolean) => void;
 }) {
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [deleteFilesOnClear, setDeleteFilesOnClear] = useState(false);
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<HistorySlot | null>(null);
+  const [deleteFilesOnItem, setDeleteFilesOnItem] = useState(false);
 
   return (
     <>
@@ -158,7 +160,11 @@ export function HistorySection({
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => onDeleteItem(item.nzo_id)}
+                        aria-label={`Eintrag ${item.name} löschen`}
+                        onClick={() => {
+                          setDeleteFilesOnItem(false);
+                          setPendingDeleteItem(item);
+                        }}
                         title="Löschen"
                         disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
                       >
@@ -219,6 +225,60 @@ export function HistorySection({
               }}
             >
               Abgeschlossene leeren
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingDeleteItem !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingDeleteItem(null);
+            setDeleteFilesOnItem(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Eintrag aus History löschen?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Der History-Eintrag „{pendingDeleteItem?.name}“ wird aus der Datenbank entfernt.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-md border p-3 space-y-1.5">
+            <label
+              htmlFor="delete-history-item-files"
+              className="flex items-center gap-2 text-sm font-medium cursor-pointer"
+            >
+              <input
+                id="delete-history-item-files"
+                type="checkbox"
+                className="h-4 w-4 rounded border"
+                checked={deleteFilesOnItem}
+                onChange={(event) => setDeleteFilesOnItem(event.target.checked)}
+              />
+              Dateien auf Datenträger mitlöschen
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {deleteFilesOnItem
+                ? "Achtung: Die zugehörige Datei im Download-Ordner wird unwiderruflich mitentfernt (von anderen Jobs geteilte Dateien bleiben geschützt)."
+                : "Standardmäßig bleiben heruntergeladene Dateien auf dem Datenträger erhalten."}
+            </p>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!pendingDeleteItem) return;
+                const targetId = pendingDeleteItem.nzo_id;
+                const delFiles = deleteFilesOnItem;
+                setPendingDeleteItem(null);
+                setDeleteFilesOnItem(false);
+                onDeleteItem(targetId, delFiles);
+              }}
+            >
+              Eintrag löschen
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -47,6 +47,8 @@ export async function copyTextWithLanFallback(text: string): Promise<boolean> {
 export function SetupApiKeysStep({
   tvdbConfigured,
   tmdbConfigured,
+  tvdbResult,
+  tmdbResult,
   isValidating,
   isSaving,
   onBack,
@@ -55,6 +57,8 @@ export function SetupApiKeysStep({
 }: {
   tvdbConfigured: boolean;
   tmdbConfigured: boolean;
+  tvdbResult: SetupApiCheckResult | null;
+  tmdbResult: SetupApiCheckResult | null;
   isValidating: boolean;
   isSaving: boolean;
   onBack: () => void;
@@ -92,7 +96,15 @@ export function SetupApiKeysStep({
             TVDB-Key und optionale PIN serverseitig über PINGUFUNK_TVDB_KEY_FILE und
             PINGUFUNK_TVDB_PIN_FILE bereitstellen.
           </p>
-          <Badge variant="outline">{tvdbConfigured ? "Konfiguriert" : "Nicht konfiguriert"}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">
+              {tvdbConfigured ? "Konfiguriert" : "Nicht konfiguriert"}
+            </Badge>
+            {tvdbResult && <ApiResultBadge result={tvdbResult} />}
+          </div>
+          {tvdbResult && (
+            <output className="block text-xs text-muted-foreground">{tvdbResult.detail}</output>
+          )}
         </CardContent>
       </Card>
 
@@ -115,7 +127,15 @@ export function SetupApiKeysStep({
           <p className="text-sm">
             TMDB Read Access Token serverseitig über PINGUFUNK_TMDB_READ_TOKEN_FILE bereitstellen.
           </p>
-          <Badge variant="outline">{tmdbConfigured ? "Konfiguriert" : "Nicht konfiguriert"}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline">
+              {tmdbConfigured ? "Konfiguriert" : "Nicht konfiguriert"}
+            </Badge>
+            {tmdbResult && <ApiResultBadge result={tmdbResult} />}
+          </div>
+          {tmdbResult && (
+            <output className="block text-xs text-muted-foreground">{tmdbResult.detail}</output>
+          )}
         </CardContent>
       </Card>
 

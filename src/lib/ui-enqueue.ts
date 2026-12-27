@@ -1,3 +1,4 @@
+import { ApiClientError, apiFetch } from "./api-client";
 import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "./enqueue-key";
 
 const STORAGE_KEY = "pingufunk.enqueue.v1";
@@ -81,28 +82,32 @@ export async function enqueueUiNzb(
     }
     registry[identity] = key;
     storage.setItem(STORAGE_KEY, JSON.stringify(registry));
-    const response = await fetch("/api/downloads", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        [ENQUEUE_KEY_HEADER]: key,
-      },
-      body: JSON.stringify({
-        action: "enqueue",
-        category: request.category,
-        nzb: request.nzb,
-      }),
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!response.ok)
-      throw new UiEnqueueError(
-        response.status === 409
-          ? "Auftragsschlüssel-Konflikt. Queue prüfen; nicht automatisch neu einreihen."
-          : response.status === 503
-            ? "Wartungsmodus aktiv: Schreibvorgänge sind derzeit deaktiviert."
-            : "Der Download wurde nicht bestätigt. Bewusstes Wiederholen verwendet denselben Auftragsschlüssel. Queue prüfen."
-      );
-    const data: unknown = await response.json();
+    let data: unknown;
+    try {
+      data = await apiFetch<unknown>("/api/downloads", {
+        method: "POST",
+        headers: {
+          [ENQUEUE_KEY_HEADER]: key,
+        },
+        body: {
+          action: "enqueue",
+          category: request.category,
+          nzb: request.nzb,
+        },
+        timeoutMs: 15_000,
+      });
+    } catch (error) {
+      if (error instanceof ApiClientError) {
+        throw new UiEnqueueError(
+          error.status === 409
+            ? "Auftragsschlüssel-Konflikt. Queue prüfen; nicht automatisch neu einreihen."
+            : error.status === 503
+              ? "Wartungsmodus aktiv: Schreibvorgänge sind derzeit deaktiviert."
+              : "Der Download wurde nicht bestätigt. Bewusstes Wiederholen verwendet denselben Auftragsschlüssel. Queue prüfen."
+        );
+      }
+      throw error;
+    }
     if (!data || typeof data !== "object" || Reflect.get(data, "status") !== true)
       throw new UiEnqueueError(
         "Der Download wurde nicht bestätigt. Mit demselben Schlüssel wiederholen oder Queue prüfen."

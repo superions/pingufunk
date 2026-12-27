@@ -761,7 +761,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
 
 ## Phase P3 — Frontend-UX-Fixes, Produkt-Vervollständigung & Test-Lücken
 
-- [ ] **P3.1 — Kritische UI-Sicherheit & Transport-Leaks (History-Einzellösch-Dialog, Setup-Step-2-Anzeige, `apiFetch`)**
+- [x] **P3.1 — Kritische UI-Sicherheit & Transport-Leaks (History-Einzellösch-Dialog, Setup-Step-2-Anzeige, `apiFetch`)** _(umgesetzt & lokal verifiziert — Desktop-Visual-QA folgt am UI-Milestone)_
   - **Abhängigkeit:** keine — sofort startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/downloads/page.tsx` (`onDeleteItem` für History — aktuell `delFiles: true` ohne Dialog!),

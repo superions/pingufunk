@@ -87,7 +87,7 @@
         "src/lib/stream-url.ts",
         "src/lib/title-search-terms.ts",
         "src/lib/ui-auth*",
-        "src/lib/ui-enqueue.ts",
+        "src/lib/ui-enqueue*",
         "src/lib/ui-redirect.ts",
         "src/lib/ui-search-coverage.ts",
         "src/lib/xml*",
