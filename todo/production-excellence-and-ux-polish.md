@@ -981,7 +981,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host),
       `./scripts/pf build`, Desktop-only Visual QA auf `/` und `/settings`.
 
-- [ ] **P3.5 — Test-Lücken Teil A: `POST /api/downloads`-Contract-Spec & vertiefte UI-Edge-Cases**
+- [x] **P3.5 — Test-Lücken Teil A: `POST /api/downloads`-Contract-Spec & vertiefte UI-Edge-Cases**
   - **Abhängigkeit:** `P3.1, P3.2, P3.3, P3.4`.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/api/downloads/route.test.ts` (neu — zwingend in `test-matrix/domains/downloads-transports.json` unter `transports.unit` registrieren!),

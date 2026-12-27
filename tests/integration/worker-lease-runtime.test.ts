@@ -430,8 +430,8 @@ for (const provider of backends)
       expect(lease!.ownershipLost).toBe(true);
       expect(lease!.signal.aborted).toBe(true);
     } finally {
-      if (lease) await lease.release().catch(() => {});
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      if (lease) await lease.release();
       if (provider === "postgresql") {
         await prisma.download.deleteMany();
         await prisma.config.deleteMany();

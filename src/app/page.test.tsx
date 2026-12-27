@@ -122,4 +122,55 @@ describe("Dashboard (src/app/page.tsx) exact history count & ops strip (P3.4)", 
     expect(container.querySelectorAll("a button").length).toBe(0);
     expect(screen.getByText("Abgeschlossen")).toBeTruthy();
   });
+
+  it("sorts mixed expiring series/movies by earliestAvailableUntil ascending (capped at 5) and isolates /api/system errors", async () => {
+    const now = Date.now();
+    const days = (d: number) => new Date(now + d * 86_400_000).toISOString();
+
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/downloads")) {
+        return {
+          queue: { slots: [] },
+          history: { noofslots: 3, slots: [] },
+        };
+      }
+      if (url.startsWith("/api/inventory")) {
+        return {
+          series: [
+            { tvdbId: 1, title: "Serie Tag 5", earliestAvailableUntil: days(5), searchHref: "/s1" },
+            { tvdbId: 2, title: "Serie Tag 1", earliestAvailableUntil: days(1), searchHref: "/s2" },
+            { tvdbId: 3, title: "Serie Tag 6", earliestAvailableUntil: days(6), searchHref: "/s3" },
+          ],
+          movies: [
+            { tmdbId: 10, title: "Film Tag 2", earliestAvailableUntil: days(2), searchHref: "/m1" },
+            { tmdbId: 11, title: "Film Tag 4", earliestAvailableUntil: days(4), searchHref: "/m2" },
+            { tmdbId: 12, title: "Film Tag 3", earliestAvailableUntil: days(3), searchHref: "/m3" },
+          ],
+        };
+      }
+      if (url === "/api/system") {
+        throw new Error("System unavailable");
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    render(<Dashboard />);
+
+    await waitFor(() => {
+      expect(screen.getByText("0 aktiv, 3 in History")).toBeTruthy();
+      expect(screen.getByText("Serie Tag 1")).toBeTruthy();
+    });
+
+    // Ops strip stays hidden without breaking Dashboard rendering
+    expect(screen.queryByLabelText("Betriebsstatus")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Only the 5 earliest items render in ascending order (Serie Tag 6 is capped out)
+    expect(screen.queryByText("Serie Tag 6")).toBeNull();
+    const links = screen
+      .getAllByRole("link")
+      .map((el) => el.getAttribute("href"))
+      .filter((href) => href && /^\/[sm]\d$/.test(href));
+    expect(links).toEqual(["/s2", "/m1", "/m3", "/m2", "/s1"]);
+  });
 });

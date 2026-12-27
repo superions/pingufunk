@@ -26,6 +26,7 @@ vi.mock("@/contexts/settings-context", () => ({
   }),
 }));
 
+import { ApiClientError } from "@/lib/api-client";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { SystemInfoCard } from "./system-info-card";
 
@@ -134,5 +135,39 @@ describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
       />
     );
     expect(screen.getByText("PostgreSQL")).toBeTruthy();
+  });
+
+  it("renders read-only PINGUFUNK_YTDLP_PATH guidance without an editable input and surfaces proxy test failure details", async () => {
+    apiFetchMock
+      .mockResolvedValueOnce({ success: false, error: "Connection timeout" })
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 500,
+          message: "Proxy-Test serverseitig fehlgeschlagen.",
+          headers: new Headers(),
+        })
+      );
+
+    function Harness() {
+      const settings: SettingsMap = {
+        ...DEFAULT_PRODUCT_SETTINGS,
+        "download.proxyUrl": "••••••••",
+      };
+      const form = useSettingsForm({ settings, updateSettings: vi.fn(async () => undefined) });
+      return <GeneralSettingsCards form={form} settings={settings} webhookStatus="missing" />;
+    }
+
+    const { container } = render(<Harness />);
+    expect(screen.getByText("PINGUFUNK_YTDLP_PATH")).toBeTruthy();
+    expect(container.querySelector("input[id*='ytdlp']")).toBeNull();
+
+    const proxyButton = screen.getByRole("button", { name: /Proxy testen/i });
+    fireEvent.click(proxyButton);
+    await waitFor(() => expect(screen.getByText("Connection timeout")).toBeTruthy());
+
+    fireEvent.click(proxyButton);
+    await waitFor(() =>
+      expect(screen.getByText("Proxy-Test serverseitig fehlgeschlagen.")).toBeTruthy()
+    );
   });
 });
