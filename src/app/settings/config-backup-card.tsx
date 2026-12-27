@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -10,12 +10,19 @@ import type { ConfigBackupDiff } from "@/lib/config-backup";
 
 export function ConfigBackupCard() {
   const { refreshSettings } = useSettings();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rawBackup, setRawBackup] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [preview, setPreview] = useState<ConfigBackupDiff | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+
+  const resetFileInput = () => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
 
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -47,6 +54,7 @@ export function ConfigBackupCard() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Backup-Datei konnte nicht geprüft werden.");
     } finally {
+      resetFileInput();
       setBusy(false);
     }
   };
@@ -73,10 +81,12 @@ export function ConfigBackupCard() {
       setPreview(null);
       setRawBackup(null);
       setFileName(null);
+      resetFileInput();
       await refreshSettings();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Konfigurations-Import fehlgeschlagen.");
     } finally {
+      resetFileInput();
       setBusy(false);
     }
   };
@@ -102,6 +112,7 @@ export function ConfigBackupCard() {
           <label className="inline-flex items-center gap-2 text-sm">
             <span className="sr-only">Backup-JSON-Datei auswählen</span>
             <input
+              ref={fileInputRef}
               type="file"
               accept="application/json,.json"
               disabled={busy}
@@ -171,6 +182,7 @@ export function ConfigBackupCard() {
                   setPreview(null);
                   setRawBackup(null);
                   setFileName(null);
+                  resetFileInput();
                 }}
               >
                 Abbrechen

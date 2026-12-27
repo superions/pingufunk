@@ -89,7 +89,11 @@ export function useContentSearch<T>(type?: "all" | "movie" | "series", channel?:
         setDiagnostics(rememberUiDiagnosis(payload.diagnostics));
       }
       if (!controller.signal.aborted) {
-        setError("Die Suche ist fehlgeschlagen. Bitte erneut versuchen.");
+        setError(
+          err instanceof ApiClientError && err.message.trim().length > 0
+            ? err.message
+            : "Die Suche ist fehlgeschlagen. Bitte erneut versuchen."
+        );
       }
     } finally {
       if (active.current === controller) active.current = null;

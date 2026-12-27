@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Brand } from "@/components/brand";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -55,9 +55,15 @@ export function Sidebar({ className }: SidebarProps) {
   const pathname = usePathname();
   const [canLogout, setCanLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const checkedSession = useRef(false);
 
   useEffect(() => {
-    if (pathname === "/login") return;
+    if (pathname === "/login") {
+      checkedSession.current = false;
+      setCanLogout(false);
+      return;
+    }
+    if (checkedSession.current) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -65,10 +71,14 @@ export function Sidebar({ className }: SidebarProps) {
           "/api/auth/session"
         );
         if (!cancelled) {
+          checkedSession.current = true;
           setCanLogout(Boolean(data?.enabled && data?.authenticated));
         }
       } catch {
         // Ignore transient session lookup failures; proxy enforces auth server-side.
+        if (!cancelled) {
+          checkedSession.current = true;
+        }
       }
     })();
     return () => {

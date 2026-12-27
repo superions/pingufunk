@@ -813,7 +813,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite ui.unit --strict`, `./scripts/pf build`,
       Desktop-only Visual QA auf `/downloads` und `/setup` (`pingufunk-visual-qa`).
 
-- [ ] **P3.2 — Settings-UX, Fehler-Transparenz & Client-Fetch-Hygiene**
+- [x] **P3.2 — Settings-UX, Fehler-Transparenz & Client-Fetch-Hygiene**
   - **Abhängigkeit:** `P3.1` (teilt `src/app/setup/setup-validation-step.tsx`).
   - **Zielowner & Dateien/Symbole:**
     - `src/contexts/settings-context.tsx` (`SettingsProvider`: kein Refetch bei jedem Routenwechsel; echte `ApiClientError.message` mit erhaltenem Sicherheitspräfix `"Speichern nicht bestätigt"` weiterreichen — `settings-context.test.tsx:132-135` bleibt grün!),

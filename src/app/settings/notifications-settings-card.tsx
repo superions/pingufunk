@@ -15,6 +15,7 @@ import {
   NOTIFICATION_FORMATS,
   type NotificationFormat,
 } from "@/lib/notification-format-meta";
+import { normalizeSetting } from "@/lib/settings-schema";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 
 interface NotificationsSettingsCardProps {
@@ -23,7 +24,7 @@ interface NotificationsSettingsCardProps {
 }
 
 export function NotificationsSettingsCard({ form, webhookStatus }: NotificationsSettingsCardProps) {
-  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const { getFieldValue, setFieldValue, handleSave, isSaving, hasUnsavedChanges } = form;
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{
     ok: boolean;
@@ -42,6 +43,17 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
   const telegramChatIdFormError =
     telegramChatIdInvalid ||
     (selectedMeta.requiresTelegramChatId && form.formError(["notifications.telegramChatId"]));
+  const expiringDaysValue = getFieldValue("notifications.expiringDays");
+  const expiringDaysInvalid =
+    normalizeSetting("notifications.expiringDays", expiringDaysValue) === null;
+  const hasUnsavedNotificationChanges = hasUnsavedChanges([
+    "notifications.format",
+    "notifications.telegramChatId",
+    "notifications.onDownloadFailed",
+    "notifications.onSyncFailed",
+    "notifications.onExpiringSoon",
+    "notifications.expiringDays",
+  ]);
 
   const handleTestWebhook = async () => {
     if (testingWebhook) return;
@@ -233,10 +245,16 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
             min={1}
             max={14}
             step={1}
-            value={getFieldValue("notifications.expiringDays") || "3"}
+            value={expiringDaysValue}
+            aria-invalid={expiringDaysInvalid}
             onChange={(event) => setFieldValue("notifications.expiringDays", event.target.value)}
             className="mt-1 max-w-36"
           />
+          {expiringDaysInvalid && (
+            <p role="alert" className="text-sm text-destructive mt-1">
+              Ganze Zahl zwischen 1 und 14 eingeben.
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -254,8 +272,8 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
                 "notifications.expiringDays",
               ]);
             }}
-            disabled={telegramChatIdFormError}
-            aria-disabled={isSaving || telegramChatIdFormError}
+            disabled={telegramChatIdFormError || expiringDaysInvalid}
+            aria-disabled={isSaving || telegramChatIdFormError || expiringDaysInvalid}
             aria-busy={isSaving}
           >
             {isSaving ? (
@@ -279,6 +297,11 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
             Test-Benachrichtigung senden
           </Button>
         </div>
+        {hasUnsavedNotificationChanges && (
+          <p className="text-xs text-amber-600 dark:text-amber-400">
+            Verbindungstest prüft den zuletzt gespeicherten Stand.
+          </p>
+        )}
         {webhookFeedback && (
           <output
             className={`block text-sm ${

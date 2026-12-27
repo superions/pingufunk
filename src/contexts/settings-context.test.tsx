@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 const { pathnameState, apiFetchMock, apiFetchResponseMock } = vi.hoisted(() => ({
@@ -12,11 +12,17 @@ vi.mock("next/navigation", () => ({
   usePathname: () => pathnameState.value,
 }));
 
-vi.mock("@/lib/api-client", () => ({
-  apiFetch: apiFetchMock,
-  apiFetchResponse: apiFetchResponseMock,
-}));
+vi.mock("@/lib/api-client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api-client")>("@/lib/api-client");
+  return {
+    ...actual,
+    apiFetch: apiFetchMock,
+    apiFetchResponse: apiFetchResponseMock,
+  };
+});
 
+import { ApiClientError } from "@/lib/api-client";
+import { Sidebar } from "@/components/layout/sidebar";
 import { SettingsProvider, useSettings } from "./settings-context";
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -80,7 +86,59 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.settings).toBeNull();
   });
 
-  it("serializes overlapping writes via SettingsResponseOrder and propagates failures without poisoning queue", async () => {
+  it("does not refetch /api/settings across authenticated route changes, but refetches after leaving /login", async () => {
+    pathnameState.value = "/";
+    apiFetchResponseMock
+      .mockResolvedValueOnce(makeSettingsResponse())
+      .mockResolvedValueOnce(makeSettingsResponse({ "download.path": "/after-login" }));
+
+    const { result, rerender } = renderHook(() => useSettings(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(apiFetchResponseMock).toHaveBeenCalledTimes(1);
+
+    // Navigating across authenticated pages must not re-trigger GET /api/settings.
+    pathnameState.value = "/downloads";
+    rerender();
+    pathnameState.value = "/settings";
+    rerender();
+    await Promise.resolve();
+    expect(apiFetchResponseMock).toHaveBeenCalledTimes(1);
+
+    // Entering /login resets the session flag; returning fetches once.
+    pathnameState.value = "/login";
+    rerender();
+    pathnameState.value = "/";
+    rerender();
+    await waitFor(() => {
+      expect(apiFetchResponseMock).toHaveBeenCalledTimes(2);
+      expect(result.current.settings?.["download.path"]).toBe("/after-login");
+    });
+  });
+
+  it("does not refetch /api/auth/session in Sidebar across authenticated route changes", async () => {
+    pathnameState.value = "/";
+    apiFetchMock.mockResolvedValue({ enabled: true, authenticated: true });
+
+    const { rerender } = render(<Sidebar />);
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
+    expect(apiFetchMock).toHaveBeenCalledWith("/api/auth/session");
+
+    pathnameState.value = "/downloads";
+    rerender(<Sidebar />);
+    pathnameState.value = "/settings";
+    rerender(<Sidebar />);
+    await Promise.resolve();
+    expect(apiFetchMock).toHaveBeenCalledTimes(1);
+
+    // Leaving /login triggers a fresh check once.
+    pathnameState.value = "/login";
+    rerender(<Sidebar />);
+    pathnameState.value = "/";
+    rerender(<Sidebar />);
+    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("serializes overlapping writes via SettingsResponseOrder and surfaces ApiClientError messages with confirmation prefix", async () => {
     apiFetchResponseMock.mockResolvedValueOnce(makeSettingsResponse());
     const { result } = renderHook(() => useSettings(), { wrapper });
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -102,7 +160,13 @@ describe("SettingsProvider / useSettings", () => {
         callOrder.push(`start:${opts.body["download.path"]}`);
         return { success: true, updated: 1, settings: { "download.path": "/second" } };
       })
-      .mockRejectedValueOnce(new Error("HTTP 503"))
+      .mockRejectedValueOnce(
+        new ApiClientError({
+          status: 503,
+          message: "Wartungsmodus aktiv: Schreibzugriffe sind gesperrt.",
+          headers: new Headers(),
+        })
+      )
       .mockResolvedValueOnce({
         success: true,
         updated: 1,
@@ -126,13 +190,14 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.settings?.["download.path"]).toBe("/second");
     expect(result.current.invalidKeys).toEqual([]);
 
-    // Failed write rejects and sets error, then subsequent write still succeeds
+    // Failed write rejects with both the safety prefix and the real server error message.
     await act(async () => {
       await expect(result.current.updateSetting("download.path", "/boom")).rejects.toThrow(
-        "Speichern nicht bestätigt"
+        /Speichern nicht bestätigt.*Wartungsmodus aktiv/
       );
     });
     expect(result.current.error).toContain("Speichern nicht bestätigt");
+    expect(result.current.error).toContain("Wartungsmodus aktiv");
 
     await act(async () => {
       await result.current.updateSetting("download.path", "/recovered");

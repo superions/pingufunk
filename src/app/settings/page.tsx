@@ -22,6 +22,7 @@ import { YoutubeSettings } from "./youtube-settings";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { ApiKeysCards } from "./api-keys-card";
 import { SystemInfoCard } from "./system-info-card";
+import { SettingsSaveBanner } from "./settings-save-banner";
 import { OrphanFilesCard } from "./orphan-files-card";
 import { EnrichmentCacheCard } from "./enrichment-cache-card";
 import {
@@ -49,7 +50,8 @@ export default function SettingsPage() {
     refreshSettings,
   } = useSettings();
   const form = useSettingsForm({ settings, updateSettings });
-  const { getFieldValue, setFieldValue, handleSave, isSaving, saveFeedback } = form;
+  const { getFieldValue, setFieldValue, handleSave, isSaving, saveFeedback, dismissSaveFeedback } =
+    form;
   const refreshing = useRef(false);
   const handleRefresh = async () => {
     if (refreshing.current || isSaving) return;
@@ -167,16 +169,7 @@ export default function SettingsPage() {
       >
         Gespeicherten Stand neu laden
       </Button>
-      {saveFeedback && (
-        <p
-          role={saveFeedback.error ? "alert" : "status"}
-          className={
-            saveFeedback.error ? "text-sm text-destructive" : "text-sm text-muted-foreground"
-          }
-        >
-          {saveFeedback.message}
-        </p>
-      )}
+      <SettingsSaveBanner feedback={saveFeedback} onDismiss={dismissSaveFeedback} />
 
       {/* Tabs */}
       <Card>

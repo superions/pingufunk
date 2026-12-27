@@ -95,7 +95,10 @@ export function SyncStatusCard<TStatus>({
   };
 
   const rawValue = getFieldValue(settingKey);
-  const inputValue = defaultInputValue !== undefined ? rawValue || defaultInputValue : rawValue;
+  const inputValue =
+    form.formState[settingKey] === undefined && rawValue === "" && defaultInputValue !== undefined
+      ? defaultInputValue
+      : rawValue;
   const inputInvalid = normalizeSetting(settingKey, inputValue) === null;
 
   return (

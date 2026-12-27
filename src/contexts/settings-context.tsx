@@ -10,7 +10,7 @@ import {
   ReactNode,
 } from "react";
 import { usePathname } from "next/navigation";
-import { apiFetch, apiFetchResponse } from "@/lib/api-client";
+import { ApiClientError, apiFetch, apiFetchResponse } from "@/lib/api-client";
 import { confirmedSettings } from "@/lib/settings-confirmation";
 import {
   invalidSettingKeys,
@@ -55,6 +55,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [uiAuthStatus, setUiAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const [webhookStatus, setWebhookStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const responseOrder = useRef(new SettingsResponseOrder());
+  const hasFetchedForSession = useRef(false);
 
   const fetchSettings = useCallback(async () => {
     const epoch = responseOrder.current.beginRead();
@@ -95,9 +96,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (pathname === "/login") {
+      hasFetchedForSession.current = false;
       setIsLoading(false);
       return;
     }
+    if (hasFetchedForSession.current) return;
+    hasFetchedForSession.current = true;
     void fetchSettings();
   }, [fetchSettings, pathname]);
 
@@ -115,9 +119,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
               method: "POST",
               body: submitted,
             });
-          } catch {
+          } catch (err) {
+            const detail =
+              err instanceof ApiClientError && err.message.trim().length > 0
+                ? `: ${err.message.trim()}`
+                : "";
             throw new Error(
-              "Speichern nicht bestätigt; Einstellungen neu laden, bevor du erneut speicherst"
+              `Speichern nicht bestätigt${detail}; Einstellungen neu laden, bevor du erneut speicherst`
             );
           }
           const confirmed = confirmedSettings(responsePayload, submitted);

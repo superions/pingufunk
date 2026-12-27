@@ -200,8 +200,8 @@ export async function testProviderConnection(
     return {
       state: "error",
       detail:
-        err instanceof ApiClientError
-          ? `Unerwartete Server-Antwort (HTTP ${err.status}).`
+        err instanceof ApiClientError && err.message.trim().length > 0
+          ? err.message
           : "Verbindungstest konnte nicht gestartet werden.",
     };
   }

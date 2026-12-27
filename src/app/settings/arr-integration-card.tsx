@@ -96,8 +96,9 @@ export function ArrIntegrationCard({
   credentialStatus: ReturnType<typeof useSettings>["arrCredentials"]["sonarr"];
 }) {
   const spec = ARR_CARD_SPECS[target];
-  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const { getFieldValue, setFieldValue, handleSave, isSaving, hasUnsavedChanges } = form;
   const formError = target === "sonarr" ? form.sonarrFormError : form.radarrFormError;
+  const dirty = hasUnsavedChanges([spec.enabledKey, spec.urlKey, spec.numericKey]);
 
   return (
     <Card>
@@ -163,7 +164,7 @@ export function ArrIntegrationCard({
             )}
             {spec.saveLabel}
           </Button>
-          <ConnectionTestButton target={spec.target} />
+          <ConnectionTestButton target={spec.target} hasUnsavedChanges={dirty} />
         </div>
         {formError && (
           <p role="alert" className="text-sm text-destructive">

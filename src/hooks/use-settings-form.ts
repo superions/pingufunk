@@ -44,6 +44,17 @@ export function useSettingsForm({
     setFormState((prev) => ({ ...prev, [key]: value }));
   };
 
+  const hasUnsavedChanges = (keys?: readonly WritableSettingKey[]): boolean => {
+    const targetKeys = keys ?? (Object.keys(formState) as WritableSettingKey[]);
+    return targetKeys.some(
+      (key) => formState[key] !== undefined && formState[key] !== (settings?.[key] ?? "")
+    );
+  };
+
+  const dismissSaveFeedback = (): void => {
+    setSaveFeedback(null);
+  };
+
   const formError = (keys: readonly WritableSettingKey[]) =>
     keys.some((key) => normalizeSetting(key, getFieldValue(key)) === null);
   const integrationFormError = (app: "sonarr" | "radarr") => {
@@ -100,11 +111,20 @@ export function useSettingsForm({
           : "Keine Änderungen zum Speichern.",
       });
       return true;
-    } catch {
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message.trim() : "";
+      let message: string;
+      if (!rawMessage) {
+        message =
+          "Speichern nicht bestätigt. Gespeicherten Stand neu laden, bevor du erneut speicherst. Eingaben bleiben zur Korrektur erhalten.";
+      } else if (rawMessage.includes("Speichern nicht bestätigt")) {
+        message = `${rawMessage.replace(/\.$/, "")}. Eingaben bleiben zur Korrektur erhalten.`;
+      } else {
+        message = `Speichern nicht bestätigt: ${rawMessage}. Eingaben bleiben zur Korrektur erhalten.`;
+      }
       setSaveFeedback({
         error: true,
-        message:
-          "Speichern nicht bestätigt. Gespeicherten Stand neu laden, bevor du erneut speicherst. Eingaben bleiben zur Korrektur erhalten.",
+        message,
       });
       return false;
     } finally {
@@ -117,6 +137,7 @@ export function useSettingsForm({
     formState,
     getFieldValue,
     setFieldValue,
+    hasUnsavedChanges,
     formError,
     sonarrFormError,
     radarrFormError,
@@ -125,5 +146,6 @@ export function useSettingsForm({
     handleSave,
     isSaving,
     saveFeedback,
+    dismissSaveFeedback,
   };
 }

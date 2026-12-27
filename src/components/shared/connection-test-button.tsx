@@ -17,9 +17,11 @@ interface ConnectionTestResponse {
 export function ConnectionTestButton({
   target,
   label = "Verbindung testen",
+  hasUnsavedChanges = false,
 }: {
   target: ConnectionTarget;
   label?: string;
+  hasUnsavedChanges?: boolean;
 }) {
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<ConnectionTestResponse | null>(null);
@@ -48,8 +50,8 @@ export function ConnectionTestButton({
         target,
         latencyMs: 0,
         detail:
-          err instanceof ApiClientError
-            ? `Unerwartete Server-Antwort (HTTP ${err.status}).`
+          err instanceof ApiClientError && err.message.trim().length > 0
+            ? err.message
             : "Verbindungstest konnte nicht gestartet werden.",
       });
     } finally {
@@ -73,6 +75,11 @@ export function ConnectionTestButton({
         )}
         {testing ? "Prüfe…" : label}
       </Button>
+      {hasUnsavedChanges && (
+        <p className="text-xs text-amber-600 dark:text-amber-400">
+          Verbindungstest prüft den zuletzt gespeicherten Stand.
+        </p>
+      )}
       {result && (
         <output
           className={`flex items-center gap-1.5 text-xs ${
