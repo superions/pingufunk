@@ -138,6 +138,19 @@ if (/^\s*schedule:/m.test(integContent)) {
   );
 }
 
+const runIntegContent = readFileSync(
+  path.join(repoRoot, "scripts/run-integration-suites.sh"),
+  "utf8"
+);
+if (
+  !runIntegContent.includes("scripts/ci-pg-container-smoke.sh") ||
+  !existsSync(path.join(repoRoot, "scripts/ci-pg-container-smoke.sh"))
+) {
+  errors.push(
+    "scripts/run-integration-suites.sh: must wire existing scripts/ci-pg-container-smoke.sh in database suite"
+  );
+}
+
 // Causal contract checks for 2-tier scripts/ci-detect-scope.mjs
 for (const nonRuntime of [
   "docs/development/testing-and-ci.md",

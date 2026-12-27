@@ -39,6 +39,7 @@ if [[ "$SUITE" == all || "$SUITE" == arr ]]; then
   add_task "arr-rendition-8-variants" "bash scripts/rendition-quality-arr-smoke.sh"
 fi
 if [[ "$SUITE" == all || "$SUITE" == database ]]; then
+  add_task "db-pg-auto-migrate-smoke" "bash scripts/ci-pg-container-smoke.sh"
   add_task "db-pg-bootstrap" "bash scripts/postgresql-container-smoke.sh"
   add_task "db-pg-current" "PINGUFUNK_SMOKE_SOURCE_VARIANT=current bash scripts/postgresql-container-smoke.sh"
   add_task "db-sqlite-runtime" "bash scripts/sqlite-container-smoke.sh"

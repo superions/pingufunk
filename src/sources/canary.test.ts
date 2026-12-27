@@ -9,6 +9,7 @@ import {
   CANARY_BROADCASTERS,
   canaryExitCode,
   runSourceCanary,
+  runYtdlpCanary,
   type CanaryBroadcaster,
   type CanaryReport,
 } from "./canary";
@@ -502,4 +503,94 @@ describe("Broadcaster contract canary evaluator (O4.4)", () => {
     expect(runCli(["--source", "", "--fixture", passFixture]).status).toBe(2);
     expect(runCli(["--source", ",", "--fixture", passFixture]).status).toBe(2);
   }, 20_000);
+
+  it("evaluates yt-dlp binary & YouTube extractor canary offline (pass, missing binary, extractor failure, timeout)", async () => {
+    const versionOnly = await runYtdlpCanary({
+      probeVersion: async () => ({ success: true, version: "2026.03.17" }),
+    });
+    expect(versionOnly).toMatchObject({
+      status: "pass",
+      version: "2026.03.17",
+      extractorChecked: false,
+      extractorOk: null,
+    });
+
+    const withExtractor = await runYtdlpCanary({
+      extractorUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      probeVersion: async () => ({ success: true, version: "2026.03.17" }),
+      probeExtractor: async () => ({ success: true }),
+    });
+    expect(withExtractor).toMatchObject({
+      status: "pass",
+      version: "2026.03.17",
+      extractorChecked: true,
+      extractorOk: true,
+    });
+
+    const missingBinary = await runYtdlpCanary({
+      probeVersion: async () => ({ success: false, error: "yt-dlp binary not found" }),
+    });
+    expect(missingBinary).toMatchObject({
+      status: "fail",
+      version: null,
+      extractorChecked: false,
+      extractorOk: null,
+    });
+    expect(missingBinary.error).toMatch(/not found/i);
+
+    const extractorFailed = await runYtdlpCanary({
+      extractorUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      probeVersion: async () => ({ success: true, version: "2026.03.17" }),
+      probeExtractor: async () => ({
+        success: false,
+        error: "HTTP 429 on https://www.youtube.com/watch?v=secret&token=abc",
+      }),
+    });
+    expect(extractorFailed).toMatchObject({
+      status: "degraded",
+      version: "2026.03.17",
+      extractorChecked: true,
+      extractorOk: false,
+    });
+    expect(extractorFailed.error).not.toContain("https://");
+    expect(extractorFailed.error).not.toContain("token=abc");
+
+    let sawAbort = false;
+    const timedOut = await runYtdlpCanary({
+      timeoutMs: 100,
+      probeVersion: async ({ signal }) => {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, 1_500);
+          signal?.addEventListener("abort", () => {
+            sawAbort = true;
+            clearTimeout(t);
+          });
+        });
+        return { success: true, version: "never" };
+      },
+    });
+    expect(sawAbort).toBe(true);
+    expect(timedOut.status).toBe("fail");
+    expect(timedOut.error).toMatch(/timed out/i);
+
+    stubResponses(makeAllPassResponses());
+    const reportWithFailYtdlp = await runSourceCanary(makeAllPassSamples(), {
+      sources: ["ard"],
+      ytdlp: { probeVersion: async () => ({ success: false, error: "missing" }) },
+    });
+    expect(reportWithFailYtdlp.ytdlp?.status).toBe("fail");
+    expect(canaryExitCode(reportWithFailYtdlp, false)).toBe(1);
+
+    const reportWithDegradedYtdlp = await runSourceCanary(makeAllPassSamples(), {
+      sources: ["ard"],
+      ytdlp: {
+        extractorUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        probeVersion: async () => ({ success: true, version: "2026.03.17" }),
+        probeExtractor: async () => ({ success: false, error: "extractor error" }),
+      },
+    });
+    expect(reportWithDegradedYtdlp.ytdlp?.status).toBe("degraded");
+    expect(canaryExitCode(reportWithDegradedYtdlp, false)).toBe(0);
+    expect(canaryExitCode(reportWithDegradedYtdlp, true)).toBe(1);
+  });
 });

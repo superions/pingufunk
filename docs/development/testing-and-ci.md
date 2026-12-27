@@ -102,11 +102,14 @@ Der manuell startbare Workflow `Pingufunk extended integration` unterstützt den
 4-Slot-Parallel-Runner `scripts/run-integration-suites.sh`:
 
 - `arr` / `media` / `database`: native Arr-Smokes (`rendition-quality`,
-  `tv-delivery`, `programme`, `youtube`), Medien-Container-Smokes sowie
-  TLS-PostgreSQL-18- und SQLite-Container-Smokes.
+  `tv-delivery`, `programme`, `youtube`), Medien-Container-Smokes, kompakter
+  PostgreSQL-18-TLS-`PINGUFUNK_AUTO_MIGRATE`-Boot-Smoke
+  (`scripts/ci-pg-container-smoke.sh`) sowie volle TLS-Migrations- und
+  SQLite-Container-Smokes.
 - `canary`: leichtgewichtiger Lauf ohne Docker-Build über
-  `./scripts/pf canary-sources` (blockiert niemals `ci.yml` oder Releases; kein
-  automatischer Cron-Trigger).
+  `./scripts/pf canary-sources` (optional `--ytdlp` / `--ytdlp-url` für
+  gebundene `yt-dlp`-Binary- und YouTube-Extractor-Prüfung; blockiert niemals
+  `ci.yml` oder Releases; kein automatischer Cron-Trigger).
 
 ---
 

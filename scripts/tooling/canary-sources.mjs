@@ -17,7 +17,7 @@ const canary = await import("../../src/sources/canary.ts");
 const { setHostLookupImplementationForTests } = await import("../../src/lib/ip-safety.ts");
 const { CANARY_BROADCASTERS, canaryExitCode, getCanarySourceModule, isCanaryBroadcaster } = canary;
 
-const USAGE = `Usage: ./scripts/pf canary-sources [--source <list>] [--fixture <path>] [--strict] [--json]\n  Broadcasters: ${CANARY_BROADCASTERS.join(", ")}\n`;
+const USAGE = `Usage: ./scripts/pf canary-sources [--source <list>] [--fixture <path>] [--ytdlp] [--ytdlp-url <url>] [--strict] [--json]\n  Broadcasters: ${CANARY_BROADCASTERS.join(", ")}\n`;
 const CHANNELS = {
   ard: "ARD",
   zdf: "ZDF",
@@ -44,6 +44,8 @@ function parseCliArgs(argv) {
       options: {
         source: { type: "string", multiple: true },
         fixture: { type: "string" },
+        ytdlp: { type: "boolean", default: false },
+        "ytdlp-url": { type: "string" },
         strict: { type: "boolean", default: false },
         json: { type: "boolean", default: false },
         help: { type: "boolean", short: "h", default: false },
@@ -70,9 +72,12 @@ function parseCliArgs(argv) {
     if (!trimmed) failUsage("fixture path must not be empty");
     fixturePath = resolve(process.cwd(), trimmed);
   }
+  const ytdlpUrl = values["ytdlp-url"]?.trim() || undefined;
   return {
     sources: tokens.length ? [...new Set(tokens)] : [...CANARY_BROADCASTERS],
     fixturePath,
+    ytdlp: Boolean(values.ytdlp || ytdlpUrl),
+    ytdlpUrl,
     strict: Boolean(values.strict),
     json: Boolean(values.json),
   };
@@ -190,10 +195,18 @@ function formatSummary(report) {
     const detail = r.error ?? r.note ?? "";
     return `  ${r.broadcaster.padEnd(5)} ${r.status.toUpperCase().padEnd(8)} module=${r.sourceModule.padEnd(4)} lang=${(r.audioLanguage ?? "-").padEnd(4)} res=${res.padEnd(9)} subs=${r.subtitleCount} expiry=${r.availableUntil ?? "-"} ${r.durationMs}ms${detail ? `  ${detail}` : ""}`;
   });
-  return [
+  const lines = [
     `Broadcaster Contract Canary (${total} checked: ${pass} pass, ${degraded} degraded, ${fail} fail)`,
     ...rows,
-  ].join("\n");
+  ];
+  if (report.ytdlp) {
+    const y = report.ytdlp;
+    const detail = y.error ?? y.note ?? "";
+    lines.push(
+      `  ytdlp ${y.status.toUpperCase().padEnd(8)} version=${(y.version ?? "-").padEnd(12)} extractor=${y.extractorChecked ? (y.extractorOk ? "ok" : "fail") : "-"} ${y.durationMs}ms${detail ? `  ${detail}` : ""}`
+    );
+  }
+  return lines.join("\n");
 }
 
 const opts = parseCliArgs(process.argv.slice(2));
@@ -205,7 +218,10 @@ try {
     samples = loaded.samples;
     restoreFetch = installOfflineFetch(loaded.responses);
   } else samples = await discoverLiveSamples(opts.sources);
-  const report = await canary.runSourceCanary(samples, { sources: opts.sources });
+  const report = await canary.runSourceCanary(samples, {
+    sources: opts.sources,
+    ...(opts.ytdlp ? { ytdlp: opts.ytdlpUrl ? { extractorUrl: opts.ytdlpUrl } : true } : {}),
+  });
   process.stdout.write(
     opts.json ? `${JSON.stringify(report, null, 2)}\n` : `${formatSummary(report)}\n`
   );

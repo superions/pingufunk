@@ -45,6 +45,20 @@
       "cleanup_isolation_rule": "Stops and removes only run-owned smoke containers and temp volumes."
     },
     {
+      "id": "container.pg-smoke",
+      "tier": "manual",
+      "owner_domain": "ci-container",
+      "command": "bash scripts/ci-pg-container-smoke.sh",
+      "cwd": ".",
+      "blocking_mode": "manual-only",
+      "default_gate": false,
+      "default_inclusion_reason": "Boots packaged runner container with PINGUFUNK_AUTO_MIGRATE=1 against disposable TLS PostgreSQL 18 and verifies readiness, database.provider, caps, restart persistence and SIGTERM.",
+      "required_services": ["docker"],
+      "timeout_seconds": 300,
+      "execution_class": "exclusive",
+      "cleanup_isolation_rule": "Stops and removes only run-owned PG/app containers, internal network and temp directory."
+    },
+    {
       "id": "container.extended",
       "tier": "manual",
       "owner_domain": "ci-container",

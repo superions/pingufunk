@@ -1255,7 +1255,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P4.5 — Canary- & PostgreSQL-Container-Smoke-Erweiterung** _(Gate G2 `schedule:`-Cron zurückgestellt 2026-12-27 — rein `workflow_dispatch`)_
+- [x] **P4.5 — Canary- & PostgreSQL-Container-Smoke-Erweiterung** _(Gate G2 `schedule:`-Cron zurückgestellt 2026-12-27 — rein `workflow_dispatch`)_
   - **Abhängigkeit:** `P1.5, P2.1, P3.4, P4.4` (PG-Container-Smoke prüft TLS-`auto-migrate`, neue PG-Migration und `database.provider === "postgresql"`, und koordiniert `verify-matrix-self-check.mjs`).
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/canary.ts` & `src/sources/canary.test.ts` (gebundener `yt-dlp`-Binary- & YouTube-Extractor-Smoke),
