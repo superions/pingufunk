@@ -145,7 +145,9 @@ export async function validatePostgresqlStructure(pg) {
   const indexes = await pg.$queryRaw`
     SELECT c.relname AS table_name, ic.relname AS index_name, am.amname AS access_method,
       i.indisunique AS unique, i.indisprimary AS primary,
-      (i.indpred IS NOT NULL OR NOT i.indisvalid OR NOT i.indisready) AS invalid_or_partial,
+      (NOT i.indisvalid OR NOT i.indisready) AS invalid,
+      (i.indpred IS NOT NULL) AS is_partial,
+      pg_get_expr(i.indpred, i.indrelid) AS partial_predicate,
       (i.indexprs IS NOT NULL) AS is_expression,
       pg_get_indexdef(i.indexrelid) AS index_def,
       ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY k(num,ord)
@@ -156,12 +158,39 @@ export async function validatePostgresqlStructure(pg) {
     JOIN pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname=current_schema() AND c.relname <> '_prisma_migrations'
   `;
+  const normalizePredicate = (raw) => {
+    if (typeof raw !== "string") return null;
+    const trimmed = raw.trim();
+    return trimmed.startsWith("(") && trimmed.endsWith(")") ? trimmed.slice(1, -1).trim() : trimmed;
+  };
   const declaredExpressionIndexes = [
     {
       table_name: "CatalogueItem",
       index_name: "CatalogueItem_fts_idx",
       access_method: "gin",
       requiredSubstring: "to_tsvector('german'::regconfig,",
+      partialPredicate: null,
+    },
+    {
+      table_name: "CatalogueItem",
+      index_name: "CatalogueItem_urlVideoHd_md5_idx",
+      access_method: "btree",
+      requiredSubstring: 'md5("urlVideoHd")',
+      partialPredicate: "\"urlVideoHd\" <> ''::text",
+    },
+    {
+      table_name: "CatalogueItem",
+      index_name: "CatalogueItem_urlVideo_md5_idx",
+      access_method: "btree",
+      requiredSubstring: 'md5("urlVideo")',
+      partialPredicate: "\"urlVideo\" <> ''::text",
+    },
+    {
+      table_name: "CatalogueItem",
+      index_name: "CatalogueItem_urlVideoLow_md5_idx",
+      access_method: "btree",
+      requiredSubstring: 'md5("urlVideoLow")',
+      partialPredicate: "\"urlVideoLow\" <> ''::text",
     },
   ];
   const expectedIndexes = [];
@@ -203,20 +232,29 @@ export async function validatePostgresqlStructure(pg) {
         })
       )
       .sort();
-  if (indexes.some((index) => index.invalid_or_partial)) throw new Error("PostgreSQL index drift");
+  if (indexes.some((index) => index.invalid)) throw new Error("PostgreSQL index drift");
   const expressionIndexes = indexes.filter((index) => index.is_expression);
   const regularIndexes = indexes.filter((index) => !index.is_expression);
+  // Any undeclared partial index on a regular (non-expression) index fails closed.
+  if (regularIndexes.some((index) => index.is_partial)) throw new Error("PostgreSQL index drift");
   const matchedExpressionIndexes = expressionIndexes.filter((index) =>
-    declaredExpressionIndexes.some(
-      (declared) =>
+    declaredExpressionIndexes.some((declared) => {
+      const predicateMatches =
+        declared.partialPredicate === null
+          ? !index.is_partial
+          : index.is_partial &&
+            normalizePredicate(index.partial_predicate) === declared.partialPredicate;
+      return (
         declared.table_name === index.table_name &&
         declared.index_name === index.index_name &&
         declared.access_method === index.access_method &&
         !index.unique &&
         !index.primary &&
+        predicateMatches &&
         typeof index.index_def === "string" &&
         index.index_def.includes(declared.requiredSubstring)
-    )
+      );
+    })
   );
   if (
     expressionIndexes.length !== declaredExpressionIndexes.length ||

@@ -338,7 +338,7 @@ for (const provider of backends)
   it(`protects lease ownership on transient writeProgress errors while revoking on real CAS loss and pruning >250 history rows in batches on ${provider} (P1.4)`, async () => {
     const root = mkdtempSync(path.join(tmpdir(), "pingufunk-lease-p14-"));
     const target = provider === "postgresql" ? new URL(pgUrl!) : null;
-    target?.searchParams.set("schema", "p14_lease_progress");
+    target?.searchParams.set("schema", "p15_workers");
     const url = target?.href ?? `file:${path.join(root, "db.sqlite")}`;
     vi.stubEnv("DATABASE_URL", url);
     vi.stubEnv("DATABASE_URL_FILE", undefined);

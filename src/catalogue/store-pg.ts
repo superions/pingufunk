@@ -398,12 +398,16 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
   ): Promise<CatalogueDownloadMetadata | null> {
     if (!videoUrl) return null;
     const bare = videoUrl.split("#", 1)[0];
+    if (!bare) return null;
+    // Match the partial md5() expression B-trees first, then verify exact URL equality against collisions.
     const rows = await prisma.$queryRaw<
       Array<{ urlSubtitle: string; channel: string; broadcastAt: number }>
     >(Prisma.sql`
       SELECT "urlSubtitle", "channel", "broadcastAt"
       FROM "CatalogueItem"
-      WHERE "urlVideoHd" = ${bare} OR "urlVideo" = ${bare} OR "urlVideoLow" = ${bare}
+      WHERE ("urlVideoHd" <> '' AND md5("urlVideoHd") = md5(${bare}) AND "urlVideoHd" = ${bare})
+         OR ("urlVideo" <> '' AND md5("urlVideo") = md5(${bare}) AND "urlVideo" = ${bare})
+         OR ("urlVideoLow" <> '' AND md5("urlVideoLow") = md5(${bare}) AND "urlVideoLow" = ${bare})
       ORDER BY CASE WHEN "urlSubtitle" <> '' THEN 0 ELSE 1 END, "broadcastAt" DESC, "id" ASC
       LIMIT 1
     `);

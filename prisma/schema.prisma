@@ -203,6 +203,8 @@ model MigrationCheckpoint {
 
 // PostgreSQL-only local MediathekView catalogue (SQLite uses a separate catalogue.sqlite with FTS5).
 // Natural SHA-256 primary key avoids sequences; never imported from legacy SQLite.
+// Expression/partial indexes (CatalogueItem_fts_idx GIN + CatalogueItem_urlVideo{Hd,,Low}_md5_idx)
+// and fillfactor = 80 are owned by append-only PostgreSQL migrations and verified by check-postgresql-schema.mjs.
 model CatalogueItem {
   id                 String  @id
   channel            String
@@ -221,12 +223,8 @@ model CatalogueItem {
   isNew              Boolean @default(false)
   syncGeneration     Int     @default(0)
 
-  @@index([channel, topic])
   @@index([broadcastAt])
   @@index([catalogueUpdatedAt])
-  @@index([urlVideoHd])
-  @@index([urlVideo])
-  @@index([urlVideoLow])
 }
 
 // PostgreSQL-only local catalogue sync metadata.

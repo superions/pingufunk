@@ -146,17 +146,40 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
         "DROP INDEX synthetic_extra_index",
       ],
       [
+        "CREATE INDEX synthetic_partial_index ON \"Config\" (value) WHERE value <> ''",
+        "DROP INDEX synthetic_partial_index",
+      ],
+      [
+        'DROP INDEX "CatalogueItem_urlVideoHd_md5_idx"',
+        'CREATE INDEX "CatalogueItem_urlVideoHd_md5_idx" ON "CatalogueItem" USING btree (md5("urlVideoHd")) WHERE "urlVideoHd" <> \'\'',
+      ],
+      [
+        [
+          'DROP INDEX "CatalogueItem_urlVideoHd_md5_idx"',
+          'CREATE INDEX "CatalogueItem_urlVideoHd_md5_idx" ON "CatalogueItem" USING btree (md5("urlVideoHd"))',
+        ],
+        [
+          'DROP INDEX "CatalogueItem_urlVideoHd_md5_idx"',
+          'CREATE INDEX "CatalogueItem_urlVideoHd_md5_idx" ON "CatalogueItem" USING btree (md5("urlVideoHd")) WHERE "urlVideoHd" <> \'\'',
+        ],
+      ],
+      [
         'ALTER TABLE "TvdbEpisode" DROP CONSTRAINT "TvdbEpisode_seriesId_fkey"',
         'ALTER TABLE "TvdbEpisode" ADD CONSTRAINT "TvdbEpisode_seriesId_fkey" FOREIGN KEY ("seriesId") REFERENCES "TvdbSeries"(id) ON DELETE CASCADE ON UPDATE CASCADE',
       ],
       ["CREATE TABLE synthetic_foreign_table (id INTEGER)", "DROP TABLE synthetic_foreign_table"],
-    ];
+    ] satisfies Array<[string | string[], string | string[]]>;
+    const execSql = async (statements: string | string[]) => {
+      for (const sql of Array.isArray(statements) ? statements : [statements]) {
+        await pg.$executeRawUnsafe(sql);
+      }
+    };
     for (const [inject, restore] of driftCases) {
-      await pg.$executeRawUnsafe(inject);
+      await execSql(inject);
       try {
         await expect(validatePostgresqlStructure(pg)).rejects.toThrow("drift");
       } finally {
-        await pg.$executeRawUnsafe(restore);
+        await execSql(restore);
       }
       await validatePostgresqlStructure(pg);
     }

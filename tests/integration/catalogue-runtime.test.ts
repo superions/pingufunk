@@ -345,6 +345,44 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         );
         const planText = planRows.map((row) => row["QUERY PLAN"]).join("\n");
         expect(planText).toContain("CatalogueItem_fts_idx");
+
+        // P2.1: Exact lookup for HD/SD/Low URLs + empty/fragment short-circuit + EXPLAIN index scan on 25k rows.
+        expect(await store.findDownloadMetadataByVideoUrl("")).toBeNull();
+        expect(await store.findDownloadMetadataByVideoUrl("#rundfunkarr-height=720")).toBeNull();
+        const hdMeta = await store.findDownloadMetadataByVideoUrl(
+          "https://cdn.ard.example/tatort-muenster-nacht-hd.mp4#rundfunkarr-height=1080"
+        );
+        expect(hdMeta).toMatchObject({ channel: "ARD", broadcastAt: 1760070000 });
+        const sdMeta = await store.findDownloadMetadataByVideoUrl(
+          "https://cdn.ard.example/tatort-muenster-nacht.mp4"
+        );
+        expect(sdMeta).toMatchObject({ channel: "ARD", broadcastAt: 1760070000 });
+
+        await prisma.$executeRawUnsafe('ANALYZE "CatalogueItem"');
+        const bareUrl = "https://cdn.ard.example/tatort-muenster-nacht-hd.mp4";
+        const [urlPlanRow] = await prisma.$queryRaw<Array<{ "QUERY PLAN": unknown }>>`
+          EXPLAIN (FORMAT JSON)
+          SELECT "urlSubtitle", "channel", "broadcastAt"
+          FROM "CatalogueItem"
+          WHERE ("urlVideoHd" <> '' AND md5("urlVideoHd") = md5(${bareUrl}) AND "urlVideoHd" = ${bareUrl})
+             OR ("urlVideo" <> '' AND md5("urlVideo") = md5(${bareUrl}) AND "urlVideo" = ${bareUrl})
+             OR ("urlVideoLow" <> '' AND md5("urlVideoLow") = md5(${bareUrl}) AND "urlVideoLow" = ${bareUrl})
+          ORDER BY CASE WHEN "urlSubtitle" <> '' THEN 0 ELSE 1 END, "broadcastAt" DESC, "id" ASC
+          LIMIT 1
+        `;
+        const urlPlanJson = JSON.stringify(urlPlanRow?.["QUERY PLAN"] ?? "");
+        expect(urlPlanJson).toContain("CatalogueItem_urlVideoHd_md5_idx");
+        expect(urlPlanJson).toContain("CatalogueItem_urlVideo_md5_idx");
+        expect(urlPlanJson).toContain("CatalogueItem_urlVideoLow_md5_idx");
+        expect(urlPlanJson).not.toContain('"Seq Scan"');
+      } else {
+        expect(await store.findDownloadMetadataByVideoUrl("")).toBeNull();
+        expect(await store.findDownloadMetadataByVideoUrl("#rundfunkarr-height=720")).toBeNull();
+        expect(
+          await store.findDownloadMetadataByVideoUrl(
+            "https://cdn.ard.example/tatort-muenster-nacht-hd.mp4#rundfunkarr-height=1080"
+          )
+        ).toMatchObject({ channel: "ARD", broadcastAt: 1760070000 });
       }
 
       // SQLite corrupt-file recovery and legacy remove_diacritics=0 FTS5 auto-upgrade

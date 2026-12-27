@@ -464,7 +464,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
 
 ## Phase P2 — PostgreSQL-Speicher-Effizienz, Cache-Hygiene & Quellen-Feinschliff
 
-- [ ] **P2.1 — Kompakte partielle `md5(...)`-URL-Indizes, Entfernen von `CatalogueItem_channel_topic_idx` & `fillfactor = 80` (PG-only Migration)**
+- [x] **P2.1 — Kompakte partielle `md5(...)`-URL-Indizes, Entfernen von `CatalogueItem_channel_topic_idx` & `fillfactor = 80` (PG-only Migration)** _(umgesetzt & lokal verifiziert — PG-EXPLAIN-/Schema-Gate folgt im CI-Milestone)_
   - **Abhängigkeit:** keine — sofort startbar (Grundlage für `P2.2`).
   - **Zielowner & Dateien/Symbole:**
     - `prisma/schema.prisma` (`CatalogueItem`: Entfernen von `@@index([channel, topic])`, `@@index([urlVideoHd])`, `@@index([urlVideo])`, `@@index([urlVideoLow])`),

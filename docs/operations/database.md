@@ -74,8 +74,11 @@ Anwendungs-Schreibzugriffs.
     `url_video_hd`/`url_video`/`url_video_low`), damit Katalog-Importe niemals
     `Download`/`Config` sperren.
   - **PostgreSQL:** PG-Tabellen `CatalogueItem` + `CatalogueSyncState` mit
-    deutschem GIN-Volltextindex, GIN-vorgefiltertem SQL-Pushdown und
-    B-Tree-Indizes auf `urlVideoHd`/`urlVideo`/`urlVideoLow`.
+    deutschem GIN-Volltextindex, GIN-vorgefiltertem SQL-Pushdown, kompakten
+    partiellen `md5(...)`-Expression-B-Tree-Indizes auf nicht-leeren
+    `urlVideoHd`/`urlVideo`/`urlVideoLow`-Werten sowie `fillfactor = 80` für
+    HOT-Updates (gilt für neu geschriebene Heap-Seiten; Bestandsseiten ziehen
+    über den normalen Sync- und Autovacuum-Umschlag nach).
 
 ---
 

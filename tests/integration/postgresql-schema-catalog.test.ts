@@ -57,9 +57,25 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     const indexes = await pg.$queryRaw<Array<{ indexname: string }>>`
       SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
     `;
-    expect(indexes.map((item) => item.indexname)).toContain("GeneratedRuleset_tvdbId_topic_key");
-    expect(indexes.map((item) => item.indexname)).not.toContain("GeneratedRuleset_topic_key");
-    expect(indexes.map((item) => item.indexname)).toContain("TopicCategory_topic_key");
+    const indexNames = indexes.map((item) => item.indexname);
+    expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_key");
+    expect(indexNames).not.toContain("GeneratedRuleset_topic_key");
+    expect(indexNames).toContain("TopicCategory_topic_key");
+    // P2.1: Compact partial md5() URL expression B-trees replace raw URL & unused (channel, topic) indexes.
+    expect(indexNames).toContain("CatalogueItem_urlVideoHd_md5_idx");
+    expect(indexNames).toContain("CatalogueItem_urlVideo_md5_idx");
+    expect(indexNames).toContain("CatalogueItem_urlVideoLow_md5_idx");
+    expect(indexNames).not.toContain("CatalogueItem_urlVideoHd_idx");
+    expect(indexNames).not.toContain("CatalogueItem_urlVideo_idx");
+    expect(indexNames).not.toContain("CatalogueItem_urlVideoLow_idx");
+    expect(indexNames).not.toContain("CatalogueItem_channel_topic_idx");
+    const [catalogueRel] = await pg.$queryRaw<Array<{ reloptions: string[] | null }>>`
+      SELECT c.reloptions
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = current_schema() AND c.relname = 'CatalogueItem'
+    `;
+    expect(catalogueRel?.reloptions).toContain("fillfactor=80");
     const foreignKeys = await pg.$queryRaw<Array<{ conname: string; confdeltype: string }>>`
       SELECT conname, confdeltype::text AS confdeltype FROM pg_constraint
       WHERE conrelid = '"TvdbEpisode"'::regclass AND contype = 'f'

@@ -390,9 +390,10 @@ export class SqliteCatalogueStore implements CatalogueStore {
     videoUrl: string
   ): Promise<CatalogueDownloadMetadata | null> {
     if (!videoUrl) return null;
+    const bare = videoUrl.split("#", 1)[0];
+    if (!bare) return null;
     const db = this.ensureOpenForRead();
     if (!db) return null;
-    const bare = videoUrl.split("#", 1)[0];
     const row = db
       .prepare(
         "SELECT url_subtitle, channel, broadcast_at FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END, broadcast_at DESC, id ASC LIMIT 1"
