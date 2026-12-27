@@ -168,7 +168,6 @@ async function matchSeriesViaCatalogueQueries(
   minimum: number,
   tolerance: number,
   languagePolicy: Awaited<ReturnType<typeof getConfiguredLanguagePolicy>>,
-  hlsEnabled: boolean,
   deadlineAt: number,
   perSeriesCapMs: number
 ): Promise<MatchedEpisodeInfo[]> {
@@ -197,7 +196,6 @@ async function matchSeriesViaCatalogueQueries(
     minimum,
     tolerance,
     languagePolicy,
-    hlsEnabled,
     true,
     ruleTopics
   ).filter((match) =>
@@ -216,7 +214,6 @@ export async function matchSonarrInventorySnapshot(params: {
   minimum: number;
   tolerance: number;
   languagePolicy: Awaited<ReturnType<typeof getConfiguredLanguagePolicy>>;
-  hlsEnabled: boolean;
   callerBudget?: HttpRequestBudget;
   rssWindowItems?: readonly ApiResultItem[];
   snapshotBackfillCursors: LRUCache<string, number>;
@@ -227,7 +224,6 @@ export async function matchSonarrInventorySnapshot(params: {
     minimum,
     tolerance,
     languagePolicy,
-    hlsEnabled,
     callerBudget,
     rssWindowItems,
     snapshotBackfillCursors,
@@ -287,7 +283,6 @@ export async function matchSonarrInventorySnapshot(params: {
             minimum,
             tolerance,
             languagePolicy,
-            hlsEnabled,
             true,
             ruleTopics
           ).filter((match) =>
@@ -315,7 +310,6 @@ export async function matchSonarrInventorySnapshot(params: {
             minimum,
             tolerance,
             languagePolicy,
-            hlsEnabled,
             backfillDeadlineAt,
             1_500
           )
@@ -336,7 +330,6 @@ export async function matchSonarrInventorySnapshot(params: {
         minimum,
         tolerance,
         languagePolicy,
-        hlsEnabled,
         deadlineAt,
         8_000
       )

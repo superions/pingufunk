@@ -279,8 +279,8 @@ export function explainSeries(
       edition,
       options.enrichmentByItem.get(item)
     );
-    const hasStream = [item.url_video, item.url_video_low, item.url_video_hd].some((u) =>
-      isRenditionAllowed(u, true)
+    const hasStream = [item.url_video, item.url_video_low, item.url_video_hd].some(
+      isRenditionAllowed
     );
 
     if (!hasStream) {
@@ -300,7 +300,6 @@ export function explainSeries(
       options.minDurationSeconds,
       options.sonarrTolerance,
       options.languagePolicy,
-      true,
       true,
       options.ruleTopics
     );

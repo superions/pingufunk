@@ -45,7 +45,7 @@ export function createUiNzbDownloads(
 ): UiNzbDownloads {
   const title = `${item.topic} - ${item.title}`.replace(/[<>:"/\\|?*]/g, "_");
   const downloads: UiNzbDownloads = {};
-  for (const rendition of selectRenditions(item, "all", true)) {
+  for (const rendition of selectRenditions(item, "all")) {
     const { url } = rendition;
     const key = renditionSelector(rendition);
     if (downloads[key]) continue;

@@ -434,7 +434,6 @@ describe("identity before duration/identity stamping", () => {
     { title: "Synthetic series: Missing episode (klare Sprache)" },
     { duration: NaN },
     { duration: 0 },
-    { url_video: "https://example.invalid/video.m3u8" },
     { url_video: "https://example.invalid/video.mpd" },
     { url_video: "https://example.invalid/episode" },
     { url_video: "file:///private/media.mp4" },
@@ -442,15 +441,14 @@ describe("identity before duration/identity stamping", () => {
   ])("rejects an unsafe candidate %j", (override) => {
     expect(matchSonarrEpisodes(show, [{ ...item, ...override }], 300, 10)).toEqual([]);
   });
-  it("removes disallowed renditions individually and does not mutate the candidate", () => {
-    const candidate = { ...item, url_video_hd: "https://example.invalid/video.m3u8" };
+  it("removes disallowed non-media renditions individually and does not mutate the candidate", () => {
+    const candidate = { ...item, url_video_hd: "https://example.invalid/video.mpd" };
     expect(matchSonarrEpisodes(show, [candidate], 300, 10)[0].item.url_video_hd).toBe("");
-    expect(candidate.url_video_hd).toContain("m3u8");
+    expect(candidate.url_video_hd).toContain("mpd");
   });
-  it("allows verified supplemental HLS only under the existing explicit HLS setting", () => {
+  it("accepts valid HLS .m3u8 streams unconditionally while rejecting credential-bearing or non-media URLs", () => {
     const candidate = { ...item, url_video: "https://example.invalid/video.m3u8" };
-    expect(matchSonarrEpisodes(show, [candidate], 300, 10)).toEqual([]);
-    const matched = matchSonarrEpisodes(show, [candidate], 300, 10, undefined, true);
+    const matched = matchSonarrEpisodes(show, [candidate], 300, 10);
     expect(matched).toHaveLength(1);
     expect(matched[0].item.url_video).toBe(candidate.url_video);
     expect(
@@ -458,10 +456,11 @@ describe("identity before duration/identity stamping", () => {
         show,
         [{ ...candidate, url_video: "https://user:secret@example.invalid/video.m3u8" }],
         300,
-        10,
-        undefined,
-        true
+        10
       )
+    ).toEqual([]);
+    expect(
+      matchSonarrEpisodes(show, [{ ...candidate, url_video: "javascript:alert(1)" }], 300, 10)
     ).toEqual([]);
   });
 

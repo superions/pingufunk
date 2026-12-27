@@ -45,7 +45,6 @@ export async function getSonarrRssMatches(
   );
   const minimum = await getMinDurationSeconds();
   const languagePolicy = await getConfiguredLanguagePolicy();
-  const hlsEnabled = true;
 
   const snapshotSeries = await listArrSeriesSnapshots({
     monitoredOnly: true,
@@ -58,7 +57,6 @@ export async function getSonarrRssMatches(
       minimum,
       tolerance,
       languagePolicy,
-      hlsEnabled,
       callerBudget,
       rssWindowItems,
       snapshotBackfillCursors: rssState.snapshotBackfillCursors,
@@ -70,7 +68,6 @@ export async function getSonarrRssMatches(
     minimum,
     tolerance,
     languagePolicy,
-    hlsEnabled,
     callerBudget,
     caches: rssState,
   });

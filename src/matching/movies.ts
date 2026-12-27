@@ -31,10 +31,8 @@ export async function matchMovieItems(
   items: ApiResultItem[],
   movieData: TmdbMovieData,
   minDurationSeconds: number,
-  hlsEnabledOverride?: boolean,
   tolerances?: MovieMatchTolerances
 ): Promise<MovieMatchResult[]> {
-  const hlsEnabled = hlsEnabledOverride ?? true;
   const tolerance =
     tolerances?.tolerancePercent !== undefined
       ? tolerances.tolerancePercent
@@ -85,9 +83,7 @@ export async function matchMovieItems(
     }
     if (
       !item.sourceRef &&
-      ![item.url_video, item.url_video_low, item.url_video_hd].some((url) =>
-        isRenditionAllowed(url, hlsEnabled)
-      )
+      ![item.url_video, item.url_video_low, item.url_video_hd].some(isRenditionAllowed)
     ) {
       recordDecision("rendition", "rendition_unavailable", "unavailable");
       continue;

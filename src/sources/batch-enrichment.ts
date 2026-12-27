@@ -458,7 +458,7 @@ export async function enrichTvMatches(
   const enrichedMap = await enrichSourceAudio([...new Set(matches.map((m) => m.item))], budget);
   return matches.flatMap((match) =>
     selectLanguageVariants(enrichedMap.get(match.item) ?? [match.item], policy)
-      .filter((candidate) => selectRenditions(candidate, quality, true).length > 0)
+      .filter((candidate) => selectRenditions(candidate, quality).length > 0)
       .map((item) => ({ ...match, item }))
   );
 }

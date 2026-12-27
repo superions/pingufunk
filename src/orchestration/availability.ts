@@ -125,7 +125,7 @@ export async function computeInventoryAvailability(options?: {
       ? Promise.resolve([])
       : listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
     youtubeSearchAdapter
-      .searchWindow([], 500, { deferLanguageSelection: true }, true)
+      .searchWindow([], 500, { deferLanguageSelection: true })
       .then((res) => res.items)
       .catch(() => [] as ApiResultItem[]),
     getMinDurationSeconds().catch(() => 300),

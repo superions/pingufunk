@@ -104,7 +104,6 @@ export async function queryContentWindow(
     options.requestBudget?.deadlineAt ?? Infinity
   );
   try {
-    const hlsEnabled = true;
     const policy = await getConfiguredLanguagePolicy();
     // Isolate supplemental YouTube budget when running alongside MediathekView so slow yt-dlp
     // probes can never deplete the caller's shared attempt counter or starve downstream enrichment.
@@ -130,12 +129,11 @@ export async function queryContentWindow(
             queries,
             size,
             { ...options, deadlineAt },
-            hlsEnabled,
             providerId
           ),
       providerId && providerId !== "youtube"
         ? null
-        : youtubeSearchAdapter.searchWindow(queries, size, youtubeOptions, hlsEnabled, providerId),
+        : youtubeSearchAdapter.searchWindow(queries, size, youtubeOptions, providerId),
     ]);
     const baseComplete = base ? (base.coverage.baseComplete ?? base.coverage.complete) : false;
     const failedSources = [
@@ -178,7 +176,7 @@ export async function queryContentWindow(
         sources: [...(base?.coverage.sources ?? []), ...(supplemental?.coverage.sources ?? [])],
       },
     };
-    const available = window.items.map((item) => eligibleRenditionItem(item, hlsEnabled));
+    const available = window.items.map((item) => eligibleRenditionItem(item));
     for (const item of available)
       recordDecision(
         "language",

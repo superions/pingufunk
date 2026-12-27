@@ -89,7 +89,7 @@ export const youtubeSearchAdapter: ContentSearchAdapter = {
   cacheSettingKeys: ["provider.youtube.enabled"],
   rssWindowAttempts: 0,
   providerForItem: () => "youtube",
-  async searchWindow(queries, size, options, _hls, providerId) {
+  async searchWindow(queries, size, options, providerId) {
     if (providerId && providerId !== "youtube") throw Error("Wrong source");
     const enabled = (await getSetting("provider.youtube.enabled")) === "true";
     if (!enabled)

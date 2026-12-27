@@ -40,7 +40,7 @@ it("classifies widescreen, 4:3 HD and intermediate dimensions into standard reso
     ],
   };
 
-  const best = selectRenditions(item, "best", false);
+  const best = selectRenditions(item, "best");
   expect(best).toHaveLength(1);
   expect(best[0].quality).toBe("1080p");
   expect(best[0].url).toBe("https://cdn.example.invalid/cinemascope.mp4");

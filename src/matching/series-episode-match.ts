@@ -149,7 +149,6 @@ export function matchSonarrEpisodes(
   minimumSeconds: number,
   tolerancePercent: number,
   languagePolicy: LanguagePolicy = DEFAULT_LANGUAGE_POLICY,
-  hlsEnabled = false,
   deferLanguageSelection = false,
   ruleTopics: readonly string[] = []
 ): MatchedEpisodeInfo[] {
@@ -248,9 +247,9 @@ export function matchSonarrEpisodes(
 
     const item = {
       ...candidate,
-      url_video: eligibleRenditionUrl(candidate.url_video, hlsEnabled),
-      url_video_low: eligibleRenditionUrl(candidate.url_video_low, hlsEnabled),
-      url_video_hd: eligibleRenditionUrl(candidate.url_video_hd, hlsEnabled),
+      url_video: eligibleRenditionUrl(candidate.url_video),
+      url_video_low: eligibleRenditionUrl(candidate.url_video_low),
+      url_video_hd: eligibleRenditionUrl(candidate.url_video_hd),
     };
     if (![item.url_video, item.url_video_low, item.url_video_hd].some(Boolean)) {
       recordDecision("rendition", "rendition_unavailable", "unavailable");

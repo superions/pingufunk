@@ -65,19 +65,19 @@ function rightsPermit(item: ApiResultItem, url: string): boolean {
 }
 
 /** Remove ineligible selectors before edition dedupe, not just before a button renders. */
-export function eligibleRenditionItem(item: ApiResultItem, hlsEnabled: boolean): ApiResultItem {
+export function eligibleRenditionItem(item: ApiResultItem): ApiResultItem {
   return {
     ...item,
     url_video:
-      rightsPermit(item, item.url_video) && isRenditionAllowed(item.url_video, hlsEnabled)
+      rightsPermit(item, item.url_video) && isRenditionAllowed(item.url_video)
         ? item.url_video
         : "",
     url_video_hd:
-      rightsPermit(item, item.url_video_hd) && isRenditionAllowed(item.url_video_hd, hlsEnabled)
+      rightsPermit(item, item.url_video_hd) && isRenditionAllowed(item.url_video_hd)
         ? item.url_video_hd
         : "",
     url_video_low:
-      rightsPermit(item, item.url_video_low) && isRenditionAllowed(item.url_video_low, hlsEnabled)
+      rightsPermit(item, item.url_video_low) && isRenditionAllowed(item.url_video_low)
         ? item.url_video_low
         : "",
   };
@@ -111,11 +111,7 @@ function renditionDimensions(item: ApiResultItem, url: string) {
  * Slot identity preserves shipped GUIDs; the release label uses independent
  * dimension evidence. Corrected titles must not manufacture a new source GUID.
  */
-export function selectRenditions(
-  item: ApiResultItem,
-  preference: QualityPreference,
-  hlsEnabled: boolean
-) {
+export function selectRenditions(item: ApiResultItem, preference: QualityPreference) {
   if (item.sourceRef) {
     const parsed = youtubeSourceReferenceSchema.safeParse(item.sourceRef);
     if (!parsed.success || item.url_website !== youtubeWatchUrl(parsed.data)) return [];
@@ -173,7 +169,7 @@ export function selectRenditions(
   ] as const;
   const renditions = slots.flatMap((slot) => {
     const url = item[slot.field];
-    if (!rightsPermit(item, url) || !isRenditionAllowed(url, hlsEnabled)) return [];
+    if (!rightsPermit(item, url) || !isRenditionAllowed(url)) return [];
     const dimensions = renditionDimensions(item, url);
     const quality = dimensions ? resolutionBucket(dimensions.width, dimensions.height) : "UNKNOWN";
     return [{ ...slot, url, dimensions, quality }];

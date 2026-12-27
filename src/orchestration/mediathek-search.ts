@@ -114,7 +114,6 @@ async function searchWindow(
   queries: MediathekQueryField[],
   size: number,
   options: MediathekQueryOptions = {},
-  _hlsEnabled: boolean,
   providerId?: SearchProviderId
 ): Promise<ContentSearchWindow> {
   if (providerId !== undefined && !PROVIDER_IDS.some((id) => id === providerId))

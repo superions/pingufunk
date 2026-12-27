@@ -256,7 +256,6 @@ function sourceMetadataKey(item: ApiResultItem): string {
 export async function applyRulesetFilters(
   items: ApiResultItem[],
   tvdbData?: TvdbData,
-  hlsEnabled = true,
   filterTvdbId: number | null = null,
   budget?: HttpRequestBudget,
   ruleTopics: readonly string[] = [],
@@ -291,7 +290,6 @@ export async function applyRulesetFilters(
       minDuration,
       tolerance,
       DEFAULT_LANGUAGE_POLICY,
-      hlsEnabled,
       true,
       ruleTopics
     );
@@ -319,7 +317,7 @@ export async function applyRulesetFilters(
 
   for (const item of items) {
     if (claimedItems.has(item) || claimedSourceKeys.has(sourceMetadataKey(item))) continue;
-    if (shouldSkipItem(item, minDuration, hlsEnabled)) continue;
+    if (shouldSkipItem(item, minDuration)) continue;
 
     if (item.sourceRef) {
       const targetId =

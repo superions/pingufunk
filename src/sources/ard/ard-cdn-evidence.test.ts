@@ -224,7 +224,7 @@ it.each([
       budget: new HttpRequestBudget(),
     });
     expect(expanded).toHaveLength(1);
-    expect(eligibleRenditionItem(expanded![0], true).url_video_hd).toBe("");
+    expect(eligibleRenditionItem(expanded![0]).url_video_hd).toBe("");
   } else if (kind === "blocked") {
     expect(facts?.sourceAudioEvidence).toBeUndefined();
     expect(facts?.status).toBe("unavailable");
@@ -718,7 +718,7 @@ it("matches rotated ARD query tokens via stableUrlIdentity while rejecting unkno
   expect(sourceAvailabilityState(expiredExpanded![0].sourceAvailability, rotatedUrl)).toBe(
     "expired"
   );
-  expect(eligibleRenditionItem(expiredExpanded![0], true).url_video_hd).toBe("");
+  expect(eligibleRenditionItem(expiredExpanded![0]).url_video_hd).toBe("");
   expect(expanded![0].sourceAudioEvidence).toEqual({
     provider: "ard_media",
     videoId: id,

@@ -88,16 +88,10 @@ export async function evaluateMovieAvailability(
   }
 
   const movieData = toMovieMetadata(movie);
-  const matches = await matchMovieItems(
-    [...candidates],
-    movieData,
-    options.minDurationSeconds,
-    true,
-    {
-      tolerancePercent: options.tolerancePercent,
-      yearTolerance: options.yearTolerance,
-    }
-  );
+  const matches = await matchMovieItems([...candidates], movieData, options.minDurationSeconds, {
+    tolerancePercent: options.tolerancePercent,
+    yearTolerance: options.yearTolerance,
+  });
 
   const verifiedItems = matches.filter((m) => m.identityVerified === true).map((m) => m.item);
   if (verifiedItems.length > 0) {
@@ -143,9 +137,7 @@ export async function evaluateMovieAvailability(
     if (!Number.isFinite(item.duration) || item.duration <= 0) continue;
     if (
       !item.sourceRef &&
-      ![item.url_video, item.url_video_low, item.url_video_hd].some((url) =>
-        isRenditionAllowed(url, true)
-      )
+      ![item.url_video, item.url_video_low, item.url_video_hd].some(isRenditionAllowed)
     ) {
       continue;
     }

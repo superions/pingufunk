@@ -67,13 +67,13 @@ export function sourceProductionYear(item: ApiResultItem): number | null {
   return labeledYear ? Number(labeledYear[1]) : null;
 }
 
-export function eligibleRenditionUrl(value: string, hlsEnabled: boolean): string {
+export function eligibleRenditionUrl(value: string): string {
   try {
     const url = new URL(value);
     return ["https:", "http:"].includes(url.protocol) &&
       !url.username &&
       !url.password &&
-      (isStreamingUrl(value) ? hlsEnabled : /\.(?:mp4|m4v|mkv|webm|mov)$/i.test(url.pathname))
+      (isStreamingUrl(value) || /\.(?:mp4|m4v|mkv|webm|mov)$/i.test(url.pathname))
       ? value
       : "";
   } catch {

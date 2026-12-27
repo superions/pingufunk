@@ -205,7 +205,6 @@ export async function fetchSearchResultsById(
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     results,
     tvdbData,
-    true,
     context.tvdbId,
     requestBudget,
     ruleTopics,
@@ -334,7 +333,6 @@ export async function fetchSearchResultsByString(
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     results,
     undefined,
-    true,
     context.tvdbId,
     budget,
     [],

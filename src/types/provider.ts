@@ -60,7 +60,6 @@ export interface ContentSearchAdapter {
     queries: ContentQueryField[],
     size: number,
     options: ContentSearchOptions,
-    hlsEnabled: boolean,
     providerId?: SearchProviderId
   ): Promise<ContentSearchWindow>;
 }

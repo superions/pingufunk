@@ -1096,7 +1096,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host),
       `./scripts/pf build`.
 
-- [ ] **P4.1b — Entfernung der verbliebenen `hlsEnabled`-Parameter in `lib`, `matching` & `orchestration` (+ Rück-Bereinigung der `P4.1a`-Übergangs-`true`-Argumente)**
+- [x] **P4.1b — Entfernung der verbliebenen `hlsEnabled`-Parameter in `lib`, `matching` & `orchestration` (+ Rück-Bereinigung der `P4.1a`-Übergangs-`true`-Argumente)**
   - **Abhängigkeit:** `P4.1a` (baut direkt auf `P4.1a` auf).
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/stream-url.ts` (`isRenditionAllowed`, `shouldSkipItem` ohne toten `hlsEnabled`-Parameter),

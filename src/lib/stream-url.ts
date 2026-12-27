@@ -32,8 +32,8 @@ export function isStreamingUrl(value: string): boolean {
   return isHlsUrl(value) || srfUrnFromUrl(value) !== null || isSrfSyntheticUrnUrl(value);
 }
 
-/** Supported transports are always eligible; the legacy argument is ignored. */
-export function isRenditionAllowed(value: string, _hlsEnabled = true): boolean {
+/** Supported transports (MP4, HLS, SRF URN) are always eligible when URL syntax is safe. */
+export function isRenditionAllowed(value: string): boolean {
   if (!value || /\s/.test(value)) return false;
   try {
     const url = new URL(value);
@@ -60,14 +60,9 @@ export function getStreamHeight(value: string): StreamHeight | undefined {
 /** Skip catalogue items with no usable rendition URL or below the configured minimum duration. */
 export function shouldSkipItem(
   item: Pick<ApiResultItem, "url_video" | "url_video_low" | "url_video_hd" | "duration">,
-  minDuration: number,
-  hlsEnabled = false
+  minDuration: number
 ): boolean {
-  if (
-    ![item.url_video, item.url_video_low, item.url_video_hd].some((url) =>
-      isRenditionAllowed(url, hlsEnabled)
-    )
-  ) {
+  if (![item.url_video, item.url_video_low, item.url_video_hd].some(isRenditionAllowed)) {
     return true;
   }
   if (minDuration > 0 && item.duration < minDuration) return true;

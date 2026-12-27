@@ -31,10 +31,10 @@ interface UiSearchParams {
 type ParsedUiSearchParams =
   { ok: true; params: UiSearchParams } | { ok: false; status: number; error: string };
 
-type BuildNzbPayloadFn = (
-  item: ApiResultItem,
-  hlsEnabled: boolean
-) => { nzbDownloads: UiNzbDownloads; nzbFingerprints: UiNzbDownloads };
+type BuildNzbPayloadFn = (item: ApiResultItem) => {
+  nzbDownloads: UiNzbDownloads;
+  nzbFingerprints: UiNzbDownloads;
+};
 
 const PROVIDERS = SEARCH_PROVIDER_IDS;
 const MAX_QUERY_LENGTH = 256;
@@ -117,7 +117,6 @@ function resolveItemResolution(
 
 function formatSearchResult(
   item: ApiResultItem,
-  hlsEnabled: boolean,
   providerForm: boolean,
   storedRow: StoredEnrichmentRow | undefined,
   nowMs: number,
@@ -152,7 +151,7 @@ function formatSearchResult(
     ...(availableUntil ? { availableUntil } : {}),
     category,
     ...(providerForm ? { providerId: contentProviderForItem(item) } : {}),
-    ...buildNzb(item, hlsEnabled),
+    ...buildNzb(item),
   };
 }
 
@@ -163,7 +162,6 @@ export async function executeUiSearch(
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   return withSettingsSnapshot(async () => {
     const requestBudget = new HttpRequestBudget();
-    const hlsEnabled = true;
     const minDuration = params.type === "movie" ? await getMinDurationSeconds() : 0;
     const window = await queryContentWindow(
       [{ fields: ["topic", "title"], query: params.q }],
@@ -199,12 +197,11 @@ export async function executeUiSearch(
       item.contentDates?.broadcastAt ?? item.filmlisteTimestamp;
     const eligiblePairs = hydratedItems
       .map((hydrated) => ({
-        item: eligibleRenditionItem(hydrated, hlsEnabled),
+        item: eligibleRenditionItem(hydrated),
         storedRow: storedRowByItem.get(hydrated),
       }))
       .filter(
-        ({ item }) =>
-          item.duration >= minDuration && selectRenditions(item, "all", hlsEnabled).length > 0
+        ({ item }) => item.duration >= minDuration && selectRenditions(item, "all").length > 0
       );
     const storedRowByEligible = new Map<ApiResultItem, StoredEnrichmentRow | undefined>(
       eligiblePairs.map(({ item, storedRow }) => [item, storedRow])
@@ -238,7 +235,6 @@ export async function executeUiSearch(
     const results = selected.map((item) =>
       formatSearchResult(
         item,
-        hlsEnabled,
         params.providerForm,
         arteVideoId(item.url_website) ? undefined : storedRowByEligible.get(item),
         nowMs,

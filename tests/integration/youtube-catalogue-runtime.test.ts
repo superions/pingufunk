@@ -974,7 +974,6 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
       [{ fields: ["topic", "title"], query: showName }],
       100,
       { offset: 0 },
-      true,
       "youtube"
     );
     expect(firstWindow.coverage.complete).toBe(true);
@@ -1009,7 +1008,6 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
       [{ fields: ["topic", "title"], query: showName }],
       8,
       { offset: 0 },
-      true,
       "youtube"
     );
     expect(resolvedCalls).toHaveLength(0);
@@ -1033,7 +1031,6 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
       [{ fields: ["topic", "title"], query: showName }],
       0,
       { offset: 0 },
-      true,
       "youtube"
     );
     expect(zeroSizeWindow.items).toEqual([]);
@@ -1048,7 +1045,6 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
       [{ fields: ["topic", "title"], query: showName }],
       100,
       { offset: 0, signal: abortCtrl.signal },
-      true,
       "youtube"
     );
     expect(resolvedCalls).toHaveLength(0);
@@ -1065,7 +1061,6 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
       [{ fields: ["topic", "title"], query: showName }],
       100,
       { offset: 0 },
-      true,
       "youtube"
     );
     expect(partialFailWindow.coverage.complete).toBe(true);
@@ -1082,7 +1077,7 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
     // hits with 0 foreground yt-dlp spawns and defer uncached videos non-blockingly.
     resolvedCalls.length = 0;
     deferredBatches.length = 0;
-    const rssScanWindow = await youtubeSearchAdapter.searchWindow([], 500, { offset: 0 }, true);
+    const rssScanWindow = await youtubeSearchAdapter.searchWindow([], 500, { offset: 0 });
     expect(rssScanWindow.coverage.complete).toBe(true);
     expect(resolvedCalls).toHaveLength(0);
     expect(rssScanWindow.items).toHaveLength(14);

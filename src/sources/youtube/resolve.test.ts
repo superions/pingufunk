@@ -199,13 +199,13 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
     expect(scope.selection.height).toBe(800);
 
     const item = makeYtItem(scope.selection, scope.selections);
-    const allRenditions = selectRenditions(item, "all", false);
+    const allRenditions = selectRenditions(item, "all");
     expect(allRenditions.map((r) => `${r.quality}:${r.field}`)).toEqual([
       "1080p:url_video_hd",
       "720p:url_video",
     ]);
     expect(allRenditions.map((r) => renditionSelector(r))).toEqual(["1080p", "720p"]);
-    const best = selectRenditions(item, "best", false);
+    const best = selectRenditions(item, "best");
     expect(best).toHaveLength(1);
     expect(best[0].quality).toBe("1080p");
     expect("sourceRef" in best[0] && best[0].sourceRef.selection.videoFormat).toBe("137-scope");
@@ -675,7 +675,7 @@ describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", ()
       watchUrl
     );
     expect(rehydrated.sourceAudioEvidence?.language).toBe("en");
-    const [rendition] = selectRenditions(rehydrated, "best", false);
+    const [rendition] = selectRenditions(rehydrated, "best");
     const narrowed = itemForRendition(rehydrated, rendition);
     expect(narrowed.sourceAudioEvidence?.language).toBe("en");
   });

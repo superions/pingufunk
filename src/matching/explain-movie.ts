@@ -70,8 +70,8 @@ export async function explainMovie(
       edition,
       options.enrichmentByItem?.get(item)
     );
-    const hasStream = [item.url_video, item.url_video_low, item.url_video_hd].some((u) =>
-      isRenditionAllowed(u, true)
+    const hasStream = [item.url_video, item.url_video_low, item.url_video_hd].some(
+      isRenditionAllowed
     );
 
     if (!hasStream) {
@@ -88,7 +88,7 @@ export async function explainMovie(
       continue;
     }
 
-    const matched = await matchMovieItems([item], movie, options.minDurationSeconds, true, {
+    const matched = await matchMovieItems([item], movie, options.minDurationSeconds, {
       tolerancePercent: movieTolerance,
       yearTolerance: movieYearTolerance,
     });

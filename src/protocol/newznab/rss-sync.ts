@@ -100,7 +100,6 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
   const { matchedEpisodes } = await applyRulesetFilters(
     results,
     undefined,
-    true,
     null,
     budget,
     undefined,
@@ -210,7 +209,7 @@ async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabI
     // RSS has no search target available to the consumer. Do not turn broad
     // partial-title ranking into automatic recent-release announcements.
     matches.push(
-      ...(await matchMovieItems([...candidates], movie, minimum, true))
+      ...(await matchMovieItems([...candidates], movie, minimum))
         .filter(({ titleMatch }) => titleMatch === "exact")
         .map((match) => ({ match, movie }))
     );

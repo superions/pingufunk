@@ -43,11 +43,10 @@ export async function matchSonarrLegacyLiveSession(params: {
   minimum: number;
   tolerance: number;
   languagePolicy: Awaited<ReturnType<typeof getConfiguredLanguagePolicy>>;
-  hlsEnabled: boolean;
   callerBudget?: HttpRequestBudget;
   caches: LegacySonarrRssCaches;
 }): Promise<MatchedEpisodeInfo[]> {
-  const { loadBase, minimum, tolerance, languagePolicy, hlsEnabled, callerBudget, caches } = params;
+  const { loadBase, minimum, tolerance, languagePolicy, callerBudget, caches } = params;
   const { snapshots, cursors, historicalCursors, historicalOwners } = caches;
 
   const session = await openSonarrSession();
@@ -182,7 +181,6 @@ export async function matchSonarrLegacyLiveSession(params: {
           minimum,
           tolerance,
           languagePolicy,
-          hlsEnabled,
           true,
           verifiedRuleTopics(show)
         )
@@ -195,7 +193,6 @@ export async function matchSonarrLegacyLiveSession(params: {
           minimum,
           tolerance,
           languagePolicy,
-          hlsEnabled,
           true,
           verifiedRuleTopics(complete)
         ).filter((match) =>

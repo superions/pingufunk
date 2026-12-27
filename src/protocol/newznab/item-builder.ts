@@ -168,7 +168,7 @@ export function generateRssItems(
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
 
-  for (const rendition of selectRenditions(info.item, qualityPreference, true)) {
+  for (const rendition of selectRenditions(info.item, qualityPreference)) {
     // TV releases strictly emit TV categories (5000-series), never Movie categories (2000-series).
     const resolved = resolveMediaCategories({
       kind: "tv",
@@ -278,7 +278,7 @@ export function generateMovieRssItems(
   const items: NewznabItem[] = [];
   const item = matchResult.item;
 
-  for (const rendition of selectRenditions(item, qualityPreference, true)) {
+  for (const rendition of selectRenditions(item, qualityPreference)) {
     const resolved = resolveMediaCategories({
       kind: "movie",
       quality: rendition.quality,
@@ -419,7 +419,7 @@ export function generateGenericRssItems(
   const items: NewznabItem[] = [];
   const kind = candidateKind === "movie" ? "movie" : "tv";
 
-  for (const rendition of selectRenditions(item, qualityPreference, true)) {
+  for (const rendition of selectRenditions(item, qualityPreference)) {
     const resolved = resolveMediaCategories({
       kind,
       quality: rendition.quality,

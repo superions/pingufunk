@@ -296,7 +296,6 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
     const stage3Only = await applyRulesetFilters(
       candidates,
       mariaWernShow,
-      true,
       83172,
       new HttpRequestBudget(8),
       []
@@ -311,7 +310,6 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
     const withStage2RuleTopics = await applyRulesetFilters(
       candidates,
       mariaWernShow,
-      true,
       83172,
       new HttpRequestBudget(8),
       ["Maria Wern, Kripo Gotland"]
@@ -546,7 +544,7 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
 
     const startedAt = Date.now();
     const { result, report } = await withDecisionDiagnostics(async () =>
-      matchSonarrEpisodes(bigShow, candidates, 300, 10, DEFAULT_LANGUAGE_POLICY, true, true)
+      matchSonarrEpisodes(bigShow, candidates, 300, 10, DEFAULT_LANGUAGE_POLICY, true)
     );
     const elapsedMs = Date.now() - startedAt;
 

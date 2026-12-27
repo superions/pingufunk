@@ -52,7 +52,6 @@ export async function fetchMixedSearchByQuery(
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     resolvedTv,
     undefined,
-    true,
     null,
     budget,
     [],
@@ -158,7 +157,7 @@ export async function fetchMovieSearchResults(
   }
 
   // Match results against movie data
-  const matchResults = await matchMovieItems(filteredResults, movieData, minDuration, true);
+  const matchResults = await matchMovieItems(filteredResults, movieData, minDuration);
 
   if (matchResults.length === 0) {
     logger.info("Mediathek", "No matches found for movie");

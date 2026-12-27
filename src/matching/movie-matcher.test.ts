@@ -88,8 +88,7 @@ describe("matchMovieItems – HLS eligibility", () => {
       url_video: "https://example.com/hls-only.m3u8",
     };
 
-    expect(await matchMovieItems([hlsOnly], movie, 0, false)).toHaveLength(1);
-    expect(await matchMovieItems([hlsOnly], movie, 0, true)).toHaveLength(1);
+    expect(await matchMovieItems([hlsOnly], movie, 0)).toHaveLength(1);
   });
 });
 
