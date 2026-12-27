@@ -166,8 +166,7 @@ function parseTvdbAliasNames(raw: string | null | undefined): string[] {
 
 /**
  * Load batched read-only availability context across all wanted series (2 bounded DB queries,
- * 0 N+1 queries, 0 external HTTP calls). Guarded with `try/catch` so isolated unit tests with
- * partial `prisma` mocks degrade cleanly without throwing.
+ * 0 N+1 queries, 0 external HTTP calls).
  */
 export async function loadBatchedSeriesAvailabilityContext(
   tvdbIds: readonly number[],
@@ -189,49 +188,41 @@ export async function loadBatchedSeriesAvailabilityContext(
 
   // 1. Batched season runtimes including already-downloaded sibling episodes (`hasFile: true`)
   //    so S2.1 intra-season runtime inference works even when E01/E02 are already on disk.
-  try {
-    const episodesBySeries = new Map<
-      number,
-      Array<{ seasonNumber: number; runtime: number | null }>
-    >();
-    for (const chunk of idChunks) {
-      const rows = await prisma.arrEpisode.findMany({
-        where: { seriesTvdbId: { in: chunk } },
-        select: { seriesTvdbId: true, seasonNumber: true, runtimeMinutes: true },
-      });
-      for (const row of rows) {
-        let list = episodesBySeries.get(row.seriesTvdbId);
-        if (!list) {
-          list = [];
-          episodesBySeries.set(row.seriesTvdbId, list);
-        }
-        list.push({ seasonNumber: row.seasonNumber, runtime: row.runtimeMinutes });
+  const episodesBySeries = new Map<
+    number,
+    Array<{ seasonNumber: number; runtime: number | null }>
+  >();
+  for (const chunk of idChunks) {
+    const rows = await prisma.arrEpisode.findMany({
+      where: { seriesTvdbId: { in: chunk } },
+      select: { seriesTvdbId: true, seasonNumber: true, runtimeMinutes: true },
+    });
+    for (const row of rows) {
+      let list = episodesBySeries.get(row.seriesTvdbId);
+      if (!list) {
+        list = [];
+        episodesBySeries.set(row.seriesTvdbId, list);
       }
+      list.push({ seasonNumber: row.seasonNumber, runtime: row.runtimeMinutes });
     }
-    for (const [tvdbId, eps] of episodesBySeries) {
-      seasonRuntimesBySeries.set(tvdbId, buildSeasonConsistentRuntimes(eps, tolerancePercent));
-    }
-  } catch {
-    /* Isolated unit tests may omit prisma.arrEpisode from mocks; fall back to wanted episodes. */
+  }
+  for (const [tvdbId, eps] of episodesBySeries) {
+    seasonRuntimesBySeries.set(tvdbId, buildSeasonConsistentRuntimes(eps, tolerancePercent));
   }
 
   // 2. Batched non-expired TvdbSeries aliases (no episode join) + cached shows.json aliases.
-  try {
-    const now = new Date();
-    for (const chunk of idChunks) {
-      const tvdbRows = await prisma.tvdbSeries.findMany({
-        where: { id: { in: chunk }, expiresAt: { gt: now } },
-        select: { id: true, name: true, germanName: true, aliases: true },
-      });
-      for (const row of tvdbRows) {
-        const names = [row.germanName, row.name, ...parseTvdbAliasNames(row.aliases)].filter(
-          (v): v is string => Boolean(v && v.trim())
-        );
-        if (names.length > 0) extraAliasesBySeries.set(row.id, names);
-      }
+  const now = new Date();
+  for (const chunk of idChunks) {
+    const tvdbRows = await prisma.tvdbSeries.findMany({
+      where: { id: { in: chunk }, expiresAt: { gt: now } },
+      select: { id: true, name: true, germanName: true, aliases: true },
+    });
+    for (const row of tvdbRows) {
+      const names = [row.germanName, row.name, ...parseTvdbAliasNames(row.aliases)].filter(
+        (v): v is string => Boolean(v && v.trim())
+      );
+      if (names.length > 0) extraAliasesBySeries.set(row.id, names);
     }
-  } catch {
-    /* Isolated unit tests may omit prisma.tvdbSeries from mocks. */
   }
 
   await Promise.all(

@@ -9,6 +9,16 @@ import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { arteSource } from "./index";
 
 const fixtures = vi.hoisted(() => ({ shows: new Map<number, TvdbData>(), rules: [] as Ruleset[] }));
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    arrSeries: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
+    sourceEnrichment: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(async () => ({})),
+    },
+  },
+}));
 vi.mock("@/lib/settings", () => ({
   getSetting: vi.fn(async (key: string) => (key === "download.quality" ? "720p" : null)),
   getCredentialSetting: vi.fn(async () => null),

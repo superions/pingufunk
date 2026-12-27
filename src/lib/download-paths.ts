@@ -3,6 +3,7 @@ import path from "node:path";
 import * as fs from "node:fs/promises";
 import { prisma } from "@/lib/db";
 import { getDownloadFolderPathEnv } from "@/lib/env";
+import { describeError, logger } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import { isValidDownloadCategory, parseCategoryListSetting } from "./download-path-input";
@@ -254,8 +255,12 @@ export async function getAvailableCategories(): Promise<string[]> {
         ordered.push(pub);
       }
     }
-  } catch {
-    // Keep standard + configured categories even if DB read is mocked or empty.
+  } catch (error) {
+    logger.warn(
+      "Downloads",
+      "Failed to read distinct download categories; falling back to defaults",
+      describeError(error)
+    );
   }
 
   return ordered;

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { databaseProvider, prisma } from "@/lib/db";
 import { registerCacheClearHook } from "@/lib/cache";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
-import { logger } from "@/lib/logger";
+import { describeError, logger } from "@/lib/logger";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { youtubeRenditionIdentity, type YoutubeSourceReference } from "@/lib/youtube-source";
@@ -148,7 +148,8 @@ export async function getStoredEnrichment(url: string): Promise<StoredEnrichment
     }
     if (isEmptyOkEnrichment(row)) return null;
     return mapRow(row);
-  } catch {
+  } catch (error) {
+    logger.warn("Sources", "Failed to read SourceEnrichment row", describeError(error));
     return null;
   }
 }
@@ -159,29 +160,25 @@ export async function getStoredEnrichments(
   const result = new Map<string, StoredEnrichmentRow>();
   const uniqueHashes = [...new Set(urls.filter(Boolean).map(urlIdentityHash))];
   if (uniqueHashes.length === 0) return result;
-  try {
-    const now = new Date();
-    const nowMs = now.getTime();
-    // Chunk IN queries to stay well below SQLite's bind-parameter limit on large Arr libraries.
-    const chunkSize = 500;
-    for (let i = 0; i < uniqueHashes.length; i += chunkSize) {
-      const slice = uniqueHashes.slice(i, i + chunkSize);
-      const rows = await prisma.sourceEnrichment.findMany({
-        where: {
-          urlHash: { in: slice },
-          expiresAt: { gt: now },
-        },
-      });
-      for (const row of rows) {
-        if (row.status === "ok" && row.availableUntil && row.availableUntil.getTime() <= nowMs) {
-          continue;
-        }
-        if (isEmptyOkEnrichment(row)) continue;
-        result.set(row.urlHash, mapRow(row));
+  const now = new Date();
+  const nowMs = now.getTime();
+  // Chunk IN queries to stay well below SQLite's bind-parameter limit on large Arr libraries.
+  const chunkSize = 500;
+  for (let i = 0; i < uniqueHashes.length; i += chunkSize) {
+    const slice = uniqueHashes.slice(i, i + chunkSize);
+    const rows = await prisma.sourceEnrichment.findMany({
+      where: {
+        urlHash: { in: slice },
+        expiresAt: { gt: now },
+      },
+    });
+    for (const row of rows) {
+      if (row.status === "ok" && row.availableUntil && row.availableUntil.getTime() <= nowMs) {
+        continue;
       }
+      if (isEmptyOkEnrichment(row)) continue;
+      result.set(row.urlHash, mapRow(row));
     }
-  } catch {
-    /* Return partial/empty map when DB table is unavailable in isolated unit tests. */
   }
   return result;
 }

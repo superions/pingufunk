@@ -1135,7 +1135,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host),
       `./scripts/pf build`.
 
-- [ ] **P4.2 — Entfernung von Produktivcode-`catch {}`-Mock-Workarounds & `sab-api.ts`-Signatur-Ternary**
+- [x] **P4.2 — Entfernung von Produktivcode-`catch {}`-Mock-Workarounds & `sab-api.ts`-Signatur-Ternary**
   - **Abhängigkeit:** `P2.3` (teilt `src/sources/enrichment-store.ts`).
   - **Zielowner & Dateien/Symbole:**
     - **Echte Test-Mock-Hacks entfernen (+ zugehörige Unit-Test-Mocks vervollständigen):**

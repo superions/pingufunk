@@ -5,7 +5,7 @@ import { getMetadataTTL, metadataCacheKey } from "@/lib/cache";
 import { getCredentialSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 import type { RequestBudgetLike } from "@/types/budget";
-import { logger } from "@/lib/logger";
+import { describeError, logger } from "@/lib/logger";
 import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
 import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
 import { mergeSonarrShow, SonarrUnavailableError, type SonarrShow } from "./sonarr-metadata";
@@ -65,7 +65,8 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
         runtime: ep.runtime,
       })),
     };
-  } catch {
+  } catch (error) {
+    logger.warn("Metadata", "Failed to read persistent TvdbSeries cache", describeError(error));
     return null;
   }
 }
@@ -171,12 +172,7 @@ export async function getBaseSeriesMetadata(
 }
 
 async function hasArrSeriesSnapshot(): Promise<boolean> {
-  try {
-    return (await prisma.arrSeries.count()) > 0;
-  } catch {
-    /* Treat DB unavailability in isolated unit tests as cold start. */
-    return false;
-  }
+  return (await prisma.arrSeries.count()) > 0;
 }
 
 async function defaultGetArrSeries(

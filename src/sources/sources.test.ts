@@ -13,7 +13,12 @@ import {
   arteHlsAudioMetadata,
 } from "./arte";
 import { enrichSourceAudio, clearEnrichmentMemoryState, getProvidersOverview } from "./registry";
-import { isInNegativeCooldown, urlIdentityHash } from "./enrichment-store";
+import {
+  getStoredEnrichment,
+  getStoredEnrichments,
+  isInNegativeCooldown,
+  urlIdentityHash,
+} from "./enrichment-store";
 import { genericSource } from "./generic";
 import { sourceModules } from "./modules";
 import { srfSource } from "./srf";
@@ -23,6 +28,18 @@ import {
   SOURCE_MODULE_DISPLAY_NAMES,
   type SourceModule,
 } from "./types";
+
+const prismaSourceEnrichmentMock = vi.hoisted(() => ({
+  findUnique: vi.fn(async () => null),
+  findMany: vi.fn(async () => []),
+  upsert: vi.fn(async () => ({})),
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    sourceEnrichment: prismaSourceEnrichmentMock,
+  },
+}));
 
 vi.mock("@/lib/settings", () => ({
   getSetting: async (key: string) =>
@@ -1320,4 +1337,24 @@ it("blocks private/loopback MP4 probes and fails closed on DNS rebinding for MP4
   ).rejects.toThrow(/Blocked private or loopback target/);
   expect(lookupSpy).toHaveBeenCalledWith("arte-cdn.example.invalid");
   expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("logs warn on getStoredEnrichment DB failure while propagating errors in getStoredEnrichments (P4.2)", async () => {
+  const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+  try {
+    prismaSourceEnrichmentMock.findUnique.mockRejectedValueOnce(new Error("transient read fail"));
+    expect(await getStoredEnrichment("https://cdn.example.invalid/a.mp4")).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(
+      "Sources",
+      "Failed to read SourceEnrichment row",
+      expect.objectContaining({ message: "transient read fail" })
+    );
+
+    prismaSourceEnrichmentMock.findMany.mockRejectedValueOnce(new Error("batch read boom"));
+    await expect(getStoredEnrichments(["https://cdn.example.invalid/a.mp4"])).rejects.toThrow(
+      "batch read boom"
+    );
+  } finally {
+    warnSpy.mockRestore();
+  }
 });

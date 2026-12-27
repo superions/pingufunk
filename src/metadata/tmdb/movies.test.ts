@@ -1,8 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMetadataCaches } from "@/lib/cache";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { logger } from "@/lib/logger";
 
 let configuredTmdbKey: string | null = "eyJsynthetic-movie-token";
+
+const prismaMocks = vi.hoisted(() => ({
+  tmdbMovie: {
+    findUnique: vi.fn(async () => null),
+    findFirst: vi.fn(async () => null),
+    upsert: vi.fn(async () => ({})),
+  },
+  arrMovie: {
+    findUnique: vi.fn(async () => null),
+    findFirst: vi.fn(async () => null),
+    count: vi.fn(async () => 0),
+  },
+  download: {
+    findMany: vi.fn(async () => []),
+  },
+}));
+
+vi.mock("@/lib/db", () => ({
+  prisma: prismaMocks,
+}));
 
 vi.mock("@/lib/settings", () => ({
   getSetting: async () => null,
@@ -10,6 +31,9 @@ vi.mock("@/lib/settings", () => ({
 }));
 
 import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "./movies";
+import { resolveMovie } from "@/metadata/movies";
+import { registerLiveArrMetadataFallback } from "@/metadata/arr-bridge";
+import { getAvailableCategories } from "@/lib/download-paths";
 
 beforeEach(() => {
   configuredTmdbKey = "eyJsynthetic-movie-token";
@@ -159,5 +183,65 @@ describe("TMDB movie lookups (P3.6)", () => {
 
     // Empty /find result returns null cleanly
     expect(await getMovieInfoByImdbId("tt3333333")).toBeNull();
+  });
+
+  it("logs warn on DB resilience fallbacks and propagates DB errors in hasArrMovieSnapshot (P4.2)", async () => {
+    const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    try {
+      // 1. readPersistentTmdbMovie degrades cleanly to TMDB API and emits logger.warn
+      prismaMocks.tmdbMovie.findUnique.mockRejectedValueOnce(new Error("DB pool exhausted"));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async () =>
+          Response.json({
+            id: 808,
+            imdb_id: "tt0000808",
+            title: "Resilient Film",
+            original_title: "Resilient Film",
+            runtime: 90,
+            release_date: "2024-01-01",
+          })
+        )
+      );
+      const resolved = await resolveMovie({ tmdbId: 808 });
+      expect(resolved?.tmdbId).toBe(808);
+      expect(warnSpy).toHaveBeenCalledWith(
+        "Metadata",
+        "Failed to read persistent TmdbMovie cache",
+        expect.objectContaining({ message: "DB pool exhausted" })
+      );
+
+      // 2. hasArrMovieSnapshot propagates DB error instead of misreading it as cold start
+      prismaMocks.tmdbMovie.findUnique.mockResolvedValueOnce(null);
+      prismaMocks.arrMovie.count.mockRejectedValueOnce(new Error("PG connection dropped"));
+      registerLiveArrMetadataFallback({
+        getLiveSeries: async () => null,
+        findLiveSeriesTvdbId: async () => null,
+        getLiveMovie: async () => {
+          throw new Error("Radarr temporarily unreachable");
+        },
+      });
+      await expect(resolveMovie({ tmdbId: 809 }, new HttpRequestBudget(4, 5_000))).rejects.toThrow(
+        "PG connection dropped"
+      );
+
+      // 3. getAvailableCategories degrades to standard categories and emits logger.warn
+      prismaMocks.download.findMany.mockRejectedValueOnce(new Error("download table locked"));
+      const cats = await getAvailableCategories();
+      expect(cats).toContain("sonarr");
+      expect(cats).toContain("radarr");
+      expect(warnSpy).toHaveBeenCalledWith(
+        "Downloads",
+        "Failed to read distinct download categories; falling back to defaults",
+        expect.objectContaining({ message: "download table locked" })
+      );
+    } finally {
+      registerLiveArrMetadataFallback({
+        getLiveSeries: async () => null,
+        findLiveSeriesTvdbId: async () => null,
+        getLiveMovie: async () => null,
+      });
+      warnSpy.mockRestore();
+    }
   });
 });

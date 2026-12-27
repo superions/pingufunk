@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL } from "@/lib/cache";
-import { logger } from "@/lib/logger";
+import { describeError, logger } from "@/lib/logger";
 import type { RequestBudgetLike } from "@/types/budget";
 import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/metadata/tmdb";
 import { getLiveArrMetadataFallback, readArrMovieSnapshotForMetadata } from "./arr-bridge";
@@ -43,7 +43,8 @@ async function readPersistentTmdbMovie(
       runtime: row.runtimeMinutes,
       releaseDate: row.productionYear ? `${row.productionYear}-01-01` : null,
     };
-  } catch {
+  } catch (error) {
+    logger.warn("Metadata", "Failed to read persistent TmdbMovie cache", describeError(error));
     return null;
   }
 }
@@ -89,12 +90,7 @@ async function persistTmdbMovie(movie: TmdbMovieData): Promise<void> {
 }
 
 async function hasArrMovieSnapshot(): Promise<boolean> {
-  try {
-    return (await prisma.arrMovie.count()) > 0;
-  } catch {
-    /* Treat DB unavailability in isolated unit tests as cold start. */
-    return false;
-  }
+  return (await prisma.arrMovie.count()) > 0;
 }
 
 /**

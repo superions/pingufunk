@@ -42,6 +42,15 @@ vi.mock("@/inventory/store", () => ({
 vi.mock("@/inventory/radarr-provider", () => ({
   getRadarrMonitoredMovies: mocks.getRadarrMonitoredMovies,
 }));
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    sourceEnrichment: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(async () => ({})),
+    },
+  },
+}));
 vi.mock("@/lib/settings", () => ({
   getMinDurationSeconds: vi.fn(async () => 120),
   getSetting: vi.fn(async () => null),

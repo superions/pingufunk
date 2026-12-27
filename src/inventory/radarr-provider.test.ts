@@ -23,7 +23,17 @@ vi.mock("@/lib/settings", () => ({
   getConfiguredLanguagePolicy: async () => DEFAULT_LANGUAGE_POLICY,
   withSettingsSnapshot: async <T>(operation: () => Promise<T>) => operation(),
 }));
-vi.mock("@/lib/db", () => ({ prisma: { config: {} } }));
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    config: {},
+    arrMovie: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
+    sourceEnrichment: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(async () => ({})),
+    },
+  },
+}));
 import { getRadarrMovie } from "@/inventory/radarr-provider";
 import { fetchMovieSearchForRssSync } from "@/protocol/newznab/mediathek";
 import { clearMetadataCaches } from "@/lib/cache";

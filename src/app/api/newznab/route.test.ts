@@ -278,7 +278,9 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       source.url_video,
       release.title,
       "radarr",
-      mediaExpectations
+      mediaExpectations,
+      undefined,
+      undefined
     );
   });
 });
@@ -451,7 +453,9 @@ describe("Newznab indexer validation", () => {
       source.url_video,
       release.title,
       "sonarr",
-      mediaExpectations
+      mediaExpectations,
+      undefined,
+      undefined
     );
   });
 
@@ -529,7 +533,9 @@ describe("Newznab indexer validation", () => {
         source.url_video,
         title,
         "sonarr",
-        mediaExpectations
+        mediaExpectations,
+        undefined,
+        undefined
       );
     }
     expect(rssItems[0].title).toContain("S2026E12");

@@ -381,16 +381,14 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     const { title: parsedTitle, url, mediaExpectations } = parsed;
     const finalTitle = nzbName?.trim() ? nzbName.trim() : parsedTitle;
     const { priority, pause } = normalizeSabPriority(rawPriority);
-    const hasCustomOptions = priority !== 0 || pause;
-
-    // Preserve exact argument signature for default priority=0 / non-paused calls (unit test compatibility).
-    const queueItem = hasCustomOptions
-      ? await addToQueue(url, finalTitle, cat, mediaExpectations, key, { priority, paused: pause })
-      : key !== undefined
-        ? await addToQueue(url, finalTitle, cat, mediaExpectations, key)
-        : mediaExpectations === undefined
-          ? await addToQueue(url, finalTitle, cat)
-          : await addToQueue(url, finalTitle, cat, mediaExpectations);
+    const queueItem = await addToQueue(
+      url,
+      finalTitle,
+      cat,
+      mediaExpectations,
+      key,
+      priority !== 0 || pause ? { priority, paused: pause } : undefined
+    );
 
     recordActivity({
       category: "download",

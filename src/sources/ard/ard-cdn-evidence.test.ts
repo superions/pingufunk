@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    sourceEnrichment: {
+      findUnique: vi.fn(async () => null),
+      findMany: vi.fn(async () => []),
+      upsert: vi.fn(async () => ({})),
+    },
+  },
+}));
 import type { ApiResultItem } from "@/types";
 import { sourceAvailabilityState } from "@/lib/content-dates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";

@@ -1,11 +1,35 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { InvalidDownloadInputError } from "@/lib/download-paths";
-import { encodeReleaseToken } from "@/protocol/nzb-release";
+import { ENQUEUE_KEY_HEADER } from "@/lib/enqueue-key";
+import { encodeReleaseToken, generateFakeNzb } from "@/protocol/nzb-release";
 import { isMutatingSabGet, parseSabIdList, resolveInternalAddUrl } from "./sab-request-parsers";
+
+const { addToQueueMock } = vi.hoisted(() => ({
+  addToQueueMock: vi.fn(async () => ({ id: "sab-job-1" })),
+}));
+
+vi.mock("@/lib/settings", () => ({
+  getSetting: vi.fn(async () => null),
+  getCredentialSetting: vi.fn(async () => null),
+}));
+
+vi.mock("@/downloads/download", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/downloads/download")>();
+  return {
+    ...actual,
+    addToQueue: addToQueueMock,
+  };
+});
+
 import { GET, POST } from "./sab-api";
 
 describe("protocol/sab-request-parsers & sab-api contracts", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -115,5 +139,57 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
       new NextRequest("http://localhost:3000/api?mode=addfile", { method: "POST" })
     );
     expect(maintPostRes.status).toBe(503);
+  });
+
+  it("forwards priority, paused, enqueue key and mediaExpectations cleanly to addToQueue (P4.2)", async () => {
+    const expectations = {
+      schema: "job_spec_v1" as const,
+      transport: "mp4" as const,
+      audioLanguage: "de" as const,
+    };
+    const nzb = generateFakeNzb({
+      title: "Tatort.S2026E01.1080p.WEB.h264-MED",
+      url: "https://cdn.ardmediathek.de/video/tatort.mp4",
+      mediaExpectations: expectations,
+    });
+    const enqueueKey = `22222222-2222-4222-8222-222222222222:${Date.now()}`;
+
+    const highPriRes = await POST(
+      new NextRequest("http://localhost:3000/api?mode=addfile&cat=sonarr&priority=1", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          [ENQUEUE_KEY_HEADER]: enqueueKey,
+        },
+        body: nzb,
+      })
+    );
+    expect(highPriRes.status).toBe(200);
+    expect(addToQueueMock).toHaveBeenLastCalledWith(
+      "https://cdn.ardmediathek.de/video/tatort.mp4",
+      "Tatort.S2026E01.1080p.WEB.h264-MED",
+      "sonarr",
+      expectations,
+      enqueueKey,
+      { priority: 1, paused: false }
+    );
+
+    const pausedRes = await POST(
+      new NextRequest("http://localhost:3000/api?mode=addfile&cat=sonarr&priority=-2", {
+        method: "POST",
+        headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+        body: nzb,
+      })
+    );
+    expect(pausedRes.status).toBe(200);
+    expect(addToQueueMock).toHaveBeenLastCalledWith(
+      "https://cdn.ardmediathek.de/video/tatort.mp4",
+      "Tatort.S2026E01.1080p.WEB.h264-MED",
+      "sonarr",
+      expectations,
+      undefined,
+      { priority: 0, paused: true }
+    );
   });
 });
