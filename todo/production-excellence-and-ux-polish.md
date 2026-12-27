@@ -1,9 +1,11 @@
 # Pingufunk: Produktions-Härtung, PostgreSQL-Effizienz & UX-Feinschliff (Phasen-TODOs)
 
-> **Status: AKTIV**
+> **Status: ABGESCHLOSSEN** (2026-12-27 — alle 23 Pakete `P1.1`–`P4.6`
+> umgesetzt, lokal inkl. Desktop-Visual-QA verifiziert und auf `origin/main`
+> gepusht; Gate G1 freigegeben, Gate G2 `schedule:`-Cron zurückgestellt).
 > Nachfolgevertrag nach dem abgeschlossenen Vertrag
 > `todo/engineering-and-docs-excellence.md` (`Status: ABGESCHLOSSEN`; alle
-> sieben Vorgängerverträge unter `todo/` sind abgeschlossen).
+> acht Vorgängerverträge unter `todo/` sind abgeschlossen).
 
 Dieses Dokument ist der codeverankerte, phasenweise ausführbare Vertrag aus dem
 18-Stunden-PostgreSQL-Referenzbetriebsaudit sowie drei unabhängigen
@@ -1297,7 +1299,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite ci.workflows --suite matrix.self-check --strict`,
       `./scripts/pf test --tier fast --tier contract --strict`.
 
-- [ ] **P4.6 — Dokumentations-Synchronisation, Gesamtabnahme & Vertragsabschluss**
+- [x] **P4.6 — Dokumentations-Synchronisation, Gesamtabnahme & Vertragsabschluss**
   - **Abhängigkeit:** alle Pakete `P1.1`–`P4.5`.
   - **Zielowner & Dateien/Symbole:**
     - `docs/operations/{configuration,database,deployment,reverse-proxy,troubleshooting}.md`,

@@ -7,7 +7,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 2. **Serverseitige Secrets** (13 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
-3. **Produkteinstellungen in der Datenbank** (44 validierte Keys in
+3. **Produkteinstellungen in der Datenbank** (43 validierte Keys in
    `src/lib/settings-schema.ts`) — pflegbar über `/settings` sowie exportier-
    und importierbar über das geheimnisfreie Backup (`GET /api/settings/export`).
 

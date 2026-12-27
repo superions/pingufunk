@@ -80,11 +80,13 @@ flowchart TD
 
 ### Schichten-Kapselung
 
-- Private Sendermodul-Ordner (`src/sources/{ard,zdf,arte,srf,orf,youtube,generic}/*`)
-  dürfen außerhalb von `src/sources/**` niemals direkt importiert werden — der
-  einzige Einstieg ist `src/sources/registry.ts` (samt `enrichment-store.ts`,
+- Alle Unterverzeichnisse unter `src/sources/*/` (derzeit die 7 privaten
+  Sendermodul-Ordner `ard`, `zdf`, `arte`, `srf`, `orf`, `youtube`, `generic`,
+  dynamisch erkannt durch `architecture.guard`) dürfen außerhalb von
+  `src/sources/**` niemals direkt importiert werden — der einzige Einstieg
+  sind `src/sources/registry.ts` und die Top-Level-Fassaden (`enrichment-store.ts`,
   `enrichment-renditions.ts`, `facts-hydration.ts`, `batch-enrichment.ts`,
-  `canary.ts`, `types.ts`).
+  `hls-audio-classify.ts`, `canary.ts`, `types.ts`).
 - Client-sichere Shared-Module (`src/lib/{env,errors,api-client,settings-schema,notification-format-meta}.ts`,
   `src/sources/types.ts`) enthalten strikt **0** Node-Builtins, Server-Logger
   oder Dateisystem-Imports.

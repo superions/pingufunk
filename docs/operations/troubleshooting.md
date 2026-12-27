@@ -61,10 +61,9 @@ Fehler-Playbooks für häufige Störungen zusammen.
   1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` gesetzt und ohne
      eingebettete Zugangsdaten formuliert ist (Proxy-URLs mit `user:pass@`
      werden aus Sicherheitsgründen abgelehnt).
-  2. Verbindung per `POST /api/proxy-test` (z. B. via `curl` oder
-     Browser-DevTools; in `/settings` existiert kein eigener Proxy-Test-Button)
-     prüfen — arbeitet rein lesend und läuft auch im Wartungsmodus
-     (`PINGUFUNK_WRITES_ENABLED=0`).
+  2. Verbindung direkt in `/settings` → _Allgemein_ über **Proxy testen**
+     (oder per `POST /api/proxy-test`) prüfen — arbeitet rein lesend und läuft
+     auch im Wartungsmodus (`PINGUFUNK_WRITES_ENABLED=0`).
 - **Behebung:** Geeigneten geographisch passenden Proxy ohne eingebettete
   URL-Credentials über `PINGUFUNK_STREAMING_PROXY_URL_FILE` bereitstellen;
   anschließend betroffenen Sender-Cache unter `/settings` → _Cache_ leeren.
