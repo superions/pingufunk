@@ -1097,8 +1097,8 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         // P2.2: Unchanged rows keep original catalogueUpdatedAt and execute as HOT updates,
         // changed rows update both content and catalogueUpdatedAt, missing rows are purged.
         const readHotUpdates = async (): Promise<number> => {
-          await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()");
-          await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()");
+          await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()::text");
+          await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()::text");
           const [stat] = await prisma.$queryRaw<Array<{ hot: bigint }>>`
             SELECT COALESCE(n_tup_hot_upd, 0)::bigint AS hot
             FROM pg_stat_user_tables
@@ -1157,7 +1157,11 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
           },
         ]);
 
-        const hotAfter = await readHotUpdates();
+        let hotAfter = await readHotUpdates();
+        for (let attempt = 0; attempt < 25 && hotAfter <= hotBefore; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          hotAfter = await readHotUpdates();
+        }
         expect(hotAfter).toBeGreaterThan(hotBefore);
 
         const persistedRows = await prisma.$queryRaw<

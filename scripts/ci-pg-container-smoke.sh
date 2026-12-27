@@ -164,7 +164,7 @@ const pgIndexCheck = run([
   "-d",
   "pingufunk_smoke",
   "-Atc",
-  `SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'CatalogueItem' AND indexname IN ('CatalogueItem_url_video_hd_md5_idx', 'CatalogueItem_url_video_md5_idx', 'CatalogueItem_url_video_low_md5_idx')`,
+  `SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'CatalogueItem' AND indexname IN ('CatalogueItem_urlVideoHd_md5_idx', 'CatalogueItem_urlVideo_md5_idx', 'CatalogueItem_urlVideoLow_md5_idx')`,
 ]).trim();
 if (pgIndexCheck !== "3") {
   throw new Error(`Expected 3 compact md5 CatalogueItem indexes, found ${pgIndexCheck}`);
