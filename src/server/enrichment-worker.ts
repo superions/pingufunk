@@ -14,6 +14,7 @@ import { getCatalogueStore } from "@/catalogue/store";
 import type { CatalogueStore } from "@/catalogue/types";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { computeInventoryAvailability } from "@/orchestration/availability";
+import { primaryItemUrl } from "@/sources/enrichment-renditions";
 import {
   getStoredEnrichments,
   isInNegativeCooldown,
@@ -105,10 +106,6 @@ function getWorkerState(): EnrichmentWorkerRuntimeState {
   }));
 }
 
-function primaryUrl(item: ApiResultItem): string {
-  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
-}
-
 function hasEnrichedFacts(item: ApiResultItem, variants: ApiResultItem[] | undefined): boolean {
   return Boolean(
     variants?.some(
@@ -194,7 +191,7 @@ export function enqueueDemandEnrichment(items: ApiResultItem[]): number {
   let queued = 0;
   for (const item of items) {
     if (state.demandQueue.size >= MAX_DEMAND_QUEUE) break;
-    const url = primaryUrl(item);
+    const url = primaryItemUrl(item);
     if (!url) continue;
     const hash = urlIdentityHash(url);
     if (state.demandQueue.has(hash) || isInNegativeCooldown(hash)) continue;
@@ -218,12 +215,12 @@ export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
     try {
       const batch = [...state.demandQueue.values()].slice(0, MAX_DEMAND_BATCH_SIZE);
       for (const item of batch) {
-        const url = primaryUrl(item);
+        const url = primaryItemUrl(item);
         if (url) state.demandQueue.delete(urlIdentityHash(url));
       }
-      const stored = await getStoredEnrichments(batch.map(primaryUrl).filter(Boolean));
+      const stored = await getStoredEnrichments(batch.map(primaryItemUrl).filter(Boolean));
       const pending = batch.filter((item) => {
-        const url = primaryUrl(item);
+        const url = primaryItemUrl(item);
         if (!url) return false;
         const row = stored.get(urlIdentityHash(url));
         return !isStoredEnrichmentSettled(item, row, url);

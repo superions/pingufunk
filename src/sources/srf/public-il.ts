@@ -8,11 +8,11 @@ import { stableUrlIdentity } from "@/lib/language-editions";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
-import type {
-  SourceAudioKind,
-  SourceAudioTrack,
-  SourceSubtitleFormat,
-  SourceSubtitleTrack,
+import {
+  inferDirectSubtitleFormat,
+  type SourceAudioKind,
+  type SourceAudioTrack,
+  type SourceSubtitleTrack,
 } from "../types";
 
 const PUBLIC_IL_BASE_URL = "https://il.srgssr.ch/integrationlayer/2.0";
@@ -216,18 +216,6 @@ function normalizeSrfIso2(raw: string | null | undefined): string | null {
   return normalizeLanguageIso639_2(cleaned) ?? null;
 }
 
-function inferDirectSubtitleFormat(
-  format: string | null | undefined,
-  url: string
-): SourceSubtitleFormat {
-  const f = (format ?? "").trim().toLowerCase();
-  const u = url.toLowerCase();
-  if (f.includes("vtt") || u.includes(".vtt")) return "vtt";
-  if (f.includes("ttml") || u.includes("ttml")) return "ttml";
-  if (f.includes("srt") || u.includes(".srt")) return "srt";
-  return "xml";
-}
-
 function isHohHint(value: string | null | undefined): boolean {
   if (!value) return false;
   return /hoh|sdh|hearing[-_\s]?impaired|h[öo]rgesch[äa]digt|closed[-_\s]?captions/i.test(value);
@@ -251,7 +239,7 @@ export function extractDirectSubtitles(
     tracks.push({
       url: entry.url,
       language,
-      format: inferDirectSubtitleFormat(entry.format, entry.url),
+      format: inferDirectSubtitleFormat(entry.url, entry.format),
       ...(hearingImpaired ? { hearingImpaired: true } : {}),
     });
   }
@@ -263,7 +251,7 @@ export function extractDirectSubtitles(
       tracks.push({
         url: fallbackUrl,
         language: "deu",
-        format: inferDirectSubtitleFormat(null, fallbackUrl),
+        format: inferDirectSubtitleFormat(fallbackUrl),
       });
     }
   }

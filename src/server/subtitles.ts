@@ -12,7 +12,11 @@ import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
 import { convertSubtitleToSrt, MAX_SUBTITLE_BYTES } from "@/lib/subtitle-convert";
 import { getStoredEnrichment } from "@/sources/enrichment-store";
-import type { SourceSubtitleFormat, SourceSubtitleTrack } from "@/sources/types";
+import {
+  inferDirectSubtitleFormat,
+  type SourceSubtitleFormat,
+  type SourceSubtitleTrack,
+} from "@/sources/types";
 import type { StagedSubtitleTrack } from "@/types/provider";
 
 export type { StagedSubtitleTrack };
@@ -71,14 +75,6 @@ function parseStoredSubtitleTracks(extraJson: string | null): SourceSubtitleTrac
   }
 }
 
-function inferFormatFromUrl(url: string): "vtt" | "ttml" | "xml" | "srt" {
-  const lower = url.toLowerCase();
-  if (lower.includes(".vtt")) return "vtt";
-  if (lower.includes(".srt")) return "srt";
-  if (lower.includes("ttml")) return "ttml";
-  return "xml";
-}
-
 /**
  * Resolve subtitle candidates at download time from local `SourceEnrichment` with
  * fallback to `CatalogueStore.urlSubtitle` — zero release-token bloat.
@@ -109,7 +105,7 @@ async function resolveSubtitleCandidates(
       candidates.push({
         url: catalogueSubtitle,
         language: "deu",
-        format: inferFormatFromUrl(catalogueSubtitle),
+        format: inferDirectSubtitleFormat(catalogueSubtitle),
       });
     }
   } catch {

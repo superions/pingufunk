@@ -3,11 +3,11 @@ import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
 import {
   DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  inferDirectSubtitleFormat,
   type ResolvedStream,
   type SourceEnrichmentContext,
   type SourceFacts,
   type SourceModule,
-  type SourceSubtitleFormat,
   type SourceSubtitleTrack,
 } from "../types";
 import { mediaSourceIdentity } from "../enrichment-store";
@@ -59,14 +59,6 @@ function isSafeDirectSubtitleUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-function inferDirectSubtitleFormat(url: string): SourceSubtitleFormat {
-  const lower = url.toLowerCase();
-  if (lower.includes(".vtt")) return "vtt";
-  if (lower.includes(".srt")) return "srt";
-  if (lower.includes(".ttml") || lower.includes("ttml")) return "ttml";
-  return "xml";
 }
 
 function extractDirectArteSubtitle(

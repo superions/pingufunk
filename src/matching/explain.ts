@@ -4,11 +4,10 @@ import { configuredSetting } from "@/lib/settings-schema";
 import { getCatalogueStore } from "@/catalogue/store";
 import { catalogueEntryToApiItem, type CatalogueStore } from "@/catalogue/types";
 import { getStoredEnrichments } from "@/sources/enrichment-store";
-import { hydrateMultiSlotItemFromStore } from "@/sources/enrichment-renditions";
+import { hydrateMultiSlotItemFromStore, primaryItemUrl } from "@/sources/enrichment-renditions";
 import {
   missingExplainResult,
   parseJsonStringArray,
-  primaryUrl,
   type MatchExplainRequest,
   type MatchExplainResult,
   type StoredEnrichmentLike,
@@ -37,7 +36,7 @@ async function fetchHydratedCatalogueCandidates(
     });
     for (const entry of entries) rawItems.push(catalogueEntryToApiItem(entry));
   }
-  const deduped = [...new Map(rawItems.map((item) => [primaryUrl(item), item])).values()];
+  const deduped = [...new Map(rawItems.map((item) => [primaryItemUrl(item), item])).values()];
   const allUrls = [
     ...new Set(
       deduped.flatMap((item) =>

@@ -1175,7 +1175,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P4.3 — Deduplizierung Teil A: Quellen- & Medien-Helfer (`hls-audio-classify`, `inferDirectSubtitleFormat`, `primaryItemUrl`)**
+- [x] **P4.3 — Deduplizierung Teil A: Quellen- & Medien-Helfer (`hls-audio-classify`, `inferDirectSubtitleFormat`, `primaryItemUrl`)**
   - **Abhängigkeit:** `P1.2, P2.4, P2.5, P4.1b, P4.2` (teilt `src/sources/ard/hls.ts`, `src/sources/zdf/hls.ts`, `src/sources/arte/index.ts`, `src/server/subtitles.ts`, `src/server/enrichment-worker.ts`, `src/orchestration/availability*.ts`).
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/hls-audio-classify.ts` (neu: gemeinsamer, auf `src/lib/languages.ts` gestützter HLS-Audio-Track-Klassifizierer für `src/sources/ard/hls.ts` und `src/sources/zdf/hls.ts`) + `src/sources/hls-audio-classify.test.ts` (neu — in `test-matrix/domains/catalogue-sources.json` unter `sources.unit` registrieren!),

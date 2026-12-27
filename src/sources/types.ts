@@ -80,6 +80,26 @@ export function isSourceModuleId(value: string): value is SourceModuleId {
   return (SOURCE_MODULE_IDS as readonly string[]).includes(value);
 }
 
+/**
+ * Infer a direct downloadable subtitle format from its URL and optional broadcaster
+ * format/kind hint (`webvtt`, `ebutt`, `ttml`, `srt`). Never returns `"hls"`.
+ */
+export function inferDirectSubtitleFormat(
+  url: string,
+  formatHint?: string | null
+): Exclude<SourceSubtitleFormat, "hls"> {
+  const hint = (formatHint ?? "").trim().toLowerCase();
+  if (hint.includes("vtt")) return "vtt";
+  if (hint.includes("ebutt") || hint.includes("ttml")) return "ttml";
+  if (hint.includes("srt")) return "srt";
+
+  const lowerUrl = url.toLowerCase();
+  if (lowerUrl.includes(".vtt")) return "vtt";
+  if (lowerUrl.includes(".srt")) return "srt";
+  if (lowerUrl.includes("ttml")) return "ttml";
+  return "xml";
+}
+
 interface SourceDimension {
   url: string;
   width: number;

@@ -9,6 +9,7 @@ import type {
 } from "@/inventory/types";
 import { boundYoutubeItems } from "@/orchestration/youtube/bindings";
 import { readYoutubeCatalogueIndex } from "@/orchestration/youtube/registry-store";
+import { primaryItemUrl } from "@/sources/enrichment-renditions";
 import {
   getStoredEnrichments,
   isInNegativeCooldown,
@@ -18,10 +19,6 @@ import { isStoredEnrichmentSettled } from "@/sources/facts-hydration";
 import type { ApiResultItem } from "@/types";
 
 export const MAX_WANTED_YOUTUBE_CANDIDATES_PER_RUN = 12;
-
-function primaryUrl(item: ApiResultItem): string {
-  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
-}
 
 const RECENCY_LOOKAHEAD_MS = 7 * 86_400_000;
 
@@ -65,7 +62,7 @@ async function collectUnsettledCatalogueCandidates(
     });
     for (const entry of entries) {
       const apiItem = catalogueEntryToApiItem(entry);
-      const url = primaryUrl(apiItem);
+      const url = primaryItemUrl(apiItem);
       if (!url) continue;
       const hash = urlIdentityHash(url);
       if (seenHashes.has(hash)) continue;

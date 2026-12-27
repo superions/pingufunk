@@ -7,11 +7,11 @@ import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
-import type {
-  SourceAudioKind,
-  SourceAudioTrack,
-  SourceSubtitleFormat,
-  SourceSubtitleTrack,
+import {
+  inferDirectSubtitleFormat,
+  type SourceAudioKind,
+  type SourceAudioTrack,
+  type SourceSubtitleTrack,
 } from "../types";
 
 export const MAX_ORF_HTML_BYTES = 2 * 1024 * 1024;
@@ -83,14 +83,6 @@ function normalizeIso2(raw: string | null | undefined): string | null {
   const cleaned = raw.trim().toLowerCase();
   if (!cleaned || cleaned === "und" || cleaned === "mul" || cleaned === "zxx") return null;
   return normalizeLanguageIso639_2(cleaned) ?? null;
-}
-
-function inferDirectSubtitleFormat(url: string): SourceSubtitleFormat {
-  const lower = url.toLowerCase();
-  if (lower.includes(".vtt")) return "vtt";
-  if (lower.includes(".srt")) return "srt";
-  if (lower.includes(".ttml") || lower.includes("ttml")) return "ttml";
-  return "xml";
 }
 
 function isHohHint(value: string | null | undefined): boolean {

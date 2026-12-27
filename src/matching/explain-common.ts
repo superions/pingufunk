@@ -69,10 +69,6 @@ export interface StoredEnrichmentLike {
   availableUntil: Date | null;
 }
 
-export function primaryUrl(item: ApiResultItem): string {
-  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
-}
-
 export function parseJsonStringArray(raw: string | null | undefined): string[] {
   if (!raw) return [];
   try {

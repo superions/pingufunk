@@ -6,6 +6,7 @@ import {
   normalizeCatalogueText,
   type CatalogueStore,
 } from "@/catalogue/types";
+import { primaryItemUrl } from "@/sources/enrichment-renditions";
 import { getStoredEnrichments } from "@/sources/enrichment-store";
 import { youtubeSearchAdapter } from "@/orchestration/youtube/search";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
@@ -16,7 +17,6 @@ import {
   EXPIRING_SOON_DAYS,
   isWithinDays,
   loadBatchedSeriesAvailabilityContext,
-  primaryItemUrl,
   type SourceAvailabilityBadge,
 } from "./availability-context";
 import {

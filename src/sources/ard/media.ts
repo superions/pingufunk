@@ -1,12 +1,13 @@
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { stableUrlIdentity } from "@/lib/language-editions";
-import {
-  lookupLanguage,
-  normalizeLanguageIso639_1,
-  normalizeLanguageIso639_2,
-} from "@/lib/languages";
+import { lookupLanguage, normalizeLanguageIso639_1 } from "@/lib/languages";
 import type { ApiResultItem } from "@/types";
-import type { SourceAudioTrack, SourceSubtitleFormat, SourceSubtitleTrack } from "../types";
+import { normalizeTrackLang2 } from "../hls-audio-classify";
+import {
+  inferDirectSubtitleFormat,
+  type SourceAudioTrack,
+  type SourceSubtitleTrack,
+} from "../types";
 
 export interface ArdMediaLike {
   url: string;
@@ -76,13 +77,6 @@ export function normalizeArdLanguage(value: string | null | undefined): string |
   }
   const iso1 = normalizeLanguageIso639_1(value.trim());
   return iso1 && iso1 !== "und" && iso1 !== "multi" ? iso1 : null;
-}
-
-export function normalizeTrackLang2(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned || cleaned === "und" || cleaned === "mul" || cleaned === "zxx") return null;
-  return normalizeLanguageIso639_2(cleaned) ?? null;
 }
 
 function validDimension(width: unknown, height: unknown): { width: number; height: number } | null {
@@ -234,22 +228,8 @@ export function ardDimensions(media: ArdMediaLike[], url: string) {
   return dims[0];
 }
 
-export function inferSubtitleFormat(
-  kind: string | null | undefined,
-  url: string
-): SourceSubtitleFormat {
-  const lowerKind = (kind ?? "").trim().toLowerCase();
-  const lowerUrl = url.toLowerCase();
-  if (lowerKind.includes("vtt") || lowerUrl.includes(".vtt")) return "vtt";
-  if (lowerKind.includes("ebutt") || lowerKind.includes("ttml") || lowerUrl.includes("ttml")) {
-    return "ttml";
-  }
-  if (lowerKind.includes("srt") || lowerUrl.includes(".srt")) return "srt";
-  return "xml";
-}
-
 function subtitleSourcePriority(kind: string | null | undefined, url: string): number {
-  const format = inferSubtitleFormat(kind, url);
+  const format = inferDirectSubtitleFormat(url, kind);
   const lowerKind = (kind ?? "").trim().toLowerCase();
   if (lowerKind === "webvtt" || format === "vtt") return 0;
   if (lowerKind === "ebutt" || format === "ttml") return 1;
@@ -283,7 +263,7 @@ export function extractArdSubtitles(entries: ArdRawSubtitleEntry[]): SourceSubti
     seen.add(key);
 
     const language = normalizeTrackLang2(entry.languageCode) ?? "deu";
-    const format = inferSubtitleFormat(chosen.kind ?? entry.kind, chosen.url);
+    const format = inferDirectSubtitleFormat(chosen.url, chosen.kind ?? entry.kind);
     const hearingImpaired = isHearingImpairedKind(entry.kind) || isHearingImpairedKind(chosen.kind);
 
     output.push({
@@ -300,7 +280,7 @@ export function extractArdSubtitles(entries: ArdRawSubtitleEntry[]): SourceSubti
 export function fallbackArdCatalogueSubtitle(item: ApiResultItem): SourceSubtitleTrack[] {
   const url = item.url_subtitle?.trim();
   if (!url || !isSafeArdHttpsUrl(url) || isArdHlsUrl(url)) return [];
-  return [{ url, language: "deu", format: inferSubtitleFormat(null, url) }];
+  return [{ url, language: "deu", format: inferDirectSubtitleFormat(url) }];
 }
 
 export function mergeArdSubtitleTracks(

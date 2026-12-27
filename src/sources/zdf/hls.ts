@@ -3,92 +3,16 @@ import { assertPublicHostnameResolves } from "@/lib/ip-safety";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
-import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import { getStreamHeight } from "@/lib/stream-url";
-import type { SourceAudioKind, SourceAudioTrack, SourceSubtitleTrack } from "../types";
+import {
+  classifyHlsAudioTrack,
+  inferLanguageFromName,
+  normalizeTrackLang2,
+  type ClassifiedHlsAudio,
+} from "../hls-audio-classify";
+import type { SourceAudioTrack, SourceSubtitleTrack } from "../types";
 import type { ZdfHlsResolution } from "./types";
 import { isZdfHlsUrl } from "./urls";
-
-interface ClassifiedHlsAudio {
-  track: HlsMediaTrack;
-  language: string | null;
-  languageIso2: string | null;
-  kind: SourceAudioKind;
-  originalVersion: boolean;
-  audioDescription: boolean;
-  signLanguage: boolean;
-  clearSpeech: boolean;
-}
-
-function normalizeTrackLang1(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned || cleaned === "und" || cleaned === "unknown" || cleaned === "zxx") return null;
-  const iso1 = normalizeLanguageIso639_1(cleaned);
-  return iso1 && iso1 !== "und" && iso1 !== "multi" ? iso1 : null;
-}
-
-function normalizeTrackLang2(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const cleaned = raw.trim().toLowerCase();
-  if (!cleaned || cleaned === "und" || cleaned === "unknown" || cleaned === "zxx") return null;
-  return normalizeLanguageIso639_2(cleaned) ?? null;
-}
-
-/** Infer language from ZDF/3sat track names such as "Originalton (Englisch)" or "Deutsch". */
-function inferLanguageFromName(name: string): string | null {
-  const lower = name.toLowerCase();
-  if (/\b(?:deutsch|german)\b/.test(lower)) return "de";
-  if (/\b(?:englisch|english)\b/.test(lower)) return "en";
-  if (/\b(?:franz[öo]sisch|french|fran[çc]ais)\b/.test(lower)) return "fr";
-  if (/\b(?:spanisch|spanish|espa[ñn]ol)\b/.test(lower)) return "es";
-  if (/\b(?:italienisch|italian|italiano)\b/.test(lower)) return "it";
-  if (/\b(?:d[äa]nisch|danish)\b/.test(lower)) return "da";
-  if (/\b(?:schwedisch|swedish)\b/.test(lower)) return "sv";
-  if (/\b(?:norwegisch|norwegian)\b/.test(lower)) return "no";
-  if (/\b(?:niederl[äa]ndisch|dutch)\b/.test(lower)) return "nl";
-  if (/\b(?:polnisch|polish)\b/.test(lower)) return "pl";
-  return null;
-}
-
-function classifyHlsAudioTrack(track: HlsMediaTrack): ClassifiedHlsAudio {
-  const combined = `${track.name} ${track.characteristics.join(" ")} ${track.uri ?? ""}`;
-  const audioDescription =
-    track.describesVideo ||
-    /\b(?:audiodeskription|h[öo]rfilm|h[öo]rfassung)\b|(?:^|[._-])ad(?:[._-]|$)/i.test(combined);
-  const signLanguage =
-    /\b(?:geb[äa]rdensprache|gebaerdensprache)\b|(?:^|[._-])dgs(?:[._-]|$)/i.test(combined);
-  const clearSpeech =
-    track.enhancesSpeech || /\b(?:klare\s+sprache|clear\s*speech)\b/i.test(combined);
-
-  const declaredLang = normalizeTrackLang1(track.language);
-  const nameLang = inferLanguageFromName(track.name);
-  const language = declaredLang ?? nameLang;
-  const languageIso2 = normalizeTrackLang2(language ?? track.language);
-
-  const hasOvName = /\b(?:originalton|originalfassung|originalversion|ov|omu)\b/i.test(track.name);
-  const isGerman = isGermanLanguageCode(language);
-  // German standard audio is never marked OV; foreign or explicitly tagged non-German audio is OV.
-  const originalVersion =
-    !audioDescription && !signLanguage && !isGerman && (hasOvName || language !== null);
-
-  let kind: SourceAudioKind = "standard";
-  if (audioDescription) kind = "audio-description";
-  else if (signLanguage) kind = "sign-language";
-  else if (clearSpeech) kind = "clear-speech";
-  else if (originalVersion) kind = "original";
-
-  return {
-    track,
-    language,
-    languageIso2,
-    kind,
-    originalVersion,
-    audioDescription,
-    signLanguage,
-    clearSpeech,
-  };
-}
 
 function toSubtitleTracks(tracks: HlsMediaTrack[]): SourceSubtitleTrack[] {
   const output: SourceSubtitleTrack[] = [];

@@ -4,6 +4,7 @@ import { readBundledLocalShow } from "@/metadata/shows-catalogue";
 import { ensureRulesetsLoaded } from "@/matching/rulesets";
 import { buildSeasonConsistentRuntimes } from "@/matching/series-episode-match";
 import { verifiedRuleTopics } from "@/matching/tv-search-terms";
+import { primaryItemUrl } from "@/sources/enrichment-renditions";
 import { getStoredEnrichments, urlIdentityHash } from "@/sources/enrichment-store";
 import { isSourceModuleId, SOURCE_MODULE_DISPLAY_NAMES } from "@/sources/types";
 import type { ApiResultItem } from "@/types";
@@ -27,10 +28,6 @@ export interface BatchedSeriesAvailabilityContext {
   seasonRuntimesBySeries: Map<number, Map<number, number>>;
   extraAliasesBySeries: Map<number, string[]>;
   ruleTopicsBySeries: Map<number, string[]>;
-}
-
-export function primaryItemUrl(item: ApiResultItem): string {
-  return item.url_video_hd || item.url_video || item.url_video_low || item.url_website || "";
 }
 
 function sourceDisplayName(channel: string, sourceModule?: string): string {
