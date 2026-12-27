@@ -4,7 +4,9 @@ import { NextRequest } from "next/server";
 import type { ApiResultItem, TvdbData, Ruleset } from "@/types";
 import { MatchingStrategy } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
+import { arteSource } from "./index";
 
 const fixtures = vi.hoisted(() => ({ shows: new Map<number, TvdbData>(), rules: [] as Ruleset[] }));
 vi.mock("@/lib/settings", () => ({
@@ -111,6 +113,7 @@ beforeEach(() => {
   }
 });
 afterEach(() => {
+  setHostLookupImplementationForTests(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -168,5 +171,76 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
     );
     expect(xml).toContain('total="1"');
     expect(xml).toContain("Nordfall.S01E01.First.episode.GERMAN.");
+  });
+
+  it("populates availableUntil from ARTE Player v2 on HLS items and preserves HLS facts when Player v2 fails (P2.5)", async () => {
+    setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+    const hlsUrl = "https://arte-hls.example.invalid/hls/123456-001-A.m3u8";
+    const hlsManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://arte-hls.example.invalid/audio-de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,AUDIO="aud"
+https://arte-hls.example.invalid/video-1080.m3u8
+`;
+    const hlsItem: ApiResultItem = {
+      channel: "ARTE.DE",
+      topic: "Dokumentation",
+      title: "Nordsee",
+      description: "",
+      filmlisteTimestamp: 1_760_000_000,
+      duration: 2700,
+      size: 0,
+      url_website: "https://www.arte.tv/de/videos/123456-001-A/nordsee/",
+      url_video: hlsUrl,
+      url_video_hd: "",
+      url_video_low: "",
+    };
+
+    // 1. Healthy Player v2 rights -> populates availableUntil and sourceAvailability alongside HLS facts.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const target = String(input);
+        if (target === hlsUrl) return new Response(hlsManifest, { status: 200 });
+        if (target === "https://api.arte.tv/api/player/v2/config/de/123456-001-A") {
+          return Response.json(player(fixtures.shows.get(42)!, "123456-001-A"));
+        }
+        throw new Error(`Unexpected URL: ${target}`);
+      })
+    );
+    const enriched = await arteSource.enrich(hlsItem, { budget: new HttpRequestBudget(6, 5_000) });
+    expect(enriched).toMatchObject({
+      sourceModule: "arte",
+      audioLanguage: "de",
+      width: 1920,
+      height: 1080,
+      status: "ok",
+    });
+    expect(enriched?.availableUntil?.toISOString()).toBe("2099-01-01T00:00:00.000Z");
+    expect(enriched?.sourceAvailability).toMatchObject({
+      state: "declared_rights",
+      provenance: "arte_player",
+    });
+
+    // 2. Player v2 HTTP 500 -> error-isolated, all verified HLS facts remain intact.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const target = String(input);
+        if (target === hlsUrl) return new Response(hlsManifest, { status: 200 });
+        if (target === "https://api.arte.tv/api/player/v2/config/de/123456-001-A") {
+          return new Response("upstream error", { status: 500 });
+        }
+        throw new Error(`Unexpected URL: ${target}`);
+      })
+    );
+    const degraded = await arteSource.enrich(hlsItem, { budget: new HttpRequestBudget(6, 5_000) });
+    expect(degraded).toMatchObject({
+      sourceModule: "arte",
+      audioLanguage: "de",
+      width: 1920,
+      height: 1080,
+      status: "ok",
+    });
+    expect(degraded?.availableUntil).toBeUndefined();
   });
 });

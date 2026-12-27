@@ -22,7 +22,11 @@ import {
   parseArteVersion,
   resolveArteHls,
 } from "./hls";
-import { artePlayerSchema as playerSchema, resolveArteSeriesEditions } from "./player";
+import {
+  artePlayerSchema as playerSchema,
+  fetchArteRightsAvailability,
+  resolveArteSeriesEditions,
+} from "./player";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { sourceInstant, type SourceAvailability } from "@/lib/content-dates";
@@ -123,6 +127,7 @@ export const arteSource: SourceModule = {
     if (hlsUrl) {
       const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
       const parsed = await inspectArteHls(hlsUrl, budget, ctx.signal);
+      const rights = id ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal) : null;
       const directSubtitles = extractDirectArteSubtitle(item, parsed.hohSubtitleLanguages);
       const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, directSubtitles);
       const extraPayload: Record<string, unknown> = {};
@@ -145,6 +150,8 @@ export const arteSource: SourceModule = {
         width: parsed.width,
         height: parsed.height,
         videoDimensions: [{ url: hlsUrl, width: parsed.width, height: parsed.height }],
+        ...(rights?.availableUntil ? { availableUntil: rights.availableUntil } : {}),
+        ...(rights?.sourceAvailability ? { sourceAvailability: rights.sourceAvailability } : {}),
         ...(id ? { verifiedProviderItemId: { sourceModule: "arte", id } } : {}),
         ...(Object.keys(extraPayload).length > 0
           ? { extraJson: JSON.stringify(extraPayload) }

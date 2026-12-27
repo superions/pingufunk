@@ -298,7 +298,10 @@ export const srfSource: SourceModule = {
     }
 
     if (!(await isSrfEnabled())) return null;
-    const composition = await getMediaComposition(urn);
+    const composition = await getMediaComposition(urn, {
+      requestBudget: budget,
+      signal: ctx.signal,
+    });
     if (!composition) return null;
     const effectiveHeight = ctx.maxHeight ?? getStreamHeight(url);
     const preferredQuality =

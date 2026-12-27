@@ -61,6 +61,60 @@ function extractCoordinates(title: string): string | null {
   return null;
 }
 
+/**
+ * Best-effort ARTE Player v2 rights lookup for HLS items carrying an arte.tv programme ID.
+ * Strictly error-isolated: HTTP errors, schema mismatches, or exhausted budgets return `null`
+ * so already-verified HLS stream facts are never discarded.
+ */
+export async function fetchArteRightsAvailability(
+  id: string,
+  urls: readonly string[],
+  budget: RequestBudgetLike,
+  signal?: AbortSignal
+): Promise<{ availableUntil: Date | null; sourceAvailability: SourceAvailability } | null> {
+  if (signal?.aborted || Date.now() >= budget.deadlineAt) return null;
+  try {
+    const response = await fetchWithRetry(
+      `https://api.arte.tv/api/player/v2/config/de/${id}`,
+      { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) },
+      { requestBudget: budget, maxRetries: 0 }
+    );
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const parsed = playerSchema.safeParse(
+      await readBoundedProviderJson(response, budget.deadlineAt, 1024 * 1024, signal)
+    );
+    if (!parsed.success) return null;
+    const attrs = parsed.data.data.attributes;
+    if (attrs.metadata.providerId !== id) return null;
+    const beginsAt = sourceInstant(attrs.rights?.begin);
+    const endsAt = sourceInstant(attrs.rights?.end);
+    if (
+      (attrs.rights?.begin !== undefined && beginsAt === null) ||
+      (attrs.rights?.end !== undefined && endsAt === null) ||
+      (beginsAt !== null && endsAt !== null && beginsAt > endsAt)
+    ) {
+      return null;
+    }
+    if (beginsAt === null && endsAt === null) return null;
+    return {
+      availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
+      sourceAvailability: {
+        state: "declared_rights",
+        provenance: "arte_player",
+        checkedAt: Date.now() / 1000,
+        beginsAt,
+        endsAt,
+        urls: [...urls],
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Resolve ARTE Player v2 editions for shared-topic series candidates. */
 export async function resolveArteSeriesEditions(
   items: ApiResultItem[],

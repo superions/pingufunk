@@ -298,11 +298,14 @@ https://media.arte-edge.example/video-1080.m3u8
     ])
   );
 
-  // 3b. F1.4: arteSource.enrich & enrichRenditions forward bandwidthBps, subtitleLanguages and direct url_subtitle with 0 extra HTTP requests
+  // 3b. F1.4 + P2.5: arteSource.enrich & enrichRenditions forward bandwidthBps, subtitleLanguages,
+  //     and direct url_subtitle with 0 subtitle fetches (HLS manifest + best-effort Player v2 rights lookup).
   const directVtt = "https://media.arte-edge.example/sub-de.vtt";
-  const fetchHls = vi.fn<typeof globalThis.fetch>(
-    async () => new Response(manifest, { status: 200 })
-  );
+  const fetchHls = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const target = String(input);
+    if (target === master) return new Response(manifest, { status: 200 });
+    return new Response("Not Found", { status: 404 });
+  });
   vi.stubGlobal("fetch", fetchHls);
   const arteHlsItem = makeItem({
     channel: "ARTE.DE",
@@ -315,7 +318,10 @@ https://media.arte-edge.example/video-1080.m3u8
   const hlsRenditions = await arteSource.enrichRenditions!(arteHlsItem, {
     budget: new HttpRequestBudget(4, 5_000),
   });
-  expect(fetchHls).toHaveBeenCalledTimes(1);
+  expect(fetchHls.mock.calls.map(([input]) => String(input))).toEqual([
+    master,
+    "https://api.arte.tv/api/player/v2/config/de/123456-001-A",
+  ]);
   expect(hlsRenditions).toHaveLength(1);
   expect(hlsRenditions![0]).toMatchObject({
     audioLanguage: "de",

@@ -720,7 +720,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host, wegen `enrichment-worker.ts`).
 
-- [ ] **P2.5 — Quellen-Enrichment-Lücken: ARTE-HLS-Ablaufdatum & SRF-`getMediaComposition`-Budget/Signal**
+- [x] **P2.5 — Quellen-Enrichment-Lücken: ARTE-HLS-Ablaufdatum & SRF-`getMediaComposition`-Budget/Signal** _(umgesetzt & lokal verifiziert)_
   - **Abhängigkeit:** keine — parallel zu `P2.1`–`P2.4` startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/arte/index.ts` (`arteSource.enrich`: `availableUntil` via gebundenem Player-v2-Rechte-Lookup auch im HLS-Zweig — dabei 450-LOC-Richtgrenze durch kompakten Helper in `src/sources/arte/player.ts` einhalten!),

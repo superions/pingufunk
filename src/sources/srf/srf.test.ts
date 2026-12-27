@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { ApiResultItem } from "@/types";
-import { fetchPublicSrfComposition, isAllowedPublicSrfUrl } from "./client";
+import { fetchPublicSrfComposition, getMediaComposition, isAllowedPublicSrfUrl } from "./client";
 import { isSrfEnabled, searchSrfItems, srfSource, srfUrnFromWebsite } from "./index";
 
 const settingsState: Record<string, string | null> = {
@@ -339,5 +339,45 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
         budget: new HttpRequestBudget(4, 5_000),
       })
     ).toEqual({ videoUrl: HLS_MASTER_URL });
+  });
+
+  it("forwards AbortSignal and exhausted HttpRequestBudget in getMediaComposition without making further HTTP calls (P2.5)", async () => {
+    settingsState["api.srgssr.consumerKey"] = "key";
+    settingsState["api.srgssr.consumerSecret"] = "secret";
+    const fetchSpy = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+      if (init?.signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => reject(new DOMException("Aborted", "AbortError")),
+          { once: true }
+        );
+      });
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+
+    // 1. Pre-aborted signal returns null immediately without calling fetch.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    expect(await getMediaComposition(VALID_URN, { signal: preAborted.signal })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // 2. Exhausted budget returns null without issuing an HTTP attempt.
+    const exhaustedBudget = new HttpRequestBudget(1, 5_000);
+    exhaustedBudget.takeAttempt();
+    expect(await getMediaComposition(VALID_URN, { requestBudget: exhaustedBudget })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // 3. Mid-flight signal abort cancels the pending OAuth/composition fetch cleanly.
+    const liveController = new AbortController();
+    const pending = getMediaComposition(VALID_URN, {
+      requestBudget: new HttpRequestBudget(4, 5_000),
+      signal: liveController.signal,
+    });
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
+    liveController.abort();
+    expect(await pending).toBeNull();
   });
 });

@@ -47,11 +47,20 @@ async function getApiCredentials(): Promise<{
   return { consumerKey, consumerSecret };
 }
 
+export type SrfRequestOptions = RetryOptions & { signal?: AbortSignal };
+
+function buildSrfSignal(signal?: AbortSignal): AbortSignal {
+  return signal
+    ? AbortSignal.any([AbortSignal.timeout(15000), signal])
+    : AbortSignal.timeout(15000);
+}
+
 /**
  * Get OAuth2 access token
  * Uses client credentials grant type
  */
-async function getAccessToken(options: RetryOptions = {}): Promise<string | null> {
+async function getAccessToken(options: SrfRequestOptions = {}): Promise<string | null> {
+  if (options.signal?.aborted) return null;
   const credentials = await getApiCredentials();
   if (!credentials) {
     logger.error("SRG-SSR", "No API credentials configured");
@@ -76,12 +85,13 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
     ).toString("base64");
 
     const deadlineAt = requestDeadline(options);
+    const combinedSignal = buildSrfSignal(options.signal);
     const response = await fetchWithRetry(
       `${API_BASE_URL}/oauth/v1/accesstoken?grant_type=client_credentials`,
       {
         method: "POST",
         redirect: "error",
-        signal: AbortSignal.timeout(15000),
+        signal: combinedSignal,
         headers: {
           Authorization: `Basic ${authHeader}`,
           "Content-Type": "application/x-www-form-urlencoded",
@@ -96,7 +106,12 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
       return null;
     }
 
-    const data = (await readBoundedProviderJson(response, deadlineAt, 1024 * 1024)) as {
+    const data = (await readBoundedProviderJson(
+      response,
+      deadlineAt,
+      1024 * 1024,
+      combinedSignal
+    )) as {
       access_token?: unknown;
       expires_in?: unknown;
     };
@@ -134,8 +149,9 @@ async function getAccessToken(options: RetryOptions = {}): Promise<string | null
 async function apiRequest<T>(
   endpoint: string,
   baseUrl: string = VIDEO_API_BASE_URL,
-  options: RetryOptions = {}
+  options: SrfRequestOptions = {}
 ): Promise<T | null> {
+  if (options.signal?.aborted) return null;
   const deadlineAt = requestDeadline(options);
   const token = await getAccessToken({ ...options, deadlineAt });
   if (!token) {
@@ -146,11 +162,12 @@ async function apiRequest<T>(
     const url = `${baseUrl}${endpoint}`;
     logger.info("SRG-SSR", "API request started");
 
+    const combinedSignal = buildSrfSignal(options.signal);
     const response = await fetchWithRetry(
       url,
       {
         redirect: "error",
-        signal: AbortSignal.timeout(15000),
+        signal: combinedSignal,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: "application/json",
@@ -164,7 +181,12 @@ async function apiRequest<T>(
       return null;
     }
 
-    return (await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024)) as T;
+    return (await readBoundedProviderJson(
+      response,
+      deadlineAt,
+      8 * 1024 * 1024,
+      combinedSignal
+    )) as T;
   } catch (error) {
     logger.error("SRG-SSR", "API request failed", describeError(error));
     return null;
@@ -306,11 +328,16 @@ export async function searchVideos(
 /**
  * Get video details including stream URLs
  */
-export async function getMediaComposition(urn: string): Promise<SrgssrMediaComposition | null> {
+export async function getMediaComposition(
+  urn: string,
+  options: SrfRequestOptions = {}
+): Promise<SrgssrMediaComposition | null> {
   const match = urn.match(VIDEO_URN);
   if (!match) return null;
   return apiRequest<SrgssrMediaComposition>(
-    `/${encodeURIComponent(match[2])}/mediaComposition?bu=${match[1]}`
+    `/${encodeURIComponent(match[2])}/mediaComposition?bu=${match[1]}`,
+    VIDEO_API_BASE_URL,
+    options
   );
 }
 
