@@ -5,6 +5,7 @@ import { getDatabaseCacheScope } from "./database-identity";
 import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
+import { writesEnabled } from "./write-gate";
 import type { TvdbData, TmdbMovieData } from "@/types";
 
 // Default TTL values (in seconds)
@@ -227,4 +228,51 @@ export function clearMetadataCaches(): void {
   metadataMissCache.clear();
   // Keep old in-flight entries counted until they settle; their epoch-bound
   // keys can no longer be consumed after this invalidation.
+}
+
+export interface DatabaseCachePruneResult {
+  skipped: boolean;
+  sourceEnrichments: number;
+  tvdbEpisodes: number;
+  tvdbSeries: number;
+  tmdbMovies: number;
+  enqueueIntents: number;
+}
+
+/**
+ * Prune expired reconstructible database cache rows across SQLite and PostgreSQL.
+ * Deletes expired `TvdbEpisode` children explicitly before `TvdbSeries` parents so SQLite
+ * (`@prisma/adapter-better-sqlite3` without `PRAGMA foreign_keys = ON`) never retains orphans.
+ * Strict no-op when `PINGUFUNK_WRITES_ENABLED=0`.
+ */
+export async function pruneExpiredDatabaseCaches(
+  now: Date = new Date()
+): Promise<DatabaseCachePruneResult> {
+  if (!writesEnabled()) {
+    return {
+      skipped: true,
+      sourceEnrichments: 0,
+      tvdbEpisodes: 0,
+      tvdbSeries: 0,
+      tmdbMovies: 0,
+      enqueueIntents: 0,
+    };
+  }
+  const expiredFilter = { expiresAt: { lte: now } };
+  const [sourceEnrichments, tvdbEpisodes, tmdbMovies, enqueueIntents] = await Promise.all([
+    prisma.sourceEnrichment.deleteMany({ where: expiredFilter }),
+    prisma.tvdbEpisode.deleteMany({ where: { series: expiredFilter } }),
+    prisma.tmdbMovie.deleteMany({ where: expiredFilter }),
+    prisma.enqueueIntent.deleteMany({ where: expiredFilter }),
+  ]);
+  // Delete TvdbSeries only after child TvdbEpisode rows are gone to prevent SQLite orphans.
+  const tvdbSeries = await prisma.tvdbSeries.deleteMany({ where: expiredFilter });
+  return {
+    skipped: false,
+    sourceEnrichments: sourceEnrichments.count,
+    tvdbEpisodes: tvdbEpisodes.count,
+    tvdbSeries: tvdbSeries.count,
+    tmdbMovies: tmdbMovies.count,
+    enqueueIntents: enqueueIntents.count,
+  };
 }

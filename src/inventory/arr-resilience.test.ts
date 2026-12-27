@@ -20,11 +20,16 @@ vi.mock("@/lib/db", () => ({
       findUnique: vi.fn(async () => null),
       upsert: vi.fn(async () => undefined),
       delete: vi.fn(async () => undefined),
+      deleteMany: vi.fn(async () => ({ count: 0 })),
     },
   },
 }));
 
 vi.mock("@/inventory/store", () => ({
+  SONARR_PAYLOAD_HASH_KEY: "internal.inventory.sonarrPayloadHash",
+  SONARR_LAST_SYNCED_AT_KEY: "internal.inventory.sonarrLastSyncedAt",
+  RADARR_PAYLOAD_HASH_KEY: "internal.inventory.radarrPayloadHash",
+  RADARR_LAST_SYNCED_AT_KEY: "internal.inventory.radarrLastSyncedAt",
   clearRadarrSnapshot: vi.fn(async () => undefined),
   clearSonarrSnapshot: vi.fn(async () => undefined),
   getInventoryCounts: vi.fn(async () => ({

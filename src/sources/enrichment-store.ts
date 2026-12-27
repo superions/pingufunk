@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { prisma } from "@/lib/db";
+import { databaseProvider, prisma } from "@/lib/db";
 import { registerCacheClearHook } from "@/lib/cache";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import { logger } from "@/lib/logger";
@@ -335,11 +335,18 @@ export interface EnrichmentHealthSummary {
   };
 }
 
+interface EnrichmentHealthGroupRow {
+  sourceModule: string;
+  total: number | bigint | string | null;
+  okComplete: number | bigint | string | null;
+  unavailable: number | bigint | string | null;
+}
+
 /**
- * Aggregate active (`expiresAt > now`) SourceEnrichment rows per source module across SQLite
- * and PostgreSQL. Keeps legacy or partially populated `status="ok"` rows visible under
+ * Aggregate active (`expiresAt > now`) SourceEnrichment rows per source module in SQL across
+ * SQLite and PostgreSQL. Keeps legacy or partially populated `status="ok"` rows visible under
  * `okIncomplete` (missing non-empty `audioLanguage` or positive `width`/`height`) instead of
- * hiding them behind read-time empty-row filtering.
+ * loading all rows into Node memory.
  */
 export async function getEnrichmentHealthSummary(
   now: Date = new Date()
@@ -352,47 +359,59 @@ export async function getEnrichmentHealthSummary(
   );
   const totals = { total: 0, okComplete: 0, okIncomplete: 0, unavailable: 0 };
 
-  const rows = await prisma.sourceEnrichment.findMany({
-    where: { expiresAt: { gt: now } },
-    select: {
-      sourceModule: true,
-      status: true,
-      audioLanguage: true,
-      width: true,
-      height: true,
-    },
-  });
+  const rows =
+    databaseProvider === "postgresql"
+      ? await prisma.$queryRaw<EnrichmentHealthGroupRow[]>`
+          SELECT
+            "sourceModule",
+            COUNT(*) AS "total",
+            COUNT(*) FILTER (WHERE
+              "status" = 'ok'
+              AND LOWER(btrim(COALESCE("audioLanguage", ''), E' \t\r\n')) NOT IN ('', 'und', 'unknown', 'mul', 'multi', 'zxx')
+              AND "width" IS NOT NULL AND "width" > 0
+              AND "height" IS NOT NULL AND "height" > 0
+            ) AS "okComplete",
+            COUNT(*) FILTER (WHERE "status" = 'unavailable') AS "unavailable"
+          FROM "SourceEnrichment"
+          WHERE "expiresAt" > ${now.toISOString()}::timestamptz
+          GROUP BY "sourceModule"
+        `
+      : await prisma.$queryRaw<EnrichmentHealthGroupRow[]>`
+          SELECT
+            "sourceModule",
+            COUNT(*) AS "total",
+            SUM(CASE WHEN
+              "status" = 'ok'
+              AND LOWER(trim(COALESCE("audioLanguage", ''), ' ' || char(9) || char(10) || char(13))) NOT IN ('', 'und', 'unknown', 'mul', 'multi', 'zxx')
+              AND "width" IS NOT NULL AND "width" > 0
+              AND "height" IS NOT NULL AND "height" > 0
+            THEN 1 ELSE 0 END) AS "okComplete",
+            SUM(CASE WHEN "status" = 'unavailable' THEN 1 ELSE 0 END) AS "unavailable"
+          FROM "SourceEnrichment"
+          WHERE "expiresAt" > ${now}
+          GROUP BY "sourceModule"
+        `;
 
   for (const row of rows) {
     const moduleId: SourceModuleId = isSourceModuleId(row.sourceModule)
       ? row.sourceModule
       : "generic";
     const entry = entries.get(moduleId)!;
-    entry.total += 1;
-    totals.total += 1;
+    // Coerce SQL bigint / numeric strings explicitly across both Prisma 7 driver adapters.
+    const total = Number(row.total ?? 0);
+    const okComplete = Number(row.okComplete ?? 0);
+    const unavailable = Number(row.unavailable ?? 0);
+    const okIncomplete = Math.max(0, total - okComplete - unavailable);
 
-    if (row.status === "ok") {
-      const normalizedLang = row.audioLanguage?.trim().toLowerCase() ?? "";
-      const hasAudioLanguage =
-        normalizedLang.length > 0 &&
-        !["und", "unknown", "mul", "multi", "zxx"].includes(normalizedLang);
-      const hasDimensions =
-        row.width !== null && row.width > 0 && row.height !== null && row.height > 0;
-      if (hasAudioLanguage && hasDimensions) {
-        entry.okComplete += 1;
-        totals.okComplete += 1;
-      } else {
-        entry.okIncomplete += 1;
-        totals.okIncomplete += 1;
-      }
-    } else if (row.status === "unavailable") {
-      entry.unavailable += 1;
-      totals.unavailable += 1;
-    } else {
-      // Count active "error" or legacy non-standard rows as incomplete so totals remain consistent.
-      entry.okIncomplete += 1;
-      totals.okIncomplete += 1;
-    }
+    entry.total += total;
+    entry.okComplete += okComplete;
+    entry.okIncomplete += okIncomplete;
+    entry.unavailable += unavailable;
+
+    totals.total += total;
+    totals.okComplete += okComplete;
+    totals.okIncomplete += okIncomplete;
+    totals.unavailable += unavailable;
   }
 
   return {

@@ -10,6 +10,19 @@ import type {
   InventorySeriesSnapshot,
 } from "./types";
 
+export const SONARR_PAYLOAD_HASH_KEY = "internal.inventory.sonarrPayloadHash";
+export const SONARR_LAST_SYNCED_AT_KEY = "internal.inventory.sonarrLastSyncedAt";
+export const RADARR_PAYLOAD_HASH_KEY = "internal.inventory.radarrPayloadHash";
+export const RADARR_LAST_SYNCED_AT_KEY = "internal.inventory.radarrLastSyncedAt";
+
+function maxSyncTimestamp(rowDate: Date | null, configIso: string | undefined): Date | null {
+  const parsed = configIso ? Date.parse(configIso) : Number.NaN;
+  const configDate = Number.isFinite(parsed) ? new Date(parsed) : null;
+  if (!rowDate) return configDate;
+  if (!configDate) return rowDate;
+  return configDate.getTime() > rowDate.getTime() ? configDate : rowDate;
+}
+
 function parseAliases(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw);
@@ -361,6 +374,9 @@ export async function replaceSonarrSnapshot(
 export async function clearSonarrSnapshot(): Promise<void> {
   if (!writesEnabled()) return;
   await prisma.arrSeries.deleteMany();
+  await prisma.config.deleteMany({
+    where: { key: { in: [SONARR_PAYLOAD_HASH_KEY, SONARR_LAST_SYNCED_AT_KEY] } },
+  });
 }
 
 /** Atomically replace the read-only Radarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0. */
@@ -400,6 +416,9 @@ export async function replaceRadarrSnapshot(
 export async function clearRadarrSnapshot(): Promise<void> {
   if (!writesEnabled()) return;
   await prisma.arrMovie.deleteMany();
+  await prisma.config.deleteMany({
+    where: { key: { in: [RADARR_PAYLOAD_HASH_KEY, RADARR_LAST_SYNCED_AT_KEY] } },
+  });
 }
 
 export async function getInventoryCounts(): Promise<{
@@ -419,6 +438,7 @@ export async function getInventoryCounts(): Promise<{
     movieCount,
     missingMovieCount,
     latestMovie,
+    syncTimestamps,
   ] = await Promise.all([
     prisma.arrSeries.count(),
     prisma.arrEpisode.count(),
@@ -429,14 +449,25 @@ export async function getInventoryCounts(): Promise<{
     prisma.arrMovie.count(),
     prisma.arrMovie.count({ where: { monitored: true, hasFile: false } }),
     prisma.arrMovie.findFirst({ orderBy: { syncedAt: "desc" }, select: { syncedAt: true } }),
+    prisma.config.findMany({
+      where: { key: { in: [SONARR_LAST_SYNCED_AT_KEY, RADARR_LAST_SYNCED_AT_KEY] } },
+      select: { key: true, value: true },
+    }),
   ]);
+  const tsMap = new Map(syncTimestamps.map((row) => [row.key, row.value]));
   return {
     seriesCount,
     episodeCount,
     missingEpisodeCount,
-    sonarrLastSyncedAt: latestSeries?.syncedAt ?? null,
+    sonarrLastSyncedAt: maxSyncTimestamp(
+      latestSeries?.syncedAt ?? null,
+      tsMap.get(SONARR_LAST_SYNCED_AT_KEY)
+    ),
     movieCount,
     missingMovieCount,
-    radarrLastSyncedAt: latestMovie?.syncedAt ?? null,
+    radarrLastSyncedAt: maxSyncTimestamp(
+      latestMovie?.syncedAt ?? null,
+      tsMap.get(RADARR_LAST_SYNCED_AT_KEY)
+    ),
   };
 }

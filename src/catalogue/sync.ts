@@ -1,6 +1,7 @@
 import dns from "node:dns/promises";
 import net from "node:net";
 import { Readable } from "node:stream";
+import { pruneExpiredDatabaseCaches } from "@/lib/cache";
 import { isPrivateOrLoopbackIp } from "@/lib/ip-safety";
 import { logger, describeError } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
@@ -315,6 +316,25 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
         durationMs: Date.now() - started,
         stats,
       };
+      // Sweep expired reconstructible cache tables opportunistically after daily full sync.
+      try {
+        const pruned = await pruneExpiredDatabaseCaches();
+        const prunedTotal =
+          pruned.sourceEnrichments +
+          pruned.tvdbEpisodes +
+          pruned.tvdbSeries +
+          pruned.tmdbMovies +
+          pruned.enqueueIntents;
+        if (prunedTotal > 0) {
+          logger.info("Catalogue", "Pruned expired database cache rows after full sync", {
+            ...pruned,
+          });
+        }
+      } catch (pruneError) {
+        logger.warn("Catalogue", "Post-full-sync database cache sweep failed", {
+          ...describeError(pruneError),
+        });
+      }
     } else {
       const diffed = await store.applyDiff(entryStream, meta);
       result = {

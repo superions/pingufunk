@@ -1616,6 +1616,118 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         expect(blockedSubtitles).toEqual([]);
         expect(rebindingLookupSpy).toHaveBeenCalledWith("subtitles.example.invalid");
         expect(rebindingFetchSpy).not.toHaveBeenCalled();
+
+        // P2.3: SQL GROUP BY getEnrichmentHealthSummary parity across SQLite and PostgreSQL
+        const { getEnrichmentHealthSummary } = await import("../../src/sources/enrichment-store");
+        await prisma.sourceEnrichment.deleteMany();
+        const healthNow = new Date();
+        const healthFuture = new Date(healthNow.getTime() + 3_600_000);
+        const healthExpired = new Date(healthNow.getTime() - 60_000);
+        await prisma.sourceEnrichment.createMany({
+          data: [
+            {
+              urlHash: "h-ard-ok-1",
+              sourceModule: "ard",
+              audioLanguage: " de ",
+              width: 1920,
+              height: 1080,
+              status: "ok",
+              expiresAt: healthFuture,
+            },
+            {
+              urlHash: "h-ard-expired",
+              sourceModule: "ard",
+              audioLanguage: "de",
+              width: 1920,
+              height: 1080,
+              status: "ok",
+              expiresAt: healthExpired,
+            },
+            {
+              urlHash: "h-zdf-und",
+              sourceModule: "zdf",
+              audioLanguage: "UND",
+              width: 1920,
+              height: 1080,
+              status: "ok",
+              expiresAt: healthFuture,
+            },
+            {
+              urlHash: "h-zdf-multi",
+              sourceModule: "zdf",
+              audioLanguage: " multi\t",
+              width: 1920,
+              height: 1080,
+              status: "ok",
+              expiresAt: healthFuture,
+            },
+            {
+              urlHash: "h-zdf-ws",
+              sourceModule: "zdf",
+              audioLanguage: "\t\r\n ",
+              width: 1920,
+              height: 1080,
+              status: "ok",
+              expiresAt: healthFuture,
+            },
+            {
+              urlHash: "h-zdf-nodims",
+              sourceModule: "zdf",
+              audioLanguage: "de",
+              width: null,
+              height: 1080,
+              status: "ok",
+              expiresAt: healthFuture,
+            },
+            {
+              urlHash: "h-zdf-unavail",
+              sourceModule: "zdf",
+              audioLanguage: null,
+              width: null,
+              height: null,
+              status: "unavailable",
+              expiresAt: healthFuture,
+            },
+            {
+              urlHash: "h-legacy-mod",
+              sourceModule: "legacy_unknown_broadcaster",
+              audioLanguage: "de",
+              width: 1280,
+              height: 720,
+              status: "ok",
+              expiresAt: healthFuture,
+            },
+          ],
+        });
+        const health = await getEnrichmentHealthSummary(healthNow);
+        const byMod = new Map(health.modules.map((m) => [m.sourceModule, m]));
+        expect(byMod.get("ard")).toEqual({
+          sourceModule: "ard",
+          total: 1,
+          okComplete: 1,
+          okIncomplete: 0,
+          unavailable: 0,
+        });
+        expect(byMod.get("zdf")).toEqual({
+          sourceModule: "zdf",
+          total: 5,
+          okComplete: 0,
+          okIncomplete: 4,
+          unavailable: 1,
+        });
+        expect(byMod.get("generic")).toEqual({
+          sourceModule: "generic",
+          total: 1,
+          okComplete: 1,
+          okIncomplete: 0,
+          unavailable: 0,
+        });
+        expect(health.totals).toEqual({
+          total: 7,
+          okComplete: 2,
+          okIncomplete: 4,
+          unavailable: 1,
+        });
       }
     } finally {
       setHostLookupImplementationForTests(null);

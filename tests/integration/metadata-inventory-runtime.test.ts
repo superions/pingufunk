@@ -1312,7 +1312,7 @@ for (const provider of selectedTestBackends()) {
         where: { tmdbId: { in: [607, 7001, 7002, 7003, 7004] } },
       });
 
-      // 6. Disabling Radarr clears stale snapshot
+      // 6. Disabling Radarr clears stale snapshot AND resets both PayloadHash and LastSyncedAt
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       await prisma.config.update({
         where: { key: "integration.radarr.enabled" },
@@ -1321,10 +1321,198 @@ for (const provider of selectedTestBackends()) {
       clearSettingsCache();
       await syncArrInventory();
       expect(await prisma.arrMovie.count()).toBe(0);
+      const {
+        getInventoryCounts,
+        clearSonarrSnapshot,
+        SONARR_LAST_SYNCED_AT_KEY,
+        SONARR_PAYLOAD_HASH_KEY,
+        RADARR_LAST_SYNCED_AT_KEY,
+        RADARR_PAYLOAD_HASH_KEY,
+      } = await import("../../src/inventory/store");
+      expect((await getInventoryCounts()).radarrLastSyncedAt).toBeNull();
+      expect(
+        await prisma.config.findUnique({ where: { key: RADARR_PAYLOAD_HASH_KEY } })
+      ).toBeNull();
+      expect(
+        await prisma.config.findUnique({ where: { key: RADARR_LAST_SYNCED_AT_KEY } })
+      ).toBeNull();
+
+      // 7. P2.3: KISS Arr payload hash-skip, single-episode mutation detection, 0-row Radarr timestamp & reset
+      const firstSeriesRow = await prisma.arrSeries.findUniqueOrThrow({ where: { tvdbId: 9001 } });
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      // Re-sync with identical Sonarr payload -> row syncedAt stays untouched while LastSyncedAt advances.
+      await syncArrInventory();
+      const afterSkipSeriesRow = await prisma.arrSeries.findUniqueOrThrow({
+        where: { tvdbId: 9001 },
+      });
+      expect(afterSkipSeriesRow.syncedAt.getTime()).toBe(firstSeriesRow.syncedAt.getTime());
+      const countsAfterSkip = await getInventoryCounts();
+      expect(countsAfterSkip.sonarrLastSyncedAt!.getTime()).toBeGreaterThan(
+        firstSeriesRow.syncedAt.getTime()
+      );
+
+      // Single episode change (hasFile: false -> true) immediately forces full snapshot replacement.
+      sonarrEpisodes[0] = { ...sonarrEpisodes[0], hasFile: true };
+      await syncArrInventory();
+      const updatedEp = await prisma.arrEpisode.findUniqueOrThrow({
+        where: { sonarrEpisodeId: sonarrEpisodes[0].id },
+      });
+      expect(updatedEp.hasFile).toBe(true);
+      const afterMutationRow = await prisma.arrSeries.findUniqueOrThrow({
+        where: { tvdbId: 9001 },
+      });
+      expect(afterMutationRow.syncedAt.getTime()).toBeGreaterThan(
+        firstSeriesRow.syncedAt.getTime()
+      );
+
+      // 0-row Radarr library still records radarrLastSyncedAt via Config.
+      await prisma.config.update({
+        where: { key: "integration.radarr.enabled" },
+        data: { value: "true" },
+      });
+      clearSettingsCache();
+      radarrMovies = [];
+      await syncArrInventory();
+      expect(await prisma.arrMovie.count()).toBe(0);
+      expect((await getInventoryCounts()).radarrLastSyncedAt).not.toBeNull();
+
+      // clearSonarrSnapshot removes both PayloadHash and LastSyncedAt.
+      await clearSonarrSnapshot();
+      expect((await getInventoryCounts()).sonarrLastSyncedAt).toBeNull();
+      expect(
+        await prisma.config.findUnique({ where: { key: SONARR_PAYLOAD_HASH_KEY } })
+      ).toBeNull();
+      expect(
+        await prisma.config.findUnique({ where: { key: SONARR_LAST_SYNCED_AT_KEY } })
+      ).toBeNull();
+
+      // 8. P2.3: Dual-backend cache expiry sweep (SQLite-FK-safe TvdbEpisode before TvdbSeries!)
+      const { pruneExpiredDatabaseCaches } = await import("../../src/lib/cache");
+      const sweepNow = new Date();
+      const pastExpiry = new Date(sweepNow.getTime() - 60_000);
+      const futureExpiry = new Date(sweepNow.getTime() + 3_600_000);
+
+      await prisma.tvdbEpisode.deleteMany();
+      await prisma.tvdbSeries.deleteMany();
+      await prisma.tmdbMovie.deleteMany();
+      await prisma.enqueueIntent.deleteMany();
+      await prisma.sourceEnrichment.deleteMany();
+
+      await prisma.tvdbSeries.create({
+        data: {
+          id: 99001,
+          name: "Expired Show",
+          expiresAt: pastExpiry,
+          episodes: {
+            create: [{ seasonNumber: 1, episodeNumber: 1, name: "Expired Ep" }],
+          },
+        },
+      });
+      await prisma.tvdbSeries.create({
+        data: {
+          id: 99002,
+          name: "Active Show",
+          expiresAt: futureExpiry,
+          episodes: {
+            create: [{ seasonNumber: 1, episodeNumber: 1, name: "Active Ep" }],
+          },
+        },
+      });
+      await prisma.tmdbMovie.createMany({
+        data: [
+          {
+            tmdbId: 88001,
+            title: "Expired Film",
+            germanTitle: "Abgelaufener Film",
+            expiresAt: pastExpiry,
+          },
+          {
+            tmdbId: 88002,
+            title: "Active Film",
+            germanTitle: "Aktiver Film",
+            expiresAt: futureExpiry,
+          },
+        ],
+      });
+      await prisma.enqueueIntent.createMany({
+        data: [
+          {
+            id: "intent-expired",
+            payloadHash: "h1",
+            downloadId: "d1",
+            expiresAt: pastExpiry,
+          },
+          {
+            id: "intent-active",
+            payloadHash: "h2",
+            downloadId: "d2",
+            expiresAt: futureExpiry,
+          },
+        ],
+      });
+      await prisma.sourceEnrichment.createMany({
+        data: [
+          {
+            urlHash: "p23-expired-enrich",
+            sourceModule: "ard",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            expiresAt: pastExpiry,
+          },
+          {
+            urlHash: "p23-active-enrich",
+            sourceModule: "ard",
+            audioLanguage: "de",
+            width: 1920,
+            height: 1080,
+            status: "ok",
+            expiresAt: futureExpiry,
+          },
+        ],
+      });
+
+      // Read-only maintenance mode performs 0 deletes.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      expect(await pruneExpiredDatabaseCaches(sweepNow)).toEqual({
+        skipped: true,
+        sourceEnrichments: 0,
+        tvdbEpisodes: 0,
+        tvdbSeries: 0,
+        tmdbMovies: 0,
+        enqueueIntents: 0,
+      });
+      expect(await prisma.tvdbSeries.count()).toBe(2);
+
+      // Write mode deletes every expired row with 0 orphaned TvdbEpisodes on SQLite.
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      expect(await pruneExpiredDatabaseCaches(sweepNow)).toEqual({
+        skipped: false,
+        sourceEnrichments: 1,
+        tvdbEpisodes: 1,
+        tvdbSeries: 1,
+        tmdbMovies: 1,
+        enqueueIntents: 1,
+      });
+      expect(await prisma.tvdbSeries.findMany({ select: { id: true } })).toEqual([{ id: 99002 }]);
+      expect(await prisma.tvdbEpisode.findMany({ select: { seriesId: true } })).toEqual([
+        { seriesId: 99002 },
+      ]);
+      expect(await prisma.tmdbMovie.findMany({ select: { tmdbId: true } })).toEqual([
+        { tmdbId: 88002 },
+      ]);
+      expect(await prisma.enqueueIntent.findMany({ select: { id: true } })).toEqual([
+        { id: "intent-active" },
+      ]);
+      expect(await prisma.sourceEnrichment.findMany({ select: { urlHash: true } })).toEqual([
+        { urlHash: "p23-active-enrich" },
+      ]);
     } finally {
       if (pg) {
         await prisma.generatedRuleset.deleteMany();
         await prisma.sourceEnrichment.deleteMany();
+        await prisma.enqueueIntent.deleteMany();
         await prisma.tvdbEpisode.deleteMany();
         await prisma.tvdbSeries.deleteMany();
         await prisma.arrEpisode.deleteMany();

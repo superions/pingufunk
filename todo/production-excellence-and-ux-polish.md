@@ -588,7 +588,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P2.3 — KISS Arr-Snapshot-Hash-Skip, Dual-Backend Cache-Expiry-Sweep & SQL-`GROUP BY`-Enrichment-Health**
+- [x] **P2.3 — KISS Arr-Snapshot-Hash-Skip, Dual-Backend Cache-Expiry-Sweep & SQL-`GROUP BY`-Enrichment-Health** _(umgesetzt & lokal verifiziert — PG-Gate folgt im CI-Milestone)_
   - **Abhängigkeit:** `P1.5` (teilt `src/inventory/sync.ts`).
   - **Zielowner & Dateien/Symbole:**
     - `src/inventory/sync.ts` (`runSonarrSync`, `runRadarrSync`, `reconcileUrlIdentity` — kanonischer Payload-SHA-256-Vergleich gegen `internal.inventory.{sonarr,radarr}PayloadHash` + Zeitstempel `internal.inventory.{sonarr,radarr}LastSyncedAt` in `Config`),

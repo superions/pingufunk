@@ -8,15 +8,19 @@ import { describeError, logger } from "@/lib/logger";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { recordActivity } from "@/lib/activity-log";
 import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
-import { openSonarrSession } from "@/inventory/sonarr-provider";
-import { getRadarrLibrarySnapshot } from "@/inventory/radarr-provider";
+import { openSonarrSession, type SonarrShow } from "@/inventory/sonarr-provider";
+import { getRadarrLibrarySnapshot, type RadarrLibraryMovie } from "@/inventory/radarr-provider";
 import "./arr-metadata-bridge";
 import {
   clearRadarrSnapshot,
   clearSonarrSnapshot,
   getInventoryCounts,
+  RADARR_LAST_SYNCED_AT_KEY,
+  RADARR_PAYLOAD_HASH_KEY,
   replaceRadarrSnapshot,
   replaceSonarrSnapshot,
+  SONARR_LAST_SYNCED_AT_KEY,
+  SONARR_PAYLOAD_HASH_KEY,
 } from "./store";
 import type { InventorySyncStatus } from "./types";
 
@@ -53,6 +57,65 @@ export function onInventorySynced(hook: SyncHook): () => void {
 
 function hashUrl(url: string): string {
   return createHash("sha256").update(url.trim()).digest("hex");
+}
+
+function hashSonarrPayload(items: SonarrShow[]): string {
+  const canonical = [...items]
+    .sort((a, b) => a.series.tvdbId - b.series.tvdbId)
+    .map(({ series, episodes }) => ({
+      s: [
+        series.tvdbId,
+        series.sonarrId,
+        series.title,
+        series.aliases ?? [],
+        series.seriesType ?? "standard",
+        series.imdbId ?? null,
+        series.tmdbId ?? null,
+        series.tvMazeId ?? null,
+        series.tvRageId ?? null,
+        series.monitored,
+      ],
+      e: [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()]
+        .sort((a, b) => a.sonarrId - b.sonarrId)
+        .map((ep) => [
+          ep.sonarrId,
+          ep.seasonNumber,
+          ep.episodeNumber,
+          ep.title,
+          ep.airedDay ?? null,
+          ep.aired ? ep.aired.toISOString() : null,
+          ep.expectedRuntimeSeconds !== null ? Math.round(ep.expectedRuntimeSeconds / 60) : null,
+          ep.monitored,
+          ep.hasFile,
+        ]),
+    }));
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+function hashRadarrPayload(movies: RadarrLibraryMovie[]): string {
+  const canonical = [...new Map(movies.map((m) => [m.tmdbId, m])).values()]
+    .sort((a, b) => a.tmdbId - b.tmdbId)
+    .map((m) => [
+      m.tmdbId,
+      m.radarrId,
+      m.imdbId,
+      m.title,
+      m.originalTitle,
+      m.aliases,
+      m.year,
+      m.runtimeMinutes,
+      m.monitored,
+      m.hasFile,
+    ]);
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+async function upsertConfigValue(key: string, value: string): Promise<void> {
+  await prisma.config.upsert({
+    where: { key },
+    create: { key, value },
+    update: { value },
+  });
 }
 
 async function syncIntervalMinutes(): Promise<number> {
@@ -125,7 +188,26 @@ async function runSonarrSync(): Promise<boolean> {
     if (seriesList.length > 0 && items.length === 0) {
       throw new Error("All Sonarr episode fetches failed; retaining previous snapshot");
     }
-    await replaceSonarrSnapshot(items, new Date(), { retainTvdbIds: failedTvdbIds });
+    const syncedAt = new Date();
+    if (failedTvdbIds.length > 0) {
+      await replaceSonarrSnapshot(items, syncedAt, { retainTvdbIds: failedTvdbIds });
+      // Partial snapshot must invalidate the payload hash so the next full sync always reconciles.
+      await prisma.config.deleteMany({ where: { key: SONARR_PAYLOAD_HASH_KEY } });
+      await upsertConfigValue(SONARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
+    } else {
+      const payloadHash = hashSonarrPayload(items);
+      const previousHash = await prisma.config.findUnique({
+        where: { key: SONARR_PAYLOAD_HASH_KEY },
+      });
+      if (previousHash?.value === payloadHash) {
+        // Identical snapshot payload: skip deleteMany + createMany and only refresh LastSyncedAt.
+        await upsertConfigValue(SONARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
+      } else {
+        await replaceSonarrSnapshot(items, syncedAt);
+        await upsertConfigValue(SONARR_PAYLOAD_HASH_KEY, payloadHash);
+        await upsertConfigValue(SONARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
+      }
+    }
     state().sonarrConsecutiveFailures = 0;
     state().sonarrLastError =
       failedTvdbIds.length > 0 ? `partial_episodes:${failedTvdbIds.length}` : null;
@@ -179,7 +261,18 @@ async function runRadarrSync(): Promise<boolean> {
   try {
     const budget = new HttpRequestBudget(4, 15_000);
     const movies = await getRadarrLibrarySnapshot(budget);
-    await replaceRadarrSnapshot(movies);
+    const syncedAt = new Date();
+    const payloadHash = hashRadarrPayload(movies);
+    const previousHash = await prisma.config.findUnique({
+      where: { key: RADARR_PAYLOAD_HASH_KEY },
+    });
+    if (previousHash?.value === payloadHash) {
+      await upsertConfigValue(RADARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
+    } else {
+      await replaceRadarrSnapshot(movies, syncedAt);
+      await upsertConfigValue(RADARR_PAYLOAD_HASH_KEY, payloadHash);
+      await upsertConfigValue(RADARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
+    }
     state().radarrConsecutiveFailures = 0;
     state().radarrLastError = null;
     recordActivity({
