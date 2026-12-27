@@ -534,7 +534,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P2.2 — HOT-kompatibler PostgreSQL-Voll-Sync (`catalogueUpdatedAt`-Stabilität) & `ANALYZE`**
+- [x] **P2.2 — HOT-kompatibler PostgreSQL-Voll-Sync (`catalogueUpdatedAt`-Stabilität) & `ANALYZE`** _(umgesetzt & lokal verifiziert — PG-HOT-Stats-Gate folgt im CI-Milestone)_
   - **Abhängigkeit:** `P2.1` (`fillfactor = 80` und entfernte Roh-URL-/Channel-Topic-Indizes).
   - **Zielowner & Dateien/Symbole:**
     - `src/catalogue/store-pg.ts` (`upsertBatch`, `PostgresqlCatalogueStore.replaceAll`),

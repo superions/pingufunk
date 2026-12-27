@@ -1088,9 +1088,94 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
           WHERE schemaname = current_schema() AND tablename = 'CatalogueItem'
         `;
         const names = new Set(pgIndexes.map((row) => row.indexname));
-        expect(names.has("CatalogueItem_urlVideoHd_idx")).toBe(true);
-        expect(names.has("CatalogueItem_urlVideo_idx")).toBe(true);
-        expect(names.has("CatalogueItem_urlVideoLow_idx")).toBe(true);
+        expect(names.has("CatalogueItem_urlVideoHd_md5_idx")).toBe(true);
+        expect(names.has("CatalogueItem_urlVideo_md5_idx")).toBe(true);
+        expect(names.has("CatalogueItem_urlVideoLow_md5_idx")).toBe(true);
+        expect(names.has("CatalogueItem_urlVideoHd_idx")).toBe(false);
+        expect(names.has("CatalogueItem_channel_topic_idx")).toBe(false);
+
+        // P2.2: Unchanged rows keep original catalogueUpdatedAt and execute as HOT updates,
+        // changed rows update both content and catalogueUpdatedAt, missing rows are purged.
+        const readHotUpdates = async (): Promise<number> => {
+          await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()");
+          await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()");
+          const [stat] = await prisma.$queryRaw<Array<{ hot: bigint }>>`
+            SELECT COALESCE(n_tup_hot_upd, 0)::bigint AS hot
+            FROM pg_stat_user_tables
+            WHERE schemaname = current_schema() AND relname = 'CatalogueItem'
+          `;
+          return Number(stat?.hot ?? 0);
+        };
+
+        const unchangedBase = {
+          channel: "ARD",
+          topic: "HOT-Test",
+          title: "Unveraenderter Beitrag",
+          description: "Beschreibung v1",
+          duration: 1800,
+          size: 500 * 1024 * 1024,
+          broadcastAt: 1_760_400_000,
+          catalogueUpdatedAt: 1_760_400_100,
+          urlWebsite: "https://www.ardmediathek.de/video/hot-unchanged",
+          urlVideo: "https://cdn.example.invalid/hot-unchanged.mp4",
+          urlVideoHd: "https://cdn.example.invalid/hot-unchanged-hd.mp4",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: false,
+        };
+        const changedBase = {
+          ...unchangedBase,
+          title: "Geaenderter Beitrag",
+          urlWebsite: "https://www.ardmediathek.de/video/hot-changed",
+          urlVideo: "https://cdn.example.invalid/hot-changed.mp4",
+          urlVideoHd: "https://cdn.example.invalid/hot-changed-hd.mp4",
+        };
+        const removedBase = {
+          ...unchangedBase,
+          title: "Entfernter Beitrag",
+          urlWebsite: "https://www.ardmediathek.de/video/hot-removed",
+          urlVideo: "https://cdn.example.invalid/hot-removed.mp4",
+          urlVideoHd: "",
+        };
+        const unchangedRow: CatalogueEntry = {
+          ...unchangedBase,
+          id: catalogueEntryId(unchangedBase),
+        };
+        const changedRow: CatalogueEntry = { ...changedBase, id: catalogueEntryId(changedBase) };
+        const removedRow: CatalogueEntry = { ...removedBase, id: catalogueEntryId(removedBase) };
+
+        await store.replaceAll([unchangedRow, changedRow, removedRow]);
+        const hotBefore = await readHotUpdates();
+
+        const nextHeaderTs = 1_760_500_999;
+        await store.replaceAll([
+          { ...unchangedRow, catalogueUpdatedAt: nextHeaderTs },
+          {
+            ...changedRow,
+            description: "Beschreibung v2 geaendert",
+            catalogueUpdatedAt: nextHeaderTs,
+          },
+        ]);
+
+        const hotAfter = await readHotUpdates();
+        expect(hotAfter).toBeGreaterThan(hotBefore);
+
+        const persistedRows = await prisma.$queryRaw<
+          Array<{ id: string; description: string; catalogueUpdatedAt: number }>
+        >`
+          SELECT "id", "description", "catalogueUpdatedAt"
+          FROM "CatalogueItem"
+        `;
+        expect(persistedRows).toHaveLength(2);
+        const persistedUnchanged = persistedRows.find((r) => r.id === unchangedRow.id);
+        const persistedChanged = persistedRows.find((r) => r.id === changedRow.id);
+        const persistedRemoved = persistedRows.find((r) => r.id === removedRow.id);
+        expect(persistedUnchanged?.catalogueUpdatedAt).toBe(1_760_400_100);
+        expect(persistedChanged).toMatchObject({
+          description: "Beschreibung v2 geaendert",
+          catalogueUpdatedAt: nextHeaderTs,
+        });
+        expect(persistedRemoved).toBeUndefined();
       } else {
         const { DatabaseSync } = await import("node:sqlite");
         const checkDb = new DatabaseSync(sqliteCataloguePath, { readOnly: true });

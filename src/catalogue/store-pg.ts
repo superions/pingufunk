@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient as PostgresqlClient } from "../../generated/postgresql/client";
 import { prisma } from "@/lib/db";
+import { describeError, logger } from "@/lib/logger";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import {
   extractSearchTokens,
@@ -165,7 +166,40 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
       "duration" = EXCLUDED."duration",
       "size" = EXCLUDED."size",
       "broadcastAt" = EXCLUDED."broadcastAt",
-      "catalogueUpdatedAt" = EXCLUDED."catalogueUpdatedAt",
+      -- Preserve indexed catalogueUpdatedAt when all content columns are unchanged so daily
+      -- full syncs only mutate unindexed syncGeneration and execute as PostgreSQL HOT updates.
+      "catalogueUpdatedAt" = CASE
+        WHEN (
+          "CatalogueItem"."channel",
+          "CatalogueItem"."topic",
+          "CatalogueItem"."title",
+          "CatalogueItem"."description",
+          "CatalogueItem"."duration",
+          "CatalogueItem"."size",
+          "CatalogueItem"."broadcastAt",
+          "CatalogueItem"."urlWebsite",
+          "CatalogueItem"."urlVideo",
+          "CatalogueItem"."urlVideoHd",
+          "CatalogueItem"."urlVideoLow",
+          "CatalogueItem"."urlSubtitle",
+          "CatalogueItem"."isNew"
+        ) IS DISTINCT FROM (
+          EXCLUDED."channel",
+          EXCLUDED."topic",
+          EXCLUDED."title",
+          EXCLUDED."description",
+          EXCLUDED."duration",
+          EXCLUDED."size",
+          EXCLUDED."broadcastAt",
+          EXCLUDED."urlWebsite",
+          EXCLUDED."urlVideo",
+          EXCLUDED."urlVideoHd",
+          EXCLUDED."urlVideoLow",
+          EXCLUDED."urlSubtitle",
+          EXCLUDED."isNew"
+        ) THEN EXCLUDED."catalogueUpdatedAt"
+        ELSE "CatalogueItem"."catalogueUpdatedAt"
+      END,
       "urlWebsite" = EXCLUDED."urlWebsite",
       "urlVideo" = EXCLUDED."urlVideo",
       "urlVideoHd" = EXCLUDED."urlVideoHd",
@@ -237,6 +271,14 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
         updatedAt: syncedAt,
       },
     });
+    // Refresh planner statistics after bulk full-sync without risking rollback of committed sync.
+    try {
+      await prisma.$executeRawUnsafe('ANALYZE "CatalogueItem"');
+    } catch (error) {
+      logger.warn("Catalogue", "Post-sync ANALYZE CatalogueItem failed; keeping synced data", {
+        ...describeError(error),
+      });
+    }
     return { itemCount, durationMs: Date.now() - started };
   }
 
