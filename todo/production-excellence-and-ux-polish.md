@@ -668,7 +668,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P2.4 — Live-Log-Hygiene: ZDF-Enrichment-Timeout (inkl. `enrichment-worker`) & stündliches Rulesets-Fallback-Log**
+- [x] **P2.4 — Live-Log-Hygiene: ZDF-Enrichment-Timeout (inkl. `enrichment-worker`) & stündliches Rulesets-Fallback-Log** _(umgesetzt & lokal verifiziert — PG-Gate folgt im CI-Milestone)_
   - **Abhängigkeit:** keine — parallel zu `P2.1`–`P2.3` startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/zdf/index.ts` (`zdfSource.enrichmentProfile` mit `timeoutMs: 8_000`, Fallback-Default in Zeilen 115 & 242 auf `8_000`, Budget-Check in `enrichRenditions`),

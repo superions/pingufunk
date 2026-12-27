@@ -40,21 +40,21 @@ const DEMAND_FLUSH_DELAY_MS = 250;
 const PERIODIC_WARM_INTERVAL_MS = 30 * 60 * 1000;
 const PERIODIC_EXPIRY_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
-/**
- * Per-chunk profiles sized within the 15s HttpRequestBudget ceiling:
- * - Mediathek HTTP: 6 items at concurrency 3 (at most 2 waves x 4s = 8s <= 15s).
- * - YouTube yt-dlp: 2 items at concurrency 2 (1 wave x 10s <= 15s, isolated from HTTP items).
- */
-const CHUNK_PROFILES = {
-  mediathek: {
-    chunkSize: 6,
-    concurrency: 3,
-    timeoutMs: 4_000,
-    budgetAttempts: 24,
-    budgetMs: 15_000,
-  },
+// Mediathek omits timeoutMs so batch-enrichment honors per-module timeouts (8s ZDF vs 4s others).
+// 3 items at concurrency 3 keeps 1 wave <= 8s inside the 15s HttpRequestBudget ceiling.
+const CHUNK_PROFILES: Record<
+  "mediathek" | "youtube",
+  {
+    chunkSize: number;
+    concurrency: number;
+    timeoutMs?: number;
+    budgetAttempts: number;
+    budgetMs: number;
+  }
+> = {
+  mediathek: { chunkSize: 3, concurrency: 3, budgetAttempts: 24, budgetMs: 15_000 },
   youtube: { chunkSize: 2, concurrency: 2, timeoutMs: 10_000, budgetAttempts: 8, budgetMs: 15_000 },
-} as const;
+};
 
 export interface EnrichmentWorkerStatus {
   running: boolean;
@@ -155,7 +155,11 @@ async function enrichItemsInPartitionedChunks(
       const resultMap = await enrichSourceAudio(
         chunk,
         new HttpRequestBudget(profile.budgetAttempts, profile.budgetMs),
-        { concurrency: profile.concurrency, timeoutMs: profile.timeoutMs, signal }
+        {
+          concurrency: profile.concurrency,
+          ...(profile.timeoutMs !== undefined ? { timeoutMs: profile.timeoutMs } : {}),
+          signal,
+        }
       );
       processed += chunk.length;
       for (const item of chunk) {

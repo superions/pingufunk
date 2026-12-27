@@ -196,12 +196,15 @@ function loadRulesets(): Promise<void> {
 
 async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
   try {
-    // Bundled rules are pinned to the image. Remote updates require explicit opt-in.
-    let allRulesets = await fetchFromGitHub(budget);
+    // Bundled rules are pinned to the image. Remote updates require explicit opt-in via RULESETS_URL.
+    const configuredUrl = getRulesetsUrl();
+    let allRulesets = configuredUrl ? await fetchFromGitHub(budget) : null;
     if (budget && Date.now() >= budget.deadlineAt) throw new Error("Search deadline exceeded");
 
     if (!allRulesets) {
-      logger.info("Rulesets", "Falling back to local file");
+      if (configuredUrl) {
+        logger.warn("Rulesets", "Falling back to local file after remote ruleset failure");
+      }
       allRulesets = await loadFromLocalFile();
     }
 
@@ -251,11 +254,16 @@ export function clearRulesetsMemoryCache(): void {
   state.activeSource = null;
 }
 
+function needsPeriodicRemoteRefresh(state: RulesetsGlobalState, now = Date.now()): boolean {
+  // Static bundled data/rulesets.json never changes at runtime; only re-fetch when RULESETS_URL is set.
+  if (!getRulesetsUrl()) return false;
+  return now - state.lastFetchTime > REFRESH_INTERVAL_MS;
+}
+
 async function refreshRulesetsIfNeeded(): Promise<void> {
   const state = getRulesetsState();
-  const now = Date.now();
-  if (now - state.lastFetchTime > REFRESH_INTERVAL_MS) {
-    logger.info("Rulesets", "Refreshing rulesets (hourly update)");
+  if (needsPeriodicRemoteRefresh(state)) {
+    logger.info("Rulesets", "Refreshing remote rulesets (hourly update)");
     await loadRulesets();
   }
 }
@@ -364,8 +372,7 @@ export async function ensureRulesetsLoaded(budget?: HttpRequestBudget): Promise<
   const state = getRulesetsState();
   if (isRulesetsLoaded()) {
     // Search callers do not launch a separate, unaccounted maintenance request.
-    if (budget && Date.now() - state.lastFetchTime > REFRESH_INTERVAL_MS)
-      return loadRulesetSnapshot(budget);
+    if (budget && needsPeriodicRemoteRefresh(state)) return loadRulesetSnapshot(budget);
     if (!budget)
       refreshRulesetsIfNeeded().catch((error) =>
         logger.error("Rulesets", "Failed to refresh rulesets", describeError(error))

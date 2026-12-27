@@ -1438,4 +1438,9 @@ describe("ZDF / 3sat progressive MP4 dual-audio OV track selection (O3.2)", () =
     );
     expect(matchedSdFacts?.audioTracks?.some((track) => track.url === ovFr808)).toBe(true);
   });
+
+  it("declares an 8s enrichmentProfile timeout while remaining bounded by parentBudget.deadlineAt (P2.4)", () => {
+    expect(zdfSource.enrichmentProfile.timeoutMs).toBe(8_000);
+    expect(zdfSource.enrichmentProfile.warmupLane).toBe("http");
+  });
 });

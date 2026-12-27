@@ -21,7 +21,7 @@ interface ObservedChunkCall {
 }
 
 const hoisted = vi.hoisted(() => {
-  const defaultOkFacts = (sourceModule: "zdf" | "youtube"): SourceFacts => ({
+  const defaultOkFacts = (sourceModule: "zdf" | "ard" | "youtube"): SourceFacts => ({
     sourceModule,
     audioLanguage: "de",
     originalVersion: false,
@@ -47,6 +47,10 @@ const hoisted = vi.hoisted(() => {
       _item: ApiResultItem,
       _ctx: SourceEnrichmentContext
     ): Promise<SourceFacts | null> => defaultOkFacts("zdf"),
+    ardHandler: async (
+      _item: ApiResultItem,
+      _ctx: SourceEnrichmentContext
+    ): Promise<SourceFacts | null> => defaultOkFacts("ard"),
     youtubeHandler: async (
       _item: ApiResultItem,
       _ctx: SourceEnrichmentContext
@@ -68,13 +72,28 @@ const hoisted = vi.hoisted(() => {
     name: "ZDF Synthetic",
     description: "",
     enrichmentProfile: {
-      timeoutMs: 4_000,
+      timeoutMs: 8_000,
       maxConcurrency: 5,
       fallbackToGeneric: true,
       warmupLane: "http",
     },
     matches: (item) => item.channel === "ZDF",
     enrich: (item, ctx) => state.zdfHandler(item, ctx),
+  };
+
+  const ardModule: SourceModule = {
+    id: "ard",
+    displayName: "ARD",
+    name: "ARD Synthetic",
+    description: "",
+    enrichmentProfile: {
+      timeoutMs: 4_000,
+      maxConcurrency: 5,
+      fallbackToGeneric: true,
+      warmupLane: "http",
+    },
+    matches: (item) => item.channel === "ARD",
+    enrich: (item, ctx) => state.ardHandler(item, ctx),
   };
 
   const youtubeModule: SourceModule = {
@@ -92,9 +111,9 @@ const hoisted = vi.hoisted(() => {
     enrich: (item, ctx) => state.youtubeHandler(item, ctx),
   };
 
-  const modules: readonly SourceModule[] = [youtubeModule, zdfModule];
+  const modules: readonly SourceModule[] = [youtubeModule, zdfModule, ardModule];
 
-  return { state, defaultOkFacts, modules, zdfModule, youtubeModule };
+  return { state, defaultOkFacts, modules, zdfModule, ardModule, youtubeModule };
 });
 
 vi.mock("@/lib/db", () => ({
@@ -322,6 +341,7 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     hoisted.state.expiringNotified = [];
     hoisted.state.availabilityResult = { series: [], movies: [] };
     hoisted.state.zdfHandler = async () => hoisted.defaultOkFacts("zdf");
+    hoisted.state.ardHandler = async () => hoisted.defaultOkFacts("ard");
     hoisted.state.youtubeHandler = async () => hoisted.defaultOkFacts("youtube");
     hoisted.state.wantedEpisodes = [
       {
@@ -361,17 +381,18 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     clearEnrichmentMemoryState();
   });
 
-  it("warms 15 simulated 2s Mediathek candidates in 6-item chunks (concurrency 3) without EnrichmentTimeoutError", async () => {
+  it("warms 15 simulated Mediathek candidates in 3-item chunks honoring per-module timeouts (8s ZDF vs 4s ARD) without EnrichmentTimeoutError", async () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     try {
       let active = 0;
       let peakActive = 0;
-      const observedTimeouts: number[] = [];
+      const observedZdfTimeouts: number[] = [];
+      const observedArdTimeouts: number[] = [];
       hoisted.state.zdfHandler = async (_item, ctx) => {
         active++;
         peakActive = Math.max(peakActive, active);
-        if (ctx.timeoutMs !== undefined) observedTimeouts.push(ctx.timeoutMs);
+        if (ctx.timeoutMs !== undefined) observedZdfTimeouts.push(ctx.timeoutMs);
         try {
           await delayWithAbort(2_000, ctx.signal);
           return hoisted.defaultOkFacts("zdf");
@@ -379,8 +400,28 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
           active--;
         }
       };
+      hoisted.state.ardHandler = async (_item, ctx) => {
+        active++;
+        peakActive = Math.max(peakActive, active);
+        if (ctx.timeoutMs !== undefined) observedArdTimeouts.push(ctx.timeoutMs);
+        try {
+          await delayWithAbort(1_000, ctx.signal);
+          return hoisted.defaultOkFacts("ard");
+        } finally {
+          active--;
+        }
+      };
 
-      const entries = Array.from({ length: 15 }, (_, i) => makeCatalogueEntry(i));
+      const entries = Array.from({ length: 15 }, (_, i) =>
+        i % 3 === 0
+          ? {
+              ...makeCatalogueEntry(i),
+              channel: "ARD",
+              urlWebsite: `https://www.ardmediathek.de/video/ard-${i}`,
+              urlVideo: `https://cdn-storage.br.de/none/ard-${i}.mp4`,
+            }
+          : makeCatalogueEntry(i)
+      );
       const store = makeCatalogueStore(entries);
 
       const warmPromise = warmWantedInventoryEnrichment({ store });
@@ -388,16 +429,18 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
       const summary = await warmPromise;
 
       expect(summary).toEqual({ candidates: 15, enriched: 15 });
-      expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([6, 6, 3]);
+      expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([3, 3, 3, 3, 3]);
       for (const call of hoisted.state.chunkCalls) {
         expect(call.concurrency).toBe(3);
-        expect(call.timeoutMs).toBe(4_000);
+        expect(call.timeoutMs).toBeUndefined();
         expect(call.budgetAttempts).toBe(24);
         expect(call.budgetRemainingMs).toBe(15_000);
       }
       expect(peakActive).toBe(3);
-      expect(observedTimeouts).toHaveLength(15);
-      expect(observedTimeouts.every((ms) => ms === 4_000)).toBe(true);
+      expect(observedZdfTimeouts).toHaveLength(10);
+      expect(observedZdfTimeouts.every((ms) => ms === 8_000)).toBe(true);
+      expect(observedArdTimeouts).toHaveLength(5);
+      expect(observedArdTimeouts.every((ms) => ms === 4_000)).toBe(true);
       expect(warnSpy).not.toHaveBeenCalled();
       for (const entry of entries) {
         expect(isInNegativeCooldown(urlIdentityHash(entry.urlVideo))).toBe(false);
@@ -442,16 +485,16 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     const processed = await drainPromise;
 
     expect(processed).toBe(11);
-    expect(hoisted.state.chunkCalls).toHaveLength(4);
-    // Zero mixed chunks: Mediathek lane [6, 2] runs separately from YouTube lane [2, 1].
+    expect(hoisted.state.chunkCalls).toHaveLength(5);
+    // Zero mixed chunks: Mediathek lane [3, 3, 2] runs separately from YouTube lane [2, 1].
     expect(hoisted.state.chunkCalls.every((c) => !(c.hasMediathek && c.hasYoutube))).toBe(true);
 
     const mediathekChunks = hoisted.state.chunkCalls.filter((c) => c.hasMediathek);
     const youtubeChunks = hoisted.state.chunkCalls.filter((c) => c.hasYoutube);
-    expect(mediathekChunks.map((c) => c.size)).toEqual([6, 2]);
+    expect(mediathekChunks.map((c) => c.size)).toEqual([3, 3, 2]);
     for (const chunk of mediathekChunks) {
       expect(chunk.concurrency).toBe(3);
-      expect(chunk.timeoutMs).toBe(4_000);
+      expect(chunk.timeoutMs).toBeUndefined();
       expect(chunk.budgetAttempts).toBe(24);
       expect(chunk.budgetRemainingMs).toBe(15_000);
     }
@@ -483,8 +526,8 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
       store: makeCatalogueStore(entries),
       signal: warmController.signal,
     });
-    expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([6]);
-    expect(warmResult).toEqual({ candidates: 15, enriched: 6 });
+    expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([3]);
+    expect(warmResult).toEqual({ candidates: 15, enriched: 3 });
 
     // 2. Demand queue: abort right after chunk 1 -> remaining Mediathek & YouTube chunks never start.
     hoisted.state.chunkCalls = [];
@@ -499,8 +542,8 @@ describe("enrichment-worker chunking, lane isolation and cancellation", () => {
     ];
     expect(enqueueDemandEnrichment(demandItems)).toBe(14);
     const processed = await drainDemandQueue(demandController.signal);
-    expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([6]);
-    expect(processed).toBe(6);
+    expect(hoisted.state.chunkCalls.map((c) => c.size)).toEqual([3]);
+    expect(processed).toBe(3);
 
     // 3. Mid-chunk abort cancels in-flight items promptly (< 200ms, never waiting 4s) without cooldown.
     hoisted.state.chunkCalls = [];

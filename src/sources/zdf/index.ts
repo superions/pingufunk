@@ -47,6 +47,8 @@ export { extractZdfOriginalAudioTrack } from "./renditions";
 export { inspectZdfHlsManifest } from "./hls";
 
 const ZDF_VIDEO_SLOTS: readonly ZdfVideoSlot[] = ["url_video_hd", "url_video", "url_video_low"];
+const ZDF_ENRICHMENT_TIMEOUT_MS = 8_000;
+const ZDF_MIN_PROBE_REMAINING_MS = 500;
 
 /**
  * Merge optional HLS audio tracks with a verified progressive OV-MP4 track, attaching the
@@ -101,7 +103,11 @@ export const zdfSource: SourceModule = {
   name: "ZDF / 3sat Mediathek",
   description: "ZDF, ZDFneo, ZDFinfo, ZDFtivi & 3sat (PTMD, Ablaufdaten, Multi-Audio & HLS)",
   supportsStreaming: true,
-  enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
+  // ZDF/3sat requires multi-step HTML -> RSC/Next.js -> PTMD (+ optional HLS/MP4 probe) resolution.
+  enrichmentProfile: {
+    ...DEFAULT_HTTP_ENRICHMENT_PROFILE,
+    timeoutMs: ZDF_ENRICHMENT_TIMEOUT_MS,
+  },
   canaryChannels: ["zdf", "3sat"],
 
   matches(item: ApiResultItem): boolean {
@@ -112,7 +118,8 @@ export const zdfSource: SourceModule = {
   },
 
   async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
-    const budget = ctx.budget ?? new HttpRequestBudget(10, ctx.timeoutMs ?? 5_000);
+    const budget =
+      ctx.budget ?? new HttpRequestBudget(10, ctx.timeoutMs ?? ZDF_ENRICHMENT_TIMEOUT_MS);
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
     const normalizedWebsite = normalizeZdfWebsiteUrl(item.url_website);
 
@@ -239,7 +246,8 @@ export const zdfSource: SourceModule = {
       return facts.status === "unavailable" ? [] : [applyFactsToItem(item, facts)];
     }
 
-    const budget = ctx.budget ?? new HttpRequestBudget(12, ctx.timeoutMs ?? 5_000);
+    const budget =
+      ctx.budget ?? new HttpRequestBudget(12, ctx.timeoutMs ?? ZDF_ENRICHMENT_TIMEOUT_MS);
     let doc: ZdfDocumentData | null = null;
     try {
       doc = await fetchZdfDocument(normalizedWebsite.url, budget, ctx.signal);
@@ -276,16 +284,23 @@ export const zdfSource: SourceModule = {
       const matched = match.status === "matched" ? match.rendition : null;
       const exactUrl = match.status === "matched" && match.exactUrl;
 
-      const { width, height, audioLanguage } = await reconcileZdfMp4Probe({
-        url,
-        width: matched?.width ?? null,
-        height: matched?.height ?? null,
-        audioLanguage: matched?.audioLanguage ?? null,
-        isStemMatch: matched !== null && !exactUrl,
-        budget,
-        signal: ctx.signal,
-        minRemainingAttempts: 2,
-      });
+      const hasProbeTime = budget.deadlineAt - Date.now() >= ZDF_MIN_PROBE_REMAINING_MS;
+      const { width, height, audioLanguage } = hasProbeTime
+        ? await reconcileZdfMp4Probe({
+            url,
+            width: matched?.width ?? null,
+            height: matched?.height ?? null,
+            audioLanguage: matched?.audioLanguage ?? null,
+            isStemMatch: matched !== null && !exactUrl,
+            budget,
+            signal: ctx.signal,
+            minRemainingAttempts: 2,
+          })
+        : {
+            width: matched?.width ?? null,
+            height: matched?.height ?? null,
+            audioLanguage: matched?.audioLanguage ?? null,
+          };
 
       const originalVersion = matched?.originalVersion ?? item.originalVersion ?? false;
       const audioDescription = matched?.audioDescription ?? item.audioDescription ?? false;
@@ -336,6 +351,7 @@ export const zdfSource: SourceModule = {
     }
 
     if (!anySlotVerified && !doc?.availableUntil) {
+      if (budget.deadlineAt - Date.now() < ZDF_MIN_PROBE_REMAINING_MS) return null;
       const fallback = await probeFallbackFacts(item, ctx);
       return fallback ? [applyFactsToItem(item, fallback)] : null;
     }
