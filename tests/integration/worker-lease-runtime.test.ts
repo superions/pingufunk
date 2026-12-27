@@ -333,3 +333,110 @@ for (const provider of backends)
       rmSync(root, { recursive: true, force: true });
     }
   }, 20000);
+
+for (const provider of backends)
+  it(`protects lease ownership on transient writeProgress errors while revoking on real CAS loss and pruning >250 history rows in batches on ${provider} (P1.4)`, async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "pingufunk-lease-p14-"));
+    const target = provider === "postgresql" ? new URL(pgUrl!) : null;
+    target?.searchParams.set("schema", "p14_lease_progress");
+    const url = target?.href ?? `file:${path.join(root, "db.sqlite")}`;
+    vi.stubEnv("DATABASE_URL", url);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.resetModules();
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30000,
+      }).status
+    ).toBe(0);
+
+    const { prisma } = await import("../../src/lib/db");
+    const { acquireWorkerLease, WORKER_LEASE_KEY } = await import("../../src/server/worker-lease");
+    const { pruneDownloadHistory } = await import("../../src/server/history-retention");
+    const { clearSettingsCache } = await import("../../src/lib/settings");
+
+    let lease: Awaited<ReturnType<typeof acquireWorkerLease>> = null;
+    try {
+      await prisma.download.deleteMany();
+      await prisma.config.deleteMany();
+      clearSettingsCache();
+
+      lease = await acquireWorkerLease();
+      expect(lease).not.toBeNull();
+
+      // 1. Transient DB error inside writeProgress rejects without losing ownership or aborting transfer.
+      await expect(
+        lease!.writeProgress(async () => {
+          throw new Error("Simulated transient pool timeout");
+        })
+      ).rejects.toThrow("Simulated transient pool timeout");
+      expect(lease!.ownershipLost).toBe(false);
+      expect(lease!.signal.aborted).toBe(false);
+
+      // 2. Batched history retention deletes >250 expired terminal rows cleanly under the same lease.
+      const oldDate = new Date(Date.now() - 45 * 86_400_000);
+      await prisma.config.createMany({
+        data: [
+          { key: "download.historyRetentionDays", value: "30" },
+          { key: "download.historyMaxEntries", value: "0" },
+        ],
+      });
+      clearSettingsCache();
+      await prisma.download.createMany({
+        data: Array.from({ length: 260 }, (_, idx) => ({
+          id: `p14-old-${idx}`,
+          title: `Old.Item.${idx}`,
+          status: idx % 2 === 0 ? "completed" : "failed",
+          category: "tv",
+          url: `https://example.invalid/old-${idx}.mp4`,
+          createdAt: oldDate,
+          completedAt: oldDate,
+        })),
+      });
+      await prisma.download.create({
+        data: {
+          id: "p14-fresh-keep",
+          title: "Fresh.Item",
+          status: "completed",
+          category: "tv",
+          url: "https://example.invalid/fresh.mp4",
+          completedAt: new Date(),
+        },
+      });
+      const pruned = await pruneDownloadHistory(lease!);
+      expect(pruned.deletedByAge).toBe(260);
+      expect(pruned.deletedTotal).toBe(260);
+      expect(lease!.ownershipLost).toBe(false);
+      expect(await prisma.download.count()).toBe(1);
+
+      // 3. Genuine CAS loss inside writeProgress immediately revokes ownership and aborts signal.
+      const currentRow = await prisma.config.findUniqueOrThrow({
+        where: { key: WORKER_LEASE_KEY },
+      });
+      const stolen = {
+        ...JSON.parse(currentRow.value),
+        owner: "00000000-0000-0000-0000-000000000001",
+      };
+      await prisma.config.update({
+        where: { key: WORKER_LEASE_KEY },
+        data: { value: JSON.stringify(stolen) },
+      });
+      await expect(lease!.writeProgress(async (tx) => tx.download.count())).rejects.toThrow(
+        "Worker ownership unavailable"
+      );
+      expect(lease!.ownershipLost).toBe(true);
+      expect(lease!.signal.aborted).toBe(true);
+    } finally {
+      if (lease) await lease.release().catch(() => {});
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+      if (provider === "postgresql") {
+        await prisma.download.deleteMany();
+        await prisma.config.deleteMany();
+      }
+      await prisma.$disconnect();
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 20000);

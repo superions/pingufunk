@@ -185,7 +185,7 @@ export async function processOwnedDownload(
           if (lease.ownershipLost || jobSignal.aborted || isCancelled()) return;
           const data = sanitizeProgressUpdate(progress, downloadedBytes, totalBytes, speed);
           try {
-            await lease.mutate((tx) =>
+            await lease.writeProgress((tx) =>
               tx.download.updateMany({
                 where: { id: downloadId, status: { in: ["downloading", "converting"] } },
                 data,

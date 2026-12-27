@@ -355,7 +355,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf build`.
 
-- [ ] **P1.4 — Worker-Lease-Entkopplung bei Progress-Writes, HLS-Progress-Throttling & Batched History-Retention**
+- [x] **P1.4 — Worker-Lease-Entkopplung bei Progress-Writes, HLS-Progress-Throttling & Batched History-Retention** _(umgesetzt & lokal verifiziert — PG-Gate folgt am CI-Milestone)_
   - **Abhängigkeit:** `P1.1` (teilt `src/transports/hls-downloader.ts` & `src/transports/hls.test.ts`).
   - **Zielowner & Dateien/Symbole:**
     - `src/server/worker-lease.ts` (`WorkerLease.mutate`, neue Methode `WorkerLease.writeProgress()`),

@@ -8,6 +8,10 @@ import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
 
 const DOWNLOAD_STALL_TIMEOUT_MS = 10 * 60_000;
+// Hard wall-clock cap per stream half (in addition to the 10-minute stall timer) so trickle-stalls terminate.
+const DOWNLOAD_MAX_WALL_CLOCK_MS = 4 * 60 * 60_000;
+const PROGRESS_MIN_DELTA_PERCENT = 1;
+const PROGRESS_MIN_INTERVAL_MS = 1_000;
 const MAX_STDOUT_LINE_BUFFER = 65_536;
 const YTDLP_PROGRESS_PERCENT =
   /\[download\]\s+(\d+(?:\.\d+)?)%\s+of\s+(?:~\s*)?(?:(\d+(?:\.\d+)?)\s*([A-Za-z]\S*)|N\/A|Unknown)(?=\s|$)/i;
@@ -111,6 +115,8 @@ export async function downloadVideo(
     options.outputPath,
     "--no-playlist",
     "--no-warnings",
+    "--socket-timeout",
+    "30",
     "--progress",
     "--newline",
     "-f",
@@ -140,40 +146,80 @@ export async function downloadVideo(
     });
     const owned = bindOwnedProcessAbort(proc, options.signal);
 
-    let progressUpdates = Promise.resolve();
+    type ParsedProgress = NonNullable<ReturnType<typeof parseYtdlpProgressLine>>;
     let lastProgressWarnAt = 0;
+    let lastReportedPercent = -1;
+    let lastReportedAt = 0;
+    let pendingProgress: ParsedProgress | null = null;
+    let progressInFlight: Promise<void> | null = null;
     let ended = false;
-    let timedOut = false;
+    let timedOutReason: "stall" | "wall_clock" | null = null;
     let stallTimer: ReturnType<typeof setTimeout>;
+    const wallClockTimer = setTimeout(() => {
+      timedOutReason = "wall_clock";
+      owned.terminate();
+    }, DOWNLOAD_MAX_WALL_CLOCK_MS);
+    wallClockTimer.unref();
     const resetStallTimer = () => {
       clearTimeout(stallTimer);
       stallTimer = setTimeout(() => {
-        timedOut = true;
+        timedOutReason = "stall";
         owned.terminate();
       }, DOWNLOAD_STALL_TIMEOUT_MS);
     };
     resetStallTimer();
+
+    const warnProgressError = () => {
+      // Never kill a running yt-dlp transfer when progress persistence fails transiently.
+      const now = Date.now();
+      if (now - lastProgressWarnAt >= 10_000) {
+        lastProgressWarnAt = now;
+        logger.warn("yt-dlp", "Progress callback failed; continuing stream download");
+      }
+    };
+
+    const shouldReportProgress = (parsed: ParsedProgress, now: number): boolean => {
+      if (lastReportedPercent < 0) return true;
+      if (parsed.percent >= 100 && lastReportedPercent < 100) return true;
+      if (parsed.percent - lastReportedPercent >= PROGRESS_MIN_DELTA_PERCENT) return true;
+      if (now - lastReportedAt >= PROGRESS_MIN_INTERVAL_MS) return true;
+      return false;
+    };
+
+    const flushProgress = () => {
+      if (progressInFlight || !pendingProgress || !options.onProgress) return;
+      const next = pendingProgress;
+      pendingProgress = null;
+      lastReportedPercent = next.percent;
+      lastReportedAt = Date.now();
+      try {
+        const result = options.onProgress(next.percent, next.speed, next.eta, {
+          downloadedBytes: next.downloadedBytes,
+          totalBytes: next.totalBytes,
+        });
+        if (result && typeof (result as PromiseLike<void>).then === "function") {
+          progressInFlight = Promise.resolve(result)
+            .catch(warnProgressError)
+            .finally(() => {
+              progressInFlight = null;
+              if (pendingProgress) flushProgress();
+            });
+        }
+      } catch {
+        warnProgressError();
+      }
+    };
 
     let stdoutBuffer = "";
     const enqueueProgressLine = (line: string) => {
       if (!options.onProgress) return;
       const parsed = parseYtdlpProgressLine(line);
       if (!parsed) return;
-      progressUpdates = progressUpdates
-        .then(() =>
-          options.onProgress?.(parsed.percent, parsed.speed, parsed.eta, {
-            downloadedBytes: parsed.downloadedBytes,
-            totalBytes: parsed.totalBytes,
-          })
-        )
-        .catch(() => {
-          // Never kill a running yt-dlp transfer when progress persistence fails transiently.
-          const now = Date.now();
-          if (now - lastProgressWarnAt >= 10_000) {
-            lastProgressWarnAt = now;
-            logger.warn("yt-dlp", "Progress callback failed; continuing stream download");
-          }
-        });
+      const now = Date.now();
+      if (!shouldReportProgress(parsed, now)) return;
+      // Single-flight latest-wins gate: overwrite pending reading while a DB write is in flight.
+      pendingProgress = parsed;
+      flushProgress();
     };
 
     proc.stdout.on("data", (data) => {
@@ -197,19 +243,25 @@ export async function downloadVideo(
     proc.on("close", (code) => {
       void (async () => {
         clearTimeout(stallTimer);
+        clearTimeout(wallClockTimer);
         if (ended) return;
         ended = true;
         if (stdoutBuffer) {
           enqueueProgressLine(stdoutBuffer);
           stdoutBuffer = "";
         }
-        await progressUpdates;
-        if (timedOut || options.signal?.aborted) {
+        while (progressInFlight) {
+          await progressInFlight;
+        }
+        if (timedOutReason || options.signal?.aborted) {
           resolve({
             success: false,
-            error: timedOut
-              ? "yt-dlp timed out after 10 minutes without output"
-              : "Stream download interrupted",
+            error:
+              timedOutReason === "wall_clock"
+                ? "yt-dlp exceeded maximum 4-hour transfer duration"
+                : timedOutReason === "stall"
+                  ? "yt-dlp timed out after 10 minutes without output"
+                  : "Stream download interrupted",
           });
           return;
         }
@@ -239,6 +291,7 @@ export async function downloadVideo(
 
     proc.on("error", (error) => {
       clearTimeout(stallTimer);
+      clearTimeout(wallClockTimer);
       if (ended) return;
       ended = true;
       logger.error("yt-dlp", "Process error", describeError(error));

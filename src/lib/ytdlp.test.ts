@@ -648,27 +648,21 @@ it("reports monotonic cumulative downloadedBytes and refined totalBytes across H
   );
 
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
-  child.stdout.emit(
-    "data",
-    Buffer.from(
-      "[download]  20.0% of ~  1.45GiB at 4.00MiB/s ETA 04:00 (frag 73/365)\n" +
-        "[download]  50.0% of ~  1.45GiB at 5.00MiB/s ETA 02:30 (frag 182/365)\n" +
-        // Slight downward HLS estimate jitter must never push downloadedBytes backwards.
-        "[download]  50.2% of ~  1.43GiB at 5.00MiB/s ETA 02:29 (frag 183/365)\n" +
-        "[download]  80.0% of ~  1.45GiB at 6.00MiB/s ETA 00:50 (frag 292/365)\n"
-    )
-  );
+  const emitAndSettle = async (line: string, expectedCount: number) => {
+    child.stdout.emit("data", Buffer.from(`${line}\n`));
+    await vi.waitFor(() => expect(updates).toHaveLength(expectedCount));
+  };
+  await emitAndSettle("[download]  20.0% of ~  1.45GiB at 4.00MiB/s ETA 04:00 (frag 73/365)", 1);
+  await emitAndSettle("[download]  50.0% of ~  1.45GiB at 5.00MiB/s ETA 02:30 (frag 182/365)", 2);
+  // Slight downward HLS estimate jitter (>=1% delta so not throttled) must never push downloadedBytes backwards.
+  await emitAndSettle("[download]  51.0% of ~  1.38GiB at 5.00MiB/s ETA 02:29 (frag 186/365)", 3);
+  await emitAndSettle("[download]  80.0% of ~  1.45GiB at 6.00MiB/s ETA 00:50 (frag 292/365)", 4);
   child.emit("close", 0);
 
   await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
-  child.stdout.emit(
-    "data",
-    Buffer.from(
-      "[download]  25.0% of ~  80.00MiB at 2.00MiB/s ETA 00:30 (frag 50/200)\n" +
-        "[download]  75.0% of ~  80.00MiB at 2.50MiB/s ETA 00:10 (frag 150/200)\n" +
-        "[download] 100.0% of ~  80.00MiB at 2.50MiB/s ETA 00:00 (frag 200/200)\n"
-    )
-  );
+  await emitAndSettle("[download]  25.0% of ~  80.00MiB at 2.00MiB/s ETA 00:30 (frag 50/200)", 5);
+  await emitAndSettle("[download]  75.0% of ~  80.00MiB at 2.50MiB/s ETA 00:10 (frag 150/200)", 6);
+  await emitAndSettle("[download] 100.0% of ~  80.00MiB at 2.50MiB/s ETA 00:00 (frag 200/200)", 7);
   child.emit("close", 0);
 
   expect((await done).success).toBe(true);
@@ -686,9 +680,9 @@ it("reports monotonic cumulative downloadedBytes and refined totalBytes across H
       speed: 5 * 1024 * 1024,
     },
     {
-      percent: 42.67,
+      percent: 43.35,
       downloadedBytes: Math.round(0.5 * videoTotal),
-      totalBytes: Math.round(1.43 * 1024 ** 3),
+      totalBytes: Math.round(1.38 * 1024 ** 3),
       speed: 5 * 1024 * 1024,
     },
     {
@@ -963,4 +957,38 @@ it("resolves yt-dlp exclusively from PINGUFUNK_YTDLP_PATH, places -- before URLs
   } finally {
     vi.unstubAllEnvs();
   }
+});
+
+it("passes --socket-timeout 30 and coalesces 500 rapid yt-dlp progress lines via single-flight latest-wins (P1.4)", async () => {
+  const reported: number[] = [];
+  const onProgress = vi.fn(async (percent: number) => {
+    reported.push(percent);
+    // Simulate a slow DB progress write (~5ms) while hundreds of stdout lines arrive.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
+  const done = downloadVideo("https://example.org/burst.m3u8", {
+    outputPath: "/tmp/burst.mkv",
+    onProgress,
+  });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+
+  const [, args] = spawn.mock.calls[0] as [string, string[]];
+  const socketIdx = args.indexOf("--socket-timeout");
+  expect(socketIdx).toBeGreaterThan(-1);
+  expect(args[socketIdx + 1]).toBe("30");
+
+  // Emit 500 rapid progress lines (0.2% .. 100.0%) within a single burst.
+  const lines = Array.from({ length: 500 }, (_, idx) => {
+    const pct = ((idx + 1) * 0.2).toFixed(1);
+    return `[download] ${pct.padStart(5, " ")}% of 1.00GiB at 10.00MiB/s ETA 00:10\n`;
+  }).join("");
+  child.stdout.emit("data", Buffer.from(lines));
+  child.emit("close", 0);
+
+  expect((await done).success).toBe(true);
+  // Single-flight latest-wins must avoid a 500-write backlog while still reporting first & final reading.
+  expect(reported.length).toBeLessThanOrEqual(5);
+  expect(reported[0]).toBe(0.2);
+  expect(reported[reported.length - 1]).toBe(100);
 });

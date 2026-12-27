@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { describeError, logger } from "@/lib/logger";
 import { productSettingsContext } from "@/lib/product-settings-context";
@@ -7,7 +8,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { acquireWorkerLease, type WorkerLease } from "./worker-lease";
 
 const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
-const DELETE_CHUNK_SIZE = 500;
+const DELETE_BATCH_SIZE = 200;
 const DAY_MS = 86_400_000;
 
 interface HistoryPruneResult {
@@ -70,56 +71,76 @@ export async function pruneDownloadHistory(
   }
 
   try {
-    const result = await lease.mutate(async (tx) => {
-      let deletedByAge = 0;
-      let deletedByCap = 0;
+    let deletedByAge = 0;
+    let deletedByCap = 0;
 
-      if (retentionDays > 0) {
-        const cutoff = new Date(Date.now() - retentionDays * DAY_MS);
-        const ageResult = await tx.download.deleteMany({
-          where: {
-            status: { in: ["completed", "failed"] },
-            OR: [{ completedAt: { lt: cutoff } }, { completedAt: null, createdAt: { lt: cutoff } }],
-          },
+    if (retentionDays > 0) {
+      const cutoff = new Date(Date.now() - retentionDays * DAY_MS);
+      // Delete in bounded lease-fenced batches so large prunes never breach the 5s tx limit.
+      while (true) {
+        const batchDeleted = await lease.mutate(async (tx) => {
+          const expired = await tx.download.findMany({
+            where: {
+              status: { in: ["completed", "failed"] },
+              OR: [
+                { completedAt: { lt: cutoff } },
+                { completedAt: null, createdAt: { lt: cutoff } },
+              ],
+            },
+            select: { id: true },
+            take: DELETE_BATCH_SIZE,
+          });
+          if (expired.length === 0) return 0;
+          const ageResult = await tx.download.deleteMany({
+            where: {
+              id: { in: expired.map((row) => row.id) },
+              status: { in: ["completed", "failed"] },
+            },
+          });
+          return ageResult.count;
         });
-        deletedByAge = ageResult.count;
+        deletedByAge += batchDeleted;
+        if (batchDeleted < DELETE_BATCH_SIZE) break;
       }
+    }
 
-      if (maxEntries > 0) {
-        const remainingCount = await tx.download.count({
+    if (maxEntries > 0) {
+      lease.check();
+      const remainingCount = await prisma.download.count({
+        where: { status: { in: ["completed", "failed"] } },
+      });
+      if (remainingCount > maxEntries) {
+        const rows = await prisma.download.findMany({
           where: { status: { in: ["completed", "failed"] } },
+          select: { id: true, completedAt: true, createdAt: true },
         });
-        if (remainingCount > maxEntries) {
-          const rows = await tx.download.findMany({
-            where: { status: { in: ["completed", "failed"] } },
-            select: { id: true, completedAt: true, createdAt: true },
-          });
-          // Sort identically on SQLite and PostgreSQL (NULL completedAt falls back to createdAt).
-          rows.sort((a, b) => {
-            const timeDiff =
-              (b.completedAt ?? b.createdAt).getTime() - (a.completedAt ?? a.createdAt).getTime();
-            return timeDiff !== 0 ? timeDiff : b.id.localeCompare(a.id);
-          });
-          const overflowIds = rows.slice(maxEntries).map((row) => row.id);
-          for (let i = 0; i < overflowIds.length; i += DELETE_CHUNK_SIZE) {
-            const chunk = overflowIds.slice(i, i + DELETE_CHUNK_SIZE);
-            const capResult = await tx.download.deleteMany({
+        // Sort identically on SQLite and PostgreSQL (NULL completedAt falls back to createdAt).
+        rows.sort((a, b) => {
+          const timeDiff =
+            (b.completedAt ?? b.createdAt).getTime() - (a.completedAt ?? a.createdAt).getTime();
+          return timeDiff !== 0 ? timeDiff : b.id.localeCompare(a.id);
+        });
+        const overflowIds = rows.slice(maxEntries).map((row) => row.id);
+        for (let i = 0; i < overflowIds.length; i += DELETE_BATCH_SIZE) {
+          const chunk = overflowIds.slice(i, i + DELETE_BATCH_SIZE);
+          const capResult = await lease.mutate((tx) =>
+            tx.download.deleteMany({
               where: {
                 id: { in: chunk },
                 status: { in: ["completed", "failed"] },
               },
-            });
-            deletedByCap += capResult.count;
-          }
+            })
+          );
+          deletedByCap += capResult.count;
         }
       }
+    }
 
-      return {
-        deletedByAge,
-        deletedByCap,
-        deletedTotal: deletedByAge + deletedByCap,
-      };
-    });
+    const result: HistoryPruneResult = {
+      deletedByAge,
+      deletedByCap,
+      deletedTotal: deletedByAge + deletedByCap,
+    };
 
     if (result.deletedTotal > 0) {
       emitQueueUpdated("history.pruned");

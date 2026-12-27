@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks";
 import { databaseProvider, prisma } from "@/lib/db";
 import { isTestRuntime } from "@/lib/env";
 import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
-import { assertWritesEnabled } from "@/lib/write-gate";
+import { assertWritesEnabled, MaintenanceModeError } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
 const DEFAULT_TTL_MS = 30_000;
@@ -243,6 +243,34 @@ export class WorkerLease {
         );
       } catch (error) {
         this.lose();
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Persist a best-effort progress update under the active lease fence.
+   * Ownership or write-gate loss still revokes ownership immediately (`this.lose()`),
+   * whereas transient DB/pool failures reject to the caller without killing an active transfer.
+   */
+  async writeProgress<T>(operation: (tx: Transaction) => Promise<T>): Promise<T> {
+    return this.serial(async () => {
+      this.check();
+      try {
+        await prisma.$prepareMutation();
+        return await prisma.$transaction(
+          async (tx) => {
+            this.check();
+            if ((await cas(tx, this.value, this.value, this.record.expiresAt, "owned")) !== 1)
+              throw new WorkerOwnershipError();
+            return operation(tx);
+          },
+          { maxWait: 5000, timeout: 5000 }
+        );
+      } catch (error) {
+        if (error instanceof WorkerOwnershipError || error instanceof MaintenanceModeError) {
+          this.lose();
+        }
         throw error;
       }
     });
