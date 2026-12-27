@@ -1,12 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Save } from "lucide-react";
+import { Loader2, PlugZap, Save } from "lucide-react";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import {
   DOWNLOAD_TRANSPORT_META,
   SETTING_DEFINITIONS,
@@ -30,6 +32,38 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
   const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
   const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
+  const proxyConfigured = Boolean(settings["download.proxyUrl"]);
+  const [testingProxy, setTestingProxy] = useState(false);
+  const [proxyFeedback, setProxyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+
+  const handleTestProxy = async () => {
+    if (testingProxy || !proxyConfigured) return;
+    setTestingProxy(true);
+    setProxyFeedback(null);
+    try {
+      const data = await apiFetch<{ success?: boolean; error?: string } | null>("/api/proxy-test", {
+        method: "POST",
+      });
+      if (data?.success) {
+        setProxyFeedback({ ok: true, message: "Proxy erreichbar (yt-dlp-Test erfolgreich)." });
+      } else {
+        setProxyFeedback({
+          ok: false,
+          message: data?.error || "Proxy-Test fehlgeschlagen.",
+        });
+      }
+    } catch (err) {
+      setProxyFeedback({
+        ok: false,
+        message:
+          err instanceof ApiClientError && err.message.trim().length > 0
+            ? err.message
+            : "Proxy-Test konnte nicht gestartet werden.",
+      });
+    } finally {
+      setTestingProxy(false);
+    }
+  };
 
   return (
     <>
@@ -251,6 +285,27 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               className="h-4 w-4 accent-primary"
             />
           </label>
+          <label
+            htmlFor="provider-srf-enabled"
+            aria-label="SRF-Suche aktivieren"
+            className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+          >
+            <span>
+              <span className="block text-sm font-medium">SRF-Suche aktivieren</span>
+              <span className="block text-xs text-muted-foreground mt-1">
+                Öffentliches <code>il.srgssr.ch</code>-Enrichment funktioniert ohne Secrets; die
+                SRF-Live-Suche erfordert SRG-SSR-OAuth (
+                <code>PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE</code> / <code>_SECRET_FILE</code>).
+              </span>
+            </span>
+            <input
+              id="provider-srf-enabled"
+              type="checkbox"
+              checked={getFieldValue("provider.srf.enabled") === "true"}
+              onChange={(e) => setFieldValue("provider.srf.enabled", String(e.target.checked))}
+              className="h-4 w-4 shrink-0 accent-primary"
+            />
+          </label>
           <div>
             <p className="text-sm font-medium">yt-dlp Binary</p>
             <p className="text-xs text-muted-foreground mt-1">
@@ -259,18 +314,44 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               automatischen Pfad).
             </p>
           </div>
-          <div>
+          <div className="space-y-2">
             <p className="text-sm font-medium">Streaming-Proxy (optional)</p>
-            <p className="text-xs text-muted-foreground mt-1">
-              Serverseitig über PINGUFUNK_STREAMING_PROXY_URL_FILE konfigurieren. Proxy-URLs mit
-              Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten führen würde.
+            <p className="text-xs text-muted-foreground">
+              Serverseitig über <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> konfigurieren.
+              Proxy-URLs mit Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten
+              führen würde.
             </p>
-            <Badge variant="outline">
-              {settings["download.proxyUrl"] ? "Konfiguriert" : "Nicht konfiguriert"}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline">
+                {proxyConfigured ? "Konfiguriert" : "Nicht konfiguriert"}
+              </Badge>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleTestProxy()}
+                disabled={!proxyConfigured || testingProxy}
+              >
+                {testingProxy ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <PlugZap className="w-4 h-4 mr-1.5" />
+                )}
+                {testingProxy ? "Prüfe…" : "Proxy testen"}
+              </Button>
+            </div>
+            {proxyFeedback && (
+              <output
+                className={`block text-xs ${
+                  proxyFeedback.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"
+                }`}
+              >
+                {proxyFeedback.message}
+              </output>
+            )}
           </div>
           <Button
-            onClick={() => void handleSave(["provider.orf.enabled"])}
+            onClick={() => void handleSave(["provider.orf.enabled", "provider.srf.enabled"])}
             aria-disabled={isSaving}
             aria-busy={isSaving}
           >

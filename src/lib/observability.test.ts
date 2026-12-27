@@ -203,7 +203,7 @@ it("bounds the activity ring buffer to 100 redacted events and serves filtered /
   });
 });
 
-it("parseSystemInformation accepts parallel worker concurrency totals (e.g. 4+1+1=6) and rejects invalid bounds", () => {
+it("parseSystemInformation accepts parallel worker concurrency totals (e.g. 4+1+1=6) and validates database.provider", () => {
   const validPayload = {
     version: { node: "v24.13.0", ffmpeg: "7.1", ffprobe: "7.1", ytdlp: "2026.01.01" },
     capabilities: {
@@ -212,6 +212,7 @@ it("parseSystemInformation accepts parallel worker concurrency totals (e.g. 4+1+
       ytdlp: { state: "ok", version: "2026.01.01" },
     },
     database: {
+      provider: "postgresql",
       sizeBytes: 1024,
       shows: 1,
       episodes: 2,
@@ -229,10 +230,32 @@ it("parseSystemInformation accepts parallel worker concurrency totals (e.g. 4+1+
         exclusiveOwnership: "held",
       },
     },
+    catalogue: {
+      itemCount: 1200,
+      backend: "postgresql",
+      lastFullSyncAt: "2026-12-27T12:00:00.000Z",
+      lastDiffSyncAt: null,
+      lastError: null,
+    },
     uptime: 42,
   };
 
-  expect(parseSystemInformation(validPayload)?.runtime.worker.configuredConcurrency).toBe(6);
+  const parsed = parseSystemInformation(validPayload);
+  expect(parsed?.runtime.worker.configuredConcurrency).toBe(6);
+  expect(parsed?.database.provider).toBe("postgresql");
+  expect(parsed?.catalogue?.itemCount).toBe(1200);
+  expect(
+    parseSystemInformation({
+      ...validPayload,
+      database: { ...validPayload.database, provider: "sqlite" },
+    })?.database.provider
+  ).toBe("sqlite");
+  expect(
+    parseSystemInformation({
+      ...validPayload,
+      database: { ...validPayload.database, provider: "mysql" },
+    })
+  ).toBeNull();
   expect(
     parseSystemInformation({
       ...validPayload,

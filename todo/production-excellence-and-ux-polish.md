@@ -927,7 +927,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf build`, Desktop-only Visual QA auf `/`, `/downloads`,
       `/search`, `/logs`, `/rulesets`, `/shows`, `/settings`, `/login`.
 
-- [ ] **P3.4 — Backend-Funktionen in die UI durchverdrahten (Proxy-Test, SRF-Toggle, DB-Provider, Dashboard & Backup-Checkliste)**
+- [x] **P3.4 — Backend-Funktionen in die UI durchverdrahten (Proxy-Test, SRF-Toggle, DB-Provider, Dashboard & Backup-Checkliste)**
   - **Abhängigkeit:** `P1.1, P3.3` (teilt `src/app/settings/general-settings-cards.tsx`, `src/app/settings/config-backup-card.tsx`, `src/app/page.tsx`).
   - **Zielowner & Dateien/Symbole:**
     - `src/app/settings/general-settings-cards.tsx` (Button „Proxy testen“ → `POST /api/proxy-test` + Toggle `provider.srf.enabled`) + `src/app/settings/general-settings-cards.test.tsx` (neu),

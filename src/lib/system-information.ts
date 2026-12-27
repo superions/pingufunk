@@ -1,5 +1,27 @@
 import type { ToolCapabilities } from "./tool-capabilities-types";
 
+type SystemDatabaseProvider = "sqlite" | "postgresql";
+
+interface SystemCatalogueSummary {
+  itemCount: number;
+  backend: string;
+  lastFullSyncAt: string | null;
+  lastDiffSyncAt: string | null;
+  lastError: string | null;
+}
+
+interface SystemInventoryAppSummary {
+  enabled: boolean;
+  count: number;
+  missingCount: number;
+  stale: boolean;
+}
+
+interface SystemInventorySummary {
+  sonarr: SystemInventoryAppSummary;
+  radarr: SystemInventoryAppSummary;
+}
+
 export interface SystemInformation {
   version: {
     app?: string;
@@ -10,6 +32,7 @@ export interface SystemInformation {
   };
   capabilities: ToolCapabilities;
   database: {
+    provider: SystemDatabaseProvider;
     sizeBytes: number;
     shows: number;
     episodes: number;
@@ -27,15 +50,66 @@ export interface SystemInformation {
       exclusiveOwnership: "unverified" | "idle" | "waiting" | "held" | "lost";
     };
   };
+  catalogue?: SystemCatalogueSummary;
+  inventory?: SystemInventorySummary;
   uptime: number;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function parseOptionalNullableString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function parseOptionalCatalogue(raw: unknown): SystemCatalogueSummary | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  if (!isNonNegativeSafeInt(rec.itemCount) || typeof rec.backend !== "string" || !rec.backend) {
+    return undefined;
+  }
+  return {
+    itemCount: rec.itemCount,
+    backend: rec.backend,
+    lastFullSyncAt: parseOptionalNullableString(rec.lastFullSyncAt),
+    lastDiffSyncAt: parseOptionalNullableString(rec.lastDiffSyncAt),
+    lastError: parseOptionalNullableString(rec.lastError),
+  };
+}
+
+function parseInventoryApp(raw: unknown): SystemInventoryAppSummary | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  if (
+    typeof rec.enabled !== "boolean" ||
+    !isNonNegativeSafeInt(rec.count) ||
+    !isNonNegativeSafeInt(rec.missingCount) ||
+    typeof rec.stale !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    enabled: rec.enabled,
+    count: rec.count,
+    missingCount: rec.missingCount,
+    stale: rec.stale,
+  };
+}
+
+function parseOptionalInventory(raw: unknown): SystemInventorySummary | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const rec = raw as Record<string, unknown>;
+  const sonarr = parseInventoryApp(rec.sonarr);
+  const radarr = parseInventoryApp(rec.radarr);
+  if (!sonarr || !radarr) return undefined;
+  return { sonarr, radarr };
 }
 
 /** Confirm the closed transport shape before replacing an acknowledged desktop snapshot. */
 export function parseSystemInformation(input: unknown): SystemInformation | null {
   if (!input || typeof input !== "object" || Array.isArray(input)) return null;
   const data = input as SystemInformation;
-  const count = (value: unknown) =>
-    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   const appVersion =
     data.version?.app === undefined
       ? undefined
@@ -43,20 +117,24 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
           /^\d+\.\d+\.\d+(?:-[a-z\d._-]{1,32})?$/i.test(data.version.app)
         ? data.version.app
         : null;
+  const provider = data.database?.provider;
   if (
     !data.version ||
     appVersion === null ||
     !/^v\d+\.\d+\.\d+(?:-[a-z\d._-]{1,32})?$/i.test(data.version.node ?? "") ||
     !data.database ||
+    (provider !== "sqlite" && provider !== "postgresql") ||
     ![
       data.database.sizeBytes,
       data.database.shows,
       data.database.episodes,
       data.database.configEntries,
-    ].every(count) ||
+    ].every(isNonNegativeSafeInt) ||
     data.database.historicalMetadata !== true ||
     !data.downloads ||
-    ![data.downloads.completed, data.downloads.inQueue, data.downloads.failed].every(count) ||
+    ![data.downloads.completed, data.downloads.inQueue, data.downloads.failed].every(
+      isNonNegativeSafeInt
+    ) ||
     !data.runtime ||
     data.runtime.liveness !== "alive" ||
     data.runtime.schema?.ready !== true ||
@@ -91,6 +169,8 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
       return null;
     capabilities[tool] = { state: value.state, version: value.version };
   }
+  const catalogue = parseOptionalCatalogue((data as { catalogue?: unknown }).catalogue);
+  const inventory = parseOptionalInventory((data as { inventory?: unknown }).inventory);
   return {
     version: {
       ...(appVersion !== undefined ? { app: appVersion } : {}),
@@ -101,6 +181,7 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
     },
     capabilities,
     database: {
+      provider,
       sizeBytes: data.database.sizeBytes,
       shows: data.database.shows,
       episodes: data.database.episodes,
@@ -122,6 +203,8 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
         exclusiveOwnership: data.runtime.worker.exclusiveOwnership,
       },
     },
+    ...(catalogue ? { catalogue } : {}),
+    ...(inventory ? { inventory } : {}),
     uptime: data.uptime,
   };
 }

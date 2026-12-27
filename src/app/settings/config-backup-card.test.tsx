@@ -16,6 +16,17 @@ vi.mock("@/lib/api-client", async () => {
 
 vi.mock("@/contexts/settings-context", () => ({
   useSettings: () => ({
+    settings: {
+      "api.tvdb.key": "••••••••",
+      "api.tmdb.key": "",
+      "api.srgssr.consumerKey": "",
+      "api.srgssr.consumerSecret": "",
+      "download.proxyUrl": "",
+    },
+    arrCredentials: { sonarr: "present", radarr: "invalid" },
+    pingufunkApiKeyStatus: "missing",
+    uiAuthStatus: "present",
+    webhookStatus: "missing",
     refreshSettings: refreshSettingsMock,
   }),
 }));
@@ -65,6 +76,14 @@ describe("ConfigBackupCard file-input reset & import lifecycle (P3.2)", () => {
       expect(screen.getByText(/Dry-Run-Vorschau für/i)).toBeTruthy();
     });
     expect(input.value).toBe("");
+    // Missing/invalid secrets checklist renders alongside dry-run preview
+    expect(screen.getByText(/Serverseitige Secrets \(nicht im Backup enthalten\)/i)).toBeTruthy();
+    expect(screen.getByText("TMDB Read Access Token")).toBeTruthy();
+    expect(screen.getByText("Radarr API-Key")).toBeTruthy();
+    expect(screen.getByText("Fehlkonfiguriert")).toBeTruthy();
+    expect(screen.getByText("Pingufunk API-Key")).toBeTruthy();
+    expect(screen.queryByText("TVDB API-Key")).toBeNull();
+    expect(screen.queryByText("Sonarr API-Key")).toBeNull();
 
     // Cancel and re-select the exact same File instance.
     fireEvent.click(screen.getByRole("button", { name: /^Abbrechen$/i }));

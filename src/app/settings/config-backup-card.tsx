@@ -3,13 +3,78 @@
 import { useRef, useState } from "react";
 import { Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { useSettings } from "@/contexts/settings-context";
+import { useSettings, type PingufunkApiKeyStatus } from "@/contexts/settings-context";
 import { apiFetch } from "@/lib/api-client";
 import type { ConfigBackupDiff } from "@/lib/config-backup";
 
+interface SecretCheckItem {
+  label: string;
+  envVar: string;
+  state: "missing" | "invalid";
+}
+
+function collectPendingSecrets(params: {
+  settings: ReturnType<typeof useSettings>["settings"];
+  arrCredentials?: ReturnType<typeof useSettings>["arrCredentials"];
+  pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
+  uiAuthStatus?: PingufunkApiKeyStatus;
+  webhookStatus?: PingufunkApiKeyStatus;
+}): SecretCheckItem[] {
+  const { settings, arrCredentials, pingufunkApiKeyStatus, uiAuthStatus, webhookStatus } = params;
+  const items: SecretCheckItem[] = [];
+  const checkStatus = (label: string, envVar: string, status?: PingufunkApiKeyStatus) => {
+    if (status === "missing" || status === "invalid") {
+      items.push({ label, envVar, state: status });
+    }
+  };
+  const checkMasked = (label: string, envVar: string, present: boolean) => {
+    if (!present) items.push({ label, envVar, state: "missing" });
+  };
+
+  if (settings) {
+    checkMasked("TVDB API-Key", "PINGUFUNK_TVDB_KEY_FILE", Boolean(settings["api.tvdb.key"]));
+    checkMasked(
+      "TMDB Read Access Token",
+      "PINGUFUNK_TMDB_READ_TOKEN_FILE",
+      Boolean(settings["api.tmdb.key"])
+    );
+    checkMasked(
+      "SRG-SSR OAuth (SRF)",
+      "PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE / _SECRET_FILE",
+      Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"])
+    );
+    checkMasked(
+      "Streaming-Proxy",
+      "PINGUFUNK_STREAMING_PROXY_URL_FILE",
+      Boolean(settings["download.proxyUrl"])
+    );
+  }
+  checkStatus("Pingufunk API-Key", "PINGUFUNK_API_KEY_FILE", pingufunkApiKeyStatus);
+  checkStatus("Web-UI-Passwort", "PINGUFUNK_UI_PASSWORD_FILE", uiAuthStatus);
+  checkStatus("Sonarr API-Key", "PINGUFUNK_SONARR_API_KEY_FILE", arrCredentials?.sonarr);
+  checkStatus("Radarr API-Key", "PINGUFUNK_RADARR_API_KEY_FILE", arrCredentials?.radarr);
+  checkStatus("Webhook-URL", "PINGUFUNK_WEBHOOK_URL_FILE", webhookStatus);
+  return items;
+}
+
 export function ConfigBackupCard() {
-  const { refreshSettings } = useSettings();
+  const {
+    settings,
+    arrCredentials,
+    pingufunkApiKeyStatus,
+    uiAuthStatus,
+    webhookStatus,
+    refreshSettings,
+  } = useSettings();
+  const pendingSecrets = collectPendingSecrets({
+    settings,
+    arrCredentials,
+    pingufunkApiKeyStatus,
+    uiAuthStatus,
+    webhookStatus,
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rawBackup, setRawBackup] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -190,6 +255,33 @@ export function ConfigBackupCard() {
                 Abbrechen
               </Button>
             </div>
+          </div>
+        )}
+
+        {(preview || success) && (
+          <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
+            <p className="text-sm font-medium">Serverseitige Secrets (nicht im Backup enthalten)</p>
+            {pendingSecrets.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Alle abgefragten serverseitigen Secrets sind derzeit konfiguriert.
+              </p>
+            ) : (
+              <ul className="space-y-1.5 text-xs">
+                {pendingSecrets.map((item) => (
+                  <li
+                    key={item.label}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      <strong>{item.label}</strong> (<code>{item.envVar}</code>)
+                    </span>
+                    <Badge variant={item.state === "invalid" ? "destructive" : "outline"}>
+                      {item.state === "invalid" ? "Fehlkonfiguriert" : "Nicht konfiguriert"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </CardContent>

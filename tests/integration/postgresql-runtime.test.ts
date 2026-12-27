@@ -65,7 +65,9 @@ it("reads in maintenance and blocks model/transaction writes before PG mutation"
     const { GET: systemStatus } = await import("@/app/api/system/route");
     const status = await systemStatus();
     expect(status.status).toBe(200);
-    expect((await status.json()).database.sizeBytes).toBeGreaterThan(0);
+    const statusBody = await status.json();
+    expect(statusBody.database.provider).toBe("postgresql");
+    expect(statusBody.database.sizeBytes).toBeGreaterThan(0);
     await expect(prisma.config.create({ data: { key, value: "synthetic" } })).rejects.toThrow(
       "Application writes are disabled"
     );

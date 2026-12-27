@@ -12,6 +12,7 @@ import { apiFetch } from "@/lib/api-client";
 import { getStatusBadge } from "@/components/shared/status-badge";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import { formatExpiryBadge } from "@/lib/expiry-format";
+import { parseSystemInformation, type SystemInformation } from "@/lib/system-information";
 import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 
 interface QueueSlot {
@@ -44,10 +45,22 @@ interface ExpiringPreviewItem {
 export default function Dashboard() {
   const [queue, setQueue] = useState<QueueSlot[]>([]);
   const [history, setHistory] = useState<HistorySlot[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
   const [expiringItems, setExpiringItems] = useState<ExpiringPreviewItem[]>([]);
+  const [systemInfo, setSystemInfo] = useState<SystemInformation | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [visible, setVisible] = useState(true);
+
+  const fetchSystemSummary = useCallback(async () => {
+    try {
+      const raw = await apiFetch<unknown>("/api/system", { timeoutMs: 5_000 });
+      const parsed = parseSystemInformation(raw);
+      if (parsed) setSystemInfo(parsed);
+    } catch {
+      /* System summary strip is best-effort and never blocks dashboard rendering. */
+    }
+  }, []);
 
   const fetchExpiring = useCallback(async () => {
     try {
@@ -90,10 +103,14 @@ export default function Dashboard() {
     try {
       const data = await apiFetch<{
         queue?: { slots?: QueueSlot[] };
-        history?: { slots?: HistorySlot[] };
+        history?: { slots?: HistorySlot[]; noofslots?: number };
       }>("/api/downloads?queueLimit=10&historyLimit=5");
+      const historySlots = data?.history?.slots || [];
       setQueue(data?.queue?.slots || []);
-      setHistory((data?.history?.slots || []).slice(0, 5));
+      setHistory(historySlots.slice(0, 5));
+      setHistoryTotal(
+        typeof data?.history?.noofslots === "number" ? data.history.noofslots : historySlots.length
+      );
       setLoadError(null);
     } catch {
       setLoadError("Download-Status konnte nicht geladen werden. Bitte erneut versuchen.");
@@ -105,6 +122,7 @@ export default function Dashboard() {
   useEffect(() => {
     void fetchData();
     void fetchExpiring();
+    void fetchSystemSummary();
     const onVisibility = () => {
       const next = document.visibilityState === "visible";
       setVisible(next);
@@ -113,7 +131,7 @@ export default function Dashboard() {
     setVisible(document.visibilityState === "visible");
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [fetchData, fetchExpiring]);
+  }, [fetchData, fetchExpiring, fetchSystemSummary]);
 
   const sseConnected = useLiveEvents({
     enabled: visible,
@@ -146,6 +164,52 @@ export default function Dashboard() {
         </Badge>
       </div>
 
+      {/* Best-effort operational system strip */}
+      {systemInfo && (
+        <div
+          aria-label="Betriebsstatus"
+          className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-4 py-2.5 text-xs"
+        >
+          <Badge variant={systemInfo.runtime.writesEnabled ? "secondary" : "destructive"}>
+            {systemInfo.runtime.writesEnabled ? "Schreibbetrieb aktiv" : "Wartungsmodus"}
+          </Badge>
+          <Badge variant="outline">
+            Worker:{" "}
+            {systemInfo.runtime.worker.state === "disabled"
+              ? "deaktiviert"
+              : systemInfo.runtime.worker.state === "idle"
+                ? "wartend"
+                : systemInfo.runtime.worker.state === "paused"
+                  ? "pausiert"
+                  : "aktiv"}
+          </Badge>
+          <Badge variant="outline">
+            DB: {systemInfo.database.provider === "postgresql" ? "PostgreSQL" : "SQLite"}
+          </Badge>
+          {systemInfo.catalogue && (
+            <Badge variant="outline">
+              Katalog: {systemInfo.catalogue.itemCount.toLocaleString("de-DE")} Einträge
+            </Badge>
+          )}
+          {systemInfo.inventory &&
+            (systemInfo.inventory.sonarr.enabled || systemInfo.inventory.radarr.enabled) && (
+              <Badge variant="outline">
+                Arr:{" "}
+                {[
+                  systemInfo.inventory.sonarr.enabled
+                    ? `${systemInfo.inventory.sonarr.count} Serien`
+                    : null,
+                  systemInfo.inventory.radarr.enabled
+                    ? `${systemInfo.inventory.radarr.count} Filme`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Badge>
+            )}
+        </div>
+      )}
+
       {/* Quick Actions */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Link href="/search">
@@ -171,7 +235,7 @@ export default function Dashboard() {
               <div className="flex-1">
                 <h3 className="font-medium">Downloads verwalten</h3>
                 <p className="text-sm text-muted-foreground">
-                  {queue.length} aktiv, {history.length > 0 ? `${history.length}+` : "0"} in History
+                  {queue.length} aktiv, {historyTotal} in History
                 </p>
               </div>
               <ArrowRight className="w-5 h-5 text-muted-foreground" />

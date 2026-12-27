@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import packageJson from "../../../../package.json";
 import { withApiHandler } from "@/lib/api-handler";
-import { prisma, databaseSizeBytes } from "@/lib/db";
+import { prisma, databaseProvider, databaseSizeBytes } from "@/lib/db";
 import { getPublicUrl } from "@/lib/env";
 import { getToolCapabilities, unavailableToolCapabilities } from "@/server/tool-capabilities";
 import { boundedRuntimeRead, getSchemaReadiness, runtimeState } from "@/server/runtime-readiness";
@@ -64,6 +64,7 @@ export const GET = withApiHandler(
       capabilities: tools,
       runtime: runtimeState(schema),
       database: {
+        provider: databaseProvider,
         sizeBytes,
         shows,
         episodes,

@@ -198,8 +198,9 @@ DATABASE_URL_FILE=/srv/secrets/pingufunk_database_url \
 
 1. Pingufunk mit `docker-compose.postgresql.yml` (erfordert Docker Compose
    ≥ 2.24.4 für `!reset`) im Lesemodus (`PINGUFUNK_WRITES_ENABLED=0`) starten.
-2. `/api/health?mode=ready`, `/api/system`, `/settings`, `/downloads` und
-   `/rulesets` prüfen.
+2. `/api/health?mode=ready`, `/api/system` (`database.provider`: `"postgresql"`
+   bzw. `"sqlite"`, ohne jemals URLs oder Pfade offenzulegen), `/settings` (Tab
+   _System_), `/downloads` und `/rulesets` prüfen.
 3. Erst nach bestandener Sichtprüfung `PINGUFUNK_WRITES_ENABLED=1` setzen und
    Container neu starten.
 

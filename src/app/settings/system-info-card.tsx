@@ -158,7 +158,17 @@ export function SystemInfoCard({
             <p className="text-xs text-muted-foreground mb-3">
               Historische TVDB-Zeilen sind kein aktiver Metadaten-Cache.
             </p>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              <div>
+                <p className="text-xs text-muted-foreground">Provider</p>
+                <p className="font-medium">
+                  {systemInfo
+                    ? systemInfo.database.provider === "postgresql"
+                      ? "PostgreSQL"
+                      : "SQLite"
+                    : "..."}
+                </p>
+              </div>
               <div>
                 <p className="text-xs text-muted-foreground">Größe</p>
                 <p className="font-medium">

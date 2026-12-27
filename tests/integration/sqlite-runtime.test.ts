@@ -235,6 +235,7 @@ it.each(["bootstrap", "migrated"])(
     const response = await system();
     expect(response.status).toBe(200);
     expect((await response.json()).database).toMatchObject({
+      provider: "sqlite",
       shows: 1,
       episodes: 2,
       configEntries: 2,
