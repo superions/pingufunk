@@ -14,11 +14,38 @@ vi.mock("@/lib/settings", () => ({
     )[key] ?? null,
 }));
 
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    config: {
+      findUnique: vi.fn(async () => null),
+      upsert: vi.fn(async () => undefined),
+      delete: vi.fn(async () => undefined),
+    },
+  },
+}));
+
+vi.mock("@/inventory/store", () => ({
+  clearRadarrSnapshot: vi.fn(async () => undefined),
+  clearSonarrSnapshot: vi.fn(async () => undefined),
+  getInventoryCounts: vi.fn(async () => ({
+    seriesCount: 0,
+    episodeCount: 0,
+    missingEpisodeCount: 0,
+    movieCount: 0,
+    missingMovieCount: 0,
+    sonarrLastSyncedAt: null,
+    radarrLastSyncedAt: null,
+  })),
+  replaceRadarrSnapshot: vi.fn(async () => undefined),
+  replaceSonarrSnapshot: vi.fn(async () => undefined),
+}));
+
 import { clearMetadataCaches } from "@/lib/cache";
 import { parseSonarrEpisodes, parseSonarrSeries } from "@/metadata/sonarr-metadata";
 import { openSonarrSession } from "@/inventory/sonarr-provider";
 import { getRadarrMonitoredMovies, parseRadarrMovie } from "@/inventory/radarr-provider";
 import { diagnoseArrImport } from "@/inventory/arr-import-diagnostics";
+import { stopInventorySync, syncArrInventory } from "@/inventory/sync";
 
 beforeEach(() => {
   clearMetadataCaches();
@@ -232,4 +259,78 @@ it("skips malformed/duplicate Sonarr series and episode rows while keeping S00E0
   expect(episodes).toHaveLength(2);
   expect(episodes[0]).toMatchObject({ seasonNumber: 0, episodeNumber: 0, title: "" });
   expect(episodes[1]).toMatchObject({ seasonNumber: 1, episodeNumber: 1, title: "" });
+});
+
+it("drains an in-flight syncArrInventory run in stopInventorySync and bounds hung syncs at 3s (P1.5)", async () => {
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+  // 1. In-flight sync resolves cleanly -> stopInventorySync waits until completion.
+  let releaseFetch!: () => void;
+  const fetchGate = new Promise<void>((resolve) => {
+    releaseFetch = resolve;
+  });
+  let fetchStarted!: () => void;
+  const startedPromise = new Promise<void>((resolve) => {
+    fetchStarted = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () => {
+      fetchStarted();
+      await fetchGate;
+      return Response.json([]);
+    })
+  );
+
+  const inFlight = syncArrInventory();
+  await startedPromise;
+  let stopResolved = false;
+  const stopPromise = stopInventorySync().then(() => {
+    stopResolved = true;
+  });
+  await Promise.resolve();
+  expect(stopResolved).toBe(false);
+
+  releaseFetch();
+  await stopPromise;
+  await inFlight;
+  expect(stopResolved).toBe(true);
+
+  // 2. Hung sync does not block shutdown forever -> stopInventorySync resolves after 3s drain cap.
+  vi.useFakeTimers();
+  try {
+    let hang = true;
+    const hungResolvers: Array<() => void> = [];
+    let hungStarted!: () => void;
+    const hungStartedPromise = new Promise<void>((resolve) => {
+      hungStarted = resolve;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(() => {
+        if (!hang) return Promise.resolve(Response.json([]));
+        return new Promise<Response>((resolve) => {
+          hungStarted();
+          hungResolvers.push(() => resolve(Response.json([])));
+        });
+      })
+    );
+    const hungSync = syncArrInventory();
+    await hungStartedPromise;
+    let boundedResolved = false;
+    const boundedStop = stopInventorySync().then(() => {
+      boundedResolved = true;
+    });
+    await vi.advanceTimersByTimeAsync(2_900);
+    expect(boundedResolved).toBe(false);
+    await vi.advanceTimersByTimeAsync(150);
+    await boundedStop;
+    expect(boundedResolved).toBe(true);
+    // Clean up all hung promises so no open handles remain.
+    hang = false;
+    for (const resolveHung of hungResolvers) resolveHung();
+    await hungSync;
+  } finally {
+    vi.useRealTimers();
+  }
 });

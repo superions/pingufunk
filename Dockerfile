@@ -1,5 +1,9 @@
+# Keep Node runtime and media-tools builder pinned to the same Alpine minor
+# release so the compiled ffmpeg APK links against an identical musl/OpenSSL ABI.
+ARG ALPINE_VERSION=3.25
+
 # Stage 1: Dependencies
-FROM node:26-alpine AS deps
+FROM node:26-alpine${ALPINE_VERSION} AS deps
 WORKDIR /app
 
 # Install dependencies needed for native modules
@@ -16,7 +20,7 @@ RUN --mount=type=cache,id=pingufunk-yarn-cache,target=/usr/local/share/.cache/ya
 
 # Build only the media CLI's required external libraries. Keep an actual APK
 # receipt for vulnerability/package coverage; the build key never leaves here.
-FROM alpine:3.25 AS media-tools
+FROM alpine:${ALPINE_VERSION} AS media-tools
 RUN apk add --no-cache alpine-sdk openssl-dev x264-dev dav1d-dev zlib-dev nasm
 COPY docker/media-tools/APKBUILD /build/media-tools/APKBUILD
 WORKDIR /build/media-tools
@@ -63,7 +67,7 @@ RUN mkdir -p /app/standalone-out && \
     ls -la /app/standalone-out/
 
 # Stage 3: Runner
-FROM node:26-alpine AS runner
+FROM node:26-alpine${ALPINE_VERSION} AS runner
 WORKDIR /app
 
 # Installation belongs to the build stages; the server never invokes package managers.

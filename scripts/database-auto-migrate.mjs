@@ -4,7 +4,7 @@ import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { resolveDatabaseConfig } from "./database-config.mjs";
+import { buildPostgresqlAdapterConfig, resolveDatabaseConfig } from "./database-config.mjs";
 
 const PG_ADVISORY_LOCK_KEY = "7283910421";
 const MIGRATION_DIR_RE = /^\d{14}_/;
@@ -157,6 +157,22 @@ function resolvePostgresSchemaName(databaseUrl) {
 }
 
 /**
+ * Build a `pg.Client` config for DDL migrations from `buildPostgresqlAdapterConfig`:
+ * preserves `connectionString` (including `sslmode` + `uselibpqcompat=true`),
+ * `connectionTimeoutMillis`, and optional `options`, while intentionally omitting
+ * `query_timeout` (default 30s) and pool-only fields so large index/table migrations
+ * are never aborted mid-statement.
+ */
+export function buildPostgresqlAutoMigrateClientConfig(databaseUrl) {
+  const { poolConfig } = buildPostgresqlAdapterConfig(databaseUrl);
+  return {
+    connectionString: poolConfig.connectionString,
+    connectionTimeoutMillis: poolConfig.connectionTimeoutMillis,
+    ...(poolConfig.options ? { options: poolConfig.options } : {}),
+  };
+}
+
+/**
  * Apply pending append-only PostgreSQL migrations transactionally under a session
  * advisory lock without Prisma CLI. Fails closed on un-ledgered schemas, failed
  * migrations, or checksum drift. Never logs connection URLs or credentials.
@@ -168,7 +184,7 @@ export async function autoMigratePostgresql(
   const migrations = readMigrations(migrationsDir);
   const schema = resolvePostgresSchemaName(databaseUrl);
   const { Client } = await import("pg");
-  const client = new Client({ connectionString: databaseUrl });
+  const client = new Client(buildPostgresqlAutoMigrateClientConfig(databaseUrl));
   await client.connect();
 
   let lockAcquired = false;

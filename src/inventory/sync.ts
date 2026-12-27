@@ -296,11 +296,27 @@ export function startInventorySync(): void {
   });
 }
 
-export function stopInventorySync(): void {
+const STOP_DRAIN_TIMEOUT_MS = 3_000;
+
+export async function stopInventorySync(): Promise<void> {
   const current = state();
   current.schedulerGeneration++;
   if (current.timer) {
     clearInterval(current.timer);
     current.timer = null;
+  }
+  const running = current.inFlight;
+  if (!running) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      running.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, STOP_DRAIN_TIMEOUT_MS);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }

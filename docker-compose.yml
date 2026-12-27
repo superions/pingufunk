@@ -23,6 +23,7 @@ services:
       - ./prisma/data:/app/prisma/data # SQLite persistence (main DB + catalogue.sqlite)
     ports:
       - "6767:6767"
+    stop_grace_period: 20s
     restart: unless-stopped
     healthcheck:
       test:

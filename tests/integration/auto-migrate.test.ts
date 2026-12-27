@@ -3,11 +3,35 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { autoMigratePostgresql, autoMigrateSqlite } from "../../scripts/database-auto-migrate.mjs";
+import {
+  autoMigratePostgresql,
+  autoMigrateSqlite,
+  buildPostgresqlAutoMigrateClientConfig,
+} from "../../scripts/database-auto-migrate.mjs";
 import { checkSqliteSchema } from "../../scripts/check-sqlite-schema.mjs";
 import { checkPostgresqlSchema } from "../../scripts/check-postgresql-schema.mjs";
 
 const backend = process.env.PINGUFUNK_TEST_BACKEND ?? "sqlite";
+
+describe("PostgreSQL auto-migrator TLS/timeout client config (P1.5)", () => {
+  it("preserves sslmode + uselibpqcompat=true and search_path from buildPostgresqlAdapterConfig while omitting query_timeout", () => {
+    const config = buildPostgresqlAutoMigrateClientConfig(
+      "postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=require&schema=custom_schema&connect_timeout=7&socket_timeout=30&connection_limit=10"
+    );
+    expect(config.connectionString).toBeTypeOf("string");
+    const parsed = new URL(config.connectionString!);
+    expect(parsed.searchParams.get("sslmode")).toBe("require");
+    expect(parsed.searchParams.get("uselibpqcompat")).toBe("true");
+    expect(parsed.searchParams.has("schema")).toBe(false);
+    expect(parsed.searchParams.has("socket_timeout")).toBe(false);
+    expect(config.connectionTimeoutMillis).toBe(7_000);
+    expect(config.options).toBe("-c search_path=custom_schema");
+    expect("query_timeout" in config).toBe(false);
+    expect("max" in config).toBe(false);
+    expect("idleTimeoutMillis" in config).toBe(false);
+    expect("allowExitOnIdle" in config).toBe(false);
+  });
+});
 
 if (backend === "sqlite") {
   describe("built-in auto-migrator (sqlite)", () => {

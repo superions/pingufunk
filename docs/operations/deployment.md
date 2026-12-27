@@ -118,13 +118,20 @@ gesetzten `PUID`/`PGID` an (Container-Standard `1001`, Compose-Vorlage `1000`
 passend zu LinuxServer-Arr-Images):
 
 1. `DATABASE_URL_FILE` wird **vor** dem Privilegienwechsel aufgelöst, sodass
-   Docker-Secrets nicht weltlesbar sein müssen (`0400`/`0600` genügt).
+   dessen Secret-Datei nur für `root` lesbar sein muss (`0400`/`0600`). Alle
+   weiteren Laufzeit-Secret-Dateien (`PINGUFUNK_*_FILE`, z. B. API-Keys,
+   UI-Passwort, Webhook-URL) werden hingegen vom laufenden Node-Prozess unter
+   `PUID:PGID` gelesen und müssen daher für diese UID/GID lesbar sein (`0400`
+   mit Eigentümer `PUID:PGID` oder `0440` mit Gruppe `PGID`).
 2. Beim Anlegen fehlender Download-Verzeichnisse setzt
    `scripts/download-directories.mjs` Eigentümerrechte **ausschließlich** für
    neu erstellte Verzeichnisse. Bestehende Medien, angrenzende Mounts und
    Host-Berechtigungen werden niemals rekursiv überschrieben.
 3. Im Schreibmodus prüft der Container vor dem Start, ob der Ausführungsbenutzer
    in die Download-Verzeichnisse schreiben darf.
+4. `docker-compose.yml` setzt `stop_grace_period: 20s`, passend zum
+   15-Sekunden-`SIGTERM`-Drain-Fenster in `entrypoint.sh`, sodass laufende
+   Worker-Leases, Downloads und Syncs geordnet beendet werden.
 
 **Empfehlung für Sonarr/Radarr:** Identische `PUID`/`PGID` sowie denselben
 Container-Download-Pfad (oder `DOWNLOAD_FOLDER_PATH_MAPPING`) verwenden, damit

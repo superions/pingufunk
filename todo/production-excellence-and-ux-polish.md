@@ -406,7 +406,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P1.5 — Container-TLS (`auto-migrate`), `stop_grace_period`, `stopInventorySync`-Drain & Alpine-Pinning**
+- [x] **P1.5 — Container-TLS (`auto-migrate`), `stop_grace_period`, `stopInventorySync`-Drain & Alpine-Pinning** _(umgesetzt & lokal verifiziert — PG-/Container-Gate folgt am CI-Milestone)_
   - **Abhängigkeit:** keine — parallel zu `P1.1`–`P1.3` startbar.
   - **Zielowner & Dateien/Symbole:**
     - `scripts/database-config.mjs` (reinen Node-Helfer `buildPostgresqlAdapterConfig` hierher verlagern, ohne `@prisma/adapter-*` oder generierte Clients zu ziehen),
