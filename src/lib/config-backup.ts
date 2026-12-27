@@ -17,6 +17,9 @@ import {
 export const CONFIG_BACKUP_SCHEMA = "pingufunk_config_v1" as const;
 export const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
 
+/** Deprecated non-secret keys accepted and dropped when importing older backups. */
+const LEGACY_IGNORED_SETTING_KEYS: ReadonlySet<string> = new Set<string>(["download.ytdlpPath"]);
+
 const FORBIDDEN_SECRET_KEY_PATTERN =
   /(?:^internal\.|database_url|secret|password|token|api_?key|proxyurl)/i;
 
@@ -130,11 +133,13 @@ export interface ConfigBackupV1 {
   settings: Partial<Record<WritableSettingKey, string>>;
   rulesets: ConfigBackupRuleset[];
   youtube: YoutubeRegistry | null;
+  ignoredLegacyKeys?: string[];
 }
 
 export interface ConfigBackupDiff {
   settingsChanged: Array<{ key: string; before: string | null; after: string }>;
   settingsUnchanged: number;
+  ignoredLegacyKeys?: string[];
   rulesetsAdded: number;
   rulesetsUpdated: number;
   rulesetsUnchanged: number;
@@ -169,6 +174,7 @@ export function parseConfigBackup(
   }
 
   const normalizedSettings: Partial<Record<WritableSettingKey, string>> = {};
+  const ignoredLegacyKeys: string[] = [];
   for (const [key, value] of Object.entries(envelope.data.settings)) {
     if (
       key.startsWith("internal.") ||
@@ -179,6 +185,10 @@ export function parseConfigBackup(
         ok: false,
         error: `Geheimer oder interner Schlüssel ist im Import nicht erlaubt: ${key}`,
       };
+    }
+    if (LEGACY_IGNORED_SETTING_KEYS.has(key)) {
+      ignoredLegacyKeys.push(key);
+      continue;
     }
     if (!isWritableSettingKey(key)) {
       return {
@@ -216,6 +226,7 @@ export function parseConfigBackup(
       settings: normalizedSettings,
       rulesets: envelope.data.rulesets,
       youtube: envelope.data.youtube,
+      ...(ignoredLegacyKeys.length > 0 ? { ignoredLegacyKeys: ignoredLegacyKeys.sort() } : {}),
     },
   };
 }
@@ -325,6 +336,9 @@ export function computeConfigBackupDiff(
   return {
     settingsChanged,
     settingsUnchanged,
+    ...(incoming.ignoredLegacyKeys?.length
+      ? { ignoredLegacyKeys: [...incoming.ignoredLegacyKeys] }
+      : {}),
     rulesetsAdded,
     rulesetsUpdated,
     rulesetsUnchanged,

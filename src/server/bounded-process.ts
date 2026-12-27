@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { buildSafeChildEnv } from "@/lib/owned-process";
 
 export type ProcessReadState = "ok" | "missing" | "timeout" | "invalid_response" | "failed";
 
@@ -13,6 +14,7 @@ export function readBoundedProcess(
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      env: buildSafeChildEnv(),
     });
     let settled = false;
     let bytes = 0;
@@ -32,6 +34,7 @@ export function readBoundedProcess(
           const cleanup = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
             stdio: "ignore",
             windowsHide: true,
+            env: buildSafeChildEnv(),
           });
           cleanup.on("error", () => child.kill("SIGKILL"));
           const cleanupTimer = setTimeout(() => cleanup.kill("SIGKILL"), 1000);

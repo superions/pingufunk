@@ -467,7 +467,9 @@ async function up(onAllocated) {
           "SHOWS_URL=https://raw.githubusercontent.com/superions/pingufunk/main/data/shows.json",
         ]
       : []),
-    ...(youtube ? ["-e", "PINGUFUNK_ARR_QA_YOUTUBE=1"] : []),
+    ...(youtube
+      ? ["-e", "PINGUFUNK_ARR_QA_YOUTUBE=1", "-e", "PINGUFUNK_YTDLP_PATH=/qa/youtube-metadata"]
+      : []),
     ...(programme
       ? [
           "-e",

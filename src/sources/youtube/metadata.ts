@@ -1,6 +1,6 @@
 import { spawn } from "child_process";
 import * as fs from "fs/promises";
-import { bindOwnedProcessAbort } from "@/lib/owned-process";
+import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import { youtubeInput, type YoutubeInput } from "@/lib/youtube-catalogue";
 
@@ -85,6 +85,7 @@ export async function readYoutubeMetadata(
     const child = spawn(executable, args, {
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
+      env: buildSafeChildEnv(),
     });
     const owned = bindOwnedProcessAbort(child, signal);
     const chunks: Buffer[] = [];

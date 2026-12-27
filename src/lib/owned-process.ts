@@ -1,5 +1,50 @@
 import { spawn, type ChildProcess } from "node:child_process";
 
+const SAFE_CHILD_ENV_KEYS = [
+  "PATH",
+  "HOME",
+  "TMPDIR",
+  "TEMP",
+  "TMP",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+] as const;
+
+const WINDOWS_SAFE_CHILD_ENV_KEYS = ["SYSTEMROOT", "COMSPEC", "PATHEXT"] as const;
+const QA_OWNER_PATTERN = /^\d+-\d+$/;
+
+/**
+ * Build an explicit allowlisted environment for media/decompression subprocesses
+ * so `DATABASE_URL` and all server secrets never leak into `yt-dlp`, `ffmpeg`, `ffprobe`, or `xz`.
+ */
+export function buildSafeChildEnv(
+  baseEnv: Record<string, string | undefined> = process.env
+): NodeJS.ProcessEnv {
+  const safe: Record<string, string | undefined> = {};
+  for (const key of SAFE_CHILD_ENV_KEYS) {
+    if (baseEnv[key] !== undefined) safe[key] = baseEnv[key];
+  }
+  if (process.platform === "win32") {
+    for (const key of WINDOWS_SAFE_CHILD_ENV_KEYS) {
+      if (baseEnv[key] !== undefined) safe[key] = baseEnv[key];
+    }
+  }
+  // Forward only the non-secret synthetic QA harness markers when running the isolated YouTube container smoke.
+  if (
+    baseEnv.PINGUFUNK_ARR_QA_YOUTUBE === "1" &&
+    QA_OWNER_PATTERN.test(baseEnv.PINGUFUNK_MEDIA_QA_OWNER ?? "")
+  ) {
+    safe.PINGUFUNK_ARR_QA_YOUTUBE = "1";
+    safe.PINGUFUNK_MEDIA_QA_OWNER = baseEnv.PINGUFUNK_MEDIA_QA_OWNER;
+  }
+  return safe as NodeJS.ProcessEnv;
+}
+
 /** Target only the process group we spawned, never a binary-name pattern. */
 export function bindOwnedProcessAbort(child: ChildProcess, signal?: AbortSignal) {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -14,6 +59,7 @@ export function bindOwnedProcessAbort(child: ChildProcess, signal?: AbortSignal)
       const cleanup = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
         stdio: "ignore",
         windowsHide: true,
+        env: buildSafeChildEnv(),
       });
       const limit = setTimeout(() => cleanup.kill("SIGKILL"), 1000);
       cleanup.once("error", () => child.kill("SIGKILL"));

@@ -102,6 +102,11 @@ export async function getSetting<K extends WritableSettingKey>(key: K): Promise<
   return readSettingRaw(key);
 }
 
+/** Read-only lookup for deprecated DB keys ignored after server-only cutovers. */
+export async function readLegacySettingRaw(key: string): Promise<string | null> {
+  return readSettingRaw(key);
+}
+
 /** Coalesce lookups for server-only credential settings (external env/file wins over legacy DB). */
 export async function getCredentialSetting(key: CredentialSettingKey): Promise<string | null> {
   return readSettingRaw(key);

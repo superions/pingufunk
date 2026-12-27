@@ -73,6 +73,22 @@ describe("config-backup (pingufunk_config_v1)", () => {
     expect(
       parseConfigBackup({ ...base, settings: { "matching.movie.tolerancePercent": "999" } }).ok
     ).toBe(false);
+
+    // Deprecated server-only keys in legacy exports are gracefully ignored without adopting their values
+    const legacy = parseConfigBackup({
+      ...base,
+      settings: {
+        "download.ytdlpPath": "/legacy/host/yt-dlp",
+        "download.quality": "1080p",
+      },
+    });
+    expect(legacy.ok).toBe(true);
+    if (legacy.ok) {
+      expect(legacy.data.settings).toEqual({ "download.quality": "1080p" });
+      expect(legacy.data.ignoredLegacyKeys).toEqual(["download.ytdlpPath"]);
+      const legacyDiff = computeConfigBackupDiff({ configRows: [], rulesets: [] }, legacy.data);
+      expect(legacyDiff.ignoredLegacyKeys).toEqual(["download.ytdlpPath"]);
+    }
   });
 
   it("computes accurate diff counts for settings, rulesets and youtube", () => {

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
-import { bindOwnedProcessAbort } from "@/lib/owned-process";
+import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { logger } from "@/lib/logger";
 import { catalogueEntryId, type CatalogueEntry } from "./types";
 
@@ -380,6 +380,7 @@ export async function* parseFilmlisteXzStream(
   const child = spawn("xz", ["-dc"], {
     stdio: ["pipe", "pipe", "pipe"],
     detached: process.platform !== "win32",
+    env: buildSafeChildEnv(),
   });
   const owned = bindOwnedProcessAbort(child, controller.signal);
 

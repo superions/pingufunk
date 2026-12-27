@@ -66,12 +66,12 @@ const timer = setInterval(() => {
 `,
       { mode: 0o700 }
     );
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", tool);
     let running: Promise<unknown> | undefined;
     try {
       await prisma.config.createMany({
         data: [
           { key: "download.path", value: root },
-          { key: "download.ytdlpPath", value: tool },
           { key: "download.parallel.hls", value: "3" },
         ],
       });

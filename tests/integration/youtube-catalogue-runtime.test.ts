@@ -111,11 +111,9 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     );
     const mode = (value: string) => writeFileSync(fixture, JSON.stringify({ mode: value }));
     mode("success");
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", executable);
     await prisma.config.createMany({
-      data: [
-        { key: "download.ytdlpPath", value: executable },
-        { key: "legacy.retained", value: "unchanged" },
-      ],
+      data: [{ key: "legacy.retained", value: "unchanged" }],
     });
     const fetch = vi.fn(async () => {
       throw Error("No network in metadata fixture");
@@ -158,7 +156,7 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
     const initial = await snapshot();
     expect(initial.enabled).toBe(false);
     expect(initial.registry.channels).toHaveLength(5);
-    expect(await prisma.config.count()).toBe(2);
+    expect(await prisma.config.count()).toBe(1);
     expect(existsSync(calls)).toBe(false);
     expect((await post({ action: "inspect", url: "https://evil.invalid/path" })).status).toBe(400);
     expect((await post({ action: "inspect", url: channel }, {})).status).toBe(403);
@@ -906,7 +904,7 @@ process.stdout.write(JSON.stringify({ id: ${JSON.stringify(playlist)}, channel_i
 `,
       { mode: 0o755 }
     );
-    await prisma.config.create({ data: { key: "download.ytdlpPath", value: executable } });
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", executable);
     await prisma.tvdbSeries.create({
       data: {
         id: tvdbId,

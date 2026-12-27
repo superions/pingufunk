@@ -66,7 +66,7 @@ function buildSubtitleMuxArgs(
   for (let i = 0; i < subtitles.length; i++) {
     const sub = subtitles[i];
     const lang = normalizeLanguageIso639_2(sub.language) ?? "deu";
-    inputs.push("-i", sub.path);
+    inputs.push("-protocol_whitelist", "file", "-i", sub.path);
     maps.push("-map", `${firstInputIndex + i}:0`);
     metadata.push(`-metadata:s:s:${i}`, `language=${lang}`);
     if (sub.label) {
@@ -98,8 +98,12 @@ export function buildConvertMp4ToMkvArgs(
     const secondaryTitle = sanitizeMkvTagValue(secondaryAudio.title) ?? secondaryLang;
     return [
       "-nostdin",
+      "-protocol_whitelist",
+      "file",
       "-i",
       mp4Path,
+      "-protocol_whitelist",
+      "file",
       "-i",
       secondaryAudio.path,
       ...subArgs.inputs,
@@ -131,6 +135,8 @@ export function buildConvertMp4ToMkvArgs(
   }
   return [
     "-nostdin",
+    "-protocol_whitelist",
+    "file",
     "-i",
     mp4Path,
     ...subArgs.inputs,
@@ -211,11 +217,15 @@ export function buildMergeVideoAudioArgs(
   // When dual-audio is active, tag 0:a:0 as default German and 0:a:1 as non-default original.
   return [
     "-nostdin",
+    "-protocol_whitelist",
+    "file",
     "-i",
     videoPath,
+    "-protocol_whitelist",
+    "file",
     "-i",
     audioPath,
-    ...(secondaryAudio ? ["-i", secondaryAudio.path] : []),
+    ...(secondaryAudio ? ["-protocol_whitelist", "file", "-i", secondaryAudio.path] : []),
     "-map",
     "0:v:0",
     "-map",

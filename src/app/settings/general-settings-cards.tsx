@@ -30,8 +30,6 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
   const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
   const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
-  const ytdlpPathError =
-    normalizeSetting("download.ytdlpPath", getFieldValue("download.ytdlpPath")) === null;
 
   return (
     <>
@@ -254,26 +252,12 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             />
           </label>
           <div>
-            <label htmlFor="download-ytdlp-path" className="text-sm font-medium">
-              yt-dlp Pfad (optional)
-            </label>
-            <Input
-              id="download-ytdlp-path"
-              value={getFieldValue("download.ytdlpPath")}
-              onChange={(e) => setFieldValue("download.ytdlpPath", e.target.value)}
-              placeholder="Leer = automatischer Download"
-              aria-invalid={ytdlpPathError}
-              className="mt-1"
-            />
+            <p className="text-sm font-medium">yt-dlp Binary</p>
             <p className="text-xs text-muted-foreground mt-1">
-              Pfad zur yt-dlp-Binary. Leer lassen für automatischen Download.
+              Serverseitig über <code>PINGUFUNK_YTDLP_PATH</code> konfigurierbar (im Container
+              standardmäßig gebündelt unter <code>/app/ytdlp/yt-dlp</code>; ungesetzt nutzt den
+              automatischen Pfad).
             </p>
-            {ytdlpPathError && (
-              <p role="alert" className="text-sm text-destructive mt-1">
-                Ungültiger yt-dlp-Pfad: kein URL-Schema, keine Steuerzeichen und kein reines
-                Leerzeichen.
-              </p>
-            )}
           </div>
           <div>
             <p className="text-sm font-medium">Streaming-Proxy (optional)</p>
@@ -286,9 +270,8 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             </Badge>
           </div>
           <Button
-            onClick={() => void handleSave(["download.ytdlpPath", "provider.orf.enabled"])}
-            disabled={ytdlpPathError}
-            aria-disabled={isSaving || ytdlpPathError}
+            onClick={() => void handleSave(["provider.orf.enabled"])}
+            aria-disabled={isSaving}
             aria-busy={isSaving}
           >
             {isSaving ? (

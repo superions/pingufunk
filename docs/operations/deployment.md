@@ -138,7 +138,7 @@ Voraussetzungen auf dem Host:
 - Installiertes `ffmpeg` und `ffprobe` (Pfade explizit setzen — Pingufunk scannt
   für FFmpeg kein `$PATH`)
 - Optional `yt-dlp` (fehlt das Binary im Bare-Metal-Betrieb, lädt Pingufunk bei
-  leerem `download.ytdlpPath` und `PINGUFUNK_WRITES_ENABLED=1` automatisch ein
+  leerem `PINGUFUNK_YTDLP_PATH` und `PINGUFUNK_WRITES_ENABLED=1` automatisch ein
   SHA-256-verifiziertes Release-Asset von GitHub nach `./ytdlp/yt-dlp`)
 
 ```bash
@@ -193,15 +193,15 @@ WantedBy=multi-user.target
 Im regulären Betrieb stellt Pingufunk ausschließlich folgende ausgehende
 Verbindungen her:
 
-| Ziel                                             | Auslöser / Rhythmus                           | Steuerbar über                                         |
-| ------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------ |
-| MediathekView-Verteiler (`Filmliste-akt`/`diff`) | Täglicher Voll-Sync + stündliches Diff        | Lokaler Katalog (Säule 3)                              |
-| Öffentlich-rechtliche Sender-APIs & CDNs         | Demand-Enrichment, Suchen & Downloads         | `provider.*.enabled` in `/settings`                    |
-| Externe Show-Seeds (`SHOWS_URL`)                 | **Deaktiviert** (Opt-in; Standard: gebündelt) | `SHOWS_URL` leer lassen für reine Offline-`shows.json` |
-| Externe Rulesets (`RULESETS_URL`)                | **Deaktiviert** (Opt-in; Standard: gebündelt) | `RULESETS_URL` leer lassen für reine Offline-Rulesets  |
-| `github.com/yt-dlp/yt-dlp/releases`              | Nur Bare-Metal bei fehlendem `yt-dlp` & R/W   | Im Container gebündelt; lokal via `download.ytdlpPath` |
-| TVDB / TMDB / SRG-SSR                            | Nur bei konfigurierten Keys / Metadaten-Miss  | Optionale Secret-Files                                 |
-| Sonarr / Radarr / Webhooks                       | Nur bei expliziter Aktivierung                | `/settings` + Secret-Files                             |
+| Ziel                                             | Auslöser / Rhythmus                           | Steuerbar über                                           |
+| ------------------------------------------------ | --------------------------------------------- | -------------------------------------------------------- |
+| MediathekView-Verteiler (`Filmliste-akt`/`diff`) | Täglicher Voll-Sync + stündliches Diff        | Lokaler Katalog (Säule 3)                                |
+| Öffentlich-rechtliche Sender-APIs & CDNs         | Demand-Enrichment, Suchen & Downloads         | `provider.*.enabled` in `/settings`                      |
+| Externe Show-Seeds (`SHOWS_URL`)                 | **Deaktiviert** (Opt-in; Standard: gebündelt) | `SHOWS_URL` leer lassen für reine Offline-`shows.json`   |
+| Externe Rulesets (`RULESETS_URL`)                | **Deaktiviert** (Opt-in; Standard: gebündelt) | `RULESETS_URL` leer lassen für reine Offline-Rulesets    |
+| `github.com/yt-dlp/yt-dlp/releases`              | Nur Bare-Metal bei fehlendem `yt-dlp` & R/W   | Im Container gebündelt; lokal via `PINGUFUNK_YTDLP_PATH` |
+| TVDB / TMDB / SRG-SSR                            | Nur bei konfigurierten Keys / Metadaten-Miss  | Optionale Secret-Files                                   |
+| Sonarr / Radarr / Webhooks                       | Nur bei expliziter Aktivierung                | `/settings` + Secret-Files                               |
 
 > **Egress-Hinweis:** Sowohl `data/shows.json` als auch `data/rulesets.json`
 > sind fest im Image gebündelt und lösen ohne explizit gesetztes `SHOWS_URL` /
@@ -210,7 +210,7 @@ Verbindungen her:
 
 ## Weiterführende Betriebsdokumentation
 
-- [Konfigurationsreferenz](configuration.md) — Alle Umgebungsvariablen, 13 Secret-Paare und 45 Settings
+- [Konfigurationsreferenz](configuration.md) — Alle Umgebungsvariablen, 13 Secret-Paare und 44 Settings
 - [Reverse Proxy & SSE](reverse-proxy.md) — Traefik, Caddy, Nginx und HTTP-Security-Header
 - [Datenbankbetrieb & Cutover](database.md) — SQLite, PostgreSQL 18, Backup und Migration
 - [Monitoring & Fehlerbehebung](troubleshooting.md) — Healthchecks, Logs und 9 Playbooks

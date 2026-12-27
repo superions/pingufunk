@@ -6,6 +6,7 @@
  * remains safely importable without pulling `node:fs` into shared/client graphs.
  */
 import { CREDENTIAL_ENV } from "./settings-redaction";
+import { isDownloadPathInput } from "./download-path-input";
 
 /** All 13 server secret environment variables (each also supports a `*_FILE` sibling). */
 export const SERVER_SECRET_ENVS = [
@@ -101,6 +102,13 @@ export const RUNTIME_ENV_SPEC: readonly RuntimeEnvSpecEntry[] = [
     category: "downloads",
     defaultValue: "./ffmpeg/ffprobe",
     description: "Path to the FFprobe binary.",
+  },
+  {
+    name: "PINGUFUNK_YTDLP_PATH",
+    category: "downloads",
+    defaultValue: "./ytdlp/yt-dlp",
+    description:
+      "Optional server-only path to the yt-dlp binary (empty uses bundled/auto-installed path).",
   },
   {
     name: "PINGUFUNK_WORKER_LEASE_TTL_MS",
@@ -236,6 +244,20 @@ export function getToolBinaryPath(tool: "ffmpeg" | "ffprobe"): string | undefine
   const value =
     tool === "ffmpeg" ? process.env.PINGUFUNK_FFMPEG_PATH : process.env.PINGUFUNK_FFPROBE_PATH;
   return value || undefined;
+}
+
+/**
+ * Resolve optional server-only `PINGUFUNK_YTDLP_PATH` override fail-closed against
+ * URL schemes or control characters (CWE-78 / CWE-427).
+ */
+export function getYtdlpPath(): string | undefined {
+  const raw = process.env.PINGUFUNK_YTDLP_PATH;
+  if (raw === undefined || raw === "") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || !isDownloadPathInput(trimmed)) {
+    throw new Error("Invalid PINGUFUNK_YTDLP_PATH configuration");
+  }
+  return trimmed;
 }
 
 export function getRulesetsUrl(): string | undefined {

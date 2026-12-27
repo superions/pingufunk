@@ -7,7 +7,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 2. **Serverseitige Secrets** (13 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
-3. **Produkteinstellungen in der Datenbank** (45 validierte Keys in
+3. **Produkteinstellungen in der Datenbank** (44 validierte Keys in
    `src/lib/settings-schema.ts`) — pflegbar über `/settings` sowie exportier-
    und importierbar über das geheimnisfreie Backup (`GET /api/settings/export`).
 
@@ -45,6 +45,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 | `DOWNLOAD_FOLDER_PATH_MAPPING`        | ungesetzt                                        | Optionaler Pfad-Präfix, den SABnzbd-History als `storage` an Sonarr/Radarr meldet                                      |
 | `PINGUFUNK_FFMPEG_PATH`               | `./ffmpeg/ffmpeg` (`/usr/bin/ffmpeg` im Image)   | Expliziter Pfad zur FFmpeg-Binary (kein automatischer `$PATH`-Scan)                                                    |
 | `PINGUFUNK_FFPROBE_PATH`              | `./ffmpeg/ffprobe` (`/usr/bin/ffprobe` im Image) | Expliziter Pfad zur FFprobe-Binary                                                                                     |
+| `PINGUFUNK_YTDLP_PATH`                | `./ytdlp/yt-dlp` (`/app/ytdlp/yt-dlp` im Image)  | Optionaler serverseitiger Pfad zu einer eigenen `yt-dlp`-Binary (leer = Standardpfad / Bare-Metal-Auto-Install)        |
 | `PINGUFUNK_WORKER_LEASE_TTL_MS`       | `30000`                                          | Gültigkeitsdauer des exklusiven DB-Worker-Leases in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)       |
 | `PINGUFUNK_WORKER_LEASE_MARGIN_MS`    | `5000`                                           | Sicherheitsabstand vor Lease-Ablauf in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                    |
 | `PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS` | `5000`                                           | Erneuerungsintervall des Worker-Heartbeats in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)             |
@@ -104,18 +105,17 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 45 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 44 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 45 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 44 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
-### Downloads, Medienverarbeitung & Bandbreite (18 Keys)
+### Downloads, Medienverarbeitung & Bandbreite (17 Keys)
 
 | Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                                                    |
 | ---------------------------------- | ---------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------- |
 | `download.path`                    | Pfad (max. 4096 B, kein Schema)                | `/downloads` | Zielverzeichnis für fertige Downloads                                                                           |
-| `download.ytdlpPath`               | Pfad (leer = auto)                             | `""`         | Optionaler Pfad zu einer eigenen `yt-dlp`-Binary                                                                |
 | `download.quality`                 | `all` \| `best` \| `1080p` \| `720p` \| `480p` | `all`        | Qualitätsfilter für ausgegebene Newznab-Releases                                                                |
 | `download.convertToMkv`            | Boolean                                        | `true`       | Verlustfreies Remuxen von MP4 nach MKV (deaktivieren z. B. bei externem Tdarr)                                  |
 | `download.includeSubtitles`        | Boolean                                        | `true`       | Untertitel laden (TTML/VTT → SRT), in MKV muxen bzw. als `.srt`-Sidecar ablegen                                 |

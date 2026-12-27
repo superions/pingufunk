@@ -123,11 +123,9 @@ process.stdout.write(JSON.stringify({id,channel_id:${JSON.stringify(channel)},ch
 `,
       { mode: 0o700 }
     );
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", executable);
     await prisma.config.createMany({
-      data: [
-        { key: "download.ytdlpPath", value: executable },
-        { key: "synthetic.retained", value: "unchanged" },
-      ],
+      data: [{ key: "synthetic.retained", value: "unchanged" }],
     });
     const forbidden = vi.fn(async () => {
       throw Error("No external network in mapping runtime fixture");

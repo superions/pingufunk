@@ -137,7 +137,7 @@ Fehler-Playbooks für häufige Störungen zusammen.
   2. Im Bare-Metal-Betrieb sicherstellen, dass `PINGUFUNK_FFMPEG_PATH` und
      `PINGUFUNK_FFPROBE_PATH` explizit gesetzt sind (kein `$PATH`-Scan!).
 - **Behebung:** Korrekte Binary-Pfade setzen; für `yt-dlp` entweder
-  `download.ytdlpPath` leer lassen (automatischer SHA-256-verifizierter
+  `PINGUFUNK_YTDLP_PATH` leer lassen (automatischer SHA-256-verifizierter
   Download) oder auf ein aktuelles Host-Binary zeigen.
 
 ### Playbook 8: PostgreSQL startet unerwartet im Lesemodus (`HTTP 503`)

@@ -42,7 +42,6 @@ const integer = (defaultValue: number, min: number, max: number, unit: Definitio
 /** Public, nonsecret product settings. Unknown historical DB keys remain readable only. */
 export const SETTING_DEFINITIONS = {
   "download.path": { kind: "path", defaultValue: "/downloads" },
-  "download.ytdlpPath": { kind: "path", defaultValue: "" },
   "download.quality": {
     kind: "enum",
     defaultValue: "all",

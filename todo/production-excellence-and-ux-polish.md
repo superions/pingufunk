@@ -144,7 +144,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
 
 ## Phase P1 — Sicherheit, Prozess-Hygiene & Runtime-Stabilität
 
-- [ ] **P1.1 — Serverseitiges `PINGUFUNK_YTDLP_PATH`, Subprozess-Env-Allowlist & FFmpeg/yt-dlp-Argumenthärtung** _(Gate G1 freigegeben 2026-12-27)_
+- [x] **P1.1 — Serverseitiges `PINGUFUNK_YTDLP_PATH`, Subprozess-Env-Allowlist & FFmpeg/yt-dlp-Argumenthärtung** _(Gate G1 freigegeben 2026-12-27; umgesetzt & lokal verifiziert — PG-Gate & Desktop-Visual-QA folgen am Phasen-/CI-Milestone)_
   - **Abhängigkeit:** keine — sofort startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/env.ts` (`RUNTIME_ENV_SPEC`, neuer Node-freier Helper `getYtdlpPath()` via `isDownloadPathInput`),

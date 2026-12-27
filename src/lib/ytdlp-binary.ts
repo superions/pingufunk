@@ -3,9 +3,10 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { createHash } from "crypto";
 import release from "./ytdlp-release.json" with { type: "json" };
-import { getCredentialSetting, getSetting } from "@/lib/settings";
+import { getYtdlpPath } from "@/lib/env";
+import { getCredentialSetting, readLegacySettingRaw } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
-import { bindOwnedProcessAbort } from "@/lib/owned-process";
+import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { writesEnabled } from "@/lib/write-gate";
 
@@ -25,17 +26,39 @@ function releaseAsset(): keyof typeof release.sha256 {
     const prefix = report.header?.glibcVersionRuntime ? "yt-dlp_linux" : "yt-dlp_musllinux";
     return `${prefix}${process.arch === "arm64" ? "_aarch64" : ""}` as keyof typeof release.sha256;
   }
-  throw new Error("Unsupported yt-dlp platform; configure download.ytdlpPath");
+  throw new Error("Unsupported yt-dlp platform; configure PINGUFUNK_YTDLP_PATH");
 }
 
-function getInstallState(): { installing: Promise<boolean> | null } {
-  return createProcessSingleton("ytdlp.binary", () => ({ installing: null }));
+function getInstallState(): { installing: Promise<boolean> | null; legacyDbWarned: boolean } {
+  return createProcessSingleton("ytdlp.binary", () => ({
+    installing: null,
+    legacyDbWarned: false,
+  }));
+}
+
+async function warnIgnoredLegacyDbYtdlpPath(): Promise<void> {
+  const state = getInstallState();
+  if (state.legacyDbWarned) return;
+  state.legacyDbWarned = true;
+  if (typeof readLegacySettingRaw !== "function") return;
+  try {
+    const legacy = await readLegacySettingRaw("download.ytdlpPath");
+    if (legacy && legacy.trim()) {
+      logger.warn(
+        "yt-dlp",
+        "Ignoring deprecated database setting download.ytdlpPath; configure PINGUFUNK_YTDLP_PATH in the server environment instead"
+      );
+    }
+  } catch {
+    /* Non-fatal: never block binary resolution on a legacy warning lookup. */
+  }
 }
 
 export async function getConfiguredYtdlpPath(): Promise<string> {
-  const customPath = await getSetting("download.ytdlpPath");
-  if (customPath && customPath.trim()) {
-    return customPath.trim();
+  await warnIgnoredLegacyDbYtdlpPath();
+  const customPath = getYtdlpPath();
+  if (customPath) {
+    return customPath;
   }
   return YTDLP_PATH;
 }
@@ -63,8 +86,8 @@ export async function ensureYtdlpExists(): Promise<boolean> {
     return true;
   } catch {
     if (!writesEnabled()) return false;
-    const customPath = await getSetting("download.ytdlpPath");
-    if (customPath && customPath.trim()) {
+    const customPath = getYtdlpPath();
+    if (customPath) {
       logger.error("yt-dlp", `Custom path configured but not found: ${customPath}`);
       return false;
     }
@@ -136,6 +159,7 @@ export async function testYtdlp(options?: {
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
+      env: buildSafeChildEnv(),
     });
     bindOwnedProcessAbort(proc, controller.signal);
 
@@ -193,11 +217,12 @@ export async function testProxy(
     const controller = new AbortController();
     const proc = spawn(
       /*turbopackIgnore: true*/ ytdlpPath,
-      ["--proxy", proxyUrl, "--simulate", "--no-warnings", testUrl],
+      ["--proxy", proxyUrl, "--simulate", "--no-warnings", "--", testUrl],
       {
         detached: process.platform !== "win32",
         windowsHide: true,
         stdio: ["ignore", "ignore", "ignore"],
+        env: buildSafeChildEnv(),
       }
     );
     bindOwnedProcessAbort(proc, controller.signal);

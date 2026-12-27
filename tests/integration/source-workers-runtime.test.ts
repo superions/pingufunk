@@ -874,13 +874,11 @@ process.stdout.write(JSON.stringify({
     await mkdir(stagingDir, { recursive: true });
 
     try {
+      vi.stubEnv("PINGUFUNK_YTDLP_PATH", fakeYtdlp);
       await prisma.config.deleteMany();
       await prisma.download.deleteMany();
       await prisma.config.createMany({
-        data: [
-          { key: "download.ytdlpPath", value: fakeYtdlp },
-          { key: "download.convertToMkv", value: "false" },
-        ],
+        data: [{ key: "download.convertToMkv", value: "false" }],
       });
       clearSettingsCache();
 
@@ -1108,12 +1106,12 @@ process.stdout.write(JSON.stringify({
     vi.stubGlobal("fetch", fetchMock);
 
     try {
+      vi.stubEnv("PINGUFUNK_YTDLP_PATH", fakeYtdlp);
       await prisma.config.deleteMany();
       await prisma.download.deleteMany();
       await prisma.sourceEnrichment.deleteMany();
       await prisma.config.createMany({
         data: [
-          { key: "download.ytdlpPath", value: fakeYtdlp },
           { key: "download.path", value: path.join(root, "complete") },
           { key: "download.convertToMkv", value: "true" },
           { key: "download.includeSubtitles", value: "true" },
@@ -2204,10 +2202,10 @@ fs.copyFileSync(${JSON.stringify(fixtureMp4)}, output);
     const { youtubeDownloadAdapter } = await import("../../src/transports/youtube");
 
     try {
+      vi.stubEnv("PINGUFUNK_YTDLP_PATH", ytdlpFixture);
       await prisma.config.createMany({
         data: [
           { key: "download.path", value: root },
-          { key: "download.ytdlpPath", value: ytdlpFixture },
           { key: "download.convertToMkv", value: "true" },
           { key: "download.includeSubtitles", value: "false" },
           { key: "provider.srf.enabled", value: "true" },

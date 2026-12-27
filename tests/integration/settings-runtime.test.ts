@@ -80,6 +80,15 @@ for (const provider of backends) {
     });
     expect(await getSetting("matching.strategy")).toBe("fuzzy");
 
+    // Deprecated server-only yt-dlp path is rejected on POST /api/settings (400), while a
+    // historical DB row never breaks GET /api/settings.
+    const rejectedYtdlp = await post({ "download.ytdlpPath": "/tmp/custom-yt-dlp" });
+    expect(rejectedYtdlp.status).toBe(400);
+    await prisma.config.create({ data: { key: "download.ytdlpPath", value: "/legacy/yt-dlp" } });
+    const legacyGet = await GET(new NextRequest("http://localhost/api/settings"));
+    expect(legacyGet.status).toBe(200);
+    await prisma.config.delete({ where: { key: "download.ytdlpPath" } });
+
     // Database-native fault: the first statement is legal; only the second
     // fails. Promise.all without a transaction leaves a partial policy.
     if (provider === "sqlite") {

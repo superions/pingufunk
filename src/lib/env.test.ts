@@ -9,6 +9,7 @@ import {
   getRulesetsUrl,
   getShowsUrl,
   getToolBinaryPath,
+  getYtdlpPath,
   isTestRuntime,
   isVitestRuntime,
   RUNTIME_ENV_SPEC,
@@ -83,13 +84,20 @@ describe("central runtime env & secret registry (E3.1)", () => {
     vi.stubEnv("PINGUFUNK_CATALOGUE_SQLITE_PATH", " /var/cache/catalogue.sqlite ");
     vi.stubEnv("PINGUFUNK_FFMPEG_PATH", "/usr/bin/ffmpeg");
     vi.stubEnv("PINGUFUNK_FFPROBE_PATH", "/usr/bin/ffprobe");
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", " /usr/local/bin/yt-dlp ");
     vi.stubEnv("RULESETS_URL", "https://rules.example.invalid/rulesets.json");
     vi.stubEnv("SHOWS_URL", "https://shows.example.invalid/shows.json");
     expect(getCatalogueSqlitePath()).toBe("/var/cache/catalogue.sqlite");
     expect(getToolBinaryPath("ffmpeg")).toBe("/usr/bin/ffmpeg");
     expect(getToolBinaryPath("ffprobe")).toBe("/usr/bin/ffprobe");
+    expect(getYtdlpPath()).toBe("/usr/local/bin/yt-dlp");
     expect(getRulesetsUrl()).toBe("https://rules.example.invalid/rulesets.json");
     expect(getShowsUrl()).toBe("https://shows.example.invalid/shows.json");
+
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", "https://evil.example/yt-dlp");
+    expect(() => getYtdlpPath()).toThrow("Invalid PINGUFUNK_YTDLP_PATH configuration");
+    vi.stubEnv("PINGUFUNK_YTDLP_PATH", "");
+    expect(getYtdlpPath()).toBeUndefined();
   });
 
   it("exposes log config defaults/overrides and runtime detection helpers", () => {

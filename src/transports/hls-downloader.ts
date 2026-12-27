@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { bindOwnedProcessAbort } from "@/lib/owned-process";
+import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
@@ -125,7 +125,7 @@ export async function downloadVideo(
     const rateKbps = Math.max(MIN_HLS_LIMIT_RATE_KBPS, Math.trunc(options.limitRateKbps));
     args.push("--limit-rate", `${rateKbps}K`);
   }
-  args.push(url);
+  args.push("--", url);
 
   return new Promise((resolve) => {
     if (options.signal?.aborted) {
@@ -136,6 +136,7 @@ export async function downloadVideo(
     const proc = spawn(ytdlpPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
+      env: buildSafeChildEnv(),
     });
     const owned = bindOwnedProcessAbort(proc, options.signal);
 

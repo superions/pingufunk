@@ -4,7 +4,7 @@ import * as path from "path";
 import type { MkvContainerMetadata, StagedSubtitleTrack } from "@/types/provider";
 import { getToolBinaryPath } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
-import { bindOwnedProcessAbort } from "@/lib/owned-process";
+import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import {
   buildConvertMp4ToMkvArgs,
   buildMergeVideoAudioArgs,
@@ -109,6 +109,7 @@ export async function correctGermanAudioTag(
           detached: process.platform !== "win32",
           windowsHide: true,
           stdio: ["ignore", "ignore", "pipe"],
+          env: buildSafeChildEnv(),
         }
       );
       bindOwnedProcessAbort(child, bounded.signal);
@@ -162,6 +163,7 @@ export async function convertMp4ToMkv(
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],
+      env: buildSafeChildEnv(),
     });
     bindOwnedProcessAbort(proc, bounded.signal);
 
@@ -239,6 +241,7 @@ export async function muxSubtitlesIntoMkv(
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],
+      env: buildSafeChildEnv(),
     });
     bindOwnedProcessAbort(proc, bounded.signal);
     proc.stderr.on("data", () => {});
@@ -302,6 +305,7 @@ export async function mergeVideoAudio(
       detached: process.platform !== "win32",
       windowsHide: true,
       stdio: ["ignore", "ignore", "pipe"],
+      env: buildSafeChildEnv(),
     });
     bindOwnedProcessAbort(proc, bounded.signal);
 

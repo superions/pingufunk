@@ -385,4 +385,49 @@ describe("FFmpeg language metadata", () => {
     expect(progress).toEqual([50]);
     expect(unlink).not.toHaveBeenCalled();
   });
+
+  it("places -protocol_whitelist file immediately before every -i input across all FFmpeg builders", async () => {
+    const assertEveryInputWhitelisted = (args: string[]) => {
+      let inputCount = 0;
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === "-i") {
+          inputCount++;
+          expect(args[i - 2]).toBe("-protocol_whitelist");
+          expect(args[i - 1]).toBe("file");
+        }
+      }
+      expect(inputCount).toBeGreaterThan(0);
+    };
+
+    state.calls.length = 0;
+    await convertMp4ToMkv(
+      "/synthetic/video.mp4",
+      "/synthetic/out.mkv",
+      undefined,
+      undefined,
+      [{ path: "/synthetic/sub.srt", language: "deu", hearingImpaired: false, forced: false }],
+      undefined,
+      { path: "/synthetic/ov.mp4", language: "eng", title: "OV" }
+    );
+    assertEveryInputWhitelisted(state.calls[0]);
+
+    state.calls.length = 0;
+    await muxSubtitlesIntoMkv("/synthetic/in.mkv", "/synthetic/out.mkv", [
+      { path: "/synthetic/sub0.srt", language: "deu", hearingImpaired: false, forced: false },
+      { path: "/synthetic/sub1.srt", language: "eng", hearingImpaired: false, forced: false },
+    ]);
+    assertEveryInputWhitelisted(state.calls[0]);
+
+    state.calls.length = 0;
+    await mergeVideoAudio(
+      "/synthetic/video.mp4",
+      "/synthetic/audio.mp4",
+      "/synthetic/out.mkv",
+      undefined,
+      false,
+      "de",
+      { path: "/synthetic/ov.mp4", language: "fra" }
+    );
+    assertEveryInputWhitelisted(state.calls[0]);
+  });
 });

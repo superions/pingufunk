@@ -6,7 +6,9 @@ import {
   parseYtdlpProgressLine,
   type YtdlpProgressBytes,
 } from "@/transports/hls-downloader";
-import { ensureYtdlpExists, testProxy } from "./ytdlp-binary";
+import { getYtdlpPath } from "./env";
+import { buildSafeChildEnv } from "./owned-process";
+import { ensureYtdlpExists, getConfiguredYtdlpPath, testProxy } from "./ytdlp-binary";
 
 const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, stat, getSetting } = vi.hoisted(
   () => ({
@@ -29,9 +31,7 @@ const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, stat, getSetting
     stat: vi.fn(async (): Promise<{ size: number }> => {
       throw new Error("ENOENT");
     }),
-    getSetting: vi.fn(async (key: string): Promise<string | null> =>
-      key === "download.ytdlpPath" ? "/fixture/yt-dlp" : null
-    ),
+    getSetting: vi.fn(async (_key: string): Promise<string | null> => null),
   })
 );
 vi.mock("child_process", () => ({ spawn }));
@@ -47,7 +47,11 @@ vi.mock("fs/promises", () => ({
   readdir,
   stat,
 }));
-vi.mock("@/lib/settings", () => ({ getSetting, getCredentialSetting: getSetting }));
+vi.mock("@/lib/settings", () => ({
+  getSetting,
+  getCredentialSetting: getSetting,
+  readLegacySettingRaw: getSetting,
+}));
 
 let child: EventEmitter & {
   stdout: EventEmitter;
@@ -101,9 +105,8 @@ beforeEach(() => {
     throw new Error("ENOENT");
   });
   getSetting.mockReset();
-  getSetting.mockImplementation(async (key: string) =>
-    key === "download.ytdlpPath" ? "/fixture/yt-dlp" : null
-  );
+  getSetting.mockImplementation(async () => null);
+  vi.stubEnv("PINGUFUNK_YTDLP_PATH", "/fixture/yt-dlp");
 });
 
 it("never installs a missing yt-dlp binary during maintenance", async () => {
@@ -894,5 +897,70 @@ it("holds videoCompletedBytes during N/A audio phase, adds measured video size w
   for (let i = 1; i < mixedUpdates.length; i++) {
     expect(mixedUpdates[i][1]).toBeGreaterThanOrEqual(mixedUpdates[i - 1][1]);
     expect(mixedUpdates[i][2]).toBeGreaterThanOrEqual(mixedUpdates[i][1]);
+  }
+});
+
+it("resolves yt-dlp exclusively from PINGUFUNK_YTDLP_PATH, places -- before URLs, and strips secrets from spawned child env", async () => {
+  vi.stubEnv("DATABASE_URL", "postgresql://user:supersecret@db.internal:5432/pingufunk");
+  vi.stubEnv("PINGUFUNK_API_KEY", "secret-api-key-123");
+  vi.stubEnv("PINGUFUNK_YTDLP_PATH", "/custom/bin/yt-dlp");
+  try {
+    expect(getYtdlpPath()).toBe("/custom/bin/yt-dlp");
+    expect(await getConfiguredYtdlpPath()).toBe("/custom/bin/yt-dlp");
+
+    const safeEnv = buildSafeChildEnv({
+      PATH: "/usr/bin",
+      TZ: "Europe/Berlin",
+      DATABASE_URL: "postgresql://secret",
+      PINGUFUNK_API_KEY: "secret-key",
+      PINGUFUNK_ARR_QA_YOUTUBE: "1",
+      PINGUFUNK_MEDIA_QA_OWNER: "123-456",
+    });
+    expect(safeEnv.PATH).toBe("/usr/bin");
+    expect(safeEnv.TZ).toBe("Europe/Berlin");
+    expect(safeEnv.DATABASE_URL).toBeUndefined();
+    expect(safeEnv.PINGUFUNK_API_KEY).toBeUndefined();
+    expect(safeEnv.PINGUFUNK_ARR_QA_YOUTUBE).toBe("1");
+    expect(safeEnv.PINGUFUNK_MEDIA_QA_OWNER).toBe("123-456");
+
+    const untrustedQaEnv = buildSafeChildEnv({
+      PINGUFUNK_ARR_QA_YOUTUBE: "1",
+      PINGUFUNK_MEDIA_QA_OWNER: "invalid-owner",
+    });
+    expect(untrustedQaEnv.PINGUFUNK_ARR_QA_YOUTUBE).toBeUndefined();
+    expect(untrustedQaEnv.PINGUFUNK_MEDIA_QA_OWNER).toBeUndefined();
+
+    const targetUrl = "https://example.org/-leading-dash.m3u8";
+    const done = downloadVideo(targetUrl, { outputPath: "/tmp/out.mkv" });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    const [cmd, args, opts] = spawn.mock.calls[0] as [
+      string,
+      string[],
+      { env?: NodeJS.ProcessEnv },
+    ];
+    expect(cmd).toBe("/custom/bin/yt-dlp");
+    expect(args.slice(-2)).toEqual(["--", targetUrl]);
+    expect(opts.env?.DATABASE_URL).toBeUndefined();
+    expect(opts.env?.PINGUFUNK_API_KEY).toBeUndefined();
+    child.emit("close", 0);
+    expect((await done).success).toBe(true);
+
+    getSetting.mockImplementation(async (key: string) =>
+      key === "download.proxyUrl" ? "http://proxy.internal:8080" : null
+    );
+    const proxyRun = testProxy("https://www.srf.ch", { allowInstall: false });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+    const [, proxyArgs, proxyOpts] = spawn.mock.calls[1] as [
+      string,
+      string[],
+      { env?: NodeJS.ProcessEnv },
+    ];
+    expect(proxyArgs.slice(-2)).toEqual(["--", "https://www.srf.ch"]);
+    expect(proxyOpts.env?.DATABASE_URL).toBeUndefined();
+    expect(proxyOpts.env?.PINGUFUNK_API_KEY).toBeUndefined();
+    child.emit("close", 0);
+    expect(await proxyRun).toEqual({ success: true });
+  } finally {
+    vi.unstubAllEnvs();
   }
 });

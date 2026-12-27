@@ -161,7 +161,6 @@ try {
     "download.quality": "best",
     "download.convertToMkv": "false",
     "download.path": "/downloads",
-    "download.ytdlpPath": "/qa/youtube-metadata",
   });
   const series = (await api(root, manifest, "sonarr", "/api/v3/series")).find(
     (row) => row.tvdbId === 2147483002
