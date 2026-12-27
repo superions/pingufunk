@@ -12,6 +12,7 @@ import {
   normalizeSetting,
   invalidSettingKeys,
   isWritableSettingKey,
+  resolveSettingInvalidations,
 } from "@/lib/settings-schema";
 import { clearSettingsCache, getCredentialSetting } from "@/lib/settings";
 import { clearMetadataCaches, clearSearchSnapshots, clearTTLCache } from "@/lib/cache";
@@ -45,27 +46,15 @@ function visibleSetting(key: string, value: string): string {
   return maskSetting(key, value);
 }
 
-/** Invalidate only the caches and snapshots affected by the changed setting keys. */
+/** Invalidate only the caches and snapshots declared by the changed setting definitions. */
 function invalidateSettingConsumers(keys: readonly string[]): void {
   clearSettingsCache();
   if (keys.length === 0) return;
 
-  const touchesMetadataOrProviders = keys.some(
-    (key) =>
-      key.startsWith("api.") ||
-      key.startsWith("integration.") ||
-      key.startsWith("matching.") ||
-      key.startsWith("provider.") ||
-      key.startsWith("cache.")
-  );
-  const touchesSearchSnapshots =
-    touchesMetadataOrProviders ||
-    keys.some((key) => key === "download.quality" || key.startsWith("catalogue."));
-  if (touchesMetadataOrProviders) clearMetadataCaches();
-  if (touchesSearchSnapshots) {
-    clearSearchSnapshots();
-  }
-  if (keys.some((key) => key.startsWith("cache."))) clearTTLCache();
+  const plan = resolveSettingInvalidations(keys);
+  if (plan.metadataCache) clearMetadataCaches();
+  if (plan.searchSnapshots) clearSearchSnapshots();
+  if (plan.ttlCache) clearTTLCache();
 }
 
 function settingsHeaders(settings: Record<string, string>): Record<string, string> {

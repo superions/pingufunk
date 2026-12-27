@@ -7,7 +7,7 @@ import {
   parseNewznabCategoryIds,
   renderCapabilitiesXml,
 } from "@/lib/newznab-taxonomy";
-import { buildXmlDocument } from "@/lib/xml";
+import { buildXmlDocument, escapeXml } from "@/lib/xml";
 import type { ApiResultItem, NewznabRss, NewznabItem, NewznabAttribute } from "@/types";
 import { encodeReleaseToken, type NzbRelease } from "@/protocol/nzb-release";
 
@@ -15,18 +15,9 @@ export { parseNewznabCategoryIds };
 
 export type NewznabErrorCode = 100 | 200 | 201 | 202 | 203 | 300 | 900;
 
-function escapeXmlAttr(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
 /** Standard Newznab XML error document (`<error code="..." description="..."/>`). */
 function buildNewznabErrorXml(code: NewznabErrorCode, description: string): string {
-  return `<?xml version="1.0" encoding="UTF-8"?><error code="${code}" description="${escapeXmlAttr(description)}"/>`;
+  return `<?xml version="1.0" encoding="UTF-8"?><error code="${code}" description="${escapeXml(description)}"/>`;
 }
 
 /**

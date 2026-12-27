@@ -486,8 +486,13 @@ try {
     /File import cycle detected: matching\/a\.ts -> matching\/b\.ts -> matching\/a\.ts/
   );
 
-  // Case F: private broadcaster sub-module encapsulation outside src/sources/**
+  // Case F: dynamic private broadcaster sub-module encapsulation outside src/sources/**
   const privateSourceRoot = path.join(archTmp, "private-source-leak");
+  mkdirSync(path.join(privateSourceRoot, "src/sources/arte"), { recursive: true });
+  writeFileSync(
+    path.join(privateSourceRoot, "src/sources/arte/index.ts"),
+    "export const arteVideoId = () => null;\n"
+  );
   mkdirSync(path.join(privateSourceRoot, "src/app/api/search"), { recursive: true });
   writeFileSync(
     path.join(privateSourceRoot, "src/app/api/search/route.ts"),
@@ -505,8 +510,37 @@ try {
   );
   assert.match(privateSourceRes.stderr, /must not import private source module/);
 
+  // Any newly added 8th broadcaster subdirectory under src/sources/* is also encapsulated dynamically
+  const syntheticSourceRoot = path.join(archTmp, "synthetic-source-leak");
+  mkdirSync(path.join(syntheticSourceRoot, "src/sources/foo"), { recursive: true });
+  writeFileSync(
+    path.join(syntheticSourceRoot, "src/sources/foo/internal.ts"),
+    "export const secretHelper = () => 1;\n"
+  );
+  mkdirSync(path.join(syntheticSourceRoot, "src/app/api/search"), { recursive: true });
+  writeFileSync(
+    path.join(syntheticSourceRoot, "src/app/api/search/route.ts"),
+    'import { secretHelper } from "@/sources/foo/internal";\nexport const v = secretHelper;\n'
+  );
+  const syntheticSourceRes = spawnSync(
+    process.execPath,
+    [archGuardScript, "--root", syntheticSourceRoot],
+    { encoding: "utf8", timeout: 15_000 }
+  );
+  assert.notEqual(
+    syntheticSourceRes.status,
+    0,
+    "Direct import of a dynamically discovered src/sources/foo/* module must fail boundary guard"
+  );
+  assert.match(syntheticSourceRes.stderr, /must not import private source module/);
+
   // Top-level @/sources/* facades remain explicitly allowed outside src/sources/**
   const facadeSourceRoot = path.join(archTmp, "public-source-facades");
+  mkdirSync(path.join(facadeSourceRoot, "src/sources/arte"), { recursive: true });
+  writeFileSync(
+    path.join(facadeSourceRoot, "src/sources/arte/index.ts"),
+    "export const arteVideoId = () => null;\n"
+  );
   mkdirSync(path.join(facadeSourceRoot, "src/app/api/search"), { recursive: true });
   writeFileSync(
     path.join(facadeSourceRoot, "src/app/api/search/route.ts"),

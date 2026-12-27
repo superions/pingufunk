@@ -212,6 +212,25 @@ export async function assertNewOutputPath(filePath: string): Promise<void> {
   }
 }
 
+/** Non-recursively remove a job's own empty directory strictly beneath its category root. */
+export async function removeEmptyJobDirectory(
+  filePath: string,
+  localBasePath: string
+): Promise<void> {
+  const jobDir = path.dirname(filePath);
+  const resolvedBase = path.resolve(localBasePath);
+  const resolvedJobDir = path.resolve(jobDir);
+  const relative = path.relative(resolvedBase, resolvedJobDir);
+  // Require at least `<category>/<jobDir>` depth so category/root folders are never targeted.
+  const segments = relative.split(path.sep).filter(Boolean);
+  if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length < 2) return;
+  await fs.rmdir(resolvedJobDir).catch((error: NodeJS.ErrnoException) => {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(error.code ?? "")) {
+      throw error;
+    }
+  });
+}
+
 /** Map only the reported SAB storage; the database keeps a usable local file path. */
 export function reportedStoragePath(
   filePath: string,

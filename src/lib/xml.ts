@@ -57,6 +57,69 @@ export interface ParsedNewznabRss {
   };
 }
 
+/**
+ * Escape a string for safe XML text or attribute output, replacing disallowed XML 1.0
+ * control characters with U+FFFD so malformed metadata never produces broken XML.
+ */
+export function escapeXml(value: string): string {
+  const xmlSafeValue = Array.from(value, (character) => {
+    const codePoint = character.codePointAt(0)!;
+    const isAllowedXmlCharacter =
+      codePoint === 0x9 ||
+      codePoint === 0xa ||
+      codePoint === 0xd ||
+      (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
+      (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
+      (codePoint >= 0x10000 && codePoint <= 0x10ffff);
+
+    return isAllowedXmlCharacter ? character : "\uFFFD";
+  }).join("");
+
+  return xmlSafeValue
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+/**
+ * Decode standard XML named entities and decimal/hex character references.
+ * Preserves invalid/surrogate numeric references verbatim and strips disallowed
+ * C0/C1 control characters.
+ */
+export function decodeXmlEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|quot|apos|lt|gt|amp);/gi, (match, token: string) => {
+    if (token[0] === "#") {
+      const isHex = token[1] === "x" || token[1] === "X";
+      const code = Number.parseInt(token.slice(isHex ? 2 : 1), isHex ? 16 : 10);
+      if (!Number.isSafeInteger(code) || code <= 0 || code > 0x10ffff) return match;
+      if (code >= 0xd800 && code <= 0xdfff) return match;
+      if (
+        (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
+        (code >= 0x7f && code <= 0x9f)
+      ) {
+        return "";
+      }
+      return String.fromCodePoint(code);
+    }
+    switch (token.toLowerCase()) {
+      case "quot":
+        return '"';
+      case "apos":
+        return "'";
+      case "lt":
+        return "<";
+      case "gt":
+        return ">";
+      case "amp":
+        return "&";
+      default:
+        return match;
+    }
+  });
+}
+
 /** Serialize a Newznab/RSS XML object tree using `@_` attributes and `#text` nodes. */
 export function buildXmlDocument(root: Record<string, unknown>): string {
   return XML_DECLARATION + XML_BUILDER.build(root);

@@ -88,7 +88,19 @@ const ALLOWED_TARGETS = {
 
 const ALLOWED_EXACT_PATHS = {};
 
-const PRIVATE_SOURCE_MODULE_RE = /^sources\/(?:ard|zdf|arte|srf|orf|youtube|generic)(?:\/|$)/;
+function buildPrivateSourceModuleRegex(srcRoot) {
+  const sourcesDir = path.join(srcRoot, "sources");
+  if (!fs.existsSync(sourcesDir)) return null;
+  const subdirs = fs
+    .readdirSync(sourcesDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .sort();
+  if (subdirs.length === 0) return null;
+  return new RegExp(`^sources\\/(?:${subdirs.join("|")})(?:\\/|$)`);
+}
+
+const PRIVATE_SOURCE_MODULE_RE = buildPrivateSourceModuleRegex(SRC_ROOT);
 const NODE_BUILTIN_SPECS = new Set([
   ...builtinModules,
   ...builtinModules.map((mod) => (mod.startsWith("node:") ? mod.slice(5) : `node:${mod}`)),
@@ -309,7 +321,7 @@ for (const absFile of allSrcFiles) {
       continue;
     }
 
-    if (sourceLayer !== "sources" && PRIVATE_SOURCE_MODULE_RE.test(targetSrcRel)) {
+    if (sourceLayer !== "sources" && PRIVATE_SOURCE_MODULE_RE?.test(targetSrcRel)) {
       violations.push(
         `src/${relFromSrc} (${sourceLayer ?? "root"}) must not import private source module "${spec}" (use @/sources/registry or a top-level @/sources/* facade)`
       );

@@ -26,17 +26,36 @@ type Definition = {
   min?: number;
   max?: number;
   choices?: readonly string[];
+  invalidatesMetadataCache?: boolean;
+  invalidatesSearchSnapshots?: boolean;
+  invalidatesTtlCache?: boolean;
 };
-const bool = (defaultValue: boolean) => ({
+type InvalidationFlags = Pick<
+  Definition,
+  "invalidatesMetadataCache" | "invalidatesSearchSnapshots" | "invalidatesTtlCache"
+>;
+const METADATA_AND_SEARCH: InvalidationFlags = {
+  invalidatesMetadataCache: true,
+  invalidatesSearchSnapshots: true,
+};
+const bool = (defaultValue: boolean, flags?: InvalidationFlags) => ({
   kind: "boolean" as const,
   defaultValue: String(defaultValue),
+  ...flags,
 });
-const integer = (defaultValue: number, min: number, max: number, unit: Definition["unit"]) => ({
+const integer = (
+  defaultValue: number,
+  min: number,
+  max: number,
+  unit: Definition["unit"],
+  flags?: InvalidationFlags
+) => ({
   kind: "integer" as const,
   defaultValue: String(defaultValue),
   min,
   max,
   unit,
+  ...flags,
 });
 
 /** Public, nonsecret product settings. Unknown historical DB keys remain readable only. */
@@ -46,6 +65,7 @@ export const SETTING_DEFINITIONS = {
     kind: "enum",
     defaultValue: "all",
     choices: ["all", "best", "1080p", "720p", "480p"],
+    invalidatesSearchSnapshots: true,
   },
   "download.convertToMkv": bool(true),
   "download.includeSubtitles": bool(true),
@@ -61,35 +81,53 @@ export const SETTING_DEFINITIONS = {
   "download.schedule.startTime": { kind: "time-hhmm", defaultValue: "07:00" },
   "download.schedule.endTime": { kind: "time-hhmm", defaultValue: "23:00" },
   "download.schedule.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
-  "provider.mediathekview.enabled": bool(true),
-  "provider.orf.enabled": bool(false),
+  "provider.mediathekview.enabled": bool(true, METADATA_AND_SEARCH),
+  "provider.orf.enabled": bool(false, METADATA_AND_SEARCH),
   // SRF still requires its configured provider credentials.
-  "provider.srf.enabled": bool(true),
-  "provider.youtube.enabled": bool(false),
-  "matching.strategy": { kind: "enum", defaultValue: "fuzzy", choices: ["fuzzy", "strict"] },
-  "matching.threshold": { kind: "decimal", defaultValue: "0.7", min: 0, max: 1 },
-  "matching.minDuration": integer(300, 0, Number.MAX_SAFE_INTEGER, "seconds"),
-  "matching.movie.tolerancePercent": integer(10, 0, 25, "percent"),
-  "matching.sonarr.tolerancePercent": integer(10, 0, 25, "percent"),
-  "matching.movie.yearTolerance": integer(1, 1, 5, "years"),
+  "provider.srf.enabled": bool(true, METADATA_AND_SEARCH),
+  "provider.youtube.enabled": bool(false, METADATA_AND_SEARCH),
+  "matching.strategy": {
+    kind: "enum",
+    defaultValue: "fuzzy",
+    choices: ["fuzzy", "strict"],
+    ...METADATA_AND_SEARCH,
+  },
+  "matching.threshold": {
+    kind: "decimal",
+    defaultValue: "0.7",
+    min: 0,
+    max: 1,
+    ...METADATA_AND_SEARCH,
+  },
+  "matching.minDuration": integer(300, 0, Number.MAX_SAFE_INTEGER, "seconds", METADATA_AND_SEARCH),
+  "matching.movie.tolerancePercent": integer(10, 0, 25, "percent", METADATA_AND_SEARCH),
+  "matching.sonarr.tolerancePercent": integer(10, 0, 25, "percent", METADATA_AND_SEARCH),
+  "matching.movie.yearTolerance": integer(1, 1, 5, "years", METADATA_AND_SEARCH),
   "matching.languagePolicy": {
     kind: "language-policy",
     defaultValue: serializeLanguagePolicy(DEFAULT_LANGUAGE_POLICY),
+    ...METADATA_AND_SEARCH,
   },
-  "integration.sonarr.enabled": bool(false),
-  "integration.sonarr.url": { kind: "arr-url", defaultValue: "" },
-  "integration.sonarr.windowDays": integer(14, 1, 90, "days"),
-  "integration.radarr.enabled": bool(false),
-  "integration.radarr.url": { kind: "arr-url", defaultValue: "" },
+  "integration.sonarr.enabled": bool(false, METADATA_AND_SEARCH),
+  "integration.sonarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
+  "integration.sonarr.windowDays": integer(14, 1, 90, "days", METADATA_AND_SEARCH),
+  "integration.radarr.enabled": bool(false, METADATA_AND_SEARCH),
+  "integration.radarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.radarr.inventoryMaxMiB": integer(
     10,
     1,
     MAX_PROVIDER_RESPONSE_BYTES / (1024 * 1024),
-    "MiB"
+    "MiB",
+    METADATA_AND_SEARCH
   ),
   "inventory.syncIntervalMinutes": integer(15, 1, 1440, "minutes"),
-  "catalogue.minDurationSeconds": integer(120, 0, 7200, "seconds"),
-  "cache.ttl.metadata": integer(86400, 0, 604800, "seconds"),
+  "catalogue.minDurationSeconds": integer(120, 0, 7200, "seconds", {
+    invalidatesSearchSnapshots: true,
+  }),
+  "cache.ttl.metadata": integer(86400, 0, 604800, "seconds", {
+    ...METADATA_AND_SEARCH,
+    invalidatesTtlCache: true,
+  }),
   "notifications.format": {
     kind: "enum",
     defaultValue: "generic",
@@ -132,6 +170,27 @@ export const DOWNLOAD_TRANSPORT_META = [
 
 export function isWritableSettingKey(key: string): key is WritableSettingKey {
   return Object.hasOwn(SETTING_DEFINITIONS, key);
+}
+
+export interface SettingInvalidationPlan {
+  metadataCache: boolean;
+  searchSnapshots: boolean;
+  ttlCache: boolean;
+}
+
+/** Resolve declarative cache invalidation targets for changed product setting keys. */
+export function resolveSettingInvalidations(keys: readonly string[]): SettingInvalidationPlan {
+  let metadataCache = false;
+  let searchSnapshots = false;
+  let ttlCache = false;
+  for (const key of keys) {
+    if (!isWritableSettingKey(key)) continue;
+    const def: Definition = SETTING_DEFINITIONS[key];
+    if (def.invalidatesMetadataCache) metadataCache = true;
+    if (def.invalidatesSearchSnapshots) searchSnapshots = true;
+    if (def.invalidatesTtlCache) ttlCache = true;
+  }
+  return { metadataCache, searchSnapshots, ttlCache };
 }
 
 export const DEFAULT_PRODUCT_SETTINGS: Record<WritableSettingKey, string> = Object.fromEntries(

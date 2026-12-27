@@ -1217,7 +1217,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host, wegen `subtitles.ts`/`enrichment-worker.ts`/`availability*.ts`).
 
-- [ ] **P4.4 — Deduplizierung Teil B: Core-Lib/Downloads, deklarative `SETTING_DEFINITIONS`-Flags & dynamischer Source-Boundary-Guard**
+- [x] **P4.4 — Deduplizierung Teil B: Core-Lib/Downloads, deklarative `SETTING_DEFINITIONS`-Flags & dynamischer Source-Boundary-Guard**
   - **Abhängigkeit:** `P4.1a, P4.2` (teilt `src/lib/settings-schema.ts`, `src/app/api/settings/route.ts`, `src/metadata/movies.ts`, `src/lib/download-paths.ts`).
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/xml.ts` (kanonisches `escapeXml` & `decodeXmlEntities`, Node-frei, für `src/lib/subtitle-convert.ts`, `src/protocol/nzb-release.ts`, `src/protocol/newznab/request-params.ts`, `src/protocol/newznab/serializer.ts`),

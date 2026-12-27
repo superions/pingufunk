@@ -1,5 +1,6 @@
 import { ACTIVITY_DETAIL_MAX_LENGTH, sanitizeReleaseTitle } from "@/lib/activity-log";
 import type { DecisionEvent, DecisionReason } from "@/lib/decision-diagnostics";
+import { decodeXmlEntities } from "@/lib/xml";
 import type { TvSearchContext } from "@/types";
 
 export type NewznabBaseParamsResult =
@@ -216,38 +217,6 @@ const DETAIL_REASON_PRIORITY: readonly DecisionReason[] = [
   "rights_current",
   "cached_response",
 ];
-
-function decodeXmlEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-f]+|#\d+|quot|apos|lt|gt|amp);/gi, (match, token: string) => {
-    if (token[0] === "#") {
-      const isHex = token[1] === "x" || token[1] === "X";
-      const code = Number.parseInt(token.slice(isHex ? 2 : 1), isHex ? 16 : 10);
-      if (!Number.isSafeInteger(code) || code <= 0 || code > 0x10ffff) return match;
-      if (code >= 0xd800 && code <= 0xdfff) return match;
-      if (
-        (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) ||
-        (code >= 0x7f && code <= 0x9f)
-      ) {
-        return "";
-      }
-      return String.fromCodePoint(code);
-    }
-    switch (token.toLowerCase()) {
-      case "quot":
-        return '"';
-      case "apos":
-        return "'";
-      case "lt":
-        return "<";
-      case "gt":
-        return ">";
-      case "amp":
-        return "&";
-      default:
-        return match;
-    }
-  });
-}
 
 function decodeXmlTitleText(raw: string): string {
   const trimmed = raw.trim();

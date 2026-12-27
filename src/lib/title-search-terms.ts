@@ -1,3 +1,18 @@
+/** Parse a persisted JSON string array of alternate show/movie titles, ignoring invalid payloads. */
+export function parseAliases(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (value): value is string => typeof value === "string" && value.trim().length > 0
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** Retrieval terms are not identity evidence; at most three share the caller budget. */
 export function titleSearchTerms(titles: string[]): string[] {
   const terms = [...new Set(titles.map((title) => title.trim()).filter(Boolean))].slice(0, 3);

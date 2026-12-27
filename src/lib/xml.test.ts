@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildXmlDocument, parseNewznabXml } from "./xml";
+import { buildXmlDocument, decodeXmlEntities, escapeXml, parseNewznabXml } from "./xml";
 
 describe("xml helpers", () => {
   it("builds valid UTF-8 XML with escaped entities, boolean attributes, and zero values", () => {
@@ -100,5 +100,23 @@ describe("xml helpers", () => {
         subcat: [{ "@_id": "5040", "@_name": "HD" }],
       },
     ]);
+  });
+
+  it("escapes XML text/attributes and replaces disallowed XML 1.0 control characters", () => {
+    expect(escapeXml(`A & <B> "C" 'D'`)).toBe("A &amp; &lt;B&gt; &quot;C&quot; &apos;D&apos;");
+    expect(escapeXml("Tab\tLF\nCR\rNul\u0000Bell\u0007OK")).toBe(
+      "Tab\tLF\nCR\rNul\uFFFDBell\uFFFDOK"
+    );
+  });
+
+  it("decodes named, decimal, and hex XML entities while rejecting surrogates and control chars", () => {
+    expect(decodeXmlEntities("A &amp; &lt;B&gt; &quot;C&quot; &apos;D&apos;")).toBe(
+      `A & <B> "C" 'D'`
+    );
+    expect(decodeXmlEntities("&#196; &#xF6; &#XFC; &#x1F427;")).toBe("Ä ö ü 🐧");
+    expect(decodeXmlEntities("keep&#x09;tab&#10;lf&#x07;strip&#x7f;end")).toBe(
+      "keep\ttab\nlfstripend"
+    );
+    expect(decodeXmlEntities("bad &#0; &#xD800; &#x110000;")).toBe("bad &#0; &#xD800; &#x110000;");
   });
 });

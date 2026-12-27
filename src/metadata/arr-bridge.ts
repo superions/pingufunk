@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { createProcessSingleton } from "@/lib/process-singleton";
+import { parseAliases } from "@/lib/title-search-terms";
 import type { RequestBudgetLike } from "@/types/budget";
 import type { SonarrSeriesMetadata, SonarrShow } from "./sonarr-metadata";
 import type { TmdbMovieData } from "@/types";
@@ -33,17 +34,6 @@ export function registerLiveArrMetadataFallback(fallback: LiveArrMetadataFallbac
 
 export function getLiveArrMetadataFallback(): LiveArrMetadataFallback | null {
   return fallbackState.fallback;
-}
-
-function parseAliases(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0)
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 function normalizeImdb(imdbId?: string | null): string | null {

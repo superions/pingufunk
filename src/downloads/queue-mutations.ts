@@ -23,6 +23,7 @@ import {
   jobDirectoryName,
   localFilePathForRemoval,
   publicDownloadCategory,
+  removeEmptyJobDirectory,
   UnsafeDownloadPathError,
   validateCategory,
   validateReleaseTitle,
@@ -31,20 +32,6 @@ import { isPairedProgrammeJobSpec, serializeJobSpec, type JobSpec } from "@/lib/
 import { createEnqueueIntent } from "./enqueue-intent";
 import { releaseSourceAdmission } from "./source-enqueue";
 import { ACTIVE_QUEUE_STATUSES, normalizeSabPriority } from "./sab-status";
-
-async function removeEmptyJobDirectory(filePath: string, localBasePath: string): Promise<void> {
-  const jobDir = path.dirname(filePath);
-  const resolvedBase = path.resolve(localBasePath);
-  const resolvedJobDir = path.resolve(jobDir);
-  const relative = path.relative(resolvedBase, resolvedJobDir);
-  const segments = relative.split(path.sep).filter(Boolean);
-  if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length < 2) return;
-  await fs.rmdir(resolvedJobDir).catch((error: NodeJS.ErrnoException) => {
-    if (!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(error.code ?? "")) {
-      throw error;
-    }
-  });
-}
 
 export async function addToQueue(
   url: string,

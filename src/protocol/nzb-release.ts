@@ -3,6 +3,7 @@ import { PRODUCT_NAME } from "@/lib/brand";
 import { indexerDownloadUrl } from "@/lib/indexer-url";
 import { isSafeDownloadUrl } from "@/lib/ip-safety";
 import { JobSpecError, parseJobSpec, serializeJobSpec, type JobSpec } from "@/lib/job-spec";
+import { decodeXmlEntities, escapeXml } from "@/lib/xml";
 
 /** Release identity shared by Newznab producers, NZB parsing, and the queue. */
 export interface NzbRelease {
@@ -27,15 +28,6 @@ const FILE_NAME_REGEX = /filename="([^"]+)\.nzb"/;
 // New NZBs use Base64 comments so URLs containing "--" remain valid XML.
 // Accept raw URL comments too, for NZBs saved before the format changed.
 const COMMENT_REGEX = /<!--([\s\S]*?)-->/g;
-
-function decodeXmlEntities(value: string): string {
-  return value
-    .replaceAll("&apos;", "'")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&gt;", ">")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&amp;", "&");
-}
 
 function readMetaTag(content: string, type: string): string | undefined {
   const match = content.match(
@@ -285,28 +277,6 @@ export function createFakeNzbDownloadUrl(release: NzbRelease): string {
 export function nzbAttachmentFilename(now = new Date()): string {
   const timestamp = now.toISOString().replace(/[:.]/g, "-").slice(0, 19);
   return `pingufunk-${timestamp}.nzb`;
-}
-
-function escapeXml(value: string): string {
-  const xmlSafeValue = Array.from(value, (character) => {
-    const codePoint = character.codePointAt(0)!;
-    const isAllowedXmlCharacter =
-      codePoint === 0x9 ||
-      codePoint === 0xa ||
-      codePoint === 0xd ||
-      (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
-      (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
-      (codePoint >= 0x10000 && codePoint <= 0x10ffff);
-
-    return isAllowedXmlCharacter ? character : "\uFFFD";
-  }).join("");
-
-  return xmlSafeValue
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
 }
 
 export function generateFakeNzb(release: NzbRelease): string {

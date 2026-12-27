@@ -1,4 +1,5 @@
 import { XMLParser } from "fast-xml-parser";
+import { decodeXmlEntities } from "./xml";
 
 /** Hard upper bound for fetched subtitle payloads (10 MiB). */
 export const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024;
@@ -21,32 +22,6 @@ const ttmlParser = new XMLParser({
   parseTagValue: false,
   parseAttributeValue: false,
 });
-
-function decodeXmlEntities(text: string): string {
-  return text.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, (match, entity: string) => {
-    switch (entity) {
-      case "amp":
-        return "&";
-      case "lt":
-        return "<";
-      case "gt":
-        return ">";
-      case "quot":
-        return '"';
-      case "apos":
-        return "'";
-      default: {
-        const codePoint = entity.startsWith("#x")
-          ? Number.parseInt(entity.slice(2), 16)
-          : Number.parseInt(entity.slice(1), 10);
-        if (!Number.isSafeInteger(codePoint) || codePoint <= 0 || codePoint > 0x10ffff) {
-          return match;
-        }
-        return String.fromCodePoint(codePoint);
-      }
-    }
-  });
-}
 
 function formatSrtTimestamp(ms: number): string {
   const clamped = Math.max(0, Math.round(ms));

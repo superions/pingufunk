@@ -2,24 +2,12 @@ import { prisma } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL } from "@/lib/cache";
 import { describeError, logger } from "@/lib/logger";
+import { parseAliases } from "@/lib/title-search-terms";
 import type { RequestBudgetLike } from "@/types/budget";
 import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/metadata/tmdb";
 import { getLiveArrMetadataFallback, readArrMovieSnapshotForMetadata } from "./arr-bridge";
 import type { TmdbMovieData } from "@/types";
 import type { ArrMetadataSource, MovieLookupInput } from "./types";
-
-function parseAliases(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (value): value is string => typeof value === "string" && value.trim().length > 0
-        )
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 async function readPersistentTmdbMovie(
   tmdbId: number | null,

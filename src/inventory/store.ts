@@ -1,4 +1,5 @@
 import { prisma, writeTransaction } from "@/lib/db";
+import { parseAliases } from "@/lib/title-search-terms";
 import { writesEnabled } from "@/lib/write-gate";
 import type { SonarrShow } from "@/inventory/sonarr-provider";
 import type { SonarrEpisodeMetadata, SonarrSeriesMetadata } from "@/metadata/sonarr-metadata";
@@ -21,19 +22,6 @@ function maxSyncTimestamp(rowDate: Date | null, configIso: string | undefined): 
   if (!rowDate) return configDate;
   if (!configDate) return rowDate;
   return configDate.getTime() > rowDate.getTime() ? configDate : rowDate;
-}
-
-function parseAliases(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter(
-          (value): value is string => typeof value === "string" && value.trim().length > 0
-        )
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 export function arrMovieToTmdbData(row: InventoryMovieSnapshot): TmdbMovieData {
