@@ -25,7 +25,6 @@ import { arrMovieToTmdbData, listArrMovieSnapshots } from "@/inventory/store";
 import type { ApiResultItem, MatchedEpisodeInfo, NewznabItem, TmdbMovieData } from "@/types";
 import {
   getQualityPreference,
-  isHlsEnabled,
   dedupeNewznabItems,
   assembleTvReleases,
   assembleRecentMovieReleases,
@@ -84,7 +83,6 @@ function storeRssSnapshot(mode: "tv" | "movie" | "mixed", items: NewznabItem[]):
 async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
-  const hlsEnabled = await isHlsEnabled();
 
   // Fetch the primary catalogue window FIRST so optional Sonarr matching can never starve
   // catalogue retrieval, ARTE resolution, or downstream source enrichment into HTTP 503.
@@ -102,7 +100,7 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
   const { matchedEpisodes } = await applyRulesetFilters(
     results,
     undefined,
-    hlsEnabled,
+    true,
     null,
     budget,
     undefined,
@@ -146,8 +144,7 @@ async function computeTvRssItems(budget: HttpRequestBudget): Promise<NewznabItem
   const newznabItems = await assembleTvReleases(
     [...matchedEpisodes, ...supplementalMatches],
     budget,
-    quality,
-    hlsEnabled
+    quality
   );
   return dedupeNewznabItems(newznabItems).sort(
     (a, b) =>
@@ -182,7 +179,6 @@ async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabI
   if (movies.length === 0) return [];
   const quality = await getQualityPreference();
   const minimum = await getMinDurationSeconds();
-  const hlsEnabled = await isHlsEnabled();
   const fetched = await queryContent([], RSS_SYNC_CANDIDATE_LIMIT, {
     requestBudget: budget,
     deferLanguageSelection: true,
@@ -214,12 +210,12 @@ async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabI
     // RSS has no search target available to the consumer. Do not turn broad
     // partial-title ranking into automatic recent-release announcements.
     matches.push(
-      ...(await matchMovieItems([...candidates], movie, minimum, hlsEnabled))
+      ...(await matchMovieItems([...candidates], movie, minimum, true))
         .filter(({ titleMatch }) => titleMatch === "exact")
         .map((match) => ({ match, movie }))
     );
   }
-  const items = await assembleRecentMovieReleases(matches, budget, quality, hlsEnabled);
+  const items = await assembleRecentMovieReleases(matches, budget, quality);
   if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
     throw new Error("Search provider unavailable");
   return items;

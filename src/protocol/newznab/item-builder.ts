@@ -164,12 +164,11 @@ function createRssItems(
 
 export function generateRssItems(
   info: MatchedEpisodeInfo,
-  qualityPreference: QualityPreference = "all",
-  hlsEnabled: boolean = false
+  qualityPreference: QualityPreference = "all"
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
 
-  for (const rendition of selectRenditions(info.item, qualityPreference, hlsEnabled)) {
+  for (const rendition of selectRenditions(info.item, qualityPreference, true)) {
     // TV releases strictly emit TV categories (5000-series), never Movie categories (2000-series).
     const resolved = resolveMediaCategories({
       kind: "tv",
@@ -274,13 +273,12 @@ function createMovieRssItem(
 export function generateMovieRssItems(
   matchResult: MovieMatchResult,
   movieData: TmdbMovieData,
-  qualityPreference: QualityPreference = "all",
-  hlsEnabled: boolean = false
+  qualityPreference: QualityPreference = "all"
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
   const item = matchResult.item;
 
-  for (const rendition of selectRenditions(item, qualityPreference, hlsEnabled)) {
+  for (const rendition of selectRenditions(item, qualityPreference, true)) {
     const resolved = resolveMediaCategories({
       kind: "movie",
       quality: rendition.quality,
@@ -304,12 +302,11 @@ export function generateMovieRssItems(
 export function generateMatchedMovieRssItems(
   match: MovieMatchResult,
   movie: TmdbMovieData,
-  quality: QualityPreference,
-  hlsEnabled: boolean
+  quality: QualityPreference
 ): NewznabItem[] {
   return match.identityVerified === true
-    ? generateMovieRssItems(match, movie, quality, hlsEnabled)
-    : generateGenericRssItems(match.item, quality, hlsEnabled, "movie");
+    ? generateMovieRssItems(match, movie, quality)
+    : generateGenericRssItems(match.item, quality, "movie");
 }
 
 function createGenericRssItem(
@@ -417,13 +414,12 @@ function createGenericRssItem(
 export function generateGenericRssItems(
   item: ApiResultItem,
   qualityPreference: QualityPreference = "all",
-  hlsEnabled: boolean = false,
   candidateKind?: "movie" | "tv"
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
   const kind = candidateKind === "movie" ? "movie" : "tv";
 
-  for (const rendition of selectRenditions(item, qualityPreference, hlsEnabled)) {
+  for (const rendition of selectRenditions(item, qualityPreference, true)) {
     const resolved = resolveMediaCategories({
       kind,
       quality: rendition.quality,

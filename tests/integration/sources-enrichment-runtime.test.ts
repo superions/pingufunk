@@ -1331,8 +1331,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
               releaseDate: "2024-11-27",
               runtime: 102,
             },
-            "all",
-            true
+            "all"
           )
         );
         expect(releases).toHaveLength(2);
@@ -1399,7 +1398,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         expect(hydratedSearch.stored?.availableUntil?.toISOString()).toBe(
           "2099-02-07T22:59:00.000Z"
         );
-        const uiDownloads = createUiNzbDownloads(hydratedSearch.hydrated, true);
+        const uiDownloads = createUiNzbDownloads(hydratedSearch.hydrated);
         const parsedUiReleases = Object.values(uiDownloads)
           .filter((body): body is string => Boolean(body))
           .map((body) => parseNzbContent(body));

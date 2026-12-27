@@ -52,7 +52,6 @@ vi.mock("./mediathek-release", async (importOriginal) => {
   return {
     ...actual,
     getQualityPreference: vi.fn(async () => "720p"),
-    isHlsEnabled: vi.fn(async () => true),
   };
 });
 

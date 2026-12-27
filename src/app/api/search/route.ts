@@ -5,8 +5,8 @@ import { executeUiSearch, parseUiSearchParams } from "@/orchestration/ui-search"
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
 import type { ApiResultItem } from "@/types";
 
-function buildUiNzbPayload(item: ApiResultItem, hlsEnabled: boolean) {
-  const nzbDownloads = createUiNzbDownloads(item, hlsEnabled);
+function buildUiNzbPayload(item: ApiResultItem) {
+  const nzbDownloads = createUiNzbDownloads(item);
   return { nzbDownloads, nzbFingerprints: uiNzbFingerprints(nzbDownloads) };
 }
 

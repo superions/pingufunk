@@ -40,13 +40,12 @@ export function uiNzbFingerprints(downloads: UiNzbDownloads): UiNzbDownloads {
 /** Opaque server-authored releases emitting flat job_spec_v1. */
 export function createUiNzbDownloads(
   item: ApiResultItem,
-  hlsEnabled: boolean,
   episode?: Pick<TvdbEpisode, "runtime">,
   match?: MatchedEpisodeInfo
 ): UiNzbDownloads {
   const title = `${item.topic} - ${item.title}`.replace(/[<>:"/\\|?*]/g, "_");
   const downloads: UiNzbDownloads = {};
-  for (const rendition of selectRenditions(item, "all", hlsEnabled)) {
+  for (const rendition of selectRenditions(item, "all", true)) {
     const { url } = rendition;
     const key = renditionSelector(rendition);
     if (downloads[key]) continue;

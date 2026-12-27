@@ -60,10 +60,7 @@ function invalidateSettingConsumers(keys: readonly string[]): void {
   );
   const touchesSearchSnapshots =
     touchesMetadataOrProviders ||
-    keys.some(
-      (key) =>
-        key === "download.quality" || key === "download.enableHLS" || key.startsWith("catalogue.")
-    );
+    keys.some((key) => key === "download.quality" || key.startsWith("catalogue."));
   if (touchesMetadataOrProviders) clearMetadataCaches();
   if (touchesSearchSnapshots) {
     clearSearchSnapshots();

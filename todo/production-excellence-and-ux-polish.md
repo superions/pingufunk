@@ -1047,7 +1047,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
 
 ## Phase P4 — Code-Hygiene, Deduplizierung, CI-Wartung & Vertragsabschluss
 
-- [ ] **P4.1a — Entfernung von `download.enableHLS` & `isHlsEnabled()` (Settings, Newznab, UI-NZB & Batch-Enrichment, ~11 Produktionsdateien)**
+- [x] **P4.1a — Entfernung von `download.enableHLS` & `isHlsEnabled()` (Settings, Newznab, UI-NZB & Batch-Enrichment, ~11 Produktionsdateien)**
   - **Abhängigkeit:** `P1.1, P1.2, P2.3, P3.3` (erweitert `LEGACY_IGNORED_SETTING_KEYS` in `src/lib/config-backup.ts` und teilt `src/app/api/settings/route.ts` sowie `tests/integration/sources-enrichment-runtime.test.ts`).
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/settings-schema.ts` (`download.enableHLS` entfernen),

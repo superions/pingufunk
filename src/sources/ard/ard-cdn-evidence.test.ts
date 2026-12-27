@@ -129,8 +129,7 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
         runtime: 10,
         releaseDate: "2024-01-01",
       },
-      "best",
-      false
+      "best"
     );
     expect(rss.title).toContain(".2024.GERMAN.");
     expect(rss.title).toContain(index === 2 ? ".480p.WEB." : `.${dimensions[index][1]}p.WEB.`);
@@ -1371,8 +1370,7 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
       releaseDate: "2024-11-27",
       runtime: 102,
     },
-    "best",
-    true
+    "best"
   );
   expect(movieReleases).toHaveLength(1);
   expect(movieReleases[0].title).toContain(".GERMAN.1080p.");

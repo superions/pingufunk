@@ -6,13 +6,10 @@ import { enrichTvMatches, enrichSourceAudio } from "@/sources/registry";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import type { MovieMatchResult } from "@/matching/pipeline";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
+
 const VALID_QUALITIES: QualityPreference[] = ["all", "best", "1080p", "720p", "480p"];
 
 /** Publishing policy and exact release dedupe, not a second identity matcher. */
-export async function isHlsEnabled(): Promise<boolean> {
-  return true;
-}
-
 export async function getQualityPreference(): Promise<QualityPreference> {
   const setting = await getSetting("download.quality");
   if (setting && VALID_QUALITIES.includes(setting as QualityPreference)) {
@@ -36,17 +33,15 @@ export function dedupeNewznabItems(items: NewznabItem[]): NewznabItem[] {
 export async function assembleTvReleases(
   matches: MatchedEpisodeInfo[],
   budget: HttpRequestBudget,
-  quality: QualityPreference,
-  hlsEnabled: boolean
+  quality: QualityPreference
 ): Promise<NewznabItem[]> {
   const enriched = await enrichTvMatches(
     matches,
     budget,
     await getConfiguredLanguagePolicy(),
-    quality,
-    hlsEnabled
+    quality
   );
-  return enriched.flatMap((info) => generateRssItems(info, quality, hlsEnabled));
+  return enriched.flatMap((info) => generateRssItems(info, quality));
 }
 
 export interface RecentMovieMatch {
@@ -58,8 +53,7 @@ export interface RecentMovieMatch {
 export async function assembleRecentMovieReleases(
   matches: RecentMovieMatch[],
   budget: HttpRequestBudget,
-  quality: QualityPreference,
-  hlsEnabled: boolean
+  quality: QualityPreference
 ): Promise<NewznabItem[]> {
   const owners = new Map<ApiResultItem, RecentMovieMatch[]>();
   for (const entry of matches)
@@ -82,13 +76,8 @@ export async function assembleRecentMovieReleases(
       const verified = entries.filter(({ match }) => match.identityVerified);
       // Same-title remakes must not inherit whichever inventory entry was first.
       if (new Set(verified.map(({ movie }) => movie.tmdbId)).size !== 1)
-        return generateGenericRssItems(item, quality, hlsEnabled, "movie");
-      return generateMatchedMovieRssItems(
-        verified[0].match,
-        verified[0].movie,
-        quality,
-        hlsEnabled
-      );
+        return generateGenericRssItems(item, quality, "movie");
+      return generateMatchedMovieRssItems(verified[0].match, verified[0].movie, quality);
     })
   );
 }
@@ -98,8 +87,7 @@ export async function assembleMovieReleases(
   matchResults: MovieMatchResult[],
   movieData: TmdbMovieData,
   budget: HttpRequestBudget,
-  quality: QualityPreference,
-  hlsEnabled: boolean
+  quality: QualityPreference
 ): Promise<NewznabItem[]> {
   // Generate RSS items using the same rendition setting used for matching.
   const editions = await enrichSourceAudio(
@@ -114,7 +102,7 @@ export async function assembleMovieReleases(
     await getConfiguredLanguagePolicy()
   );
   return selected.flatMap((item) =>
-    generateMatchedMovieRssItems(matchesByItem.get(item)!, movieData, quality, hlsEnabled)
+    generateMatchedMovieRssItems(matchesByItem.get(item)!, movieData, quality)
   );
 }
 
@@ -122,13 +110,12 @@ export async function assembleMovieReleases(
 export async function assembleGenericMovieReleases(
   candidates: ApiResultItem[],
   budget: HttpRequestBudget,
-  quality: QualityPreference,
-  hlsEnabled: boolean
+  quality: QualityPreference
 ): Promise<NewznabItem[]> {
   const editions = await enrichSourceAudio(candidates, budget);
   const selected = selectLanguageVariants(
     [...editions.values()].flat(),
     await getConfiguredLanguagePolicy()
   );
-  return selected.flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "movie"));
+  return selected.flatMap((item) => generateGenericRssItems(item, quality, "movie"));
 }

@@ -1080,6 +1080,28 @@ for (const provider of backends) {
     await resetCatalogueStore();
 
     // --- F3.1: History retention settings validation + config-backup export/import roundtrip ---
+    // P4.1a: Removed download.enableHLS is rejected on POST (400), while a legacy DB row leaves GET intact.
+    await prisma.config.upsert({
+      where: { key: "download.enableHLS" },
+      create: { key: "download.enableHLS", value: "false" },
+      update: { value: "false" },
+    });
+    const legacyHlsGet = await GET(new NextRequest("http://localhost:3000/api/settings"));
+    expect(legacyHlsGet.status).toBe(200);
+    const rejectedHlsPost = await POST(
+      new NextRequest("http://localhost:3000/api/settings", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ "download.enableHLS": "true" }),
+      })
+    );
+    expect(rejectedHlsPost.status).toBe(400);
+    await prisma.config.deleteMany({ where: { key: "download.enableHLS" } });
+
     const invalidRetentionRes = await POST(
       new NextRequest("http://localhost:3000/api/settings", {
         method: "POST",

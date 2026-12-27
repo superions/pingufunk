@@ -61,8 +61,6 @@ export const SETTING_DEFINITIONS = {
   "download.schedule.startTime": { kind: "time-hhmm", defaultValue: "07:00" },
   "download.schedule.endTime": { kind: "time-hhmm", defaultValue: "23:00" },
   "download.schedule.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
-  // Retained for stored-setting compatibility; HLS no longer needs an opt-in.
-  "download.enableHLS": bool(true),
   "provider.mediathekview.enabled": bool(true),
   "provider.orf.enabled": bool(false),
   // SRF still requires its configured provider credentials.

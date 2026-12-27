@@ -237,7 +237,7 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       url_video_low: "",
       url_video_hd: "",
     };
-    const [release] = generateGenericRssItems(source, "720p", false, "movie");
+    const [release] = generateGenericRssItems(source, "720p", "movie");
     const rss = convertItemsToRss([release], 100, 0);
     mediathekMocks.fetchMovieSearchByQuery.mockResolvedValue(rss);
     const direct = await GET(
@@ -849,8 +849,7 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
           tvMazeId: 33333,
           tvRageId: 44444,
         },
-        "1080p",
-        true
+        "1080p"
       );
       // Daily seriesType generates both standard and daily titles even when seasonNumber <= 1950
       expect(items).toHaveLength(2);
@@ -941,7 +940,7 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
         url_video_low: "",
         url_video_hd: "",
       };
-      const [release] = generateGenericRssItems(source, "720p", false, "tv");
+      const [release] = generateGenericRssItems(source, "720p", "tv");
       mediathekMocks.fetchSearchResultsByString.mockImplementation(async () =>
         convertItemsToRss([release], 100, 0)
       );
@@ -1046,7 +1045,7 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       url_video_low: "",
       url_video_hd: "https://www.youtube.com/watch?v=abc12345678",
     };
-    const [ytItem] = generateGenericRssItems(ytSource, "1080p", true, "tv");
+    const [ytItem] = generateGenericRssItems(ytSource, "1080p", "tv");
     const attrNames = ytItem.attributes.map((a) => a.name);
     expect(attrNames).toContain("resolution");
     expect(attrNames).not.toContain("video");
@@ -1244,7 +1243,7 @@ describe("O4.1 compact Newznab search/rejection activity log & SSE streaming", (
           url_video_low: "",
           url_video_hd: "",
         };
-        return generateGenericRssItems(source, "720p", false, "tv");
+        return generateGenericRssItems(source, "720p", "tv");
       });
 
       showMocks.getShowInfoByTvdbId.mockResolvedValue({

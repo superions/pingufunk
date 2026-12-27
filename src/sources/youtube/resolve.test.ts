@@ -360,7 +360,7 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
       },
     };
 
-    const rssItems = generateRssItems(matchInfo, "all", false);
+    const rssItems = generateRssItems(matchInfo, "all");
     expect(rssItems).toHaveLength(2);
     expect(rssItems[0].title).toContain("2160p.WEB.VP9-MEDiATHEK");
     expect(rssItems[0].title).not.toContain("h264");
@@ -371,7 +371,7 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
     expect(rssItems[1].attributes).toContainEqual({ name: "audio", value: "opus" });
 
     // UI NZB respects per-rendition codec for matched programmes
-    const uiNzbs = createUiNzbDownloads(item, false, { runtime: 40 }, matchInfo);
+    const uiNzbs = createUiNzbDownloads(item, { runtime: 40 }, matchInfo);
     expect(parseNzbContent(uiNzbs["2160p"]!)?.title).toContain("2160p.WEB.VP9-MEDiATHEK");
     expect(parseNzbContent(uiNzbs["1080p"]!)?.title).toContain("1080p.WEB.h264-MEDiATHEK");
 
@@ -411,14 +411,13 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
     const [movieRss] = generateMovieRssItems(
       { item: av1Item, score: 100, titleMatch: "exact", durationDiff: 0, identityVerified: true },
       movieMeta,
-      "all",
-      false
+      "all"
     );
     expect(movieRss.title).toContain("2160p.WEB.AV1-MEDiATHEK");
     expect(movieRss.attributes).toContainEqual({ name: "video", value: "av1" });
     expect(movieRss.attributes).toContainEqual({ name: "audio", value: "opus" });
 
-    const [genericRss] = generateGenericRssItems(av1Item, "all", false, "tv");
+    const [genericRss] = generateGenericRssItems(av1Item, "all", "tv");
     expect(genericRss.title).toContain("2160p.WEB.AV1-MEDiATHEK");
     expect(genericRss.attributes).toContainEqual({ name: "video", value: "av1" });
   });
@@ -641,7 +640,7 @@ describe("YouTube language policy parity and editorial VTT subtitles (F4.3)", ()
     expect(allowedByOv[0].audioLanguage).toBe("en");
     expect(allowedByOv[0].originalVersion).toBe(true);
 
-    const [rss] = generateGenericRssItems(hydrated, "all", false, "tv");
+    const [rss] = generateGenericRssItems(hydrated, "all", "tv");
     expect(rss.title).toContain(".OV.");
     expect(rss.title).not.toContain("GERMAN");
     expect(rss.attributes).toContainEqual({ name: "language", value: "English" });

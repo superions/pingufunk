@@ -23,7 +23,6 @@ import { titleSearchTerms } from "@/lib/title-search-terms";
 import type { ApiResultItem, TmdbMovieData, TvSearchContext } from "@/types";
 import {
   getQualityPreference,
-  isHlsEnabled,
   dedupeNewznabItems,
   assembleTvReleases,
   assembleMovieReleases,
@@ -42,7 +41,6 @@ export async function fetchMixedSearchByQuery(
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
-  const hlsEnabled = await isHlsEnabled();
   const trimmedQ = query.trim();
   const context: TvSearchContext = { query: trimmedQ, tvdbId: null, season: null, episode: null };
 
@@ -54,20 +52,20 @@ export async function fetchMixedSearchByQuery(
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     resolvedTv,
     undefined,
-    hlsEnabled,
+    true,
     null,
     budget,
     [],
     queryContent
   );
-  const tvItems = await assembleTvReleases(matchedEpisodes, budget, quality, hlsEnabled);
+  const tvItems = await assembleTvReleases(matchedEpisodes, budget, quality);
   const genericTvItems = (
     await enrichTvCandidates(
       unmatchedItems.filter((item) => matchesGenericSearchContext(item, context)),
       budget,
       await getConfiguredLanguagePolicy()
     )
-  ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
+  ).flatMap((item) => generateGenericRssItems(item, quality, "tv"));
 
   const cleanedMovieQuery = trimmedQ.replace(/\s+\d{4}$/, "").trim();
   const moviePages = await Promise.all(
@@ -84,12 +82,7 @@ export async function fetchMixedSearchByQuery(
   const movieCandidates = moviePages
     .flatMap((page) => page ?? [])
     .filter((item) => minDuration <= 0 || item.duration >= minDuration);
-  const movieItems = await assembleGenericMovieReleases(
-    movieCandidates,
-    budget,
-    quality,
-    hlsEnabled
-  );
+  const movieItems = await assembleGenericMovieReleases(movieCandidates, budget, quality);
 
   const combined = dedupeNewznabItems([...tvItems, ...genericTvItems, ...movieItems]);
   return convertItemsToRss(combined, limit, offset, categoryIds);
@@ -107,7 +100,6 @@ export async function fetchMovieSearchResults(
 ): Promise<string> {
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
-  const hlsEnabled = await isHlsEnabled();
   logger.info(
     "Mediathek",
     `fetchMovieSearchResults: tmdbId=${movieData.tmdbId}, title="${movieData.title}", germanTitle="${movieData.germanTitle}", runtime=${movieData.runtime} min, quality=${quality}, minDuration=${minDuration}s`
@@ -166,7 +158,7 @@ export async function fetchMovieSearchResults(
   }
 
   // Match results against movie data
-  const matchResults = await matchMovieItems(filteredResults, movieData, minDuration, hlsEnabled);
+  const matchResults = await matchMovieItems(filteredResults, movieData, minDuration, true);
 
   if (matchResults.length === 0) {
     logger.info("Mediathek", "No matches found for movie");
@@ -174,13 +166,7 @@ export async function fetchMovieSearchResults(
     return response;
   }
 
-  const newznabItems = await assembleMovieReleases(
-    matchResults,
-    movieData,
-    requestBudget,
-    quality,
-    hlsEnabled
-  );
+  const newznabItems = await assembleMovieReleases(matchResults, movieData, requestBudget, quality);
 
   logger.info(
     "Mediathek",
@@ -204,7 +190,6 @@ export async function fetchMovieSearchByQuery(
 ): Promise<string> {
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
-  const hlsEnabled = await isHlsEnabled();
 
   // Strip trailing year from query (Radarr sends "Movie Title 2018")
   const cleanedQuery = query.replace(/\s+\d{4}$/, "").trim();
@@ -259,12 +244,7 @@ export async function fetchMovieSearchByQuery(
 
   // The query year and optional metadata describe the search goal, not these
   // source videos. Do not stamp IDs or turn the broadcast timestamp into a year.
-  const newznabItems = await assembleGenericMovieReleases(
-    filteredResults,
-    requestBudget,
-    quality,
-    hlsEnabled
-  );
+  const newznabItems = await assembleGenericMovieReleases(filteredResults, requestBudget, quality);
 
   logger.info(
     "Mediathek",

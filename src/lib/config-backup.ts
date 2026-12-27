@@ -18,7 +18,10 @@ export const CONFIG_BACKUP_SCHEMA = "pingufunk_config_v1" as const;
 export const MAX_CONFIG_BACKUP_BYTES = 2 * 1024 * 1024;
 
 /** Deprecated non-secret keys accepted and dropped when importing older backups. */
-const LEGACY_IGNORED_SETTING_KEYS: ReadonlySet<string> = new Set<string>(["download.ytdlpPath"]);
+const LEGACY_IGNORED_SETTING_KEYS: ReadonlySet<string> = new Set<string>([
+  "download.ytdlpPath",
+  "download.enableHLS",
+]);
 
 const FORBIDDEN_SECRET_KEY_PATTERN =
   /(?:^internal\.|database_url|secret|password|token|api_?key|proxyurl)/i;

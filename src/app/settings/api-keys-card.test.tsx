@@ -19,7 +19,6 @@ const BASE_SETTINGS = {
   "download.schedule.startTime": "07:00",
   "download.schedule.endTime": "23:00",
   "download.schedule.speedLimitKbps": "0",
-  "download.enableHLS": "true",
   "provider.mediathekview.enabled": "true",
   "provider.orf.enabled": "false",
   "provider.srf.enabled": "true",

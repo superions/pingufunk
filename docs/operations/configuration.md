@@ -105,13 +105,13 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 44 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 43 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 44 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 43 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
-### Downloads, Medienverarbeitung & Bandbreite (17 Keys)
+### Downloads, Medienverarbeitung & Bandbreite (16 Keys)
 
 | Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                                                    |
 | ---------------------------------- | ---------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------- |
@@ -131,7 +131,6 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `download.schedule.startTime`      | `HH:MM` (`00:00`–`23:59`)                      | `07:00`      | Beginn des Zeitfensters (Container-`TZ`; unterstützt Über-Nacht-Fenster)                                        |
 | `download.schedule.endTime`        | `HH:MM` (`00:00`–`23:59`)                      | `23:00`      | Ende des Zeitfensters                                                                                           |
 | `download.schedule.speedLimitKbps` | Ganzzahl `0..1000000` KB/s                     | `0`          | Bandbreitenlimit innerhalb des Zeitfensters (`0` = unbegrenzt)                                                  |
-| `download.enableHLS`               | Boolean (Legacy-Kompatibilität)                | `true`       | Beibehaltener Bestandsschlüssel; HLS benötigt kein separates Opt-in mehr                                        |
 
 ### Quellen & Provider (4 Keys)
 

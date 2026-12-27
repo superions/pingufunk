@@ -40,12 +40,7 @@ import {
   queryTvSearchCandidates,
   resolveArteCatalogueCandidates,
 } from "@/orchestration/tv-search-candidates";
-import {
-  getQualityPreference,
-  isHlsEnabled,
-  dedupeNewznabItems,
-  assembleTvReleases,
-} from "./mediathek-release";
+import { getQualityPreference, dedupeNewznabItems, assembleTvReleases } from "./mediathek-release";
 
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
 const TV_SEARCH_SNAPSHOT_TTL_MS = 60_000;
@@ -163,10 +158,9 @@ export async function fetchSearchResultsById(
 
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
-  const hlsEnabled = await isHlsEnabled();
   await ensureRulesetsLoaded(requestBudget);
 
-  const snapshotKey = `${cacheContextEpoch()}:${getRulesetContext()}:${tvdbData.id}:${tvSearchContextKey(context)}:${quality}:${minDuration}:${hlsEnabled}`;
+  const snapshotKey = `${cacheContextEpoch()}:${getRulesetContext()}:${tvdbData.id}:${tvSearchContextKey(context)}:${quality}:${minDuration}`;
   const cachedItems = getTvSearchSnapshot(snapshotKey, offset);
   if (cachedItems) {
     return convertItemsToRss(cachedItems, limit, offset, categoryIds);
@@ -211,7 +205,7 @@ export async function fetchSearchResultsById(
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     results,
     tvdbData,
-    hlsEnabled,
+    true,
     context.tvdbId,
     requestBudget,
     ruleTopics,
@@ -228,12 +222,7 @@ export async function fetchSearchResultsById(
   const matchedDesiredEpisodes = applyDesiredEpisodeFilter(matchedEpisodes, tvdbData, context);
   logger.info("Mediathek", `Matched desired episodes: ${matchedDesiredEpisodes.length}`);
 
-  const newznabItems = await assembleTvReleases(
-    matchedDesiredEpisodes,
-    requestBudget,
-    quality,
-    hlsEnabled
-  );
+  const newznabItems = await assembleTvReleases(matchedDesiredEpisodes, requestBudget, quality);
 
   // Skip unnumbered neutral candidates when an exact episode search already yielded verified
   // releases; otherwise bound plausible neutral candidates and isolate their enrichment budget
@@ -270,7 +259,7 @@ export async function fetchSearchResultsById(
     if (neutralItems.length > 0 && neutralBudget) {
       sourceCandidates = (
         await enrichTvCandidates(neutralItems, neutralBudget, languagePolicy)
-      ).flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"));
+      ).flatMap((item) => generateGenericRssItems(item, quality, "tv"));
     }
   }
   logger.info("Mediathek", `Generated ${newznabItems.length} Newznab items (quality: ${quality})`);
@@ -334,7 +323,6 @@ export async function fetchSearchResultsByString(
   }
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
-  const hlsEnabled = await isHlsEnabled();
 
   let results = await queryTvSearchCandidates(context, budget);
   if (results === null) {
@@ -346,19 +334,14 @@ export async function fetchSearchResultsByString(
   const { matchedEpisodes, unmatchedItems } = await applyRulesetFilters(
     results,
     undefined,
-    hlsEnabled,
+    true,
     context.tvdbId,
     budget,
     [],
     queryContent
   );
   const matchedDesiredEpisodes = applyDesiredEpisodeFilter(matchedEpisodes, null, context);
-  const newznabItems = await assembleTvReleases(
-    matchedDesiredEpisodes,
-    budget,
-    quality,
-    hlsEnabled
-  );
+  const newznabItems = await assembleTvReleases(matchedDesiredEpisodes, budget, quality);
 
   // Coordinate-only candidates may span unrelated shows, so publish only items
   // tied to a ruleset unless the caller also supplied a text query.
@@ -378,13 +361,13 @@ export async function fetchSearchResultsByString(
   const genericItems: NewznabItem[] = hasTextQuery
     ? enrichedCandidates
         .filter((item) => matchesGenericSearchContext(item, context))
-        .flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled))
+        .flatMap((item) => generateGenericRssItems(item, quality))
     : [];
   const unknownCandidates =
     hasTextQuery && (hasEpisodeCoordinates(context) || context.tvdbId !== null)
       ? enrichedCandidates
           .filter((item) => matchesUnknownTvCandidate(item, context))
-          .flatMap((item) => generateGenericRssItems(item, quality, hlsEnabled, "tv"))
+          .flatMap((item) => generateGenericRssItems(item, quality, "tv"))
       : [];
 
   const allItems = dedupeNewznabItems([...newznabItems, ...genericItems, ...unknownCandidates]);

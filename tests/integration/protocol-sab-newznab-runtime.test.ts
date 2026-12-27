@@ -981,11 +981,6 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
     it(`estimates realistic HLS size=0 bytes within unmodified Sonarr/Radarr quality bounds via /api/newznab on ${provider}`, async () => {
       const { prisma } = await setupRuntime(provider);
       await prisma.config.upsert({
-        where: { key: "download.enableHLS" },
-        create: { key: "download.enableHLS", value: "true" },
-        update: { value: "true" },
-      });
-      await prisma.config.upsert({
         where: { key: "matching.minDuration" },
         create: { key: "matching.minDuration", value: "0" },
         update: { value: "0" },
