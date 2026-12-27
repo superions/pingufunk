@@ -1013,7 +1013,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite quality.coverage --strict`.
 
-- [ ] **P3.6 — Test-Lücken Teil B: Backend-Unit-Specs (`TMDB`, `SRF`, `YouTube`-Katalog)**
+- [x] **P3.6 — Test-Lücken Teil B: Backend-Unit-Specs (`TMDB`, `SRF`, `YouTube`-Katalog)**
   - **Abhängigkeit:** `P2.5` (testet den reparierten SRF-`getMediaComposition`-Budget/Signal-Vertrag mit).
   - **Zielowner & Dateien/Symbole:**
     - `src/metadata/tmdb/movies.test.ts` (neu),
