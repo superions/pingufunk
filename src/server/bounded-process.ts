@@ -3,18 +3,33 @@ import { buildSafeChildEnv } from "@/lib/owned-process";
 
 export type ProcessReadState = "ok" | "missing" | "timeout" | "invalid_response" | "failed";
 
+export interface BoundedProcessOptions {
+  /**
+   * Explicit extra env variables for trusted internal Node scripts (such as
+   * `scripts/check-database-schema.mjs`). External media binaries never pass this.
+   */
+  envOverrides?: Record<string, string | undefined>;
+}
+
 /** Read-only capability commands never use a shell or expose their diagnostics. */
 export function readBoundedProcess(
   binary: string,
   args: readonly string[],
-  timeoutMs = 2000
+  timeoutMs = 2000,
+  options?: BoundedProcessOptions
 ): Promise<{ state: ProcessReadState; output: string }> {
   return new Promise((resolve) => {
+    const env = buildSafeChildEnv();
+    if (options?.envOverrides) {
+      for (const [key, value] of Object.entries(options.envOverrides)) {
+        if (value !== undefined) env[key] = value;
+      }
+    }
     const child = spawn(binary, [...args], {
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      env: buildSafeChildEnv(),
+      env,
     });
     let settled = false;
     let bytes = 0;

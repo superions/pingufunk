@@ -1,8 +1,8 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { getStreamHeight } from "@/lib/stream-url";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
-import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import type { SourceSubtitleTrack } from "../types";
@@ -369,9 +369,11 @@ async function fetchArteHlsManifest(
   signal?: AbortSignal
 ): Promise<string> {
   if (!isArteHls(master)) throw Error("Invalid ARTE manifest");
+  const cleanUrl = master.split("#")[0];
+  await assertPublicHostnameResolves(cleanUrl);
   const response = await fetchWithRetry(
-    master.split("#")[0],
-    { signal },
+    cleanUrl,
+    { signal, redirect: "error" },
     { requestBudget: budget, maxRetries: 0 }
   );
   if (!response.ok) {

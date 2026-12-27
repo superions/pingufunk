@@ -2,7 +2,8 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import type { ApiResultItem } from "@/types";
 import {
   CANARY_BROADCASTERS,
@@ -42,6 +43,13 @@ const ARTE_MANIFEST = `#EXTM3U
 #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="de",NAME="Deutsch",URI="https://media-arte.example.invalid/sub-de.m3u8"
 #EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aud",SUBTITLES="subs"
 https://media-arte.example.invalid/v1080.m3u8`;
+
+beforeEach(() => {
+  setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+});
+afterEach(() => {
+  setHostLookupImplementationForTests(null);
+});
 
 const GENERIC_HLS = `#EXTM3U
 #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="de",NAME="Deutsch",URI="https://cdn.example.invalid/sub-de.m3u8"

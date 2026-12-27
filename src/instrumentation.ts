@@ -10,6 +10,27 @@ export async function register() {
     await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
     logger.info("Startup", "Cache TTL initialized from database");
+
+    // Warn once per boot when Web-UI auth is enabled without an Arr API key:
+    // `/api`, `/api/download`, and `/api/newznab*` stay accessible without UI cookies.
+    try {
+      const [{ getUiAuthStatus }, { externalCredential }] = await Promise.all([
+        import("@/lib/ui-auth"),
+        import("@/lib/credential-settings"),
+      ]);
+      const [uiStatus, apiKey] = await Promise.all([
+        getUiAuthStatus(),
+        externalCredential("PINGUFUNK_API_KEY").catch(() => ({ configured: true, value: null })),
+      ]);
+      if (uiStatus === "present" && !apiKey.configured) {
+        logger.warn(
+          "Security",
+          "PINGUFUNK_UI_PASSWORD is active without PINGUFUNK_API_KEY; external Arr endpoints (/api, /api/download, /api/newznab*) remain accessible without API key"
+        );
+      }
+    } catch {
+      /* Startup warning must never block application boot. */
+    }
     if (
       process.env.PINGUFUNK_BOOT_QUEUE === "1" &&
       process.env.PINGUFUNK_WRITES_ENABLED === "1" &&

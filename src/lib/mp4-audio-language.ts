@@ -1,6 +1,7 @@
 import { readBoundedProviderBytes } from "./bounded-provider-json";
 import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
+import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "./ip-safety";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { LRUCache } from "lru-cache";
 
@@ -15,7 +16,7 @@ function isArteProgressiveMp4Path(url: URL): boolean {
   return !url.hash && /\/\d{6}-\d{3}-[A-Z]_/.test(url.pathname);
 }
 
-/** Only known public progressive CDNs; no arbitrary URL, redirect or credentials. */
+/** Only known public progressive CDNs; no arbitrary URL, private host, redirect or credentials. */
 export function isProbeableMp4(raw: string): boolean {
   try {
     const url = new URL(raw);
@@ -24,6 +25,7 @@ export function isProbeableMp4(raw: string): boolean {
       !url.port &&
       !url.username &&
       !url.password &&
+      !isPrivateOrLoopbackHostname(url.hostname) &&
       (hosts.has(url.hostname) || isArteProgressiveMp4Path(url)) &&
       /\.mp4$/i.test(url.pathname)
     );
@@ -211,10 +213,14 @@ async function readMp4MediaFacts(
     // Parent metadata may precede a trailer seek by a few bytes. Include that
     // small look-behind instead of spending a second overlapping 1-MiB window.
     const rangeStart = Math.max(0, start - Math.min(256, MAX_BYTES - size));
+    if (requests === 1) {
+      await assertPublicHostnameResolves(url);
+    }
     const response = await fetchWithRetry(
       url,
       {
         signal,
+        redirect: "error",
         headers: {
           Range: `bytes=${rangeStart}-${rangeStart + MAX_BYTES - 1}`,
           "Accept-Encoding": "identity",

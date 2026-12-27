@@ -1089,6 +1089,8 @@ process.stdout.write(JSON.stringify({
     const downloadTransfer = await import("../../src/transports/download-transfer");
     const manager = await import("../../src/server/download-manager");
     const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+    const { setHostLookupImplementationForTests } = await import("../../src/lib/ip-safety");
+    setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const target = String(input);
@@ -1225,6 +1227,7 @@ process.stdout.write(JSON.stringify({
       expect(subStream?.codec_name).toBe("subrip");
       expect(subStream?.tags?.language).toBe("deu");
     } finally {
+      setHostLookupImplementationForTests(null);
       await manager.shutdownDownloadProcessing();
       getDownloadWorkerState().shuttingDown = false;
       getDownloadWorkerState().drainRequested = false;

@@ -34,7 +34,9 @@ Forward-Auth und HTTP-Security-Headern.
 > **Wichtige Sicherheitsregel:** Wenn Pingufunk außerhalb eines vertrauenswürdigen
 > LANs ohne Forward-Auth erreichbar ist, müssen **beide** Secrets gesetzt sein:
 > `PINGUFUNK_UI_PASSWORD_FILE` (Web-UI & interne APIs) **und**
-> `PINGUFUNK_API_KEY_FILE` (Newznab & SABnzbd). Bei aktiviertem Forward-Auth
+> `PINGUFUNK_API_KEY_FILE` (Newznab & SABnzbd). Ist `PINGUFUNK_UI_PASSWORD` ohne
+> `PINGUFUNK_API_KEY` aktiv, warnt Pingufunk sowohl beim Start im Log als auch
+> in `/settings` (Tab API-Keys). Bei aktiviertem Forward-Auth
 > bleibt `PINGUFUNK_UI_PASSWORD_FILE` ungesetzt, aber `PINGUFUNK_API_KEY_FILE`
 > sollte für die vom Forward-Auth ausgenommenen API-Pfade dennoch gesetzt sein.
 

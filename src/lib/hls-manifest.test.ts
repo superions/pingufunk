@@ -110,6 +110,8 @@ video/720p.m3u8
     expect(() => resolveSafeHlsUrl("https://cdn.example.invalid:8443/a.m3u8", master)).toThrow(
       /Unsafe HLS/
     );
+    expect(() => resolveSafeHlsUrl("https://127.0.0.1/seg.m3u8", master)).toThrow(/Unsafe HLS/);
+    expect(() => resolveSafeHlsUrl("https://169.254.169.254/a.m3u8", master)).toThrow(/Unsafe HLS/);
     expect(() =>
       resolveSafeHlsUrl("https://cdn.example.invalid/not-hls.mp4", master, true)
     ).toThrow(/\.m3u8/);

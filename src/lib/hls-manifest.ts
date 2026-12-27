@@ -7,6 +7,8 @@ const DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_MANIFEST_LINES = 8_192;
 const MAX_DIMENSION_PX = 65_536;
 
+import { isPrivateOrLoopbackHostname } from "./ip-safety";
+
 export interface HlsMediaTrack {
   type: "AUDIO" | "SUBTITLES";
   groupId: string;
@@ -143,7 +145,8 @@ export function resolveSafeHlsUrl(rawUri: string, masterUrl: string, requireM3u8
     resolved.username ||
     resolved.password ||
     resolved.port ||
-    resolved.hash
+    resolved.hash ||
+    isPrivateOrLoopbackHostname(resolved.hostname)
   ) {
     throw new Error("Unsafe HLS rendition URI");
   }

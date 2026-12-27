@@ -3,7 +3,11 @@ import * as path from "node:path";
 import { getCatalogueStore } from "@/catalogue/store";
 import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
-import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
+import {
+  assertPublicHostnameResolves,
+  isLoopbackTestHttpUrl,
+  isPrivateOrLoopbackHostname,
+} from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
 import { convertSubtitleToSrt, MAX_SUBTITLE_BYTES } from "@/lib/subtitle-convert";
@@ -140,6 +144,7 @@ export async function stageSubtitlesForDownload(
         ...(signal ? [signal] : []),
         AbortSignal.timeout(SUBTITLE_TIMEOUT_MS),
       ]);
+      await assertPublicHostnameResolves(candidate.url);
       const response = await fetchWithRetry(
         candidate.url,
         {

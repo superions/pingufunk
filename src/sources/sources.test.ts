@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
+import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import { logger } from "@/lib/logger";
 import type { ApiResultItem } from "@/types";
 import { ardSource, ardEdition, getArdSource } from "./ard";
@@ -34,6 +36,13 @@ vi.mock("@/lib/settings", () => ({
     )[key] ?? null,
   getCredentialSetting: async () => null,
 }));
+
+beforeEach(() => {
+  setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+});
+afterEach(() => {
+  setHostLookupImplementationForTests(null);
+});
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
   return {
@@ -1271,4 +1280,38 @@ it("handles deterministic YoutubeResolutionError with negative cooldown and with
     warnSpy.mockRestore();
     debugSpy.mockRestore();
   }
+});
+
+it("blocks private/loopback MP4 probes and fails closed on DNS rebinding for MP4 and HLS fetches (P1.2)", async () => {
+  expect(isProbeableMp4("https://127.0.0.1/123456-000-A_foo.mp4")).toBe(false);
+  expect(isProbeableMp4("https://10.0.0.5/123456-000-A_foo.mp4")).toBe(false);
+  expect(isProbeableMp4("https://arte-cmafhls.akamaized.net/123456-000-A_foo.mp4")).toBe(true);
+
+  const fetchSpy = vi.fn(() => {
+    throw new Error("fetch must never run when DNS resolves to private/link-local address");
+  });
+  vi.stubGlobal("fetch", fetchSpy);
+
+  setHostLookupImplementationForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
+  await expect(
+    probeMp4MediaFacts(
+      "https://rodlzdf-a.akamaihd.net/none/zdf/26/01/rebinding-test.mp4",
+      new HttpRequestBudget(4, 5_000)
+    )
+  ).rejects.toThrow(/Blocked private or loopback target/);
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  const lookupSpy = vi.fn(async () => [{ address: "127.0.0.1", family: 4 }]);
+  setHostLookupImplementationForTests(lookupSpy);
+  const arteItem = makeItem({
+    channel: "ARTE.DE",
+    url_video: "https://arte-cdn.example.invalid/hls/123456-000-A.m3u8",
+  });
+  await expect(
+    arteSource.enrich(arteItem, {
+      budget: new HttpRequestBudget(4, 5_000),
+    })
+  ).rejects.toThrow(/Blocked private or loopback target/);
+  expect(lookupSpy).toHaveBeenCalledWith("arte-cdn.example.invalid");
+  expect(fetchSpy).not.toHaveBeenCalled();
 });

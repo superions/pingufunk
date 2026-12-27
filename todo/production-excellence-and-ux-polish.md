@@ -231,7 +231,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host),
       `./scripts/pf build`, Desktop-only Visual QA auf `/settings` (`pingufunk-visual-qa`).
 
-- [ ] **P1.2 — SSRF-Härtung (`mp4-audio-language`, `subtitles`, HLS), Cloud-Metadata-Schutz in `test-connection` & Anonymous-API-Warnung**
+- [x] **P1.2 — SSRF-Härtung (`mp4-audio-language`, `subtitles`, HLS), Cloud-Metadata-Schutz in `test-connection` & Anonymous-API-Warnung** _(umgesetzt & lokal verifiziert — PG-Gate & Desktop-Visual-QA folgen am Phasen-/CI-Milestone)_
   - **Abhängigkeit:** keine — parallel zu `P1.1` startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/ip-safety.ts` (aus bestehendem `assertSafePublicDownloadTarget` einen wiederverwendbaren DNS-Helfer `assertPublicHostnameResolves()` sowie `isLinkLocalMetadataIp()` extrahieren),

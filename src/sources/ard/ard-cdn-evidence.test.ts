@@ -1,4 +1,5 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import type { ApiResultItem } from "@/types";
 import { sourceAvailabilityState } from "@/lib/content-dates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
@@ -25,6 +26,12 @@ import {
 } from "@/protocol/nzb-release";
 
 const id = Buffer.from("crid://example.invalid/synthetic/cdn-film").toString("base64url");
+beforeEach(() => {
+  setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+});
+afterEach(() => {
+  setHostLookupImplementationForTests(null);
+});
 const urls = ["1080", "720", "360"].map(
   (height) => `https://rbb-progressive.ard-mcdn.de/synthetic/film-${height}.mp4?edition=standard`
 );

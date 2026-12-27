@@ -39,7 +39,15 @@ export async function getSchemaReadiness(): Promise<SchemaReadiness> {
   const check = readBoundedProcess(
     process.execPath,
     [path.join(process.cwd(), "scripts/check-database-schema.mjs")],
-    3000
+    3000,
+    {
+      // Internal read-only schema checker needs only the database selector vars, never API secrets.
+      envOverrides: {
+        DATABASE_URL: process.env.DATABASE_URL,
+        DATABASE_URL_FILE: process.env.DATABASE_URL_FILE,
+        DATABASE_PROVIDER: process.env.DATABASE_PROVIDER,
+      },
+    }
   ).then((result) => {
     const ready =
       result.state === "ok" && /^(sqlite|postgresql) schema ready\s*$/.test(result.output);

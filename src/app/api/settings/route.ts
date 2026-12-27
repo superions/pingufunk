@@ -3,6 +3,7 @@ import { withApiHandler } from "@/lib/api-handler";
 import { prisma, writeTransaction } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
+import { recordActivity } from "@/lib/activity-log";
 import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
@@ -269,7 +270,20 @@ export const POST = withApiHandler(
             return Object.fromEntries(rows);
           })
         : {};
-      if (changedKeys.length) invalidateSettingConsumers(changedKeys);
+      if (changedKeys.length) {
+        invalidateSettingConsumers(changedKeys);
+        for (const arrKey of ["integration.sonarr.url", "integration.radarr.url"] as const) {
+          if (changedKeys.includes(arrKey)) {
+            logger.info("Settings", "Updated Arr integration base URL", { key: arrKey });
+            recordActivity({
+              category: "sync",
+              type: "settings.arr_url_updated",
+              target: arrKey,
+              outcome: "ok",
+            });
+          }
+        }
+      }
       return NextResponse.json(
         {
           success: true,

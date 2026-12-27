@@ -104,6 +104,32 @@ describe("/api/settings/test-connection route", () => {
     const unauth = await (await postTarget({ target: "sonarr" })).json();
     expect(unauth).toMatchObject({ ok: false, target: "sonarr" });
     expect(unauth.detail).toContain("401");
+
+    // Link-local cloud metadata target (169.254.169.254) is blocked fail-closed without calling fetch
+    const fetchGuard = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetchGuard);
+    getSettingMock.mockResolvedValueOnce("http://169.254.169.254");
+    externalCredentialMock.mockResolvedValueOnce({ configured: true, value: "arr-secret" });
+    const blockedMeta = await (await postTarget({ target: "sonarr" })).json();
+    expect(blockedMeta.ok).toBe(false);
+    expect(blockedMeta.detail).toContain("Link-Local");
+    expect(fetchGuard).not.toHaveBeenCalled();
+
+    // Legitimate Homelab RFC-1918 LAN IP remains allowed
+    getSettingMock.mockResolvedValueOnce("http://192.168.1.10:8989");
+    externalCredentialMock.mockResolvedValueOnce({ configured: true, value: "arr-secret" });
+    fetchGuard.mockResolvedValueOnce(
+      new Response(JSON.stringify({ version: "4.0.1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    const okLan = await (await postTarget({ target: "sonarr" })).json();
+    expect(okLan).toMatchObject({
+      ok: true,
+      target: "sonarr",
+      detail: "Erreichbar (Version 4.0.1).",
+    });
   });
 
   it("tests tvdb, tmdb (JWT enforcement), srgssr (DB credential fallback), and CredentialConfigurationError/timeout", async () => {

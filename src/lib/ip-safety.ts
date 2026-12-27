@@ -91,6 +91,30 @@ export function isPrivateOrLoopbackIp(address: string): boolean {
   return true;
 }
 
+/** Return true for IPv4/IPv6 link-local cloud-metadata ranges (`169.254.0.0/16`, `fe80::/10`). */
+function isLinkLocalMetadataIp(address: string): boolean {
+  const kind = net.isIP(address);
+  if (kind === 4) {
+    const parts = address.split(".").map(Number);
+    return parts.length === 4 && parts[0] === 169 && parts[1] === 254;
+  }
+  if (kind === 6) {
+    const h = expandIpv6Hextets(address);
+    if (!h) return true;
+    const isV4Mapped =
+      h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0xffff;
+    const isNat64 =
+      h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0;
+    if (isV4Mapped || isNat64) {
+      const a = (h[6] >> 8) & 0xff;
+      const b = h[6] & 0xff;
+      return a === 169 && b === 254;
+    }
+    return (h[0] & 0xffc0) === 0xfe80;
+  }
+  return false;
+}
+
 /**
  * Return true if a URL hostname is localhost, single-label/internal (e.g. `.local`, `.internal`),
  * or a private/loopback/link-local IP literal.
@@ -184,15 +208,16 @@ export function setHostLookupImplementationForTests(fn: HostLookupFn | null): vo
 }
 
 /**
- * Runtime SSRF + DNS-rebinding guard for outbound media downloads.
- * Validates URL syntax/host statically and resolves DNS to ensure every target IP is public.
+ * Shared runtime DNS-rebinding & SSRF guard for public outbound media/metadata fetches.
+ * Enforces static public-hostname validation and verifies every resolved DNS IP is public
+ * (preserving scoped Vitest loopback and `--network none` QA harness allowances).
  */
-export async function assertSafePublicDownloadTarget(
+export async function assertPublicHostnameResolves(
   rawUrl: string,
   options?: { lookupHost?: HostLookupFn }
 ): Promise<URL> {
   if (!isSafeDownloadUrl(rawUrl)) {
-    throw new Error("Blocked unsafe download target");
+    throw new Error("Blocked unsafe public target");
   }
   const url = new URL(rawUrl);
   if (isLoopbackTestHttpUrl(url)) {
@@ -204,7 +229,7 @@ export async function assertSafePublicDownloadTarget(
     .toLowerCase();
   if (net.isIP(hostname) !== 0) {
     if (isPrivateOrLoopbackIp(hostname)) {
-      throw new Error("Blocked private or loopback download IP");
+      throw new Error("Blocked private or loopback target IP");
     }
     return url;
   }
@@ -217,12 +242,61 @@ export async function assertSafePublicDownloadTarget(
     ((host: string) => dns.lookup(host, { all: true }));
   const resolved = await lookup(hostname);
   if (!resolved.length) {
-    throw new Error("Could not resolve download host");
+    throw new Error("Could not resolve public target host");
   }
   for (const record of resolved) {
     if (isPrivateOrLoopbackIp(record.address)) {
-      throw new Error("Blocked private or loopback download target");
+      throw new Error("Blocked private or loopback target");
     }
   }
   return url;
+}
+
+/**
+ * Guard LAN-capable Arr endpoints (Sonarr/Radarr) against link-local cloud-metadata targets
+ * (`169.254.0.0/16`, `fe80::/10`) without blocking legitimate Homelab RFC-1918 or loopback hosts.
+ */
+export async function assertNotLinkLocalMetadataTarget(
+  rawUrl: string,
+  options?: { lookupHost?: HostLookupFn }
+): Promise<void> {
+  const url = new URL(rawUrl);
+  const hostname = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
+  if (!hostname) throw new Error("Blocked empty target host");
+  if (net.isIP(hostname) !== 0) {
+    if (isLinkLocalMetadataIp(hostname)) {
+      throw new Error("Blocked link-local metadata target IP");
+    }
+    return;
+  }
+  const lookup =
+    options?.lookupHost ??
+    (isVitestRuntime() && testHostLookup ? testHostLookup : null) ??
+    ((host: string) => dns.lookup(host, { all: true }));
+  let resolved: Array<{ address: string; family: number }>;
+  try {
+    resolved = await lookup(hostname);
+  } catch {
+    // Allow downstream fetch (or offline test stubs) to report DNS reachability errors.
+    return;
+  }
+  for (const record of resolved) {
+    if (isLinkLocalMetadataIp(record.address)) {
+      throw new Error("Blocked link-local metadata target");
+    }
+  }
+}
+
+/**
+ * Runtime SSRF + DNS-rebinding guard for outbound media downloads.
+ * Validates URL syntax/host statically and resolves DNS to ensure every target IP is public.
+ */
+export async function assertSafePublicDownloadTarget(
+  rawUrl: string,
+  options?: { lookupHost?: HostLookupFn }
+): Promise<URL> {
+  return assertPublicHostnameResolves(rawUrl, options);
 }

@@ -14,6 +14,7 @@ process.env.PINGUFUNK_WRITES_ENABLED = "0";
 await import("../../tests/fixtures/node-ts-alias-hook.mjs");
 
 const canary = await import("../../src/sources/canary.ts");
+const { setHostLookupImplementationForTests } = await import("../../src/lib/ip-safety.ts");
 const { CANARY_BROADCASTERS, canaryExitCode, getCanarySourceModule, isCanaryBroadcaster } = canary;
 
 const USAGE = `Usage: ./scripts/pf canary-sources [--source <list>] [--fixture <path>] [--strict] [--json]\n  Broadcasters: ${CANARY_BROADCASTERS.join(", ")}\n`;
@@ -97,6 +98,7 @@ function loadOfflineFixture(filePath) {
 
 function installOfflineFetch(responses) {
   const prev = globalThis.fetch;
+  setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
   globalThis.fetch = async (input, init) => {
     if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const url =
@@ -116,6 +118,7 @@ function installOfflineFetch(responses) {
   };
   return () => {
     globalThis.fetch = prev;
+    setHostLookupImplementationForTests(null);
   };
 }
 

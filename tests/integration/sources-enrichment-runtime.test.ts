@@ -246,6 +246,8 @@ https://br-hls.ard-mcdn.de/synthetic/v1080.m3u8
     };
 
     const { prisma } = await import("../../src/lib/db");
+    const { setHostLookupImplementationForTests } = await import("../../src/lib/ip-safety");
+    setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
     const {
       enrichSourceAudio,
       clearEnrichmentMemoryState,
@@ -1595,8 +1597,28 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         expect(roMap.get(s12Item)?.[0]?.url_video_hd).toBe(liveHd);
         expect(await prisma.sourceEnrichment.count()).toBe(0);
         vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+        // P1.2: Subtitle fetch fails closed on DNS rebinding (169.254.169.254) without invoking fetch.
+        const { stageSubtitlesForDownload } = await import("../../src/server/subtitles");
+        const rebindingFetchSpy = vi.fn(() => {
+          throw new Error("subtitle fetch must never execute on private/link-local DNS result");
+        });
+        vi.stubGlobal("fetch", rebindingFetchSpy);
+        const rebindingLookupSpy = vi.fn(async () => [{ address: "169.254.169.254", family: 4 }]);
+        setHostLookupImplementationForTests(rebindingLookupSpy);
+        const blockedSubtitles = await stageSubtitlesForDownload(
+          "https://cdn-storage.br.de/synthetic/subtitle-rebinding-video.mp4",
+          root,
+          "subtitle-rebinding-test",
+          undefined,
+          "https://subtitles.example.invalid/rebinding-de.vtt"
+        );
+        expect(blockedSubtitles).toEqual([]);
+        expect(rebindingLookupSpy).toHaveBeenCalledWith("subtitles.example.invalid");
+        expect(rebindingFetchSpy).not.toHaveBeenCalled();
       }
     } finally {
+      setHostLookupImplementationForTests(null);
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       if (pg) {
         await prisma.sourceEnrichment.deleteMany();

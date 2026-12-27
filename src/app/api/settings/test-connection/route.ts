@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { CredentialConfigurationError, externalCredential } from "@/lib/credential-settings";
+import { assertNotLinkLocalMetadataTarget } from "@/lib/ip-safety";
 import { getCredentialSetting, getSetting } from "@/lib/settings";
 import { arrApiUrl, ArrRequestError } from "@/lib/read-only-arr-client";
 import { redactText } from "@/lib/logger";
@@ -49,6 +50,14 @@ async function testArrTarget(
     return { ok: false, detail: `API-Key nicht konfiguriert (${credentialEnv} / _FILE).` };
   }
   const url = arrApiUrl(baseUrl, "api/v3/system/status");
+  try {
+    await assertNotLinkLocalMetadataTarget(url);
+  } catch {
+    return {
+      ok: false,
+      detail: "Link-Local-/Cloud-Metadata-Zieladresse ist aus Sicherheitsgründen blockiert.",
+    };
+  }
   const response = await fetch(url, {
     method: "GET",
     headers: { "X-Api-Key": cred.value },

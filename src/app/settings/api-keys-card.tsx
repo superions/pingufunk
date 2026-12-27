@@ -93,6 +93,17 @@ export function ApiKeysCards({
               fail-closed (HTTP 503), bis die Konfiguration korrigiert wurde.
             </p>
           )}
+          {uiAuthStatus === "present" && pingufunkApiKeyStatus === "missing" && (
+            <p
+              role="alert"
+              className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
+            >
+              Achtung: Der Web-UI-Schutz ist aktiv, aber <code>PINGUFUNK_API_KEY</code> fehlt. Die
+              Arr-Endpunkte (<code>/api</code>, <code>/api/download</code>,{" "}
+              <code>/api/newznab*</code>) sind daher ohne API-Key erreichbar. Außerhalb eines
+              abgeschotteten LANs unbedingt zusätzlich <code>PINGUFUNK_API_KEY_FILE</code> setzen.
+            </p>
+          )}
         </CardContent>
       </Card>
 
