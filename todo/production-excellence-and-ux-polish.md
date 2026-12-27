@@ -128,25 +128,23 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
 
 ### Explizite Entscheidungs- und Freigabegates
 
-1. **Gate G1 (in `P1.1`):** Umstellung von `download.ytdlpPath` aus der
-   UI-/DB-Konfiguration auf serverseitiges `PINGUFUNK_YTDLP_PATH` (Env-only).
-   Bestandsinstallationen mit individuellem DB-Wert müssen vor dem Upgrade
-   `PINGUFUNK_YTDLP_PATH` setzen (im Container bleibt `/app/ytdlp/yt-dlp` bzw.
-   leer = Auto). Vor Umsetzung kurz bestätigen, falls Bare-Metal-Nutzer eine
-   explizite Start-Warnung statt stillem Ignorieren wünschen (im Plan als
-   einmalige Boot-Warnung vorgesehen).
-2. **Gate G2 (in `P4.5`):** Ein periodischer `schedule:`-Cron-Workflow in
-   `.forgejo/workflows/` (z. B. wöchentlicher Canary + `yarn npm audit`)
-   erfordert vor Umsetzung eine ausdrückliche Nutzerfreigabe; ohne diese bleibt
-   `.forgejo/workflows/integration.yml` rein `workflow_dispatch`-gesteuert und
-   `scripts/test/verify-ci-workflows.mjs` verbietet weiterhin unautorisierte
+1. **Gate G1 (in `P1.1`) — FREIGEGEBEN (Nutzerentscheidung 2026-12-27):**
+   Umstellung von `download.ytdlpPath` aus der UI-/DB-Konfiguration auf
+   serverseitiges `PINGUFUNK_YTDLP_PATH` (Env-only; Container-Default
+   `/app/ytdlp/yt-dlp` bzw. leer = Auto bleibt unverändert; Alt-Backups und
+   bestehende DB-Altzeilen werden tolerant ignoriert bzw. einmalig per
+   Boot-Warnung protokolliert).
+2. **Gate G2 (in `P4.5`) — ZURÜCKGESTELLT (Nutzerentscheidung 2026-12-27):**
+   Kein periodischer `schedule:`-Cron-Workflow in `.forgejo/workflows/`.
+   `.forgejo/workflows/integration.yml` bleibt rein `workflow_dispatch`-gesteuert
+   und `scripts/test/verify-ci-workflows.mjs` verbietet weiterhin unautorisierte
    `schedule:`-Trigger.
 
 ---
 
 ## Phase P1 — Sicherheit, Prozess-Hygiene & Runtime-Stabilität
 
-- [ ] **P1.1 — Serverseitiges `PINGUFUNK_YTDLP_PATH`, Subprozess-Env-Allowlist & FFmpeg/yt-dlp-Argumenthärtung** _(Entscheidungsgate G1 beachten)_
+- [ ] **P1.1 — Serverseitiges `PINGUFUNK_YTDLP_PATH`, Subprozess-Env-Allowlist & FFmpeg/yt-dlp-Argumenthärtung** _(Gate G1 freigegeben 2026-12-27)_
   - **Abhängigkeit:** keine — sofort startbar.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/env.ts` (`RUNTIME_ENV_SPEC`, neuer Node-freier Helper `getYtdlpPath()` via `isDownloadPathInput`),
@@ -1257,7 +1255,7 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
       `./scripts/pf test --tier fast --tier contract --strict`,
       `./scripts/pf test --suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **P4.5 — Canary- & PostgreSQL-Container-Smoke-Erweiterung (+ optionales Cron-Gate G2)** _(Freigabegate G2 für `schedule:`-Cron!)_
+- [ ] **P4.5 — Canary- & PostgreSQL-Container-Smoke-Erweiterung** _(Gate G2 `schedule:`-Cron zurückgestellt 2026-12-27 — rein `workflow_dispatch`)_
   - **Abhängigkeit:** `P1.5, P2.1, P3.4, P4.4` (PG-Container-Smoke prüft TLS-`auto-migrate`, neue PG-Migration und `database.provider === "postgresql"`, und koordiniert `verify-matrix-self-check.mjs`).
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/canary.ts` & `src/sources/canary.test.ts` (gebundener `yt-dlp`-Binary- & YouTube-Extractor-Smoke),
@@ -1281,11 +1279,11 @@ Lock-Freiheits-, Schema- oder Datenvertrag gebrochen wird.
        Container/Volumes im `trap cleanup EXIT` restlos entfernt. Über
        `scripts/run-integration-suites.sh` in `.forgejo/workflows/integration.yml`
        und `test-matrix/domains/ci-container.json` verdrahten.
-    3. **Freigabegate G2 (Cron):** Erst nach ausdrücklicher Nutzerfreigabe
-       einen wöchentlichen Wartungs-Workflow (Canary + `yarn npm audit`) in
-       `.forgejo/workflows/` ergänzen und `verify-ci-workflows.mjs` gezielt
-       dafür anpassen. Ohne ausdrückliche Freigabe diesen Teilschritt explizit
-       auslassen und dokumentieren.
+    3. **Gate G2 (Cron) — zurückgestellt (2026-12-27):** Kein
+       `schedule:`-Cron-Workflow in `.forgejo/workflows/`; `integration.yml`
+       bleibt rein `workflow_dispatch`-gesteuert und
+       `scripts/test/verify-ci-workflows.mjs` behält das `schedule:`-Verbot
+       unverändert bei.
   - **Erhaltener Vertrag & Ausschlüsse:** `ci.yml` bleibt schnell und
     netzwerkfrei (kein `canary-sources` in Standard-CI!). Niemals lokale
     Container auf macOS starten (`2026-11-01`).
