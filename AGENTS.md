@@ -9,12 +9,8 @@ selectively review useful changes without requiring upstream compatibility.
 The active architecture overhaul and KISS realignment use Pingufunk's own
 tested contracts. **SQLite and PostgreSQL are equally supported; without
 PostgreSQL configuration use SQLite. Neither is a preferred product backend.**
-Read any active executable phased contract under `todo/` (completed prior
-contracts: `todo/production-excellence-and-ux-polish.md`,
-`todo/engineering-and-docs-excellence.md`,
-`todo/systematic-matching-and-enrichment.md`, `todo/operational-excellence.md`,
-`todo/architecture-overhaul.md`, `todo/release-hardening.md`,
-`todo/product-evolution.md`, `todo/feature-expansion.md`) and
+Read any active executable phased contract under `todo/` (when present;
+completed historical phased contracts are preserved in Git history) and
 the relevant reference documents under `docs/` ([docs/README.md](docs/README.md),
 `docs/operations/*`, `docs/development/*`) plus `.agents/WORKFLOW.md` before
 changing the relevant behavior. When comparing
@@ -164,9 +160,9 @@ request determines scope; a plan or skill never supplies deployment permission.
 - Put maintained operational runbooks under `docs/operations/` and development
   references under `docs/development/` (indexed in [docs/README.md](docs/README.md)),
   and keep agent governance under `.agents/WORKFLOW.md`. Any new active
-  executable phased contract lives under `todo/`
-  (`todo/production-excellence-and-ux-polish.md` is completed). Do not add
-  duplicate TODO indexes, ledgers or done archives without a need.
+  executable phased contract lives under `todo/` (completed historical contracts
+  are removed after closeout and preserved in Git history). Do not add duplicate
+  TODO indexes, ledgers or done archives without a need.
 
 ## Repository skills
 
