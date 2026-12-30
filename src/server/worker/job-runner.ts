@@ -181,10 +181,20 @@ export async function processOwnedDownload(
         }
       }
       const broadcastDate = buildBroadcastDate(catalogueMeta);
+      const binding = expectations?.programmeBinding;
+      const singleTarget = binding && "target" in binding ? binding.target : undefined;
       const mkvMetadata: MkvContainerMetadata = {
         title: download.title,
+        ...(catalogueMeta?.topic
+          ? { show: catalogueMeta.topic }
+          : binding?.topic
+            ? { show: binding.topic }
+            : {}),
+        ...(singleTarget ? { season: singleTarget.season, episode: singleTarget.episode } : {}),
+        ...(catalogueMeta?.title ? { episodeTitle: catalogueMeta.title } : {}),
         ...(broadcastDate ? { date: broadcastDate } : {}),
         ...(catalogueMeta?.channel ? { broadcaster: catalogueMeta.channel } : {}),
+        ...(catalogueMeta?.description ? { description: catalogueMeta.description } : {}),
       };
 
       let lastProgressErrorLogAt = 0;
@@ -246,6 +256,10 @@ export async function processOwnedDownload(
       assertNotCancelled();
       lease.checkTransfer();
 
+      const mergedMetadata: MkvContainerMetadata = artifact.metadataPatch
+        ? { ...mkvMetadata, ...artifact.metadataPatch }
+        : mkvMetadata;
+
       const completedSize = await postprocessAndCompleteDownload({
         downloadId,
         downloadUrl: download.url,
@@ -258,8 +272,9 @@ export async function processOwnedDownload(
         downloadTempPath,
         categoryDir,
         expectations,
-        mkvMetadata,
+        mkvMetadata: mergedMetadata,
         catalogueUrlSubtitle: catalogueMeta?.urlSubtitle ?? null,
+        freshSubtitleTracks: artifact.subtitleTracks,
         getContainer,
         lease,
         jobSignal,

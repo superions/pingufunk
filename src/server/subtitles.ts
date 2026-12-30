@@ -1,8 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getCatalogueStore } from "@/catalogue/store";
-import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
-import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { inferMediaProxyScope } from "@/lib/http-transport";
 import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -15,6 +13,7 @@ import {
   type SourceSubtitleTrack,
 } from "@/sources/types";
 import type { StagedSubtitleTrack } from "@/types/provider";
+import { fetchHlsWebVttAsSrt, fetchSafeSubtitleBytes } from "./hls-subtitles";
 
 export type { StagedSubtitleTrack };
 
@@ -28,10 +27,49 @@ function isSafeSubtitleUrl(raw: string): boolean {
     const loopbackTest = isLoopbackTestHttpUrl(url);
     if (url.protocol !== "https:" && !loopbackTest) return false;
     if (!loopbackTest && isPrivateOrLoopbackHostname(url.hostname)) return false;
-    return !url.username && !url.password && !url.hash && !/\.m3u8$/i.test(url.pathname);
+    return !url.username && !url.password && !url.hash;
   } catch {
     return false;
   }
+}
+
+function isHlsSubtitleTrack(track: SourceSubtitleTrack): boolean {
+  if (track.format === "hls") return true;
+  try {
+    return /\.m3u8$/i.test(new URL(track.url).pathname);
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeSubtitleTrack(entry: unknown): SourceSubtitleTrack | null {
+  if (!entry || typeof entry !== "object") return null;
+  const candidate = entry as Record<string, unknown>;
+  if (typeof candidate.url !== "string" || !isSafeSubtitleUrl(candidate.url)) return null;
+  const lang =
+    typeof candidate.language === "string"
+      ? (normalizeLanguageIso639_2(candidate.language) ?? "deu")
+      : "deu";
+  const isM3u8 = /\.m3u8$/i.test(new URL(candidate.url).pathname);
+  const format: SourceSubtitleFormat =
+    candidate.format === "hls" || isM3u8
+      ? "hls"
+      : candidate.format === "vtt" ||
+          candidate.format === "ttml" ||
+          candidate.format === "xml" ||
+          candidate.format === "srt"
+        ? candidate.format
+        : inferDirectSubtitleFormat(candidate.url);
+  return {
+    url: candidate.url,
+    language: lang,
+    format,
+    ...(candidate.hearingImpaired === true ? { hearingImpaired: true } : {}),
+    ...(candidate.forced === true ? { forced: true } : {}),
+    ...(typeof candidate.label === "string" && candidate.label.trim()
+      ? { label: candidate.label.trim() }
+      : {}),
+  };
 }
 
 function parseStoredSubtitleTracks(extraJson: string | null): SourceSubtitleTrack[] {
@@ -41,30 +79,8 @@ function parseStoredSubtitleTracks(extraJson: string | null): SourceSubtitleTrac
     if (!Array.isArray(parsed.subtitleTracks)) return [];
     const output: SourceSubtitleTrack[] = [];
     for (const entry of parsed.subtitleTracks) {
-      if (!entry || typeof entry !== "object") continue;
-      const candidate = entry as Record<string, unknown>;
-      if (typeof candidate.url !== "string" || !isSafeSubtitleUrl(candidate.url)) continue;
-      const lang =
-        typeof candidate.language === "string"
-          ? (normalizeLanguageIso639_2(candidate.language) ?? "deu")
-          : "deu";
-      const format: SourceSubtitleFormat =
-        candidate.format === "vtt" ||
-        candidate.format === "ttml" ||
-        candidate.format === "xml" ||
-        candidate.format === "srt"
-          ? candidate.format
-          : "xml";
-      output.push({
-        url: candidate.url,
-        language: lang,
-        format,
-        ...(candidate.hearingImpaired === true ? { hearingImpaired: true } : {}),
-        ...(candidate.forced === true ? { forced: true } : {}),
-        ...(typeof candidate.label === "string" && candidate.label.trim()
-          ? { label: candidate.label.trim() }
-          : {}),
-      });
+      const track = sanitizeSubtitleTrack(entry);
+      if (track) output.push(track);
     }
     return output;
   } catch {
@@ -73,22 +89,36 @@ function parseStoredSubtitleTracks(extraJson: string | null): SourceSubtitleTrac
 }
 
 /**
- * Resolve subtitle candidates at download time from local `SourceEnrichment` with
- * fallback to `CatalogueStore.urlSubtitle` — zero release-token bloat.
+ * Resolve subtitle candidates at download time:
+ * 1. Fresh transfer-resolved tracks (`TransferResult.subtitleTracks` from YouTube/HLS),
+ * 2. Local `SourceEnrichment.extraJson.subtitleTracks`,
+ * 3. `CatalogueStore.urlSubtitle` fallback.
  */
 async function resolveSubtitleCandidates(
   downloadUrl: string,
-  prefetchedCatalogueSubtitleUrl?: string | null
+  prefetchedCatalogueSubtitleUrl?: string | null,
+  freshSubtitleTracks?: readonly SourceSubtitleTrack[]
 ): Promise<SourceSubtitleTrack[]> {
   const candidates: SourceSubtitleTrack[] = [];
   const seen = new Set<string>();
 
+  const addTrack = (track: SourceSubtitleTrack | null) => {
+    if (!track || seen.has(track.url) || candidates.length >= MAX_SUBTITLE_TRACKS) return;
+    seen.add(track.url);
+    candidates.push(track);
+  };
+
+  if (freshSubtitleTracks?.length) {
+    for (const track of freshSubtitleTracks) {
+      addTrack(sanitizeSubtitleTrack(track));
+    }
+    if (candidates.length >= MAX_SUBTITLE_TRACKS) return candidates;
+  }
+
   const stored = await getStoredEnrichment(downloadUrl);
   if (stored?.extraJson) {
     for (const track of parseStoredSubtitleTracks(stored.extraJson)) {
-      if (seen.has(track.url)) continue;
-      seen.add(track.url);
-      candidates.push(track);
+      addTrack(track);
       if (candidates.length >= MAX_SUBTITLE_TRACKS) return candidates;
     }
   }
@@ -99,10 +129,11 @@ async function resolveSubtitleCandidates(
         ? prefetchedCatalogueSubtitleUrl
         : await getCatalogueStore().findSubtitleUrlByVideoUrl(downloadUrl);
     if (catalogueSubtitle && isSafeSubtitleUrl(catalogueSubtitle) && !seen.has(catalogueSubtitle)) {
-      candidates.push({
+      const isM3u8 = /\.m3u8$/i.test(new URL(catalogueSubtitle).pathname);
+      addTrack({
         url: catalogueSubtitle,
         language: "deu",
-        format: inferDirectSubtitleFormat(catalogueSubtitle),
+        format: isM3u8 ? "hls" : inferDirectSubtitleFormat(catalogueSubtitle),
       });
     }
   } catch {
@@ -113,18 +144,24 @@ async function resolveSubtitleCandidates(
 }
 
 /**
- * Download and convert optional subtitle tracks into the job staging directory.
- * Failures on individual tracks are logged as warnings and never fail the video download.
+ * Download and convert optional subtitle tracks (direct TTML/VTT/SRT and segmented HLS `.m3u8`
+ * WebVTT playlists) into the job staging directory. Failures on individual tracks are logged as
+ * warnings and never fail the video download.
  */
 export async function stageSubtitlesForDownload(
   downloadUrl: string,
   stagingDirectory: string,
   baseFilename: string,
   signal?: AbortSignal,
-  prefetchedCatalogueSubtitleUrl?: string | null
+  prefetchedCatalogueSubtitleUrl?: string | null,
+  freshSubtitleTracks?: readonly SourceSubtitleTrack[]
 ): Promise<StagedSubtitleTrack[]> {
   signal?.throwIfAborted();
-  const candidates = await resolveSubtitleCandidates(downloadUrl, prefetchedCatalogueSubtitleUrl);
+  const candidates = await resolveSubtitleCandidates(
+    downloadUrl,
+    prefetchedCatalogueSubtitleUrl,
+    freshSubtitleTracks
+  );
   if (candidates.length === 0) return [];
 
   const staged: StagedSubtitleTrack[] = [];
@@ -132,37 +169,27 @@ export async function stageSubtitlesForDownload(
     const candidate = candidates[idx];
     if (signal?.aborted) break;
     try {
-      const budget = new HttpRequestBudget(2, SUBTITLE_TIMEOUT_MS);
-      const trackSignal = AbortSignal.any([
-        ...(signal ? [signal] : []),
-        AbortSignal.timeout(SUBTITLE_TIMEOUT_MS),
-      ]);
       const proxyScope = inferMediaProxyScope(downloadUrl) ?? inferMediaProxyScope(candidate.url);
-      const response = await fetchWithRetry(
-        candidate.url,
-        {
-          redirect: "error",
-          headers: { Accept: "text/vtt,application/ttml+xml,application/xml,text/xml,*/*;q=0.1" },
-          signal: trackSignal,
-        },
-        { requestBudget: budget, maxRetries: 0, proxyScope }
-      );
-      if (!response.ok) {
-        void response.body?.cancel().catch(() => {});
-        logger.warn("Subtitles", "Optional subtitle fetch returned non-OK status; skipping track", {
-          status: response.status,
-          language: candidate.language,
+      let srt: string;
+      if (isHlsSubtitleTrack(candidate)) {
+        srt = await fetchHlsWebVttAsSrt(candidate.url, {
+          signal,
+          proxyScope,
         });
-        continue;
+      } else {
+        const deadlineAt = Date.now() + SUBTITLE_TIMEOUT_MS;
+        const { bytes } = await fetchSafeSubtitleBytes(candidate.url, {
+          maxBytes: MAX_SUBTITLE_BYTES,
+          deadlineAt,
+          signal,
+          proxyScope,
+          accept: "text/vtt,application/ttml+xml,application/xml,text/xml,*/*;q=0.1",
+          maxRetries: 1,
+        });
+        const formatHint = candidate.format === "hls" ? undefined : candidate.format;
+        srt = convertSubtitleToSrt(bytes, formatHint);
       }
-      const bytes = await readBoundedProviderBytes(
-        response,
-        budget.deadlineAt,
-        MAX_SUBTITLE_BYTES,
-        trackSignal
-      );
-      const formatHint = candidate.format === "hls" ? undefined : candidate.format;
-      const srt = convertSubtitleToSrt(bytes, formatHint);
+
       const stagedPath = path.join(
         stagingDirectory,
         `.${baseFilename}.sub-${idx}.${candidate.language}.srt`
@@ -179,6 +206,7 @@ export async function stageSubtitlesForDownload(
       if (signal?.aborted) break;
       logger.warn("Subtitles", "Optional subtitle download/parse failed; keeping video download", {
         language: candidate.language,
+        format: candidate.format,
         ...describeError(error),
       });
     }

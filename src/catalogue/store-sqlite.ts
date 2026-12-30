@@ -478,10 +478,18 @@ export class SqliteCatalogueStore implements CatalogueStore {
     if (!db) return null;
     const row = db
       .prepare(
-        "SELECT url_subtitle, channel, broadcast_at FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END, broadcast_at DESC, id ASC LIMIT 1"
+        "SELECT url_subtitle, channel, broadcast_at, topic, title, description FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END, broadcast_at DESC, id ASC LIMIT 1"
       )
       .get(bare, bare, bare) as
-      { url_subtitle?: string; channel?: string; broadcast_at?: number } | undefined;
+      | {
+          url_subtitle?: string;
+          channel?: string;
+          broadcast_at?: number;
+          topic?: string;
+          title?: string;
+          description?: string;
+        }
+      | undefined;
     if (!row) return null;
     return {
       urlSubtitle:
@@ -490,6 +498,11 @@ export class SqliteCatalogueStore implements CatalogueStore {
           : null,
       channel: typeof row.channel === "string" ? row.channel.trim() : "",
       broadcastAt: Number.isFinite(Number(row.broadcast_at)) ? Number(row.broadcast_at) : 0,
+      ...(typeof row.topic === "string" && row.topic.trim() ? { topic: row.topic.trim() } : {}),
+      ...(typeof row.title === "string" && row.title.trim() ? { title: row.title.trim() } : {}),
+      ...(typeof row.description === "string" && row.description.trim()
+        ? { description: row.description.trim() }
+        : {}),
     };
   }
 

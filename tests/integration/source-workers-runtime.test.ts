@@ -651,7 +651,17 @@ for (const provider of backends) {
         urlSubtitle: `${baseUrl}/catalogue-sub.xml`,
         channel: "ARD",
         broadcastAt: entry.broadcastAt,
+        topic: "Tatort",
+        title: "Tatort Folge 1",
       });
+
+      await prisma.config.upsert({
+        where: { key: "download.writeNfo" },
+        create: { key: "download.writeNfo", value: "true" },
+        update: { value: "true" },
+      });
+      const { clearSettingsCache: clearMetaSettingsCache } = await import("../../src/lib/settings");
+      clearMetaSettingsCache();
 
       const germanSpec = createJobSpec({
         url: cataloguedUrl,
@@ -692,6 +702,9 @@ for (const provider of backends) {
       expect(catProbe.tags.comment).toBe("Sender: ARD");
       expect(catProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
       expect(catProbe.streams.find((s) => s.codec_type === "audio")?.tags?.language).toBe("deu");
+      const nfoXml = await readFile(catRow.filePath!.replace(/\.mkv$/, ".nfo"), "utf8");
+      expect(nfoXml).toContain("<title>Tatort Folge 1</title>");
+      expect(nfoXml).toContain("<studio>ARD</studio>");
 
       // (c) Missing catalogue entry never fails/delays download; falls back to Download.title only.
       const uncatRow = await prisma.download.findUniqueOrThrow({
@@ -729,6 +742,25 @@ for (const provider of backends) {
       expect(hlsProbe.tags.date).toBe("2024-02-20");
       expect(hlsProbe.tags.comment).toBe("Sender: ZDF");
       expect(hlsProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
+
+      // R4.4b: Appending a 2nd subtitle stream with existingSubtitleCount=1 preserves track 0 (deu) and tags track 1 (eng).
+      const srtEnFile = path.join(root, "sub-en.srt");
+      await writeFile(srtEnFile, "1\n00:00:00,100 --> 00:00:00,800\nHello HLS\n", "utf8");
+      const hlsWithTwoSubs = path.join(root, "hls-with-two-subs.mkv");
+      const muxSecondSub = await muxSubtitlesIntoMkv(
+        hlsWithSub,
+        hlsWithTwoSubs,
+        [{ path: srtEnFile, language: "eng", hearingImpaired: false, forced: false }],
+        undefined,
+        undefined,
+        1
+      );
+      expect(muxSecondSub.success).toBe(true);
+      const twoSubsProbe = probeMkv(hlsWithTwoSubs);
+      const subStreams = twoSubsProbe.streams.filter((s) => s.codec_type === "subtitle");
+      expect(subStreams).toHaveLength(2);
+      expect(subStreams[0]?.tags?.language).toBe("deu");
+      expect(subStreams[1]?.tags?.language).toBe("eng");
 
       const ytOut = path.join(root, "yt-merged.mkv");
       const ytRes = await mergeVideoAudio(

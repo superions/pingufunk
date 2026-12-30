@@ -492,4 +492,74 @@ describe("FFmpeg language metadata", () => {
       correctAudioLanguageTag("/synthetic/x.mp4", "/synthetic/y.mp4", "und")
     ).rejects.toThrow(/Invalid audio language code/);
   });
+
+  it("offsets new subtitle metadata past existing 0:s streams and writes rich MP4/MKV metadata, chapters, and MKV cover attachment (R4.4b)", async () => {
+    state.calls.length = 0;
+    const muxed = await muxSubtitlesIntoMkv(
+      "/synthetic/has-existing-sub.mkv",
+      "/synthetic/appended-sub.mkv",
+      [{ path: "/synthetic/new-en.srt", language: "eng", hearingImpaired: false, forced: true }],
+      undefined,
+      {
+        title: "Tatort",
+        show: "Tatort",
+        season: 2026,
+        episode: 3,
+        date: "2026-04-01",
+        broadcaster: "ARD",
+        description: "Beschreibung",
+        coverArtPath: "/synthetic/cover.jpg",
+        coverArtMimeType: "image/jpeg",
+        chaptersFilePath: "/synthetic/chapters.ffmeta",
+      },
+      1 // 1 pre-existing subtitle stream -> new track MUST use index 1, never index 0!
+    );
+    expect(muxed.success).toBe(true);
+    expect(state.calls[0]).not.toContain("-metadata:s:s:0");
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-metadata:s:s:1",
+        "language=eng",
+        "-disposition:s:1",
+        "forced",
+        "-metadata",
+        "show=Tatort",
+        "-metadata",
+        "season_number=2026",
+        "-metadata",
+        "episode_sort=3",
+        "-metadata",
+        "description=Beschreibung",
+        "-map_chapters",
+        "2",
+        "-attach",
+        "/synthetic/cover.jpg",
+        "-metadata:s:t",
+        "mimetype=image/jpeg",
+      ])
+    );
+
+    // MP4 merge also receives rich container metadata (never stripped to MKV-only).
+    state.calls.length = 0;
+    await mergeVideoAudio(
+      "/synthetic/video.mp4",
+      "/synthetic/audio.m4a",
+      "/synthetic/out.mp4",
+      undefined,
+      false,
+      "de",
+      undefined,
+      { title: "YouTube Clip", date: "2026-01-10", broadcaster: "Channel", description: "Info" }
+    );
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-metadata",
+        "title=YouTube Clip",
+        "-metadata",
+        "date=2026-01-10",
+        "-metadata",
+        "description=Info",
+      ])
+    );
+  });
 });

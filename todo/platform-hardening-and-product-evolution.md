@@ -643,7 +643,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/lib/hls-manifest.test.ts`, `src/transports/ffmpeg.test.ts`, `src/server/audio-language.test.ts`, `src/app/api/newznab/route.test.ts`): Single-Pass-MP4→MKV mit Deutsch + Subs ruft FFmpeg exakt 1× auf; nicht-deutsches `und`-MP4 (`eng`) erhält `eng`-Tag; HLS `CHANNELS="6"` wird erkannt und als `DD5.1` getaggt; optionale 3. AD-Tonspur erhält `visual_impaired`-Disposition.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite transports.unit --suite sources.unit --suite protocol.unit --suite ui.unit --suite docs.guard --strict`.
 
-- [ ] **R4.4b — HLS-`.m3u8`-Untertitel, frische YouTube-Subs, TTML/VTT-Fixes, Container-Metadaten & optionales NFO**
+- [x] **R4.4b — HLS-`.m3u8`-Untertitel, frische YouTube-Subs, TTML/VTT-Fixes, Container-Metadaten & optionales NFO**
   - **Abhängigkeit:** `R4.4a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/types/provider.ts` (`TransferResult.subtitleTracks?: SourceSubtitleTrack[]` — **wahrt `ALLOWED_TARGETS.transports` ohne `transports -> server`-Import!**),

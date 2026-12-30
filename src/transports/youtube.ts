@@ -142,9 +142,13 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
       }
       await context.onPhaseChange?.("converting");
 
-      const mkvMetadata = context.mkvMetadata
-        ? { broadcaster: "YouTube", ...context.mkvMetadata }
-        : { title: context.filename, broadcaster: "YouTube" };
+      const containerMeta = resolved.containerMeta;
+      const mkvMetadata = {
+        title: context.filename,
+        broadcaster: "YouTube",
+        ...context.mkvMetadata,
+        ...containerMeta,
+      };
       const mux = await mergeVideoAudio(
         video,
         audio,
@@ -165,7 +169,12 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
         fs.unlink(`${video}.resume.json`).catch(() => {}),
         fs.unlink(`${audio}.resume.json`).catch(() => {}),
       ]);
-      return { path: output, extension };
+      return {
+        path: output,
+        extension,
+        ...(resolved.subtitleTracks.length > 0 ? { subtitleTracks: resolved.subtitleTracks } : {}),
+        ...(containerMeta ? { metadataPatch: containerMeta } : {}),
+      };
     } finally {
       slot.release();
     }

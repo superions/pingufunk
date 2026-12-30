@@ -92,6 +92,9 @@ export interface CatalogueDownloadMetadata {
   urlSubtitle: string | null;
   channel: string;
   broadcastAt: number;
+  topic?: string;
+  title?: string;
+  description?: string;
 }
 
 export interface CatalogueStore {

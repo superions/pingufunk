@@ -262,6 +262,50 @@ export function GeneralSettingsCards({
               />
             </label>
           </div>
+          <div className="grid grid-cols-2 gap-4">
+            <label
+              htmlFor="download-embed-cover-art"
+              aria-label="Cover-Art in MKV einbetten"
+              className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+            >
+              <span>
+                <span className="block text-sm font-medium">Cover-Art einbetten</span>
+                <span className="block text-xs text-muted-foreground mt-1">
+                  Lädt verfügbare Sender-/YouTube-Vorschaubilder SSRF-geprüft (max. 5 MiB) und
+                  bettet sie als MKV-Anhang ein.
+                </span>
+              </span>
+              <input
+                id="download-embed-cover-art"
+                type="checkbox"
+                checked={getFieldValue("download.embedCoverArt") === "true"}
+                onChange={(e) => setFieldValue("download.embedCoverArt", String(e.target.checked))}
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
+            </label>
+            <label
+              htmlFor="download-write-nfo"
+              aria-label="Kodi-/Jellyfin-/Plex-NFO-Sidecar schreiben"
+              className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+            >
+              <span>
+                <span className="block text-sm font-medium">
+                  Sidecar-<code>.nfo</code> schreiben
+                </span>
+                <span className="block text-xs text-muted-foreground mt-1">
+                  Erzeugt eine Kodi-/Jellyfin-/Plex-kompatible <code>.nfo</code>-Metadatendatei und
+                  verschiebt sie atomar neben die Videodatei.
+                </span>
+              </span>
+              <input
+                id="download-write-nfo"
+                type="checkbox"
+                checked={getFieldValue("download.writeNfo") === "true"}
+                onChange={(e) => setFieldValue("download.writeNfo", String(e.target.checked))}
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
+            </label>
+          </div>
 
           <div className="space-y-2">
             <div className="grid grid-cols-3 gap-4">
@@ -379,6 +423,8 @@ export function GeneralSettingsCards({
                 "download.includeOriginalAudio",
                 "download.preferSurroundAudio",
                 "download.includeAdditionalAudioTracks",
+                "download.embedCoverArt",
+                "download.writeNfo",
                 ...parallelKeys,
                 "download.categories",
                 "download.autoRetryMaxAttempts",

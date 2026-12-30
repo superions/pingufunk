@@ -235,15 +235,19 @@ export async function convertMp4ToMkv(
   });
 }
 
-/** Losslessly mux staged SRT subtitle tracks into an existing MKV container while preserving tags. */
+/** Losslessly mux staged SRT subtitle tracks (or chapters/cover/tags) into an existing MKV container. */
 export async function muxSubtitlesIntoMkv(
   inputMkvPath: string,
   outputMkvPath: string,
   subtitles: StagedSubtitleTrack[],
   signal?: AbortSignal,
-  mkvMetadata?: MkvContainerMetadata
+  mkvMetadata?: MkvContainerMetadata,
+  existingSubtitleCount = 0
 ): Promise<ConversionResult> {
-  if (subtitles.length === 0) return { success: true, outputPath: inputMkvPath };
+  const hasAttachments = Boolean(mkvMetadata?.coverArtPath || mkvMetadata?.chaptersFilePath);
+  if (subtitles.length === 0 && !hasAttachments) {
+    return { success: true, outputPath: inputMkvPath };
+  }
   const ffmpegExists = await ensureFfmpegExists();
   if (!ffmpegExists) {
     return { success: false, error: "FFmpeg not available" };
@@ -254,7 +258,13 @@ export async function muxSubtitlesIntoMkv(
       return;
     }
     const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
-    const args = buildMuxSubtitlesIntoMkvArgs(inputMkvPath, outputMkvPath, subtitles, mkvMetadata);
+    const args = buildMuxSubtitlesIntoMkvArgs(
+      inputMkvPath,
+      outputMkvPath,
+      subtitles,
+      mkvMetadata,
+      existingSubtitleCount
+    );
     const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,

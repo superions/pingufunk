@@ -231,9 +231,16 @@ export async function findPgDownloadMetadataByVideoUrl(
   if (!bare) return null;
   // Match the partial md5() expression B-trees first, then verify exact URL equality against collisions.
   const rows = await prisma.$queryRaw<
-    Array<{ urlSubtitle: string; channel: string; broadcastAt: number }>
+    Array<{
+      urlSubtitle: string;
+      channel: string;
+      broadcastAt: number;
+      topic: string;
+      title: string;
+      description: string;
+    }>
   >(Prisma.sql`
-    SELECT "urlSubtitle", "channel", "broadcastAt"
+    SELECT "urlSubtitle", "channel", "broadcastAt", "topic", "title", "description"
     FROM "CatalogueItem"
     WHERE ("urlVideoHd" <> '' AND md5("urlVideoHd") = md5(${bare}) AND "urlVideoHd" = ${bare})
        OR ("urlVideo" <> '' AND md5("urlVideo") = md5(${bare}) AND "urlVideo" = ${bare})
@@ -247,5 +254,8 @@ export async function findPgDownloadMetadataByVideoUrl(
     urlSubtitle: preferred.urlSubtitle.trim() ? preferred.urlSubtitle.trim() : null,
     channel: preferred.channel.trim(),
     broadcastAt: Number.isFinite(Number(preferred.broadcastAt)) ? Number(preferred.broadcastAt) : 0,
+    ...(preferred.topic.trim() ? { topic: preferred.topic.trim() } : {}),
+    ...(preferred.title.trim() ? { title: preferred.title.trim() } : {}),
+    ...(preferred.description.trim() ? { description: preferred.description.trim() } : {}),
   };
 }

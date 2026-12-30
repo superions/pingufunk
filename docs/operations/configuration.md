@@ -110,13 +110,13 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 53 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 55 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 53 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 55 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
-### Downloads, Medienverarbeitung & Bandbreite (22 Keys)
+### Downloads, Medienverarbeitung & Bandbreite (24 Keys)
 
 | Setting-Key                             | Typ / Bereich                                  | Default      | Beschreibung                                                                                                             |
 | --------------------------------------- | ---------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
@@ -127,6 +127,8 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `download.includeOriginalAudio`         | Boolean                                        | `false`      | Zweite verifizierte Originaltonspur im MKV behalten (ARD/ZDF/ARTE/SRF/ORF)                                               |
 | `download.preferSurroundAudio`          | Boolean                                        | `false`      | Opt-in: bevorzugt 5.1-Surround-Tonspuren (`CHANNELS="6"`, DD5.1/DDP5.1) gegenüber Stereo in HLS-Manifesten               |
 | `download.includeAdditionalAudioTracks` | Boolean                                        | `false`      | Opt-in: muxt optionale Zusatz-Tonspuren (>2 Spuren, z. B. AD mit `visual_impaired`-Disposition & Klare Sprache) ins MKV  |
+| `download.embedCoverArt`                | Boolean                                        | `false`      | Opt-in: bettet verfügbare Sender-/YouTube-Cover-Bilder SSRF-geprüft (max. 5 MiB, Bild-MIME-Prüfung) als MKV-Anhang ein   |
+| `download.writeNfo`                     | Boolean                                        | `false`      | Opt-in: schreibt eine Kodi-/Jellyfin-/Plex-kompatible Sidecar-`.nfo`-Datei und verschiebt sie atomar mit der Videodatei  |
 | `download.parallel.mp4`                 | Ganzzahl `1..16`                               | `4`          | Parallele Download-Slots in der MP4-Lane                                                                                 |
 | `download.parallel.hls`                 | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der HLS-Lane                                                                                 |
 | `download.parallel.youtube`             | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der YouTube-Lane                                                                             |

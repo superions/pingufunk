@@ -11,6 +11,7 @@ import {
   type YoutubeSelection,
   type YoutubeVideoCodec,
 } from "@/lib/youtube-source";
+import type { MkvContainerMetadata } from "@/types/provider";
 import type { SourceSubtitleTrack } from "../types";
 
 export class YoutubeResolutionError extends Error {
@@ -41,6 +42,11 @@ const subtitleEntry = z.object({
   url: z.string().max(16384).optional(),
   name: z.string().max(120).optional(),
 });
+const chapterEntry = z.object({
+  start_time: z.number().finite().nonnegative(),
+  end_time: z.number().finite().positive(),
+  title: z.string().max(240).optional(),
+});
 const metadata = z.object({
   id: youtubeVideoId,
   channel_id: youtubeChannelId,
@@ -49,6 +55,12 @@ const metadata = z.object({
   live_status: z.string().max(40).optional(),
   age_limit: z.number().int().nonnegative().optional(),
   availability: z.string().max(40).optional(),
+  upload_date: z.string().max(16).nullish(),
+  description: z.string().max(8000).nullish(),
+  channel: z.string().max(240).nullish(),
+  uploader: z.string().max(240).nullish(),
+  thumbnail: z.string().max(2048).nullish(),
+  chapters: z.array(chapterEntry).max(200).nullish(),
   formats: z.array(format).min(1).max(1000),
   // Strictly editorial `subtitles` only — `automatic_captions` are intentionally never read.
   subtitles: z.record(z.string().max(35), z.array(subtitleEntry)).optional(),
@@ -194,6 +206,7 @@ export async function resolveYoutubeMedia(
   selections?: YoutubeSelection[];
   originalVersion: boolean;
   subtitleTracks: SourceSubtitleTrack[];
+  containerMeta?: Partial<MkvContainerMetadata>;
   videoUrl: string;
   audioUrl: string;
   size: number;
@@ -339,11 +352,39 @@ export async function resolveYoutubeMedia(
       }
     }
     signal.throwIfAborted();
+    const uploadDate =
+      typeof raw.upload_date === "string" && /^\d{8}$/.test(raw.upload_date)
+        ? `${raw.upload_date.slice(0, 4)}-${raw.upload_date.slice(4, 6)}-${raw.upload_date.slice(6, 8)}`
+        : undefined;
+    const ytChannel = raw.channel?.trim() || raw.uploader?.trim() || undefined;
+    const ytDescription = raw.description?.trim() || undefined;
+    const ytThumbnail =
+      raw.thumbnail && /^https:\/\//i.test(raw.thumbnail) && !/\s/.test(raw.thumbnail)
+        ? raw.thumbnail
+        : undefined;
+    const ytChapters = raw.chapters
+      ?.filter((ch) => ch.end_time > ch.start_time && ch.title?.trim())
+      .map((ch) => ({
+        startMs: Math.round(ch.start_time * 1000),
+        endMs: Math.round(ch.end_time * 1000),
+        title: ch.title!.trim(),
+      }));
+    const containerMeta =
+      uploadDate || ytChannel || ytDescription || ytThumbnail || ytChapters?.length
+        ? {
+            ...(uploadDate ? { date: uploadDate } : {}),
+            ...(ytChannel ? { broadcaster: ytChannel } : {}),
+            ...(ytDescription ? { description: ytDescription } : {}),
+            ...(ytThumbnail ? { thumbnailUrl: ytThumbnail } : {}),
+            ...(ytChapters?.length ? { chapters: ytChapters } : {}),
+          }
+        : undefined;
     return {
       selection,
       ...(expected ? {} : { selections }),
       originalVersion,
       subtitleTracks,
+      ...(containerMeta ? { containerMeta } : {}),
       videoUrl,
       audioUrl,
       size: (video.filesize ?? 0) + (audio.filesize ?? 0),

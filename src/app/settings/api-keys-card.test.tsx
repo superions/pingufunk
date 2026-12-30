@@ -10,6 +10,8 @@ const BASE_SETTINGS = {
   "download.includeOriginalAudio": "false",
   "download.preferSurroundAudio": "false",
   "download.includeAdditionalAudioTracks": "false",
+  "download.embedCoverArt": "false",
+  "download.writeNfo": "false",
   "download.parallel.mp4": "4",
   "download.parallel.hls": "1",
   "download.parallel.youtube": "1",

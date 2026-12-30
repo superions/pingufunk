@@ -1414,6 +1414,8 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         urlSubtitle: "https://cdn.example.invalid/sub-newer.vtt",
         channel: "BR",
         broadcastAt: 1_760_300_400,
+        topic: "LookupTest",
+        title: "Mit Untertitel Neuer",
       });
 
       if (backend === "postgresql") {

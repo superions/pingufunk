@@ -18,11 +18,13 @@ import {
   readLanguagePolicy,
   type LanguagePolicy,
 } from "@/lib/language-policy";
+import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/stream-url";
 import { getSetting, isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/lib/download-failure";
 import { getHlsSlotLimitKbps, registerActiveTransferSlot } from "@/lib/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
+import type { SourceSubtitleTrack } from "@/types/source-media";
 import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream, type HlsAdditionalAudioTrack } from "./hls-downloader";
 
@@ -204,6 +206,8 @@ interface PlaylistPreflightSummary {
   muxedSingleStream: boolean;
   /** Audio tracks extracted from the primary master manifest (empty for media/muxed playlists). */
   masterAudioTracks: HlsMediaTrack[];
+  /** Subtitle tracks extracted from the primary master manifest (`#EXT-X-MEDIA:TYPE=SUBTITLES`). */
+  masterSubtitleTracks: SourceSubtitleTrack[];
 }
 
 /**
@@ -220,6 +224,7 @@ export async function validateHlsPlaylistTargets(
   let primaryInspected = false;
   let primaryIsMuxed = false;
   let masterAudioTracks: HlsMediaTrack[] = [];
+  let masterSubtitleTracks: SourceSubtitleTrack[] = [];
 
   const assertHostOnce = async (uri: string): Promise<void> => {
     let originKey: string;
@@ -276,6 +281,18 @@ export async function validateHlsPlaylistTargets(
         try {
           const parsed = parseHlsMasterManifest(fetched.text, fetched.finalUrl);
           masterAudioTracks = parsed.audioTracks;
+          masterSubtitleTracks = parsed.subtitleTracks
+            .filter((track): track is HlsMediaTrack & { uri: string } => Boolean(track.uri))
+            .map((track) => ({
+              url: track.uri,
+              language: normalizeLanguageIso639_2(track.language ?? "") ?? "deu",
+              format: /\.m3u8$/i.test(new URL(track.uri).pathname)
+                ? ("hls" as const)
+                : ("vtt" as const),
+              ...(track.describesMusicAndSound ? { hearingImpaired: true } : {}),
+              ...(track.forced ? { forced: true } : {}),
+              ...(track.name ? { label: track.name } : {}),
+            }));
           primaryIsMuxed = !parsed.audioTracks.some((track) => Boolean(track.uri));
         } catch {
           primaryIsMuxed = false;
@@ -300,6 +317,7 @@ export async function validateHlsPlaylistTargets(
   return {
     muxedSingleStream: primaryInspected && primaryIsMuxed,
     masterAudioTracks,
+    masterSubtitleTracks,
   };
 }
 
@@ -435,7 +453,21 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
         }
       );
       if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
-      return { path: result.outputPath || outputPath, extension };
+      const freshSubtitles: SourceSubtitleTrack[] = [];
+      const seenSubUrls = new Set<string>();
+      for (const track of [
+        ...(resolvedStream?.subtitleTracks ?? []),
+        ...preflight.masterSubtitleTracks,
+      ]) {
+        if (!track.url || seenSubUrls.has(track.url)) continue;
+        seenSubUrls.add(track.url);
+        freshSubtitles.push(track);
+      }
+      return {
+        path: result.outputPath || outputPath,
+        extension,
+        ...(freshSubtitles.length > 0 ? { subtitleTracks: freshSubtitles } : {}),
+      };
     } finally {
       slot.release();
     }
