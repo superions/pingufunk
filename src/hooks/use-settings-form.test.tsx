@@ -185,6 +185,44 @@ describe("useSettingsForm & Settings UX (P3.2)", () => {
     });
   });
 
+  it("renders, validates, and saves integration.sonarr.inventoryMaxMiB inside ArrIntegrationCard (R2.4a)", async () => {
+    const updateSettings = vi.fn(async () => undefined);
+    function Harness() {
+      const settings = makeBaseSettings({
+        "integration.sonarr.enabled": "true",
+        "integration.sonarr.url": "http://sonarr.local:8989",
+        "integration.sonarr.inventoryMaxMiB": "16",
+      });
+      const form = useSettingsForm({ settings, updateSettings });
+      return <ArrIntegrationCard target="sonarr" form={form} credentialStatus="present" />;
+    }
+
+    render(<Harness />);
+    const maxMibInput = screen.getByLabelText(/Maximales Sonarr-Inventar/i) as HTMLInputElement;
+    expect(maxMibInput.value).toBe("16");
+
+    const saveBtn = screen.getByRole("button", {
+      name: /Sonarr-Einstellungen speichern/i,
+    }) as HTMLButtonElement;
+
+    // Out-of-bounds value (>64 MiB) disables save button and marks field invalid.
+    fireEvent.change(maxMibInput, { target: { value: "128" } });
+    expect(maxMibInput.getAttribute("aria-invalid")).toBe("true");
+    expect(saveBtn.disabled).toBe(true);
+
+    // Valid value (32 MiB) enables save and persists integration.sonarr.inventoryMaxMiB.
+    fireEvent.change(maxMibInput, { target: { value: "32" } });
+    expect(maxMibInput.getAttribute("aria-invalid")).toBe("false");
+    expect(saveBtn.disabled).toBe(false);
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({
+        "integration.sonarr.inventoryMaxMiB": "32",
+      });
+    });
+  });
+
   it("renders SettingsSaveBanner with proper ARIA role and dismiss action", () => {
     const onDismiss = vi.fn();
     render(

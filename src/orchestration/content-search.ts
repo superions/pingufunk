@@ -49,6 +49,7 @@ export async function searchCacheContext(): Promise<string> {
     "integration.sonarr.enabled",
     "integration.sonarr.url",
     "integration.sonarr.windowDays",
+    "integration.sonarr.inventoryMaxMiB",
     "matching.sonarr.tolerancePercent",
     "api.sonarr.key",
     "integration.radarr.enabled",

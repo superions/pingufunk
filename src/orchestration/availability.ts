@@ -36,6 +36,9 @@ import {
 
 export type { MatchBlockReason, MovieMatchBlockReason };
 
+/** Bounded parallelism for deduplicated catalogue lookups (avoids serial query storms & PG pool saturation). */
+const CATALOGUE_AVAILABILITY_CONCURRENCY = 6;
+
 export interface WantedSeriesAvailability {
   kind: "series";
   tvdbId: number;
@@ -81,9 +84,46 @@ export interface InventoryAvailabilityResponse {
     wantedMovieCount: number;
     availableSeriesCount: number;
     availableMovieCount: number;
+    adOrOvOnlyCount: number;
+    matchBlockedSeriesCount: number;
+    matchBlockedMovieCount: number;
+    matchBlockedCount: number;
     expiringSoonCount: number;
     catalogueItemCount: number;
   };
+}
+
+function isAvailableStatus(status: SeriesAvailabilityStatus): boolean {
+  return status === "available" || status === "ad_or_ov_only";
+}
+
+async function batchLookupCatalogueTerms(
+  store: CatalogueStore,
+  requests: ReadonlyMap<string, { query: string; limit: number }>
+): Promise<Map<string, ApiResultItem[]>> {
+  const results = new Map<string, ApiResultItem[]>();
+  const entries = [...requests.entries()];
+  if (entries.length === 0) return results;
+
+  let cursor = 0;
+  const workerCount = Math.min(CATALOGUE_AVAILABILITY_CONCURRENCY, entries.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= entries.length) return;
+        const [key, req] = entries[index];
+        const rows = await store.search({
+          queries: [{ fields: ["topic", "title"], query: req.query }],
+          limit: req.limit,
+          sortBy: "broadcastAt",
+          sortOrder: "desc",
+        });
+        results.set(key, rows.map(catalogueEntryToApiItem));
+      }
+    })
+  );
+  return results;
 }
 
 /**
@@ -93,7 +133,7 @@ export interface InventoryAvailabilityResponse {
 export async function computeInventoryAvailability(options?: {
   store?: CatalogueStore;
   type?: "all" | "series" | "movies";
-  availability?: "all" | "available" | "not_found";
+  availability?: "all" | "available" | "match_blocked" | "not_found";
   expiringWithinDays?: number;
   now?: Date;
 }): Promise<InventoryAvailabilityResponse> {
@@ -172,9 +212,19 @@ export async function computeInventoryAvailability(options?: {
     sonarrTolerance
   );
 
-  const seriesCandidates = new Map<number, ApiResultItem[]>();
-  const movieCandidates = new Map<number, ApiResultItem[]>();
-  const allUrls: string[] = [];
+  // Deduplicate catalogue search terms across all series and movies before issuing bounded parallel lookups.
+  const seriesTermsById = new Map<number, string[]>();
+  const movieTermsById = new Map<number, string[]>();
+  const uniqueTermRequests = new Map<string, { query: string; limit: number }>();
+
+  const registerTerm = (term: string, limit: number): string => {
+    const key = term.normalize("NFC").trim().toLocaleLowerCase("de-DE");
+    const existing = uniqueTermRequests.get(key);
+    if (!existing || existing.limit < limit) {
+      uniqueTermRequests.set(key, { query: term, limit });
+    }
+    return key;
+  };
 
   for (const [tvdbId, group] of seriesGroups) {
     const extraAliases = batchedContext.extraAliasesBySeries.get(tvdbId) ?? [];
@@ -185,17 +235,40 @@ export async function computeInventoryAvailability(options?: {
       extraAliases,
       ruleTopics
     );
-    const items: ApiResultItem[] = [];
+    seriesTermsById.set(tvdbId, terms);
     if (catalogueStatus.itemCount > 0) {
-      for (const term of terms) {
-        const entries = await store.search({
-          queries: [{ fields: ["topic", "title"], query: term }],
-          limit: 30,
-          sortBy: "broadcastAt",
-          sortOrder: "desc",
-        });
-        for (const entry of entries) items.push(catalogueEntryToApiItem(entry));
-      }
+      for (const term of terms) registerTerm(term, 30);
+    }
+  }
+
+  for (const movie of wantedMovies) {
+    const terms = buildMovieAvailabilitySearchTerms(
+      movie.title,
+      movie.originalTitle,
+      movie.aliases
+    );
+    movieTermsById.set(movie.tmdbId, terms);
+    if (catalogueStatus.itemCount > 0) {
+      for (const term of terms) registerTerm(term, 20);
+    }
+  }
+
+  const catalogueResultsByTerm =
+    catalogueStatus.itemCount > 0
+      ? await batchLookupCatalogueTerms(store, uniqueTermRequests)
+      : new Map<string, ApiResultItem[]>();
+
+  const seriesCandidates = new Map<number, ApiResultItem[]>();
+  const movieCandidates = new Map<number, ApiResultItem[]>();
+  const allUrls: string[] = [];
+
+  for (const [tvdbId] of seriesGroups) {
+    const terms = seriesTermsById.get(tvdbId) ?? [];
+    const items: ApiResultItem[] = [];
+    for (const term of terms) {
+      const key = term.normalize("NFC").trim().toLocaleLowerCase("de-DE");
+      const matched = catalogueResultsByTerm.get(key);
+      if (matched) items.push(...matched);
     }
     const normTerms = terms.map(normalizeCatalogueText).filter(Boolean);
     for (const yt of youtubeItems) {
@@ -215,22 +288,12 @@ export async function computeInventoryAvailability(options?: {
   }
 
   for (const movie of wantedMovies) {
-    const terms = buildMovieAvailabilitySearchTerms(
-      movie.title,
-      movie.originalTitle,
-      movie.aliases
-    );
+    const terms = movieTermsById.get(movie.tmdbId) ?? [];
     const items: ApiResultItem[] = [];
-    if (catalogueStatus.itemCount > 0) {
-      for (const term of terms) {
-        const entries = await store.search({
-          queries: [{ fields: ["topic", "title"], query: term }],
-          limit: 20,
-          sortBy: "broadcastAt",
-          sortOrder: "desc",
-        });
-        for (const entry of entries) items.push(catalogueEntryToApiItem(entry));
-      }
+    for (const term of terms) {
+      const key = term.normalize("NFC").trim().toLocaleLowerCase("de-DE");
+      const matched = catalogueResultsByTerm.get(key);
+      if (matched) items.push(...matched);
     }
     const normTerms = terms.map(normalizeCatalogueText).filter(Boolean);
     for (const yt of youtubeItems) {
@@ -324,7 +387,8 @@ export async function computeInventoryAvailability(options?: {
       return false;
     }
     if (availFilter === "all") return true;
-    if (availFilter === "available") return status === "available" || status === "ad_or_ov_only";
+    if (availFilter === "available") return isAvailableStatus(status);
+    if (availFilter === "match_blocked") return status === "match_blocked";
     return status === "not_found";
   };
 
@@ -346,14 +410,24 @@ export async function computeInventoryAvailability(options?: {
   const expiringSoonCount =
     allSeriesResults.filter(
       (s) =>
-        (s.status === "available" || s.status === "ad_or_ov_only") &&
+        isAvailableStatus(s.status) &&
         isWithinDays(s.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
     ).length +
     allMovieResults.filter(
       (m) =>
-        (m.status === "available" || m.status === "ad_or_ov_only") &&
+        isAvailableStatus(m.status) &&
         isWithinDays(m.earliestAvailableUntil, nowMs, EXPIRING_SOON_DAYS)
     ).length;
+
+  const availableSeriesCount = allSeriesResults.filter((s) => isAvailableStatus(s.status)).length;
+  const availableMovieCount = allMovieResults.filter((m) => isAvailableStatus(m.status)).length;
+  const adOrOvOnlyCount =
+    allSeriesResults.filter((s) => s.status === "ad_or_ov_only").length +
+    allMovieResults.filter((m) => m.status === "ad_or_ov_only").length;
+  const matchBlockedSeriesCount = allSeriesResults.filter(
+    (s) => s.status === "match_blocked"
+  ).length;
+  const matchBlockedMovieCount = allMovieResults.filter((m) => m.status === "match_blocked").length;
 
   return {
     series: sortByExpiryAsc(
@@ -366,8 +440,12 @@ export async function computeInventoryAvailability(options?: {
       wantedSeriesCount: allSeriesResults.length,
       wantedEpisodeCount: wantedEpisodes.length,
       wantedMovieCount: allMovieResults.length,
-      availableSeriesCount: allSeriesResults.filter((s) => s.status === "available").length,
-      availableMovieCount: allMovieResults.filter((m) => m.status === "available").length,
+      availableSeriesCount,
+      availableMovieCount,
+      adOrOvOnlyCount,
+      matchBlockedSeriesCount,
+      matchBlockedMovieCount,
+      matchBlockedCount: matchBlockedSeriesCount + matchBlockedMovieCount,
       expiringSoonCount,
       catalogueItemCount: catalogueStatus.itemCount,
     },

@@ -10,6 +10,7 @@ import {
   type CanonicalMatchingStrategy,
 } from "@/matching/ruleset-eval";
 import type { RulesetDraft } from "@/lib/ruleset-draft";
+import type { InventoryTargetSeries, InventoryTargetsResponse } from "@/inventory/types";
 import { RulesetDryRunPreview, RulesetJsonHelp, type DryRunResponse } from "./ruleset-json-help";
 
 export interface RulesetRecord {
@@ -73,7 +74,29 @@ export function RulesetEditorDialog({
   const [testing, setTesting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState<DryRunResponse | null>(null);
+  const [seriesTargets, setSeriesTargets] = useState<InventoryTargetSeries[]>([]);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  // Load lightweight Sonarr target list only when creating a manual ruleset from scratch
+  // (0 catalogue queries via ?mode=targets; never fires when opened with a pre-filled draft/edit).
+  useEffect(() => {
+    if (!open || initial || draft) {
+      setSeriesTargets([]);
+      return;
+    }
+    let active = true;
+    apiFetch<InventoryTargetsResponse>("/api/inventory?mode=targets&type=series")
+      .then((data) => {
+        if (!active || !data) return;
+        setSeriesTargets(Array.isArray(data.series) ? data.series : []);
+      })
+      .catch(() => {
+        /* Optional Arr quick-pick; manual entry always works. */
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, initial, draft]);
 
   // Draft pre-fills create mode only (initial === null); never attaches an id or auto-saves.
   useEffect(() => {
@@ -237,6 +260,33 @@ export function RulesetEditorDialog({
       </div>
 
       <form onSubmit={(event) => void handleSave(event)} className="p-6 space-y-4">
+        {!initial && !draft && seriesTargets.length > 0 && (
+          <div className="space-y-1">
+            <label htmlFor="rs-inventory-select" className="text-sm font-medium">
+              Aus Sonarr-Bestand übernehmen (optional)
+            </label>
+            <select
+              id="rs-inventory-select"
+              className="block w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+              defaultValue=""
+              onChange={(event) => {
+                const selectedId = Number.parseInt(event.target.value, 10);
+                const found = seriesTargets.find((item) => item.tvdbId === selectedId);
+                if (!found) return;
+                setTvdbId(String(found.tvdbId));
+                setShowName(found.title);
+                if (!topic.trim()) setTopic(found.title);
+              }}
+            >
+              <option value="">– Serie aus Arr-Bestand wählen –</option>
+              {seriesTargets.map((item) => (
+                <option key={item.tvdbId} value={item.tvdbId}>
+                  {item.title} (TVDB {item.tvdbId})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1">
             <label htmlFor="rs-topic" className="text-sm font-medium">

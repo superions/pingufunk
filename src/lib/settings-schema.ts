@@ -112,6 +112,13 @@ export const SETTING_DEFINITIONS = {
   "integration.sonarr.enabled": bool(false, METADATA_AND_SEARCH),
   "integration.sonarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.sonarr.windowDays": integer(14, 1, 90, "days", METADATA_AND_SEARCH),
+  "integration.sonarr.inventoryMaxMiB": integer(
+    16,
+    1,
+    MAX_PROVIDER_RESPONSE_BYTES / (1024 * 1024),
+    "MiB",
+    METADATA_AND_SEARCH
+  ),
   "integration.radarr.enabled": bool(false, METADATA_AND_SEARCH),
   "integration.radarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.radarr.inventoryMaxMiB": integer(

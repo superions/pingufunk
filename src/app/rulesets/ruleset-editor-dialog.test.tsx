@@ -153,4 +153,30 @@ describe("RulesetEditorDialog", () => {
       HTMLDialogElement.prototype.close = originalClose;
     }
   });
+
+  it("loads lightweight /api/inventory?mode=targets&type=series in manual create mode without full availability lookup (R2.4a)", async () => {
+    apiFetchMock.mockResolvedValueOnce({
+      mode: "targets",
+      series: [{ tvdbId: 83214, title: "Tatort", monitored: true }],
+      movies: [],
+    });
+
+    render(
+      <RulesetEditorDialog
+        open
+        initial={null}
+        draft={null}
+        onClose={vi.fn()}
+        onSaved={vi.fn(async () => {})}
+      />
+    );
+
+    const selector = await screen.findByLabelText(/Aus Sonarr-Bestand übernehmen/i);
+    expect(apiFetchMock).toHaveBeenCalledWith("/api/inventory?mode=targets&type=series");
+
+    fireEvent.change(selector, { target: { value: "83214" } });
+    expect((screen.getByLabelText("TVDB-ID") as HTMLInputElement).value).toBe("83214");
+    expect((screen.getByLabelText("Show-Name") as HTMLInputElement).value).toBe("Tatort");
+    expect((screen.getByLabelText("Mediathek-Topic") as HTMLInputElement).value).toBe("Tatort");
+  });
 });

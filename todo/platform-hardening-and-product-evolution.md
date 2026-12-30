@@ -387,7 +387,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/metadata/tmdb/{series,movies,search}.test.ts`, neue `src/metadata/{tvdb,category}.test.ts`): 55-Staffel-TMDB-Serie läuft in `<= 4` Requests inkl. Season 0; TVDB v4 liest `deu` aus `/translations/deu` & speichert `absoluteNumber`; englischer TVDB-Stand blockiert TMDB-`de-DE`-Ergänzung nicht; TMDB-Film füllt `aliasesJson`; fehlender TMDB-Key vergiftet `TopicCategory` nicht dauerhaft.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite metadata.unit --suite inventory.sqlite --suite database.sqlite --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R2.4a — Arr-Inventory-Skalierung, Delta-Upsert, leichtgewichtige Ziel-API & Availability-Performance**
+- [x] **R2.4a — Arr-Inventory-Skalierung, Delta-Upsert, leichtgewichtige Ziel-API & Availability-Performance**
   - **Abhängigkeit:** `R1.1`, `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/inventory/{sonarr-provider,radarr-provider,sync,store}.ts` (`store.ts` 461 LOC & `sync.ts` 415 LOC modular schneiden),

@@ -290,9 +290,12 @@ export default function ShowsPage() {
             <p className="text-xs text-muted-foreground">
               Abgeleitet aus Read-Only Arr-Snapshot ({inventory.summary.wantedSeriesCount} Serien /{" "}
               {inventory.summary.wantedEpisodeCount} fehlende Episoden,{" "}
-              {inventory.summary.wantedMovieCount} fehlende Filme) × lokalem Katalog (
-              {inventory.summary.catalogueItemCount.toLocaleString("de-DE")} Einträge) ×
-              SourceEnrichment. Sonarr und Radarr bleiben alleinige Besitz-Quelle.
+              {inventory.summary.wantedMovieCount} fehlende Filme
+              {(inventory.summary.matchBlockedCount ?? 0) > 0
+                ? `, ${inventory.summary.matchBlockedCount} Match blockiert`
+                : ""}
+              ) × lokalem Katalog ({inventory.summary.catalogueItemCount.toLocaleString("de-DE")}{" "}
+              Einträge) × SourceEnrichment. Sonarr und Radarr bleiben alleinige Besitz-Quelle.
             </p>
           )}
 

@@ -1330,7 +1330,37 @@ for (const provider of selectedTestBackends()) {
         earliestAvailableUntil: null,
       });
       expect(movieAvailAll.summary.availableMovieCount).toBe(1);
+      expect(movieAvailAll.summary.matchBlockedMovieCount).toBe(3);
+      expect(movieAvailAll.summary.matchBlockedCount).toBe(3);
       expect(movieAvailAll.summary.expiringSoonCount).toBe(0);
+
+      const movieBlockedOnly = await computeInventoryAvailability({
+        store: movieParityStore,
+        type: "movies",
+        availability: "match_blocked",
+        now,
+      });
+      expect(movieBlockedOnly.movies.map((m) => m.tmdbId).sort((a, b) => a - b)).toEqual([
+        7001, 7002, 7003,
+      ]);
+
+      // R2.4a: GET /api/inventory?mode=targets returns IDs & titles directly with 0 catalogue queries.
+      const targetsRes = await getInventoryRoute(
+        new NextRequest("http://localhost/api/inventory?mode=targets")
+      );
+      expect(targetsRes.status).toBe(200);
+      const targetsBody = (await targetsRes.json()) as {
+        mode: string;
+        series: Array<{ tvdbId: number; title: string }>;
+        movies: Array<{ tmdbId: number; title: string }>;
+      };
+      expect(targetsBody.mode).toBe("targets");
+      expect(targetsBody.series.map((s) => s.tvdbId)).toContain(9001);
+      expect(targetsBody.movies.map((m) => m.tmdbId)).toContain(555);
+      expect(
+        (await getInventoryRoute(new NextRequest("http://localhost/api/inventory?mode=invalid")))
+          .status
+      ).toBe(400);
 
       const movieAvailOnly = await computeInventoryAvailability({
         store: movieParityStore,
@@ -1393,7 +1423,168 @@ for (const provider of selectedTestBackends()) {
         firstSeriesRow.syncedAt.getTime()
       );
 
-      // Single episode change (hasFile: false -> true) immediately forces full snapshot replacement.
+      // R2.4a: Per-series delta upsert writes ONLY the changed series while leaving unchanged rows untouched.
+      const { replaceRadarrSnapshot } = await import("../../src/inventory/store");
+      await replaceSonarrSnapshot(
+        [
+          {
+            series: { sonarrId: 11, tvdbId: 9011, title: "Ändert Serie", monitored: true },
+            episodes: [
+              {
+                sonarrId: 901101,
+                seriesId: 11,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Folge Eins",
+                aired: new Date("2026-01-10T19:15:00Z"),
+                airedDay: "2026-01-10",
+                expectedRuntimeSeconds: 45 * 60,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+          {
+            series: { sonarrId: 12, tvdbId: 9012, title: "Unveränderte Serie", monitored: true },
+            episodes: [
+              {
+                sonarrId: 901201,
+                seriesId: 12,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Bleibt gleich",
+                aired: new Date("2026-01-12T19:15:00Z"),
+                airedDay: "2026-01-12",
+                expectedRuntimeSeconds: 45 * 60,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ],
+        new Date("2026-02-01T10:00:00Z"),
+        { retainTvdbIds: [9001] }
+      );
+      const unchangedSeriesBefore = await prisma.arrSeries.findUniqueOrThrow({
+        where: { tvdbId: 9012 },
+      });
+      const deltaSeries = await replaceSonarrSnapshot(
+        [
+          {
+            series: { sonarrId: 11, tvdbId: 9011, title: "Ändert Serie", monitored: true },
+            episodes: [
+              {
+                sonarrId: 901101,
+                seriesId: 11,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Folge Eins",
+                aired: new Date("2026-01-10T19:15:00Z"),
+                airedDay: "2026-01-10",
+                expectedRuntimeSeconds: 45 * 60,
+                monitored: true,
+                hasFile: true,
+              },
+            ],
+          },
+          {
+            series: { sonarrId: 12, tvdbId: 9012, title: "Unveränderte Serie", monitored: true },
+            episodes: [
+              {
+                sonarrId: 901201,
+                seriesId: 12,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Bleibt gleich",
+                aired: new Date("2026-01-12T19:15:00Z"),
+                airedDay: "2026-01-12",
+                expectedRuntimeSeconds: 45 * 60,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ],
+        new Date("2026-02-01T11:00:00Z"),
+        { retainTvdbIds: [9001] }
+      );
+      expect(deltaSeries).toEqual({ written: 1, deleted: 0, unchanged: 1 });
+      const unchangedSeriesAfter = await prisma.arrSeries.findUniqueOrThrow({
+        where: { tvdbId: 9012 },
+      });
+      expect(unchangedSeriesAfter.syncedAt.getTime()).toBe(
+        unchangedSeriesBefore.syncedAt.getTime()
+      );
+      await prisma.arrSeries.deleteMany({ where: { tvdbId: { in: [9011, 9012] } } });
+
+      // Per-movie delta upsert writes only the changed movie.
+      await replaceRadarrSnapshot(
+        [
+          {
+            radarrId: 201,
+            tmdbId: 8001,
+            imdbId: null,
+            title: "Bleibt Film",
+            originalTitle: "Bleibt Film",
+            aliases: [],
+            year: 2024,
+            runtimeMinutes: 90,
+            monitored: true,
+            hasFile: false,
+          },
+          {
+            radarrId: 202,
+            tmdbId: 8002,
+            imdbId: null,
+            title: "Ändert Film",
+            originalTitle: "Ändert Film",
+            aliases: [],
+            year: 2024,
+            runtimeMinutes: 90,
+            monitored: true,
+            hasFile: false,
+          },
+        ],
+        new Date("2026-02-01T10:00:00Z")
+      );
+      const unchangedMovieBefore = await prisma.arrMovie.findUniqueOrThrow({
+        where: { tmdbId: 8001 },
+      });
+      const deltaMovies = await replaceRadarrSnapshot(
+        [
+          {
+            radarrId: 201,
+            tmdbId: 8001,
+            imdbId: null,
+            title: "Bleibt Film",
+            originalTitle: "Bleibt Film",
+            aliases: [],
+            year: 2024,
+            runtimeMinutes: 90,
+            monitored: true,
+            hasFile: false,
+          },
+          {
+            radarrId: 202,
+            tmdbId: 8002,
+            imdbId: null,
+            title: "Ändert Film",
+            originalTitle: "Ändert Film",
+            aliases: [],
+            year: 2024,
+            runtimeMinutes: 90,
+            monitored: true,
+            hasFile: true,
+          },
+        ],
+        new Date("2026-02-01T11:00:00Z")
+      );
+      expect(deltaMovies).toEqual({ written: 1, deleted: 0, unchanged: 1 });
+      expect(
+        (await prisma.arrMovie.findUniqueOrThrow({ where: { tmdbId: 8001 } })).syncedAt.getTime()
+      ).toBe(unchangedMovieBefore.syncedAt.getTime());
+      await prisma.arrMovie.deleteMany({ where: { tmdbId: { in: [8001, 8002] } } });
+
       sonarrEpisodes[0] = { ...sonarrEpisodes[0], hasFile: true };
       await syncArrInventory();
       const updatedEp = await prisma.arrEpisode.findUniqueOrThrow({

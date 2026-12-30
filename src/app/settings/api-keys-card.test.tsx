@@ -34,6 +34,7 @@ const BASE_SETTINGS = {
   "integration.sonarr.enabled": "false",
   "integration.sonarr.url": "",
   "integration.sonarr.windowDays": "14",
+  "integration.sonarr.inventoryMaxMiB": "16",
   "integration.radarr.enabled": "false",
   "integration.radarr.url": "",
   "integration.radarr.inventoryMaxMiB": "10",

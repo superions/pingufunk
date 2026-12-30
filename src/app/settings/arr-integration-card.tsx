@@ -7,7 +7,11 @@ import { Loader2, Save } from "lucide-react";
 import { ConnectionTestButton } from "@/components/shared/connection-test-button";
 import type { useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
-import { SETTING_DEFINITIONS, type WritableSettingKey } from "@/lib/settings-schema";
+import {
+  normalizeSetting,
+  SETTING_DEFINITIONS,
+  type WritableSettingKey,
+} from "@/lib/settings-schema";
 
 const CREDENTIAL_STATUS_LABELS: Record<
   ReturnType<typeof useSettings>["arrCredentials"]["sonarr"],
@@ -18,6 +22,15 @@ const CREDENTIAL_STATUS_LABELS: Record<
   invalid: "ungültige serverseitige Konfiguration",
   unknown: "unbekannt",
 };
+
+interface ArrNumericFieldSpec {
+  key: WritableSettingKey;
+  id: string;
+  label: string;
+  min: number;
+  max: number;
+  help: string;
+}
 
 interface ArrIntegrationCardSpec {
   target: "sonarr" | "radarr";
@@ -30,12 +43,7 @@ interface ArrIntegrationCardSpec {
   urlLabel: string;
   urlHelp: string;
   envVarName: string;
-  numericKey: WritableSettingKey;
-  numericId: string;
-  numericLabel: string;
-  numericMin: number;
-  numericMax: number;
-  numericHelp: string;
+  numericFields: readonly ArrNumericFieldSpec[];
   saveLabel: string;
   saveNote: string;
 }
@@ -53,12 +61,24 @@ const ARR_CARD_SPECS: Record<"sonarr" | "radarr", ArrIntegrationCardSpec> = {
     urlLabel: "Sonarr-Basis-URL",
     urlHelp: "HTTP(S), optional mit Unterpfad. Keine Zugangsdaten oder API-Keys in der URL.",
     envVarName: "PINGUFUNK_SONARR_API_KEY",
-    numericKey: "integration.sonarr.windowDays",
-    numericId: "sonarr-window",
-    numericLabel: "RSS-Aktualitätsfenster (Tage)",
-    numericMin: SETTING_DEFINITIONS["integration.sonarr.windowDays"].min,
-    numericMax: SETTING_DEFINITIONS["integration.sonarr.windowDays"].max,
-    numericHelp: "1–90 Tage; nur überwachte Serien. Snapshots sind zeit- und mengenbegrenzt.",
+    numericFields: [
+      {
+        key: "integration.sonarr.windowDays",
+        id: "sonarr-window",
+        label: "RSS-Aktualitätsfenster (Tage)",
+        min: SETTING_DEFINITIONS["integration.sonarr.windowDays"].min,
+        max: SETTING_DEFINITIONS["integration.sonarr.windowDays"].max,
+        help: "1–90 Tage; nur überwachte Serien. Snapshots sind zeit- und mengenbegrenzt.",
+      },
+      {
+        key: "integration.sonarr.inventoryMaxMiB",
+        id: "sonarr-inventory",
+        label: "Maximales Sonarr-Inventar (MiB)",
+        min: SETTING_DEFINITIONS["integration.sonarr.inventoryMaxMiB"].min,
+        max: SETTING_DEFINITIONS["integration.sonarr.inventoryMaxMiB"].max,
+        help: "1–64 MiB; Produktdefault 16 MiB. Obergrenze für die Serien-API-Antwort großer Bibliotheken.",
+      },
+    ],
     saveLabel: "Sonarr-Einstellungen speichern",
     saveNote: "Speichern führt keine Sonarr-Abfrage aus.",
   },
@@ -74,13 +94,16 @@ const ARR_CARD_SPECS: Record<"sonarr" | "radarr", ArrIntegrationCardSpec> = {
     urlLabel: "Radarr-Basis-URL",
     urlHelp: "HTTP(S), optional mit Unterpfad. Keine Zugangsdaten, API-Keys, Query oder Fragment.",
     envVarName: "PINGUFUNK_RADARR_API_KEY",
-    numericKey: "integration.radarr.inventoryMaxMiB",
-    numericId: "radarr-inventory",
-    numericLabel: "Maximales Radarr-Inventar (MiB)",
-    numericMin: SETTING_DEFINITIONS["integration.radarr.inventoryMaxMiB"].min,
-    numericMax: SETTING_DEFINITIONS["integration.radarr.inventoryMaxMiB"].max,
-    numericHelp:
-      "1–64 MiB; Produktdefault 10 MiB. Obergrenze für die API-Antwort, keine Anzahl von Filmen.",
+    numericFields: [
+      {
+        key: "integration.radarr.inventoryMaxMiB",
+        id: "radarr-inventory",
+        label: "Maximales Radarr-Inventar (MiB)",
+        min: SETTING_DEFINITIONS["integration.radarr.inventoryMaxMiB"].min,
+        max: SETTING_DEFINITIONS["integration.radarr.inventoryMaxMiB"].max,
+        help: "1–64 MiB; Produktdefault 10 MiB. Obergrenze für die API-Antwort, keine Anzahl von Filmen.",
+      },
+    ],
     saveLabel: "Radarr-Einstellungen speichern",
     saveNote: "Speichern führt keine Radarr-Abfrage aus.",
   },
@@ -98,7 +121,12 @@ export function ArrIntegrationCard({
   const spec = ARR_CARD_SPECS[target];
   const { getFieldValue, setFieldValue, handleSave, isSaving, hasUnsavedChanges } = form;
   const formError = target === "sonarr" ? form.sonarrFormError : form.radarrFormError;
-  const dirty = hasUnsavedChanges([spec.enabledKey, spec.urlKey, spec.numericKey]);
+  const managedKeys: WritableSettingKey[] = [
+    spec.enabledKey,
+    spec.urlKey,
+    ...spec.numericFields.map((field) => field.key),
+  ];
+  const dirty = hasUnsavedChanges(managedKeys);
 
   return (
     <Card>
@@ -134,25 +162,38 @@ export function ArrIntegrationCard({
           <code>{`${spec.envVarName}_FILE`}</code> konfigurieren. Status:{" "}
           {CREDENTIAL_STATUS_LABELS[credentialStatus]}. {spec.saveNote}
         </p>
-        <div>
-          <label htmlFor={spec.numericId} className="text-sm font-medium">
-            {spec.numericLabel}
-          </label>
-          <Input
-            id={spec.numericId}
-            type="number"
-            min={spec.numericMin}
-            max={spec.numericMax}
-            step="1"
-            value={getFieldValue(spec.numericKey)}
-            onChange={(event) => setFieldValue(spec.numericKey, event.target.value)}
-            className="mt-1"
-          />
-          <p className="text-xs text-muted-foreground mt-1">{spec.numericHelp}</p>
+        <div
+          className={
+            spec.numericFields.length > 1 ? "grid grid-cols-1 md:grid-cols-2 gap-4" : "space-y-4"
+          }
+        >
+          {spec.numericFields.map((field) => {
+            const value = getFieldValue(field.key);
+            const invalid = normalizeSetting(field.key, value) === null;
+            return (
+              <div key={field.key}>
+                <label htmlFor={field.id} className="text-sm font-medium">
+                  {field.label}
+                </label>
+                <Input
+                  id={field.id}
+                  type="number"
+                  min={field.min}
+                  max={field.max}
+                  step="1"
+                  value={value}
+                  aria-invalid={invalid}
+                  onChange={(event) => setFieldValue(field.key, event.target.value)}
+                  className="mt-1"
+                />
+                <p className="text-xs text-muted-foreground mt-1">{field.help}</p>
+              </div>
+            );
+          })}
         </div>
         <div className="flex flex-wrap items-start gap-3">
           <Button
-            onClick={() => void handleSave([spec.enabledKey, spec.urlKey, spec.numericKey])}
+            onClick={() => void handleSave(managedKeys)}
             disabled={formError !== null}
             aria-disabled={isSaving}
             aria-busy={isSaving}

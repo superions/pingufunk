@@ -1,27 +1,21 @@
-import { verifiedDurationCheck } from "@/lib/verified-duration";
-import { normalizeCatalogueText } from "@/catalogue/types";
-import { parseEpisodeFromTitle } from "@/matching/release-title";
-import {
-  buildSeasonConsistentRuntimes,
-  normalizePositiveRuntime,
-} from "@/matching/series-episode-match";
-import { hasSeriesTopicOwnership } from "@/matching/series-programme";
+import { buildSeasonConsistentRuntimes } from "@/matching/series-episode-match";
 import type { ApiResultItem, TvdbData } from "@/types";
 import type { SourceAvailabilityBadge } from "./availability-context";
+import {
+  evaluateCandidateForEpisode,
+  matchesAvailabilityEpisode,
+  parseAvailabilityCandidates,
+  pickPrimaryBlockReason,
+  type MatchBlockReason,
+  type WantedEpisodeInput,
+} from "./episode-availability-match";
+
+export type { MatchBlockReason, WantedEpisodeInput };
 
 const MAX_WANTED_EPISODES_PER_SERIES = 50;
 
-export type MatchBlockReason = "topic_mismatch" | "runtime_mismatch" | "runtime_missing";
 export type SeriesAvailabilityStatus =
   "available" | "ad_or_ov_only" | "match_blocked" | "not_found";
-
-export interface WantedEpisodeInput {
-  seasonNumber: number;
-  episodeNumber: number;
-  title: string;
-  airDate: string | null;
-  runtimeMinutes?: number | null;
-}
 
 export interface WantedEpisodeAvailability {
   seasonNumber: number;
@@ -67,163 +61,6 @@ export function buildMatchExplainHref(
   return `/logs?${params.toString()}`;
 }
 
-function isoDateFromEpochSeconds(epochSec: number | undefined): string | null {
-  if (typeof epochSec !== "number" || !Number.isFinite(epochSec) || epochSec <= 0) return null;
-  const d = new Date(epochSec * 1000);
-  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null;
-}
-
-function titleContainsAirDate(title: string, airDate: string): boolean {
-  if (title.includes(airDate)) return true;
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(airDate);
-  if (!match) return false;
-  const [, yyyy, mm, dd] = match;
-  return title.includes(`${dd}.${mm}.${yyyy}`);
-}
-
-function isPlaceholderTitle(normalizedTitle: string): boolean {
-  return /^(?:folge|episode|teil|part)\s*\d+$/.test(normalizedTitle);
-}
-
-interface ParsedCandidate {
-  item: ApiResultItem;
-  parsed: ReturnType<typeof parseEpisodeFromTitle>;
-  normalizedTitle: string;
-  normalizedEpisodeName: string;
-  candidateDate: string | null;
-}
-
-function isConcreteTitleMatch(ep: WantedEpisodeInput, candidate: ParsedCandidate): boolean {
-  const normEpTitle = normalizeCatalogueText(ep.title);
-  if (normEpTitle.length < 5 || isPlaceholderTitle(normEpTitle)) return false;
-  return (
-    candidate.normalizedTitle.includes(normEpTitle) ||
-    candidate.normalizedEpisodeName.includes(normEpTitle)
-  );
-}
-
-function matchesEpisode(
-  ep: WantedEpisodeInput,
-  tvdbId: number,
-  candidate: ParsedCandidate
-): boolean {
-  const { item, parsed, normalizedTitle, normalizedEpisodeName, candidateDate } = candidate;
-
-  // 1. Exact YouTube programme coordinates take authoritative precedence.
-  if (item.sourceRef?.programme.kind === "series") {
-    if (item.sourceRef.programme.targetId !== tvdbId) return false;
-    return (
-      item.sourceRef.programme.season === ep.seasonNumber &&
-      item.sourceRef.programme.episode === ep.episodeNumber
-    );
-  }
-
-  // 2. Explicit SxxEyy / Staffel X Folge Y coordinates parsed from catalogue title.
-  if (parsed.season !== null && parsed.episodes.length > 0) {
-    return parsed.season === ep.seasonNumber && parsed.episodes.includes(ep.episodeNumber);
-  }
-
-  // 3. Episode-only coordinate (e.g. "Folge 1"): match season 1 or matching episode title.
-  const normEpTitle = normalizeCatalogueText(ep.title);
-  if (parsed.season === null && parsed.episodes.length > 0) {
-    if (ep.seasonNumber === 1 && parsed.episodes.includes(ep.episodeNumber)) {
-      return true;
-    }
-    if (
-      normEpTitle.length >= 5 &&
-      !isPlaceholderTitle(normEpTitle) &&
-      normalizedEpisodeName.includes(normEpTitle)
-    ) {
-      return true;
-    }
-    return false;
-  }
-
-  // 4. Airdate match for dated/daily shows.
-  if (ep.airDate) {
-    if (
-      item.contentDates?.providerDay === ep.airDate ||
-      candidateDate === ep.airDate ||
-      titleContainsAirDate(item.title, ep.airDate)
-    ) {
-      return true;
-    }
-  }
-
-  // 5. Non-placeholder episode title substring fallback when no conflicting S/E exists.
-  if (
-    normEpTitle.length >= 5 &&
-    !isPlaceholderTitle(normEpTitle) &&
-    normalizedTitle.includes(normEpTitle)
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
-function evaluateCandidateForEpisode(
-  ep: WantedEpisodeInput,
-  tvdbId: number,
-  candidate: ParsedCandidate,
-  stubShow: TvdbData,
-  ruleTopics: readonly string[],
-  seasonRuntimes: ReadonlyMap<number, number>,
-  minDuration: number,
-  tolerance: number
-): { ok: true } | { ok: false; reason: MatchBlockReason } {
-  const { item } = candidate;
-  const isBoundYoutube =
-    item.sourceRef?.programme.kind === "series" && item.sourceRef.programme.targetId === tvdbId;
-
-  // Topic ownership gate mirrors matchSonarrEpisodes (exact/alias/rule topic or verified ARTE shared topic).
-  if (!isBoundYoutube && !hasSeriesTopicOwnership(item, stubShow, ruleTopics)) {
-    return { ok: false, reason: "topic_mismatch" };
-  }
-
-  const ownRuntime = normalizePositiveRuntime(ep.runtimeMinutes);
-  const inferredRuntime =
-    ownRuntime === null && ep.seasonNumber > 0
-      ? (seasonRuntimes.get(ep.seasonNumber) ?? null)
-      : null;
-  const concreteTitle = isConcreteTitleMatch(ep, candidate);
-
-  if (ownRuntime !== null) {
-    if (!verifiedDurationCheck(item.duration, ownRuntime * 60, minDuration, tolerance).accepted) {
-      return { ok: false, reason: "runtime_mismatch" };
-    }
-    return { ok: true };
-  }
-
-  if (inferredRuntime !== null) {
-    if (item.duration < minDuration) {
-      return { ok: false, reason: "runtime_mismatch" };
-    }
-    if (
-      !concreteTitle &&
-      !isBoundYoutube &&
-      !verifiedDurationCheck(item.duration, inferredRuntime * 60, minDuration, tolerance).accepted
-    ) {
-      return { ok: false, reason: "runtime_mismatch" };
-    }
-    return { ok: true };
-  }
-
-  if (!isBoundYoutube && !concreteTitle) {
-    return { ok: false, reason: "runtime_missing" };
-  }
-  if (item.duration < minDuration) {
-    return { ok: false, reason: "runtime_mismatch" };
-  }
-  return { ok: true };
-}
-
-function pickPrimaryBlockReason(reasons: readonly MatchBlockReason[]): MatchBlockReason {
-  if (reasons.includes("runtime_mismatch")) return "runtime_mismatch";
-  if (reasons.includes("runtime_missing")) return "runtime_missing";
-  return "topic_mismatch";
-}
-
 function makeSeriesStub(tvdbId: number, matchContext: SeriesAvailabilityMatchContext): TvdbData {
   return {
     id: tvdbId,
@@ -254,21 +91,7 @@ export function computeSeriesEpisodeAvailability(
     .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber)
     .slice(-MAX_WANTED_EPISODES_PER_SERIES);
 
-  const parsedCandidates: ParsedCandidate[] = candidates.map((item) => {
-    const parsed = parseEpisodeFromTitle(item.title);
-    const candidateDate =
-      item.contentDates?.providerDay ??
-      isoDateFromEpochSeconds(item.contentDates?.broadcastAt) ??
-      isoDateFromEpochSeconds(item.filmlisteTimestamp);
-    return {
-      item,
-      parsed,
-      normalizedTitle: normalizeCatalogueText(item.title),
-      normalizedEpisodeName: normalizeCatalogueText(parsed.episodeName),
-      candidateDate,
-    };
-  });
-
+  const parsedCandidates = parseAvailabilityCandidates(candidates);
   const tolerance = matchContext?.tolerancePercent ?? 10;
   const minDuration = matchContext?.minDurationSeconds ?? 300;
   const stubShow = matchContext ? makeSeriesStub(tvdbId, matchContext) : null;
@@ -285,7 +108,7 @@ export function computeSeriesEpisodeAvailability(
 
   return sortedEpisodes.map((ep) => {
     const matchedParsed = parsedCandidates.filter((candidate) =>
-      matchesEpisode(ep, tvdbId, candidate)
+      matchesAvailabilityEpisode(ep, tvdbId, candidate)
     );
     const explainHref = buildMatchExplainHref({
       kind: "series",

@@ -41,6 +41,25 @@ export interface InventoryMovieSnapshot {
   syncedAt: Date;
 }
 
+export interface InventoryTargetSeries {
+  tvdbId: number;
+  title: string;
+  monitored: boolean;
+}
+
+interface InventoryTargetMovie {
+  tmdbId: number;
+  title: string;
+  year: number | null;
+  monitored: boolean;
+}
+
+export interface InventoryTargetsResponse {
+  mode: "targets";
+  series: InventoryTargetSeries[];
+  movies: InventoryTargetMovie[];
+}
+
 interface InventoryAppStatus {
   enabled: boolean;
   count: number;

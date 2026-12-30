@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 
+const settingValues: Record<string, string> = {
+  "integration.sonarr.enabled": "true",
+  "integration.sonarr.url": "http://sonarr:8989",
+  "integration.sonarr.inventoryMaxMiB": "16",
+  "integration.radarr.enabled": "true",
+  "integration.radarr.url": "http://radarr:7878",
+  "integration.radarr.inventoryMaxMiB": "8",
+};
+
 vi.mock("@/lib/settings", () => ({
-  getSetting: async (key: string) =>
-    (
-      ({
-        "integration.sonarr.enabled": "true",
-        "integration.sonarr.url": "http://sonarr:8989",
-        "integration.radarr.enabled": "true",
-        "integration.radarr.url": "http://radarr:7878",
-        "integration.radarr.inventoryMaxMiB": "8",
-      }) as Record<string, string>
-    )[key] ?? null,
+  getSetting: async (key: string) => settingValues[key] ?? null,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -55,6 +55,7 @@ import { diagnoseArrImport } from "@/inventory/arr-import-diagnostics";
 import { stopInventorySync, syncArrInventory } from "@/inventory/sync";
 
 beforeEach(() => {
+  settingValues["integration.sonarr.inventoryMaxMiB"] = "16";
   clearMetadataCaches();
   vi.stubEnv("PINGUFUNK_SONARR_API_KEY", "synthetic-sonarr-key");
   vi.stubEnv("PINGUFUNK_RADARR_API_KEY", "synthetic-radarr-key");
@@ -363,4 +364,100 @@ it("blocks cloud-metadata Arr targets (literal and DNS-rebinding) before fetch w
   const lanClient = createReadOnlyArrJsonClient("http://sonarr-lan.example:8989", "synthetic-key");
   expect(await lanClient("api/v3/series")).toEqual([]);
   expect(fetchSpy).toHaveBeenCalledTimes(1);
+});
+
+it("accepts >5 MiB Sonarr series responses with raised inventoryMaxMiB and rejects above the configured cap (R2.4a)", async () => {
+  // Build a >5.2 MiB Sonarr /api/v3/series payload (mimicking >1000 series with overviews/images).
+  const filler = "x".repeat(4500);
+  const largePayload = Array.from({ length: 1200 }, (_, idx) => ({
+    id: idx + 1,
+    tvdbId: 100_000 + idx,
+    title: `Large Series ${idx + 1}`,
+    monitored: idx < 2,
+    overview: filler,
+  }));
+  const serialized = JSON.stringify(largePayload);
+  expect(Buffer.byteLength(serialized, "utf8")).toBeGreaterThan(5 * 1024 * 1024);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(serialized, {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+    )
+  );
+
+  // With integration.sonarr.inventoryMaxMiB = 16 (default), >5 MiB succeeds cleanly.
+  settingValues["integration.sonarr.inventoryMaxMiB"] = "16";
+  const sessionOk = await openSonarrSession();
+  const series = await sessionOk!.inventory(new HttpRequestBudget(4, 15_000), true);
+  expect(series).toHaveLength(1200);
+
+  // With integration.sonarr.inventoryMaxMiB = 4, >5 MiB fails closed.
+  clearMetadataCaches();
+  settingValues["integration.sonarr.inventoryMaxMiB"] = "4";
+  const sessionTight = await openSonarrSession();
+  await expect(sessionTight!.inventory(new HttpRequestBudget(4, 15_000), true)).rejects.toThrow(
+    "Optional episode metadata unavailable"
+  );
+});
+
+it("skips episode fetches for unmonitored Sonarr series and fetches monitored series with bounded concurrency (R2.4a)", async () => {
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+  const requestedEpisodeSeriesIds: number[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+
+  const seriesPayload = [
+    ...Array.from({ length: 8 }, (_, idx) => ({
+      id: idx + 1,
+      tvdbId: 20_000 + idx,
+      title: `Monitored ${idx + 1}`,
+      monitored: true,
+    })),
+    { id: 99, tvdbId: 29_999, title: "Unmonitored Show A", monitored: false },
+    { id: 100, tvdbId: 30_000, title: "Unmonitored Show B", monitored: false },
+  ];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.hostname === "radarr") return Response.json([]);
+      if (url.pathname === "/api/v3/series") return Response.json(seriesPayload);
+      if (url.pathname === "/api/v3/episode") {
+        const seriesId = Number(url.searchParams.get("seriesId"));
+        requestedEpisodeSeriesIds.push(seriesId);
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        inFlight--;
+        return Response.json([
+          {
+            id: seriesId * 100 + 1,
+            seriesId,
+            seasonNumber: 1,
+            episodeNumber: 1,
+            title: "Folge 1",
+            monitored: true,
+            hasFile: false,
+          },
+        ]);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    })
+  );
+
+  await syncArrInventory();
+
+  // Zero episode calls for unmonitored series 99 & 100.
+  expect(requestedEpisodeSeriesIds.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(requestedEpisodeSeriesIds).not.toContain(99);
+  expect(requestedEpisodeSeriesIds).not.toContain(100);
+  // Bounded concurrency: parallel (>1) and capped at <= 5.
+  expect(maxInFlight).toBeGreaterThan(1);
+  expect(maxInFlight).toBeLessThanOrEqual(5);
 });

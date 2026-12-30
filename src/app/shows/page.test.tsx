@@ -27,6 +27,12 @@ function makeInventoryResponse(overrides: Record<string, unknown> = {}) {
       wantedSeriesCount: 1,
       wantedEpisodeCount: 2,
       wantedMovieCount: 1,
+      availableSeriesCount: 0,
+      availableMovieCount: 0,
+      adOrOvOnlyCount: 0,
+      matchBlockedSeriesCount: 1,
+      matchBlockedMovieCount: 1,
+      matchBlockedCount: 2,
       catalogueItemCount: 5000,
       expiringSoonCount: 1,
     },
@@ -85,6 +91,7 @@ describe("ShowsPage (/shows)", () => {
     await waitFor(() => {
       expect(screen.getByText("Katalog: Thema nicht zugeordnet")).toBeTruthy();
       expect(screen.getByText("Katalog: Erscheinungsjahr weicht ab")).toBeTruthy();
+      expect(screen.getByText(/2 Match blockiert/)).toBeTruthy();
     });
 
     const inventoryCalls = apiFetchMock.mock.calls
