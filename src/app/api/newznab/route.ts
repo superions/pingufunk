@@ -34,9 +34,11 @@ import {
 } from "@/protocol/nzb-release";
 import { classifyCategoryScope } from "@/lib/newznab-taxonomy";
 import { verifyApiKey } from "@/lib/api-key-auth";
+import { CredentialConfigurationError } from "@/lib/credential-settings";
 import type { TmdbMovieData, TvSearchContext } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
+import { withIndexerApiKey, withIndexerUrl, withReleaseSigningKey } from "@/lib/indexer-url";
+import { getReleaseSigningKey } from "@/lib/release-signing-key";
 import { getSetting, withSettingsSnapshot } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import {
@@ -157,9 +159,20 @@ async function handleGet(request: NextRequest) {
     return newznabErrorResponse(203, "Function not available", 200);
   }
 
-  // Stateless NZB download (`t=get&id=<token>`) and single-item details (`t=details&id=<token>`).
+  // Resolve HMAC signing key for stateless v2 release tokens (fail closed on misconfigured secret).
+  let signingKey: Buffer;
+  try {
+    signingKey = await getReleaseSigningKey();
+  } catch (error) {
+    if (error instanceof CredentialConfigurationError) {
+      return newznabErrorResponse(900, "Release token configuration unavailable", 503);
+    }
+    throw error;
+  }
+
+  // Stateless signed NZB download (`t=get&id=<token>`) and single-item details (`t=details&id=<token>`).
   if (t === "get" || t === "details") {
-    const decoded = decodeReleaseFromSearchParams(searchParams);
+    const decoded = decodeReleaseFromSearchParams(searchParams, signingKey);
     if (!decoded.ok) {
       return decoded.reason === "missing"
         ? newznabErrorResponse(200, "Missing parameter", 200)
@@ -168,7 +181,9 @@ async function handleGet(request: NextRequest) {
     const { release } = decoded;
     if (t === "details") {
       const id = searchParams.get("id")?.trim() || searchParams.get("token")?.trim() || "details";
-      const xml = withIndexerApiKey(auth.queryApiKey, () => buildDetailsRss(release, id));
+      const xml = withIndexerApiKey(auth.queryApiKey, () =>
+        buildDetailsRss(release, id, signingKey)
+      );
       return xmlResponse(xml, "no-store");
     }
     if (release.mediaExpectations?.programmeBinding) {
@@ -205,8 +220,10 @@ async function handleGet(request: NextRequest) {
   }
 
   const categoryIds = parseNewznabCategoryIds(searchParams.get("cat"));
-  return withIndexerApiKey(auth.queryApiKey, () =>
-    withSettingsSnapshot(() => handleSearch(request, limit, offset, categoryIds))
+  return withReleaseSigningKey(signingKey, () =>
+    withIndexerApiKey(auth.queryApiKey, () =>
+      withSettingsSnapshot(() => handleSearch(request, limit, offset, categoryIds))
+    )
   );
 }
 

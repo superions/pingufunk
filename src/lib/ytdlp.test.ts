@@ -131,6 +131,15 @@ it("passes authenticated HTTP(S) proxy credentials via child env (never --proxy 
     const run = testProxy("https://www.srf.ch", { allowInstall: false });
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
     const [, args, opts] = spawn.mock.calls[0] as [string, string[], { env?: NodeJS.ProcessEnv }];
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-remote-components",
+        "--no-update",
+        "--no-cache-dir",
+      ])
+    );
     expect(args).not.toContain("--proxy");
     expect(args.join(" ")).not.toContain("secretPass");
     expect(opts.env?.HTTPS_PROXY).toBe("http://user:secretPass@proxy.invalid:8080");
@@ -181,6 +190,18 @@ it.each(["mkv", "mp4"] as const)(
     // instead of trusting a single "bestvideo+bestaudio" selector.
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
     let args = spawn.mock.calls[0][1];
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-remote-components",
+        "--no-update",
+        "--no-cache-dir",
+      ])
+    );
+    expect(args[args.indexOf("--downloader-args") + 1]).toBe(
+      "ffmpeg_i:-protocol_whitelist https,tls,tcp,crypto"
+    );
     expect(args[args.indexOf("-f") + 1]).toBe("bestvideo/best");
     child.emit("close", 0);
 

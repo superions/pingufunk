@@ -1,7 +1,7 @@
 import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
-import { getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
+import { buildBaseYtdlpArgs, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import { youtubeInput, type YoutubeInput } from "@/lib/youtube-catalogue";
 
 export class YoutubeMetadataError extends Error {
@@ -48,11 +48,7 @@ export async function readYoutubeMetadata(
     throw new YoutubeMetadataError("runtime");
   }
   const args = [
-    "--ignore-config",
-    "--no-plugin-dirs",
-    "--no-remote-components",
-    "--no-update",
-    "--no-cache-dir",
+    ...buildBaseYtdlpArgs(),
     "--simulate",
     "--skip-download",
     ...(detail ? ["--no-playlist"] : ["--flat-playlist"]),

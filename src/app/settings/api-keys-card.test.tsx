@@ -92,4 +92,33 @@ describe("ApiKeysCards", () => {
     expect(alerts.some((node) => node.textContent?.includes("TMDB-v3-API-Key"))).toBe(true);
     expect(alerts.some((node) => node.textContent?.includes("eyJ"))).toBe(true);
   });
+
+  it("renders Release-Token-Secret status badge and invalid configuration alert (R1.3)", () => {
+    const { rerender } = render(
+      <ApiKeysCards
+        settings={BASE_SETTINGS}
+        pingufunkApiKeyStatus="present"
+        uiAuthStatus="missing"
+        webhookStatus="missing"
+        secretStatuses={{
+          PINGUFUNK_TOKEN_SECRET: "present",
+        }}
+      />
+    );
+    expect(screen.getByText(/Release-Token-Secret: Konfiguriert/)).toBeTruthy();
+
+    rerender(
+      <ApiKeysCards
+        settings={BASE_SETTINGS}
+        pingufunkApiKeyStatus="present"
+        uiAuthStatus="missing"
+        webhookStatus="missing"
+        secretStatuses={{
+          PINGUFUNK_TOKEN_SECRET: "invalid",
+        }}
+      />
+    );
+    expect(screen.getByText(/Release-Token-Secret: Fehlkonfiguriert/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("PINGUFUNK_TOKEN_SECRET");
+  });
 });

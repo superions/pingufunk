@@ -337,15 +337,27 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(await gzBombResp.json()).toMatchObject({ status: false, error: expect.any(String) });
 
       // --- A5.8: SSRF-safe zero-network mode=addurl (form-urlencoded + GET) ---
-      const fetchSpy = vi.spyOn(globalThis, "fetch");
-      const ownGetPath = createFakeNzbDownloadUrl({
-        title: "Force.Item.1080p.WEB.h264-ZDF",
-        url: "https://example.invalid/video-force.mp4",
-        mediaExpectations: createJobSpec({
-          url: "https://example.invalid/video-force.mp4",
-          audioLanguage: "deu",
-        }),
+      const { clearReleaseSigningKeyCache, getReleaseSigningKey } =
+        await import("@/lib/release-signing-key");
+      clearReleaseSigningKeyCache();
+      const signingKey = await getReleaseSigningKey();
+      const persistedKeyRow = await prisma.config.findUnique({
+        where: { key: "internal.tokenSigningKey.v1" },
       });
+      expect(persistedKeyRow?.value).toMatch(/^[a-f0-9]{64}$/);
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch");
+      const ownGetPath = createFakeNzbDownloadUrl(
+        {
+          title: "Force.Item.1080p.WEB.h264-ZDF",
+          url: "https://example.invalid/video-force.mp4",
+          mediaExpectations: createJobSpec({
+            url: "https://example.invalid/video-force.mp4",
+            audioLanguage: "deu",
+          }),
+        },
+        signingKey
+      );
       const addUrlForm = new URLSearchParams({
         mode: "addurl",
         name: `http://localhost${ownGetPath}`,
@@ -559,9 +571,35 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       );
       expect(headerAllowed.status).toBe(200);
 
+      // Token signed before PINGUFUNK_API_KEY was set fails closed (key changed).
+      const staleFormAuthResp = await sabPost(
+        new NextRequest("http://localhost/api", {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({
+            mode: "addurl",
+            name: `http://localhost${ownGetPath}`,
+            cat: "sonarr",
+            apikey: secret,
+          }).toString(),
+        })
+      );
+      expect(staleFormAuthResp.status).toBe(400);
+
+      const authedGetPath = createFakeNzbDownloadUrl(
+        {
+          title: "Authed.Item.1080p.WEB.h264-ZDF",
+          url: "https://example.invalid/video-authed.mp4",
+          mediaExpectations: createJobSpec({
+            url: "https://example.invalid/video-authed.mp4",
+            audioLanguage: "deu",
+          }),
+        },
+        await getReleaseSigningKey()
+      );
       const formAuthBody = new URLSearchParams({
         mode: "addurl",
-        name: `http://localhost${ownGetPath}`,
+        name: `http://localhost${authedGetPath}`,
         cat: "sonarr",
         apikey: secret,
       }).toString();
@@ -832,15 +870,22 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       const secret = "r11-super-secret-token-9911";
       process.env.PINGUFUNK_API_KEY = secret;
       process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
+      const { clearReleaseSigningKeyCache, getReleaseSigningKey } =
+        await import("@/lib/release-signing-key");
+      clearReleaseSigningKeyCache();
+      const apiDerivedSigningKey = await getReleaseSigningKey();
       const fetchSpy = vi.spyOn(globalThis, "fetch");
-      const ownGetPath = createFakeNzbDownloadUrl({
-        title: "Subpath.Release.S01E01.1080p.WEB.h264-ARD",
-        url: "https://example.invalid/subpath.mp4",
-        mediaExpectations: createJobSpec({
+      const ownGetPath = createFakeNzbDownloadUrl(
+        {
+          title: "Subpath.Release.S01E01.1080p.WEB.h264-ARD",
           url: "https://example.invalid/subpath.mp4",
-          audioLanguage: "deu",
-        }),
-      });
+          mediaExpectations: createJobSpec({
+            url: "https://example.invalid/subpath.mp4",
+            audioLanguage: "deu",
+          }),
+        },
+        apiDerivedSigningKey
+      );
       const subpathEnclosureUrl = `https://media.example.invalid/pingufunk${ownGetPath}&apikey=${encodeURIComponent(secret)}`;
       const addUrlSubpathResp = await sabPost(
         // Use the SAME origin as PINGUFUNK_PUBLIC_URL to verify root-path "/" does not shadow "/pingufunk/"

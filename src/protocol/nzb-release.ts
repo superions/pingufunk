@@ -1,5 +1,7 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { PingufunkError } from "@/lib/errors";
 import { indexerDownloadUrl } from "@/lib/indexer-url";
 import { isSafeDownloadUrl } from "@/lib/ip-safety";
 import { JobSpecError, parseJobSpec, serializeJobSpec, type JobSpec } from "@/lib/job-spec";
@@ -20,8 +22,19 @@ export interface NzbRelease {
 }
 
 const EXPECTATIONS_META_TYPE = "pingufunk-media-expectations";
-const MAX_RELEASE_TOKEN_LENGTH = 2_048;
+const RELEASE_TOKEN_VERSION = "v2";
+export const MAX_RELEASE_TOKEN_LENGTH = 2_048;
 const MAX_RELEASE_TOKEN_DECOMPRESSED_BYTES = 8_192;
+
+export class ReleaseTokenError extends PingufunkError {
+  constructor(message = "Release token exceeds maximum length") {
+    super(message, {
+      code: "RELEASE_TOKEN_ERROR",
+      httpStatus: 400,
+      safeMessage: message,
+    });
+  }
+}
 
 // Extract filename and URL from NZB content
 const FILE_NAME_REGEX = /filename="([^"]+)\.nzb"/;
@@ -120,11 +133,25 @@ function decodeBase64Utf8(value: string): string | null {
   return Buffer.from(decoded, "utf-8").equals(bytes) ? decoded : null;
 }
 
-/**
- * Stateless compact release token (`deflateRaw` + `base64url`) for `/api/newznab?t=get&id=...`.
- * Survives container restarts and works cleanly under `PINGUFUNK_WRITES_ENABLED=0`.
- */
-export function encodeReleaseToken(release: NzbRelease): string {
+function normalizeSigningKey(signingKey: Buffer | string): Buffer {
+  const key = Buffer.isBuffer(signingKey) ? signingKey : Buffer.from(signingKey, "utf8");
+  if (key.length === 0) {
+    throw new ReleaseTokenError("Missing release token signing key");
+  }
+  return key;
+}
+
+function signEncodedPayload(encodedPayload: string, key: Buffer): string {
+  const sig = createHmac("sha256", key)
+    .update(`${RELEASE_TOKEN_VERSION}.${encodedPayload}`)
+    .digest("base64url");
+  return `${RELEASE_TOKEN_VERSION}.${encodedPayload}.${sig}`;
+}
+
+function buildTokenPayload(
+  release: NzbRelease,
+  includeOptionalMetadata: boolean
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     t: release.title,
     u: release.url,
@@ -132,8 +159,10 @@ export function encodeReleaseToken(release: NzbRelease): string {
   if (release.mediaExpectations !== undefined) {
     payload.s = JSON.parse(serializeJobSpec(release.mediaExpectations));
   }
-  if (release.category) payload.c = release.category;
-  if (release.language) payload.l = release.language;
+  if (includeOptionalMetadata) {
+    if (release.category) payload.c = release.category;
+    if (release.language) payload.l = release.language;
+  }
   if (
     typeof release.sizeBytes === "number" &&
     Number.isSafeInteger(release.sizeBytes) &&
@@ -141,15 +170,41 @@ export function encodeReleaseToken(release: NzbRelease): string {
   ) {
     payload.sz = release.sizeBytes;
   }
-  const compressed = deflateRawSync(Buffer.from(JSON.stringify(payload), "utf8"), { level: 9 });
-  return compressed.toString("base64url");
+  return payload;
 }
 
 /**
- * Bounded stateless decoder protecting against deflate bombs (`maxOutputLength: 8192`)
- * and oversized tokens (`<= 2048` chars). Shared by `t=get`, `t=details`, `fake_nzb_download`,
- * and SAB `mode=addurl`.
+ * Stateless HMAC-SHA256 signed compact release token (`v2.<deflateRaw>.<sig>`) for
+ * `/api/newznab?t=get&id=...`.
+ * Pure & synchronous (zero DB imports): callers inject the resolved signing key.
+ * Enforces `<= MAX_RELEASE_TOKEN_LENGTH (2048)` — strips only optional non-identity
+ * metadata (`category`/`language`) on overflow, never truncates `url` or `mediaExpectations`,
+ * and fails deterministically with `ReleaseTokenError` if the identity payload still exceeds 2048.
  */
+export function encodeReleaseToken(release: NzbRelease, signingKey: Buffer | string): string {
+  const key = normalizeSigningKey(signingKey);
+
+  const encodeWithMetadata = (includeOptional: boolean): string => {
+    const payload = buildTokenPayload(release, includeOptional);
+    const compressed = deflateRawSync(Buffer.from(JSON.stringify(payload), "utf8"), { level: 9 });
+    return signEncodedPayload(compressed.toString("base64url"), key);
+  };
+
+  const fullToken = encodeWithMetadata(true);
+  if (fullToken.length <= MAX_RELEASE_TOKEN_LENGTH) {
+    return fullToken;
+  }
+
+  if (release.category || release.language) {
+    const trimmedToken = encodeWithMetadata(false);
+    if (trimmedToken.length <= MAX_RELEASE_TOKEN_LENGTH) {
+      return trimmedToken;
+    }
+  }
+
+  throw new ReleaseTokenError("Release token exceeds maximum length");
+}
+
 function isCleanControlFree(value: string): boolean {
   return !/[\u0000-\u001f\u007f]/.test(value);
 }
@@ -158,13 +213,49 @@ function isValidHttpReleaseUrl(value: string): boolean {
   return isSafeDownloadUrl(value);
 }
 
-export function decodeReleaseToken(token: string): NzbRelease | null {
-  if (!token || token.length > MAX_RELEASE_TOKEN_LENGTH || !/^[A-Za-z0-9_-]+$/.test(token)) {
+/**
+ * Bounded stateless HMAC-SHA256 verifier and decoder protecting against forged tokens,
+ * deflate bombs (`maxOutputLength: 8192`), and oversized tokens (`<= 2048` chars).
+ * Verifies the HMAC signature in constant time BEFORE inflating payload bytes.
+ */
+export function decodeReleaseToken(token: string, signingKey: Buffer | string): NzbRelease | null {
+  if (!token || token.length > MAX_RELEASE_TOKEN_LENGTH) {
     return null;
   }
+  let key: Buffer;
+  try {
+    key = normalizeSigningKey(signingKey);
+  } catch {
+    return null;
+  }
+
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [version, encodedPayload, providedSig] = parts;
+  if (
+    version !== RELEASE_TOKEN_VERSION ||
+    !encodedPayload ||
+    !/^[A-Za-z0-9_-]+$/.test(encodedPayload) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(providedSig)
+  ) {
+    return null;
+  }
+
+  const expectedSig = createHmac("sha256", key)
+    .update(`${RELEASE_TOKEN_VERSION}.${encodedPayload}`)
+    .digest("base64url");
+  const providedBytes = Buffer.from(providedSig, "utf8");
+  const expectedBytes = Buffer.from(expectedSig, "utf8");
+  if (
+    providedBytes.length !== expectedBytes.length ||
+    !timingSafeEqual(providedBytes, expectedBytes)
+  ) {
+    return null;
+  }
+
   let inflated: Buffer;
   try {
-    inflated = inflateRawSync(Buffer.from(token, "base64url"), {
+    inflated = inflateRawSync(Buffer.from(encodedPayload, "base64url"), {
       maxOutputLength: MAX_RELEASE_TOKEN_DECOMPRESSED_BYTES,
     });
   } catch {
@@ -214,11 +305,13 @@ export function decodeReleaseToken(token: string): NzbRelease | null {
 }
 
 /**
- * Decode either a compact release token (`id` / `token`) or historical Base64 query params
- * (`encodedUrl`, `encodedTitle`, `encodedExpectations`).
+ * Decode strictly signed `v2` release tokens from `id` or `token` query parameters.
+ * Legacy unsigned `encodedUrl`/`encodedTitle`/`encodedExpectations` parameters are rejected
+ * fail-closed as `"invalid"` so unsigned URL smuggling cannot bypass token HMAC verification.
  */
 export function decodeReleaseFromSearchParams(
-  searchParams: URLSearchParams
+  searchParams: URLSearchParams,
+  signingKey: Buffer | string
 ): { ok: true; release: NzbRelease } | { ok: false; reason: "missing" | "invalid" } {
   const idValues = searchParams.getAll("id");
   const tokenValues = searchParams.getAll("token");
@@ -231,46 +324,25 @@ export function decodeReleaseFromSearchParams(
   const token = idValues[0] ?? tokenValues[0] ?? null;
   if (token !== null) {
     if (!token.trim()) return { ok: false, reason: "missing" };
-    const decoded = decodeReleaseToken(token.trim());
+    const decoded = decodeReleaseToken(token.trim(), signingKey);
     return decoded ? { ok: true, release: decoded } : { ok: false, reason: "invalid" };
   }
 
-  const encodedUrls = searchParams.getAll("encodedUrl");
-  const encodedTitles = searchParams.getAll("encodedTitle");
-  if (encodedUrls.length > 1 || encodedTitles.length > 1) {
+  // Explicitly reject legacy unsigned Base64 query parameters with "invalid" (<error code="300"/>).
+  if (
+    searchParams.has("encodedUrl") ||
+    searchParams.has("encodedTitle") ||
+    searchParams.has("encodedExpectations")
+  ) {
     return { ok: false, reason: "invalid" };
   }
-  const encodedUrl = encodedUrls[0] ?? null;
-  const encodedTitle = encodedTitles[0] ?? null;
-  if (!encodedUrl || !encodedTitle) {
-    return { ok: false, reason: "missing" };
-  }
-  const url = decodeBase64Utf8(encodedUrl);
-  const title = decodeBase64Utf8(encodedTitle);
-  if (!url || !isValidHttpReleaseUrl(url) || !title?.trim() || !isCleanControlFree(title)) {
-    return { ok: false, reason: "invalid" };
-  }
-  let mediaExpectations: JobSpec | undefined;
-  try {
-    const values = searchParams.getAll("encodedExpectations");
-    if (values.length > 1) return { ok: false, reason: "invalid" };
-    mediaExpectations = values.length === 0 ? undefined : decodeMediaExpectations(values[0]);
-  } catch {
-    return { ok: false, reason: "invalid" };
-  }
-  return {
-    ok: true,
-    release: {
-      title,
-      url,
-      ...(mediaExpectations !== undefined ? { mediaExpectations } : {}),
-    },
-  };
+
+  return { ok: false, reason: "missing" };
 }
 
-/** Standard Newznab enclosure URL (`/api/newznab?t=get&id=<compact-token>`). */
-export function createFakeNzbDownloadUrl(release: NzbRelease): string {
-  const token = encodeReleaseToken(release);
+/** Standard Newznab enclosure URL (`/api/newznab?t=get&id=<signed-v2-token>`). */
+export function createFakeNzbDownloadUrl(release: NzbRelease, signingKey: Buffer | string): string {
+  const token = encodeReleaseToken(release, signingKey);
   return indexerDownloadUrl(`/api/newznab?t=get&id=${token}`);
 }
 

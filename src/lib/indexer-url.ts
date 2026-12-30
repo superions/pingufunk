@@ -3,6 +3,7 @@ import { getPublicUrl } from "./env";
 
 const indexerUrls = new AsyncLocalStorage<string>();
 const indexerApiKeys = new AsyncLocalStorage<string | undefined>();
+const releaseSigningKeys = new AsyncLocalStorage<Buffer>();
 
 const OWN_NZB_RELATIVE_PATHS = new Set([
   "api/newznab",
@@ -34,6 +35,18 @@ export function withIndexerUrl<T>(requestUrl: string, operation: () => T): T {
  */
 export function withIndexerApiKey<T>(apiKey: string | undefined, operation: () => T): T {
   return indexerApiKeys.run(apiKey, operation);
+}
+
+/**
+ * Request-local HMAC signing key context used solely during synchronous RSS enclosure
+ * serialization so cached RSS snapshots never freeze a stale signing key.
+ */
+export function withReleaseSigningKey<T>(key: Buffer, operation: () => T): T {
+  return releaseSigningKeys.run(key, operation);
+}
+
+export function getReleaseSigningKeyFromContext(): Buffer | undefined {
+  return releaseSigningKeys.getStore();
 }
 
 export function getIndexerBaseUrl(): string | undefined {

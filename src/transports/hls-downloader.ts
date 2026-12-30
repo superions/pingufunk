@@ -3,7 +3,13 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import type { ProxyScope } from "@/lib/http-transport";
-import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
+import { isLoopbackTestHttpUrl } from "@/lib/ip-safety";
+import {
+  buildBaseYtdlpArgs,
+  ensureYtdlpExists,
+  getConfiguredYtdlpPath,
+  getYtdlpProxyUrl,
+} from "@/lib/ytdlp-binary";
 import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
@@ -111,7 +117,19 @@ export async function downloadVideo(
   await fs.mkdir(path.dirname(options.outputPath), { recursive: true });
 
   const container = options.container || "mkv";
+  let allowLoopbackHttp = false;
+  try {
+    allowLoopbackHttp = isLoopbackTestHttpUrl(new URL(url));
+  } catch {
+    allowLoopbackHttp = false;
+  }
+  const ffmpegProtocolWhitelist = allowLoopbackHttp
+    ? "ffmpeg_i:-protocol_whitelist http,https,tls,tcp,crypto"
+    : "ffmpeg_i:-protocol_whitelist https,tls,tcp,crypto";
   const args = [
+    ...buildBaseYtdlpArgs(),
+    "--downloader-args",
+    ffmpegProtocolWhitelist,
     "--ffmpeg-location",
     getFfmpegPath(),
     "-o",

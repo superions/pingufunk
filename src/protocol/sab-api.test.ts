@@ -34,30 +34,45 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
     vi.unstubAllEnvs();
   });
 
-  it("resolveInternalAddUrl enforces same-origin / PINGUFUNK_PUBLIC_URL subpath and rejects SSRF, userinfo, and foreign paths", () => {
-    const token = encodeReleaseToken({
-      title: "Tatort.S01E01.1080p.WEB.h264-MED",
-      url: "https://cdn.ardmediathek.de/video/tatort.mp4",
-    });
+  it("resolveInternalAddUrl enforces same-origin / PINGUFUNK_PUBLIC_URL subpath and rejects SSRF, userinfo, unsigned/tampered tokens, and foreign paths", () => {
+    const signingKey = Buffer.alloc(32, 0x33);
+    const otherKey = Buffer.alloc(32, 0x44);
+    const token = encodeReleaseToken(
+      {
+        title: "Tatort.S01E01.1080p.WEB.h264-MED",
+        url: "https://cdn.ardmediathek.de/video/tatort.mp4",
+      },
+      signingKey
+    );
+    const wrongKeyToken = encodeReleaseToken(
+      {
+        title: "Tatort.S01E01.1080p.WEB.h264-MED",
+        url: "https://cdn.ardmediathek.de/video/tatort.mp4",
+      },
+      otherKey
+    );
     const req = new NextRequest("http://localhost:3000/api?mode=addurl");
 
-    // Accepts same-origin /api/newznab, /api/newznab/api, and legacy fake_nzb_download
+    // Accepts same-origin /api/newznab, /api/newznab/api, and signed fake_nzb_download
     const resolved = resolveInternalAddUrl(
       `http://localhost:3000/api/newznab?t=get&id=${token}&apikey=ignored`,
-      req
+      req,
+      signingKey
     );
     expect(resolved.title).toBe("Tatort.S01E01.1080p.WEB.h264-MED");
     expect(resolved.url).toBe("https://cdn.ardmediathek.de/video/tatort.mp4");
 
     const resolvedAlias = resolveInternalAddUrl(
       `http://localhost:3000/api/newznab/api?t=get&id=${token}`,
-      req
+      req,
+      signingKey
     );
     expect(resolvedAlias.title).toBe(resolved.title);
 
     const resolvedLegacy = resolveInternalAddUrl(
       `http://localhost:3000/api/newznab/fake_nzb_download?id=${token}`,
-      req
+      req,
+      signingKey
     );
     expect(resolvedLegacy.title).toBe(resolved.title);
 
@@ -65,25 +80,38 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
     vi.stubEnv("PINGUFUNK_PUBLIC_URL", "https://media.example.org/pingufunk");
     const resolvedPublic = resolveInternalAddUrl(
       `https://media.example.org/pingufunk/api/newznab?t=get&id=${token}`,
-      req
+      req,
+      signingKey
     );
     expect(resolvedPublic.title).toBe(resolved.title);
     expect(() =>
-      resolveInternalAddUrl(`https://media.example.org/other/api/newznab?t=get&id=${token}`, req)
+      resolveInternalAddUrl(
+        `https://media.example.org/other/api/newznab?t=get&id=${token}`,
+        req,
+        signingKey
+      )
     ).toThrow(InvalidDownloadInputError);
 
-    // Rejects SSRF external host, userinfo, non-HTTP schemes, non-get paths, and malformed tokens
+    // Rejects SSRF external host, userinfo, non-HTTP schemes, non-get paths, wrong-key/tampered tokens, and unsigned legacy params
+    const legacyUnsignedUrl =
+      "http://localhost:3000/api/newznab/fake_nzb_download?" +
+      new URLSearchParams({
+        encodedUrl: Buffer.from("https://cdn.ardmediathek.de/video/tatort.mp4").toString("base64"),
+        encodedTitle: Buffer.from("Tatort.S01E01").toString("base64"),
+      }).toString();
     const rejectedUrls = [
       `https://attacker.example/api/newznab?t=get&id=${token}`,
       `http://user:pass@localhost:3000/api/newznab?t=get&id=${token}`,
       `file:///etc/passwd`,
       `http://localhost:3000/api/settings?t=get&id=${token}`,
       `http://localhost:3000/api/newznab?t=tvsearch&id=${token}`,
+      `http://localhost:3000/api/newznab?t=get&id=${wrongKeyToken}`,
       `http://localhost:3000/api/newznab?t=get&id=!!!bad!!!`,
+      legacyUnsignedUrl,
       "not a url",
     ];
     for (const url of rejectedUrls) {
-      expect(() => resolveInternalAddUrl(url, req)).toThrow(InvalidDownloadInputError);
+      expect(() => resolveInternalAddUrl(url, req, signingKey)).toThrow(InvalidDownloadInputError);
     }
   });
 

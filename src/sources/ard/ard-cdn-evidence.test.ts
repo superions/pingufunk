@@ -29,6 +29,7 @@ import { ardDimensions } from "./media";
 import { mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import { enrichSourceAudio, mediaSourceIdentity, resolveSourceStream } from "@/sources/registry";
 import { generateMatchedMovieRssItems, generateMovieRssItems } from "@/protocol/newznab";
+import { withReleaseSigningKey } from "@/lib/indexer-url";
 import {
   decodeReleaseFromSearchParams,
   generateFakeNzb,
@@ -144,8 +145,12 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
     expect(rss.title).toContain(".2024.GERMAN.");
     expect(rss.title).toContain(index === 2 ? ".480p.WEB." : `.${dimensions[index][1]}p.WEB.`);
     expect(rss.link).toBe(urls[index]);
-    const query = new URL(rss.enclosure.url, "http://localhost").searchParams;
-    const decodedRelease = decodeReleaseFromSearchParams(query);
+    const testSigningKey = Buffer.alloc(32, 0x61);
+    const query = withReleaseSigningKey(
+      testSigningKey,
+      () => new URL(rss.enclosure.url, "http://localhost").searchParams
+    );
+    const decodedRelease = decodeReleaseFromSearchParams(query, testSigningKey);
     expect(decodedRelease.ok).toBe(true);
     const expected = decodedRelease.ok ? decodedRelease.release.mediaExpectations : undefined;
     expect(expected).toEqual({
@@ -1390,8 +1395,13 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
     language: "de",
     mediaIdentity: mediaSourceIdentity(liveHd),
   });
+  const testSigningKey = Buffer.alloc(32, 0x62);
   const decodedLiveRelease = decodeReleaseFromSearchParams(
-    new URL(movieReleases[0].enclosure.url, "http://fixture.invalid").searchParams
+    withReleaseSigningKey(
+      testSigningKey,
+      () => new URL(movieReleases[0].enclosure.url, "http://fixture.invalid").searchParams
+    ),
+    testSigningKey
   );
   expect(decodedLiveRelease.ok).toBe(true);
   if (decodedLiveRelease.ok) {

@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { PRODUCT_NAME } from "@/lib/brand";
-import { appendIndexerApiKey, indexerDownloadUrl } from "@/lib/indexer-url";
+import {
+  appendIndexerApiKey,
+  getReleaseSigningKeyFromContext,
+  indexerDownloadUrl,
+} from "@/lib/indexer-url";
 import { languageNewznabName } from "@/lib/languages";
 import {
   matchesRequestedCategories,
@@ -9,7 +13,7 @@ import {
 } from "@/lib/newznab-taxonomy";
 import { buildXmlDocument, escapeXml } from "@/lib/xml";
 import type { ApiResultItem, NewznabRss, NewznabItem, NewznabAttribute } from "@/types";
-import { encodeReleaseToken, type NzbRelease } from "@/protocol/nzb-release";
+import { encodeReleaseToken, ReleaseTokenError, type NzbRelease } from "@/protocol/nzb-release";
 
 export { parseNewznabCategoryIds };
 
@@ -71,13 +75,25 @@ export function estimateReleaseSizeBytes(
   return 0;
 }
 
-export function createLazyEnclosure(release: NzbRelease, length: number): NewznabItem["enclosure"] {
+export function createLazyEnclosure(
+  release: NzbRelease,
+  length: number,
+  explicitSigningKey?: Buffer | string
+): NewznabItem["enclosure"] {
+  let cachedKey: Buffer | string | undefined;
   let cachedRelativePath: string | undefined;
   return {
     get url() {
-      // Cache only the origin- and apikey-free token path so RSS page snapshots remain
-      // safe across changing request origins and authentication channels.
-      cachedRelativePath ??= `/api/newznab?t=get&id=${encodeReleaseToken(release)}`;
+      const signingKey = explicitSigningKey ?? getReleaseSigningKeyFromContext();
+      if (!signingKey) {
+        throw new ReleaseTokenError("Missing release signing key context");
+      }
+      // Cache only the origin- and apikey-free token path per active signing key so RSS
+      // page snapshots never freeze a stale key or leak request-specific credentials.
+      if (cachedRelativePath === undefined || cachedKey !== signingKey) {
+        cachedKey = signingKey;
+        cachedRelativePath = `/api/newznab?t=get&id=${encodeReleaseToken(release, signingKey)}`;
+      }
       return indexerDownloadUrl(cachedRelativePath);
     },
     length,

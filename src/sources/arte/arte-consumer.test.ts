@@ -44,6 +44,13 @@ vi.mock("@/metadata", () => ({
 vi.mock("@/metadata/category", () => ({ getCategoriesForTopics: vi.fn(async () => new Map()) }));
 import { fetchSearchResultsById, fetchSearchResultsForRssSync } from "@/protocol/newznab/mediathek";
 import { GET as getNzb } from "@/app/api/newznab/fake_nzb_download/route";
+import { withReleaseSigningKey } from "@/lib/indexer-url";
+import {
+  clearReleaseSigningKeyCache,
+  createInMemoryReleaseSigningKeyStore,
+  getReleaseSigningKey,
+  setReleaseSigningKeyStoreForTests,
+} from "@/lib/release-signing-key";
 import { parseNzbContent } from "@/protocol/nzb-release";
 
 const topic = "Fernsehfilme und Serien - Serien";
@@ -97,6 +104,8 @@ function player(show: TvdbData, id: string) {
   };
 }
 beforeEach(() => {
+  setReleaseSigningKeyStoreForTests(createInMemoryReleaseSigningKeyStore());
+  clearReleaseSigningKeyCache();
   fixtures.shows.clear();
   fixtures.rules = [];
   for (const show of [makeShow(42, "Nordfall"), makeShow(43, "Suedfall")]) {
@@ -123,6 +132,8 @@ beforeEach(() => {
   }
 });
 afterEach(() => {
+  setReleaseSigningKeyStoreForTests(null);
+  clearReleaseSigningKeyCache();
   setHostLookupImplementationForTests(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -142,7 +153,8 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
       return Response.json({ result: { results: rows } });
     });
     vi.stubGlobal("fetch", fetch);
-    const xml = await fetchSearchResultsForRssSync(50, 0);
+    const signingKey = await getReleaseSigningKey();
+    const xml = await withReleaseSigningKey(signingKey, () => fetchSearchResultsForRssSync(50, 0));
     expect(xml).toContain('total="2"');
     const parsed = parseNewznabXml(xml);
     const rssItems = parsed.rss.channel.item ?? [];
@@ -172,12 +184,15 @@ describe("ARTE editions through the actual RSS and NZB owners", () => {
         return Response.json({ result: { results: [makeItem("Nordfall", "123456-001-A", "fr")] } });
       })
     );
-    const xml = await fetchSearchResultsById(
-      fixtures.shows.get(42)!,
-      { query: null, tvdbId: 42, season: "1", episode: "1" },
-      50,
-      0,
-      new HttpRequestBudget()
+    const signingKey = await getReleaseSigningKey();
+    const xml = await withReleaseSigningKey(signingKey, () =>
+      fetchSearchResultsById(
+        fixtures.shows.get(42)!,
+        { query: null, tvdbId: 42, season: "1", episode: "1" },
+        50,
+        0,
+        new HttpRequestBudget()
+      )
     );
     expect(xml).toContain('total="1"');
     expect(xml).toContain("Nordfall.S01E01.First.episode.GERMAN.");

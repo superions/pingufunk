@@ -14,6 +14,7 @@ import { writesEnabled } from "@/lib/write-gate";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { parseDownloadRead } from "@/lib/download-read";
 import { verifyApiKey } from "@/lib/api-key-auth";
+import { getReleaseSigningKey } from "@/lib/release-signing-key";
 import { parseNzbContent } from "@/protocol/nzb-release";
 import { ENQUEUE_KEY_HEADER, parseEnqueueKey, resolveSabParameter } from "@/lib/enqueue-request";
 import {
@@ -60,7 +61,8 @@ async function handleAddUrl(
   if (!rawUrl || !rawUrl.trim()) {
     return sabError("Missing NZB URL", 400);
   }
-  const release = resolveInternalAddUrl(rawUrl, request);
+  const signingKey = await getReleaseSigningKey();
+  const release = resolveInternalAddUrl(rawUrl, request, signingKey);
   if (release.mediaExpectations?.programmeBinding) {
     const { validateReleaseSource } = await import("@/downloads/source-enqueue");
     await validateReleaseSource(release.url, release.mediaExpectations);

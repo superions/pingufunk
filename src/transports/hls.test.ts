@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SourceDownloadError } from "@/lib/download-failure";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 
 const {
   assertNewOutputPathMock,
@@ -15,7 +16,8 @@ const {
     if (
       parsed.hostname === "127.0.0.1" ||
       parsed.hostname === "169.254.169.254" ||
-      parsed.hostname === "10.0.0.5"
+      parsed.hostname === "10.0.0.5" ||
+      parsed.hostname === "rebind-private.example"
     ) {
       throw new Error("Blocked private target");
     }
@@ -30,9 +32,13 @@ vi.mock("@/lib/download-paths", () => ({
   assertNewOutputPath: assertNewOutputPathMock,
 }));
 
-vi.mock("@/lib/ip-safety", () => ({
-  assertSafePublicDownloadTarget: assertSafePublicDownloadTargetMock,
-}));
+vi.mock("@/lib/ip-safety", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ip-safety")>();
+  return {
+    ...actual,
+    assertSafePublicDownloadTarget: assertSafePublicDownloadTargetMock,
+  };
+});
 
 vi.mock("@/lib/settings", () => ({
   isOriginalAudioEnabled: isOriginalAudioEnabledMock,
@@ -50,7 +56,15 @@ vi.mock("./hls-downloader", () => ({
   downloadHlsStream: downloadHlsStreamMock,
 }));
 
-import { hlsDownloadAdapter } from "./hls";
+import { hlsDownloadAdapter, validateHlsPlaylistTargets } from "./hls";
+
+const SAFE_MEDIA_PLAYLIST = `#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-TARGETDURATION:6
+#EXTINF:6.0,
+seg-001.ts
+#EXT-X-ENDLIST
+`;
 
 function makeContext(container: "mkv" | "mp4" = "mkv") {
   return {
@@ -66,12 +80,22 @@ function makeContext(container: "mkv" | "mp4" = "mkv") {
 describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(SAFE_MEDIA_PLAYLIST, { status: 200 }))
+    );
     isOriginalAudioEnabledMock.mockResolvedValue(true);
     resolveSourceStreamMock.mockResolvedValue(null);
     downloadHlsStreamMock.mockResolvedValue({
       success: true,
       outputPath: "/tmp/stage/Tatort.S2026E01.mkv",
     });
+  });
+
+  afterEach(() => {
+    setHostLookupImplementationForTests(null);
+    vi.unstubAllGlobals();
   });
 
   it("rejects non-HLS source families and blocks Phase 1 private HTTP targets before resolution", async () => {
@@ -195,5 +219,97 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       makeContext("mkv")
     );
     expect(downloadHlsStreamMock.mock.calls.at(-1)?.[10]).toBe("srf");
+  });
+
+  it("inspects master and child HLS playlists pre-flight and blocks file://, private, metadata, and redirect-SSRF URIs before spawning yt-dlp (R1.3)", async () => {
+    // 1. file:// URI inside #EXT-X-KEY fails closed before downloadHlsStream spawns.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="file:///etc/passwd"\n#EXTINF:6.0,\nseg0.ts\n`,
+            { status: 200 }
+          )
+      )
+    );
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.example.org/poison-file-key.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow("Blocked download target");
+    expect(downloadHlsStreamMock).not.toHaveBeenCalled();
+
+    // 2. Cloud metadata URI inside #EXT-X-KEY fails closed.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            `#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI="http://169.254.169.254/latest/meta-data/iam"\n#EXTINF:6.0,\nseg0.ts\n`,
+            { status: 200 }
+          )
+      )
+    );
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.example.org/poison-metadata-key.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow("Blocked download target");
+    expect(downloadHlsStreamMock).not.toHaveBeenCalled();
+
+    // 3. Private RFC-1918 segment URI fails closed.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(`#EXTM3U\n#EXTINF:6.0,\nhttps://10.0.0.5/internal-seg.ts\n`, { status: 200 })
+      )
+    );
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.example.org/poison-private-seg.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow("Blocked download target");
+    expect(downloadHlsStreamMock).not.toHaveBeenCalled();
+
+    // 4. Master playlist pointing to a child media playlist with a DNS-rebinding or metadata #EXT-X-MAP URI fails closed.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith("master.m3u8")) {
+          return new Response(
+            `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nhttps://cdn.example.org/child-720.m3u8\n`,
+            { status: 200 }
+          );
+        }
+        return new Response(
+          `#EXTM3U\n#EXT-X-MAP:URI="https://rebind-private.example/init.mp4"\n#EXTINF:6.0,\nseg0.m4s\n`,
+          { status: 200 }
+        );
+      })
+    );
+    await expect(
+      validateHlsPlaylistTargets(["https://cdn.example.org/master.m3u8"])
+    ).rejects.toThrow("Blocked download target");
+
+    // 5. Redirect hop targeting cloud metadata fails closed.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(null, {
+            status: 302,
+            headers: { location: "http://169.254.169.254/latest/meta-data" },
+          })
+      )
+    );
+    await expect(
+      validateHlsPlaylistTargets(["https://cdn.example.org/redirect.m3u8"])
+    ).rejects.toThrow("Blocked download target");
   });
 });

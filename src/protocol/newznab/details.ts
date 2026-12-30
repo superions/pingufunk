@@ -9,7 +9,12 @@ import { type NzbRelease } from "@/protocol/nzb-release";
 import type { NewznabAttribute, NewznabItem } from "@/types";
 import { convertItemsToRss, createLazyEnclosure, serializeRss } from "./serializer";
 
-export function buildDetailsRss(release: NzbRelease, token: string, now = new Date()): string {
+export function buildDetailsRss(
+  release: NzbRelease,
+  token: string,
+  signingKey: Buffer | string,
+  now = new Date()
+): string {
   const category = release.category || "TV";
   const categoryIds = categoryIdsFromLabel(category);
   const sizeBytes =
@@ -37,7 +42,7 @@ export function buildDetailsRss(release: NzbRelease, token: string, now = new Da
     pubDate,
     category,
     description: release.title,
-    enclosure: createLazyEnclosure(release, sizeBytes),
+    enclosure: createLazyEnclosure(release, sizeBytes, signingKey),
     attributes,
   };
   return serializeRss({

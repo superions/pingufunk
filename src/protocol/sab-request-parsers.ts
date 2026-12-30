@@ -57,7 +57,11 @@ export function parseSabIdList(value: string | null): string[] | "all" | null {
  * and reverse-proxy self-deadlocks). Accepts only Pingufunk's own NZB URLs matching either the
  * active request origin or `PINGUFUNK_PUBLIC_URL`.
  */
-export function resolveInternalAddUrl(rawUrl: string, request: NextRequest) {
+export function resolveInternalAddUrl(
+  rawUrl: string,
+  request: NextRequest,
+  signingKey: Buffer | string
+) {
   let target: URL;
   try {
     target = new URL(rawUrl.trim());
@@ -110,8 +114,8 @@ export function resolveInternalAddUrl(rawUrl: string, request: NextRequest) {
     throw new InvalidDownloadInputError("Unsupported Pingufunk NZB path for addurl");
   }
 
-  // Decode in-process; extra query params such as `&apikey=...` are ignored and never logged.
-  const decoded = decodeReleaseFromSearchParams(target.searchParams);
+  // Decode in-process with HMAC verification; extra query params such as `&apikey=...` are ignored and never logged.
+  const decoded = decodeReleaseFromSearchParams(target.searchParams, signingKey);
   if (!decoded.ok) {
     throw new InvalidDownloadInputError("Invalid or malformed Pingufunk NZB URL");
   }

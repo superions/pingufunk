@@ -69,7 +69,9 @@ import {
   fetchMixedSearchForRssSync,
   fetchSearchResultsForRssSync,
 } from "./mediathek";
-import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
+import { withIndexerApiKey, withIndexerUrl, withReleaseSigningKey } from "@/lib/indexer-url";
+
+const TEST_SIGNING_KEY = Buffer.alloc(32, 0x51);
 
 function makeEpisode(num: number): MatchedEpisodeInfo {
   const item: ApiResultItem = {
@@ -115,28 +117,38 @@ describe("A5.6 RSS snapshot pagination", () => {
   });
 
   it("serves offset > 0 pages from the 60s snapshot without recomputing providers and invalidates on clearRssPageSnapshots()", async () => {
-    const page1 = await fetchSearchResultsForRssSync(2, 0);
+    const page1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsForRssSync(2, 0)
+    );
     expect(page1).toContain('offset="0" total="3"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(1);
 
     // Page 2 (`offset=2`) must reuse the snapshot with ZERO additional provider queries
-    const page2 = await fetchSearchResultsForRssSync(2, 2);
+    const page2 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsForRssSync(2, 2)
+    );
     expect(page2).toContain('offset="2" total="3"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(1);
 
     // After explicit invalidation (settings/catalogue/inventory sync), next page recomputes cleanly
     clearRssPageSnapshots();
-    const page2AfterClear = await fetchSearchResultsForRssSync(2, 2);
+    const page2AfterClear = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsForRssSync(2, 2)
+    );
     expect(page2AfterClear).toContain('offset="2" total="3"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(2);
   });
 
   it("caches mixed Movie+TV RSS snapshots across offset > 0 pages", async () => {
-    const first = await fetchMixedSearchForRssSync(2, 0, ["2000", "5000"]);
+    const first = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMixedSearchForRssSync(2, 0, ["2000", "5000"])
+    );
     expect(first).toContain('offset="0" total="3"');
     const callsAfterFirst = mocks.queryContent.mock.calls.length;
 
-    const second = await fetchMixedSearchForRssSync(2, 2, ["2000", "5000"]);
+    const second = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMixedSearchForRssSync(2, 2, ["2000", "5000"])
+    );
     expect(second).toContain('offset="2" total="3"');
     expect(mocks.queryContent.mock.calls.length).toBe(callsAfterFirst);
   });
@@ -147,15 +159,19 @@ describe("A5.6 RSS snapshot pagination", () => {
     process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
     try {
       // Request 1 (offset=0, query apikey) populates snapshot and emits &apikey= on subpath origin
-      const page1QueryAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
-        withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 0))
+      const page1QueryAuth = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+        withIndexerUrl("http://localhost/api/newznab", () =>
+          withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 0))
+        )
       );
       expect(page1QueryAuth).toContain("https://media.example.invalid/pingufunk/api/newznab?t=get");
       expect(page1QueryAuth).toContain(`apikey=${secret}`);
 
       // Request 2 (offset=2, X-Api-Key header -> undefined query key) hits snapshot and emits NO apikey
-      const page2HeaderAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
-        withIndexerApiKey(undefined, () => fetchSearchResultsForRssSync(2, 2))
+      const page2HeaderAuth = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+        withIndexerUrl("http://localhost/api/newznab", () =>
+          withIndexerApiKey(undefined, () => fetchSearchResultsForRssSync(2, 2))
+        )
       );
       expect(page2HeaderAuth).toContain(
         "https://media.example.invalid/pingufunk/api/newznab?t=get"
@@ -165,8 +181,10 @@ describe("A5.6 RSS snapshot pagination", () => {
       expect(mocks.queryContent).toHaveBeenCalledTimes(1);
 
       // Request 3 (offset=2, query apikey) hits same snapshot and emits &apikey= again
-      const page2QueryAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
-        withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 2))
+      const page2QueryAuth = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+        withIndexerUrl("http://localhost/api/newznab", () =>
+          withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 2))
+        )
       );
       expect(page2QueryAuth).toContain(`apikey=${secret}`);
       expect(mocks.queryContent).toHaveBeenCalledTimes(1);
@@ -209,7 +227,9 @@ describe("A5.6 RSS snapshot pagination", () => {
       return [makeEpisode(1)];
     });
 
-    const xml = await fetchSearchResultsForRssSync(10, 0);
+    const xml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsForRssSync(10, 0)
+    );
     expect(xml).toContain('total="1"');
     expect(callOrder).toEqual(["catalogue", "sonarr"]);
     expect(observedWindowArg).toEqual([catalogueRow]);
@@ -224,7 +244,9 @@ describe("A5.6 RSS snapshot pagination", () => {
       unmatchedItems: [],
     });
     mocks.getSonarrRssMatches.mockRejectedValue(new Error("Sonarr RSS budget exhausted"));
-    const fallbackXml = await fetchSearchResultsForRssSync(10, 0);
+    const fallbackXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsForRssSync(10, 0)
+    );
     expect(fallbackXml).toContain('total="1"');
     expect(fallbackXml).toContain("Folge.2");
 
@@ -243,7 +265,9 @@ describe("A5.6 RSS snapshot pagination", () => {
         tightBudgetMs = sonarrBudget ? sonarrBudget.deadlineAt - Date.now() : -1;
         return [makeEpisode(3)];
       });
-      const tightXml = await fetchSearchResultsForRssSync(10, 0);
+      const tightXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+        fetchSearchResultsForRssSync(10, 0)
+      );
       expect(tightXml).toContain('total="1"');
       expect(tightXml).toContain("Folge.3");
       expect(tightBudgetMs).toBeGreaterThanOrEqual(0);

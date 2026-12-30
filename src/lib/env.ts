@@ -8,12 +8,13 @@
 import { CREDENTIAL_ENV } from "./settings-redaction";
 import { isDownloadPathInput } from "./download-path-input";
 
-/** All 17 server secret environment variables (each also supports a `*_FILE` sibling). */
+/** All 18 server secret environment variables (each also supports a `*_FILE` sibling). */
 export const SERVER_SECRET_ENVS = [
   ...Object.values(CREDENTIAL_ENV),
   "DATABASE_URL",
   "PINGUFUNK_UI_PASSWORD",
   "PINGUFUNK_FORWARD_AUTH_SECRET",
+  "PINGUFUNK_TOKEN_SECRET",
   "PINGUFUNK_WEBHOOK_URL",
   "PINGUFUNK_WEBHOOK_TOKEN",
   "PINGUFUNK_PROXY_ORF_URL",

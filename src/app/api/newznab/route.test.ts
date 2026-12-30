@@ -1,5 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { withReleaseSigningKey } from "@/lib/indexer-url";
+import {
+  clearReleaseSigningKeyCache,
+  createInMemoryReleaseSigningKeyStore,
+  getReleaseSigningKey,
+  setReleaseSigningKeyStoreForTests,
+} from "@/lib/release-signing-key";
 import { parseNewznabXml } from "@/lib/xml";
 import type { ApiResultItem, TvSearchContext } from "@/types";
 import {
@@ -91,6 +98,10 @@ beforeEach(() => {
   resetLiveEventsForTests();
   delete process.env.PINGUFUNK_API_KEY;
   delete process.env.PINGUFUNK_API_KEY_FILE;
+  delete process.env.PINGUFUNK_TOKEN_SECRET;
+  delete process.env.PINGUFUNK_TOKEN_SECRET_FILE;
+  setReleaseSigningKeyStoreForTests(createInMemoryReleaseSigningKeyStore());
+  clearReleaseSigningKeyCache();
   showMocks.resolveSeries.mockReset();
   radarrMocks.getRadarrMovie.mockResolvedValue(null);
   tmdbMocks.getMovieInfoByTmdbId.mockResolvedValue(null);
@@ -100,6 +111,15 @@ beforeEach(() => {
   mediathekMocks.fetchMixedSearchForRssSync.mockResolvedValue(EMPTY_RSS);
   mediathekMocks.fetchMixedSearchByQuery.mockResolvedValue(EMPTY_RSS);
   downloadMocks.addToQueue.mockResolvedValue({ id: "synthetic-queue-item" });
+});
+
+afterEach(() => {
+  delete process.env.PINGUFUNK_API_KEY;
+  delete process.env.PINGUFUNK_API_KEY_FILE;
+  delete process.env.PINGUFUNK_TOKEN_SECRET;
+  delete process.env.PINGUFUNK_TOKEN_SECRET_FILE;
+  setReleaseSigningKeyStoreForTests(null);
+  clearReleaseSigningKeyCache();
 });
 
 it.each([
@@ -238,7 +258,8 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       url_video_hd: "",
     };
     const [release] = generateGenericRssItems(source, "720p", "movie");
-    const rss = convertItemsToRss([release], 100, 0);
+    const signingKey = await getReleaseSigningKey();
+    const rss = withReleaseSigningKey(signingKey, () => convertItemsToRss([release], 100, 0));
     mediathekMocks.fetchMovieSearchByQuery.mockResolvedValue(rss);
     const direct = await GET(
       new NextRequest("http://localhost/api/newznab?t=movie&q=Original+Film+1998")
@@ -409,7 +430,8 @@ describe("Newznab indexer validation", () => {
       url_video_hd: "",
     };
     const [release] = generateGenericRssItems(source, "720p");
-    const rss = convertItemsToRss([release], 100, 0);
+    const signingKey = await getReleaseSigningKey();
+    const rss = withReleaseSigningKey(signingKey, () => convertItemsToRss([release], 100, 0));
     mediathekMocks.fetchSearchResultsByString.mockResolvedValue(rss);
 
     const searchResponse = await GET(
@@ -489,7 +511,10 @@ describe("Newznab indexer validation", () => {
       },
       "720p"
     );
-    mediathekMocks.fetchSearchResultsById.mockResolvedValue(convertItemsToRss(releases, 100, 0));
+    const signingKey = await getReleaseSigningKey();
+    mediathekMocks.fetchSearchResultsById.mockResolvedValue(
+      withReleaseSigningKey(signingKey, () => convertItemsToRss(releases, 100, 0))
+    );
     showMocks.getShowInfoByTvdbId.mockResolvedValue({
       id: 12345,
       name: "Example Show",
@@ -884,14 +909,20 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       expect(attrMap.get("category")).not.toContain("2000");
       expect(attrMap.get("category")).toContain("5040");
 
+      const signingKey = await getReleaseSigningKey();
       // Exact category filtering via convertItemsToRss (5040 matches, 5030 filters out)
-      expect(convertItemsToRss(items, 100, 0, ["5040"])).toContain('total="2"');
-      expect(convertItemsToRss(items, 100, 0, ["5030"])).toContain('total="0"');
+      expect(
+        withReleaseSigningKey(signingKey, () => convertItemsToRss(items, 100, 0, ["5040"]))
+      ).toContain('total="2"');
+      expect(
+        withReleaseSigningKey(signingKey, () => convertItemsToRss(items, 100, 0, ["5030"]))
+      ).toContain('total="0"');
 
-      // Stateless t=get and t=details
-      const enclosureUrl = items[0].enclosure.url;
+      // Stateless HMAC-signed t=get, t=details, and fake_nzb_download
+      const enclosureUrl = withReleaseSigningKey(signingKey, () => items[0].enclosure.url);
       const parsedUrl = new URL(enclosureUrl, "http://localhost");
       const token = parsedUrl.searchParams.get("id")!;
+      expect(token.startsWith("v2.")).toBe(true);
       expect(enclosureUrl.length).toBeLessThan(2000);
 
       const getResp = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
@@ -907,7 +938,27 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       expect(detailsXml).toContain(items[0].title);
       expect(detailsXml).toContain('name="language" value="German"');
 
-      // Legacy fake_nzb_download?encodedUrl=... remains backward-compatible
+      // Tampered or unsigned v1 tokens fail closed with Newznab <error code="300"/>
+      const [ver, payload, sig] = token.split(".");
+      const tamperedSig = `${sig[0] === "A" ? "B" : "A"}${sig.slice(1)}`;
+      const tamperedResp = await GET(
+        new NextRequest(
+          `http://localhost/api/newznab?t=get&id=${encodeURIComponent(`${ver}.${payload}.${tamperedSig}`)}`
+        )
+      );
+      expect(tamperedResp.status).toBe(200);
+      expect(await tamperedResp.text()).toContain('code="300"');
+
+      // fake_nzb_download accepts signed v2 id=... tokens
+      const signedCompatResp = await downloadNzb(
+        new NextRequest(
+          `http://localhost/api/newznab/fake_nzb_download?id=${encodeURIComponent(token)}`
+        )
+      );
+      expect(signedCompatResp.status).toBe(200);
+      expect(parseNzbContent(await signedCompatResp.text())?.url).toBe(source.url_video_hd);
+
+      // Legacy unsigned fake_nzb_download?encodedUrl=... is rejected fail-closed with <error code="300"/> (R1.3)
       const legacyUrl =
         "http://localhost/api/newznab/fake_nzb_download?" +
         new URLSearchParams({
@@ -916,7 +967,24 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
         }).toString();
       const legacyResp = await downloadNzb(new NextRequest(legacyUrl));
       expect(legacyResp.status).toBe(200);
-      expect(parseNzbContent(await legacyResp.text())?.url).toBe(source.url_video_hd);
+      expect(await legacyResp.text()).toContain('code="300"');
+
+      // Misconfigured PINGUFUNK_TOKEN_SECRET_FILE fails closed with HTTP 503 <error code="900"/>
+      process.env.PINGUFUNK_TOKEN_SECRET_FILE = "/nonexistent/pingufunk-token-secret";
+      try {
+        const misconfGet = await GET(new NextRequest(`http://localhost${enclosureUrl}`));
+        expect(misconfGet.status).toBe(503);
+        expect(await misconfGet.text()).toContain('code="900"');
+        const misconfCompat = await downloadNzb(
+          new NextRequest(
+            `http://localhost/api/newznab/fake_nzb_download?id=${encodeURIComponent(token)}`
+          )
+        );
+        expect(misconfCompat.status).toBe(503);
+        expect(await misconfCompat.text()).toContain('code="900"');
+      } finally {
+        delete process.env.PINGUFUNK_TOKEN_SECRET_FILE;
+      }
     } finally {
       if (prevWrites === undefined) delete process.env.PINGUFUNK_WRITES_ENABLED;
       else process.env.PINGUFUNK_WRITES_ENABLED = prevWrites;
@@ -983,13 +1051,17 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       expect(detailsXml).toContain('name="size" value="800000000"');
       expect(detailsXml).toContain('name="category" value="5040"');
 
-      // 3. Legacy token without `sz` and with `Movies > SD` maps to SD categories (2030) and length="0"
+      // 3. Token without `sz` and with `Movies > SD` maps to SD categories (2030) and length="0"
       const { encodeReleaseToken } = await import("@/protocol/nzb-release");
-      const sdLegacyToken = encodeReleaseToken({
-        title: "Old.Film.576p.WEB-ARD",
-        url: "https://example.invalid/old-film.mp4",
-        category: "Movies > SD",
-      });
+      const activeKey = await getReleaseSigningKey();
+      const sdLegacyToken = encodeReleaseToken(
+        {
+          title: "Old.Film.576p.WEB-ARD",
+          url: "https://example.invalid/old-film.mp4",
+          category: "Movies > SD",
+        },
+        activeKey
+      );
       const sdDetailsResp = await GET(
         new NextRequest(
           `http://localhost/api/newznab?t=details&id=${encodeURIComponent(sdLegacyToken)}&apikey=${secret}`
@@ -1124,8 +1196,11 @@ describe("A5.6 Newznab protocol completeness, XML errors, optional API key & sta
       ]) {
         const legacyNzb = `<?xml version="1.0"?><nzb><!-- ${Buffer.from("Attack.S01E01").toString("base64")} --><!-- ${unsafeUrl} --></nzb>`;
         expect(parseNzbContent(legacyNzb), unsafeUrl).toBeNull();
-        const encoded = encodeReleaseToken({ title: "Attack.S01E01", url: unsafeUrl });
-        expect(decodeReleaseToken(encoded), unsafeUrl).toBeNull();
+        const encoded = encodeReleaseToken(
+          { title: "Attack.S01E01", url: unsafeUrl },
+          Buffer.alloc(32, 0x77)
+        );
+        expect(decodeReleaseToken(encoded, Buffer.alloc(32, 0x77)), unsafeUrl).toBeNull();
         expect(() => releaseSourceAdmission(unsafeUrl), unsafeUrl).toThrow(
           "Unsupported or private download URL"
         );

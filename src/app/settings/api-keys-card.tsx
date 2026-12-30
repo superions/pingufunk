@@ -52,6 +52,8 @@ export function ApiKeysCards({
   secretStatuses,
 }: ApiKeysCardsProps) {
   const apiKeyBadge = SECRET_STATUS_BADGE[pingufunkApiKeyStatus];
+  const tokenSecretStatus = secretStatuses?.PINGUFUNK_TOKEN_SECRET ?? "unknown";
+  const tokenSecretBadge = WEBHOOK_STATUS_BADGE[tokenSecretStatus];
   const uiAuthBadge = SECRET_STATUS_BADGE[uiAuthStatus];
   const forwardAuthBadge = WEBHOOK_STATUS_BADGE[forwardAuthStatus];
   const webhookBadge = WEBHOOK_STATUS_BADGE[webhookStatus];
@@ -96,16 +98,32 @@ export function ApiKeysCards({
             API-Key ausschließlich serverseitig über <code>PINGUFUNK_API_KEY_FILE</code> (oder{" "}
             <code>PINGUFUNK_API_KEY</code>) konfigurieren. Ohne Konfiguration bleiben Newznab und
             SABnzbd im lokalen Netz offen erreichbar; bei konfiguriertem Key muss derselbe Wert in
-            Sonarr, Radarr und Prowlarr hinterlegt werden.
+            Sonarr, Radarr und Prowlarr hinterlegt werden. Optional kann ein separates HMAC-Secret
+            für signierte Release-Tokens über <code>PINGUFUNK_TOKEN_SECRET_FILE</code> gesetzt
+            werden.
           </p>
-          <Badge variant="outline" className={apiKeyBadge.className}>
-            {apiKeyBadge.label}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="outline" className={apiKeyBadge.className}>
+              {apiKeyBadge.label}
+            </Badge>
+            {(tokenSecretStatus === "present" || tokenSecretStatus === "invalid") && (
+              <Badge variant="outline" className={tokenSecretBadge.className}>
+                Release-Token-Secret: {tokenSecretBadge.label}
+              </Badge>
+            )}
+          </div>
           {pingufunkApiKeyStatus === "invalid" && (
             <p role="alert" className="text-sm text-destructive">
               <code>PINGUFUNK_API_KEY_FILE</code> oder <code>PINGUFUNK_API_KEY</code> ist nicht
               lesbar, leer oder widersprüchlich konfiguriert. Newznab- und SABnzbd-Anfragen lehnen
               den Zugriff fail-closed ab, bis die Server-Konfiguration korrigiert wurde.
+            </p>
+          )}
+          {tokenSecretStatus === "invalid" && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_TOKEN_SECRET_FILE</code> oder <code>PINGUFUNK_TOKEN_SECRET</code> ist
+              nicht lesbar, leer oder widersprüchlich konfiguriert. Signierte Newznab-Release-Tokens
+              schlagen fail-closed (HTTP 503) fehl, bis die Server-Konfiguration korrigiert wurde.
             </p>
           )}
         </CardContent>

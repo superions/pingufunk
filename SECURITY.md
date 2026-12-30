@@ -8,14 +8,15 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
 
 ## Sicherheitsarchitektur im Überblick
 
-- **Serverseitige Geheimnisse & Fail-Closed:** Alle 17 Server-Secrets
+- **Serverseitige Geheimnisse & Fail-Closed:** Alle 18 Server-Secrets
   (`DATABASE_URL`, `PINGUFUNK_API_KEY`, `PINGUFUNK_UI_PASSWORD`,
-  `PINGUFUNK_FORWARD_AUTH_SECRET`, `PINGUFUNK_WEBHOOK_URL`,
-  `PINGUFUNK_WEBHOOK_TOKEN`, Arr-/Metadaten-/SRF-Keys sowie globaler und
-  Pro-Sender-Streaming-Proxys `PINGUFUNK_PROXY_{ORF,SRF,YOUTUBE}_URL`)
-  liegen ausschließlich serverseitig (bevorzugt über nicht-symbolische
-  `*_FILE`-Secret-Dateien). Leere, unlesbare, symbolisch verlinkte oder
-  widersprüchliche Secret-Konfigurationen schlagen fail-closed fehl.
+  `PINGUFUNK_FORWARD_AUTH_SECRET`, `PINGUFUNK_TOKEN_SECRET`,
+  `PINGUFUNK_WEBHOOK_URL`, `PINGUFUNK_WEBHOOK_TOKEN`, Arr-/Metadaten-/SRF-Keys
+  sowie globaler und Pro-Sender-Streaming-Proxys
+  `PINGUFUNK_PROXY_{ORF,SRF,YOUTUBE}_URL`) liegen ausschließlich serverseitig
+  (bevorzugt über nicht-symbolische `*_FILE`-Secret-Dateien). Leere, unlesbare,
+  symbolisch verlinkte oder widersprüchliche Secret-Konfigurationen schlagen
+  fail-closed fehl.
 - **Automatische Redaktion:** `src/lib/logger.ts` und alle API-Fehlerpfade
   redaktieren bekannte Secrets (inkl. Legacy-DB-Credentials, Proxy-Zugangsdaten
   samt Basic-Auth-Header sowie URL- und Base64-kodierter Varianten),
@@ -45,11 +46,15 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
 - **Expliziter Schreibschalter (Read-Only-Wartungsmodus):**
   `PINGUFUNK_WRITES_ENABLED=0` (Standard bei PostgreSQL) blockiert sämtliche
   Schreib-APIs, Hintergrund-Syncs und Download-Worker fail-closed (`HTTP 503`).
-- **SSRF- & Medien-Schutz:** Downloads, HLS-Auflösungen, MP4-Header-Probes,
-  Untertitel-Abrufe, Webhook-Zustellungen (`redirect: "error"`) und
-  In-Process-`addurl`-Aufrufe erzwingen strikte IP-/DNS-/Origin-Prüfungen und
-  laden keine unverifizierten Binaries nach. LAN-fähige Arr-Verbindungstests
-  blockieren Link-Local-Cloud-Metadata-Adressen (`169.254.0.0/16`, `fe80::/10`).
+- **SSRF-, Sandbox- & Medien-Schutz:** Downloads, HLS-Auflösungen (inkl.
+  Vorabprüfung aller Varianten-, `#EXT-X-KEY`-, `#EXT-X-MAP`- und Segment-URIs
+  sowie einheitlicher `yt-dlp`-Sandbox-Flags und FFmpeg-Protokoll-Whitelist),
+  MP4-Header-Probes, Untertitel-Abrufe, Webhook-Zustellungen
+  (`redirect: "error"`), HMAC-SHA256-signierte `v2`-Release-Tokens (ohne
+  unsignierte `encodedUrl`-Umgehung) und In-Process-`addurl`-Aufrufe erzwingen
+  strikte IP-/DNS-/Origin-Prüfungen und laden keine unverifizierten Binaries
+  nach. LAN-fähige Arr-Verbindungstests blockieren
+  Link-Local-Cloud-Metadata-Adressen (`169.254.0.0/16`, `fe80::/10`).
 - **Dependency-Audit:** `./scripts/pf audit` prüft alle direkten und transitiven
   Laufzeit- und Entwicklungsabhängigkeiten ab Schweregrad `low` als reguläres
   CI-Gate.

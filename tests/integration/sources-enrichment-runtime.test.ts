@@ -1337,8 +1337,15 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         expect(releases).toHaveLength(2);
         expect(new Set(releases.map((r) => r.guid.value)).size).toBe(2);
         expect(releases.every((r) => r.title.includes(".GERMAN."))).toBe(true);
+        const { withReleaseSigningKey } = await import("../../src/lib/indexer-url");
+        const { getReleaseSigningKey } = await import("../../src/lib/release-signing-key");
+        const signingKey = await getReleaseSigningKey();
         const decodedMovie = decodeReleaseFromSearchParams(
-          new URL(releases[0].enclosure.url, "http://fixture.invalid").searchParams
+          withReleaseSigningKey(
+            signingKey,
+            () => new URL(releases[0].enclosure.url, "http://fixture.invalid").searchParams
+          ),
+          signingKey
         );
         expect(decodedMovie.ok).toBe(true);
         if (decodedMovie.ok) {

@@ -5,6 +5,7 @@ import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
 import { getForwardAuthStatus, getUiAuthStatus, type UiAuthStatus } from "@/lib/ui-auth";
+import { getReleaseTokenSecretStatus } from "@/lib/release-signing-key";
 import { getWebhookStatus } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import {
@@ -172,15 +173,18 @@ export const GET = withApiHandler(
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
-    const [uiAuthStatus, forwardAuthStatus, webhookStatus, perSenderProxies] = await Promise.all([
-      getUiAuthStatus(),
-      getForwardAuthStatus(),
-      getWebhookStatus(),
-      getPerSenderProxyStatuses(),
-    ]);
+    const [uiAuthStatus, forwardAuthStatus, tokenSecretStatus, webhookStatus, perSenderProxies] =
+      await Promise.all([
+        getUiAuthStatus(),
+        getForwardAuthStatus(),
+        getReleaseTokenSecretStatus(),
+        getWebhookStatus(),
+        getPerSenderProxyStatuses(),
+      ]);
     secretStatuses.push(
       `PINGUFUNK_UI_PASSWORD=${uiAuthStatus}`,
       `PINGUFUNK_FORWARD_AUTH_SECRET=${forwardAuthStatus}`,
+      `PINGUFUNK_TOKEN_SECRET=${tokenSecretStatus}`,
       `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`,
       `${PROXY_SCOPE_ENV.orf}=${perSenderProxies.orf}`,
       `${PROXY_SCOPE_ENV.srf}=${perSenderProxies.srf}`,

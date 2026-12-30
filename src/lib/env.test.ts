@@ -113,10 +113,11 @@ describe("central runtime env & secret registry (E3.1)", () => {
     expect(isVitestRuntime()).toBe(true);
   });
 
-  it("covers all 17 server secret envs in SERVER_SECRET_ENVS, RUNTIME_ENV_SPEC, and redactText", () => {
-    expect(SERVER_SECRET_ENVS).toHaveLength(17);
-    expect(new Set(SERVER_SECRET_ENVS).size).toBe(17);
+  it("covers all 18 server secret envs in SERVER_SECRET_ENVS, RUNTIME_ENV_SPEC, and redactText", () => {
+    expect(SERVER_SECRET_ENVS).toHaveLength(18);
+    expect(new Set(SERVER_SECRET_ENVS).size).toBe(18);
     expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_FORWARD_AUTH_SECRET");
+    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_TOKEN_SECRET");
     expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_PROXY_ORF_URL");
     expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_PROXY_SRF_URL");
     expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_PROXY_YOUTUBE_URL");

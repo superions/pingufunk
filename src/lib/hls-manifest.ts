@@ -7,7 +7,7 @@ const DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_MANIFEST_LINES = 8_192;
 const MAX_DIMENSION_PX = 65_536;
 
-import { isPrivateOrLoopbackHostname } from "./ip-safety";
+import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "./ip-safety";
 
 export interface HlsMediaTrack {
   type: "AUDIO" | "SUBTITLES";
@@ -131,7 +131,12 @@ function parseResolution(value: string | undefined): { width: number; height: nu
 }
 
 /** Resolve a rendition URI against the master playlist URL while enforcing HTTPS-only safety. */
-export function resolveSafeHlsUrl(rawUri: string, masterUrl: string, requireM3u8 = false): string {
+export function resolveSafeHlsUrl(
+  rawUri: string,
+  masterUrl: string,
+  requireM3u8 = false,
+  allowLoopbackTest = false
+): string {
   const trimmed = rawUri.trim();
   if (!trimmed) throw new Error("Empty HLS rendition URI");
   let resolved: URL;
@@ -140,13 +145,14 @@ export function resolveSafeHlsUrl(rawUri: string, masterUrl: string, requireM3u8
   } catch {
     throw new Error("Invalid HLS rendition URI");
   }
+  const loopbackTest = allowLoopbackTest && isLoopbackTestHttpUrl(resolved);
   if (
-    resolved.protocol !== "https:" ||
+    (resolved.protocol !== "https:" && !loopbackTest) ||
     resolved.username ||
     resolved.password ||
-    resolved.port ||
+    (!loopbackTest && resolved.port) ||
     resolved.hash ||
-    isPrivateOrLoopbackHostname(resolved.hostname)
+    (!loopbackTest && isPrivateOrLoopbackHostname(resolved.hostname))
   ) {
     throw new Error("Unsafe HLS rendition URI");
   }
@@ -154,6 +160,100 @@ export function resolveSafeHlsUrl(rawUri: string, masterUrl: string, requireM3u8
     throw new Error("HLS rendition URI must point to an .m3u8 playlist");
   }
   return resolved.toString();
+}
+
+export interface ExtractedHlsPlaylistUris {
+  readonly isMaster: boolean;
+  /** All safe resolved URIs referenced anywhere in the playlist (variants, media tracks, keys, maps, segments). */
+  readonly uris: string[];
+  /** Child playlist URIs (variants + media tracks) that should also be inspected recursively before yt-dlp runs. */
+  readonly childPlaylistUris: string[];
+}
+
+const HLS_TAG_WITH_URI =
+  /^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF|KEY|SESSION-KEY|MAP|SESSION-DATA):(.*)$/;
+
+/**
+ * Inspect an HLS master or media playlist and extract every external URI (variants, media tracks,
+ * `#EXT-X-KEY` encryption keys, `#EXT-X-MAP` init segments, and media segment URLs).
+ * Fails closed on any `file://`, non-HTTPS, credentialed, private, loopback, or cloud-metadata URI
+ * before `yt-dlp` / FFmpeg is allowed to fetch the playlist.
+ */
+export function extractHlsPlaylistUris(
+  text: string,
+  playlistUrl: string,
+  options: { maxBytes?: number; maxLines?: number; allowLoopbackTest?: boolean } = {}
+): ExtractedHlsPlaylistUris {
+  const maxBytes = options.maxBytes ?? DEFAULT_MAX_MANIFEST_BYTES;
+  const maxLines = options.maxLines ?? DEFAULT_MAX_MANIFEST_LINES;
+  const allowLoopbackTest = Boolean(options.allowLoopbackTest);
+  const safeBaseUrl = resolveSafeHlsUrl(
+    playlistUrl.split("#")[0],
+    playlistUrl.split("#")[0],
+    false,
+    allowLoopbackTest
+  );
+
+  if (Buffer.byteLength(text, "utf8") > maxBytes) {
+    throw new Error("HLS manifest exceeds maximum byte budget");
+  }
+  const normalizedText = text.startsWith("\uFEFF") ? text.slice(1) : text;
+  if (!normalizedText.startsWith("#EXTM3U")) {
+    throw new Error("Invalid HLS manifest: missing #EXTM3U header");
+  }
+
+  const lines = normalizedText.split(/\r?\n/);
+  if (lines.length > maxLines) {
+    throw new Error("HLS manifest exceeds maximum line budget");
+  }
+
+  const uris = new Set<string>();
+  const childPlaylistUris = new Set<string>();
+  let isMaster = false;
+  let expectingVariantUri = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    if (line.startsWith("#EXT-X-STREAM-INF:")) {
+      isMaster = true;
+      expectingVariantUri = true;
+      continue;
+    }
+
+    const tagMatch = HLS_TAG_WITH_URI.exec(line);
+    if (tagMatch) {
+      const attrs = parseHlsAttributes(tagMatch[1]);
+      if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) {
+        isMaster = true;
+      }
+      if (attrs.URI !== undefined) {
+        // Explicit empty or unsafe URI attribute on KEY/MAP/MEDIA fails closed.
+        const resolved = resolveSafeHlsUrl(attrs.URI, safeBaseUrl, false, allowLoopbackTest);
+        uris.add(resolved);
+        if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) {
+          childPlaylistUris.add(resolved);
+        }
+      }
+      continue;
+    }
+
+    if (line.startsWith("#")) continue;
+
+    const resolved = resolveSafeHlsUrl(line, safeBaseUrl, false, allowLoopbackTest);
+    uris.add(resolved);
+    if (expectingVariantUri) {
+      childPlaylistUris.add(resolved);
+      expectingVariantUri = false;
+    }
+  }
+
+  return {
+    isMaster,
+    uris: [...uris],
+    childPlaylistUris: [...childPlaylistUris],
+  };
 }
 
 function parseMediaTrack(

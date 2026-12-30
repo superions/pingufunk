@@ -226,7 +226,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/lib/http-transport.test.ts`, `src/lib/env.test.ts` [aktualisierte `SERVER_SECRET_ENVS`-Länge & -Mitgliedschaft], `src/lib/ytdlp.test.ts`, `src/app/api/proxy-test/route.test.ts`, `src/transports/dispatch.test.ts`, `src/app/settings/general-settings-cards.test.tsx`): ORF nutzt AT-Proxy, SRF nutzt CH-Proxy, ARD bleibt direkt; YouTube-Metadata & `downloadFile` teilen denselben Proxy; Proxy-Zugangsdaten leaken weder in Logs noch in `/proc`/argv noch in API-Antworten; `socks5://` wird sauber abgelehnt statt zur Laufzeit zu crashen.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite transports.unit --suite ui.unit --suite docs.guard --strict`.
 
-- [ ] **R1.3 — `yt-dlp`-HLS-Sandbox-Härtung & HMAC-signierte Release-Tokens**
+- [x] **R1.3 — `yt-dlp`-HLS-Sandbox-Härtung & HMAC-signierte Release-Tokens**
   - **Abhängigkeit:** `R1.1`, `R1.2`.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/ytdlp-binary.ts` (gemeinsame `buildBaseYtdlpArgs()`-Fabrik), `src/transports/{hls,hls-downloader}.ts`, `src/lib/hls-manifest.ts`,

@@ -55,6 +55,17 @@ async function warnIgnoredLegacyDbYtdlpPath(): Promise<void> {
   }
 }
 
+/** Shared sandbox flags passed to every `yt-dlp` subprocess to prevent config/plugin/remote-code drift. */
+export function buildBaseYtdlpArgs(): string[] {
+  return [
+    "--ignore-config",
+    "--no-plugin-dirs",
+    "--no-remote-components",
+    "--no-update",
+    "--no-cache-dir",
+  ];
+}
+
 export async function getConfiguredYtdlpPath(): Promise<string> {
   await warnIgnoredLegacyDbYtdlpPath();
   const customPath = getYtdlpPath();
@@ -222,17 +233,7 @@ export async function testProxy(
     // Never pass `--proxy` in CLI args so authenticated proxy credentials cannot appear in `/proc/<pid>/cmdline`.
     const proc = spawn(
       /*turbopackIgnore: true*/ ytdlpPath,
-      [
-        "--ignore-config",
-        "--no-plugin-dirs",
-        "--no-remote-components",
-        "--no-update",
-        "--no-cache-dir",
-        "--simulate",
-        "--no-warnings",
-        "--",
-        resolvedUrl,
-      ],
+      [...buildBaseYtdlpArgs(), "--simulate", "--no-warnings", "--", resolvedUrl],
       {
         detached: process.platform !== "win32",
         windowsHide: true,
