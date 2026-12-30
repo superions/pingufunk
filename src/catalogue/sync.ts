@@ -1,11 +1,4 @@
-import net from "node:net";
 import { Readable } from "node:stream";
-import { safeFetch } from "@/lib/http-transport";
-import {
-  BlockedTargetError,
-  isPrivateOrLoopbackIp,
-  normalizeTargetHostname,
-} from "@/lib/ip-safety";
 import { logger, describeError } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
@@ -15,7 +8,10 @@ import { createProcessSingleton } from "@/lib/process-singleton";
 import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { getCatalogueStore } from "./store";
 import { parseFilmlisteXzStream, type FilmlisteParseStats } from "./filmliste-parser";
+import { boundedResponseStream, fetchWithSafeRedirects } from "./sync-http";
 import type { CatalogueStatus, CatalogueStore } from "./types";
+
+export { fetchWithSafeRedirects };
 
 const FILMLISTE_FULL_URL = "https://liste.mediathekview.de/Filmliste-akt.xz";
 const FILMLISTE_DIFF_URL = "https://liste.mediathekview.de/Filmliste-diff.xz";
@@ -23,9 +19,10 @@ const FILMLISTE_DIFF_URL = "https://liste.mediathekview.de/Filmliste-diff.xz";
 const FULL_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DIFF_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 const SCHEDULER_CHECK_INTERVAL_MS = 10 * 60 * 1000;
-const MAX_REDIRECTS = 3;
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024; // 256 MiB compressed safety limit
+// Separate HTTP header fetch timeout (3 min) from decompression + DB ingest timeout (10 min).
 const FETCH_TIMEOUT_MS = 3 * 60 * 1000;
+const INGEST_TIMEOUT_MS = 10 * 60 * 1000;
 
 export interface CatalogueSyncRunResult {
   mode: "full" | "diff" | "not_modified" | "skipped";
@@ -37,10 +34,14 @@ export interface CatalogueSyncRunResult {
 
 export interface CatalogueSyncOptions {
   mode?: "auto" | "full" | "diff";
+  /** Bypass conditional GET (`If-None-Match`/`If-Modified-Since`) only on explicit forced full syncs. */
+  forceFull?: boolean;
   store?: CatalogueStore;
   fullUrl?: string;
   diffUrl?: string;
   minDurationSeconds?: number;
+  fetchTimeoutMs?: number;
+  ingestTimeoutMs?: number;
   fetchImpl?: typeof globalThis.fetch;
   lookupHost?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
   signal?: AbortSignal;
@@ -83,112 +84,6 @@ export function onCatalogueSynced(listener: CatalogueSyncedListener): () => void
   };
 }
 
-function assertPublicHttpsFilmlisteUrl(rawUrl: string): URL {
-  const url = new URL(rawUrl);
-  if (url.protocol !== "https:") {
-    throw new Error(`Blocked non-HTTPS Filmliste URL (${url.protocol})`);
-  }
-  if (url.username || url.password) {
-    throw new Error("Blocked Filmliste URL with embedded credentials");
-  }
-  const hostname = normalizeTargetHostname(url.hostname);
-  if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")) {
-    throw new Error("Blocked loopback Filmliste host");
-  }
-  if (net.isIP(hostname) && isPrivateOrLoopbackIp(hostname)) {
-    throw new Error("Blocked private/loopback Filmliste IP");
-  }
-  return url;
-}
-
-/**
- * SSRF-safe HTTPS fetch for Filmliste distribution mirrors.
- * Follows at most 3 HTTPS 301/302/303/307/308 redirects to validated public hosts,
- * blocking HTTP downgrades and loopback/private IP targets with pinned DNS resolution.
- */
-export async function fetchWithSafeRedirects(
-  initialUrl: string,
-  headers: Record<string, string>,
-  options: {
-    fetchImpl?: typeof globalThis.fetch;
-    lookupHost?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
-    signal?: AbortSignal;
-    maxRedirects?: number;
-  } = {}
-): Promise<Response> {
-  const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
-
-  let currentUrl = assertPublicHttpsFilmlisteUrl(initialUrl).href;
-  for (let hop = 0; hop <= maxRedirects; hop++) {
-    let response: Response;
-    try {
-      response = await safeFetch(
-        currentUrl,
-        {
-          method: "GET",
-          headers,
-          redirect: "manual",
-          ...(options.signal ? { signal: options.signal } : {}),
-        },
-        {
-          networkPolicy: "public",
-          lookupHost: options.lookupHost,
-          fetchImpl: options.fetchImpl,
-        }
-      );
-    } catch (error) {
-      if (error instanceof BlockedTargetError) {
-        throw new Error(
-          `Blocked private/loopback Filmliste target (${new URL(currentUrl).hostname})`,
-          { cause: error }
-        );
-      }
-      throw error;
-    }
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      void response.body?.cancel().catch(() => {});
-      if (hop >= maxRedirects) {
-        throw new Error(`Exceeded maximum HTTPS redirects (${maxRedirects})`);
-      }
-      const location = response.headers.get("location");
-      if (!location) {
-        throw new Error(`Redirect response ${response.status} missing Location header`);
-      }
-      const nextUrl = new URL(location, currentUrl);
-      currentUrl = assertPublicHttpsFilmlisteUrl(nextUrl.href).href;
-      continue;
-    }
-    return response;
-  }
-  throw new Error("Redirect resolution failed");
-}
-
-async function* boundedResponseStream(
-  response: Response,
-  maxBytes: number
-): AsyncGenerator<Uint8Array> {
-  if (!response.body) {
-    throw new Error("Empty Filmliste response body");
-  }
-  const reader = response.body.getReader();
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        throw new Error(`Compressed Filmliste exceeded limit (${maxBytes} bytes)`);
-      }
-      yield value;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
-
 /** Reset consecutive catalogue sync failure counter (for isolated tests). */
 export function resetCatalogueSyncFailureCounter(): void {
   getSyncState().consecutiveCatalogueFailures = 0;
@@ -219,12 +114,17 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
   const now = Date.now();
   const lastFullMs = status.lastFullSyncAt ? Date.parse(status.lastFullSyncAt) : 0;
   const needsFull =
+    options.forceFull === true ||
     options.mode === "full" ||
     status.itemCount === 0 ||
     !lastFullMs ||
     now - lastFullMs >= FULL_SYNC_INTERVAL_MS;
   const effectiveMode: "full" | "diff" =
-    options.mode === "diff" && status.itemCount > 0 ? "diff" : needsFull ? "full" : "diff";
+    options.mode === "diff" && !options.forceFull && status.itemCount > 0
+      ? "diff"
+      : needsFull
+        ? "full"
+        : "diff";
 
   const targetUrl =
     effectiveMode === "full"
@@ -237,23 +137,39 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
   const prevEtag = effectiveMode === "full" ? status.fullEtag : status.diffEtag;
   const prevLastModified =
     effectiveMode === "full" ? status.fullLastModified : status.diffLastModified;
-  if (effectiveMode === "diff" || options.mode !== "full") {
+  // Scheduled daily full syncs keep conditional GET (`If-None-Match`/`If-Modified-Since`);
+  // only an explicit manual/settings-triggered `forceFull: true` bypasses conditional headers.
+  if (!options.forceFull) {
     if (prevEtag) headers["If-None-Match"] = prevEtag;
     if (prevLastModified) headers["If-Modified-Since"] = prevLastModified;
   }
 
-  const controller = new AbortController();
-  const onParentAbort = () => controller.abort();
+  const fetchController = new AbortController();
+  const ingestController = new AbortController();
+  const onParentAbort = () => {
+    fetchController.abort();
+    ingestController.abort();
+  };
   options.signal?.addEventListener("abort", onParentAbort, { once: true });
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  timeout.unref();
+  if (options.signal?.aborted) onParentAbort();
+
+  const fetchTimeoutMs = options.fetchTimeoutMs ?? FETCH_TIMEOUT_MS;
+  const ingestTimeoutMs = options.ingestTimeoutMs ?? INGEST_TIMEOUT_MS;
+  const fetchTimer = setTimeout(() => fetchController.abort(), fetchTimeoutMs);
+  fetchTimer.unref();
+  let ingestTimer: ReturnType<typeof setTimeout> | undefined;
 
   try {
-    const response = await fetchWithSafeRedirects(targetUrl, headers, {
-      fetchImpl: options.fetchImpl,
-      lookupHost: options.lookupHost,
-      signal: controller.signal,
-    });
+    let response: Response;
+    try {
+      response = await fetchWithSafeRedirects(targetUrl, headers, {
+        fetchImpl: options.fetchImpl,
+        lookupHost: options.lookupHost,
+        signal: fetchController.signal,
+      });
+    } finally {
+      clearTimeout(fetchTimer);
+    }
 
     if (response.status === 304) {
       void response.body?.cancel().catch(() => {});
@@ -280,6 +196,10 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       throw new Error(`Filmliste mirror returned HTTP ${response.status}`);
     }
 
+    // Start independent 10-minute budget for streaming decompression + DB ingest.
+    ingestTimer = setTimeout(() => ingestController.abort(), ingestTimeoutMs);
+    ingestTimer.unref();
+
     const minDurationSeconds = await resolveMinDurationSeconds(options.minDurationSeconds);
     const stats: FilmlisteParseStats = {
       totalRows: 0,
@@ -294,11 +214,14 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       error: null,
     };
 
-    const compressed = Readable.from(boundedResponseStream(response, MAX_DOWNLOAD_BYTES));
+    const compressed = Readable.from(
+      boundedResponseStream(response, MAX_DOWNLOAD_BYTES, ingestController.signal)
+    );
     const entryStream = parseFilmlisteXzStream(compressed, {
       minDurationSeconds,
       stats,
-      signal: controller.signal,
+      signal: ingestController.signal,
+      timeoutMs: ingestTimeoutMs,
     });
 
     let result: CatalogueSyncRunResult;
@@ -386,7 +309,8 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
     });
     throw error;
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(fetchTimer);
+    if (ingestTimer) clearTimeout(ingestTimer);
     options.signal?.removeEventListener("abort", onParentAbort);
   }
 }

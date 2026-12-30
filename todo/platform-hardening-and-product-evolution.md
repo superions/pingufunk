@@ -345,7 +345,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Identische Dual-Backend-Paritätstests in `tests/integration/catalogue-runtime.test.ts` (SQLite + PostgreSQL): `"strasse"` findet `"Die Straße nach München"`; `"Cafe"`/`"Amelie"` findet `"Café"`/`"Amélie"`; `"Muenchen"` findet `"München"`; `"Unter uns"`, `"Es"`, `"Wir"` finden Einträge jenseits der neuesten 600 Zeilen; `"heuteshow"` findet `"heute-show"`; `"Reiniger"` findet `"Der Tatortreiniger"`; `"24"`/`"M"` gehen nicht im `fetchLimit` unter; `fields: ["description"]` liefert echte Treffer.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite catalogue.sqlite --suite database.sqlite --suite ci.workflows --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R2.2b — Filmliste-Parser, `Geo`-Ingestion, Sync-Timeouts & `catalogueUpdatedAt`-Parität**
+- [x] **R2.2b — Filmliste-Parser, `Geo`-Ingestion, Sync-Timeouts & `catalogueUpdatedAt`-Parität**
   - **Abhängigkeit:** `R1.1`, `R2.2a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/catalogue/filmliste-parser.ts` (493 LOC → inkl. `filmliste-row.ts`), `src/catalogue/types.ts`, `src/catalogue/sync.ts` (505 LOC → inkl. `sync-http.ts` / `sync-scheduler.ts`),

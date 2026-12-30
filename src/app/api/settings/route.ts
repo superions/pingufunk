@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { syncLocalCatalogue } from "@/catalogue/sync";
 import { withApiHandler } from "@/lib/api-handler";
 import { prisma, writeTransaction } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
@@ -319,6 +320,15 @@ export const POST = withApiHandler(
         : {};
       if (changedKeys.length) {
         invalidateSettingConsumers(changedKeys);
+        if (changedKeys.includes("catalogue.minDurationSeconds")) {
+          void syncLocalCatalogue({ mode: "full", forceFull: true }).catch((syncError) => {
+            logger.warn(
+              "Settings",
+              "Background catalogue resync after minDurationSeconds update failed",
+              describeError(syncError)
+            );
+          });
+        }
         for (const arrKey of ["integration.sonarr.url", "integration.radarr.url"] as const) {
           if (changedKeys.includes(arrKey)) {
             logger.info("Settings", "Updated Arr integration base URL", { key: arrKey });
@@ -394,16 +404,28 @@ export const DELETE = withApiHandler(
         { status: 400 }
       );
     }
+    const triggerMinDurationResync = () => {
+      if (key !== "catalogue.minDurationSeconds") return;
+      void syncLocalCatalogue({ mode: "full", forceFull: true }).catch((syncError) => {
+        logger.warn(
+          "Settings",
+          "Background catalogue resync after minDurationSeconds reset failed",
+          describeError(syncError)
+        );
+      });
+    };
     try {
       await prisma.config.delete({
         where: { key },
       });
       invalidateSettingConsumers([key]);
+      triggerMinDurationResync();
       return NextResponse.json({ success: true, key });
     } catch (error) {
       // Only an absent key is an idempotent success; DB failure is not a reset.
       if (isPrismaErrorCode(error, "P2025")) {
         invalidateSettingConsumers([key]);
+        triggerMinDurationResync();
         return NextResponse.json({ success: true, key });
       }
       throw error;

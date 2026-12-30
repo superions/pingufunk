@@ -27,6 +27,7 @@ interface PgCatalogueRow {
   urlVideoHd: string;
   urlVideoLow: string;
   urlSubtitle: string;
+  geo: string;
   isNew: boolean;
 }
 
@@ -46,6 +47,7 @@ function mapPgRow(row: PgCatalogueRow): CatalogueEntry {
     urlVideoHd: row.urlVideoHd,
     urlVideoLow: row.urlVideoLow,
     urlSubtitle: row.urlSubtitle,
+    geo: row.geo ?? "",
     isNew: row.isNew,
   };
 }
@@ -182,7 +184,7 @@ export async function searchPgCatalogue(query: CatalogueSearchQuery): Promise<Ca
   const rows = await prisma.$queryRaw<PgCatalogueRow[]>(Prisma.sql`
     SELECT "id", "channel", "topic", "title", "description", "duration", "size",
            "broadcastAt", "catalogueUpdatedAt", "urlWebsite", "urlVideo",
-           "urlVideoHd", "urlVideoLow", "urlSubtitle", "isNew"
+           "urlVideoHd", "urlVideoLow", "urlSubtitle", "geo", "isNew"
     FROM "CatalogueItem"
     ${whereSql}
     ${orderBySql}
@@ -212,7 +214,7 @@ export async function recentPgCatalogue(
   const rows = await prisma.$queryRaw<PgCatalogueRow[]>(Prisma.sql`
     SELECT "id", "channel", "topic", "title", "description", "duration", "size",
            "broadcastAt", "catalogueUpdatedAt", "urlWebsite", "urlVideo",
-           "urlVideoHd", "urlVideoLow", "urlSubtitle", "isNew"
+           "urlVideoHd", "urlVideoLow", "urlSubtitle", "geo", "isNew"
     FROM "CatalogueItem"
     ${whereSql}
     ${orderBySql}

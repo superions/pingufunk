@@ -8,20 +8,28 @@ const {
   findUniqueMock,
   findManyMock,
   upsertMock,
+  deleteMock,
   getCredentialSettingMock,
   clearSettingsCacheMock,
   clearMetadataCachesMock,
   clearSearchSnapshotsMock,
   clearTTLCacheMock,
+  syncLocalCatalogueMock,
 } = vi.hoisted(() => ({
   findUniqueMock: vi.fn(),
   findManyMock: vi.fn(),
   upsertMock: vi.fn(),
+  deleteMock: vi.fn(),
   getCredentialSettingMock: vi.fn(),
   clearSettingsCacheMock: vi.fn(),
   clearMetadataCachesMock: vi.fn(),
   clearSearchSnapshotsMock: vi.fn(),
   clearTTLCacheMock: vi.fn(),
+  syncLocalCatalogueMock: vi.fn(async () => ({ mode: "full", itemCount: 0, durationMs: 1 })),
+}));
+
+vi.mock("@/catalogue/sync", () => ({
+  syncLocalCatalogue: syncLocalCatalogueMock,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -30,7 +38,7 @@ vi.mock("@/lib/db", () => ({
       findUnique: findUniqueMock,
       findMany: findManyMock,
       upsert: upsertMock,
-      delete: vi.fn(),
+      delete: deleteMock,
     },
   },
   writeTransaction: async (fn: (tx: { config: { upsert: typeof upsertMock } }) => unknown) =>
@@ -58,7 +66,7 @@ vi.mock("@/lib/activity-log", () => ({
   recordActivity: vi.fn(),
 }));
 
-import { GET, POST } from "./route";
+import { DELETE, GET, POST } from "./route";
 
 function postSettings(body: Record<string, unknown>) {
   return POST(
@@ -256,5 +264,27 @@ describe("POST /api/settings declarative cache invalidation", () => {
     expect(clearMetadataCachesMock).toHaveBeenCalledTimes(1);
     expect(clearSearchSnapshotsMock).toHaveBeenCalledTimes(1);
     expect(clearTTLCacheMock).toHaveBeenCalledTimes(1);
+    expect(syncLocalCatalogueMock).not.toHaveBeenCalled();
+  });
+
+  it("triggers forced background catalogue full sync on both POST and DELETE of catalogue.minDurationSeconds (R2.2b)", async () => {
+    const postRes = await postSettings({ "catalogue.minDurationSeconds": "60" });
+    expect(postRes.status).toBe(200);
+    expect(syncLocalCatalogueMock).toHaveBeenCalledTimes(1);
+    expect(syncLocalCatalogueMock).toHaveBeenLastCalledWith({ mode: "full", forceFull: true });
+
+    deleteMock.mockResolvedValueOnce({ key: "catalogue.minDurationSeconds", value: "60" });
+    const delRes = await DELETE(
+      new NextRequest("http://localhost:3000/api/settings?key=catalogue.minDurationSeconds", {
+        method: "DELETE",
+        headers: {
+          Origin: "http://localhost:3000",
+          Host: "localhost:3000",
+        },
+      })
+    );
+    expect(delRes.status).toBe(200);
+    expect(syncLocalCatalogueMock).toHaveBeenCalledTimes(2);
+    expect(syncLocalCatalogueMock).toHaveBeenLastCalledWith({ mode: "full", forceFull: true });
   });
 });

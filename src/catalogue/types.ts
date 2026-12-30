@@ -29,6 +29,8 @@ export interface CatalogueEntry {
   urlVideoHd: string;
   urlVideoLow: string;
   urlSubtitle: string;
+  /** Optional MediathekView Filmliste geo code (`DE`, `AT`, `CH`, `DE-AT-CH`, `EU`, or `""`). */
+  geo?: string;
   isNew: boolean;
 }
 
@@ -116,9 +118,11 @@ export interface CatalogueStore {
 
 /** Deterministic SHA-256 identity for a Filmliste entry without autoincrement sequences. */
 export function catalogueEntryId(
-  entry: Pick<CatalogueEntry, "channel" | "topic" | "title" | "urlVideo" | "urlVideoHd">
+  entry: Pick<CatalogueEntry, "channel" | "topic" | "title" | "urlVideo" | "urlVideoHd"> & {
+    urlVideoLow?: string;
+  }
 ): string {
-  const mediaKey = entry.urlVideo || entry.urlVideoHd || "";
+  const mediaKey = entry.urlVideo || entry.urlVideoHd || entry.urlVideoLow || "";
   return createHash("sha256")
     .update(`${entry.channel}\0${entry.topic}\0${entry.title}\0${mediaKey}`)
     .digest("hex");
@@ -140,6 +144,7 @@ export function catalogueEntryToApiItem(entry: CatalogueEntry): ApiResultItem {
         broadcastAt: entry.broadcastAt || undefined,
       },
     }),
+    ...(entry.geo ? { geo: entry.geo } : {}),
     duration: entry.duration,
     size: entry.size,
     url_website: entry.urlWebsite,
@@ -289,6 +294,7 @@ export function normalizeCatalogueInputEntry(entry: CatalogueEntry): CatalogueEn
     urlVideoHd: stripCatalogueNul(entry.urlVideoHd),
     urlVideoLow: stripCatalogueNul(entry.urlVideoLow),
     urlSubtitle: stripCatalogueNul(entry.urlSubtitle),
+    geo: stripCatalogueNul(entry.geo ?? "").trim(),
     isNew: Boolean(entry.isNew),
   };
 }

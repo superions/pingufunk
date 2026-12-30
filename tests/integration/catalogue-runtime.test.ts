@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { catalogueEntryId, type CatalogueEntry } from "@/catalogue/types";
+import { catalogueEntryId, catalogueEntryToApiItem, type CatalogueEntry } from "@/catalogue/types";
 import { selectedTestBackends } from "./backend-selection";
 
 const backends = selectedTestBackends();
@@ -813,6 +813,46 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       expect(fullSync.mode).toBe("full");
       expect(fullSync.itemCount).toBe(2);
 
+      // R2.2b: Geo column (col 18) persisted on SQLite & PG and projected to ApiResultItem.geo.
+      const syncedRows = await store.search({
+        queries: [{ fields: ["topic"], query: "Nordkrimi" }],
+        limit: 5,
+      });
+      expect(syncedRows[0]?.geo).toBe("DE");
+      expect(catalogueEntryToApiItem(syncedRows[0]!).geo).toBe("DE");
+
+      // R2.2b: Scheduled daily full sync keeps If-None-Match; only forceFull: true bypasses it.
+      const observedIfNoneMatch: Array<string | null> = [];
+      const conditionalFullFetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+        const reqHeaders = new Headers(init?.headers);
+        observedIfNoneMatch.push(reqHeaders.get("if-none-match"));
+        if (reqHeaders.get("if-none-match") === '"full-etag-1"') {
+          return new Response(null, { status: 304 });
+        }
+        return new Response(new Uint8Array(fullXz), {
+          status: 200,
+          headers: { etag: '"full-etag-1"' },
+        });
+      });
+      const scheduledFullNotModified = await syncLocalCatalogue({
+        mode: "full",
+        store,
+        fetchImpl: conditionalFullFetch,
+        lookupHost: publicLookup,
+        minDurationSeconds: 120,
+      });
+      expect(scheduledFullNotModified.mode).toBe("not_modified");
+      const forcedFull = await syncLocalCatalogue({
+        mode: "full",
+        forceFull: true,
+        store,
+        fetchImpl: conditionalFullFetch,
+        lookupHost: publicLookup,
+        minDurationSeconds: 120,
+      });
+      expect(forcedFull.mode).toBe("full");
+      expect(observedIfNoneMatch).toEqual(['"full-etag-1"', null]);
+
       const diffSync = await syncLocalCatalogue({
         mode: "diff",
         store,
@@ -841,6 +881,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       await expect(
         syncLocalCatalogue({
           mode: "full",
+          forceFull: true,
           store,
           fetchImpl: vi.fn<typeof globalThis.fetch>(
             async () => new Response(new Uint8Array(emptyXz), { status: 200 })
@@ -1180,7 +1221,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         },
       ];
       await replaceSonarrSnapshot(manySeries);
-      const { catalogueEntryToApiItem } = await import("@/catalogue/types");
       const windowItems = tieEntries.map(catalogueEntryToApiItem);
       const { HttpRequestBudget } = await import("@/lib/fetch-retry");
       const windowMatches = await getSonarrRssMatches(
@@ -1387,93 +1427,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         expect(names.has("CatalogueItem_urlVideoLow_md5_idx")).toBe(true);
         expect(names.has("CatalogueItem_urlVideoHd_idx")).toBe(false);
         expect(names.has("CatalogueItem_channel_topic_idx")).toBe(false);
-
-        // P2.2: Unchanged rows keep original catalogueUpdatedAt and execute as HOT updates,
-        // changed rows update both content and catalogueUpdatedAt, missing rows are purged.
-        const readHotUpdates = async (): Promise<number> => {
-          await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()::text");
-          await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()::text");
-          const [stat] = await prisma.$queryRaw<Array<{ hot: bigint }>>`
-            SELECT COALESCE(n_tup_hot_upd, 0)::bigint AS hot
-            FROM pg_stat_user_tables
-            WHERE schemaname = current_schema() AND relname = 'CatalogueItem'
-          `;
-          return Number(stat?.hot ?? 0);
-        };
-
-        const unchangedBase = {
-          channel: "ARD",
-          topic: "HOT-Test",
-          title: "Unveraenderter Beitrag",
-          description: "Beschreibung v1",
-          duration: 1800,
-          size: 500 * 1024 * 1024,
-          broadcastAt: 1_760_400_000,
-          catalogueUpdatedAt: 1_760_400_100,
-          urlWebsite: "https://www.ardmediathek.de/video/hot-unchanged",
-          urlVideo: "https://cdn.example.invalid/hot-unchanged.mp4",
-          urlVideoHd: "https://cdn.example.invalid/hot-unchanged-hd.mp4",
-          urlVideoLow: "",
-          urlSubtitle: "",
-          isNew: false,
-        };
-        const changedBase = {
-          ...unchangedBase,
-          title: "Geaenderter Beitrag",
-          urlWebsite: "https://www.ardmediathek.de/video/hot-changed",
-          urlVideo: "https://cdn.example.invalid/hot-changed.mp4",
-          urlVideoHd: "https://cdn.example.invalid/hot-changed-hd.mp4",
-        };
-        const removedBase = {
-          ...unchangedBase,
-          title: "Entfernter Beitrag",
-          urlWebsite: "https://www.ardmediathek.de/video/hot-removed",
-          urlVideo: "https://cdn.example.invalid/hot-removed.mp4",
-          urlVideoHd: "",
-        };
-        const unchangedRow: CatalogueEntry = {
-          ...unchangedBase,
-          id: catalogueEntryId(unchangedBase),
-        };
-        const changedRow: CatalogueEntry = { ...changedBase, id: catalogueEntryId(changedBase) };
-        const removedRow: CatalogueEntry = { ...removedBase, id: catalogueEntryId(removedBase) };
-
-        await store.replaceAll([unchangedRow, changedRow, removedRow]);
-        const hotBefore = await readHotUpdates();
-
-        const nextHeaderTs = 1_760_500_999;
-        await store.replaceAll([
-          { ...unchangedRow, catalogueUpdatedAt: nextHeaderTs },
-          {
-            ...changedRow,
-            description: "Beschreibung v2 geaendert",
-            catalogueUpdatedAt: nextHeaderTs,
-          },
-        ]);
-
-        let hotAfter = await readHotUpdates();
-        for (let attempt = 0; attempt < 25 && hotAfter <= hotBefore; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          hotAfter = await readHotUpdates();
-        }
-        expect(hotAfter).toBeGreaterThan(hotBefore);
-
-        const persistedRows = await prisma.$queryRaw<
-          Array<{ id: string; description: string; catalogueUpdatedAt: number }>
-        >`
-          SELECT "id", "description", "catalogueUpdatedAt"
-          FROM "CatalogueItem"
-        `;
-        expect(persistedRows).toHaveLength(2);
-        const persistedUnchanged = persistedRows.find((r) => r.id === unchangedRow.id);
-        const persistedChanged = persistedRows.find((r) => r.id === changedRow.id);
-        const persistedRemoved = persistedRows.find((r) => r.id === removedRow.id);
-        expect(persistedUnchanged?.catalogueUpdatedAt).toBe(1_760_400_100);
-        expect(persistedChanged).toMatchObject({
-          description: "Beschreibung v2 geaendert",
-          catalogueUpdatedAt: nextHeaderTs,
-        });
-        expect(persistedRemoved).toBeUndefined();
       } else {
         const { DatabaseSync } = await import("node:sqlite");
         const checkDb = new DatabaseSync(sqliteCataloguePath, { readOnly: true });
@@ -1488,6 +1441,93 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         } finally {
           checkDb.close();
         }
+      }
+
+      // P2.2 + R2.2b: Unchanged rows keep original catalogueUpdatedAt on BOTH SQLite and PG
+      // (identical recent({ sortBy: "catalogueUpdatedAt" }) order); PG also verifies HOT updates.
+      const readHotUpdates = async (): Promise<number> => {
+        await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()::text");
+        await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()::text");
+        const [stat] = await prisma.$queryRaw<Array<{ hot: bigint }>>`
+          SELECT COALESCE(n_tup_hot_upd, 0)::bigint AS hot
+          FROM pg_stat_user_tables
+          WHERE schemaname = current_schema() AND relname = 'CatalogueItem'
+        `;
+        return Number(stat?.hot ?? 0);
+      };
+
+      const unchangedBase = {
+        channel: "ARD",
+        topic: "HOT-Test",
+        title: "Unveraenderter Beitrag",
+        description: "Beschreibung v1",
+        duration: 1800,
+        size: 500 * 1024 * 1024,
+        broadcastAt: 1_760_400_000,
+        catalogueUpdatedAt: 1_760_400_100,
+        urlWebsite: "https://www.ardmediathek.de/video/hot-unchanged",
+        urlVideo: "https://cdn.example.invalid/hot-unchanged.mp4",
+        urlVideoHd: "https://cdn.example.invalid/hot-unchanged-hd.mp4",
+        urlVideoLow: "",
+        urlSubtitle: "",
+        geo: "DE-AT-CH",
+        isNew: false,
+      };
+      const changedBase = {
+        ...unchangedBase,
+        title: "Geaenderter Beitrag",
+        urlWebsite: "https://www.ardmediathek.de/video/hot-changed",
+        urlVideo: "https://cdn.example.invalid/hot-changed.mp4",
+        urlVideoHd: "https://cdn.example.invalid/hot-changed-hd.mp4",
+      };
+      const removedBase = {
+        ...unchangedBase,
+        title: "Entfernter Beitrag",
+        urlWebsite: "https://www.ardmediathek.de/video/hot-removed",
+        urlVideo: "https://cdn.example.invalid/hot-removed.mp4",
+        urlVideoHd: "",
+      };
+      const unchangedRow: CatalogueEntry = {
+        ...unchangedBase,
+        id: catalogueEntryId(unchangedBase),
+      };
+      const changedRow: CatalogueEntry = { ...changedBase, id: catalogueEntryId(changedBase) };
+      const removedRow: CatalogueEntry = { ...removedBase, id: catalogueEntryId(removedBase) };
+
+      await store.replaceAll([unchangedRow, changedRow, removedRow]);
+      const hotBefore = backend === "postgresql" ? await readHotUpdates() : 0;
+
+      const nextHeaderTs = 1_760_500_999;
+      await store.replaceAll([
+        { ...unchangedRow, catalogueUpdatedAt: nextHeaderTs },
+        {
+          ...changedRow,
+          description: "Beschreibung v2 geaendert",
+          catalogueUpdatedAt: nextHeaderTs,
+        },
+      ]);
+
+      const recentByUpdated = await store.recent({ sortBy: "catalogueUpdatedAt", limit: 10 });
+      expect(recentByUpdated).toHaveLength(2);
+      expect(recentByUpdated[0]).toMatchObject({
+        id: changedRow.id,
+        description: "Beschreibung v2 geaendert",
+        catalogueUpdatedAt: nextHeaderTs,
+        geo: "DE-AT-CH",
+      });
+      expect(recentByUpdated[1]).toMatchObject({
+        id: unchangedRow.id,
+        catalogueUpdatedAt: 1_760_400_100,
+        geo: "DE-AT-CH",
+      });
+
+      if (backend === "postgresql") {
+        let hotAfter = await readHotUpdates();
+        for (let attempt = 0; attempt < 25 && hotAfter <= hotBefore; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          hotAfter = await readHotUpdates();
+        }
+        expect(hotAfter).toBeGreaterThan(hotBefore);
       }
 
       // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file

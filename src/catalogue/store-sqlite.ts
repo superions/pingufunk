@@ -142,8 +142,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
         INSERT OR REPLACE INTO items (
           id, channel, topic, title, description, duration, size,
           broadcast_at, catalogue_updated_at, url_website, url_video,
-          url_video_hd, url_video_low, url_subtitle, is_new
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          url_video_hd, url_video_low, url_subtitle, geo, is_new
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       let batch: CatalogueEntry[] = [];
@@ -167,6 +167,73 @@ export class SqliteCatalogueStore implements CatalogueStore {
         if (batch.length >= BATCH_SIZE) flush();
       }
       flush();
+
+      // Preserve previous catalogue_updated_at for unchanged rows (parity with PostgreSQL replaceAll).
+      if (existsSync(this.filePath)) {
+        let attached = false;
+        try {
+          tempDb.prepare("ATTACH DATABASE ? AS prev").run(this.filePath);
+          attached = true;
+          const prevCols = tempDb.prepare("PRAGMA prev.table_info(items)").all() as Array<{
+            name?: string;
+          }>;
+          if (prevCols.some((c) => c.name === "catalogue_updated_at")) {
+            const hasPrevGeo = prevCols.some((c) => c.name === "geo");
+            const geoCondition = hasPrevGeo ? "AND p.geo = items.geo" : "AND items.geo = ''";
+            tempDb.exec(`
+              UPDATE items
+              SET catalogue_updated_at = (
+                SELECT p.catalogue_updated_at
+                FROM prev.items p
+                WHERE p.id = items.id
+                  AND p.channel = items.channel
+                  AND p.topic = items.topic
+                  AND p.title = items.title
+                  AND p.description = items.description
+                  ${geoCondition}
+                  AND p.duration = items.duration
+                  AND p.size = items.size
+                  AND p.broadcast_at = items.broadcast_at
+                  AND p.url_website = items.url_website
+                  AND p.url_video = items.url_video
+                  AND p.url_video_hd = items.url_video_hd
+                  AND p.url_video_low = items.url_video_low
+                  AND p.url_subtitle = items.url_subtitle
+                  AND p.is_new = items.is_new
+              )
+              WHERE EXISTS (
+                SELECT 1
+                FROM prev.items p
+                WHERE p.id = items.id
+                  AND p.channel = items.channel
+                  AND p.topic = items.topic
+                  AND p.title = items.title
+                  AND p.description = items.description
+                  ${geoCondition}
+                  AND p.duration = items.duration
+                  AND p.size = items.size
+                  AND p.broadcast_at = items.broadcast_at
+                  AND p.url_website = items.url_website
+                  AND p.url_video = items.url_video
+                  AND p.url_video_hd = items.url_video_hd
+                  AND p.url_video_low = items.url_video_low
+                  AND p.url_subtitle = items.url_subtitle
+                  AND p.is_new = items.is_new
+              )
+            `);
+          }
+        } catch {
+          /* Corrupt or unreadable previous SQLite file is simply replaced cleanly. */
+        } finally {
+          if (attached) {
+            try {
+              tempDb.exec("DETACH DATABASE prev");
+            } catch {
+              /* Ignore detach errors on rollback. */
+            }
+          }
+        }
+      }
 
       // Build folded 4-column FTS5 index in one fast bulk pass after all rows are loaded.
       rebuildFoldedSqliteFts(tempDb);
@@ -233,8 +300,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
       INSERT INTO items (
         id, channel, topic, title, description, duration, size,
         broadcast_at, catalogue_updated_at, url_website, url_video,
-        url_video_hd, url_video_low, url_subtitle, is_new
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        url_video_hd, url_video_low, url_subtitle, geo, is_new
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         channel = excluded.channel,
         topic = excluded.topic,
@@ -249,6 +316,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
         url_video_hd = excluded.url_video_hd,
         url_video_low = excluded.url_video_low,
         url_subtitle = excluded.url_subtitle,
+        geo = excluded.geo,
         is_new = excluded.is_new
     `);
 

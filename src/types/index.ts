@@ -62,6 +62,8 @@ export interface ApiResultItem {
   url_website: string;
   /** Optional provider subtitle URL; not audio-language evidence or a download instruction. */
   url_subtitle?: string;
+  /** Optional MediathekView Filmliste geographic availability code (`DE`, `AT`, `CH`, `DE-AT-CH`, `EU`). */
+  geo?: string;
   /** Explicit production-year metadata only, never derived from catalogue timestamps. */
   productionYear?: number;
   url_video: string;

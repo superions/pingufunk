@@ -231,6 +231,7 @@ model CatalogueItem {
   urlVideoHd         String  @default("")
   urlVideoLow        String  @default("")
   urlSubtitle        String  @default("")
+  geo                String  @default("")
   isNew              Boolean @default(false)
   syncGeneration     Int     @default(0)
 

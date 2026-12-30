@@ -60,6 +60,7 @@ export function initCatalogueSchema(db: DatabaseSync): void {
       url_video_hd TEXT NOT NULL DEFAULT '',
       url_video_low TEXT NOT NULL DEFAULT '',
       url_subtitle TEXT NOT NULL DEFAULT '',
+      geo TEXT NOT NULL DEFAULT '',
       is_new INTEGER NOT NULL DEFAULT 0
     );
 
@@ -91,6 +92,12 @@ export function initCatalogueSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
   `);
+
+  // Upgrade existing SQLite catalogue files created before the `geo` column existed.
+  const itemCols = db.prepare("PRAGMA table_info(items)").all() as Array<{ name?: string }>;
+  if (itemCols.length > 0 && !itemCols.some((col) => col.name === "geo")) {
+    db.exec("ALTER TABLE items ADD COLUMN geo TEXT NOT NULL DEFAULT ''");
+  }
 
   // Upgrade existing SQLite catalogue files created with legacy external-content FTS5
   // (`content='items'` / missing `description` / `remove_diacritics 0`) to pre-folded FTS5.
@@ -228,6 +235,7 @@ export function toSqliteItemParams(
   string,
   string,
   string,
+  string,
   number,
 ] {
   return [
@@ -245,6 +253,7 @@ export function toSqliteItemParams(
     entry.urlVideoHd,
     entry.urlVideoLow,
     entry.urlSubtitle,
+    entry.geo ?? "",
     entry.isNew ? 1 : 0,
   ];
 }
@@ -265,6 +274,7 @@ export function mapSqliteRow(row: Record<string, unknown>): CatalogueEntry {
     urlVideoHd: String(row.url_video_hd ?? ""),
     urlVideoLow: String(row.url_video_low ?? ""),
     urlSubtitle: String(row.url_subtitle ?? ""),
+    geo: String(row.geo ?? ""),
     isNew: Boolean(row.is_new),
   };
 }

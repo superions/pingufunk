@@ -56,6 +56,7 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
       ${entry.urlVideoHd},
       ${entry.urlVideoLow},
       ${entry.urlSubtitle},
+      ${entry.geo ?? ""},
       ${entry.isNew}::boolean,
       ${toCatalogueNonNegativeInt32(generation)}::integer
     )`;
@@ -64,7 +65,7 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
     INSERT INTO "CatalogueItem" (
       "id", "channel", "topic", "title", "description", "searchText", "descriptionSearch",
       "duration", "size", "broadcastAt", "catalogueUpdatedAt", "urlWebsite", "urlVideo",
-      "urlVideoHd", "urlVideoLow", "urlSubtitle", "isNew", "syncGeneration"
+      "urlVideoHd", "urlVideoLow", "urlSubtitle", "geo", "isNew", "syncGeneration"
     )
     VALUES ${Prisma.join(values)}
     ON CONFLICT ("id") DO UPDATE SET
@@ -95,6 +96,7 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
           "CatalogueItem"."urlVideoHd",
           "CatalogueItem"."urlVideoLow",
           "CatalogueItem"."urlSubtitle",
+          "CatalogueItem"."geo",
           "CatalogueItem"."isNew"
         ) IS DISTINCT FROM (
           EXCLUDED."channel",
@@ -111,6 +113,7 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
           EXCLUDED."urlVideoHd",
           EXCLUDED."urlVideoLow",
           EXCLUDED."urlSubtitle",
+          EXCLUDED."geo",
           EXCLUDED."isNew"
         ) THEN EXCLUDED."catalogueUpdatedAt"
         ELSE "CatalogueItem"."catalogueUpdatedAt"
@@ -120,6 +123,7 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
       "urlVideoHd" = EXCLUDED."urlVideoHd",
       "urlVideoLow" = EXCLUDED."urlVideoLow",
       "urlSubtitle" = EXCLUDED."urlSubtitle",
+      "geo" = EXCLUDED."geo",
       "isNew" = EXCLUDED."isNew",
       "syncGeneration" = EXCLUDED."syncGeneration"
   `);

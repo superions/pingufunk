@@ -17,16 +17,23 @@ export const POST = withApiHandler(
   },
   async ({ request }) => {
     let mode: "auto" | "full" | "diff" = "auto";
+    let forceFull = false;
     try {
-      const body = (await request.json().catch(() => ({}))) as { mode?: unknown };
+      const body = (await request.json().catch(() => ({}))) as {
+        mode?: unknown;
+        forceFull?: unknown;
+      };
       if (body.mode === "full" || body.mode === "diff" || body.mode === "auto") {
         mode = body.mode;
+      }
+      if (body.forceFull === true) {
+        forceFull = true;
       }
     } catch {
       /* Use default mode. */
     }
     try {
-      const result = await syncLocalCatalogue({ mode });
+      const result = await syncLocalCatalogue({ mode, ...(forceFull ? { forceFull: true } : {}) });
       const status = await getCatalogueSyncStatus();
       return NextResponse.json({ result, status });
     } catch (error) {
