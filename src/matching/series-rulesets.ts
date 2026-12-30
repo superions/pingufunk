@@ -27,7 +27,7 @@ import {
 } from "@/matching/rulesets";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { buildTitleFromRegexRules, extractValueUsingRegex, filterMatches } from "./ruleset-eval";
-import { matchRulesetEpisodeByTitle } from "./title-normalize";
+import { matchRulesetEpisodeByTitle, normalizeMatchText } from "./title-normalize";
 import {
   findEpisodeByAirDate,
   findEpisodeBySeasonAndNumber,
@@ -206,19 +206,28 @@ function matchItemAgainstRuleset(
       }
       return null;
     }
-    case "ItemTitleExact":
-    case "ItemTitleIncludes":
+    case "ItemTitleExact": {
+      const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
+      return matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, "strict", threshold, "exact");
+    }
+    case "ItemTitleIncludes": {
+      const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
+      return matchRulesetEpisodeByTitle(
+        extracted,
+        tvdbData.episodes,
+        strategy,
+        threshold,
+        "includes"
+      );
+    }
     case "ItemTitleEqualsAirdate": {
       const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
-      if (ruleset.matchingStrategy === "ItemTitleEqualsAirdate") {
-        const parsed = parseGermanDate(extracted);
-        if (parsed) return findEpisodeByAirDate(tvdbData, parsed) ?? null;
-        const epoch = sourceEpoch(item.filmlisteTimestamp);
-        return epoch !== undefined
-          ? (findEpisodeByAirDate(tvdbData, new Date(epoch * 1000)) ?? null)
-          : null;
-      }
-      return matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
+      const parsed = parseGermanDate(extracted);
+      if (parsed) return findEpisodeByAirDate(tvdbData, parsed) ?? null;
+      const epoch = sourceEpoch(item.filmlisteTimestamp);
+      return epoch !== undefined
+        ? (findEpisodeByAirDate(tvdbData, new Date(epoch * 1000)) ?? null)
+        : null;
     }
     default: {
       const seasonStr = extractValueUsingRegex(item, ruleset.seasonRegex);
@@ -310,7 +319,7 @@ export async function applyRulesetFilters(
   }
 
   // Stage 3: Rulesets for remaining unclaimed items
-  const availableTopics = new Set(getAllTopics().map((t) => t.toLowerCase()));
+  const availableTopics = new Set(getAllTopics().map((t) => normalizeMatchText(t)));
   const unmatchedItems: ApiResultItem[] = [];
   let generatedRulesetChecked = false;
   let generatedRulesetForShow: Ruleset | null = null;
@@ -356,21 +365,22 @@ export async function applyRulesetFilters(
         }
         if (
           generatedRulesetForShow &&
-          generatedRulesetForShow.topic.toLowerCase() === item.topic.toLowerCase()
+          normalizeMatchText(generatedRulesetForShow.topic) === normalizeMatchText(item.topic)
         ) {
           rulesets = [generatedRulesetForShow];
         }
       }
-    } else if (availableTopics.has(item.topic.toLowerCase())) {
+    } else if (availableTopics.has(normalizeMatchText(item.topic))) {
       rulesets = getRulesetsForTopic(item.topic);
     }
 
     let matchedByRule = false;
     for (const ruleset of rulesets) {
-      let show = tvdbCache.get(ruleset.mediaId);
+      const tvdbId = ruleset.media?.media_tvdbId ?? ruleset.mediaId;
+      let show = tvdbCache.get(tvdbId);
       if (show === undefined) {
-        show = await getBaseSeriesMetadata(ruleset.mediaId, budget);
-        tvdbCache.set(ruleset.mediaId, show);
+        show = await getBaseSeriesMetadata(tvdbId, budget);
+        tvdbCache.set(tvdbId, show);
       }
       if (!show) continue;
       if (hasMediathekProgrammeBinding(item, show)) {

@@ -1,7 +1,8 @@
+import { getCatalogueStore } from "@/catalogue/store";
+import { catalogueEntryToApiItem } from "@/catalogue/types";
 import { prisma } from "@/lib/db";
 import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { queryMediathekView } from "@/lib/mediathek-client";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { ApiResultItem, Ruleset, TvdbData } from "@/types";
@@ -14,10 +15,51 @@ import {
   generateRegexPatterns,
 } from "./ruleset-pattern-analyzer";
 
+const DEFAULT_MIN_DURATION_MINUTES = 15;
+
+/**
+ * Default local catalogue search adapter (`matching -> catalogue` is permitted in the 4-pillar DAG,
+ * avoiding any dependency on deprecated external `queryMediathekView` or upward `orchestration`).
+ */
+const searchLocalCatalogue: ContentSearchFn = async (queries, size = 50, options) => {
+  try {
+    const sortBy =
+      options?.sortBy === "catalogueUpdatedAt" ||
+      options?.sortBy === "timestamp" ||
+      options?.sortBy === "filmlisteTimestamp"
+        ? options.sortBy
+        : "broadcastAt";
+    const entries = await getCatalogueStore().search({
+      queries,
+      limit: size,
+      sortBy,
+      future: options?.future ?? false,
+    });
+    return entries.map(catalogueEntryToApiItem);
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Derive a conservative minimum duration filter (minutes) from known episode runtimes
+ * (50% of median episode runtime, clamped to `1..60` min) so short series are never
+ * filtered out by a hardcoded 15-minute floor.
+ */
+function deriveMinimumDurationMinutes(showInfo: TvdbData): number {
+  const runtimes = showInfo.episodes
+    .map((ep) => ep.runtime)
+    .filter((rt): rt is number => typeof rt === "number" && Number.isFinite(rt) && rt > 0)
+    .sort((a, b) => a - b);
+  if (runtimes.length === 0) return DEFAULT_MIN_DURATION_MINUTES;
+  const median = runtimes[Math.floor(runtimes.length / 2)];
+  return Math.max(1, Math.min(60, Math.floor(median * 0.5)));
+}
+
 async function searchMediathekApi(
   query: string,
   budget?: HttpRequestBudget,
-  searchContent: ContentSearchFn = queryMediathekView
+  searchContent: ContentSearchFn = searchLocalCatalogue
 ): Promise<ApiResultItem[]> {
   const results = await searchContent([{ fields: ["topic"], query }], 50, {
     sortBy: "timestamp",
@@ -96,6 +138,11 @@ async function generateRulesetFromResults(
     `Creating new ruleset: topic="${matchingTopic}", strategy="${strategy}"`
   );
 
+  const minDurationMinutes = deriveMinimumDurationMinutes(showInfo);
+  const filters = JSON.stringify([
+    { attribute: "duration", type: "GreaterThan", value: String(minDurationMinutes) },
+  ]);
+
   const newRuleset = await prisma.generatedRuleset
     .create({
       data: {
@@ -104,7 +151,7 @@ async function generateRulesetFromResults(
         showName: showInfo.name,
         germanName: showInfo.germanName,
         matchingStrategy: strategy,
-        filters: '[{"attribute":"duration","type":"GreaterThan","value":"15"}]',
+        filters,
         episodeRegex: patterns.episodeRegex,
         seasonRegex: patterns.seasonRegex,
         titleRegexRules: patterns.titleRegexRules,

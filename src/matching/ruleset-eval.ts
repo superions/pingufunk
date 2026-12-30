@@ -178,7 +178,11 @@ function getFieldValue(item: ApiResultItem, fieldName: string): string {
 export function filterMatches(item: ApiResultItem, filter: Filter): boolean {
   const attributeValue = getFieldValue(item, filter.attribute);
   const filterValue = String(filter.value);
-  switch (filter.type) {
+  // Normalize legacy `"LowerThan"` alias shipped in bundled `data/rulesets.json` (Doctor Who).
+  const normalizedType =
+    (filter.type as string) === "LowerThan" ? ("LessThan" as MatchType) : filter.type;
+
+  switch (normalizedType) {
     case "ExactMatch" as MatchType:
       return attributeValue.toLowerCase() === filterValue.toLowerCase();
     case "Contains" as MatchType:
@@ -194,12 +198,15 @@ export function filterMatches(item: ApiResultItem, filter: Filter): boolean {
     case "GreaterThan" as MatchType: {
       const attrNum = parseFloat(attributeValue);
       const filterNum = parseFloat(filterValue);
-      return !Number.isNaN(attrNum) && !Number.isNaN(filterNum) && attrNum > filterNum * 60;
+      // Duration filter values are authored in minutes while catalogue durations are stored in seconds.
+      const threshold = filter.attribute === "duration" ? filterNum * 60 : filterNum;
+      return !Number.isNaN(attrNum) && !Number.isNaN(filterNum) && attrNum > threshold;
     }
     case "LessThan" as MatchType: {
       const attrNum = parseFloat(attributeValue);
       const filterNum = parseFloat(filterValue);
-      return !Number.isNaN(attrNum) && !Number.isNaN(filterNum) && attrNum < filterNum * 60;
+      const threshold = filter.attribute === "duration" ? filterNum * 60 : filterNum;
+      return !Number.isNaN(attrNum) && !Number.isNaN(filterNum) && attrNum < threshold;
     }
     default:
       return false;

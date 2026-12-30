@@ -25,6 +25,7 @@ import {
   getGeneratedRulesetByTvdbId,
   getGeneratedRulesets,
 } from "./ruleset-generator";
+import { rulesetSaveSchema } from "./ruleset-eval";
 
 function makeShow(overrides: Partial<TvdbData> = {}): TvdbData {
   return {
@@ -142,19 +143,50 @@ describe("ruleset-generator", () => {
     const generated = await generateRulesetForShow(83214, show, undefined, searchFn);
     expect(generated?.topic).toBe("Tatort");
     expect(createMock).toHaveBeenCalledTimes(1);
-    expect(createMock).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        topic: "Tatort",
-        tvdbId: 83214,
-        showName: "Crime Scene",
-        germanName: "Tatort",
-        matchingStrategy: MatchingStrategy.SeasonAndEpisodeNumber,
-        filters: expect.stringContaining('"GreaterThan"'),
-        episodeRegex: expect.stringMatching(/\S+/),
-        seasonRegex: expect.stringMatching(/\S+/),
-        titleRegexRules: "[]",
-      }),
+    const createdPayload = createMock.mock.calls[0][0].data;
+    expect(createdPayload).toMatchObject({
+      topic: "Tatort",
+      tvdbId: 83214,
+      showName: "Crime Scene",
+      germanName: "Tatort",
+      matchingStrategy: MatchingStrategy.SeasonAndEpisodeNumber,
+      // R3.1a: 90-min show derives 50% median -> 45 min instead of hardcoded 15 min
+      filters: JSON.stringify([{ attribute: "duration", type: "GreaterThan", value: "45" }]),
+      episodeRegex: expect.stringMatching(/\S+/),
+      seasonRegex: expect.stringMatching(/\S+/),
+      titleRegexRules: "[]",
     });
+    expect(() => rulesetSaveSchema.parse(createdPayload)).not.toThrow();
+
+    // Short 10-minute series derives 5 min threshold (not hardcoded 15 min) and ItemTitleIncludes output passes strict schema
+    const shortShow = makeShow({
+      id: 99100,
+      name: "Short Show",
+      germanName: "Kurzserie",
+      episodes: [
+        { seasonNumber: 1, episodeNumber: 1, name: "Hallo", aired: null, runtime: 10 },
+        { seasonNumber: 1, episodeNumber: 2, name: "Welt", aired: null, runtime: 10 },
+      ],
+    });
+    const shortSearch = vi
+      .fn()
+      .mockResolvedValueOnce([
+        makeMediathekItem({ topic: "Kurzserie", title: "Kurzserie: Hallo", duration: 600 }),
+        makeMediathekItem({ topic: "Kurzserie", title: "Kurzserie: Welt", duration: 600 }),
+      ]);
+    createMock.mockResolvedValueOnce(
+      makeDbRow({
+        topic: "Kurzserie",
+        tvdbId: 99100,
+        matchingStrategy: MatchingStrategy.ItemTitleIncludes,
+      })
+    );
+    await generateRulesetForShow(99100, shortShow, undefined, shortSearch);
+    const shortPayload = createMock.mock.calls[1][0].data;
+    expect(shortPayload.filters).toBe(
+      JSON.stringify([{ attribute: "duration", type: "GreaterThan", value: "5" }])
+    );
+    expect(() => rulesetSaveSchema.parse(shortPayload)).not.toThrow();
   });
 
   it("falls back to English show name, resolves concurrent P2002 races, and throws 503 when search provider returns null", async () => {

@@ -427,7 +427,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R3 — Matching-Pipeline, Ruleset-Engine, Release-Titel & Newznab-/SABnzbd-Protokolle
 
-- [ ] **R3.1a — Sofort-Fix aller 110 Bundled-Rulesets & Ruleset-Evaluator-/Generator-Bugs**
+- [x] **R3.1a — Sofort-Fix aller 110 Bundled-Rulesets & Ruleset-Evaluator-/Generator-Bugs**
   - **Abhängigkeit:** keine — sofort startbar (reiner Bugfix ohne Schema-Migration!).
   - **Zielowner & Dateien/Symbole:**
     - `src/matching/{series-rulesets,rulesets,ruleset-eval,ruleset-generator,ruleset-pattern-analyzer}.ts`,

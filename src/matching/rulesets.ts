@@ -19,6 +19,7 @@ import {
   generateRulesetForShow,
   getGeneratedRulesetByTvdbId,
 } from "@/matching/ruleset-generator";
+import { normalizeMatchText } from "./title-normalize";
 
 interface RulesetsGlobalState {
   loadedDatabaseIdentity: string | null;
@@ -93,6 +94,46 @@ const rulesetSchema = z.object({
 });
 const catalogueSchema = z.array(rulesetSchema).max(10_000);
 
+function normalizeLegacyRulesetFilters(rawFilters: string): string {
+  try {
+    const parsed: unknown = JSON.parse(rawFilters);
+    if (!Array.isArray(parsed)) return rawFilters;
+    let changed = false;
+    const normalized = parsed.map((entry: unknown) => {
+      if (
+        entry &&
+        typeof entry === "object" &&
+        (entry as { type?: unknown }).type === "LowerThan"
+      ) {
+        changed = true;
+        return { ...(entry as Record<string, unknown>), type: "LessThan" };
+      }
+      return entry;
+    });
+    return changed ? JSON.stringify(normalized) : rawFilters;
+  } catch {
+    return rawFilters;
+  }
+}
+
+/**
+ * Normalize bundled/remote ruleset entries so `mediaId` carries the canonical TVDB ID
+ * (`media.media_tvdbId` rather than the internal seed table row ID) and legacy filter
+ * aliases such as `"LowerThan"` map cleanly to `"LessThan"`.
+ */
+function normalizeLoadedRuleset(ruleset: Ruleset): Ruleset {
+  const canonicalTvdbId = ruleset.media?.media_tvdbId ?? ruleset.mediaId;
+  const normalizedFilters = normalizeLegacyRulesetFilters(ruleset.filters);
+  if (canonicalTvdbId === ruleset.mediaId && normalizedFilters === ruleset.filters) {
+    return ruleset;
+  }
+  return {
+    ...ruleset,
+    mediaId: canonicalTvdbId,
+    filters: normalizedFilters,
+  };
+}
+
 /** Bind response caches to external and generated rules, including refreshes. */
 export function getRulesetContext(): string {
   const state = getRulesetsState();
@@ -128,9 +169,9 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
       return null;
     }
 
-    const rulesets = catalogueSchema.parse(
-      await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024)
-    );
+    const rulesets = catalogueSchema
+      .parse(await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024))
+      .map(normalizeLoadedRuleset);
     getRulesetsState().activeSource = {
       kind: "configured",
       sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
@@ -149,7 +190,7 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
 async function loadFromLocalFile(): Promise<Ruleset[]> {
   const rulesetsPath = path.join(process.cwd(), "data", "rulesets.json");
   const fileContent = await fs.readFile(rulesetsPath, "utf-8");
-  const rulesets = catalogueSchema.parse(JSON.parse(fileContent));
+  const rulesets = catalogueSchema.parse(JSON.parse(fileContent)).map(normalizeLoadedRuleset);
   getRulesetsState().activeSource = {
     kind: "bundled",
     sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
@@ -160,20 +201,22 @@ async function loadFromLocalFile(): Promise<Ruleset[]> {
 
 function indexRulesets(allRulesets: Ruleset[]): void {
   const state = getRulesetsState();
-  // Clear and rebuild the topic map
+  // Clear and rebuild the normalized topic map
   state.rulesetsByTopic = new Map();
 
-  // Group rulesets by topic and sort by priority
+  // Group rulesets by normalized topic key so case/umlaut/whitespace differences still resolve
   for (const ruleset of allRulesets) {
-    const existing = state.rulesetsByTopic.get(ruleset.topic) || [];
+    const key = normalizeMatchText(ruleset.topic);
+    if (!key) continue;
+    const existing = state.rulesetsByTopic.get(key) || [];
     existing.push(ruleset);
-    state.rulesetsByTopic.set(ruleset.topic, existing);
+    state.rulesetsByTopic.set(key, existing);
   }
 
   // Sort each topic's rulesets by priority
-  for (const [topic, rulesets] of state.rulesetsByTopic) {
+  for (const [key, rulesets] of state.rulesetsByTopic) {
     state.rulesetsByTopic.set(
-      topic,
+      key,
       rulesets.sort((a, b) => a.priority - b.priority)
     );
   }
@@ -227,9 +270,12 @@ export async function loadGeneratedRulesets(): Promise<void> {
     state.generatedRulesetsByTopic = new Map();
 
     for (const ruleset of generated) {
-      const existing = state.generatedRulesetsByTopic.get(ruleset.topic) || [];
-      existing.push(ruleset);
-      state.generatedRulesetsByTopic.set(ruleset.topic, existing);
+      const normalized = normalizeLoadedRuleset(ruleset);
+      const key = normalizeMatchText(normalized.topic);
+      if (!key) continue;
+      const existing = state.generatedRulesetsByTopic.get(key) || [];
+      existing.push(normalized);
+      state.generatedRulesetsByTopic.set(key, existing);
     }
 
     if (generated.length > 0) {
@@ -270,9 +316,11 @@ async function refreshRulesetsIfNeeded(): Promise<void> {
 
 export function getRulesetsForTopic(topic: string): Ruleset[] {
   const state = getRulesetsState();
+  const key = normalizeMatchText(topic);
+  if (!key) return [];
   // Check generated rulesets first (higher priority for user-specific matches)
-  const generated = state.generatedRulesetsByTopic.get(topic) || [];
-  const external = state.rulesetsByTopic.get(topic) || [];
+  const generated = state.generatedRulesetsByTopic.get(key) || [];
+  const external = state.rulesetsByTopic.get(key) || [];
 
   // Generated rulesets take priority, then external
   return [...generated, ...external];
@@ -280,16 +328,21 @@ export function getRulesetsForTopic(topic: string): Ruleset[] {
 
 export function getRulesetsForTopicAndTvdbId(topic: string, tvdbId: number): Ruleset[] {
   const topicRulesets = getRulesetsForTopic(topic);
-  const filtered = topicRulesets.filter((r) => r.media?.media_tvdbId === tvdbId);
+  const filtered = topicRulesets.filter((r) => (r.media?.media_tvdbId ?? r.mediaId) === tvdbId);
   return filtered;
 }
 
 export function getAllTopics(): string[] {
   const state = getRulesetsState();
-  // Combine topics from both sources
-  const externalTopics = Array.from(state.rulesetsByTopic.keys());
-  const generatedTopics = Array.from(state.generatedRulesetsByTopic.keys());
-  return [...new Set([...externalTopics, ...generatedTopics])];
+  // Return original display topics (preserving casing/umlauts) from both sources
+  const topics = new Set<string>();
+  for (const rulesets of state.rulesetsByTopic.values()) {
+    for (const ruleset of rulesets) topics.add(ruleset.topic);
+  }
+  for (const rulesets of state.generatedRulesetsByTopic.values()) {
+    for (const ruleset of rulesets) topics.add(ruleset.topic);
+  }
+  return [...topics];
 }
 
 /**
@@ -319,12 +372,16 @@ function hasRulesetForTvdbId(tvdbId: number): boolean {
  */
 function addGeneratedRuleset(ruleset: Ruleset): void {
   const state = getRulesetsState();
-  const existing = (state.generatedRulesetsByTopic.get(ruleset.topic) || []).filter(
-    (entry) => entry.id !== ruleset.id && entry.media.media_tvdbId !== ruleset.media.media_tvdbId
+  const normalized = normalizeLoadedRuleset(ruleset);
+  const key = normalizeMatchText(normalized.topic);
+  if (!key) return;
+  const existing = (state.generatedRulesetsByTopic.get(key) || []).filter(
+    (entry) =>
+      entry.id !== normalized.id && entry.media.media_tvdbId !== normalized.media.media_tvdbId
   );
-  existing.push(ruleset);
-  state.generatedRulesetsByTopic.set(ruleset.topic, existing);
-  logger.info("Rulesets", `Added generated ruleset for topic "${ruleset.topic}"`);
+  existing.push(normalized);
+  state.generatedRulesetsByTopic.set(key, existing);
+  logger.info("Rulesets", `Added generated ruleset for topic "${normalized.topic}"`);
 }
 
 /**

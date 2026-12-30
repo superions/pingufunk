@@ -16,11 +16,13 @@ const SEASON_EPISODE_PATTERNS = [
   /Staffel\s*(\d+).*Episode\s*(\d+)/i,
 ];
 
+const MONTH_WORD_CLASS = "[A-Za-zÄÖÜäöüß]+";
+
 const DATE_PATTERNS = [
-  /vom\s+(\d{1,2}\.\s*\w+\s*\d{4})/,
+  /vom\s+(\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4})/,
   /vom\s+(\d{1,2}\.\d{1,2}\.\d{4})/,
   /\b(\d{1,2}\.\d{1,2}\.\d{4})\b/,
-  /\b(\d{1,2}\.\s*\w+\s*\d{4})\b/,
+  /\b(\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4})\b/,
 ];
 
 const ABSOLUTE_EPISODE_PATTERNS = [/Episode\s*(\d+)/i, /(?<!\/)Folge\s*(\d+)/i, /Teil\s*(\d+)/i];
@@ -203,17 +205,28 @@ export function generateRegexPatterns(
           titleRegexRules: "[]",
         };
       }
+      if (/Staffel\s*\d+.*Episode\s*\d+/i.test(result.title)) {
+        return {
+          episodeRegex: "Episode\\s*(\\d+)",
+          seasonRegex: "Staffel\\s*(\\d+)",
+          titleRegexRules: "[]",
+        };
+      }
     }
   }
 
   if (strategy === "ItemTitleEqualsAirdate") {
     for (const result of sample) {
-      if (/vom\s+\d{1,2}\.\s*\w+\s*\d{4}/.test(result.title)) {
+      if (/vom\s+\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4}/.test(result.title)) {
         return {
           episodeRegex: "",
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
-            { type: "regex", field: "title", pattern: "vom\\s+(\\d{1,2}\\.\\s*\\w+\\s*\\d{4})" },
+            {
+              type: "regex",
+              field: "title",
+              pattern: `vom\\s+(\\d{1,2}\\.\\s*${MONTH_WORD_CLASS}\\s*\\d{4})`,
+            },
           ]),
         };
       }
@@ -232,6 +245,19 @@ export function generateRegexPatterns(
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
             { type: "regex", field: "title", pattern: "(\\d{1,2}\\.\\d{1,2}\\.\\d{4})" },
+          ]),
+        };
+      }
+      if (/\b\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4}\b/.test(result.title)) {
+        return {
+          episodeRegex: "",
+          seasonRegex: "",
+          titleRegexRules: JSON.stringify([
+            {
+              type: "regex",
+              field: "title",
+              pattern: `(\\d{1,2}\\.\\s*${MONTH_WORD_CLASS}\\s*\\d{4})`,
+            },
           ]),
         };
       }
@@ -259,7 +285,7 @@ export function generateRegexPatterns(
           episodeRegex: "",
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
-            { type: "regex", field: "title", pattern: `^${escapedTopic}[^:]*:\\s*(.+)`, value: "" },
+            { type: "regex", field: "title", pattern: `^${escapedTopic}[^:]*:\\s*(.+)` },
           ]),
         };
       }
@@ -268,7 +294,7 @@ export function generateRegexPatterns(
           episodeRegex: "",
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
-            { type: "regex", field: "title", pattern: `^${escapedTopic}[^-]*-\\s*(.+)`, value: "" },
+            { type: "regex", field: "title", pattern: `^${escapedTopic}[^-]*-\\s*(.+)` },
           ]),
         };
       }
@@ -282,7 +308,7 @@ export function generateRegexPatterns(
         episodeRegex: "",
         seasonRegex: "",
         titleRegexRules: JSON.stringify([
-          { type: "regex", field: "title", pattern: ":\\s*([^:]+)$", value: "" },
+          { type: "regex", field: "title", pattern: ":\\s*([^:]+)$" },
         ]),
       };
     }
@@ -291,7 +317,7 @@ export function generateRegexPatterns(
         episodeRegex: "",
         seasonRegex: "",
         titleRegexRules: JSON.stringify([
-          { type: "regex", field: "title", pattern: "-\\s*([^-]+)$", value: "" },
+          { type: "regex", field: "title", pattern: "-\\s*([^-]+)$" },
         ]),
       };
     }
@@ -300,9 +326,7 @@ export function generateRegexPatterns(
   return {
     episodeRegex: "",
     seasonRegex: "",
-    titleRegexRules: JSON.stringify([
-      { type: "regex", field: "title", pattern: "(.+)", value: "" },
-    ]),
+    titleRegexRules: JSON.stringify([{ type: "regex", field: "title", pattern: "(.+)" }]),
   };
 }
 

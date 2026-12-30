@@ -9,7 +9,15 @@ vi.mock("@/matching/ruleset-generator", () => ({
   getGeneratedRulesetByTvdbId: vi.fn(async () => null),
 }));
 
-import { clearRulesetsMemoryCache, ensureRulesetsLoaded, getAllTopics } from "./rulesets";
+import {
+  clearRulesetsMemoryCache,
+  ensureRulesetsLoaded,
+  getAllTopics,
+  getRulesetsForTopic,
+  getRulesetsForTopicAndTvdbId,
+} from "./rulesets";
+import { filterMatches } from "./ruleset-eval";
+import type { ApiResultItem, Filter } from "@/types";
 
 describe("Rulesets loading and hourly refresh hygiene (P2.4)", () => {
   beforeEach(() => {
@@ -91,5 +99,54 @@ describe("Rulesets loading and hourly refresh hygiene (P2.4)", () => {
     await ensureRulesetsLoaded();
     expect(getAllTopics().length).toBeGreaterThan(0);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("normalizes all 110 bundled rulesets to canonical media_tvdbId, LowerThan -> LessThan, and normalized topic lookups (R3.1a)", async () => {
+    vi.useRealTimers();
+    await ensureRulesetsLoaded();
+
+    const allTopics = getAllTopics();
+    expect(allTopics.length).toBeGreaterThanOrEqual(50);
+
+    // Every bundled ruleset with a TVDB ID must expose that canonical TVDB ID on mediaId.
+    for (const topic of allTopics) {
+      for (const rule of getRulesetsForTopic(topic)) {
+        if (rule.media?.media_tvdbId !== null) {
+          expect(rule.mediaId, `ruleset ${rule.id} (${rule.topic})`).toBe(rule.media.media_tvdbId);
+        }
+      }
+    }
+
+    // Real bundled fixture: Feuer & Flamme (seed mediaId: 2, canonical media_tvdbId: 329324)
+    // Case/whitespace-insensitive normalized topic lookup must match cleanly.
+    const feuer = getRulesetsForTopicAndTvdbId("  feuer & flamme ", 329324);
+    expect(feuer.length).toBeGreaterThanOrEqual(1);
+    expect(feuer[0].mediaId).toBe(329324);
+
+    // Real bundled fixture: Doctor Who (id: 140, media_tvdbId: 76107, legacy "LowerThan" filter)
+    const doctorWho = getRulesetsForTopicAndTvdbId("doctor who", 76107).find((r) => r.id === 140);
+    expect(doctorWho).toBeDefined();
+    expect(doctorWho?.mediaId).toBe(76107);
+    const doctorFilters = JSON.parse(doctorWho!.filters) as Filter[];
+    expect(doctorFilters.some((f) => (f.type as string) === "LowerThan")).toBe(false);
+    expect(doctorFilters.some((f) => f.type === "LessThan" && String(f.value) === "30")).toBe(true);
+
+    const baseItem: ApiResultItem = {
+      channel: "ARD",
+      topic: "Doctor Who",
+      title: "Doctor Who (S01/E01)",
+      description: "",
+      filmlisteTimestamp: 1_700_000_000,
+      duration: 1500, // 25 min -> passes >15 and <30
+      size: 500_000_000,
+      url_website: "https://www.ardmediathek.de/video/1",
+      url_video: "https://cdn.example/video.mp4",
+      url_video_hd: "",
+      url_video_low: "",
+    };
+    expect(doctorFilters.every((f) => filterMatches(baseItem, f))).toBe(true);
+    expect(doctorFilters.every((f) => filterMatches({ ...baseItem, duration: 2100 }, f))).toBe(
+      false
+    );
   });
 });

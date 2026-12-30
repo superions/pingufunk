@@ -304,11 +304,28 @@ export function resolveMovieTitleMatch(
 }
 
 function normalizeRulesetComparison(str: string): string {
-  return str
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
+  return normalizeMatchText(str)
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function hasContiguousTokenSequence(
+  haystack: readonly string[],
+  needle: readonly string[]
+): boolean {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let start = 0; start <= haystack.length - needle.length; start++) {
+    let allEqual = true;
+    for (let offset = 0; offset < needle.length; offset++) {
+      if (haystack[start + offset] !== needle[offset]) {
+        allEqual = false;
+        break;
+      }
+    }
+    if (allEqual) return true;
+  }
+  return false;
 }
 
 function levenshteinDistance(a: string, b: string): number {
@@ -335,24 +352,64 @@ function calculateTitleSimilarity(str1: string, str2: string): number {
   return (maxLen - levenshteinDistance(s1, s2)) / maxLen;
 }
 
-/** Match an extracted ruleset episode title against primary and cross-language alternate titles. */
+/**
+ * Match an extracted ruleset episode title against primary and cross-language alternate titles.
+ * - `mode: "exact"` (`ItemTitleExact`): strict normalized exact equality only (rejects partial substrings).
+ * - `mode: "includes"` (`ItemTitleIncludes`): exact match first, then contiguous token-boundary
+ *   containment (with longest unambiguous match precedence), then fuzzy similarity when `strategy === "fuzzy"`.
+ */
 export function matchRulesetEpisodeByTitle(
   extractedTitle: string,
   episodes: TvdbEpisode[],
   strategy: "fuzzy" | "strict",
-  threshold: number
+  threshold: number,
+  mode: "exact" | "includes" = "includes"
 ): TvdbEpisode | null {
   const normalizedExtracted = normalizeRulesetComparison(extractedTitle);
   if (!normalizedExtracted) return null;
-  if (strategy === "strict") {
-    return (
-      episodes.find((ep) =>
-        [ep.name, ...(ep.alternateNames ?? [])].some(
-          (candidate) => normalizeRulesetComparison(candidate) === normalizedExtracted
-        )
-      ) ?? null
-    );
+
+  const exactMatches = episodes.filter((ep) =>
+    [ep.name, ...(ep.alternateNames ?? [])].some(
+      (candidate) => normalizeRulesetComparison(candidate) === normalizedExtracted
+    )
+  );
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return null;
+  if (mode === "exact") return null;
+
+  // Token-boundary substring containment (`ItemTitleIncludes`)
+  const extractedTokens = normalizedExtracted.split(" ").filter(Boolean);
+  let bestInclude: TvdbEpisode | null = null;
+  let bestIncludeScore = 0;
+  let includeTied = false;
+  for (const ep of episodes) {
+    let epBest = 0;
+    for (const candidate of [ep.name, ...(ep.alternateNames ?? [])]) {
+      const normalizedCandidate = normalizeRulesetComparison(candidate);
+      if (normalizedCandidate.length < 3) continue;
+      const candidateTokens = normalizedCandidate.split(" ").filter(Boolean);
+      const contained =
+        hasContiguousTokenSequence(extractedTokens, candidateTokens) ||
+        (extractedTokens.length >= 2 &&
+          hasContiguousTokenSequence(candidateTokens, extractedTokens));
+      if (contained) {
+        const matchedLength = Math.min(normalizedCandidate.length, normalizedExtracted.length);
+        if (matchedLength > epBest) epBest = matchedLength;
+      }
+    }
+    if (epBest > 0) {
+      if (epBest > bestIncludeScore) {
+        bestIncludeScore = epBest;
+        bestInclude = ep;
+        includeTied = false;
+      } else if (epBest === bestIncludeScore) {
+        includeTied = true;
+      }
+    }
   }
+  if (bestInclude && !includeTied) return bestInclude;
+  if (includeTied || strategy === "strict") return null;
+
   let bestMatch: TvdbEpisode | null = null;
   let bestScore = 0;
   let tied = false;
