@@ -26,7 +26,12 @@ import {
   getRulesetsForTopicAndTvdbId,
 } from "@/matching/rulesets";
 import { getBaseSeriesMetadata } from "@/metadata";
-import { buildTitleFromRegexRules, extractValueUsingRegex, filterMatches } from "./ruleset-eval";
+import {
+  buildTitleFromRegexRules,
+  filterMatches,
+  resolveRulesetAbsoluteEpisode,
+  resolveRulesetSeasonAndEpisode,
+} from "./ruleset-eval";
 import { matchRulesetEpisodeByTitle, normalizeMatchText } from "./title-normalize";
 import {
   findEpisodeByAirDate,
@@ -78,7 +83,7 @@ function getEffectiveRulesetEpisodeRuntime(
   return bySeason.get(episode.seasonNumber) ?? null;
 }
 
-type RulesetAttemptOutcome =
+export type RulesetAttemptOutcome =
   | { kind: "matched"; match: MatchedEpisodeInfo }
   | { kind: "runtime_rejected"; episode: TvdbEpisode; expectedMinutes: number }
   | { kind: "none" };
@@ -86,7 +91,30 @@ type RulesetAttemptOutcome =
 /**
  * Evaluate one ruleset against one item/show including the Stage-3 runtime guard
  * (prevents rulesets from bypassing Stage-2 duration verification, e.g. 88m film -> 44m episode).
+ * Exported so `/api/rulesets/test` and `/api/rulesets/suggest` share the exact live contract.
  */
+export function evaluateSingleRulesetForShow(
+  item: ApiResultItem,
+  ruleset: Ruleset,
+  show: TvdbData,
+  minDuration: number,
+  tolerance: number,
+  strategy: "fuzzy" | "strict",
+  threshold: number,
+  seasonRuntimeCache: Map<number, Map<number, number>> = new Map()
+): RulesetAttemptOutcome {
+  return tryMatchRulesetForShow(
+    item,
+    ruleset,
+    show,
+    minDuration,
+    tolerance,
+    strategy,
+    threshold,
+    seasonRuntimeCache
+  );
+}
+
 function tryMatchRulesetForShow(
   item: ApiResultItem,
   ruleset: Ruleset,
@@ -185,26 +213,15 @@ function matchItemAgainstRuleset(
 
   switch (ruleset.matchingStrategy) {
     case "SeasonAndEpisodeNumber": {
-      const seasonStr = extractValueUsingRegex(item, ruleset.seasonRegex);
-      const episodeStr = extractValueUsingRegex(item, ruleset.episodeRegex);
-      if (seasonStr && episodeStr) {
-        const s = parseInt(seasonStr, 10);
-        const e = parseInt(episodeStr, 10);
-        if (!isNaN(s) && !isNaN(e)) {
-          return findEpisodeBySeasonAndNumber(tvdbData, s, e) ?? null;
-        }
+      const { season, episode } = resolveRulesetSeasonAndEpisode(item, ruleset);
+      if (season !== null && episode !== null) {
+        return findEpisodeBySeasonAndNumber(tvdbData, season, episode) ?? null;
       }
       return null;
     }
     case "ByAbsoluteEpisodeNumber": {
-      const episodeStr = extractValueUsingRegex(item, ruleset.episodeRegex);
-      if (episodeStr) {
-        const abs = parseInt(episodeStr, 10);
-        if (!isNaN(abs)) {
-          return findEpisodeByAbsoluteNumber(tvdbData, abs);
-        }
-      }
-      return null;
+      const abs = resolveRulesetAbsoluteEpisode(item, ruleset);
+      return abs !== null ? findEpisodeByAbsoluteNumber(tvdbData, abs) : null;
     }
     case "ItemTitleExact": {
       const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
@@ -230,15 +247,10 @@ function matchItemAgainstRuleset(
         : null;
     }
     default: {
-      const seasonStr = extractValueUsingRegex(item, ruleset.seasonRegex);
-      const episodeStr = extractValueUsingRegex(item, ruleset.episodeRegex);
-      if (seasonStr && episodeStr) {
-        const s = parseInt(seasonStr, 10);
-        const e = parseInt(episodeStr, 10);
-        if (!isNaN(s) && !isNaN(e)) {
-          const found = findEpisodeBySeasonAndNumber(tvdbData, s, e);
-          if (found) return found;
-        }
+      const { season, episode } = resolveRulesetSeasonAndEpisode(item, ruleset);
+      if (season !== null && episode !== null) {
+        const found = findEpisodeBySeasonAndNumber(tvdbData, season, episode);
+        if (found) return found;
       }
       const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
       const byTitle = matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);

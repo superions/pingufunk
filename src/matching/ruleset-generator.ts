@@ -1,7 +1,7 @@
 import { getCatalogueStore } from "@/catalogue/store";
 import { catalogueEntryToApiItem } from "@/catalogue/types";
-import { prisma } from "@/lib/db";
-import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
+import { prisma, writeTransaction } from "@/lib/db";
+import { PingufunkError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
@@ -46,7 +46,7 @@ const searchLocalCatalogue: ContentSearchFn = async (queries, size = 50, options
  * (50% of median episode runtime, clamped to `1..60` min) so short series are never
  * filtered out by a hardcoded 15-minute floor.
  */
-function deriveMinimumDurationMinutes(showInfo: TvdbData): number {
+export function deriveMinimumDurationMinutes(showInfo: TvdbData): number {
   const runtimes = showInfo.episodes
     .map((ep) => ep.runtime)
     .filter((rt): rt is number => typeof rt === "number" && Number.isFinite(rt) && rt > 0)
@@ -54,6 +54,17 @@ function deriveMinimumDurationMinutes(showInfo: TvdbData): number {
   if (runtimes.length === 0) return DEFAULT_MIN_DURATION_MINUTES;
   const median = runtimes[Math.floor(runtimes.length / 2)];
   return Math.max(1, Math.min(60, Math.floor(median * 0.5)));
+}
+
+/** Derive a fallback minimum duration filter (minutes) from catalogue items when no TVDB metadata exists. */
+export function deriveMinimumDurationMinutesFromItems(items: readonly ApiResultItem[]): number {
+  const durationsMin = items
+    .map((item) => item.duration / 60)
+    .filter((mins) => Number.isFinite(mins) && mins >= 1)
+    .sort((a, b) => a - b);
+  if (durationsMin.length === 0) return DEFAULT_MIN_DURATION_MINUTES;
+  const median = durationsMin[Math.floor(durationsMin.length / 2)];
+  return Math.max(1, Math.min(30, Math.floor(median * 0.5)));
 }
 
 async function searchMediathekApi(
@@ -120,9 +131,9 @@ async function generateRulesetFromResults(
   const matchingTopic = findBestMatchingTopic(results, showInfo);
   if (!matchingTopic) return null;
 
-  // Shared topics belong to this series only in combination with its TVDB ID.
-  const existingByTopic = await prisma.generatedRuleset.findUnique({
-    where: { tvdbId_topic: { tvdbId, topic: matchingTopic } },
+  const existingByTopic = await prisma.generatedRuleset.findFirst({
+    where: { tvdbId, topic: matchingTopic },
+    orderBy: [{ priority: "asc" }, { id: "asc" }],
   });
   if (existingByTopic) return convertDbRulesetToRuleset(existingByTopic);
 
@@ -143,47 +154,50 @@ async function generateRulesetFromResults(
     { attribute: "duration", type: "GreaterThan", value: String(minDurationMinutes) },
   ]);
 
-  const newRuleset = await prisma.generatedRuleset
-    .create({
-      data: {
-        topic: matchingTopic,
-        tvdbId,
-        showName: showInfo.name,
-        germanName: showInfo.germanName,
-        matchingStrategy: strategy,
-        filters,
-        episodeRegex: patterns.episodeRegex,
-        seasonRegex: patterns.seasonRegex,
-        titleRegexRules: patterns.titleRegexRules,
-      },
-    })
-    .catch(async (error: unknown) => {
-      // Concurrent generation may win this pair, never another series in its topic.
-      if (isPrismaErrorCode(error, "P2002")) {
-        const winner = await prisma.generatedRuleset.findUnique({
-          where: { tvdbId_topic: { tvdbId, topic: matchingTopic } },
-        });
-        if (winner) return winner;
-      }
-      throw new PingufunkError("Rule generation failed", {
-        code: "RULESET_GENERATION_FAILED",
-        httpStatus: 500,
-        cause: error,
+  let newRuleset;
+  try {
+    newRuleset = await writeTransaction(async (tx) => {
+      const winner = await tx.generatedRuleset.findFirst({
+        where: { tvdbId, topic: matchingTopic },
+        orderBy: [{ priority: "asc" }, { id: "asc" }],
+      });
+      if (winner) return winner;
+      return tx.generatedRuleset.create({
+        data: {
+          topic: matchingTopic,
+          tvdbId,
+          showName: showInfo.name,
+          germanName: showInfo.germanName,
+          matchingStrategy: strategy,
+          filters,
+          episodeRegex: patterns.episodeRegex,
+          seasonRegex: patterns.seasonRegex,
+          titleRegexRules: patterns.titleRegexRules,
+        },
       });
     });
+  } catch (error: unknown) {
+    throw new PingufunkError("Rule generation failed", {
+      code: "RULESET_GENERATION_FAILED",
+      httpStatus: 500,
+      cause: error,
+    });
+  }
 
   return convertDbRulesetToRuleset(newRuleset);
 }
 
 export async function getGeneratedRulesets(): Promise<Ruleset[]> {
-  const dbRulesets = await prisma.generatedRuleset.findMany();
+  const dbRulesets = await prisma.generatedRuleset.findMany({
+    orderBy: [{ priority: "asc" }, { updatedAt: "desc" }, { id: "asc" }],
+  });
   return dbRulesets.map(convertDbRulesetToRuleset);
 }
 
 export async function getGeneratedRulesetByTvdbId(tvdbId: number): Promise<Ruleset | null> {
   const dbRuleset = await prisma.generatedRuleset.findFirst({
     where: { tvdbId },
-    orderBy: [{ topic: "asc" }, { id: "asc" }],
+    orderBy: [{ priority: "asc" }, { topic: "asc" }, { id: "asc" }],
   });
   return dbRuleset ? convertDbRulesetToRuleset(dbRuleset) : null;
 }

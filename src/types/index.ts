@@ -175,8 +175,12 @@ export interface TvSearchContext {
 }
 
 // Ruleset Types
+export type RulesetExtractField = "title" | "description" | "topic" | "url_website";
+
 export interface Ruleset {
   id: number;
+  /** Stable database ID when loaded from `GeneratedRuleset`; preserves sibling rulesets per (tvdbId, topic). */
+  dbId?: string;
   mediaId: number;
   topic: string;
   priority: number;
@@ -184,6 +188,11 @@ export interface Ruleset {
   titleRegexRules: string; // JSON string
   episodeRegex: string | null;
   seasonRegex: string | null;
+  seasonOffset?: number;
+  episodeOffset?: number;
+  staticSeason?: number | null;
+  seasonMap?: Record<string, number>;
+  extractField?: RulesetExtractField;
   matchingStrategy: MatchingStrategy;
   media: Media;
 }
@@ -209,12 +218,16 @@ export interface Filter {
   attribute: string;
   type: MatchType;
   value: string | number;
+  caseInsensitive?: boolean;
 }
 
 export enum MatchType {
   ExactMatch = "ExactMatch",
   Contains = "Contains",
   Regex = "Regex",
+  NotExactMatch = "NotExactMatch",
+  NotContains = "NotContains",
+  NotRegex = "NotRegex",
   GreaterThan = "GreaterThan",
   LessThan = "LessThan",
 }
@@ -224,11 +237,13 @@ export interface TitleRegexRule {
   value?: string;
   field?: string;
   pattern?: string;
+  replacement?: string;
 }
 
 export enum TitleRegexRuleType {
   Static = "static",
   Regex = "regex",
+  Replace = "replace",
 }
 
 // Matched Episode Info

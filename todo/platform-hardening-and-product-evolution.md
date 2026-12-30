@@ -448,7 +448,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Regressionstests (`src/matching/{rulesets,ruleset-generator,ruleset-pattern-analyzer,pipeline}.test.ts`): reale Bundled-Fixture (`mediaId: 2, media_tvdbId: 329324` + _Doctor Who_ `LowerThan`) matcht korrekt gegen TVDB `329324`; `size GreaterThan 1000` multipliziert nicht mit 60; `ItemTitleExact` lehnt Teilstring ab, den `ItemTitleIncludes` akzeptiert; auto-generiertes Ruleset besteht `rulesetSaveSchema.parse()`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite data.validate --strict`.
 
-- [ ] **R3.1b — Ruleset-Power-Features (Negativ-Filter, Offsets, Priorität, Bundled-API & `/api/rulesets/suggest`)**
+- [x] **R3.1b — Ruleset-Power-Features (Negativ-Filter, Offsets, Priorität, Bundled-API & `/api/rulesets/suggest`)**
   - **Abhängigkeit:** `R3.1a`, `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma` + Dual-Backend-Migration (`GeneratedRuleset`: Ablösen des starren `@@unique([tvdbId, topic])` zugunsten mehrerer Rulesets pro Show/Topic, plus `priority Int @default(0)`, `seasonOffset Int @default(0)`, `episodeOffset Int @default(0)`, `staticSeason Int?`, `seasonMapJson String @default("{}")`, `extractField String @default("title")`),

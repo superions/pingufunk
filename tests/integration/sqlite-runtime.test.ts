@@ -172,9 +172,18 @@ it.each(["bootstrap", "migrated"])(
       completedAt: null,
       status: "failed",
     });
-    expect(
-      (await prisma.generatedRuleset.findUnique({ where: { id: "original-rule" } }))?.filters
-    ).toBe('[{"regex":"\\\\d+"}]');
+    const originalRule = await prisma.generatedRuleset.findUnique({
+      where: { id: "original-rule" },
+    });
+    expect(originalRule).toMatchObject({
+      filters: '[{"regex":"\\\\d+"}]',
+      priority: 0,
+      seasonOffset: 0,
+      episodeOffset: 0,
+      staticSeason: null,
+      seasonMapJson: "{}",
+      extractField: "title",
+    });
     await prisma.generatedRuleset.create({
       data: {
         id: "second-series-rule",
@@ -183,26 +192,33 @@ it.each(["bootstrap", "migrated"])(
         showName: "Other series",
       },
     });
+    // R3.1b: Multiple rulesets coexist cleanly on the same (tvdbId, topic) with distinct priorities.
+    await prisma.generatedRuleset.create({
+      data: {
+        id: "sibling-series-rule",
+        topic: "Synthetic Topic",
+        tvdbId: 7123,
+        showName: "Synthetic Series Fallback",
+        priority: 10,
+        seasonMapJson: '{"2024":8}',
+        extractField: "description",
+      },
+    });
+    const samePairRules = await prisma.generatedRuleset.findMany({
+      where: { tvdbId: 7123, topic: "Synthetic Topic" },
+      orderBy: [{ priority: "asc" }, { id: "asc" }],
+    });
+    expect(samePairRules.map((r) => r.id)).toEqual(["original-rule", "sibling-series-rule"]);
     expect(
       (
-        await prisma.generatedRuleset.findUnique({
-          where: { tvdbId_topic: { tvdbId: 7123, topic: "Synthetic Topic" } },
-        })
-      )?.id
-    ).toBe("original-rule");
-    expect(
-      (
-        await prisma.generatedRuleset.findUnique({
-          where: { tvdbId_topic: { tvdbId: 9999, topic: "Synthetic Topic" } },
+        await prisma.generatedRuleset.findFirst({
+          where: { tvdbId: 9999, topic: "Synthetic Topic" },
         })
       )?.id
     ).toBe("second-series-rule");
-    await expect(
-      prisma.generatedRuleset.create({
-        data: { topic: "Synthetic Topic", tvdbId: 7123, showName: "Duplicate" },
-      })
-    ).rejects.toThrow();
-    await prisma.generatedRuleset.delete({ where: { id: "second-series-rule" } });
+    await prisma.generatedRuleset.deleteMany({
+      where: { id: { in: ["second-series-rule", "sibling-series-rule"] } },
+    });
     expect(
       (await prisma.topicCategory.findUnique({ where: { id: "original-category" } }))?.tmdbId
     ).toBeNull();

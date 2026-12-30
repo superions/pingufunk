@@ -53,6 +53,14 @@ export function sqliteDataFingerprint(db) {
       if (model === "TvdbEpisode") {
         row.absoluteNumber ??= null;
       }
+      if (model === "GeneratedRuleset") {
+        row.priority ??= 0n;
+        row.seasonOffset ??= 0n;
+        row.episodeOffset ??= 0n;
+        row.staticSeason ??= null;
+        row.seasonMapJson ??= "{}";
+        row.extractField ??= "title";
+      }
       digest.update(
         JSON.stringify(
           Object.entries(row)

@@ -14,14 +14,21 @@ export const GET = withApiHandler(
     ]);
 
     const rulesets: ConfigBackupRuleset[] = rulesetRows.map((row) => ({
+      id: row.id,
       topic: row.topic,
       tvdbId: row.tvdbId,
       showName: row.showName,
       germanName: row.germanName,
+      priority: row.priority,
       matchingStrategy: row.matchingStrategy as ConfigBackupRuleset["matchingStrategy"],
       filters: row.filters,
       episodeRegex: row.episodeRegex,
       seasonRegex: row.seasonRegex,
+      seasonOffset: row.seasonOffset,
+      episodeOffset: row.episodeOffset,
+      staticSeason: row.staticSeason,
+      seasonMapJson: row.seasonMapJson,
+      extractField: row.extractField as ConfigBackupRuleset["extractField"],
       titleRegexRules: row.titleRegexRules,
     }));
 

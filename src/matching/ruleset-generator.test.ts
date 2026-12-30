@@ -2,22 +2,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PingufunkError } from "@/lib/errors";
 import { MatchingStrategy, type ApiResultItem, type TvdbData } from "@/types";
 
-const { findFirstMock, findUniqueMock, createMock, findManyMock } = vi.hoisted(() => ({
+const { findFirstMock, createMock, findManyMock, writeTransactionMock } = vi.hoisted(() => ({
   findFirstMock: vi.fn(),
-  findUniqueMock: vi.fn(),
   createMock: vi.fn(),
   findManyMock: vi.fn(),
+  writeTransactionMock: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
   prisma: {
     generatedRuleset: {
       findFirst: findFirstMock,
-      findUnique: findUniqueMock,
       create: createMock,
       findMany: findManyMock,
     },
   },
+  writeTransaction: writeTransactionMock,
 }));
 
 import {
@@ -88,8 +88,20 @@ describe("ruleset-generator", () => {
     vi.unstubAllEnvs();
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
     findFirstMock.mockResolvedValue(null);
-    findUniqueMock.mockResolvedValue(null);
     findManyMock.mockResolvedValue([]);
+    writeTransactionMock.mockImplementation(
+      async (
+        callback: (tx: {
+          generatedRuleset: { findFirst: typeof findFirstMock; create: typeof createMock };
+        }) => Promise<unknown>
+      ) =>
+        callback({
+          generatedRuleset: {
+            findFirst: findFirstMock,
+            create: createMock,
+          },
+        })
+    );
   });
 
   afterEach(() => {
@@ -189,7 +201,7 @@ describe("ruleset-generator", () => {
     expect(() => rulesetSaveSchema.parse(shortPayload)).not.toThrow();
   });
 
-  it("falls back to English show name, resolves concurrent P2002 races, and throws 503 when search provider returns null", async () => {
+  it("falls back to English show name, avoids duplicate inserts via transaction guard, and throws 503 when search provider returns null", async () => {
     const show = makeShow();
     const searchFn = vi
       .fn()
@@ -199,15 +211,17 @@ describe("ruleset-generator", () => {
         makeMediathekItem({ topic: "Crime Scene", title: "Crime Scene (S01/E02)" }),
       ]);
 
-    const winnerRow = makeDbRow({ topic: "Crime Scene" });
-    createMock.mockRejectedValueOnce(Object.assign(new Error("Unique"), { code: "P2002" }));
-    findUniqueMock
-      .mockResolvedValueOnce(null) // initial lookup before create
-      .mockResolvedValueOnce(winnerRow); // race winner lookup after P2002
+    const winnerRow = makeDbRow({ id: "winner-tx-rule", topic: "Crime Scene", priority: 0 });
+    findFirstMock
+      .mockResolvedValueOnce(null) // initial lookup by tvdbId
+      .mockResolvedValueOnce(null) // pre-tx lookup by (tvdbId, topic)
+      .mockResolvedValueOnce(winnerRow); // race winner observed inside writeTransaction
 
     const generated = await generateRulesetForShow(83214, show, undefined, searchFn);
     expect(searchFn).toHaveBeenCalledTimes(2);
+    expect(createMock).not.toHaveBeenCalled();
     expect(generated?.topic).toBe("Crime Scene");
+    expect(generated?.dbId).toBe("winner-tx-rule");
     expect(generated?.media.media_tvdbId).toBe(83214);
 
     // Search outage (null) throws retryable 503 PingufunkError

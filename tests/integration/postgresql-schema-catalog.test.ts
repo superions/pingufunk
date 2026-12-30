@@ -58,8 +58,15 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
       SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
     `;
     const indexNames = indexes.map((item) => item.indexname);
-    expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_key");
+    expect(indexNames).not.toContain("GeneratedRuleset_tvdbId_topic_key");
+    expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_idx");
     expect(indexNames).not.toContain("GeneratedRuleset_topic_key");
+    expect(column("GeneratedRuleset", "priority")?.data_type).toBe("integer");
+    expect(column("GeneratedRuleset", "seasonOffset")?.data_type).toBe("integer");
+    expect(column("GeneratedRuleset", "episodeOffset")?.data_type).toBe("integer");
+    expect(column("GeneratedRuleset", "staticSeason")?.data_type).toBe("integer");
+    expect(column("GeneratedRuleset", "seasonMapJson")?.data_type).toBe("text");
+    expect(column("GeneratedRuleset", "extractField")?.data_type).toBe("text");
     expect(indexNames).toContain("TopicCategory_topic_key");
     // R2.1a + R2.3 + R2.4b: Dual-backend cache expiry, Download queue/history composite indexes,
     // TopicCategory cleanup, TvdbEpisode.absoluteNumber, and Arr cutoff/tags/scene columns.

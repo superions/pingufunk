@@ -287,5 +287,57 @@ describe("PostgreSQL TLS modes, sslrootcert, statement_timeout, and row-transfor
       runtime: 45n,
     }) as Record<string, unknown>;
     expect(currentEpisode.absoluteNumber).toBe(14);
+
+    const historicalRuleset = convertRow("GeneratedRuleset", {
+      id: "rs-legacy",
+      topic: "Tatort",
+      tvdbId: 83214n,
+      showName: "Tatort",
+      germanName: "Tatort",
+      matchingStrategy: "SeasonAndEpisodeNumber",
+      filters: "[]",
+      episodeRegex: "E(\\d+)",
+      seasonRegex: "S(\\d+)",
+      titleRegexRules: "[]",
+      createdAt: 1780228800123n,
+      updatedAt: 1780228800123n,
+    }) as Record<string, unknown>;
+    expect(historicalRuleset).toMatchObject({
+      priority: 0,
+      seasonOffset: 0,
+      episodeOffset: 0,
+      staticSeason: null,
+      seasonMapJson: "{}",
+      extractField: "title",
+    });
+
+    const currentRuleset = convertRow("GeneratedRuleset", {
+      id: "rs-current",
+      topic: "Feuer & Flamme",
+      tvdbId: 329324n,
+      showName: "Feuer & Flamme",
+      germanName: null,
+      priority: 5n,
+      matchingStrategy: "SeasonAndEpisodeNumber",
+      filters: "[]",
+      episodeRegex: "Folge (\\d+)",
+      seasonRegex: "Staffel (\\d{4})",
+      seasonOffset: 1n,
+      episodeOffset: -1n,
+      staticSeason: 8n,
+      seasonMapJson: '{"2024":8}',
+      extractField: "description",
+      titleRegexRules: "[]",
+      createdAt: 1780228800123n,
+      updatedAt: 1780228800123n,
+    }) as Record<string, unknown>;
+    expect(currentRuleset).toMatchObject({
+      priority: 5,
+      seasonOffset: 1,
+      episodeOffset: -1,
+      staticSeason: 8,
+      seasonMapJson: '{"2024":8}',
+      extractField: "description",
+    });
   });
 });

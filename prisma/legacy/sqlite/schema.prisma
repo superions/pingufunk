@@ -87,15 +87,21 @@ model GeneratedRuleset {
   tvdbId           Int
   showName         String
   germanName       String?
+  priority         Int      @default(0)
   matchingStrategy String   @default("SeasonAndEpisodeNumber")
   filters          String   @default("[{\"attribute\":\"duration\",\"type\":\"GreaterThan\",\"value\":\"15\"}]")
   episodeRegex     String   @default("(?<=[E/])(\\d{2})(?=\\))")
   seasonRegex      String   @default("(?<=[S(])(\\d{2})(?=[/E])")
+  seasonOffset     Int      @default(0)
+  episodeOffset    Int      @default(0)
+  staticSeason     Int?
+  seasonMapJson    String   @default("{}")
+  extractField     String   @default("title")
   titleRegexRules  String   @default("[]")
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  @@unique([tvdbId, topic])
+  @@index([tvdbId, topic])
   @@index([tvdbId])
 }
 

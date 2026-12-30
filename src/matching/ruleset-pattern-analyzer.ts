@@ -3,6 +3,7 @@ import { PingufunkError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { MatchingStrategy, type ApiResultItem, type Ruleset, type TvdbData } from "@/types";
+import { normalizeExtractField, parseSeasonMap } from "./ruleset-eval";
 
 const MAX_SAMPLE_TITLES = 15;
 const PATTERN_INSPECTION_LIMIT = 5;
@@ -97,10 +98,16 @@ interface DbRulesetRecord {
   tvdbId: number;
   showName: string;
   germanName: string | null;
+  priority?: number;
   matchingStrategy: string;
   filters: string;
   episodeRegex: string;
   seasonRegex: string;
+  seasonOffset?: number;
+  episodeOffset?: number;
+  staticSeason?: number | null;
+  seasonMapJson?: string;
+  extractField?: string;
   titleRegexRules: string;
 }
 
@@ -330,17 +337,33 @@ export function generateRegexPatterns(
   };
 }
 
+/** Deterministic positive 31-bit FNV-1a ID so distinct CUID/UUID rows never collide on fallback 99999. */
+function stableRulesetNumericId(rawId: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < rawId.length; i++) {
+    hash ^= rawId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash & 0x7fffffff || 1;
+}
+
 /** Map a persisted GeneratedRuleset row to runtime Ruleset with strict strategy validation. */
 export function convertDbRulesetToRuleset(dbRuleset: DbRulesetRecord): Ruleset {
   return {
-    id: parseInt(dbRuleset.id.replace(/-/g, "").slice(0, 8), 16) || 99999,
+    id: stableRulesetNumericId(dbRuleset.id),
+    dbId: dbRuleset.id,
     mediaId: dbRuleset.tvdbId,
     topic: dbRuleset.topic,
-    priority: 0,
+    priority: dbRuleset.priority ?? 0,
     filters: dbRuleset.filters,
     titleRegexRules: dbRuleset.titleRegexRules,
     episodeRegex: dbRuleset.episodeRegex || null,
     seasonRegex: dbRuleset.seasonRegex || null,
+    seasonOffset: dbRuleset.seasonOffset ?? 0,
+    episodeOffset: dbRuleset.episodeOffset ?? 0,
+    staticSeason: dbRuleset.staticSeason ?? null,
+    seasonMap: parseSeasonMap(dbRuleset.seasonMapJson),
+    extractField: normalizeExtractField(dbRuleset.extractField),
     matchingStrategy: parseRulesetMatchingStrategy(dbRuleset.matchingStrategy),
     media: {
       media_id: dbRuleset.tvdbId,

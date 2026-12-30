@@ -51,7 +51,7 @@ flowchart TD
     components["components"]
   end
 
-  app["app (Next.js App Router: UI-Seiten & 32 API-Routen)"]
+  app["app (Next.js App Router: UI-Seiten & 33 API-Routen)"]
 
   lib --> types
   metadata --> lib

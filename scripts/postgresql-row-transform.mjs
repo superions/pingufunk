@@ -42,6 +42,17 @@ export function convertRow(model, row) {
       ...row,
     };
   }
+  if (model === "GeneratedRuleset") {
+    row = {
+      priority: 0n,
+      seasonOffset: 0n,
+      episodeOffset: 0n,
+      staticSeason: null,
+      seasonMapJson: "{}",
+      extractField: "title",
+      ...row,
+    };
+  }
   const output = {};
   for (const [field, value] of Object.entries(row)) {
     if (!expected.has(field)) throw new Error(`Unknown field in ${model}`);

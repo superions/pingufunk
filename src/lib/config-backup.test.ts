@@ -350,9 +350,29 @@ describe("config-backup (pingufunk_config_v1)", () => {
     expect(
       parseConfigBackup(
         makeBackupWithRule({
+          filters: JSON.stringify([{ attribute: "title", type: "NotRegex", value: "(a+)+" }]),
+        })
+      ).ok
+    ).toBe(false);
+    expect(
+      parseConfigBackup(
+        makeBackupWithRule({
+          titleRegexRules: JSON.stringify([
+            { type: "replace", field: "title", pattern: "(a+)+", replacement: "" },
+          ]),
+        })
+      ).ok
+    ).toBe(false);
+    expect(
+      parseConfigBackup(
+        makeBackupWithRule({
           episodeRegex: "(?:Staffel\\s+\\d+)?\\s*Folge\\s+(\\d+)",
           filters: JSON.stringify([
             { attribute: "title", type: "Regex", value: "^Tatort\\s+\\d+" },
+            { attribute: "title", type: "NotRegex", value: "Making of", caseInsensitive: true },
+          ]),
+          titleRegexRules: JSON.stringify([
+            { type: "replace", field: "title", pattern: "^Tatort:\\s*", replacement: "" },
           ]),
         })
       ).ok
@@ -366,5 +386,127 @@ describe("config-backup (pingufunk_config_v1)", () => {
     expect(isPrivateOrLoopbackHostname("[::1]")).toBe(true);
     expect(isPrivateOrLoopbackHostname("10.0.0.5")).toBe(true);
     expect(isPrivateOrLoopbackHostname("cdn.ardmediathek.de")).toBe(false);
+  });
+
+  it("supports multiple rulesets on the same (tvdbId, topic), preserves new power fields, and stays backwards-compatible with legacy backups (R3.1b)", () => {
+    const exported = buildConfigBackupExport({
+      configRows: [],
+      rulesets: [
+        {
+          id: "rule-ard-main",
+          topic: "Feuer & Flamme",
+          tvdbId: 329324,
+          showName: "Feuer & Flamme",
+          germanName: "Feuer & Flamme",
+          priority: 0,
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: JSON.stringify([
+            { attribute: "title", type: "NotContains", value: "Making of" },
+          ]),
+          episodeRegex: "Folge\\s*(\\d+)",
+          seasonRegex: "Staffel\\s*(\\d{4})",
+          seasonOffset: 0,
+          episodeOffset: 0,
+          staticSeason: null,
+          seasonMapJson: JSON.stringify({ "2024": 8 }),
+          extractField: "description",
+          titleRegexRules: "[]",
+        },
+        {
+          id: "rule-ard-fallback",
+          topic: "Feuer & Flamme",
+          tvdbId: 329324,
+          showName: "Feuer & Flamme",
+          germanName: "Feuer & Flamme",
+          priority: 10,
+          matchingStrategy: "ItemTitleExact",
+          filters: "[]",
+          episodeRegex: "",
+          seasonRegex: "",
+          seasonOffset: 0,
+          episodeOffset: 0,
+          staticSeason: 8,
+          seasonMapJson: "{}",
+          extractField: "title",
+          titleRegexRules: JSON.stringify([
+            { type: "replace", field: "title", pattern: "^Feuer & Flamme:\\s*", replacement: "" },
+          ]),
+        },
+      ],
+    });
+
+    const parsed = parseConfigBackup(exported);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.data.rulesets).toHaveLength(2);
+    expect(parsed.data.rulesets[0]).toMatchObject({
+      id: "rule-ard-main",
+      priority: 0,
+      seasonMapJson: '{"2024":8}',
+      extractField: "description",
+    });
+
+    // Diff against empty DB -> 2 added; against identical DB -> 2 unchanged; after editing 1 -> 1 updated, 1 unchanged
+    expect(computeConfigBackupDiff({ configRows: [], rulesets: [] }, parsed.data)).toMatchObject({
+      rulesetsAdded: 2,
+      rulesetsUpdated: 0,
+      rulesetsUnchanged: 0,
+    });
+    expect(
+      computeConfigBackupDiff({ configRows: [], rulesets: parsed.data.rulesets }, parsed.data)
+    ).toMatchObject({
+      rulesetsAdded: 0,
+      rulesetsUpdated: 0,
+      rulesetsUnchanged: 2,
+    });
+    const edited = structuredClone(parsed.data);
+    edited.rulesets[1].episodeOffset = 2;
+    expect(
+      computeConfigBackupDiff({ configRows: [], rulesets: parsed.data.rulesets }, edited)
+    ).toMatchObject({
+      rulesetsAdded: 0,
+      rulesetsUpdated: 1,
+      rulesetsUnchanged: 1,
+    });
+
+    // Reject duplicate IDs and identical duplicate rulesets
+    expect(
+      parseConfigBackup({
+        ...exported,
+        rulesets: [exported.rulesets[0], exported.rulesets[0]],
+      }).ok
+    ).toBe(false);
+
+    // Legacy v1 backup without id/priority/offsets/seasonMapJson/extractField still imports with defaults
+    const legacyParsed = parseConfigBackup({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {},
+      rulesets: [
+        {
+          topic: "Tatort",
+          tvdbId: 83214,
+          showName: "Tatort",
+          germanName: "Tatort",
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: "[]",
+          episodeRegex: "E(\\d+)",
+          seasonRegex: "S(\\d+)",
+          titleRegexRules: "[]",
+        },
+      ],
+      youtube: null,
+    });
+    expect(legacyParsed.ok).toBe(true);
+    if (legacyParsed.ok) {
+      expect(legacyParsed.data.rulesets[0]).toMatchObject({
+        priority: 0,
+        seasonOffset: 0,
+        episodeOffset: 0,
+        staticSeason: null,
+        seasonMapJson: "{}",
+        extractField: "title",
+      });
+    }
   });
 });

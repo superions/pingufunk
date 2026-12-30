@@ -8,6 +8,7 @@ import {
   computeConfigBackupDiff,
   MAX_CONFIG_BACKUP_BYTES,
   parseConfigBackup,
+  planRulesetBackupImport,
   type ConfigBackupRuleset,
 } from "@/lib/config-backup";
 import { describeError, logger } from "@/lib/logger";
@@ -136,14 +137,21 @@ export const POST = withApiHandler(
     }
 
     const currentRulesets: ConfigBackupRuleset[] = rulesetRows.map((row) => ({
+      id: row.id,
       topic: row.topic,
       tvdbId: row.tvdbId,
       showName: row.showName,
       germanName: row.germanName,
+      priority: row.priority,
       matchingStrategy: row.matchingStrategy as ConfigBackupRuleset["matchingStrategy"],
       filters: row.filters,
       episodeRegex: row.episodeRegex,
       seasonRegex: row.seasonRegex,
+      seasonOffset: row.seasonOffset,
+      episodeOffset: row.episodeOffset,
+      staticSeason: row.staticSeason,
+      seasonMapJson: row.seasonMapJson,
+      extractField: row.extractField as ConfigBackupRuleset["extractField"],
       titleRegexRules: row.titleRegexRules,
     }));
 
@@ -187,35 +195,40 @@ export const POST = withApiHandler(
           });
         }
 
-        for (const ruleset of validated.data.rulesets) {
-          await tx.generatedRuleset.upsert({
-            where: {
-              tvdbId_topic: {
-                tvdbId: ruleset.tvdbId,
-                topic: ruleset.topic,
+        const rulesetPlan = planRulesetBackupImport(currentRulesets, validated.data.rulesets);
+        for (const step of rulesetPlan) {
+          if (step.action === "unchanged") continue;
+          const ruleset = step.incoming;
+          const payload = {
+            topic: ruleset.topic,
+            tvdbId: ruleset.tvdbId,
+            showName: ruleset.showName,
+            germanName: ruleset.germanName,
+            priority: ruleset.priority,
+            matchingStrategy: ruleset.matchingStrategy,
+            filters: ruleset.filters,
+            episodeRegex: ruleset.episodeRegex,
+            seasonRegex: ruleset.seasonRegex,
+            seasonOffset: ruleset.seasonOffset,
+            episodeOffset: ruleset.episodeOffset,
+            staticSeason: ruleset.staticSeason,
+            seasonMapJson: ruleset.seasonMapJson,
+            extractField: ruleset.extractField,
+            titleRegexRules: ruleset.titleRegexRules,
+          };
+          if (step.action === "update") {
+            await tx.generatedRuleset.update({
+              where: { id: step.existingId },
+              data: payload,
+            });
+          } else {
+            await tx.generatedRuleset.create({
+              data: {
+                ...(ruleset.id ? { id: ruleset.id } : {}),
+                ...payload,
               },
-            },
-            create: {
-              topic: ruleset.topic,
-              tvdbId: ruleset.tvdbId,
-              showName: ruleset.showName,
-              germanName: ruleset.germanName,
-              matchingStrategy: ruleset.matchingStrategy,
-              filters: ruleset.filters,
-              episodeRegex: ruleset.episodeRegex,
-              seasonRegex: ruleset.seasonRegex,
-              titleRegexRules: ruleset.titleRegexRules,
-            },
-            update: {
-              showName: ruleset.showName,
-              germanName: ruleset.germanName,
-              matchingStrategy: ruleset.matchingStrategy,
-              filters: ruleset.filters,
-              episodeRegex: ruleset.episodeRegex,
-              seasonRegex: ruleset.seasonRegex,
-              titleRegexRules: ruleset.titleRegexRules,
-            },
-          });
+            });
+          }
         }
 
         if (serializedYoutube !== null) {

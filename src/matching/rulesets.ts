@@ -263,6 +263,13 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
   }
 }
 
+function compareRulesetPriority(a: Ruleset, b: Ruleset): number {
+  if (a.priority !== b.priority) return a.priority - b.priority;
+  const aKey = a.dbId ?? String(a.id);
+  const bKey = b.dbId ?? String(b.id);
+  return aKey.localeCompare(bKey);
+}
+
 export async function loadGeneratedRulesets(): Promise<void> {
   const state = getRulesetsState();
   try {
@@ -276,6 +283,10 @@ export async function loadGeneratedRulesets(): Promise<void> {
       const existing = state.generatedRulesetsByTopic.get(key) || [];
       existing.push(normalized);
       state.generatedRulesetsByTopic.set(key, existing);
+    }
+
+    for (const [key, rulesets] of state.generatedRulesetsByTopic) {
+      state.generatedRulesetsByTopic.set(key, rulesets.sort(compareRulesetPriority));
     }
 
     if (generated.length > 0) {
@@ -345,6 +356,16 @@ export function getAllTopics(): string[] {
   return [...topics];
 }
 
+/** Return a read-only snapshot of all loaded bundled/configured rulesets sorted by topic & priority. */
+export function getBundledRulesets(): Ruleset[] {
+  const state = getRulesetsState();
+  const list: Ruleset[] = [];
+  for (const rulesets of state.rulesetsByTopic.values()) {
+    list.push(...rulesets);
+  }
+  return list.sort((a, b) => a.topic.localeCompare(b.topic) || compareRulesetPriority(a, b));
+}
+
 /**
  * Check if we have a ruleset for a TVDB ID (from any source)
  */
@@ -368,18 +389,19 @@ function hasRulesetForTvdbId(tvdbId: number): boolean {
 }
 
 /**
- * Add a generated ruleset to the in-memory cache
+ * Add a generated ruleset to the in-memory cache, deduplicating strictly by ruleset identity
+ * so sibling rulesets on the same `(tvdbId, topic)` remain intact and ordered by priority.
  */
 function addGeneratedRuleset(ruleset: Ruleset): void {
   const state = getRulesetsState();
   const normalized = normalizeLoadedRuleset(ruleset);
   const key = normalizeMatchText(normalized.topic);
   if (!key) return;
-  const existing = (state.generatedRulesetsByTopic.get(key) || []).filter(
-    (entry) =>
-      entry.id !== normalized.id && entry.media.media_tvdbId !== normalized.media.media_tvdbId
+  const existing = (state.generatedRulesetsByTopic.get(key) || []).filter((entry) =>
+    entry.dbId && normalized.dbId ? entry.dbId !== normalized.dbId : entry.id !== normalized.id
   );
   existing.push(normalized);
+  existing.sort(compareRulesetPriority);
   state.generatedRulesetsByTopic.set(key, existing);
   logger.info("Rulesets", `Added generated ruleset for topic "${normalized.topic}"`);
 }
