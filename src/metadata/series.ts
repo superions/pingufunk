@@ -49,7 +49,7 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
         aliases = [];
       }
     }
-    const isLocalizedGerman = row.slug === "tmdb:de";
+    const isLocalizedGerman = row.slug === "tmdb:de" || row.slug === "tvdb:de";
     return {
       id: row.id,
       name: row.name,
@@ -58,9 +58,10 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
       ...(isLocalizedGerman ? { episodeNameLanguage: "de" as const } : {}),
       episodes: row.episodes.map((ep) => ({
         name: ep.name ?? "",
-        ...(isLocalizedGerman ? { nameLanguage: "de" as const } : {}),
+        ...(isLocalizedGerman && ep.name ? { nameLanguage: "de" as const } : {}),
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
+        ...(ep.absoluteNumber !== null ? { absoluteNumber: ep.absoluteNumber } : {}),
         aired: ep.aired,
         runtime: ep.runtime,
       })),
@@ -109,6 +110,7 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
               seriesId: data.id,
               seasonNumber: ep.seasonNumber,
               episodeNumber: ep.episodeNumber,
+              absoluteNumber: ep.absoluteNumber ?? null,
               name: ep.name || null,
               aired: ep.aired,
               runtime: ep.runtime,
@@ -121,6 +123,90 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   } catch {
     logger.warn("Metadata", "Failed to persist TvdbSeries cache row", { tvdbId: data.id });
   }
+}
+
+function normalizeComparisonTitle(value: string | null | undefined): string {
+  return (value ?? "").normalize("NFC").trim().toLocaleLowerCase("de-DE");
+}
+
+/**
+ * Supplement an English-only or partially localized TVDB series with German titles, DACH aliases,
+ * and German episode titles from TMDB `de-DE` while preserving TVDB coordinates & `absoluteNumber`.
+ */
+function mergeTmdbGermanSupplement(tvdb: TvdbData, tmdb: TvdbData): TvdbData {
+  const tvdbNameNorm = normalizeComparisonTitle(tvdb.name);
+  const tvdbGermanNorm = normalizeComparisonTitle(tvdb.germanName);
+  const tmdbGermanNorm = normalizeComparisonTitle(tmdb.germanName);
+  const germanName =
+    !tvdbGermanNorm ||
+    (tvdbGermanNorm === tvdbNameNorm && Boolean(tmdbGermanNorm) && tmdbGermanNorm !== tvdbNameNorm)
+      ? (tmdb.germanName ?? tvdb.germanName)
+      : tvdb.germanName;
+
+  const seenAliases = new Set(
+    [tvdb.name, germanName].filter((v): v is string => Boolean(v)).map(normalizeComparisonTitle)
+  );
+  const aliases: TvdbAlias[] = [];
+  for (const entry of [...tvdb.aliases, ...tmdb.aliases]) {
+    const trimmed = entry.name.trim();
+    const key = normalizeComparisonTitle(trimmed);
+    if (!trimmed || seenAliases.has(key)) continue;
+    seenAliases.add(key);
+    aliases.push({ language: entry.language || "deu", name: trimmed });
+  }
+
+  if (tvdb.episodes.length === 0 && tmdb.episodes.length > 0) {
+    return {
+      ...tvdb,
+      germanName,
+      aliases,
+      ...(tmdb.episodeNameLanguage ? { episodeNameLanguage: tmdb.episodeNameLanguage } : {}),
+      episodes: tmdb.episodes,
+    };
+  }
+
+  const tmdbEpisodeByCoord = new Map(
+    tmdb.episodes.map((ep) => [`${ep.seasonNumber}:${ep.episodeNumber}`, ep])
+  );
+  let hasGermanEpisodeNames = tvdb.episodeNameLanguage === "de";
+  const episodes = tvdb.episodes.map((ep) => {
+    const tmdbEp = tmdbEpisodeByCoord.get(`${ep.seasonNumber}:${ep.episodeNumber}`);
+    if (!tmdbEp) return ep;
+    const tmdbName = tmdbEp.name.trim();
+    const shouldUseTmdbName = ep.nameLanguage !== "de" && Boolean(tmdbName);
+    if (shouldUseTmdbName) {
+      hasGermanEpisodeNames = true;
+      const alternateNames = [...(ep.alternateNames ?? [])];
+      if (
+        ep.name.trim() &&
+        normalizeComparisonTitle(ep.name) !== normalizeComparisonTitle(tmdbName) &&
+        !alternateNames.includes(ep.name)
+      ) {
+        alternateNames.push(ep.name);
+      }
+      return {
+        ...ep,
+        name: tmdbName,
+        nameLanguage: "de" as const,
+        ...(alternateNames.length > 0 ? { alternateNames } : {}),
+        aired: ep.aired ?? tmdbEp.aired,
+        runtime: ep.runtime ?? tmdbEp.runtime,
+      };
+    }
+    return {
+      ...ep,
+      aired: ep.aired ?? tmdbEp.aired,
+      runtime: ep.runtime ?? tmdbEp.runtime,
+    };
+  });
+
+  return {
+    ...tvdb,
+    germanName,
+    aliases,
+    ...(hasGermanEpisodeNames ? { episodeNameLanguage: "de" as const } : {}),
+    episodes,
+  };
 }
 
 export async function getBaseSeriesMetadata(
@@ -139,12 +225,30 @@ export async function getBaseSeriesMetadata(
 
   let providerUnavailable = false;
   const tvdbApiKey = await getCredentialSetting("api.tvdb.key");
+  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
   if (tvdbApiKey) {
     try {
       const tvdbResult = await getTvdbShow(tvdbId, budget);
       if (tvdbResult) {
-        await persistTvdbSeries(tvdbResult);
-        return supplementLocalShow(localShow, tvdbResult);
+        let resolvedTvdb = tvdbResult;
+        const needsGermanSupplement =
+          !tvdbResult.germanName?.trim() || tvdbResult.episodeNameLanguage !== "de";
+        if (needsGermanSupplement && tmdbApiKey?.startsWith("eyJ")) {
+          try {
+            const tmdbSupplement = await getTmdbShow(tvdbId, budget, knownTmdbId);
+            if (tmdbSupplement) {
+              resolvedTvdb = mergeTmdbGermanSupplement(tvdbResult, tmdbSupplement);
+            }
+          } catch (error) {
+            logger.warn(
+              "Metadata",
+              "TMDB German supplement failed; preserving TVDB base metadata",
+              describeError(error)
+            );
+          }
+        }
+        await persistTvdbSeries(resolvedTvdb);
+        return supplementLocalShow(localShow, resolvedTvdb);
       }
     } catch {
       budget?.assertAvailable();
@@ -152,7 +256,6 @@ export async function getBaseSeriesMetadata(
     }
   }
 
-  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
   if (tmdbApiKey?.startsWith("eyJ")) {
     try {
       const tmdbResult = await getTmdbShow(tvdbId, budget, knownTmdbId);

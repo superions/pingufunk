@@ -5,7 +5,7 @@ import {
   metadataCacheKey,
   tvdbCache,
 } from "@/lib/cache";
-import { fetchWithRetry } from "@/lib/fetch-retry";
+import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getSettings } from "@/lib/settings";
@@ -17,6 +17,8 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 const TVDB_API_URL = "https://api4.thetvdb.com/v4";
+const MAX_TVDB_EPISODE_PAGES = 50;
+const GERMAN_LANGUAGE_CODES = new Set(["deu", "ger", "de"]);
 
 // Token management shared across Next.js server chunks.
 const tvdbTokenState = createProcessSingleton<{
@@ -106,6 +108,7 @@ async function refreshToken(
 
     throw new ProviderResponseError();
   } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
     logger.error("TVDB", "Error refreshing TVDB token", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;
@@ -141,30 +144,241 @@ export async function getShowInfoByTvdbId(
   );
 }
 
+const tvdbEpisodeEntrySchema = z.object({
+  name: z.string().nullable().optional(),
+  aired: z.string().nullable().optional(),
+  runtime: z.number().finite().nonnegative().nullable().optional(),
+  seasonNumber: z.number().int().nonnegative(),
+  number: z.number().int().nonnegative(),
+  absoluteNumber: z.number().int().nonnegative().nullable().optional(),
+});
+
+type RawTvdbEpisode = z.infer<typeof tvdbEpisodeEntrySchema>;
+
 const seriesResponseSchema = z.object({
   status: z.literal("success"),
   data: z.object({
     id: z.number().int().positive(),
     name: z.string().min(1).max(500),
+    originalLanguage: z.string().max(16).nullish(),
     nameTranslations: z.union([z.record(z.string(), z.string()), z.array(z.string())]).nullish(),
     aliases: z
       .array(z.object({ language: z.string(), name: z.string().max(500) }))
       .max(1000)
       .nullish(),
-    episodes: z
-      .array(
-        z.object({
-          name: z.string().nullable().optional(),
-          aired: z.string().nullable().optional(),
-          runtime: z.number().finite().nonnegative().nullable().optional(),
-          seasonNumber: z.number().int().nonnegative(),
-          number: z.number().int().nonnegative(),
-        })
-      )
-      .max(100_000)
-      .nullish(),
+    episodes: z.array(tvdbEpisodeEntrySchema).max(100_000).nullish(),
   }),
 });
+
+const seriesTranslationResponseSchema = z.object({
+  status: z.literal("success"),
+  data: z
+    .object({
+      name: z.string().max(500).nullish(),
+    })
+    .nullish(),
+});
+
+const paginatedEpisodesResponseSchema = z.object({
+  status: z.literal("success"),
+  data: z.object({
+    episodes: z.array(tvdbEpisodeEntrySchema).max(10_000).nullish(),
+  }),
+  links: z
+    .object({
+      next: z.string().nullable().optional(),
+    })
+    .nullish(),
+});
+
+function parseAiredDate(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? parsed : null;
+}
+
+function mapRawTvdbEpisodes(
+  rawEpisodes: readonly RawTvdbEpisode[],
+  localizedGerman: boolean
+): TvdbEpisode[] {
+  const seenCoordinates = new Set<string>();
+  const mapped: TvdbEpisode[] = [];
+  for (const ep of rawEpisodes) {
+    const coordinate = `${ep.seasonNumber}:${ep.number}`;
+    if (seenCoordinates.has(coordinate)) continue;
+    seenCoordinates.add(coordinate);
+    const trimmedName = ep.name?.trim() ?? "";
+    const absoluteNumber =
+      typeof ep.absoluteNumber === "number" &&
+      Number.isSafeInteger(ep.absoluteNumber) &&
+      ep.absoluteNumber > 0
+        ? ep.absoluteNumber
+        : null;
+    mapped.push({
+      name: trimmedName,
+      ...(localizedGerman && trimmedName ? { nameLanguage: "de" as const } : {}),
+      aired: parseAiredDate(ep.aired),
+      runtime: ep.runtime || null,
+      seasonNumber: ep.seasonNumber,
+      episodeNumber: ep.number,
+      ...(absoluteNumber !== null ? { absoluteNumber } : {}),
+    });
+  }
+  return mapped;
+}
+
+/**
+ * Fetch the German series title from TVDB v4 `/series/{id}/translations/deu`.
+ * TVDB v4 returns `nameTranslations` on `/extended` as an array of language codes (`["deu", ...]`),
+ * not a map, so querying the translation endpoint is required for localized series names.
+ */
+async function fetchGermanSeriesName(
+  tvdbId: number,
+  series: z.infer<typeof seriesResponseSchema>["data"],
+  token: string,
+  budget?: RequestBudgetLike
+): Promise<string | null> {
+  if (series.nameTranslations && !Array.isArray(series.nameTranslations)) {
+    const mapped = series.nameTranslations.deu?.trim();
+    if (mapped) return mapped;
+  }
+
+  const shouldQueryDeu =
+    series.nameTranslations == null ||
+    (Array.isArray(series.nameTranslations) &&
+      series.nameTranslations.some((lang) => lang.toLowerCase() === "deu"));
+
+  if (shouldQueryDeu) {
+    try {
+      const response = await fetchWithRetry(
+        `${TVDB_API_URL}/series/${tvdbId}/translations/deu`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+        },
+        { requestBudget: budget }
+      );
+      if (response.status === 404) {
+        void response.body?.cancel().catch(() => {});
+      } else if (response.ok) {
+        const parsed = seriesTranslationResponseSchema.parse(
+          await readBoundedProviderJson(
+            response,
+            budget?.deadlineAt ?? Date.now() + 15_000,
+            256 * 1024
+          )
+        );
+        const translated = parsed.data?.name?.trim();
+        if (translated) return translated;
+      } else {
+        void response.body?.cancel().catch(() => {});
+        logger.warn("TVDB", `German series translation request returned ${response.status}`, {
+          tvdbId,
+        });
+      }
+    } catch (error) {
+      if (error instanceof FetchBudgetError) throw error;
+      logger.warn("TVDB", "Failed to load German series translation", describeError(error));
+    }
+  }
+
+  if (series.originalLanguage && GERMAN_LANGUAGE_CODES.has(series.originalLanguage.toLowerCase())) {
+    return series.name;
+  }
+  return null;
+}
+
+async function fetchEpisodePages(
+  tvdbId: number,
+  token: string,
+  languageSuffix: "/deu" | "",
+  budget?: RequestBudgetLike
+): Promise<{ status: "ok"; episodes: RawTvdbEpisode[] } | { status: "not_found" }> {
+  const collected: RawTvdbEpisode[] = [];
+  for (let page = 0; page < MAX_TVDB_EPISODE_PAGES; page++) {
+    const response = await fetchWithRetry(
+      `${TVDB_API_URL}/series/${tvdbId}/episodes/default${languageSuffix}?page=${page}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      },
+      { requestBudget: budget }
+    );
+    if (response.status === 404) {
+      void response.body?.cancel().catch(() => {});
+      if (page === 0) return { status: "not_found" };
+      break;
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new ProviderResponseError();
+    }
+    const parsed = paginatedEpisodesResponseSchema.parse(
+      await readBoundedProviderJson(
+        response,
+        budget?.deadlineAt ?? Date.now() + 15_000,
+        8 * 1024 * 1024
+      )
+    );
+    const pageEpisodes = parsed.data.episodes ?? [];
+    if (pageEpisodes.length === 0) break;
+    collected.push(...pageEpisodes);
+    if (!parsed.links?.next) break;
+  }
+  return { status: "ok", episodes: collected };
+}
+
+async function fetchPaginatedEpisodes(
+  tvdbId: number,
+  token: string,
+  inlineFallback: readonly RawTvdbEpisode[] | null | undefined,
+  budget?: RequestBudgetLike
+): Promise<{ episodes: TvdbEpisode[]; localizedGerman: boolean }> {
+  let germanResult: { status: "ok"; episodes: RawTvdbEpisode[] } | { status: "not_found" } = {
+    status: "not_found",
+  };
+  try {
+    germanResult = await fetchEpisodePages(tvdbId, token, "/deu", budget);
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
+    logger.warn(
+      "TVDB",
+      "German paginated episode lookup failed; falling back to default language",
+      describeError(error)
+    );
+  }
+
+  if (germanResult.status === "ok" && germanResult.episodes.length > 0) {
+    const hasGermanNames = germanResult.episodes.some((ep) => Boolean(ep.name?.trim()));
+    if (hasGermanNames) {
+      return {
+        episodes: mapRawTvdbEpisodes(germanResult.episodes, true),
+        localizedGerman: true,
+      };
+    }
+  }
+
+  const defaultResult = await fetchEpisodePages(tvdbId, token, "", budget);
+  if (defaultResult.status === "ok" && defaultResult.episodes.length > 0) {
+    return {
+      episodes: mapRawTvdbEpisodes(defaultResult.episodes, false),
+      localizedGerman: false,
+    };
+  }
+
+  // Fallback for minimal responses or shows without default episode order pages.
+  if (inlineFallback && inlineFallback.length > 0) {
+    return {
+      episodes: mapRawTvdbEpisodes(inlineFallback, false),
+      localizedGerman: false,
+    };
+  }
+  return { episodes: [], localizedGerman: false };
+}
 
 async function fetchAndCacheSeriesData(
   tvdbId: number,
@@ -178,7 +392,7 @@ async function fetchAndCacheSeriesData(
 
   try {
     const response = await fetchWithRetry(
-      `${TVDB_API_URL}/series/${tvdbId}/extended?meta=episodes&short=true`,
+      `${TVDB_API_URL}/series/${tvdbId}/extended?short=true`,
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -208,41 +422,43 @@ async function fetchAndCacheSeriesData(
     const series = data.data;
     if (series.id !== tvdbId) throw new ProviderResponseError();
 
-    // Extract German name from translations
-    const germanName = !Array.isArray(series.nameTranslations)
-      ? series.nameTranslations?.deu || series.name
-      : series.name;
+    const germanName = await fetchGermanSeriesName(tvdbId, series, token, budget);
+    const { episodes, localizedGerman } = await fetchPaginatedEpisodes(
+      tvdbId,
+      token,
+      series.episodes,
+      budget
+    );
 
-    // Extract German aliases
-    const rawAliases = series.aliases || [];
-    const germanAliases: TvdbAlias[] = rawAliases
-      .filter((alias: { language?: string; name?: string }) => alias.language === "deu")
-      .map((alias: { language: string; name: string }) => ({
-        language: alias.language,
-        name: alias.name,
-      }));
-
-    // Map episodes
-    const episodes: TvdbEpisode[] = (series.episodes || []).map((ep) => ({
-      name: ep.name || "",
-      aired: ep.aired ? new Date(ep.aired) : null,
-      runtime: ep.runtime || null,
-      seasonNumber: ep.seasonNumber,
-      episodeNumber: ep.number,
-    }));
+    const seenAliases = new Set(
+      [series.name, germanName]
+        .filter((v): v is string => Boolean(v))
+        .map((v) => v.normalize("NFC").trim().toLocaleLowerCase("de-DE"))
+    );
+    const germanAliases: TvdbAlias[] = [];
+    for (const alias of series.aliases ?? []) {
+      if (!GERMAN_LANGUAGE_CODES.has(alias.language.toLowerCase())) continue;
+      const trimmed = alias.name.trim();
+      const normalized = trimmed.normalize("NFC").toLocaleLowerCase("de-DE");
+      if (!trimmed || seenAliases.has(normalized)) continue;
+      seenAliases.add(normalized);
+      germanAliases.push({ language: "deu", name: trimmed });
+    }
 
     const tvdbData: TvdbData = {
       id: tvdbId,
       name: series.name,
-      germanName: germanName,
+      germanName,
       aliases: germanAliases,
-      episodes: episodes,
+      ...(localizedGerman ? { episodeNameLanguage: "de" as const } : {}),
+      episodes,
     };
 
     tvdbCache.set(cacheKey, tvdbData);
 
     return tvdbData;
   } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
     logger.error("TVDB", "Error fetching TVDB data", describeError(error));
     if (budget) throw new ProviderResponseError();
     return null;

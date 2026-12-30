@@ -45,7 +45,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("TMDB movie lookups (P3.6)", () => {
+describe("TMDB movie lookups & Radarr German localization (P3.6 + R2.3)", () => {
   it("rejects missing or non-Bearer legacy v3 keys without making HTTP requests", async () => {
     const fetchSpy = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal("fetch", fetchSpy);
@@ -59,7 +59,7 @@ describe("TMDB movie lookups (P3.6)", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("fetches details + de-DE localization, caches hits, and caches 404 misses", async () => {
+  it("fetches details + alternative_titles + de-DE localization, persists DACH aliasesJson, caches hits, and caches 404 misses", async () => {
     const requested: string[] = [];
     vi.stubGlobal(
       "fetch",
@@ -69,7 +69,10 @@ describe("TMDB movie lookups (P3.6)", () => {
         expect((init?.headers as Record<string, string>)?.Authorization).toBe(
           "Bearer eyJsynthetic-movie-token"
         );
-        if (url.pathname === "/3/movie/550" && !url.search) {
+        if (
+          url.pathname === "/3/movie/550" &&
+          url.search === "?append_to_response=alternative_titles"
+        ) {
           return Response.json({
             id: 550,
             imdb_id: "tt0137523",
@@ -77,6 +80,14 @@ describe("TMDB movie lookups (P3.6)", () => {
             original_title: "Fight Club",
             runtime: 139,
             release_date: "1999-10-15",
+            alternative_titles: {
+              titles: [
+                { iso_3166_1: "DE", title: "Fight Club - Der Kampfclub" },
+                { iso_3166_1: "AT", title: "Der Kampfclub" },
+                { iso_3166_1: "CH", title: "Fight Club - Der Kampfclub" }, // duplicate
+                { iso_3166_1: "US", title: "Fight Club US Alternate" }, // non-DACH ignored
+              ],
+            },
           });
         }
         if (url.pathname === "/3/movie/550" && url.search === "?language=de-DE") {
@@ -102,12 +113,26 @@ describe("TMDB movie lookups (P3.6)", () => {
       imdbId: "tt0137523",
       title: "Fight Club",
       germanTitle: "Fight Club (DE)",
+      aliases: ["Fight Club - Der Kampfclub", "Der Kampfclub"],
       runtime: 139,
       releaseDate: "1999-10-15",
     });
     // Second call hits in-memory cache without additional HTTP requests
     expect(await getMovieInfoByTmdbId(550)).toEqual(first);
-    expect(requested).toEqual(["/3/movie/550", "/3/movie/550?language=de-DE"]);
+    expect(requested).toEqual([
+      "/3/movie/550?append_to_response=alternative_titles",
+      "/3/movie/550?language=de-DE",
+    ]);
+
+    // resolveMovie persists extracted DACH aliases into TmdbMovie.aliasesJson
+    await resolveMovie({ tmdbId: 550 });
+    expect(prismaMocks.tmdbMovie.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          aliasesJson: JSON.stringify(["Fight Club - Der Kampfclub", "Der Kampfclub"]),
+        }),
+      })
+    );
 
     // 404 caches a negative miss so repeated queries do not hammer TMDB
     expect(await getMovieInfoByTmdbId(999999)).toBeNull();
@@ -115,12 +140,76 @@ describe("TMDB movie lookups (P3.6)", () => {
     expect(requested.filter((p) => p.includes("999999"))).toHaveLength(1);
   });
 
+  it("supplements English-only ArrMovie entries with TMDB germanTitle and DACH aliases", async () => {
+    prismaMocks.arrMovie.findUnique.mockResolvedValueOnce({
+      tmdbId: 562,
+      radarrId: 7,
+      imdbId: "tt0095016",
+      title: "Die Hard",
+      originalTitle: "Die Hard",
+      aliasesJson: "[]",
+      year: 1988,
+      runtimeMinutes: 132,
+      monitored: true,
+      hasFile: false,
+      syncedAt: new Date(),
+    } as never);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.pathname === "/3/movie/562" && url.search.includes("alternative_titles")) {
+          return Response.json({
+            id: 562,
+            imdb_id: "tt0095016",
+            title: "Die Hard",
+            original_title: "Die Hard",
+            runtime: 132,
+            release_date: "1988-07-15",
+            alternative_titles: {
+              titles: [{ iso_3166_1: "DE", title: "Stirb langsam 1" }],
+            },
+          });
+        }
+        if (url.pathname === "/3/movie/562" && url.search === "?language=de-DE") {
+          return Response.json({
+            id: 562,
+            imdb_id: "tt0095016",
+            title: "Stirb langsam",
+            original_title: "Die Hard",
+            runtime: 132,
+            release_date: "1988-07-15",
+          });
+        }
+        throw new Error(`Unexpected TMDB request: ${url.href}`);
+      })
+    );
+
+    const movie = await resolveMovie({ tmdbId: 562 }, new HttpRequestBudget());
+    expect(movie).toMatchObject({
+      tmdbId: 562,
+      title: "Die Hard",
+      germanTitle: "Stirb langsam",
+      aliases: ["Stirb langsam 1"],
+    });
+    expect(prismaMocks.tmdbMovie.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tmdbId: 562 },
+        create: expect.objectContaining({
+          germanTitle: "Stirb langsam",
+          aliasesJson: JSON.stringify(["Stirb langsam 1"]),
+        }),
+      })
+    );
+  });
+
   it("fails closed when German localization disagrees on release_date or imdb_id", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof globalThis.fetch>(async (input) => {
         const url = new URL(String(input));
-        if (!url.search) {
+        if (url.search.includes("alternative_titles")) {
           return Response.json({
             id: 600,
             imdb_id: "tt0000600",

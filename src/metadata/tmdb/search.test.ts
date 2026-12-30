@@ -9,7 +9,7 @@ vi.mock("@/lib/settings", () => ({
   getCredentialSetting: async (key: string) => (key === "api.tmdb.key" ? configuredTmdbKey : null),
 }));
 
-import { findProgrammeIdentity, searchMulti } from "./search";
+import { findProgrammeIdentity, lookupMultiCategory, searchMulti } from "./search";
 
 const normalizeTitleKey = (title: string) =>
   title
@@ -26,10 +26,11 @@ afterEach(() => {
 });
 
 describe("TMDB multi-search & programme identity resolution (P3.6)", () => {
-  it("searchMulti skips person results, handles empty/error responses and missing credentials", async () => {
+  it("searchMulti and lookupMultiCategory validate responses with Zod, distinguish miss vs error vs unconfigured, and skip person results", async () => {
     const fetchSpy = vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = new URL(String(input));
-      if (url.searchParams.get("query") === "Tatort") {
+      const q = url.searchParams.get("query");
+      if (q === "Tatort") {
         return Response.json({
           results: [
             { id: 10, media_type: "person", name: "Actor" },
@@ -37,15 +38,46 @@ describe("TMDB multi-search & programme identity resolution (P3.6)", () => {
           ],
         });
       }
+      if (q === "Nobody") {
+        return Response.json({ results: [{ id: 10, media_type: "person", name: "Actor" }] });
+      }
+      if (q === "Malformed") {
+        return Response.json({ results: [{ id: "not-a-number", media_type: "tv" }] });
+      }
       return new Response("Bad Gateway", { status: 502 });
     });
     vi.stubGlobal("fetch", fetchSpy);
 
     expect(await searchMulti("Tatort")).toEqual({ mediaType: "tv", tmdbId: 42 });
+    expect(await lookupMultiCategory("Tatort")).toEqual({
+      status: "hit",
+      mediaType: "tv",
+      tmdbId: 42,
+    });
+    expect(await lookupMultiCategory("Nobody")).toEqual({
+      status: "miss",
+      mediaType: "unknown",
+      tmdbId: null,
+    });
+    expect(await lookupMultiCategory("Malformed")).toEqual({
+      status: "error",
+      mediaType: "unknown",
+      tmdbId: null,
+    });
+    expect(await lookupMultiCategory("Broken")).toEqual({
+      status: "error",
+      mediaType: "unknown",
+      tmdbId: null,
+    });
     expect(await searchMulti("Broken")).toEqual({ mediaType: "unknown", tmdbId: null });
     expect(await searchMulti("")).toEqual({ mediaType: "unknown", tmdbId: null });
 
     configuredTmdbKey = null;
+    expect(await lookupMultiCategory("Tatort")).toEqual({
+      status: "unconfigured",
+      mediaType: "unknown",
+      tmdbId: null,
+    });
     expect(await searchMulti("Tatort")).toEqual({ mediaType: "unknown", tmdbId: null });
   });
 

@@ -133,6 +133,13 @@ for (const provider of selectedTestBackends()) {
             original_title: "Persistent Movie",
             runtime: 102,
             release_date: "2024-05-01",
+            ...(url.searchParams.get("append_to_response") === "alternative_titles"
+              ? {
+                  alternative_titles: {
+                    titles: [{ iso_3166_1: "DE", title: "Persistenter Film Alias" }],
+                  },
+                }
+              : {}),
           });
         }
         if (url.hostname === "sonarr.invalid") {
@@ -209,11 +216,46 @@ for (const provider of selectedTestBackends()) {
       const beforeMovieCalls = tmdbCalls;
       const fetchedMovie = await resolveMovie({ tmdbId: 777 }, new HttpRequestBudget());
       expect(fetchedMovie?.germanTitle).toBe("Persistenter Film");
-      expect(tmdbCalls - beforeMovieCalls).toBe(2); // original + de-DE
+      expect(fetchedMovie?.aliases).toEqual(["Persistenter Film Alias"]);
+      expect(tmdbCalls - beforeMovieCalls).toBe(2); // original+alternative_titles + de-DE
       clearMetadataCaches();
       const fromDb = await resolveMovie({ tmdbId: 777 }, new HttpRequestBudget());
       expect(fromDb?.germanTitle).toBe("Persistenter Film");
+      expect(fromDb?.aliases).toEqual(["Persistenter Film Alias"]);
       expect(tmdbCalls - beforeMovieCalls).toBe(2);
+
+      // 3a. R2.3: TvdbEpisode.absoluteNumber round-trips cleanly across SQLite and PostgreSQL.
+      await prisma.tvdbSeries.create({
+        data: {
+          id: 99123,
+          name: "Anime Test",
+          germanName: "Anime Test DE",
+          slug: "tmdb:de",
+          aliases: "[]",
+          expiresAt: new Date(Date.now() + 86_400_000),
+          episodes: {
+            create: [
+              {
+                seasonNumber: 2,
+                episodeNumber: 3,
+                absoluteNumber: 27,
+                name: "Folge Siebenundzwanzig",
+                runtime: 24,
+              },
+            ],
+          },
+        },
+      });
+      const { readPersistentTvdbSeries } = await import("../../src/metadata/series");
+      const reloadedAnime = await readPersistentTvdbSeries(99123);
+      expect(reloadedAnime?.episodes[0]).toMatchObject({
+        seasonNumber: 2,
+        episodeNumber: 3,
+        absoluteNumber: 27,
+        name: "Folge Siebenundzwanzig",
+      });
+      await prisma.tvdbEpisode.deleteMany({ where: { seriesId: 99123 } });
+      await prisma.tvdbSeries.deleteMany({ where: { id: 99123 } });
 
       // 3b. S2.2: Persisted TvdbSeries (slug = "tmdb:de") survives cache clear and merges
       // cross-language Sonarr English episodes on exact airDay without blocking coordinates.

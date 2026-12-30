@@ -368,7 +368,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/catalogue/filmliste-parser.test.ts`, `tests/integration/catalogue-runtime.test.ts`, `src/app/api/settings/route.test.ts`): `Geo` aus Spalte 18 landet in SQLite & PG; CET/CEST-Datum ohne 1–2-h-Drift; zwei unterschiedliche `urlVideoLow`-only-Zeilen erhalten getrennte IDs; geplanter Daily-Full-Sync sendet `If-None-Match`; SQLite & PG liefern identische `catalogueUpdatedAt`-Sortierung; `POST` & `DELETE` auf `catalogue.minDurationSeconds` triggern Sync.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite catalogue.sqlite --suite sources.unit --suite protocol.unit --suite ci.workflows --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R2.3 — Metadaten-Schicht: TVDB-v4-Lokalisierung, TMDB-Langläufer-Batching, Specials, Movie-Aliases & `TopicCategory`-TTL**
+- [x] **R2.3 — Metadaten-Schicht: TVDB-v4-Lokalisierung, TMDB-Langläufer-Batching, Specials, Movie-Aliases & `TopicCategory`-TTL**
   - **Abhängigkeit:** `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma` + Dual-Backend-Migration (`TvdbEpisode.absoluteNumber Int?`),

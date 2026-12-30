@@ -157,6 +157,8 @@ export interface TvdbEpisode {
   runtime: number | null;
   seasonNumber: number;
   episodeNumber: number;
+  /** Optional TVDB v4 absolute episode number for anime / long-running numbering. */
+  absoluteNumber?: number | null;
   metadataSource?: "sonarr";
 }
 

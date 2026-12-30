@@ -50,6 +50,9 @@ export function sqliteDataFingerprint(db) {
       if (model === "TopicCategory") {
         row.expiresAt ??= null;
       }
+      if (model === "TvdbEpisode") {
+        row.absoluteNumber ??= null;
+      }
       digest.update(
         JSON.stringify(
           Object.entries(row)

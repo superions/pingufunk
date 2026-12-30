@@ -264,5 +264,28 @@ describe("PostgreSQL TLS modes, sslrootcert, statement_timeout, and row-transfor
       expiresAt: 1780315200123n,
     }) as Record<string, unknown>;
     expect(currentTopic.expiresAt).toEqual(new Date(1780315200123));
+
+    const historicalEpisode = convertRow("TvdbEpisode", {
+      id: 10n,
+      seriesId: 7123n,
+      seasonNumber: 1n,
+      episodeNumber: 2n,
+      name: "Legacy Episode",
+      aired: 1780228800123n,
+      runtime: 45n,
+    }) as Record<string, unknown>;
+    expect(historicalEpisode.absoluteNumber).toBeNull();
+
+    const currentEpisode = convertRow("TvdbEpisode", {
+      id: 11n,
+      seriesId: 7123n,
+      seasonNumber: 2n,
+      episodeNumber: 1n,
+      absoluteNumber: 14n,
+      name: "Current Episode",
+      aired: 1780228800123n,
+      runtime: 45n,
+    }) as Record<string, unknown>;
+    expect(currentEpisode.absoluteNumber).toBe(14);
   });
 });

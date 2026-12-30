@@ -16,11 +16,35 @@ import {
   getTmdbApiUrl as getApiUrl,
   getTmdbAuthHeaders as getAuthHeaders,
   parseTmdbMovieDetails,
+  type TmdbAlternativeTitle,
 } from "./client";
+
+const DACH_COUNTRY_CODES = new Set(["DE", "AT", "CH"]);
+
+function extractDachMovieAliases(
+  entries: readonly TmdbAlternativeTitle[],
+  existingTitles: readonly (string | null | undefined)[]
+): string[] {
+  const seen = new Set(
+    existingTitles
+      .filter((title): title is string => Boolean(title?.trim()))
+      .map((title) => title.normalize("NFC").trim().toLocaleLowerCase("de-DE"))
+  );
+  const aliases: string[] = [];
+  for (const entry of entries) {
+    if (!DACH_COUNTRY_CODES.has(entry.iso_3166_1.toUpperCase())) continue;
+    const trimmed = entry.title.trim();
+    const key = trimmed.normalize("NFC").toLocaleLowerCase("de-DE");
+    if (!trimmed || seen.has(key)) continue;
+    seen.add(key);
+    aliases.push(trimmed);
+  }
+  return aliases;
+}
 
 /**
  * Get movie info by TMDB ID
- * Uses German locale to get German title
+ * Uses German locale to get German title and DACH alternative titles.
  */
 export async function getMovieInfoByTmdbId(
   tmdbId: number,
@@ -63,8 +87,8 @@ async function fetchAndCacheMovie(
     logger.info("TMDB", `Looking up movie by TMDB ID ${tmdbId}`);
     const headers = getAuthHeaders(apiKey);
 
-    // First get the original movie details (for runtime and imdb_id)
-    const detailsUrl = getApiUrl(`/movie/${tmdbId}`);
+    // Fetch original movie details plus alternative_titles in one request.
+    const detailsUrl = getApiUrl(`/movie/${tmdbId}?append_to_response=alternative_titles`);
     const detailsResponse = await fetchWithRetry(
       detailsUrl,
       { headers },
@@ -112,12 +136,23 @@ async function fetchAndCacheMovie(
     )
       throw new ProviderResponseError();
     const germanTitle = germanDetails.title || details.title;
+    const primaryTitle = details.original_title || details.title;
+    const rawAlternativeTitles = [
+      ...(details.alternative_titles?.titles ?? []),
+      ...(details.alternative_titles?.results ?? []),
+    ];
+    const aliases = extractDachMovieAliases(rawAlternativeTitles, [
+      primaryTitle,
+      details.title,
+      germanTitle,
+    ]);
 
     const movieData: TmdbMovieData = {
       tmdbId: details.id,
       imdbId: details.imdb_id,
-      title: details.original_title || details.title,
+      title: primaryTitle,
       germanTitle: germanTitle,
+      aliases,
       runtime: details.runtime,
       releaseDate: details.release_date,
     };

@@ -62,6 +62,7 @@ export function validateSourceLedger(db, variant) {
     mediaValidation: 5,
     enqueueIntent: 6,
     downloadPriority: 10,
+    runtimeIndexes: 11,
     current: known.length,
   }[variant];
   const expected = known.slice(0, prefixLength);
@@ -157,6 +158,7 @@ export function knownShapes() {
       mediaValidation: applyPrefix(5),
       enqueueIntent: applyPrefix(6),
       downloadPriority: applyPrefix(10),
+      runtimeIndexes: applyPrefix(11),
       current: applyPrefix(known.length),
     };
   } finally {

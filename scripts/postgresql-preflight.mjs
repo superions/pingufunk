@@ -25,7 +25,7 @@ export const sourceFieldContract = {
     required: ["id", "name", "cachedAt", "expiresAt"],
   },
   TvdbEpisode: {
-    int: ["id", "seriesId", "seasonNumber", "episodeNumber", "runtime"],
+    int: ["id", "seriesId", "seasonNumber", "episodeNumber", "absoluteNumber", "runtime"],
     text: ["name"],
     date: ["aired"],
     required: ["id", "seriesId", "seasonNumber", "episodeNumber"],

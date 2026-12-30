@@ -36,6 +36,12 @@ export function convertRow(model, row) {
       ...row,
     };
   }
+  if (model === "TvdbEpisode") {
+    row = {
+      absoluteNumber: null,
+      ...row,
+    };
+  }
   const output = {};
   for (const [field, value] of Object.entries(row)) {
     if (!expected.has(field)) throw new Error(`Unknown field in ${model}`);

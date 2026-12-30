@@ -1,4 +1,4 @@
-export { ProgrammeIdentityConflictError } from "./client";
+export { getTmdbApiKey, ProgrammeIdentityConflictError } from "./client";
 export { getShowInfoByTvdbId } from "./series";
 export { getMovieInfoByTmdbId, getMovieInfoByImdbId } from "./movies";
-export { searchMulti, findProgrammeIdentity } from "./search";
+export { lookupMultiCategory, findProgrammeIdentity } from "./search";
