@@ -223,6 +223,48 @@ describe("useSettingsForm & Settings UX (P3.2)", () => {
     });
   });
 
+  it("renders, validates, and saves tagFilter and inventory.includeCutoffUnmet in ArrIntegrationCard (R2.4b)", async () => {
+    const updateSettings = vi.fn(async () => undefined);
+    function Harness() {
+      const settings = makeBaseSettings({
+        "integration.radarr.enabled": "true",
+        "integration.radarr.url": "http://radarr.local:7878",
+        "integration.radarr.tagFilter": "",
+        "inventory.includeCutoffUnmet": "false",
+      });
+      const form = useSettingsForm({ settings, updateSettings });
+      return <ArrIntegrationCard target="radarr" form={form} credentialStatus="present" />;
+    }
+
+    render(<Harness />);
+    const tagInput = screen.getByLabelText(/Tag-Filter/i) as HTMLInputElement;
+    const cutoffCheckbox = screen.getByRole("checkbox", {
+      name: /Cutoff-Upgrades einbeziehen/i,
+    }) as HTMLInputElement;
+    const saveBtn = screen.getByRole("button", {
+      name: /Radarr-Einstellungen speichern/i,
+    }) as HTMLButtonElement;
+
+    // Invalid tag characters disable saving.
+    fireEvent.change(tagInput, { target: { value: "bad<tag>" } });
+    expect(tagInput.getAttribute("aria-invalid")).toBe("true");
+    expect(saveBtn.disabled).toBe(true);
+
+    // Valid comma-separated tags + cutoff toggle persist cleanly.
+    fireEvent.change(tagInput, { target: { value: "mediathek, deutsch" } });
+    fireEvent.click(cutoffCheckbox);
+    expect(tagInput.getAttribute("aria-invalid")).toBe("false");
+    expect(saveBtn.disabled).toBe(false);
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({
+        "integration.radarr.tagFilter": "mediathek, deutsch",
+        "inventory.includeCutoffUnmet": "true",
+      });
+    });
+  });
+
   it("renders SettingsSaveBanner with proper ARIA role and dismiss action", () => {
     const onDismiss = vi.fn();
     render(

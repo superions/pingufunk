@@ -61,11 +61,20 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_key");
     expect(indexNames).not.toContain("GeneratedRuleset_topic_key");
     expect(indexNames).toContain("TopicCategory_topic_key");
-    // R2.1a + R2.3: Dual-backend cache expiry, Download queue/history composite indexes,
-    // TopicCategory cleanup, and TvdbEpisode.absoluteNumber.
+    // R2.1a + R2.3 + R2.4b: Dual-backend cache expiry, Download queue/history composite indexes,
+    // TopicCategory cleanup, TvdbEpisode.absoluteNumber, and Arr cutoff/tags/scene columns.
     expect(column("Download", "queueOrder")?.data_type).toBe("integer");
     expect(column("TopicCategory", "expiresAt")?.data_type).toBe("timestamp with time zone");
     expect(column("TvdbEpisode", "absoluteNumber")?.data_type).toBe("integer");
+    expect(column("ArrSeries", "tagsJson")?.data_type).toBe("text");
+    expect(column("ArrSeries", "qualityProfileId")?.data_type).toBe("integer");
+    expect(column("ArrEpisode", "absoluteEpisodeNumber")?.data_type).toBe("integer");
+    expect(column("ArrEpisode", "sceneSeasonNumber")?.data_type).toBe("integer");
+    expect(column("ArrEpisode", "cutoffUnmet")?.data_type).toBe("boolean");
+    expect(column("ArrMovie", "isAvailable")?.data_type).toBe("boolean");
+    expect(column("ArrMovie", "cutoffUnmet")?.data_type).toBe("boolean");
+    expect(indexNames).toContain("ArrEpisode_seriesTvdbId_monitored_cutoffUnmet_idx");
+    expect(indexNames).toContain("ArrMovie_monitored_cutoffUnmet_idx");
     expect(indexNames).not.toContain("TopicCategory_topic_idx");
     expect(indexNames).toContain("TvdbSeries_expiresAt_idx");
     expect(indexNames).toContain("TmdbMovie_expiresAt_idx");

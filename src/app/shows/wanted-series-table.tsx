@@ -185,6 +185,12 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                                       >
                                         {formatEpisodeCode(ep.seasonNumber, ep.episodeNumber)}
                                       </Badge>
+                                      {ep.cutoffUnmet && (
+                                        <Badge variant="secondary" className="text-xs shrink-0">
+                                          Upgrade
+                                          {ep.currentQuality ? ` (${ep.currentQuality})` : ""}
+                                        </Badge>
+                                      )}
                                       <span className="truncate font-medium">{ep.title}</span>
                                       {ep.airDate && (
                                         <span className="text-xs text-muted-foreground shrink-0">

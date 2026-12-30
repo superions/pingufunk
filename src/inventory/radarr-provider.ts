@@ -6,9 +6,16 @@ import { cacheContextEpoch, metadataCacheKey } from "@/lib/cache";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { configuredSetting } from "@/lib/settings-schema";
+import { matchesArrTagFilter, readArrTagFilter } from "@/lib/arr-tag-filter";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import type { TmdbMovieData } from "@/types";
+import {
+  extractArrFileMeta,
+  fetchArrTagMap,
+  fetchRadarrCutoffUnmetMap,
+  resolveArrTagLabels,
+} from "./arr-tags-cutoff";
 
 class RadarrUnavailableError extends Error {
   constructor() {
@@ -70,19 +77,31 @@ export interface RadarrLibraryMovie {
   title: string;
   originalTitle: string;
   aliases: string[];
+  tags?: string[];
+  qualityProfileId?: number | null;
+  minimumAvailability?: string | null;
+  isAvailable?: boolean;
   year: number | null;
   runtimeMinutes: number | null;
   monitored: boolean;
   hasFile: boolean;
+  cutoffUnmet?: boolean;
+  currentQuality?: string | null;
+  currentLanguages?: string[];
 }
 
 const libraryRowSchema = z.object({
   id: id,
   monitored: z.boolean(),
   hasFile: z.boolean().optional(),
+  isAvailable: z.boolean().optional(),
+  minimumAvailability: z.string().trim().max(64).nullish(),
+  qualityProfileId: z.number().int().positive().max(2_147_483_647).nullish(),
+  tags: z.array(z.number().int().nonnegative().max(2_147_483_647)).max(256).nullish(),
+  movieFile: z.unknown().optional(),
 });
 
-/** Read the full Radarr library (monitored + hasFile) with per-row isolation for ArrInventory sync. */
+/** Read the full Radarr library (monitored, hasFile, availability, tags & cutoff state) for ArrInventory sync. */
 export async function getRadarrLibrarySnapshot(
   budget: RequestBudgetLike
 ): Promise<RadarrLibraryMovie[]> {
@@ -107,6 +126,10 @@ export async function getRadarrLibrarySnapshot(
       maximumBytes
     );
     if (!Array.isArray(rawPayload)) throw new RadarrUnavailableError();
+    const [tagMap, cutoffMaps] = await Promise.all([
+      fetchArrTagMap(client, "radarr", budget),
+      fetchRadarrCutoffUnmetMap(client, budget),
+    ]);
     const seen = new Set<number>();
     const result: RadarrLibraryMovie[] = [];
     for (const row of rawPayload) {
@@ -120,6 +143,14 @@ export async function getRadarrLibrarySnapshot(
       }
       if (seen.has(movie.tmdbId)) continue;
       seen.add(movie.tmdbId);
+      const cutoffInfo =
+        cutoffMaps.byTmdbId.get(movie.tmdbId) ?? cutoffMaps.byRadarrId.get(meta.data.id);
+      const rowFileMeta = extractArrFileMeta(meta.data.movieFile);
+      const currentQuality = rowFileMeta.currentQuality ?? cutoffInfo?.currentQuality ?? null;
+      const currentLanguages =
+        rowFileMeta.currentLanguages.length > 0
+          ? rowFileMeta.currentLanguages
+          : (cutoffInfo?.currentLanguages ?? []);
       result.push({
         radarrId: meta.data.id,
         tmdbId: movie.tmdbId,
@@ -127,10 +158,17 @@ export async function getRadarrLibrarySnapshot(
         title: movie.germanTitle,
         originalTitle: movie.title,
         aliases: movie.aliases ?? [],
+        tags: resolveArrTagLabels(meta.data.tags, tagMap),
+        qualityProfileId: meta.data.qualityProfileId ?? null,
+        minimumAvailability: meta.data.minimumAvailability ?? null,
+        isAvailable: meta.data.isAvailable ?? true,
         year: movie.productionYear ?? null,
         runtimeMinutes: movie.runtime,
         monitored: meta.data.monitored,
         hasFile: meta.data.hasFile === true,
+        cutoffUnmet: Boolean(cutoffInfo),
+        currentQuality,
+        currentLanguages,
       });
     }
     if (epoch !== cacheContextEpoch() || Date.now() >= budget.deadlineAt)
@@ -160,10 +198,12 @@ export async function getRadarrMonitoredMovies(
     const maximumBytes = Number(limit) * 1024 * 1024;
     const credential = await externalCredential("PINGUFUNK_RADARR_API_KEY");
     if (!url || !credential.configured || !credential.value) throw new RadarrUnavailableError();
-    const key = metadataCacheKey("radarr-monitored-inventory", maximumBytes, [
-      url,
-      credential.value,
-    ]);
+    const tagFilter = readArrTagFilter(await getSetting("integration.radarr.tagFilter"));
+    const key = metadataCacheKey(
+      "radarr-monitored-inventory",
+      [maximumBytes, tagFilter],
+      [url, credential.value]
+    );
     const assertCurrent = () => {
       if (epoch !== cacheContextEpoch() || Date.now() >= budget.deadlineAt)
         throw new RadarrUnavailableError();
@@ -181,11 +221,23 @@ export async function getRadarrMonitoredMovies(
       maximumBytes
     );
     if (!Array.isArray(rawPayload)) throw new RadarrUnavailableError();
+    const tagMap =
+      tagFilter.length > 0 ? await fetchArrTagMap(client, "radarr", budget) : new Map();
     const seen = new Set<number>();
     const movies: TmdbMovieData[] = [];
     for (const row of rawPayload) {
-      const monitored = z.object({ monitored: z.boolean() }).safeParse(row);
-      if (!monitored.success || !monitored.data.monitored) continue;
+      const meta = z
+        .object({
+          monitored: z.boolean(),
+          isAvailable: z.boolean().optional(),
+          tags: z.array(z.number().int().nonnegative()).max(256).nullish(),
+        })
+        .safeParse(row);
+      if (!meta.success || !meta.data.monitored || meta.data.isAvailable === false) continue;
+      if (tagFilter.length > 0) {
+        const labels = resolveArrTagLabels(meta.data.tags, tagMap);
+        if (!matchesArrTagFilter(labels, tagFilter)) continue;
+      }
       let movie: TmdbMovieData;
       try {
         movie = parseRadarrMovie(row);

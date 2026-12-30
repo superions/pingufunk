@@ -44,6 +44,10 @@ interface ArrIntegrationCardSpec {
   urlHelp: string;
   envVarName: string;
   numericFields: readonly ArrNumericFieldSpec[];
+  tagFilterKey: WritableSettingKey;
+  tagFilterId: string;
+  tagFilterHelp: string;
+  cutoffId: string;
   saveLabel: string;
   saveNote: string;
 }
@@ -79,6 +83,11 @@ const ARR_CARD_SPECS: Record<"sonarr" | "radarr", ArrIntegrationCardSpec> = {
         help: "1–64 MiB; Produktdefault 16 MiB. Obergrenze für die Serien-API-Antwort großer Bibliotheken.",
       },
     ],
+    tagFilterKey: "integration.sonarr.tagFilter",
+    tagFilterId: "sonarr-tag-filter",
+    tagFilterHelp:
+      "Optional kommagetrennte Sonarr-Tags (z. B. mediathek, deutsch). Leer = alle überwachten Serien.",
+    cutoffId: "sonarr-cutoff-unmet",
     saveLabel: "Sonarr-Einstellungen speichern",
     saveNote: "Speichern führt keine Sonarr-Abfrage aus.",
   },
@@ -104,6 +113,11 @@ const ARR_CARD_SPECS: Record<"sonarr" | "radarr", ArrIntegrationCardSpec> = {
         help: "1–64 MiB; Produktdefault 10 MiB. Obergrenze für die API-Antwort, keine Anzahl von Filmen.",
       },
     ],
+    tagFilterKey: "integration.radarr.tagFilter",
+    tagFilterId: "radarr-tag-filter",
+    tagFilterHelp:
+      "Optional kommagetrennte Radarr-Tags (z. B. mediathek, kino). Leer = alle überwachten Filme.",
+    cutoffId: "radarr-cutoff-unmet",
     saveLabel: "Radarr-Einstellungen speichern",
     saveNote: "Speichern führt keine Radarr-Abfrage aus.",
   },
@@ -125,8 +139,12 @@ export function ArrIntegrationCard({
     spec.enabledKey,
     spec.urlKey,
     ...spec.numericFields.map((field) => field.key),
+    spec.tagFilterKey,
+    "inventory.includeCutoffUnmet",
   ];
   const dirty = hasUnsavedChanges(managedKeys);
+  const tagFilterValue = getFieldValue(spec.tagFilterKey);
+  const tagFilterInvalid = normalizeSetting(spec.tagFilterKey, tagFilterValue) === null;
 
   return (
     <Card>
@@ -191,6 +209,45 @@ export function ArrIntegrationCard({
             );
           })}
         </div>
+        <div>
+          <label htmlFor={spec.tagFilterId} className="text-sm font-medium">
+            Tag-Filter (optional)
+          </label>
+          <Input
+            id={spec.tagFilterId}
+            type="text"
+            placeholder="z. B. mediathek, deutsch"
+            value={tagFilterValue}
+            aria-invalid={tagFilterInvalid}
+            onChange={(event) => setFieldValue(spec.tagFilterKey, event.target.value)}
+            className="mt-1"
+          />
+          <p className="text-xs text-muted-foreground mt-1">{spec.tagFilterHelp}</p>
+        </div>
+        <label
+          htmlFor={spec.cutoffId}
+          aria-label="Cutoff-Upgrades einbeziehen"
+          className="flex items-start gap-3 rounded-md border p-3"
+        >
+          <input
+            id={spec.cutoffId}
+            type="checkbox"
+            checked={getFieldValue("inventory.includeCutoffUnmet") === "true"}
+            onChange={(event) =>
+              setFieldValue("inventory.includeCutoffUnmet", String(event.target.checked))
+            }
+            className="mt-1 h-4 w-4 rounded border-input"
+          />
+          <span className="space-y-0.5">
+            <span className="block text-sm font-medium">
+              Cutoff-Upgrades einbeziehen (gemeinsame Bestandsoption)
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              Berücksichtigt zusätzlich bereits vorhandene Dateien unterhalb des Arr-Qualitäts- oder
+              Sprach-Cutoffs (z. B. 720p→1080p oder EN→DE) in Bestand, RSS und Warmup.
+            </span>
+          </span>
+        </label>
         <div className="flex flex-wrap items-start gap-3">
           <Button
             onClick={() => void handleSave(managedKeys)}

@@ -22,6 +22,8 @@ export interface WantedEpisodeAvailability {
   episodeNumber: number;
   title: string;
   airDate: string | null;
+  cutoffUnmet?: boolean;
+  currentQuality?: string | null;
   status: SeriesAvailabilityStatus;
   blockReason?: MatchBlockReason;
   earliestAvailableUntil: string | null;
@@ -117,6 +119,11 @@ export function computeSeriesEpisodeAvailability(
       episode: ep.episodeNumber,
     });
 
+    const upgradeMeta = {
+      ...(ep.cutoffUnmet ? { cutoffUnmet: true } : {}),
+      ...(ep.currentQuality ? { currentQuality: ep.currentQuality } : {}),
+    };
+
     if (!matchContext || !stubShow) {
       const { status, badges, earliestAvailableUntil } = buildBadges(
         matchedParsed.map((c) => c.item)
@@ -126,6 +133,7 @@ export function computeSeriesEpisodeAvailability(
         episodeNumber: ep.episodeNumber,
         title: ep.title,
         airDate: ep.airDate,
+        ...upgradeMeta,
         status,
         earliestAvailableUntil,
         sources: badges,
@@ -157,6 +165,7 @@ export function computeSeriesEpisodeAvailability(
         episodeNumber: ep.episodeNumber,
         title: ep.title,
         airDate: ep.airDate,
+        ...upgradeMeta,
         status,
         earliestAvailableUntil,
         sources: badges,
@@ -170,6 +179,7 @@ export function computeSeriesEpisodeAvailability(
         episodeNumber: ep.episodeNumber,
         title: ep.title,
         airDate: ep.airDate,
+        ...upgradeMeta,
         status: "match_blocked",
         blockReason: pickPrimaryBlockReason(blockReasons),
         earliestAvailableUntil: null,
@@ -183,6 +193,7 @@ export function computeSeriesEpisodeAvailability(
       episodeNumber: ep.episodeNumber,
       title: ep.title,
       airDate: ep.airDate,
+      ...upgradeMeta,
       status: "not_found",
       earliestAvailableUntil: null,
       sources: [],

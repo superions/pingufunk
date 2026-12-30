@@ -18,6 +18,10 @@ export function maxSyncTimestamp(rowDate: Date | null, configIso: string | undef
   return configDate.getTime() > rowDate.getTime() ? configDate : rowDate;
 }
 
+export function parseStringArrayJson(raw: string | null | undefined): string[] {
+  return parseAliases(raw);
+}
+
 export function arrMovieToTmdbData(row: InventoryMovieSnapshot): TmdbMovieData {
   return {
     tmdbId: row.tmdbId,
@@ -43,6 +47,9 @@ export function arrSeriesToSonarrShow(row: InventorySeriesSnapshot): SonarrShow 
       tmdbId: row.tmdbId,
       tvMazeId: row.tvMazeId,
       tvRageId: row.tvRageId,
+      qualityProfileId: row.qualityProfileId ?? null,
+      languageProfileId: row.languageProfileId ?? null,
+      tags: row.tags ?? [],
       aliases: row.aliases,
     },
     episodes: row.episodes.map((ep) => ({
@@ -50,12 +57,23 @@ export function arrSeriesToSonarrShow(row: InventorySeriesSnapshot): SonarrShow 
       seriesId: row.sonarrId,
       seasonNumber: ep.seasonNumber,
       episodeNumber: ep.episodeNumber,
+      ...(ep.absoluteEpisodeNumber != null
+        ? { absoluteEpisodeNumber: ep.absoluteEpisodeNumber }
+        : {}),
+      ...(ep.sceneSeasonNumber != null ? { sceneSeasonNumber: ep.sceneSeasonNumber } : {}),
+      ...(ep.sceneEpisodeNumber != null ? { sceneEpisodeNumber: ep.sceneEpisodeNumber } : {}),
+      ...(ep.sceneAbsoluteEpisodeNumber != null
+        ? { sceneAbsoluteEpisodeNumber: ep.sceneAbsoluteEpisodeNumber }
+        : {}),
       title: ep.title,
       aired: ep.airDateUtc,
       ...(ep.airDate ? { airedDay: ep.airDate } : {}),
       expectedRuntimeSeconds: ep.runtimeMinutes !== null ? ep.runtimeMinutes * 60 : null,
       monitored: ep.monitored,
       hasFile: ep.hasFile,
+      cutoffUnmet: ep.cutoffUnmet === true,
+      currentQuality: ep.currentQuality ?? null,
+      currentLanguages: ep.currentLanguages ?? [],
     })),
   };
 }
@@ -65,6 +83,9 @@ export interface DbSeriesRowLike {
   sonarrId: number;
   title: string;
   aliasesJson: string;
+  tagsJson: string;
+  qualityProfileId: number | null;
+  languageProfileId: number | null;
   seriesType: string;
   imdbId: string | null;
   tmdbId: number | null;
@@ -77,12 +98,19 @@ export interface DbSeriesRowLike {
     seriesTvdbId: number;
     seasonNumber: number;
     episodeNumber: number;
+    absoluteEpisodeNumber: number | null;
+    sceneSeasonNumber: number | null;
+    sceneEpisodeNumber: number | null;
+    sceneAbsoluteEpisodeNumber: number | null;
     title: string;
     airDate: string | null;
     airDateUtc: Date | null;
     runtimeMinutes: number | null;
     monitored: boolean;
     hasFile: boolean;
+    cutoffUnmet: boolean;
+    currentQuality: string | null;
+    currentLanguagesJson: string;
     syncedAt: Date;
   }>;
 }
@@ -94,10 +122,17 @@ export interface DbMovieRowLike {
   title: string;
   originalTitle: string;
   aliasesJson: string;
+  tagsJson: string;
+  qualityProfileId: number | null;
+  minimumAvailability: string | null;
+  isAvailable: boolean;
   year: number | null;
   runtimeMinutes: number | null;
   monitored: boolean;
   hasFile: boolean;
+  cutoffUnmet: boolean;
+  currentQuality: string | null;
+  currentLanguagesJson: string;
   syncedAt: Date;
 }
 
@@ -107,6 +142,9 @@ export function mapSeriesRow(row: DbSeriesRowLike): InventorySeriesSnapshot {
     sonarrId: row.sonarrId,
     title: row.title,
     aliases: parseAliases(row.aliasesJson),
+    tags: parseStringArrayJson(row.tagsJson),
+    qualityProfileId: row.qualityProfileId,
+    languageProfileId: row.languageProfileId,
     seriesType: parseSeriesType(row.seriesType),
     imdbId: row.imdbId,
     tmdbId: row.tmdbId,
@@ -114,7 +152,26 @@ export function mapSeriesRow(row: DbSeriesRowLike): InventorySeriesSnapshot {
     tvRageId: row.tvRageId,
     monitored: row.monitored,
     syncedAt: row.syncedAt,
-    episodes: (row.episodes ?? []).map((ep) => ({ ...ep })),
+    episodes: (row.episodes ?? []).map((ep) => ({
+      sonarrEpisodeId: ep.sonarrEpisodeId,
+      seriesTvdbId: ep.seriesTvdbId,
+      seasonNumber: ep.seasonNumber,
+      episodeNumber: ep.episodeNumber,
+      absoluteEpisodeNumber: ep.absoluteEpisodeNumber,
+      sceneSeasonNumber: ep.sceneSeasonNumber,
+      sceneEpisodeNumber: ep.sceneEpisodeNumber,
+      sceneAbsoluteEpisodeNumber: ep.sceneAbsoluteEpisodeNumber,
+      title: ep.title,
+      airDate: ep.airDate,
+      airDateUtc: ep.airDateUtc,
+      runtimeMinutes: ep.runtimeMinutes,
+      monitored: ep.monitored,
+      hasFile: ep.hasFile,
+      cutoffUnmet: ep.cutoffUnmet,
+      currentQuality: ep.currentQuality,
+      currentLanguages: parseStringArrayJson(ep.currentLanguagesJson),
+      syncedAt: ep.syncedAt,
+    })),
   };
 }
 
@@ -126,10 +183,17 @@ export function mapMovieRow(row: DbMovieRowLike): InventoryMovieSnapshot {
     title: row.title,
     originalTitle: row.originalTitle,
     aliases: parseAliases(row.aliasesJson),
+    tags: parseStringArrayJson(row.tagsJson),
+    qualityProfileId: row.qualityProfileId,
+    minimumAvailability: row.minimumAvailability,
+    isAvailable: row.isAvailable,
     year: row.year,
     runtimeMinutes: row.runtimeMinutes,
     monitored: row.monitored,
     hasFile: row.hasFile,
+    cutoffUnmet: row.cutoffUnmet,
+    currentQuality: row.currentQuality,
+    currentLanguages: parseStringArrayJson(row.currentLanguagesJson),
     syncedAt: row.syncedAt,
   };
 }
@@ -138,12 +202,19 @@ interface CanonicalEpisodeFingerprintInput {
   sonarrEpisodeId: number;
   seasonNumber: number;
   episodeNumber: number;
+  absoluteEpisodeNumber: number | null;
+  sceneSeasonNumber: number | null;
+  sceneEpisodeNumber: number | null;
+  sceneAbsoluteEpisodeNumber: number | null;
   title: string;
   airDate: string | null;
   airDateUtcMs: number | null;
   runtimeMinutes: number | null;
   monitored: boolean;
   hasFile: boolean;
+  cutoffUnmet: boolean;
+  currentQuality: string | null;
+  currentLanguages: readonly string[];
 }
 
 interface CanonicalSeriesFingerprintInput {
@@ -151,6 +222,9 @@ interface CanonicalSeriesFingerprintInput {
   sonarrId: number;
   title: string;
   aliases: readonly string[];
+  tags: readonly string[];
+  qualityProfileId: number | null;
+  languageProfileId: number | null;
   seriesType: "standard" | "daily" | "anime";
   imdbId: string | null;
   tmdbId: number | null;
@@ -168,6 +242,9 @@ function hashCanonicalSeries(input: CanonicalSeriesFingerprintInput): string {
       input.sonarrId,
       input.title,
       input.aliases,
+      input.tags,
+      input.qualityProfileId,
+      input.languageProfileId,
       input.seriesType,
       input.imdbId,
       input.tmdbId,
@@ -186,12 +263,19 @@ function hashCanonicalSeries(input: CanonicalSeriesFingerprintInput): string {
         ep.sonarrEpisodeId,
         ep.seasonNumber,
         ep.episodeNumber,
+        ep.absoluteEpisodeNumber,
+        ep.sceneSeasonNumber,
+        ep.sceneEpisodeNumber,
+        ep.sceneAbsoluteEpisodeNumber,
         ep.title,
         ep.airDate,
         ep.airDateUtcMs,
         ep.runtimeMinutes,
         ep.monitored,
         ep.hasFile,
+        ep.cutoffUnmet,
+        ep.currentQuality,
+        ep.currentLanguages,
       ])
     );
     hasher.update("\n");
@@ -208,6 +292,9 @@ export function fingerprintIncomingSonarrShow(item: {
     sonarrId: item.series.sonarrId,
     title: item.series.title,
     aliases: item.series.aliases ?? [],
+    tags: item.series.tags ?? [],
+    qualityProfileId: item.series.qualityProfileId ?? null,
+    languageProfileId: item.series.languageProfileId ?? null,
     seriesType: parseSeriesType(item.series.seriesType),
     imdbId: item.series.imdbId ?? null,
     tmdbId: item.series.tmdbId ?? null,
@@ -218,6 +305,10 @@ export function fingerprintIncomingSonarrShow(item: {
       sonarrEpisodeId: ep.sonarrId,
       seasonNumber: ep.seasonNumber,
       episodeNumber: ep.episodeNumber,
+      absoluteEpisodeNumber: ep.absoluteEpisodeNumber ?? null,
+      sceneSeasonNumber: ep.sceneSeasonNumber ?? null,
+      sceneEpisodeNumber: ep.sceneEpisodeNumber ?? null,
+      sceneAbsoluteEpisodeNumber: ep.sceneAbsoluteEpisodeNumber ?? null,
       title: ep.title,
       airDate: ep.airedDay ?? null,
       airDateUtcMs: ep.aired ? ep.aired.getTime() : null,
@@ -225,6 +316,9 @@ export function fingerprintIncomingSonarrShow(item: {
         ep.expectedRuntimeSeconds !== null ? Math.round(ep.expectedRuntimeSeconds / 60) : null,
       monitored: ep.monitored,
       hasFile: ep.hasFile,
+      cutoffUnmet: ep.cutoffUnmet === true,
+      currentQuality: ep.currentQuality ?? null,
+      currentLanguages: ep.currentLanguages ?? [],
     })),
   });
 }
@@ -235,6 +329,9 @@ export function fingerprintDbSeriesRow(row: Omit<DbSeriesRowLike, "syncedAt">): 
     sonarrId: row.sonarrId,
     title: row.title,
     aliases: parseAliases(row.aliasesJson),
+    tags: parseStringArrayJson(row.tagsJson),
+    qualityProfileId: row.qualityProfileId,
+    languageProfileId: row.languageProfileId,
     seriesType: parseSeriesType(row.seriesType),
     imdbId: row.imdbId,
     tmdbId: row.tmdbId,
@@ -245,12 +342,19 @@ export function fingerprintDbSeriesRow(row: Omit<DbSeriesRowLike, "syncedAt">): 
       sonarrEpisodeId: ep.sonarrEpisodeId,
       seasonNumber: ep.seasonNumber,
       episodeNumber: ep.episodeNumber,
+      absoluteEpisodeNumber: ep.absoluteEpisodeNumber,
+      sceneSeasonNumber: ep.sceneSeasonNumber,
+      sceneEpisodeNumber: ep.sceneEpisodeNumber,
+      sceneAbsoluteEpisodeNumber: ep.sceneAbsoluteEpisodeNumber,
       title: ep.title,
       airDate: ep.airDate,
       airDateUtcMs: ep.airDateUtc ? ep.airDateUtc.getTime() : null,
       runtimeMinutes: ep.runtimeMinutes,
       monitored: ep.monitored,
       hasFile: ep.hasFile,
+      cutoffUnmet: ep.cutoffUnmet,
+      currentQuality: ep.currentQuality,
+      currentLanguages: parseStringArrayJson(ep.currentLanguagesJson),
     })),
   });
 }
@@ -262,10 +366,17 @@ interface CanonicalMovieFingerprintInput {
   title: string;
   originalTitle: string;
   aliases: readonly string[];
+  tags: readonly string[];
+  qualityProfileId: number | null;
+  minimumAvailability: string | null;
+  isAvailable: boolean;
   year: number | null;
   runtimeMinutes: number | null;
   monitored: boolean;
   hasFile: boolean;
+  cutoffUnmet: boolean;
+  currentQuality: string | null;
+  currentLanguages: readonly string[];
 }
 
 function hashCanonicalMovie(movie: CanonicalMovieFingerprintInput): string {
@@ -278,17 +389,42 @@ function hashCanonicalMovie(movie: CanonicalMovieFingerprintInput): string {
         movie.title,
         movie.originalTitle,
         movie.aliases,
+        movie.tags,
+        movie.qualityProfileId,
+        movie.minimumAvailability,
+        movie.isAvailable,
         movie.year,
         movie.runtimeMinutes,
         movie.monitored,
         movie.hasFile,
+        movie.cutoffUnmet,
+        movie.currentQuality,
+        movie.currentLanguages,
       ])
     )
     .digest("hex");
 }
 
 export function fingerprintIncomingRadarrMovie(movie: RadarrLibraryMovie): string {
-  return hashCanonicalMovie(movie);
+  return hashCanonicalMovie({
+    tmdbId: movie.tmdbId,
+    radarrId: movie.radarrId,
+    imdbId: movie.imdbId,
+    title: movie.title,
+    originalTitle: movie.originalTitle,
+    aliases: movie.aliases,
+    tags: movie.tags ?? [],
+    qualityProfileId: movie.qualityProfileId ?? null,
+    minimumAvailability: movie.minimumAvailability ?? null,
+    isAvailable: movie.isAvailable ?? true,
+    year: movie.year,
+    runtimeMinutes: movie.runtimeMinutes,
+    monitored: movie.monitored,
+    hasFile: movie.hasFile,
+    cutoffUnmet: movie.cutoffUnmet === true,
+    currentQuality: movie.currentQuality ?? null,
+    currentLanguages: movie.currentLanguages ?? [],
+  });
 }
 
 export function fingerprintDbMovieRow(row: Omit<DbMovieRowLike, "syncedAt">): string {
@@ -299,10 +435,17 @@ export function fingerprintDbMovieRow(row: Omit<DbMovieRowLike, "syncedAt">): st
     title: row.title,
     originalTitle: row.originalTitle,
     aliases: parseAliases(row.aliasesJson),
+    tags: parseStringArrayJson(row.tagsJson),
+    qualityProfileId: row.qualityProfileId,
+    minimumAvailability: row.minimumAvailability,
+    isAvailable: row.isAvailable,
     year: row.year,
     runtimeMinutes: row.runtimeMinutes,
     monitored: row.monitored,
     hasFile: row.hasFile,
+    cutoffUnmet: row.cutoffUnmet,
+    currentQuality: row.currentQuality,
+    currentLanguages: parseStringArrayJson(row.currentLanguagesJson),
   });
 }
 
@@ -315,7 +458,7 @@ export function hashSonarrPayloadStream(
 ): string {
   const hasher = createHash("sha256");
   const sorted = [...items].sort((a, b) => a.series.tvdbId - b.series.tvdbId);
-  hasher.update(`sonarr:v2:${sorted.length}\n`);
+  hasher.update(`sonarr:v3:${sorted.length}\n`);
   for (const item of sorted) {
     hasher.update(String(item.series.tvdbId));
     hasher.update(":");
@@ -331,7 +474,7 @@ export function hashRadarrPayloadStream(movies: readonly RadarrLibraryMovie[]): 
   const sorted = [...new Map(movies.map((m) => [m.tmdbId, m])).values()].sort(
     (a, b) => a.tmdbId - b.tmdbId
   );
-  hasher.update(`radarr:v2:${sorted.length}\n`);
+  hasher.update(`radarr:v3:${sorted.length}\n`);
   for (const movie of sorted) {
     hasher.update(String(movie.tmdbId));
     hasher.update(":");

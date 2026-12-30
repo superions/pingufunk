@@ -3,12 +3,19 @@ export interface InventoryEpisodeSnapshot {
   seriesTvdbId: number;
   seasonNumber: number;
   episodeNumber: number;
+  absoluteEpisodeNumber?: number | null;
+  sceneSeasonNumber?: number | null;
+  sceneEpisodeNumber?: number | null;
+  sceneAbsoluteEpisodeNumber?: number | null;
   title: string;
   airDate: string | null;
   airDateUtc: Date | null;
   runtimeMinutes: number | null;
   monitored: boolean;
   hasFile: boolean;
+  cutoffUnmet?: boolean;
+  currentQuality?: string | null;
+  currentLanguages?: string[];
   syncedAt: Date;
 }
 
@@ -17,6 +24,9 @@ export interface InventorySeriesSnapshot {
   sonarrId: number;
   title: string;
   aliases: string[];
+  tags?: string[];
+  qualityProfileId?: number | null;
+  languageProfileId?: number | null;
   seriesType: "standard" | "daily" | "anime";
   imdbId: string | null;
   tmdbId: number | null;
@@ -34,10 +44,17 @@ export interface InventoryMovieSnapshot {
   title: string;
   originalTitle: string;
   aliases: string[];
+  tags?: string[];
+  qualityProfileId?: number | null;
+  minimumAvailability?: string | null;
+  isAvailable?: boolean;
   year: number | null;
   runtimeMinutes: number | null;
   monitored: boolean;
   hasFile: boolean;
+  cutoffUnmet?: boolean;
+  currentQuality?: string | null;
+  currentLanguages?: string[];
   syncedAt: Date;
 }
 

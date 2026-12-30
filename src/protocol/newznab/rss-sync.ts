@@ -3,7 +3,8 @@ import { cacheContextEpoch, registerSearchSnapshotClearHook } from "@/lib/cache"
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
-import { getMinDurationSeconds } from "@/lib/settings";
+import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { matchesArrTagFilter, readArrTagFilter } from "@/lib/arr-tag-filter";
 import { queryContent, RSS_SYNC_CANDIDATE_LIMIT } from "@/orchestration/content-search";
 import { getBaseSeriesForRss } from "@/metadata";
 import { getSonarrRssMatches } from "@/orchestration/sonarr-rss";
@@ -167,12 +168,25 @@ export async function fetchSearchResultsForRssSync(
 
 async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
   const epoch = cacheContextEpoch();
+  const [rawIncludeCutoff, rawRadarrTagFilter] = await Promise.all([
+    getSetting("inventory.includeCutoffUnmet").catch(() => null),
+    getSetting("integration.radarr.tagFilter").catch(() => null),
+  ]);
+  const includeCutoffUnmet = rawIncludeCutoff === "true";
+  const radarrTagFilter = readArrTagFilter(rawRadarrTagFilter);
+
   // Prefer persistent read-only ArrMovie snapshot when populated (zero live Radarr API calls).
   const allSnapshotMovies = await listArrMovieSnapshots();
   const movies =
     allSnapshotMovies.length > 0
       ? allSnapshotMovies
-          .filter((movie) => movie.monitored && !movie.hasFile)
+          .filter(
+            (movie) =>
+              movie.monitored &&
+              movie.isAvailable !== false &&
+              (!movie.hasFile || (includeCutoffUnmet && movie.cutoffUnmet === true)) &&
+              matchesArrTagFilter(movie.tags, radarrTagFilter)
+          )
           .map(arrMovieToTmdbData)
       : await getRadarrMonitoredMovies(budget);
   if (movies.length === 0) return [];

@@ -1585,6 +1585,265 @@ for (const provider of selectedTestBackends()) {
       ).toBe(unchangedMovieBefore.syncedAt.getTime());
       await prisma.arrMovie.deleteMany({ where: { tmdbId: { in: [8001, 8002] } } });
 
+      // R2.4b: Persist tags, quality/language profiles, scene/absolute numbers, cutoffUnmet & !isAvailable;
+      // verify tagFilter, includeCutoffUnmet toggle (wanted snapshot, availability & Sonarr RSS) on SQLite & PG.
+      await replaceSonarrSnapshot(
+        [
+          {
+            series: {
+              sonarrId: 30,
+              tvdbId: 9030,
+              title: "Tagged Upgrade Serie",
+              monitored: true,
+              tags: ["mediathek"],
+              qualityProfileId: 5,
+              languageProfileId: 2,
+            },
+            episodes: [
+              {
+                sonarrId: 903001,
+                seriesId: 30,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                absoluteEpisodeNumber: 1,
+                sceneSeasonNumber: 1,
+                sceneEpisodeNumber: 2,
+                sceneAbsoluteEpisodeNumber: 2,
+                title: "Cutoff Folge",
+                aired: new Date("2026-02-10T19:15:00Z"),
+                airedDay: "2026-02-10",
+                expectedRuntimeSeconds: 45 * 60,
+                monitored: true,
+                hasFile: true,
+                cutoffUnmet: true,
+                currentQuality: "WEBDL-720p",
+                currentLanguages: ["English"],
+              },
+            ],
+          },
+          {
+            series: {
+              sonarrId: 31,
+              tvdbId: 9031,
+              title: "Untagged Serie",
+              monitored: true,
+              tags: ["other"],
+            },
+            episodes: [
+              {
+                sonarrId: 903101,
+                seriesId: 31,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Fehlende Folge",
+                aired: new Date("2026-02-11T19:15:00Z"),
+                airedDay: "2026-02-11",
+                expectedRuntimeSeconds: 45 * 60,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ],
+        new Date("2026-02-15T10:00:00Z"),
+        { retainTvdbIds: [9001] }
+      );
+      await replaceRadarrSnapshot(
+        [
+          {
+            radarrId: 301,
+            tmdbId: 8301,
+            imdbId: "tt0008301",
+            title: "Upgrade Film",
+            originalTitle: "Upgrade Film",
+            aliases: [],
+            tags: ["mediathek"],
+            qualityProfileId: 4,
+            minimumAvailability: "released",
+            isAvailable: true,
+            year: 2024,
+            runtimeMinutes: 95,
+            monitored: true,
+            hasFile: true,
+            cutoffUnmet: true,
+            currentQuality: "HDTV-720p",
+            currentLanguages: ["English"],
+          },
+          {
+            radarrId: 302,
+            tmdbId: 8302,
+            imdbId: "tt0008302",
+            title: "Unveröffentlichter Film",
+            originalTitle: "Unreleased Movie",
+            aliases: [],
+            tags: ["mediathek"],
+            minimumAvailability: "released",
+            isAvailable: false,
+            year: 2028,
+            runtimeMinutes: 100,
+            monitored: true,
+            hasFile: false,
+          },
+        ],
+        new Date("2026-02-15T10:00:00Z")
+      );
+
+      // Verify scene/absolute numbering & cutoff metadata persisted verbatim on SQLite and PostgreSQL.
+      const persistedEp = await prisma.arrEpisode.findUniqueOrThrow({
+        where: { sonarrEpisodeId: 903001 },
+      });
+      expect(persistedEp).toMatchObject({
+        absoluteEpisodeNumber: 1,
+        sceneSeasonNumber: 1,
+        sceneEpisodeNumber: 2,
+        sceneAbsoluteEpisodeNumber: 2,
+        cutoffUnmet: true,
+        currentQuality: "WEBDL-720p",
+      });
+
+      // Default (includeCutoffUnmet = false): cutoffUnmet rows are excluded; tagFilter filters untagged series.
+      expect(
+        (await listWantedArrEpisodes({ includeCutoffUnmet: false, tagFilter: ["mediathek"] })).map(
+          (e) => e.episode.sonarrEpisodeId
+        )
+      ).toEqual([]);
+      expect(
+        (await listWantedArrEpisodes({ includeCutoffUnmet: true, tagFilter: ["mediathek"] })).map(
+          (e) => e.episode.sonarrEpisodeId
+        )
+      ).toEqual([903001]);
+      expect(
+        (
+          await listArrMovieSnapshots({
+            monitoredOnly: true,
+            missingOnly: true,
+            includeCutoffUnmet: false,
+            excludeUnreleased: true,
+            tagFilter: ["mediathek"],
+          })
+        ).map((m) => m.tmdbId)
+      ).toEqual([]);
+      expect(
+        (
+          await listArrMovieSnapshots({
+            monitoredOnly: true,
+            missingOnly: true,
+            includeCutoffUnmet: true,
+            excludeUnreleased: true,
+            tagFilter: ["mediathek"],
+          })
+        ).map((m) => m.tmdbId)
+      ).toEqual([8301]);
+
+      // Verify computeInventoryAvailability honors includeCutoffUnmet & tagFilter and spares unreleased movies.
+      await prisma.config.upsert({
+        where: { key: "inventory.includeCutoffUnmet" },
+        create: { key: "inventory.includeCutoffUnmet", value: "true" },
+        update: { value: "true" },
+      });
+      await prisma.config.upsert({
+        where: { key: "integration.sonarr.tagFilter" },
+        create: { key: "integration.sonarr.tagFilter", value: "mediathek" },
+        update: { value: "mediathek" },
+      });
+      await prisma.config.upsert({
+        where: { key: "integration.radarr.tagFilter" },
+        create: { key: "integration.radarr.tagFilter", value: "mediathek" },
+        update: { value: "mediathek" },
+      });
+      clearSettingsCache();
+
+      const searchedTerms: string[] = [];
+      const cutoffStore: typeof fakeStore = {
+        ...fakeStore,
+        search: async ({ queries }: { queries: Array<{ query: string }> }) => {
+          for (const q of queries) searchedTerms.push(q.query);
+          return [];
+        },
+      };
+      const cutoffAvail = await computeInventoryAvailability({ store: cutoffStore, now });
+      expect(cutoffAvail.series.map((s) => s.tvdbId)).toEqual([9030]);
+      expect(cutoffAvail.series[0]?.episodes[0]).toMatchObject({
+        seasonNumber: 1,
+        episodeNumber: 1,
+        cutoffUnmet: true,
+        currentQuality: "WEBDL-720p",
+      });
+      expect(cutoffAvail.movies.find((m) => m.tmdbId === 8301)).toMatchObject({
+        cutoffUnmet: true,
+        currentQuality: "HDTV-720p",
+      });
+      expect(cutoffAvail.movies.find((m) => m.tmdbId === 8302)).toMatchObject({
+        isAvailable: false,
+        status: "not_found",
+      });
+      // Unreleased Radarr movie never triggers catalogue lookups.
+      expect(searchedTerms).not.toContain("Unveröffentlichter Film");
+
+      // Verify Sonarr RSS snapshot matching excludes cutoffUnmet when false and includes it when true.
+      const { matchSonarrInventorySnapshot } =
+        await import("../../src/orchestration/sonarr-rss-inventory");
+      const { listArrSeriesSnapshots } = await import("../../src/inventory/store");
+      const { DEFAULT_LANGUAGE_POLICY } = await import("../../src/lib/language-policy");
+      const { LRUCache } = await import("lru-cache");
+      const rssSeries = await listArrSeriesSnapshots({
+        monitoredOnly: true,
+        includeEpisodes: true,
+        tagFilter: ["mediathek"],
+      });
+      expect(rssSeries.map((s) => s.tvdbId)).toEqual([9030]);
+      const rssWindowItem = {
+        channel: "ARD",
+        topic: "Tagged Upgrade Serie",
+        title: "Cutoff Folge (S01/E01)",
+        description: "",
+        duration: 45 * 60,
+        size: 1_000_000_000,
+        filmlisteTimestamp: Math.floor(now.getTime() / 1000),
+        url_website: "https://www.ardmediathek.de/video/upgrade/1",
+        url_video: "https://cdn.example/ard/upgrade-s01e01.mp4",
+        url_video_hd: "",
+        url_video_low: "",
+      };
+      const rssWithoutCutoff = await matchSonarrInventorySnapshot({
+        snapshotSeries: rssSeries,
+        loadBase: async () => null,
+        minimum: 300,
+        tolerance: 10,
+        languagePolicy: DEFAULT_LANGUAGE_POLICY,
+        includeCutoffUnmet: false,
+        rssWindowItems: [rssWindowItem],
+        snapshotBackfillCursors: new LRUCache<string, number>({ max: 4 }),
+      });
+      expect(rssWithoutCutoff).toHaveLength(0);
+      const rssWithCutoff = await matchSonarrInventorySnapshot({
+        snapshotSeries: rssSeries,
+        loadBase: async () => null,
+        minimum: 300,
+        tolerance: 10,
+        languagePolicy: DEFAULT_LANGUAGE_POLICY,
+        includeCutoffUnmet: true,
+        rssWindowItems: [rssWindowItem],
+        snapshotBackfillCursors: new LRUCache<string, number>({ max: 4 }),
+      });
+      expect(rssWithCutoff).toHaveLength(1);
+      expect(rssWithCutoff[0]?.tvdbId).toBe(9030);
+
+      await prisma.config.deleteMany({
+        where: {
+          key: {
+            in: [
+              "inventory.includeCutoffUnmet",
+              "integration.sonarr.tagFilter",
+              "integration.radarr.tagFilter",
+            ],
+          },
+        },
+      });
+      clearSettingsCache();
+      await prisma.arrSeries.deleteMany({ where: { tvdbId: { in: [9030, 9031] } } });
+      await prisma.arrMovie.deleteMany({ where: { tmdbId: { in: [8301, 8302] } } });
+
       sonarrEpisodes[0] = { ...sonarrEpisodes[0], hasFile: true };
       await syncArrInventory();
       const updatedEp = await prisma.arrEpisode.findUniqueOrThrow({

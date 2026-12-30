@@ -64,8 +64,17 @@ export function useSettingsForm({
       app === "sonarr" ? "integration.sonarr.enabled" : "integration.radarr.enabled";
     const extraKeys: WritableSettingKey[] =
       app === "sonarr"
-        ? ["integration.sonarr.windowDays", "integration.sonarr.inventoryMaxMiB"]
-        : ["integration.radarr.inventoryMaxMiB"];
+        ? [
+            "integration.sonarr.windowDays",
+            "integration.sonarr.inventoryMaxMiB",
+            "integration.sonarr.tagFilter",
+            "inventory.includeCutoffUnmet",
+          ]
+        : [
+            "integration.radarr.inventoryMaxMiB",
+            "integration.radarr.tagFilter",
+            "inventory.includeCutoffUnmet",
+          ];
     if (formError([enabledKey, urlKey, ...extraKeys]))
       return "Ungültige Eingabe: Grenzen und HTTP(S)-URL ohne Zugangsdaten, Query oder Fragment prüfen.";
     if (getFieldValue(enabledKey) === "true" && !getFieldValue(urlKey).trim())

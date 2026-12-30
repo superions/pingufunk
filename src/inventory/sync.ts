@@ -10,6 +10,7 @@ import { recordActivity } from "@/lib/activity-log";
 import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { openSonarrSession, type SonarrShow } from "@/inventory/sonarr-provider";
 import { getRadarrLibrarySnapshot } from "@/inventory/radarr-provider";
+import { resolveArrTagLabels } from "./arr-tags-cutoff";
 import "./arr-metadata-bridge";
 import {
   clearRadarrSnapshot,
@@ -141,12 +142,20 @@ async function runSonarrSync(): Promise<boolean> {
     const session = await openSonarrSession();
     if (!session) return false;
     const seriesList = await session.inventory(new HttpRequestBudget(8, 15_000), true);
+    const [tagMap, cutoffMap] = await Promise.all([
+      session.tags(new HttpRequestBudget(2, 10_000)),
+      session.cutoffUnmet(new HttpRequestBudget(12, 15_000)),
+    ]);
+    const enrichedSeriesList = seriesList.map((series) => ({
+      ...series,
+      tags: resolveArrTagLabels(series.tagIds, tagMap),
+    }));
     const items: SonarrShow[] = [];
     const failedTvdbIds: number[] = [];
 
-    const monitoredSeries = seriesList.filter((series) => series.monitored);
+    const monitoredSeries = enrichedSeriesList.filter((series) => series.monitored);
     // Unmonitored series never produce wanted episodes -> skip per-series episode HTTP calls.
-    for (const series of seriesList) {
+    for (const series of enrichedSeriesList) {
       if (!series.monitored) {
         items.push({ series, episodes: [] });
       }
@@ -156,7 +165,21 @@ async function runSonarrSync(): Promise<boolean> {
     await runWithConcurrency(monitoredSeries, SONARR_EPISODE_SYNC_CONCURRENCY, async (series) => {
       try {
         const show = await session.episodes(series, new HttpRequestBudget(4, 15_000), true);
-        items.push(show);
+        const unmonitoredSeasons = new Set(series.unmonitoredSeasons ?? []);
+        items.push({
+          series,
+          episodes: show.episodes.map((ep) => {
+            const cutoffInfo = cutoffMap.get(ep.sonarrId);
+            const seasonUnmonitored = unmonitoredSeasons.has(ep.seasonNumber);
+            return {
+              ...ep,
+              monitored: ep.monitored && !seasonUnmonitored,
+              cutoffUnmet: Boolean(cutoffInfo),
+              currentQuality: cutoffInfo?.currentQuality ?? ep.currentQuality ?? null,
+              currentLanguages: cutoffInfo?.currentLanguages ?? ep.currentLanguages ?? [],
+            };
+          }),
+        });
         monitoredSucceeded++;
       } catch (error) {
         failedTvdbIds.push(series.tvdbId);

@@ -110,9 +110,9 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 45 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 48 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 45 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 48 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
@@ -159,20 +159,23 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `matching.movie.yearTolerance`     | Ganzzahl `1..5` Jahre   | `1`                                                                       | Zulässige Abweichung gegen das kanonische Erscheinungsjahr eines Films             |
 | `matching.languagePolicy`          | JSON (`LanguagePolicy`) | `includeClearSpeech: true`, `includeUnverifiedLegacy: true`; Rest `false` | Steuert Sichtbarkeit von OV, OmU, AD, Gebärdensprache, Klarer Sprache & Altbestand |
 
-### Arr-Integrationen, Katalog & Caches (10 Keys)
+### Arr-Integrationen, Katalog & Caches (13 Keys)
 
-| Setting-Key                          | Typ / Bereich            | Default | Beschreibung                                                                  |
-| ------------------------------------ | ------------------------ | ------- | ----------------------------------------------------------------------------- |
-| `integration.sonarr.enabled`         | Boolean                  | `false` | Read-Only-Sonarr-Integration aktivieren                                       |
-| `integration.sonarr.url`             | HTTP(S)-URL (ohne Creds) | `""`    | Basis-URL der Sonarr-Instanz (optional mit Unterpfad, ohne Query/Fragment)    |
-| `integration.sonarr.windowDays`      | Ganzzahl `1..90` Tage    | `14`    | Aktualitätsfenster für überwachte Sonarr-Serien im TV-RSS-Sync                |
-| `integration.sonarr.inventoryMaxMiB` | Ganzzahl `1..64` MiB     | `16`    | Maximale Antwortgröße für den Sonarr-Serien-Bestandsabruf großer Bibliotheken |
-| `integration.radarr.enabled`         | Boolean                  | `false` | Read-Only-Radarr-Integration aktivieren                                       |
-| `integration.radarr.url`             | HTTP(S)-URL (ohne Creds) | `""`    | Basis-URL der Radarr-Instanz (optional mit Unterpfad, ohne Query/Fragment)    |
-| `integration.radarr.inventoryMaxMiB` | Ganzzahl `1..64` MiB     | `10`    | Maximale Antwortgröße für den Radarr-Bestandsabruf                            |
-| `inventory.syncIntervalMinutes`      | Ganzzahl `1..1440` Min   | `15`    | Periodisches Synchronisationsintervall des Read-Only-Arr-Snapshots            |
-| `catalogue.minDurationSeconds`       | Ganzzahl `0..7200` s     | `120`   | Filtert kurze Clips bereits beim Import von `Filmliste-akt.xz` / `diff.xz`    |
-| `cache.ttl.metadata`                 | Ganzzahl `0..604800` s   | `86400` | Aufbewahrungsdauer für zwischengespeicherte TVDB-/TMDB-Metadaten              |
+| Setting-Key                          | Typ / Bereich             | Default | Beschreibung                                                                                               |
+| ------------------------------------ | ------------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `integration.sonarr.enabled`         | Boolean                   | `false` | Read-Only-Sonarr-Integration aktivieren                                                                    |
+| `integration.sonarr.url`             | HTTP(S)-URL (ohne Creds)  | `""`    | Basis-URL der Sonarr-Instanz (optional mit Unterpfad, ohne Query/Fragment)                                 |
+| `integration.sonarr.windowDays`      | Ganzzahl `1..90` Tage     | `14`    | Aktualitätsfenster für überwachte Sonarr-Serien im TV-RSS-Sync                                             |
+| `integration.sonarr.inventoryMaxMiB` | Ganzzahl `1..64` MiB      | `16`    | Maximale Antwortgröße für den Sonarr-Serien-Bestandsabruf großer Bibliotheken                              |
+| `integration.sonarr.tagFilter`       | Kommaliste (max. 32 Tags) | `""`    | Optionale Filterung überwachter Sonarr-Serien auf bestimmte Arr-Tags (`""` = alle Serien)                  |
+| `integration.radarr.enabled`         | Boolean                   | `false` | Read-Only-Radarr-Integration aktivieren                                                                    |
+| `integration.radarr.url`             | HTTP(S)-URL (ohne Creds)  | `""`    | Basis-URL der Radarr-Instanz (optional mit Unterpfad, ohne Query/Fragment)                                 |
+| `integration.radarr.inventoryMaxMiB` | Ganzzahl `1..64` MiB      | `10`    | Maximale Antwortgröße für den Radarr-Bestandsabruf                                                         |
+| `integration.radarr.tagFilter`       | Kommaliste (max. 32 Tags) | `""`    | Optionale Filterung überwachter Radarr-Filme auf bestimmte Arr-Tags (`""` = alle Filme)                    |
+| `inventory.syncIntervalMinutes`      | Ganzzahl `1..1440` Min    | `15`    | Periodisches Synchronisationsintervall des Read-Only-Arr-Snapshots                                         |
+| `inventory.includeCutoffUnmet`       | Boolean                   | `false` | Opt-in: bezieht `cutoffUnmet`-Dateien (z. B. 720p→1080p / EN→DE-Upgrades) in Bestand, RSS & Warmup mit ein |
+| `catalogue.minDurationSeconds`       | Ganzzahl `0..7200` s      | `120`   | Filtert kurze Clips bereits beim Import von `Filmliste-akt.xz` / `diff.xz`                                 |
+| `cache.ttl.metadata`                 | Ganzzahl `0..604800` s    | `86400` | Aufbewahrungsdauer für zwischengespeicherte TVDB-/TMDB-Metadaten                                           |
 
 ### Benachrichtigungen & System (7 Keys)
 

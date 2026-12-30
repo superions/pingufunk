@@ -1,4 +1,6 @@
 import { prisma } from "@/lib/db";
+import { matchesArrTagFilter, readArrTagFilter } from "@/lib/arr-tag-filter";
+import { getSetting } from "@/lib/settings";
 import { parseAliases } from "@/lib/title-search-terms";
 import {
   arrMovieToTmdbData,
@@ -7,6 +9,7 @@ import {
   mapSeriesRow,
   maxSyncTimestamp,
   parseSeriesType,
+  parseStringArrayJson,
 } from "./store-mappers";
 import {
   clearRadarrSnapshot,
@@ -88,6 +91,7 @@ export async function findArrSeriesByExternalId(lookup: {
 export async function listArrSeriesSnapshots(options?: {
   monitoredOnly?: boolean;
   includeEpisodes?: boolean;
+  tagFilter?: readonly string[];
 }): Promise<InventorySeriesSnapshot[]> {
   try {
     const rows = await prisma.arrSeries.findMany({
@@ -97,7 +101,10 @@ export async function listArrSeriesSnapshots(options?: {
         : undefined,
       orderBy: { title: "asc" },
     });
-    return rows.map((row) => mapSeriesRow(row));
+    const mapped = rows.map((row) => mapSeriesRow(row));
+    return options?.tagFilter?.length
+      ? mapped.filter((row) => matchesArrTagFilter(row.tags, options.tagFilter))
+      : mapped;
   } catch {
     return [];
   }
@@ -133,47 +140,79 @@ export async function listInventoryTargets(options?: {
   return { mode: "targets", series, movies };
 }
 
-export async function listWantedArrEpisodes(): Promise<
+export async function listWantedArrEpisodes(options?: {
+  includeCutoffUnmet?: boolean;
+  tagFilter?: readonly string[];
+}): Promise<
   Array<{ series: Omit<InventorySeriesSnapshot, "episodes">; episode: InventoryEpisodeSnapshot }>
 > {
   try {
+    const includeCutoffUnmet =
+      options?.includeCutoffUnmet !== undefined
+        ? options.includeCutoffUnmet
+        : (await getSetting("inventory.includeCutoffUnmet").catch(() => null)) === "true";
+    const tagFilter =
+      options?.tagFilter !== undefined
+        ? options.tagFilter
+        : readArrTagFilter(await getSetting("integration.sonarr.tagFilter").catch(() => null));
     const rows = await prisma.arrEpisode.findMany({
       where: {
         monitored: true,
-        hasFile: false,
         series: { monitored: true },
+        ...(includeCutoffUnmet
+          ? { OR: [{ hasFile: false }, { cutoffUnmet: true }] }
+          : { hasFile: false }),
       },
       include: { series: true },
       orderBy: [{ seriesTvdbId: "asc" }, { seasonNumber: "asc" }, { episodeNumber: "asc" }],
     });
-    return rows.map((row) => ({
-      series: {
-        tvdbId: row.series.tvdbId,
-        sonarrId: row.series.sonarrId,
-        title: row.series.title,
-        aliases: parseAliases(row.series.aliasesJson),
-        seriesType: parseSeriesType(row.series.seriesType),
-        imdbId: row.series.imdbId,
-        tmdbId: row.series.tmdbId,
-        tvMazeId: row.series.tvMazeId,
-        tvRageId: row.series.tvRageId,
-        monitored: row.series.monitored,
-        syncedAt: row.series.syncedAt,
-      },
-      episode: {
-        sonarrEpisodeId: row.sonarrEpisodeId,
-        seriesTvdbId: row.seriesTvdbId,
-        seasonNumber: row.seasonNumber,
-        episodeNumber: row.episodeNumber,
-        title: row.title,
-        airDate: row.airDate,
-        airDateUtc: row.airDateUtc,
-        runtimeMinutes: row.runtimeMinutes,
-        monitored: row.monitored,
-        hasFile: row.hasFile,
-        syncedAt: row.syncedAt,
-      },
-    }));
+    const results: Array<{
+      series: Omit<InventorySeriesSnapshot, "episodes">;
+      episode: InventoryEpisodeSnapshot;
+    }> = [];
+    for (const row of rows) {
+      const seriesTags = parseStringArrayJson(row.series.tagsJson);
+      if (!matchesArrTagFilter(seriesTags, tagFilter)) continue;
+      results.push({
+        series: {
+          tvdbId: row.series.tvdbId,
+          sonarrId: row.series.sonarrId,
+          title: row.series.title,
+          aliases: parseAliases(row.series.aliasesJson),
+          tags: seriesTags,
+          qualityProfileId: row.series.qualityProfileId,
+          languageProfileId: row.series.languageProfileId,
+          seriesType: parseSeriesType(row.series.seriesType),
+          imdbId: row.series.imdbId,
+          tmdbId: row.series.tmdbId,
+          tvMazeId: row.series.tvMazeId,
+          tvRageId: row.series.tvRageId,
+          monitored: row.series.monitored,
+          syncedAt: row.series.syncedAt,
+        },
+        episode: {
+          sonarrEpisodeId: row.sonarrEpisodeId,
+          seriesTvdbId: row.seriesTvdbId,
+          seasonNumber: row.seasonNumber,
+          episodeNumber: row.episodeNumber,
+          absoluteEpisodeNumber: row.absoluteEpisodeNumber,
+          sceneSeasonNumber: row.sceneSeasonNumber,
+          sceneEpisodeNumber: row.sceneEpisodeNumber,
+          sceneAbsoluteEpisodeNumber: row.sceneAbsoluteEpisodeNumber,
+          title: row.title,
+          airDate: row.airDate,
+          airDateUtc: row.airDateUtc,
+          runtimeMinutes: row.runtimeMinutes,
+          monitored: row.monitored,
+          hasFile: row.hasFile,
+          cutoffUnmet: row.cutoffUnmet,
+          currentQuality: row.currentQuality,
+          currentLanguages: parseStringArrayJson(row.currentLanguagesJson),
+          syncedAt: row.syncedAt,
+        },
+      });
+    }
+    return results;
   } catch {
     return [];
   }
@@ -182,16 +221,39 @@ export async function listWantedArrEpisodes(): Promise<
 export async function listArrMovieSnapshots(options?: {
   monitoredOnly?: boolean;
   missingOnly?: boolean;
+  includeCutoffUnmet?: boolean;
+  excludeUnreleased?: boolean;
+  tagFilter?: readonly string[];
 }): Promise<InventoryMovieSnapshot[]> {
   try {
+    const includeCutoffUnmet =
+      options?.includeCutoffUnmet !== undefined
+        ? options.includeCutoffUnmet
+        : options?.missingOnly
+          ? (await getSetting("inventory.includeCutoffUnmet").catch(() => null)) === "true"
+          : false;
+    const tagFilter =
+      options?.tagFilter !== undefined
+        ? options.tagFilter
+        : options?.missingOnly
+          ? readArrTagFilter(await getSetting("integration.radarr.tagFilter").catch(() => null))
+          : [];
     const rows = await prisma.arrMovie.findMany({
       where: {
         ...(options?.monitoredOnly ? { monitored: true } : {}),
-        ...(options?.missingOnly ? { hasFile: false } : {}),
+        ...(options?.missingOnly
+          ? includeCutoffUnmet
+            ? { OR: [{ hasFile: false }, { cutoffUnmet: true }] }
+            : { hasFile: false }
+          : {}),
+        ...(options?.excludeUnreleased ? { isAvailable: true } : {}),
       },
       orderBy: { title: "asc" },
     });
-    return rows.map(mapMovieRow);
+    const mapped = rows.map(mapMovieRow);
+    return tagFilter.length > 0
+      ? mapped.filter((row) => matchesArrTagFilter(row.tags, tagFilter))
+      : mapped;
   } catch {
     return [];
   }

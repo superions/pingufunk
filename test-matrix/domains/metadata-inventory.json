@@ -52,6 +52,7 @@
         "data/**",
         "src/lib/read-only-arr-client.ts",
         "src/lib/arr-base-url.ts",
+        "src/lib/arr-tag-filter.ts",
         "src/lib/sonarr-settings.ts",
         "src/lib/tvdb-auth.ts",
         "tests/integration/metadata-inventory-runtime.test.ts"

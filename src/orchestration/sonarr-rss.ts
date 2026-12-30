@@ -3,6 +3,7 @@ import { registerCacheClearHook } from "@/lib/cache";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { getConfiguredLanguagePolicy, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
+import { readArrTagFilter } from "@/lib/arr-tag-filter";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import { listArrSeriesSnapshots } from "@/inventory/store";
 import type { ApiResultItem, MatchedEpisodeInfo, TvdbData } from "@/types";
@@ -46,9 +47,17 @@ export async function getSonarrRssMatches(
   const minimum = await getMinDurationSeconds();
   const languagePolicy = await getConfiguredLanguagePolicy();
 
+  const [includeCutoffSetting, sonarrTagFilterSetting] = await Promise.all([
+    getSetting("inventory.includeCutoffUnmet").catch(() => null),
+    getSetting("integration.sonarr.tagFilter").catch(() => null),
+  ]);
+  const includeCutoffUnmet = includeCutoffSetting === "true";
+  const sonarrTagFilter = readArrTagFilter(sonarrTagFilterSetting);
+
   const snapshotSeries = await listArrSeriesSnapshots({
     monitoredOnly: true,
     includeEpisodes: true,
+    tagFilter: sonarrTagFilter,
   });
   if (snapshotSeries.length > 0) {
     return matchSonarrInventorySnapshot({
@@ -57,6 +66,7 @@ export async function getSonarrRssMatches(
       minimum,
       tolerance,
       languagePolicy,
+      includeCutoffUnmet,
       callerBudget,
       rssWindowItems,
       snapshotBackfillCursors: rssState.snapshotBackfillCursors,

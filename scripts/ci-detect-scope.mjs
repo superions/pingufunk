@@ -44,7 +44,7 @@ const DB_PATTERNS = [
   /^src\/protocol\/sab-api\.ts$/,
   /^src\/orchestration\/(?:availability|availability-context|mediathek-search)\.ts$/,
   /^src\/orchestration\/youtube\/(?:registry-store|registry-refresh)\.ts$/,
-  /^src\/server\/(?:worker-lease|runtime-readiness|history-retention|db-maintenance|orphan-paths|enrichment-worker|subtitles)\.ts$/,
+  /^src\/server\/(?:worker-lease|runtime-readiness|history-retention|db-maintenance|orphan-paths|enrichment-worker|enrichment-worker-tasks|subtitles)\.ts$/,
   /^src\/server\/worker\//,
   /^src\/app\/api\/(?:cache|downloads|health|rulesets(?:\/test)?|settings(?:\/(?:export|import))?|shows|system)\/route\.ts$/,
   /^scripts\/(?:application-entrypoint\.mjs$|migrate-entrypoint\.sh$|create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-database-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,

@@ -5,9 +5,12 @@ const settingValues: Record<string, string> = {
   "integration.sonarr.enabled": "true",
   "integration.sonarr.url": "http://sonarr:8989",
   "integration.sonarr.inventoryMaxMiB": "16",
+  "integration.sonarr.tagFilter": "",
   "integration.radarr.enabled": "true",
   "integration.radarr.url": "http://radarr:7878",
   "integration.radarr.inventoryMaxMiB": "8",
+  "integration.radarr.tagFilter": "",
+  "inventory.includeCutoffUnmet": "false",
 };
 
 vi.mock("@/lib/settings", () => ({
@@ -56,6 +59,9 @@ import { stopInventorySync, syncArrInventory } from "@/inventory/sync";
 
 beforeEach(() => {
   settingValues["integration.sonarr.inventoryMaxMiB"] = "16";
+  settingValues["integration.sonarr.tagFilter"] = "";
+  settingValues["integration.radarr.tagFilter"] = "";
+  settingValues["inventory.includeCutoffUnmet"] = "false";
   clearMetadataCaches();
   vi.stubEnv("PINGUFUNK_SONARR_API_KEY", "synthetic-sonarr-key");
   vi.stubEnv("PINGUFUNK_RADARR_API_KEY", "synthetic-radarr-key");
@@ -427,6 +433,10 @@ it("skips episode fetches for unmonitored Sonarr series and fetches monitored se
     vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = new URL(String(input));
       if (url.hostname === "radarr") return Response.json([]);
+      if (url.pathname === "/api/v3/tag") return Response.json([]);
+      if (url.pathname === "/api/v3/wanted/cutoff") {
+        return Response.json({ page: 1, pageSize: 250, totalRecords: 0, records: [] });
+      }
       if (url.pathname === "/api/v3/series") return Response.json(seriesPayload);
       if (url.pathname === "/api/v3/episode") {
         const seriesId = Number(url.searchParams.get("seriesId"));
@@ -460,4 +470,101 @@ it("skips episode fetches for unmonitored Sonarr series and fetches monitored se
   // Bounded concurrency: parallel (>1) and capped at <= 5.
   expect(maxInFlight).toBeGreaterThan(1);
   expect(maxInFlight).toBeLessThanOrEqual(5);
+});
+
+it("parses Sonarr tags, profiles, seasons[].monitored, absolute/scene numbers and filters unreleased/untagged Radarr movies (R2.4b)", async () => {
+  const series = parseSonarrSeries([
+    {
+      id: 7,
+      tvdbId: 77777,
+      title: "Anime Serie",
+      monitored: true,
+      seriesType: "anime",
+      qualityProfileId: 4,
+      languageProfileId: 2,
+      tags: [1, 3],
+      seasons: [
+        { seasonNumber: 1, monitored: true },
+        { seasonNumber: 2, monitored: false },
+      ],
+    },
+  ]);
+  expect(series[0]).toMatchObject({
+    qualityProfileId: 4,
+    languageProfileId: 2,
+    tagIds: [1, 3],
+    unmonitoredSeasons: [2],
+  });
+
+  const episodes = parseSonarrEpisodes(
+    [
+      {
+        id: 701,
+        seriesId: 7,
+        seasonNumber: 2,
+        episodeNumber: 3,
+        absoluteEpisodeNumber: 27,
+        sceneSeasonNumber: 2,
+        sceneEpisodeNumber: 4,
+        sceneAbsoluteEpisodeNumber: 28,
+        title: "Folge 27",
+        monitored: true,
+        hasFile: false,
+      },
+    ],
+    7
+  );
+  expect(episodes[0]).toMatchObject({
+    absoluteEpisodeNumber: 27,
+    sceneSeasonNumber: 2,
+    sceneEpisodeNumber: 4,
+    sceneAbsoluteEpisodeNumber: 28,
+  });
+
+  // Radarr live monitored lookup skips unreleased movies (!isAvailable) and applies tagFilter.
+  settingValues["integration.radarr.tagFilter"] = "mediathek";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/api/v3/tag") {
+        return Response.json([
+          { id: 1, label: "mediathek" },
+          { id: 2, label: "other" },
+        ]);
+      }
+      if (url.pathname === "/api/v3/movie") {
+        return Response.json([
+          {
+            id: 1,
+            tmdbId: 101,
+            title: "Tagged Released",
+            monitored: true,
+            isAvailable: true,
+            tags: [1],
+          },
+          {
+            id: 2,
+            tmdbId: 102,
+            title: "Tagged Unreleased",
+            monitored: true,
+            isAvailable: false,
+            tags: [1],
+          },
+          {
+            id: 3,
+            tmdbId: 103,
+            title: "Untagged Released",
+            monitored: true,
+            isAvailable: true,
+            tags: [2],
+          },
+        ]);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    })
+  );
+
+  const filtered = await getRadarrMonitoredMovies(new HttpRequestBudget());
+  expect(filtered.map((m) => m.tmdbId)).toEqual([101]);
 });

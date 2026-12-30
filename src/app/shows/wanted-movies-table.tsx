@@ -58,7 +58,14 @@ export function WantedMoviesTable({ movies }: WantedMoviesTableProps) {
               return (
                 <TableRow key={movie.tmdbId}>
                   <TableCell className="font-medium">
-                    <div>{movie.title}</div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{movie.title}</span>
+                      {movie.cutoffUnmet && (
+                        <Badge variant="secondary" className="text-xs">
+                          Upgrade{movie.currentQuality ? ` (${movie.currentQuality})` : ""}
+                        </Badge>
+                      )}
+                    </div>
                     <div className="text-xs text-muted-foreground">TMDB {movie.tmdbId}</div>
                   </TableCell>
                   <TableCell>{movie.year && movie.year > 0 ? movie.year : "—"}</TableCell>
@@ -87,6 +94,8 @@ export function WantedMoviesTable({ movies }: WantedMoviesTableProps) {
                           <AlertTriangle className="w-3 h-3 mr-1" />
                           {movieMatchBlockedLabel(movie.blockReason)}
                         </Badge>
+                      ) : movie.isAvailable === false ? (
+                        <Badge variant="outline">noch nicht veröffentlicht</Badge>
                       ) : (
                         <Badge variant="outline">nicht gefunden</Badge>
                       )}

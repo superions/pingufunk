@@ -11,6 +11,11 @@ import { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import {
+  fetchArrTagMap,
+  fetchSonarrCutoffUnmetMap,
+  type ArrCutoffFileInfo,
+} from "./arr-tags-cutoff";
+import {
   mergeSonarrShow,
   parseSonarrSeries,
   parseSonarrEpisodes,
@@ -171,6 +176,18 @@ export class SonarrSession {
   async inventory(budget: RequestBudgetLike, refresh = false): Promise<SonarrSeriesMetadata[]> {
     const snapshot = await this.inventorySnapshot(budget, refresh);
     return [...snapshot.list];
+  }
+
+  /** Fetch Sonarr tag id -> label map (fail-soft). */
+  async tags(budget: RequestBudgetLike): Promise<Map<number, string>> {
+    this.assertCurrent(budget);
+    return fetchArrTagMap(this.client, "sonarr", budget);
+  }
+
+  /** Fetch paginated Sonarr cutoff-unmet episodes map keyed by sonarrEpisodeId (fail-soft). */
+  async cutoffUnmet(budget: RequestBudgetLike): Promise<Map<number, ArrCutoffFileInfo>> {
+    this.assertCurrent(budget);
+    return fetchSonarrCutoffUnmetMap(this.client, budget);
   }
 
   async show(

@@ -407,7 +407,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/inventory/{arr-resilience,radarr-provider}.test.ts`, `tests/integration/metadata-inventory-runtime.test.ts`, `src/app/shows/page.test.tsx`): >5-MiB-Sonarr-Antwort mit erhöhtem `inventoryMaxMiB` gelingt; unüberwachte Serien lösen 0 Episoden-Calls aus; 1 geänderte Serie schreibt nur diese Serie; `?mode=targets` führt 0 Katalog-Queries aus; `summary.matchBlockedCount` stimmt exakt mit den Zeilen überein.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite metadata.unit --suite inventory.sqlite --suite ui.unit --suite ci.workflows --suite docs.guard --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R2.4b — Cutoff-/Upgrade-Tracking & Arr-Profil-/Tag-Bewusstsein**
+- [x] **R2.4b — Cutoff-/Upgrade-Tracking & Arr-Profil-/Tag-Bewusstsein**
   - **Abhängigkeit:** `R2.4a`.
   - **Zielowner & Dateien/Symbole:**
     - `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma` + Dual-Backend-Migration (`ArrSeries`, `ArrEpisode`, `ArrMovie`: `tagsJson`, `qualityProfileId`, `languageProfileId`, `minimumAvailability`, `isAvailable`, `absoluteEpisodeNumber`, `sceneSeasonNumber`, `sceneEpisodeNumber`, `sceneAbsoluteEpisodeNumber`, `cutoffUnmet`, `currentQuality`, `currentLanguagesJson`),

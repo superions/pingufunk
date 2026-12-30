@@ -1,5 +1,6 @@
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
+import { readArrTagFilter } from "@/lib/arr-tag-filter";
 import { getCatalogueStore } from "@/catalogue/store";
 import {
   catalogueEntryToApiItem,
@@ -66,6 +67,9 @@ export interface WantedMovieAvailability {
   imdbId: string | null;
   title: string;
   year: number | null;
+  isAvailable?: boolean;
+  cutoffUnmet?: boolean;
+  currentQuality?: string | null;
   status: SeriesAvailabilityStatus;
   blockReason?: MovieMatchBlockReason;
   earliestAvailableUntil: string | null;
@@ -149,6 +153,15 @@ export async function computeInventoryAvailability(options?: {
       : undefined;
   const nowMs = (options?.now ?? new Date()).getTime();
 
+  const [rawIncludeCutoff, rawSonarrTagFilter, rawRadarrTagFilter] = await Promise.all([
+    getSetting("inventory.includeCutoffUnmet").catch(() => null),
+    getSetting("integration.sonarr.tagFilter").catch(() => null),
+    getSetting("integration.radarr.tagFilter").catch(() => null),
+  ]);
+  const includeCutoffUnmet = rawIncludeCutoff === "true";
+  const sonarrTagFilter = readArrTagFilter(rawSonarrTagFilter);
+  const radarrTagFilter = readArrTagFilter(rawRadarrTagFilter);
+
   const [
     catalogueStatus,
     wantedEpisodes,
@@ -160,10 +173,17 @@ export async function computeInventoryAvailability(options?: {
     rawMovieYearTolerance,
   ] = await Promise.all([
     store.status().catch(() => ({ itemCount: 0 })),
-    typeFilter === "movies" ? Promise.resolve([]) : listWantedArrEpisodes(),
+    typeFilter === "movies"
+      ? Promise.resolve([])
+      : listWantedArrEpisodes({ includeCutoffUnmet, tagFilter: sonarrTagFilter }),
     typeFilter === "series"
       ? Promise.resolve([])
-      : listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
+      : listArrMovieSnapshots({
+          monitoredOnly: true,
+          missingOnly: true,
+          includeCutoffUnmet,
+          tagFilter: radarrTagFilter,
+        }),
     youtubeSearchAdapter
       .searchWindow([], 500, { deferLanguageSelection: true })
       .then((res) => res.items)
@@ -204,6 +224,8 @@ export async function computeInventoryAvailability(options?: {
       title: episode.title,
       airDate: episode.airDate,
       runtimeMinutes: episode.runtimeMinutes,
+      cutoffUnmet: episode.cutoffUnmet === true && episode.hasFile,
+      currentQuality: episode.currentQuality ?? null,
     });
   }
 
@@ -242,6 +264,11 @@ export async function computeInventoryAvailability(options?: {
   }
 
   for (const movie of wantedMovies) {
+    // Spare unreleased Radarr movies from catalogue lookups.
+    if (movie.isAvailable === false) {
+      movieTermsById.set(movie.tmdbId, []);
+      continue;
+    }
     const terms = buildMovieAvailabilitySearchTerms(
       movie.title,
       movie.originalTitle,
@@ -372,6 +399,9 @@ export async function computeInventoryAvailability(options?: {
       imdbId: movie.imdbId,
       title: movie.title,
       year: movie.year,
+      ...(movie.isAvailable === false ? { isAvailable: false } : {}),
+      ...(movie.cutoffUnmet && movie.hasFile ? { cutoffUnmet: true } : {}),
+      ...(movie.currentQuality ? { currentQuality: movie.currentQuality } : {}),
       status: evaluated.status,
       ...(evaluated.blockReason ? { blockReason: evaluated.blockReason } : {}),
       earliestAvailableUntil: evaluated.earliestAvailableUntil,

@@ -57,21 +57,7 @@ export async function replaceSonarrSnapshot(
   // Read existing snapshot fingerprints outside the write lock to compute the minimal delta.
   const existingRows = await prisma.arrSeries.findMany({
     include: {
-      episodes: {
-        select: {
-          sonarrEpisodeId: true,
-          seriesTvdbId: true,
-          seasonNumber: true,
-          episodeNumber: true,
-          title: true,
-          airDate: true,
-          airDateUtc: true,
-          runtimeMinutes: true,
-          monitored: true,
-          hasFile: true,
-          syncedAt: true,
-        },
-      },
+      episodes: true,
     },
   });
 
@@ -112,33 +98,25 @@ export async function replaceSonarrSnapshot(
     await writeTransaction(
       async (tx) => {
         for (const { series, episodes } of batch) {
+          const seriesData = {
+            sonarrId: series.sonarrId,
+            title: series.title,
+            aliasesJson: JSON.stringify(series.aliases ?? []),
+            tagsJson: JSON.stringify(series.tags ?? []),
+            qualityProfileId: series.qualityProfileId ?? null,
+            languageProfileId: series.languageProfileId ?? null,
+            seriesType: parseSeriesType(series.seriesType),
+            imdbId: series.imdbId ?? null,
+            tmdbId: series.tmdbId ?? null,
+            tvMazeId: series.tvMazeId ?? null,
+            tvRageId: series.tvRageId ?? null,
+            monitored: series.monitored,
+            syncedAt,
+          };
           await tx.arrSeries.upsert({
             where: { tvdbId: series.tvdbId },
-            create: {
-              tvdbId: series.tvdbId,
-              sonarrId: series.sonarrId,
-              title: series.title,
-              aliasesJson: JSON.stringify(series.aliases ?? []),
-              seriesType: parseSeriesType(series.seriesType),
-              imdbId: series.imdbId ?? null,
-              tmdbId: series.tmdbId ?? null,
-              tvMazeId: series.tvMazeId ?? null,
-              tvRageId: series.tvRageId ?? null,
-              monitored: series.monitored,
-              syncedAt,
-            },
-            update: {
-              sonarrId: series.sonarrId,
-              title: series.title,
-              aliasesJson: JSON.stringify(series.aliases ?? []),
-              seriesType: parseSeriesType(series.seriesType),
-              imdbId: series.imdbId ?? null,
-              tmdbId: series.tmdbId ?? null,
-              tvMazeId: series.tvMazeId ?? null,
-              tvRageId: series.tvRageId ?? null,
-              monitored: series.monitored,
-              syncedAt,
-            },
+            create: { tvdbId: series.tvdbId, ...seriesData },
+            update: seriesData,
           });
           await tx.arrEpisode.deleteMany({ where: { seriesTvdbId: series.tvdbId } });
           const dedupedEpisodes = [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()];
@@ -150,6 +128,10 @@ export async function replaceSonarrSnapshot(
                 seriesTvdbId: series.tvdbId,
                 seasonNumber: ep.seasonNumber,
                 episodeNumber: ep.episodeNumber,
+                absoluteEpisodeNumber: ep.absoluteEpisodeNumber ?? null,
+                sceneSeasonNumber: ep.sceneSeasonNumber ?? null,
+                sceneEpisodeNumber: ep.sceneEpisodeNumber ?? null,
+                sceneAbsoluteEpisodeNumber: ep.sceneAbsoluteEpisodeNumber ?? null,
                 title: ep.title,
                 airDate: ep.airedDay ?? null,
                 airDateUtc: ep.aired,
@@ -159,6 +141,9 @@ export async function replaceSonarrSnapshot(
                     : null,
                 monitored: ep.monitored,
                 hasFile: ep.hasFile,
+                cutoffUnmet: ep.cutoffUnmet === true,
+                currentQuality: ep.currentQuality ?? null,
+                currentLanguagesJson: JSON.stringify(ep.currentLanguages ?? []),
                 syncedAt,
               })),
             });
@@ -241,33 +226,29 @@ export async function replaceRadarrSnapshot(
     await writeTransaction(
       async (tx) => {
         for (const movie of batch) {
+          const movieData = {
+            radarrId: movie.radarrId,
+            imdbId: movie.imdbId,
+            title: movie.title,
+            originalTitle: movie.originalTitle,
+            aliasesJson: JSON.stringify(movie.aliases),
+            tagsJson: JSON.stringify(movie.tags ?? []),
+            qualityProfileId: movie.qualityProfileId ?? null,
+            minimumAvailability: movie.minimumAvailability ?? null,
+            isAvailable: movie.isAvailable ?? true,
+            year: movie.year,
+            runtimeMinutes: movie.runtimeMinutes,
+            monitored: movie.monitored,
+            hasFile: movie.hasFile,
+            cutoffUnmet: movie.cutoffUnmet === true,
+            currentQuality: movie.currentQuality ?? null,
+            currentLanguagesJson: JSON.stringify(movie.currentLanguages ?? []),
+            syncedAt,
+          };
           await tx.arrMovie.upsert({
             where: { tmdbId: movie.tmdbId },
-            create: {
-              tmdbId: movie.tmdbId,
-              radarrId: movie.radarrId,
-              imdbId: movie.imdbId,
-              title: movie.title,
-              originalTitle: movie.originalTitle,
-              aliasesJson: JSON.stringify(movie.aliases),
-              year: movie.year,
-              runtimeMinutes: movie.runtimeMinutes,
-              monitored: movie.monitored,
-              hasFile: movie.hasFile,
-              syncedAt,
-            },
-            update: {
-              radarrId: movie.radarrId,
-              imdbId: movie.imdbId,
-              title: movie.title,
-              originalTitle: movie.originalTitle,
-              aliasesJson: JSON.stringify(movie.aliases),
-              year: movie.year,
-              runtimeMinutes: movie.runtimeMinutes,
-              monitored: movie.monitored,
-              hasFile: movie.hasFile,
-              syncedAt,
-            },
+            create: { tmdbId: movie.tmdbId, ...movieData },
+            update: movieData,
           });
         }
       },

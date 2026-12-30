@@ -83,7 +83,8 @@ export async function evaluateMovieAvailability(
   buildBadges: EpisodeBadgeBuilder,
   options: MovieAvailabilityMatchOptions
 ): Promise<MovieAvailabilityEvaluation> {
-  if (candidates.length === 0) {
+  // Unreleased Radarr movies (`isAvailable === false`) are skipped so no misleading matches occur.
+  if (movie.isAvailable === false || candidates.length === 0) {
     return { status: "not_found", sources: [], earliestAvailableUntil: null };
   }
 

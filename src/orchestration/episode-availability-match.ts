@@ -13,6 +13,8 @@ export interface WantedEpisodeInput {
   title: string;
   airDate: string | null;
   runtimeMinutes?: number | null;
+  cutoffUnmet?: boolean;
+  currentQuality?: string | null;
 }
 
 export interface ParsedAvailabilityCandidate {

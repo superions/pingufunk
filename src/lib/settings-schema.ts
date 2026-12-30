@@ -1,4 +1,5 @@
 import { parseArrBaseUrl } from "./arr-base-url";
+import { parseArrTagFilterSetting } from "./arr-tag-filter";
 import { isDownloadPathInput, parseCategoryListSetting } from "./download-path-input";
 import { PingufunkError } from "./errors";
 import { MAX_PROVIDER_RESPONSE_BYTES } from "./bounded-provider-json";
@@ -20,6 +21,7 @@ type Definition = {
     | "arr-url"
     | "language-policy"
     | "category-list"
+    | "tag-list"
     | "time-hhmm"
     | "telegram-chat-id";
   unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB" | "KB/s";
@@ -119,6 +121,7 @@ export const SETTING_DEFINITIONS = {
     "MiB",
     METADATA_AND_SEARCH
   ),
+  "integration.sonarr.tagFilter": { kind: "tag-list", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.radarr.enabled": bool(false, METADATA_AND_SEARCH),
   "integration.radarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.radarr.inventoryMaxMiB": integer(
@@ -128,7 +131,9 @@ export const SETTING_DEFINITIONS = {
     "MiB",
     METADATA_AND_SEARCH
   ),
+  "integration.radarr.tagFilter": { kind: "tag-list", defaultValue: "", ...METADATA_AND_SEARCH },
   "inventory.syncIntervalMinutes": integer(15, 1, 1440, "minutes"),
+  "inventory.includeCutoffUnmet": bool(false, METADATA_AND_SEARCH),
   "catalogue.minDurationSeconds": integer(120, 0, 7200, "seconds", {
     invalidatesSearchSnapshots: true,
   }),
@@ -265,6 +270,10 @@ export function normalizeSetting(key: string, value: unknown): string | null | u
     }
     case "category-list": {
       const parsed = parseCategoryListSetting(value);
+      return parsed ? parsed.join(",") : null;
+    }
+    case "tag-list": {
+      const parsed = parseArrTagFilterSetting(value);
       return parsed ? parsed.join(",") : null;
     }
     case "time-hhmm":
