@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import { classifyLanguageEdition, selectLanguageVariants } from "@/lib/language-editions";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { applyLanguageEdition } from "@/matching/release-title";
 import type { ApiResultItem } from "@/types";
+import { mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import { extractOrfPageFacts, isAllowedOrfWebsiteUrl, orfSource } from "./index";
 
 const settingsState: Record<string, string | null> = {
@@ -49,7 +51,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setHostLookupImplementationForTests(null);
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("ORF ON source module & (ÖGS) sign-language detection (F1.3)", () => {
@@ -262,5 +266,97 @@ https://cdn-orf.example.invalid/orf/v720.m3u8
       language: "en",
       originalVersion: true,
     });
+  });
+
+  it("scopes DRM detection to the target video, probes progressive ORF MP4s, wires `orf` proxy scope, and returns secondaryAudio & subtitleTracks in resolveStream (R5.1b)", async () => {
+    setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+
+    // 1. Page containing a DRM-protected sidebar teaser alongside a free target video stays available!
+    const teaserDrmHtml = `<html><head>
+      <script type="application/ld+json">${JSON.stringify({
+        "@type": "VideoObject",
+        expires: "2099-09-01T10:00:00Z",
+      })}</script>
+      <script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+        props: {
+          pageProps: {
+            video: { id: 14280001, is_drm_protected: false },
+            recommendations: [{ id: 99999999, is_drm_protected: true }],
+          },
+        },
+      })}</script>
+    </head></html>`;
+    expect(extractOrfPageFacts(teaserDrmHtml, "14280001")).toMatchObject({
+      drmProtected: false,
+    });
+    expect(extractOrfPageFacts(teaserDrmHtml, "99999999")).toMatchObject({
+      drmProtected: true,
+    });
+
+    // 2. Progressive ORF MP4 on allowlisted apasfpd.sf.apa.at probes cleanly alongside free video page
+    const orfMp4Url = "https://apasfpd.sf.apa.at/cms-worldwide/universum-1080p.mp4";
+    const mp4Bytes = syntheticMp4(1920, 1080, ["deu"]);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input, init) => {
+        const href = String(input);
+        if (href === ORF_WEBSITE) return new Response(teaserDrmHtml, { status: 200 });
+        if (href === orfMp4Url) return mp4RangeResponse(mp4Bytes, init!);
+        return new Response("not found", { status: 404 });
+      })
+    );
+    const mp4Facts = await orfSource.enrich(
+      makeOrfItem({ url_video_hd: orfMp4Url, url_video: "", url_video_low: "" }),
+      { budget: new HttpRequestBudget(6, 5_000) }
+    );
+    expect(mp4Facts).toMatchObject({
+      sourceModule: "orf",
+      status: "ok",
+      audioLanguage: "de",
+      width: 1920,
+      height: 1080,
+    });
+
+    // 3. inspectOrfHls & resolveStream apply DEFAULT/AUTOSELECT/audioGroupId ranking + return secondaryAudio & subtitleTracks
+    const rankedMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g-main",LANGUAGE="de",NAME="Deutsch Stereo",AUTOSELECT=YES,URI="https://cdn-orf.example.invalid/orf/de-alt.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g-main",LANGUAGE="de",NAME="Deutsch Hauptton",DEFAULT=YES,AUTOSELECT=YES,URI="https://cdn-orf.example.invalid/orf/de-main.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="g-main",LANGUAGE="en",NAME="Originalton",URI="https://cdn-orf.example.invalid/orf/en-ov.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="de",NAME="Deutsch",URI="https://cdn-orf.example.invalid/orf/sub-de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="g-other"
+https://cdn-orf.example.invalid/orf/wrong-group.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=5500000,RESOLUTION=1920x1080,AUDIO="g-main",SUBTITLES="subs"
+https://cdn-orf.example.invalid/orf/main-1080.m3u8
+`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () => new Response(rankedMaster, { status: 200 }))
+    );
+    const resolved = await orfSource.resolveStream!(ORF_HLS_URL, {
+      budget: new HttpRequestBudget(4, 5_000),
+    });
+    expect(resolved).toMatchObject({
+      videoUrl: "https://cdn-orf.example.invalid/orf/main-1080.m3u8",
+      audioUrl: "https://cdn-orf.example.invalid/orf/de-main.m3u8",
+      language: "de",
+      secondaryAudio: {
+        url: "https://cdn-orf.example.invalid/orf/en-ov.m3u8",
+        language: "eng",
+        title: "Originalton",
+      },
+      subtitleTracks: [
+        expect.objectContaining({
+          url: "https://cdn-orf.example.invalid/orf/sub-de.m3u8",
+          language: "deu",
+          format: "hls",
+        }),
+      ],
+    });
+
+    // 4. Per-sender `orf` proxy scope is actively evaluated on enrich & resolveStream (invalid proxy fails closed)
+    vi.stubEnv("PINGUFUNK_PROXY_ORF_URL", "ftp://invalid-orf-proxy.example:21");
+    await expect(
+      orfSource.resolveStream!(ORF_HLS_URL, { budget: new HttpRequestBudget(4, 5_000) })
+    ).rejects.toThrow(/proxy/i);
   });
 });

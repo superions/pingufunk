@@ -3,6 +3,7 @@ import { LRUCache } from "lru-cache";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { readBoundedProviderBytes } from "./bounded-provider-json";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
+import type { ProxyScope } from "./http-transport";
 import {
   parseMp4MoovFacts,
   UnsupportedMetadata,
@@ -89,7 +90,8 @@ export async function probeMp4MediaFacts(
   includeDimensions = true,
   contextOrAsset?: Mp4ProofContext | ((fingerprint: string) => void),
   signal?: AbortSignal,
-  searchContext?: Mp4ProofContext
+  searchContext?: Mp4ProofContext,
+  proxyScope?: ProxyScope
 ): Promise<Mp4MediaFacts> {
   const context = typeof contextOrAsset === "function" ? searchContext : contextOrAsset;
   const onVerifiedAsset = typeof contextOrAsset === "function" ? contextOrAsset : undefined;
@@ -104,11 +106,20 @@ export async function probeMp4MediaFacts(
       undefined,
       undefined,
       onVerifiedAsset,
-      signal
+      signal,
+      proxyScope
     );
   }
   const key = createHash("sha256")
-    .update(JSON.stringify([PARSER_VERSION, context.fingerprint, url, includeDimensions]))
+    .update(
+      JSON.stringify([
+        PARSER_VERSION,
+        context.fingerprint,
+        url,
+        includeDimensions,
+        proxyScope ?? "",
+      ])
+    )
     .digest("hex");
   const pending = flights.get(key);
   if (pending) {
@@ -135,7 +146,8 @@ export async function probeMp4MediaFacts(
     (fingerprint) => {
       flight.fingerprint = fingerprint;
     },
-    signal
+    signal,
+    proxyScope
   ).finally(() => {
     if (flights.get(key) === flight) flights.delete(key);
   });
@@ -156,7 +168,8 @@ async function readMp4MediaFacts(
   context?: Mp4ProofContext,
   onAttempt?: () => void,
   onVerifiedAsset?: (fingerprint: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  proxyScope?: ProxyScope
 ): Promise<Mp4MediaFacts> {
   if (!isProbeableMp4(url)) return unknownFacts();
   let total: number | undefined;
@@ -201,7 +214,7 @@ async function readMp4MediaFacts(
           ...(requests > 1 && validator ? { "If-Range": validator } : {}),
         },
       },
-      { requestBudget: budget, maxRetries: 0 }
+      { requestBudget: budget, maxRetries: 0, ...(proxyScope ? { proxyScope } : {}) }
     );
     if (response.status === 429 || response.status >= 500) {
       void response.body?.cancel().catch(() => {});

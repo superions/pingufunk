@@ -698,7 +698,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/sources/zdf/zdf.test.ts`, `tests/integration/sources-enrichment-runtime.test.ts`): neue ZDF-Route außerhalb der alten 21 Segmente löst PTMD auf; `blockedByFsk` setzt begrenztes Cooldown bis Abendfenster statt 24h-Sperre; `verify-ci-workflows.mjs` prüft alle geschnittenen DB-Module.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite sources.unit --suite catalogue.sqlite --suite ci.workflows --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R5.1b — Sendermodule ARTE, SRF & ORF härten (Proxy-Verdrahtung, DRM-/Geoblock-Korrektur & Mehrspur-Treue)**
+- [x] **R5.1b — Sendermodule ARTE, SRF & ORF härten (Proxy-Verdrahtung, DRM-/Geoblock-Korrektur & Mehrspur-Treue)**
   - **Abhängigkeit:** `R1.2`, `R4.4b`.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/arte/{index,hls,player}.ts` (`arte/index.ts` 429 LOC schneiden),

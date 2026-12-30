@@ -117,7 +117,7 @@ function stripMovieSuffixesAndYear(value: string): { title: string; year: number
   let year: number | null = null;
   for (let pass = 0; pass < 5; pass++) {
     const edition =
-      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Originalton|Audiodeskription|Hörfassung|klare Sprache|Gebärdensprache|DGS|ÖGS|OEGS|Englisch|Französisch|Deutsch|OV|OmU|OmdU)\)\s*$/i;
+      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Originalton|Audiodeskription|Hörfassung|klare Sprache|Gebärdensprache|DGS|DSGS|ÖGS|OEGS|Englisch|Französisch|Deutsch|OV|OmU|OmdU)\)\s*$/i;
     if (edition.test(title)) {
       title = title.replace(edition, "").trim();
       continue;

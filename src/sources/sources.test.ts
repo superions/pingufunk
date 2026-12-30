@@ -348,11 +348,21 @@ https://media.arte-edge.example/video-1080.m3u8
     subtitleLanguages: ["de", "fr"],
     sourceSubtitleTracks: [
       { url: directVtt, language: "deu", format: "vtt", hearingImpaired: true },
+      expect.objectContaining({
+        url: "https://media.arte-edge.example/sub-de.m3u8",
+        language: "deu",
+        format: "hls",
+        hearingImpaired: true,
+      }),
+      expect.objectContaining({
+        url: "https://media.arte-edge.example/sub-fr.m3u8",
+        language: "fra",
+        format: "hls",
+      }),
     ],
   });
-  expect(hlsRenditions![0].sourceSubtitleTracks?.some((t) => t.url.endsWith(".m3u8"))).toBe(false);
 
-  // 4. 404 returns null cleanly
+  // 4. Player v2 fallback HTTP 404 reports explicit `status: "unavailable"` (R5.1b)
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof globalThis.fetch>(async () => new Response("Not Found", { status: 404 }))
@@ -365,7 +375,7 @@ https://media.arte-edge.example/video-1080.m3u8
       }),
       { budget: new HttpRequestBudget() }
     )
-  ).toBeNull();
+  ).toMatchObject({ sourceModule: "arte", status: "unavailable" });
 });
 
 it("serves the preserved /api/providers contract directly from src/sources/registry", async () => {

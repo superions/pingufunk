@@ -12,7 +12,7 @@ import { stableUrlIdentity } from "@/lib/language-editions";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { mediaSourceIdentity } from "../enrichment-store";
 import type { ApiResultItem, TvdbData } from "@/types";
-import { arteVideoId, parseArteVersion } from "./hls";
+import { arteLocaleFromWebsite, arteVideoId, parseArteVersion, type ArteLocale } from "./hls";
 
 export const artePlayerSchema = z.object({
   data: z.object({
@@ -61,21 +61,29 @@ function extractCoordinates(title: string): string | null {
   return null;
 }
 
+export interface ArteRightsAvailability {
+  availableUntil: Date | null;
+  sourceAvailability: SourceAvailability | null;
+  geoblocked: boolean;
+}
+
 /**
- * Best-effort ARTE Player v2 rights lookup for HLS items carrying an arte.tv programme ID.
+ * Best-effort ARTE Player v2 rights lookup for HLS & progressive MP4 items carrying an arte.tv ID.
  * Strictly error-isolated: HTTP errors, schema mismatches, or exhausted budgets return `null`
- * so already-verified HLS stream facts are never discarded.
+ * so already-verified stream facts are never discarded, while explicit `geoblocking.restrictedArea`
+ * flags propagate fail-closed unavailability.
  */
 export async function fetchArteRightsAvailability(
   id: string,
   urls: readonly string[],
   budget: RequestBudgetLike,
-  signal?: AbortSignal
-): Promise<{ availableUntil: Date | null; sourceAvailability: SourceAvailability } | null> {
+  signal?: AbortSignal,
+  locale: ArteLocale = "de"
+): Promise<ArteRightsAvailability | null> {
   if (signal?.aborted || Date.now() >= budget.deadlineAt) return null;
   try {
     const response = await fetchWithRetry(
-      `https://api.arte.tv/api/player/v2/config/de/${id}`,
+      `https://api.arte.tv/api/player/v2/config/${locale}/${id}`,
       { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) },
       { requestBudget: budget, maxRetries: 0 }
     );
@@ -89,6 +97,9 @@ export async function fetchArteRightsAvailability(
     if (!parsed.success) return null;
     const attrs = parsed.data.data.attributes;
     if (attrs.metadata.providerId !== id) return null;
+    if (attrs.restriction?.geoblocking?.restrictedArea) {
+      return { availableUntil: null, sourceAvailability: null, geoblocked: true };
+    }
     const beginsAt = sourceInstant(attrs.rights?.begin);
     const endsAt = sourceInstant(attrs.rights?.end);
     if (
@@ -109,6 +120,7 @@ export async function fetchArteRightsAvailability(
         endsAt,
         urls: [...urls],
       },
+      geoblocked: false,
     };
   } catch {
     return null;
@@ -135,8 +147,9 @@ export async function resolveArteSeriesEditions(
   }
   try {
     for (const [id, candidates] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+      const locale = arteLocaleFromWebsite(candidates[0]?.url_website);
       const response = await fetchWithRetry(
-        `https://api.arte.tv/api/player/v2/config/de/${id}`,
+        `https://api.arte.tv/api/player/v2/config/${locale}/${id}`,
         { headers: { Accept: "application/json" } },
         { requestBudget: budget }
       );
@@ -209,6 +222,7 @@ export async function resolveArteSeriesEditions(
           subtitleLanguage: version.subtitleLanguage,
           originalVersion: version.originalVersion,
           audioDescription: version.audioDescription,
+          ...(version.signLanguage ? { signLanguage: true } : {}),
           verifiedProviderItemId: { sourceModule: "arte", id },
           sourceAvailability,
           ...(dim ? { sourceVideoDimensions: dim } : {}),

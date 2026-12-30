@@ -1,102 +1,80 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
+import { getConfiguredLanguagePolicy } from "@/lib/settings";
 import type { ApiResultItem } from "@/types";
+import { mediaSourceIdentity } from "../enrichment-store";
 import {
   DEFAULT_HTTP_ENRICHMENT_PROFILE,
-  inferDirectSubtitleFormat,
   type ResolvedStream,
   type SourceEnrichmentContext,
   type SourceFacts,
+  type SourceMediaCodecs,
   type SourceModule,
-  type SourceSubtitleTrack,
 } from "../types";
-import { mediaSourceIdentity } from "../enrichment-store";
 import {
   arteHlsAudioMetadata,
+  arteLocaleFromWebsite,
   arteVideoId,
   inspectArteHls,
   isArteHls,
   isArteProgressiveUrl,
   parseArteHls,
   parseArteProgressiveEdition,
-  parseArteVersion,
   resolveArteHls,
 } from "./hls";
+import { fetchArteRightsAvailability, resolveArteSeriesEditions } from "./player";
 import {
-  artePlayerSchema as playerSchema,
-  fetchArteRightsAvailability,
-  resolveArteSeriesEditions,
-} from "./player";
-import { fetchWithRetry } from "@/lib/fetch-retry";
-import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
-import { sourceInstant, type SourceAvailability } from "@/lib/content-dates";
-import { stableUrlIdentity } from "@/lib/language-editions";
-import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
-import { normalizeLanguageIso639_1 } from "@/lib/languages";
+  ARTE_SLOTS,
+  enrichArteRenditionsViaPlayerV2,
+  enrichArteViaPlayerV2,
+  enrichMultiSlotProgressiveArte,
+  extractDirectArteSubtitle,
+  mergeArteSubtitleTracks,
+  mergeSubtitleLanguages,
+} from "./player-fallback";
 
 export {
-  arteVideoId,
-  parseArteProgressiveEdition,
   arteHlsAudioMetadata,
+  arteLocaleFromWebsite,
+  arteVideoId,
   isArteHls,
   parseArteHls,
+  parseArteProgressiveEdition,
   resolveArteSeriesEditions,
 };
 
-function isSafeDirectSubtitleUrl(raw: string): boolean {
-  if (!raw || /\s/.test(raw)) return false;
-  try {
-    const url = new URL(raw);
-    return (
-      url.protocol === "https:" &&
-      !url.port &&
-      !url.username &&
-      !url.password &&
-      !url.hash &&
-      !isPrivateOrLoopbackHostname(url.hostname) &&
-      !/\.m3u8$/i.test(url.pathname)
-    );
-  } catch {
-    return false;
+function applyArteFactsToItem(item: ApiResultItem, facts: SourceFacts): ApiResultItem {
+  let bandwidthBps: number | undefined;
+  if (facts.extraJson) {
+    try {
+      const parsedExtra = JSON.parse(facts.extraJson) as { bandwidthBps?: unknown };
+      if (typeof parsedExtra.bandwidthBps === "number" && parsedExtra.bandwidthBps > 0) {
+        bandwidthBps = parsedExtra.bandwidthBps;
+      }
+    } catch {
+      bandwidthBps = undefined;
+    }
   }
-}
-
-function extractDirectArteSubtitle(
-  item: ApiResultItem,
-  hohLanguages: string[] = []
-): SourceSubtitleTrack[] {
-  const url = item.url_subtitle?.trim();
-  if (!url || !isSafeDirectSubtitleUrl(url)) return [];
-  const hearingImpaired = hohLanguages.includes("de");
-  return [
-    {
-      url,
-      language: "deu",
-      format: inferDirectSubtitleFormat(url),
-      ...(hearingImpaired ? { hearingImpaired: true } : {}),
-    },
-  ];
-}
-
-function mergeSubtitleLanguages(
-  declared: string[],
-  directTracks: SourceSubtitleTrack[],
-  extraSingle?: string | null
-): string[] {
-  const set = new Set<string>();
-  for (const lang of declared) {
-    const iso1 = normalizeLanguageIso639_1(lang);
-    if (iso1 && iso1 !== "und" && iso1 !== "multi") set.add(iso1);
-  }
-  for (const track of directTracks) {
-    const iso1 = normalizeLanguageIso639_1(track.language);
-    if (iso1 && iso1 !== "und" && iso1 !== "multi") set.add(iso1);
-  }
-  if (extraSingle) {
-    const iso1 = normalizeLanguageIso639_1(extraSingle);
-    if (iso1 && iso1 !== "und" && iso1 !== "multi") set.add(iso1);
-  }
-  return [...set];
+  return {
+    ...item,
+    ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
+    ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
+    ...(facts.subtitleLanguages?.length ? { subtitleLanguages: facts.subtitleLanguages } : {}),
+    ...(facts.subtitleTracks?.length ? { sourceSubtitleTracks: facts.subtitleTracks } : {}),
+    ...(facts.mediaCodecs ? { sourceMediaCodecs: facts.mediaCodecs } : {}),
+    ...(bandwidthBps ? { bandwidthBps } : {}),
+    ...(facts.originalVersion !== undefined ? { originalVersion: facts.originalVersion } : {}),
+    ...(facts.audioDescription ? { audioDescription: true } : {}),
+    ...(facts.signLanguage ? { signLanguage: true } : {}),
+    ...(facts.clearSpeech ? { clearSpeech: true } : {}),
+    ...(facts.videoDimensions?.length ? { sourceVideoDimensions: facts.videoDimensions } : {}),
+    ...(facts.sourceAvailability ? { sourceAvailability: facts.sourceAvailability } : {}),
+    ...(facts.sourceAudioEvidence ? { sourceAudioEvidence: facts.sourceAudioEvidence } : {}),
+    ...(facts.verifiedProviderItemId
+      ? { verifiedProviderItemId: facts.verifiedProviderItemId }
+      : {}),
+  };
 }
 
 export const arteSource: SourceModule = {
@@ -114,30 +92,49 @@ export const arteSource: SourceModule = {
   },
   async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
     const id = arteVideoId(item.url_website);
+    const locale = arteLocaleFromWebsite(item.url_website);
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
     const hlsUrl = urls.find((url) => isArteHls(url, id ?? undefined));
     if (hlsUrl) {
       const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
       const parsed = await inspectArteHls(hlsUrl, budget, ctx.signal);
-      const rights = id ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal) : null;
+      const rights = id
+        ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal, locale)
+        : null;
+      if (rights?.geoblocked) {
+        return {
+          sourceModule: "arte",
+          audioLanguage: null,
+          originalVersion: false,
+          audioDescription: false,
+          signLanguage: false,
+          clearSpeech: false,
+          status: "unavailable",
+        };
+      }
       const directSubtitles = extractDirectArteSubtitle(item, parsed.hohSubtitleLanguages);
-      const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, directSubtitles);
+      const subtitleTracks = mergeArteSubtitleTracks(directSubtitles, parsed.subtitleTracks);
+      const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, subtitleTracks);
       const extraPayload: Record<string, unknown> = {};
       if (parsed.bandwidthBps && parsed.bandwidthBps > 0) {
         extraPayload.bandwidthBps = parsed.bandwidthBps;
       }
-      if (directSubtitles.length > 0) {
-        extraPayload.subtitleTracks = directSubtitles;
+      if (subtitleTracks.length > 0) {
+        extraPayload.subtitleTracks = subtitleTracks;
+      }
+      if (parsed.mediaCodecs) {
+        extraPayload.mediaCodecs = parsed.mediaCodecs;
       }
       return {
         sourceModule: "arte",
         audioLanguage: parsed.audioLanguage,
         ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
         ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
-        ...(directSubtitles.length > 0 ? { subtitleTracks: directSubtitles } : {}),
+        ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
+        ...(parsed.mediaCodecs ? { mediaCodecs: parsed.mediaCodecs } : {}),
         originalVersion: parsed.originalVersion,
         audioDescription: parsed.audioDescription,
-        signLanguage: false,
+        signLanguage: parsed.signLanguage,
         clearSpeech: parsed.clearSpeech,
         width: parsed.width,
         height: parsed.height,
@@ -155,36 +152,66 @@ export const arteSource: SourceModule = {
     const progressive = urls.find((url) => isArteProgressiveUrl(url));
     if (progressive) {
       const edition = parseArteProgressiveEdition(progressive, id ?? undefined);
-      if (edition?.audioLanguage) {
+      if (edition && (edition.audioLanguage || edition.originalVersion)) {
+        const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
+        const rights = id
+          ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal, locale)
+          : null;
+        if (rights?.geoblocked) {
+          return {
+            sourceModule: "arte",
+            audioLanguage: null,
+            originalVersion: false,
+            audioDescription: false,
+            signLanguage: false,
+            clearSpeech: false,
+            status: "unavailable",
+          };
+        }
         let dim: { width: number; height: number } | null = null;
+        let mediaCodecs: SourceMediaCodecs | undefined;
         if (isProbeableMp4(progressive)) {
           try {
-            const probeBudget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000);
             const probed = await probeMp4MediaFacts(
               progressive,
-              probeBudget,
+              budget,
               true,
               undefined,
               ctx.signal
             );
             dim = probed.videoDimensions;
+            mediaCodecs = probed.mediaCodecs;
           } catch {
             /* Keep filename-derived edition even when range probe is unavailable. */
           }
         }
+        const directSubtitles = extractDirectArteSubtitle(item);
+        const subtitleLanguages = mergeSubtitleLanguages(
+          [],
+          directSubtitles,
+          edition.subtitleLanguage
+        );
         return {
           sourceModule: "arte",
           audioLanguage: edition.audioLanguage,
-          subtitleLanguage: edition.subtitleLanguage,
+          ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
+          ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
+          ...(directSubtitles.length > 0 ? { subtitleTracks: directSubtitles } : {}),
+          ...(mediaCodecs ? { mediaCodecs } : {}),
           originalVersion: edition.originalVersion,
           audioDescription: edition.audioDescription,
-          signLanguage: false,
+          signLanguage: Boolean(edition.signLanguage),
           clearSpeech: false,
           width: dim?.width ?? null,
           height: dim?.height ?? null,
           ...(dim ? { videoDimensions: [{ url: progressive, ...dim }] } : {}),
+          ...(rights?.availableUntil ? { availableUntil: rights.availableUntil } : {}),
+          ...(rights?.sourceAvailability ? { sourceAvailability: rights.sourceAvailability } : {}),
           ...(id ? { verifiedProviderItemId: { sourceModule: "arte", id } } : {}),
-          ...(edition.audioLanguage === "de" && id
+          ...(edition.audioLanguage === "de" &&
+          !edition.audioDescription &&
+          !edition.signLanguage &&
+          id
             ? {
                 sourceAudioEvidence: {
                   provider: "arte_hbbtv",
@@ -199,64 +226,22 @@ export const arteSource: SourceModule = {
       }
     }
 
-    // Fallback to ARTE Player v2 API (no HbbTV OPA v3 404 endpoint).
     if (!id) return null;
-    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
-    const response = await fetchWithRetry(
-      `https://api.arte.tv/api/player/v2/config/de/${id}`,
-      { headers: { Accept: "application/json" }, ...(ctx.signal ? { signal: ctx.signal } : {}) },
-      { requestBudget: budget, maxRetries: 0 }
-    );
-    if (response.status === 404 || response.status === 410) {
-      void response.body?.cancel().catch(() => {});
-      return null;
-    }
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error(`ARTE Player v2 returned HTTP ${response.status}`);
-    }
-    const parsed = playerSchema.safeParse(
-      await readBoundedProviderJson(response, budget.deadlineAt, 1024 * 1024, ctx.signal)
-    );
-    if (!parsed.success) return null;
-    const attrs = parsed.data.data.attributes;
-    if (attrs.metadata.providerId !== id) return null;
-    const matchedStream =
-      attrs.streams.find((stream) =>
-        urls.some((u) => stableUrlIdentity(u) === stableUrlIdentity(stream.url))
-      ) ?? attrs.streams[0];
-    if (!matchedStream) return null;
-    const version = parseArteVersion(matchedStream.versions[0].eStat.ml5);
-    if (!version?.audioLanguage) return null;
-    const endsAt = sourceInstant(attrs.rights?.end);
-    const width = typeof matchedStream.width === "number" ? matchedStream.width : null;
-    const height = typeof matchedStream.height === "number" ? matchedStream.height : null;
-    return {
-      sourceModule: "arte",
-      audioLanguage: version.audioLanguage,
-      subtitleLanguage: version.subtitleLanguage,
-      originalVersion: version.originalVersion,
-      audioDescription: version.audioDescription,
-      signLanguage: false,
-      clearSpeech: false,
-      width,
-      height,
-      ...(width && height && urls[0] ? { videoDimensions: [{ url: urls[0], width, height }] } : {}),
-      availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
-      verifiedProviderItemId: { sourceModule: "arte", id },
-      status: "ok",
-    };
+    return enrichArteViaPlayerV2(item, id, urls, ctx);
   },
   async enrichRenditions(
     item: ApiResultItem,
     ctx: SourceEnrichmentContext
   ): Promise<ApiResultItem[] | null> {
     const id = arteVideoId(item.url_website);
-    const slots = ["url_video_hd", "url_video", "url_video_low"] as const;
-    const activeSlots = slots.filter((slot) => Boolean(item[slot]));
+    const activeSlots = ARTE_SLOTS.filter((slot) => Boolean(item[slot]));
     if (activeSlots.length === 0) return null;
-    // HLS manifests and filename-coded progressive MP4s are enriched via `arteSource.enrich`
-    // directly so single-slot ARTE items make at most one upstream call, even without a website ID.
+
+    const distinctProgressiveSlots = activeSlots.filter((slot) => isArteProgressiveUrl(item[slot]));
+    if (distinctProgressiveSlots.length > 1) {
+      return enrichMultiSlotProgressiveArte(item, id, distinctProgressiveSlots, ctx);
+    }
+
     if (
       activeSlots.some(
         (slot) => isArteHls(item[slot], id ?? undefined) || isArteProgressiveUrl(item[slot])
@@ -264,154 +249,24 @@ export const arteSource: SourceModule = {
     ) {
       const facts = await arteSource.enrich(item, ctx);
       if (!facts) return null;
-      let bandwidthBps: number | undefined;
-      if (facts.extraJson) {
-        try {
-          const parsedExtra = JSON.parse(facts.extraJson) as { bandwidthBps?: unknown };
-          if (typeof parsedExtra.bandwidthBps === "number" && parsedExtra.bandwidthBps > 0) {
-            bandwidthBps = parsedExtra.bandwidthBps;
-          }
-        } catch {
-          bandwidthBps = undefined;
-        }
-      }
-      return [
-        {
-          ...item,
-          ...(facts.audioLanguage !== null ? { audioLanguage: facts.audioLanguage } : {}),
-          ...(facts.subtitleLanguage ? { subtitleLanguage: facts.subtitleLanguage } : {}),
-          ...(facts.subtitleLanguages?.length
-            ? { subtitleLanguages: facts.subtitleLanguages }
-            : {}),
-          ...(facts.subtitleTracks?.length ? { sourceSubtitleTracks: facts.subtitleTracks } : {}),
-          ...(bandwidthBps ? { bandwidthBps } : {}),
-          ...(facts.originalVersion !== undefined
-            ? { originalVersion: facts.originalVersion }
-            : {}),
-          ...(facts.audioDescription ? { audioDescription: true } : {}),
-          ...(facts.signLanguage ? { signLanguage: true } : {}),
-          ...(facts.clearSpeech ? { clearSpeech: true } : {}),
-          ...(facts.videoDimensions?.length
-            ? { sourceVideoDimensions: facts.videoDimensions }
-            : {}),
-          ...(facts.sourceAvailability ? { sourceAvailability: facts.sourceAvailability } : {}),
-          ...(facts.sourceAudioEvidence ? { sourceAudioEvidence: facts.sourceAudioEvidence } : {}),
-          ...(facts.verifiedProviderItemId
-            ? { verifiedProviderItemId: facts.verifiedProviderItemId }
-            : {}),
-        },
-      ];
+      return facts.status === "unavailable" ? [] : [applyArteFactsToItem(item, facts)];
     }
 
     if (!id) return null;
-
-    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
-    const response = await fetchWithRetry(
-      `https://api.arte.tv/api/player/v2/config/de/${id}`,
-      { headers: { Accept: "application/json" }, ...(ctx.signal ? { signal: ctx.signal } : {}) },
-      { requestBudget: budget, maxRetries: 0 }
-    );
-    if (response.status === 404 || response.status === 410) {
-      void response.body?.cancel().catch(() => {});
-      return null;
-    }
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      throw new Error(`ARTE Player v2 returned HTTP ${response.status}`);
-    }
-    const parsed = playerSchema.safeParse(
-      await readBoundedProviderJson(response, budget.deadlineAt, 1024 * 1024, ctx.signal)
-    );
-    if (!parsed.success) return null;
-    const attrs = parsed.data.data.attributes;
-    if (attrs.metadata.providerId !== id || attrs.streams.length === 0) return null;
-
-    const checkedAt = Date.now() / 1000;
-    const beginsAt = sourceInstant(attrs.rights?.begin);
-    const endsAt = sourceInstant(attrs.rights?.end);
-    const sourceAvailability: SourceAvailability =
-      beginsAt === null && endsAt === null
-        ? { state: "unknown" }
-        : {
-            state: "declared_rights",
-            provenance: "arte_player",
-            checkedAt,
-            beginsAt,
-            endsAt,
-            urls: attrs.streams.map((s) => s.url),
-          };
-
-    const output: ApiResultItem[] = [];
-    for (const slot of activeSlots) {
-      const url = item[slot];
-      const matching = attrs.streams.filter(
-        (stream) => stableUrlIdentity(stream.url) === stableUrlIdentity(url)
-      );
-      if (matching.length === 0) continue;
-
-      const parsedVersions = matching
-        .map((stream) => parseArteVersion(stream.versions[0].eStat.ml5))
-        .filter((v): v is NonNullable<ReturnType<typeof parseArteVersion>> =>
-          Boolean(v?.audioLanguage)
-        );
-      if (parsedVersions.length === 0) continue;
-      // Fail closed if conflicting language editions claim the exact same URL.
-      const distinctLangs = new Set(parsedVersions.map((v) => v.audioLanguage));
-      if (distinctLangs.size !== 1) continue;
-      const version = parsedVersions[0];
-
-      // Only report video dimensions when all stream entries for this URL agree on one resolution.
-      const distinctDims = new Map<string, { width: number; height: number }>();
-      for (const stream of matching) {
-        if (
-          typeof stream.width === "number" &&
-          typeof stream.height === "number" &&
-          Number.isFinite(stream.width) &&
-          Number.isFinite(stream.height) &&
-          stream.width > 0 &&
-          stream.height > 0
-        ) {
-          distinctDims.set(`${stream.width}x${stream.height}`, {
-            width: stream.width,
-            height: stream.height,
-          });
-        }
-      }
-      const agreedDim = distinctDims.size === 1 ? [...distinctDims.values()][0] : undefined;
-
-      output.push({
-        ...item,
-        url_video_hd: slot === "url_video_hd" ? url : "",
-        url_video: slot === "url_video" ? url : "",
-        url_video_low: slot === "url_video_low" ? url : "",
-        audioLanguage: version.audioLanguage!,
-        ...(version.subtitleLanguage ? { subtitleLanguage: version.subtitleLanguage } : {}),
-        originalVersion: version.originalVersion,
-        audioDescription: version.audioDescription,
-        verifiedProviderItemId: { sourceModule: "arte", id },
-        sourceAvailability,
-        ...(agreedDim ? { sourceVideoDimensions: [{ url, ...agreedDim }] } : {}),
-        ...(version.audioLanguage === "de"
-          ? {
-              sourceAudioEvidence: {
-                provider: "arte_hbbtv" as const,
-                videoId: id,
-                language: "de" as const,
-                mediaIdentity: mediaSourceIdentity(url),
-              },
-            }
-          : {}),
-      });
-    }
-    return output.length > 0 ? output : null;
+    return enrichArteRenditionsViaPlayerV2(item, id, activeSlots, ctx);
   },
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
     if (!isArteHls(url)) return null;
-    const resolved = await resolveArteHls(url, ctx.budget, ctx.signal, ctx.maxHeight);
+    const policy = await getConfiguredLanguagePolicy().catch(() => DEFAULT_LANGUAGE_POLICY);
+    const resolved = await resolveArteHls(url, ctx.budget, ctx.signal, ctx.maxHeight, {
+      allowOriginalAudio: policy.includeOriginalAudio || policy.includeGermanSubtitleOnly,
+      allowAudioDescription: policy.includeAudioDescription,
+      allowSignLanguage: policy.includeSignLanguage,
+    });
     return {
       videoUrl: resolved.videoUrl,
       audioUrl: resolved.audioUrl,
-      language: "de",
+      ...(resolved.audioLanguage ? { language: resolved.audioLanguage } : {}),
       width: resolved.width,
       height: resolved.height,
       originalVersion: resolved.originalVersion,

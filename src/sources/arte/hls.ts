@@ -2,12 +2,32 @@ import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { getStreamHeight } from "@/lib/stream-url";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
-import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
+import {
+  parseHlsCodecsToSourceMediaCodecs,
+  parseHlsMasterManifest,
+  type HlsMediaTrack,
+} from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
-import type { SourceSubtitleTrack } from "../types";
+import type { SourceMediaCodecs, SourceSubtitleTrack } from "../types";
 
 const VIDEO_ID_PATTERN = /^\d{6}-\d{3}-[AF]$/;
+export type ArteLocale = "de" | "fr" | "en" | "es" | "it" | "pl";
+const ARTE_LOCALES = new Set<ArteLocale>(["de", "fr", "en", "es", "it", "pl"]);
+
+/** Extract the Player v2 locale (`/de/`, `/fr/`, `/en/`, `/es/`, `/it/`, `/pl/`) from an ARTE URL, defaulting to `"de"`. */
+export function arteLocaleFromWebsite(website: string | null | undefined): ArteLocale {
+  if (!website) return "de";
+  try {
+    const url = new URL(website);
+    if (!["arte.tv", "www.arte.tv"].includes(url.hostname.toLowerCase())) return "de";
+    const match = url.pathname.match(/^\/([a-z]{2})(?:\/|$)/i);
+    const candidate = match?.[1]?.toLowerCase() as ArteLocale | undefined;
+    return candidate && ARTE_LOCALES.has(candidate) ? candidate : "de";
+  } catch {
+    return "de";
+  }
+}
 
 /** Extract ARTE programme ID (e.g. 123456-001-A) from an official arte.tv URL. */
 export function arteVideoId(website: string): string | null {
@@ -47,13 +67,18 @@ export function isArteProgressiveUrl(raw: string): boolean {
   }
 }
 
-/** Parse anchored ARTE version codes (VA, VF, VOA, VA-STA, VAAUD, etc.). */
+/**
+ * Parse anchored ARTE version codes (`VA`, `VF`, `VO`, `VOA`, `VOF`, `VA-STA`, `VAAUD`,
+ * `VFAUD`, `VALSF`/`VADGS`, `VE[ANG]`, `VO-STA`, `VOF-STMA`, etc.).
+ */
 export function parseArteVersion(code: string) {
+  const normalized = code.trim().toUpperCase();
   const match =
-    /^V(O?)(A|F|E\[(?:ANG|ESP|ITA|POL)\]|EU)?(AUD)?(?:-ST(M?)(A|F|E\[(?:ANG|ESP|ITA|POL)\]|EU))?$/.exec(
-      code
+    /^V(O?)(A|F|E\[(?:ANG|ESP|ITA|POL)\]|EU|V)?(AUD)?(LSF|DGS)?(?:-ST(M?)(A|F|E\[(?:ANG|ESP|ITA|POL)\]|EU))?(?:-(LSF|DGS))?$/.exec(
+      normalized
     );
   if (!match) return null;
+  if (!match[1] && !match[2] && !match[3] && !match[4] && !match[6] && !match[7]) return null;
   const language = (value: string | undefined) => {
     const languages: Record<string, string> = {
       A: "de",
@@ -63,14 +88,19 @@ export function parseArteVersion(code: string) {
       "E[ITA]": "it",
       "E[POL]": "pl",
       EU: "mul",
+      V: "und",
     };
     return value ? (languages[value] ?? null) : null;
   };
+  const rawAudioLang = language(match[2]);
+  const audioLanguage = rawAudioLang === "und" ? null : rawAudioLang;
+  const signLanguage = Boolean(match[4] || match[7]);
   return {
-    audioLanguage: language(match[2]),
+    audioLanguage,
     originalVersion: match[1] === "O",
     audioDescription: match[3] === "AUD",
-    subtitleLanguage: language(match[5]),
+    ...(signLanguage ? { signLanguage: true } : {}),
+    subtitleLanguage: language(match[6]),
   };
 }
 
@@ -104,10 +134,16 @@ export function arteHlsAudioMetadata(language: string | undefined, characteristi
     null;
   // When explicit German audio is present, do not mark it OV just because a version token says voa-deu.
   const isGermanAudio = isGermanLanguageCode(audioLanguage);
+  const signLanguage =
+    Boolean(complete?.signLanguage || mapped?.signLanguage) ||
+    /\b(?:geb[äa]rdensprache|gebaerdensprache|langue\s+des\s+signes|sign\s+language)\b|(?:^|[._,-])(?:dgs|lsf)(?:[._,-]|$)/i.test(
+      characteristics
+    );
   return {
     audioLanguage,
     originalVersion: explicitLang && isGermanAudio ? false : (mapped?.originalVersion ?? false),
     audioDescription: mapped?.audioDescription ?? false,
+    ...(signLanguage ? { signLanguage: true } : {}),
   };
 }
 
@@ -139,9 +175,14 @@ export interface ParseArteHlsOptions {
    * Allow inspecting manifests that lack a German standard/clear-speech audio track
    * (e.g. French-only VOF or Audio-Description VAAUD manifests) so enrichment can
    * persist truthful language/AD facts instead of failing into an untagged fallback.
-   * Stream resolution (`resolveArteHls` / `arteSource.resolveStream`) keeps this `false`.
    */
   allowFallbackAudio?: boolean;
+  /** Allow resolving non-German OV/OmU manifests (`VOF`, `VO`, `OmU`) when language policy permits. */
+  allowOriginalAudio?: boolean;
+  /** Allow resolving audio-description-only manifests when language policy permits. */
+  allowAudioDescription?: boolean;
+  /** Allow resolving sign-language-only manifests when language policy permits. */
+  allowSignLanguage?: boolean;
 }
 
 /**
@@ -182,6 +223,16 @@ export function parseArteHls(
     track.describesVideo ||
     /audiodeskription|hörfilm|audio\s*description/i.test(`${characteristics},${track.name}`);
 
+  const isSignLanguage = (
+    track: HlsMediaTrack,
+    meta: ReturnType<typeof arteHlsAudioMetadata>,
+    characteristics: string
+  ) =>
+    Boolean(meta.signLanguage) ||
+    /\b(?:geb[äa]rdensprache|gebaerdensprache|langue\s+des\s+signes|sign\s+language)\b|(?:^|[._,-])(?:dgs|lsf)(?:[._,-]|$)/i.test(
+      `${characteristics},${track.name}`
+    );
+
   const audioCandidates = manifest.audioTracks
     .filter((track) => Boolean(track.uri))
     .map((track) => {
@@ -192,15 +243,21 @@ export function parseArteHls(
         meta,
         isGerman: isGermanLanguageCode(meta.audioLanguage),
         isAd: isAudioDescription(track, meta, characteristics),
+        isSign: isSignLanguage(track, meta, characteristics),
         isClear: isClearSpeech(track),
       };
     });
 
   const germanStandard = audioCandidates
-    .filter((candidate) => candidate.isGerman && !candidate.isAd && !candidate.isClear)
+    .filter(
+      (candidate) =>
+        candidate.isGerman && !candidate.isAd && !candidate.isSign && !candidate.isClear
+    )
     .map((candidate) => candidate.track);
   const germanClear = audioCandidates
-    .filter((candidate) => candidate.isGerman && !candidate.isAd && candidate.isClear)
+    .filter(
+      (candidate) => candidate.isGerman && !candidate.isAd && !candidate.isSign && candidate.isClear
+    )
     .map((candidate) => candidate.track);
 
   let preferredPool: HlsMediaTrack[] = germanStandard.length ? germanStandard : germanClear;
@@ -209,12 +266,40 @@ export function parseArteHls(
       .filter((candidate) => candidate.isGerman && candidate.isAd)
       .map((candidate) => candidate.track);
     const otherStandard = audioCandidates
-      .filter((candidate) => !candidate.isGerman && !candidate.isAd)
+      .filter((candidate) => !candidate.isGerman && !candidate.isAd && !candidate.isSign)
+      .map((candidate) => candidate.track);
+    const signTracks = audioCandidates
+      .filter((candidate) => candidate.isSign)
       .map((candidate) => candidate.track);
     const otherAd = audioCandidates
       .filter((candidate) => !candidate.isGerman && candidate.isAd)
       .map((candidate) => candidate.track);
-    preferredPool = germanAd.length ? germanAd : otherStandard.length ? otherStandard : otherAd;
+    preferredPool = germanAd.length
+      ? germanAd
+      : otherStandard.length
+        ? otherStandard
+        : signTracks.length
+          ? signTracks
+          : otherAd;
+  } else if (!preferredPool.length) {
+    if (options?.allowOriginalAudio) {
+      const otherStandard = audioCandidates
+        .filter((candidate) => !candidate.isGerman && !candidate.isAd && !candidate.isSign)
+        .map((candidate) => candidate.track);
+      if (otherStandard.length) preferredPool = otherStandard;
+    }
+    if (!preferredPool.length && options?.allowAudioDescription) {
+      const adPool = audioCandidates
+        .filter((candidate) => candidate.isAd && (candidate.isGerman || options.allowOriginalAudio))
+        .map((candidate) => candidate.track);
+      if (adPool.length) preferredPool = adPool;
+    }
+    if (!preferredPool.length && options?.allowSignLanguage) {
+      const signPool = audioCandidates
+        .filter((candidate) => candidate.isSign)
+        .map((candidate) => candidate.track);
+      if (signPool.length) preferredPool = signPool;
+    }
   }
   if (!preferredPool.length) throw Error("German standard audio unavailable");
 
@@ -250,6 +335,7 @@ export function parseArteHls(
       width: variant.width!,
       height: variant.height!,
       bandwidthBps: variant.averageBandwidth ?? variant.bandwidth,
+      codecs: variant.codecs,
     }))
     .sort(
       (a, b) =>
@@ -304,8 +390,13 @@ export function parseArteHls(
       ? normalizedAudioLang
       : null;
   const audioDescription = isAudioDescription(chosenAudio, audioMeta, chosenCharacteristics);
+  const signLanguage = isSignLanguage(chosenAudio, audioMeta, chosenCharacteristics);
   const primaryIsGermanStandard =
-    isGermanLanguageCode(audioMeta.audioLanguage) && !audioDescription;
+    isGermanLanguageCode(audioMeta.audioLanguage) && !audioDescription && !signLanguage;
+  const mediaCodecs: SourceMediaCodecs | undefined = parseHlsCodecsToSourceMediaCodecs(
+    videos[0].codecs,
+    chosenAudio.channels
+  );
 
   // Optional verified non-German original audio track for dual-audio MKV (E2.2); never AD/DGS.
   const secondaryCandidate = primaryIsGermanStandard
@@ -342,15 +433,20 @@ export function parseArteHls(
     ? normalizeLanguageIso639_2(secondaryMeta.audioLanguage)
     : null;
   return {
-    ...videos[0],
+    videoUrl: videos[0].videoUrl,
+    width: videos[0].width,
+    height: videos[0].height,
+    bandwidthBps: videos[0].bandwidthBps,
     audioUrl,
     audioLanguage,
     audioDescription,
+    signLanguage,
     originalVersion: audioMeta.originalVersion,
     clearSpeech: isClearSpeech(chosenAudio),
     subtitleLanguages: [...subtitleLanguageSet],
     hohSubtitleLanguages: [...hohSubtitleLanguages],
     subtitleTracks,
+    ...(mediaCodecs ? { mediaCodecs } : {}),
     ...(secondaryCandidate?.uri && secondaryLang2
       ? {
           secondaryAudio: {
@@ -397,8 +493,9 @@ export async function resolveArteHls(
   master: string,
   budget = new HttpRequestBudget(),
   signal?: AbortSignal,
-  maximumHeight: number | undefined = getStreamHeight(master)
+  maximumHeight: number | undefined = getStreamHeight(master),
+  options?: ParseArteHlsOptions
 ) {
   const text = await fetchArteHlsManifest(master, budget, signal);
-  return parseArteHls(text, master, maximumHeight);
+  return parseArteHls(text, master, maximumHeight, options);
 }

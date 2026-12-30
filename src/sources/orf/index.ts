@@ -1,9 +1,10 @@
-import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { classifyLanguageEdition } from "@/lib/language-editions";
 import { describeError, logger } from "@/lib/logger";
+import { isProbeableMp4, probeMp4MediaFacts, type Mp4MediaFacts } from "@/lib/mp4-audio-language";
 import { getSetting } from "@/lib/settings";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
@@ -18,6 +19,7 @@ import {
 import {
   extractDirectCatalogueSubtitle,
   extractOrfPageFacts,
+  extractOrfVideoId,
   hasOrfHlsHint,
   inspectOrfHls,
   isAllowedOrfWebsiteUrl,
@@ -36,15 +38,15 @@ async function isOrfEnabled(): Promise<boolean> {
 
 /**
  * Isolated salt-free ORF ON source module.
- * Stage 1: Public `on.orf.at` JSON-LD (`VideoObject.expires` & DRM flag, zero API salts).
- * Stage 2: Shared RFC-8216 HLS manifest inspection (resolution, bitrate, subtitle languages, HTTP 403 geoblock).
- * Stage 3: Graceful degradation to HLS + Filmliste subtitles when HTML parsing fails.
+ * Stage 1: Public `on.orf.at` JSON-LD (`VideoObject.expires` & video-scoped DRM check, zero API salts).
+ * Stage 2: Shared RFC-8216 HLS manifest inspection or bounded progressive ORF MP4 probing via `orf` proxy scope.
+ * Stage 3: Graceful degradation to HLS/MP4 + Filmliste subtitles when HTML parsing fails.
  */
 export const orfSource: SourceModule = {
   id: "orf",
   displayName: "ORF",
   name: "ORF ON (AT)",
-  description: "Österreichischer Rundfunk über öffentliches on.orf.at JSON-LD & HLS",
+  description: "Österreichischer Rundfunk über öffentliches on.orf.at JSON-LD, HLS & MP4-Probing",
   supportsStreaming: true,
   enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
   enabledSettingKey: "provider.orf.enabled",
@@ -73,8 +75,9 @@ export const orfSource: SourceModule = {
 
     const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
+    const targetVideoId = extractOrfVideoId(item.url_website);
 
-    // Stage 1: Public on.orf.at JSON-LD (gracefully degrades on HTML/upstream errors)
+    // Stage 1: Public on.orf.at JSON-LD routed via `orf` proxy scope
     let pageFacts: OrfPageFacts | null = null;
     if (isAllowedOrfWebsiteUrl(item.url_website)) {
       try {
@@ -85,7 +88,7 @@ export const orfSource: SourceModule = {
             headers: { Accept: "text/html" },
             ...(ctx.signal ? { signal: ctx.signal } : {}),
           },
-          { requestBudget: budget, maxRetries: 0 }
+          { requestBudget: budget, maxRetries: 0, proxyScope: "orf" }
         );
         if (response.ok) {
           const html = await readBoundedProviderText(
@@ -94,12 +97,12 @@ export const orfSource: SourceModule = {
             MAX_ORF_HTML_BYTES,
             ctx.signal
           );
-          pageFacts = extractOrfPageFacts(html);
+          pageFacts = extractOrfPageFacts(html, targetVideoId);
         } else {
           void response.body?.cancel().catch(() => {});
         }
       } catch (error) {
-        logger.warn("ORF", "Stage-1 on.orf.at JSON-LD fetch failed; degrading to HLS/catalogue", {
+        logger.warn("ORF", "Stage-1 on.orf.at JSON-LD fetch failed; degrading to HLS/MP4", {
           ...describeError(error),
         });
       }
@@ -140,7 +143,7 @@ export const orfSource: SourceModule = {
       };
     }
 
-    // Stage 2: HLS manifest inspection (handles AT geoblock HTTP 403 fail-closed)
+    // Stage 2: HLS manifest inspection (handles AT geoblock HTTP 403 fail-closed) or progressive MP4 probe
     const hlsUrl = urls.find(isOrfHlsUrl) ?? null;
     let hlsFacts: OrfHlsInspection | null = null;
     if (hlsUrl) {
@@ -168,6 +171,26 @@ export const orfSource: SourceModule = {
       };
     }
 
+    const mp4Url = !hlsUrl ? (urls.find((u) => isProbeableMp4(u)) ?? null) : null;
+    let mp4Facts: Mp4MediaFacts | null = null;
+    if (mp4Url && !ctx.signal?.aborted && budget.remainingAttempts > 0) {
+      try {
+        mp4Facts = await probeMp4MediaFacts(
+          mp4Url,
+          budget,
+          true,
+          undefined,
+          ctx.signal,
+          undefined,
+          "orf"
+        );
+      } catch (error) {
+        logger.warn("ORF", "Stage-2 progressive ORF MP4 probe failed", {
+          ...describeError(error),
+        });
+      }
+    }
+
     const subtitleTracks = extractDirectCatalogueSubtitle(
       item,
       hlsFacts?.hohSubtitleLanguages ?? new Set()
@@ -179,10 +202,11 @@ export const orfSource: SourceModule = {
     }
     const subtitleLanguages = [...subtitleLanguageSet];
 
+    const hasMp4Signal = Boolean(mp4Facts?.audioLanguage || mp4Facts?.videoDimensions);
     const hasSignal =
       pageFacts?.expiresEpoch !== null && pageFacts?.expiresEpoch !== undefined
         ? true
-        : Boolean(hlsFacts || subtitleTracks.length > 0);
+        : Boolean(hlsFacts || hasMp4Signal || subtitleTracks.length > 0);
     if (!hasSignal) return null;
 
     const titleEdition = classifyLanguageEdition(item);
@@ -194,13 +218,14 @@ export const orfSource: SourceModule = {
       : titleEdition.originalVersion;
     const audioLanguage = hlsFacts?.hasExplicitAudio
       ? hlsFacts.audioLanguage
-      : (item.audioLanguage ?? (originalVersion ? null : "de"));
+      : (mp4Facts?.audioLanguage ?? item.audioLanguage ?? (originalVersion ? null : "de"));
 
     const primaryUrl = urls[0] ?? "";
+    const width = hlsFacts?.width ?? mp4Facts?.videoDimensions?.width ?? null;
+    const height = hlsFacts?.height ?? mp4Facts?.videoDimensions?.height ?? null;
     const videoDimensions =
-      hlsFacts?.width && hlsFacts?.height && primaryUrl
-        ? [{ url: primaryUrl, width: hlsFacts.width, height: hlsFacts.height }]
-        : undefined;
+      width && height && primaryUrl ? [{ url: primaryUrl, width, height }] : undefined;
+    const mediaCodecs = hlsFacts?.mediaCodecs ?? mp4Facts?.mediaCodecs;
 
     const extraPayload: Record<string, unknown> = {};
     if (hlsFacts?.bandwidthBps && hlsFacts.bandwidthBps > 0) {
@@ -208,6 +233,7 @@ export const orfSource: SourceModule = {
     }
     if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
     if (hlsFacts?.audioTracks.length) extraPayload.audioTracks = hlsFacts.audioTracks;
+    if (mediaCodecs) extraPayload.mediaCodecs = mediaCodecs;
 
     return {
       sourceModule: "orf",
@@ -216,12 +242,13 @@ export const orfSource: SourceModule = {
       ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
       ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
       ...(hlsFacts?.audioTracks.length ? { audioTracks: hlsFacts.audioTracks } : {}),
+      ...(mediaCodecs ? { mediaCodecs } : {}),
       originalVersion,
       audioDescription,
       signLanguage,
       clearSpeech,
-      width: hlsFacts?.width ?? null,
-      height: hlsFacts?.height ?? null,
+      width,
+      height,
       ...(videoDimensions ? { videoDimensions } : {}),
       availableUntil,
       ...(sourceAvailability ? { sourceAvailability } : {}),
@@ -255,6 +282,8 @@ export const orfSource: SourceModule = {
       ...(inspected.height !== null ? { height: inspected.height } : {}),
       originalVersion: inspected.originalVersion,
       clearSpeech: inspected.clearSpeech,
+      ...(inspected.secondaryAudio ? { secondaryAudio: inspected.secondaryAudio } : {}),
+      ...(inspected.subtitleTracks.length > 0 ? { subtitleTracks: inspected.subtitleTracks } : {}),
     };
   },
 

@@ -149,12 +149,12 @@ export function applyLanguageEdition(
     .replace(SOURCE_LANGUAGE_TAG_PATTERN, "$1")
     .replace(/\b(?:originalversion|originalfassung|originalton|ov|omu|omdu)\b/gi, "")
     .replace(/\b(?:deutsche[nrs]?|german)\s+untertitel\b|\buntertitel\s+(?:auf\s+)?deutsch\b/gi, "")
-    .replace(/österreichische\s+gebärdensprache/gi, "")
+    .replace(/(?:österreichische|deutschschweizer)\s+gebärdensprache/gi, "")
     .replace(
-      /(?:\(\s*(?:ÖGS|OEGS|DGS)\s*\)|\[\s*(?:ÖGS|OEGS|DGS)\s*\]|\{\s*(?:ÖGS|OEGS|DGS)\s*\})/gi,
+      /(?:\(\s*(?:ÖGS|OEGS|DGS|DSGS)\s*\)|\[\s*(?:ÖGS|OEGS|DGS|DSGS)\s*\]|\{\s*(?:ÖGS|OEGS|DGS|DSGS)\s*\})/gi,
       ""
     )
-    .replace(/(^|[\s([{._-])(?:ÖGS|OEGS|DGS)(?=$|[\s)\]},._:-])/gi, "$1")
+    .replace(/(^|[\s([{._-])(?:ÖGS|OEGS|DGS|DSGS)(?=$|[\s)\]},._:-])/gi, "$1")
     .replace(
       /\b(?:audiodeskription|hörfassung|hoerfassung|gebärdensprache|klare\s+sprache)\b/gi,
       ""

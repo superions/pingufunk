@@ -1,19 +1,31 @@
 import type { ApiResultItem } from "@/types";
 
-/** Return an SRF URN only for the stable video references emitted by our provider. */
+const SRGSSR_HOST_TO_BU: Record<string, "srf" | "rts" | "rsi" | "rtr"> = {
+  "www.srf.ch": "srf",
+  "srf.ch": "srf",
+  "www.rts.ch": "rts",
+  "rts.ch": "rts",
+  "www.rsi.ch": "rsi",
+  "rsi.ch": "rsi",
+  "www.rtr.ch": "rtr",
+  "rtr.ch": "rtr",
+};
+
+/** Return an SRG-SSR URN only for the stable video references emitted by our provider. */
 export function srfUrnFromUrl(value: string): string | null {
   try {
     const url = new URL(value);
-    if (url.protocol !== "https:" || url.hostname !== "www.srf.ch") return null;
+    const bu = SRGSSR_HOST_TO_BU[url.hostname.toLowerCase()];
+    if (url.protocol !== "https:" || !bu) return null;
     const match = url.pathname.match(/^\/play\/tv\/redirect\/detail\/([a-zA-Z0-9-]+)$/);
-    return match ? `urn:srf:video:${match[1]}` : null;
+    return match ? `urn:${bu}:video:${match[1]}` : null;
   } catch {
     return null;
   }
 }
 
 const SRF_SYNTHETIC_URN_PATTERN =
-  /^srgssr:urn:srf:video:[A-Za-z0-9-]{4,128}(?:#rundfunkarr-height=(?:480|720|1080))?$/;
+  /^srgssr:urn:(?:srf|rts|rsi|rtr):video:[A-Za-z0-9-]{4,128}(?:#rundfunkarr-height=(?:480|720|1080))?$/;
 
 /** Match synthetic SRG-SSR URN references that must be resolved to HTTPS HLS URLs before download. */
 export function isSrfSyntheticUrnUrl(value: string): boolean {

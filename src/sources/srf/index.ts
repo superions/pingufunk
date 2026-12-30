@@ -1,16 +1,17 @@
-import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { getStreamHeight, withStreamQuality, srfUrnFromUrl } from "@/lib/stream-url";
-import { getCredentialSetting, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
-import { classifyLanguageEdition } from "@/lib/language-editions";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { classifyLanguageEdition, stableUrlIdentity } from "@/lib/language-editions";
 import { describeError, logger } from "@/lib/logger";
+import { getCredentialSetting, getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { getStreamHeight, srfUrnFromUrl, withStreamQuality } from "@/lib/stream-url";
 import {
-  searchVideos,
+  checkApiStatus,
+  getBestStreamUrl,
   getLatestVideos,
   getMediaComposition,
-  getBestStreamUrl,
-  checkApiStatus,
+  searchVideos,
+  type SrgssrBusinessUnit,
   type SrgssrMediaItem,
 } from "@/sources/srf/client";
 import type { ApiResultItem } from "@/types";
@@ -21,11 +22,13 @@ import {
   type SourceEnrichmentContext,
   type SourceFacts,
   type SourceModule,
+  type SourceSubtitleTrack,
 } from "../types";
 import {
   BLOCKING_REASONS,
   extractDirectSubtitles,
   fetchPublicSrfComposition,
+  hasOnlyDrmResources,
   inspectSrfHls,
   isHlsPlaylistUrl,
   normalizeSrfIso1,
@@ -41,8 +44,20 @@ interface SrfSearchQuery {
   requestBudget?: RequestBudgetLike;
   deadlineAt?: number;
   query: string;
+  /** Optional additional search clauses executed & deduplicated by URN. */
+  queries?: string[];
   limit?: number;
+  offset?: number;
+  businessUnit?: SrgssrBusinessUnit;
   type?: "all" | "movie" | "series";
+}
+
+function defaultLanguageForUrn(urn: string): string | null {
+  if (urn.startsWith("urn:srf:")) return "de";
+  if (urn.startsWith("urn:rts:")) return "fr";
+  if (urn.startsWith("urn:rsi:")) return "it";
+  if (urn.startsWith("urn:rtr:")) return "rm";
+  return null;
 }
 
 function extractSrfUrn(item: ApiResultItem): string | null {
@@ -59,9 +74,17 @@ function srfItemToApiResult(item: SrgssrMediaItem): ApiResultItem {
   const broadcastEpoch = sourceEpoch(item.date);
   const timestamp = broadcastEpoch ?? Math.floor(Date.now() / 1000);
   const baseUrl = `srgssr:${item.urn}`;
+  const vendor = item.vendor || "SRF";
+  const hostByVendor: Record<SrgssrBusinessUnit, string> = {
+    SRF: "www.srf.ch",
+    RTS: "www.rts.ch",
+    RSI: "www.rsi.ch",
+    RTR: "www.rtr.ch",
+    SWI: "www.srf.ch",
+  };
   return {
     id: item.urn,
-    channel: "SRF",
+    channel: vendor,
     topic: item.show?.title || item.title,
     title: item.title,
     description: item.description || "",
@@ -69,7 +92,7 @@ function srfItemToApiResult(item: SrgssrMediaItem): ApiResultItem {
     size: 0,
     filmlisteTimestamp: timestamp,
     ...(broadcastEpoch !== null ? { contentDates: { broadcastAt: broadcastEpoch } } : {}),
-    url_website: `https://www.srf.ch/play/tv/redirect/detail/${item.id}`,
+    url_website: `https://${hostByVendor[vendor]}/play/tv/redirect/detail/${item.id}`,
     url_video_hd: withStreamQuality(baseUrl, "high"),
     url_video: withStreamQuality(baseUrl, "standard"),
     url_video_low: withStreamQuality(baseUrl, "low"),
@@ -90,33 +113,71 @@ export async function isSrfEnabled(): Promise<boolean> {
   return Boolean(consumerKey?.trim() && consumerSecret?.trim());
 }
 
-/** Search SRF Play via official SRG-SSR API and map directly to ApiResultItem. */
+/** Search SRF/SRG-SSR Play via official API with multi-clause and pagination support. */
 export async function searchSrfItems(query: SrfSearchQuery): Promise<ApiResultItem[]> {
   if (!(await isSrfEnabled())) return [];
-  const limit = query.limit || 50;
-  const searchQuery = query.query.trim();
-  if (searchQuery && searchQuery.length < 2) return [];
+  const limit = Math.max(1, Math.min(query.limit ?? 50, 300));
+  const offset = Math.max(0, Math.trunc(query.offset ?? 0));
+  const bu: SrgssrBusinessUnit = query.businessUnit ?? "SRF";
+
+  const clauses = [...(query.queries ?? []), ...(query.query.trim() ? [query.query.trim()] : [])]
+    .map((c) => c.trim())
+    .filter((c) => c.length >= 2);
+  const uniqueClauses = [...new Set(clauses)].slice(0, 4);
+
+  if (query.query.trim().length > 0 && uniqueClauses.length === 0) return [];
 
   const minDurationSec = await getMinDurationSeconds();
   const minDurationMs = minDurationSec * 1000;
-  const raw = searchQuery
-    ? await searchVideos(searchQuery, "SRF", limit, {
-        requestBudget: query.requestBudget,
-        deadlineAt: query.deadlineAt,
-      })
-    : await getLatestVideos("SRF", limit, {
+  const needed = limit + offset;
+
+  let raw: SrgssrMediaItem[] = [];
+  if (uniqueClauses.length === 0) {
+    raw = await getLatestVideos(bu, needed, {
+      requestBudget: query.requestBudget,
+      deadlineAt: query.deadlineAt,
+    });
+  } else {
+    const byUrn = new Map<string, SrgssrMediaItem>();
+    for (const clause of uniqueClauses) {
+      const results = await searchVideos(clause, bu, needed, {
         requestBudget: query.requestBudget,
         deadlineAt: query.deadlineAt,
       });
+      for (const item of results) {
+        if (!byUrn.has(item.urn)) byUrn.set(item.urn, item);
+      }
+      if (byUrn.size >= needed) break;
+    }
+    raw = [...byUrn.values()];
+  }
 
-  return raw.filter((item) => (item.duration || 0) >= minDurationMs).map(srfItemToApiResult);
+  return raw
+    .filter((item) => (item.duration || 0) >= minDurationMs)
+    .slice(offset, offset + limit)
+    .map(srfItemToApiResult);
+}
+
+function mergeSrfSubtitles(
+  direct: SourceSubtitleTrack[],
+  hls: SourceSubtitleTrack[]
+): SourceSubtitleTrack[] {
+  const seen = new Set<string>();
+  const out: SourceSubtitleTrack[] = [];
+  for (const track of [...direct, ...hls]) {
+    const key = stableUrlIdentity(track.url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(track);
+  }
+  return out;
 }
 
 export const srfSource: SourceModule = {
   id: "srf",
   displayName: "SRF",
   name: "SRF Play (CH)",
-  description: "Schweizer Radio und Fernsehen über öffentliches il.srgssr.ch & SRG-SSR API (HLS)",
+  description: "SRG-SSR (SRF, RTS, RSI, RTR) über öffentliches il.srgssr.ch & SRG-SSR API (HLS)",
   supportsStreaming: true,
   enrichmentProfile: DEFAULT_HTTP_ENRICHMENT_PROFILE,
   enabledSettingKey: "provider.srf.enabled",
@@ -134,7 +195,9 @@ export const srfSource: SourceModule = {
   },
   canaryChannels: ["srf"],
   matches(item: ApiResultItem): boolean {
-    if (item.sourceProviderId === "srf" || /^SRF\b/i.test(item.channel)) return true;
+    if (item.sourceProviderId === "srf" || /^(?:SRF|RTS|RSI|RTR)\b/i.test(item.channel)) {
+      return true;
+    }
     return extractSrfUrn(item) !== null;
   },
   async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
@@ -185,7 +248,8 @@ export const srfSource: SourceModule = {
 
     const blockReason = chapter.blockReason?.trim().toUpperCase() ?? null;
     const isExpired = validToEpoch !== null && validToEpoch <= Date.now() / 1000;
-    if ((blockReason && BLOCKING_REASONS.has(blockReason)) || isExpired) {
+    const isDrmOnly = hasOnlyDrmResources(chapter);
+    if ((blockReason && BLOCKING_REASONS.has(blockReason)) || isExpired || isDrmOnly) {
       recordDecision("availability", "rights_expired", "unavailable");
       return {
         sourceModule: "srf",
@@ -196,6 +260,7 @@ export const srfSource: SourceModule = {
         clearSpeech: false,
         availableUntil,
         ...(sourceAvailability ? { sourceAvailability } : {}),
+        ...(isDrmOnly ? { extraJson: JSON.stringify({ unavailableReason: "drm" }) } : {}),
         status: "unavailable",
       };
     }
@@ -238,7 +303,7 @@ export const srfSource: SourceModule = {
       : titleEdition.originalVersion;
     const audioLanguage = hlsFacts?.hasExplicitAudio
       ? hlsFacts.audioLanguage
-      : (item.audioLanguage ?? (originalVersion ? null : urn.startsWith("urn:srf:") ? "de" : null));
+      : (item.audioLanguage ?? (originalVersion ? null : defaultLanguageForUrn(urn)));
 
     const primaryUrl = itemUrls[0] ?? hlsUrl ?? "";
     const videoDimensions =
@@ -252,6 +317,7 @@ export const srfSource: SourceModule = {
     }
     if (subtitleTracks.length > 0) extraPayload.subtitleTracks = subtitleTracks;
     if (hlsFacts?.audioTracks.length) extraPayload.audioTracks = hlsFacts.audioTracks;
+    if (hlsFacts?.mediaCodecs) extraPayload.mediaCodecs = hlsFacts.mediaCodecs;
 
     return {
       sourceModule: "srf",
@@ -260,6 +326,7 @@ export const srfSource: SourceModule = {
       ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
       ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
       ...(hlsFacts?.audioTracks.length ? { audioTracks: hlsFacts.audioTracks } : {}),
+      ...(hlsFacts?.mediaCodecs ? { mediaCodecs: hlsFacts.mediaCodecs } : {}),
       originalVersion,
       audioDescription,
       signLanguage,
@@ -278,7 +345,8 @@ export const srfSource: SourceModule = {
     if (!urn) return null;
     if (!(await isSrfPublicEnrichmentEnabled())) return null;
 
-    const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
+    const effectiveMaxHeight = ctx.maxHeight ?? getStreamHeight(url);
+    const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
     const publicComp = await fetchPublicSrfComposition(urn, budget, ctx.signal);
     if (publicComp) {
       const chapter =
@@ -289,12 +357,39 @@ export const srfSource: SourceModule = {
       const validToEpoch = sourceInstant(chapter.validTo);
       if (
         (blockReason && BLOCKING_REASONS.has(blockReason)) ||
-        (validToEpoch !== null && validToEpoch <= Date.now() / 1000)
+        (validToEpoch !== null && validToEpoch <= Date.now() / 1000) ||
+        hasOnlyDrmResources(chapter)
       ) {
         return null;
       }
-      const resolved = pickBestPublicHlsUrl(chapter);
-      return resolved ? { videoUrl: resolved } : null;
+      const masterUrl = pickBestPublicHlsUrl(chapter);
+      if (!masterUrl) return null;
+
+      const directSubtitles = extractDirectSubtitles(chapter);
+      let inspected: SrfHlsInspection | null = null;
+      try {
+        inspected = await inspectSrfHls(masterUrl, budget, ctx.signal, effectiveMaxHeight);
+      } catch {
+        inspected = null;
+      }
+      if (inspected?.videoUrl) {
+        const subtitleTracks = mergeSrfSubtitles(directSubtitles, inspected.subtitleTracks);
+        return {
+          videoUrl: inspected.videoUrl,
+          ...(inspected.audioUrl ? { audioUrl: inspected.audioUrl } : {}),
+          ...(inspected.audioLanguage ? { language: inspected.audioLanguage } : {}),
+          ...(inspected.width !== null ? { width: inspected.width } : {}),
+          ...(inspected.height !== null ? { height: inspected.height } : {}),
+          originalVersion: inspected.originalVersion,
+          clearSpeech: inspected.clearSpeech,
+          ...(inspected.secondaryAudio ? { secondaryAudio: inspected.secondaryAudio } : {}),
+          ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
+        };
+      }
+      return {
+        videoUrl: masterUrl,
+        ...(directSubtitles.length > 0 ? { subtitleTracks: directSubtitles } : {}),
+      };
     }
 
     if (!(await isSrfEnabled())) return null;
@@ -303,11 +398,10 @@ export const srfSource: SourceModule = {
       signal: ctx.signal,
     });
     if (!composition) return null;
-    const effectiveHeight = ctx.maxHeight ?? getStreamHeight(url);
     const preferredQuality =
-      effectiveHeight !== undefined && effectiveHeight <= 480
+      effectiveMaxHeight !== undefined && effectiveMaxHeight <= 480
         ? "low"
-        : effectiveHeight !== undefined && effectiveHeight <= 720
+        : effectiveMaxHeight !== undefined && effectiveMaxHeight <= 720
           ? "standard"
           : "high";
     const resolved = getBestStreamUrl(composition, preferredQuality);

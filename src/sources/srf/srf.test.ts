@@ -57,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () => {
@@ -146,11 +147,31 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
     const extra = JSON.parse(facts?.extraJson ?? "{}") as { bandwidthBps?: number };
     expect(extra.bandwidthBps).toBe(5_800_000);
 
-    // Stream resolution also works without OAuth credentials
+    // Stream resolution inspects HLS manifest, selects best rendition + merges direct & HLS subtitle tracks
     const resolved = await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
-      budget: new HttpRequestBudget(4, 5_000),
+      budget: new HttpRequestBudget(6, 5_000),
     });
-    expect(resolved).toEqual({ videoUrl: HLS_MASTER_URL });
+    expect(resolved).toMatchObject({
+      videoUrl: "https://cdn-srf.example.invalid/srf/video-1080.m3u8",
+      width: 1920,
+      height: 1080,
+      subtitleTracks: expect.arrayContaining([
+        expect.objectContaining({ url: SUB_VTT_URL, language: "deu", format: "vtt" }),
+        expect.objectContaining({ url: SUB_TTML_URL, language: "fra", format: "ttml" }),
+        expect.objectContaining({ url: SUB_HLS_URL, language: "deu", format: "hls" }),
+      ]),
+    });
+
+    // maxHeight constraint selects 720p variant cleanly
+    const resolved720 = await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
+      budget: new HttpRequestBudget(6, 5_000),
+      maxHeight: 720,
+    });
+    expect(resolved720).toMatchObject({
+      videoUrl: "https://cdn-srf.example.invalid/srf/video-720.m3u8",
+      width: 1280,
+      height: 720,
+    });
 
     // Status clearly reports public enrichment active + OAuth live search unconfigured
     const status = await srfSource.getStatus!();
@@ -379,5 +400,144 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
     liveController.abort();
     expect(await pending).toBeNull();
+  });
+
+  it("wires srf proxy scope, marks DRM-only chapters unavailable, supports RTS/RSI/RTR URNs, DSGS, and audio/secondaryAudio in resolveStream (R5.1b)", async () => {
+    // 1. Expanded URN parsing for RTS, RSI, RTR, and slug/id patterns
+    expect(
+      srfUrnFromWebsite(
+        "https://www.rts.ch/play/tv/redirect/detail/11111111-2222-3333-4444-555555555555"
+      )
+    ).toBe("urn:rts:video:11111111-2222-3333-4444-555555555555");
+    expect(
+      srfUrnFromWebsite(
+        "https://www.rsi.ch/play/tv/telegiornale/video/edizione?urn=urn:rsi:video:11111111-2222-3333-4444-555555555555"
+      )
+    ).toBe("urn:rsi:video:11111111-2222-3333-4444-555555555555");
+    expect(
+      srfUrnFromWebsite(
+        "https://www.rtr.ch/play/tv/telesguard/video/telesguard-11111111-2222-3333-4444-555555555555"
+      )
+    ).toBe("urn:rtr:video:11111111-2222-3333-4444-555555555555");
+
+    // 2. DSGS detection
+    const dsgsMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch (DSGS)",DEFAULT=YES,URI="https://cdn-srf.example.invalid/srf/audio-dsgs.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1280x720,AUDIO="aud"
+https://cdn-srf.example.invalid/srf/v720.m3u8
+`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const href = String(input);
+        if (href.includes("il.srgssr.ch")) {
+          return Response.json({
+            chapterUrn: VALID_URN,
+            chapterList: [
+              {
+                urn: VALID_URN,
+                validTo: "2099-05-01T00:00:00Z",
+                resourceList: [{ url: HLS_MASTER_URL, quality: "HD", protocol: "HLS" }],
+              },
+            ],
+          });
+        }
+        return new Response(dsgsMaster, { status: 200 });
+      })
+    );
+    const dsgsFacts = await srfSource.enrich(makeSrfItem({ title: "Tagesschau (DSGS)" }), {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(dsgsFacts?.signLanguage).toBe(true);
+
+    // 3. Pure DRM chapter (`drmList.length > 0` on every resource) -> status: "unavailable" + resolveStream: null
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({
+          chapterUrn: VALID_URN,
+          chapterList: [
+            {
+              urn: VALID_URN,
+              validTo: "2099-05-01T00:00:00Z",
+              resourceList: [
+                {
+                  url: HLS_MASTER_URL,
+                  quality: "HD",
+                  protocol: "HLS",
+                  drmList: [{ type: "FAIRPLAY" }],
+                },
+              ],
+            },
+          ],
+        })
+      )
+    );
+    const drmFacts = await srfSource.enrich(makeSrfItem(), {
+      budget: new HttpRequestBudget(4, 5_000),
+    });
+    expect(drmFacts).toMatchObject({ sourceModule: "srf", status: "unavailable" });
+    expect(JSON.parse(drmFacts?.extraJson ?? "{}")).toMatchObject({ unavailableReason: "drm" });
+    expect(
+      await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).toBeNull();
+
+    // 4. resolveStream extracts audioUrl, secondaryAudio, and subtitleTracks
+    const dualAudioMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://cdn-srf.example.invalid/srf/audio-de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="English",URI="https://cdn-srf.example.invalid/srf/audio-en.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",LANGUAGE="de",NAME="Deutsch",URI="https://cdn-srf.example.invalid/srf/sub-de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aud",SUBTITLES="sub"
+https://cdn-srf.example.invalid/srf/v1080.m3u8
+`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        if (String(input).includes("il.srgssr.ch")) {
+          return Response.json({
+            chapterUrn: VALID_URN,
+            chapterList: [
+              {
+                urn: VALID_URN,
+                validTo: "2099-05-01T00:00:00Z",
+                resourceList: [{ url: HLS_MASTER_URL, quality: "HD", protocol: "HLS" }],
+              },
+            ],
+          });
+        }
+        return new Response(dualAudioMaster, { status: 200 });
+      })
+    );
+    const dualResolved = await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(dualResolved).toMatchObject({
+      videoUrl: "https://cdn-srf.example.invalid/srf/v1080.m3u8",
+      audioUrl: "https://cdn-srf.example.invalid/srf/audio-de.m3u8",
+      language: "de",
+      secondaryAudio: {
+        url: "https://cdn-srf.example.invalid/srf/audio-en.m3u8",
+        language: "eng",
+        title: "English",
+      },
+      subtitleTracks: [
+        expect.objectContaining({
+          url: "https://cdn-srf.example.invalid/srf/sub-de.m3u8",
+          language: "deu",
+          format: "hls",
+        }),
+      ],
+    });
+
+    // 5. Per-sender `srf` proxy scope is actively evaluated on enrich & resolveStream (invalid proxy fails closed)
+    vi.stubEnv("PINGUFUNK_PROXY_SRF_URL", "ftp://invalid-proxy.example:21");
+    await expect(
+      srfSource.enrich(makeSrfItem(), { budget: new HttpRequestBudget(4, 5_000) })
+    ).rejects.toThrow(/proxy/i);
+    await expect(
+      srfSource.resolveStream!(`srgssr:${VALID_URN}`, { budget: new HttpRequestBudget(4, 5_000) })
+    ).rejects.toThrow(/proxy/i);
   });
 });
