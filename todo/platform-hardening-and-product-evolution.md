@@ -555,7 +555,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R4 — Disk-Space, Orphan-Cleanup, Worker-Resilienz, Transporte & Medienverarbeitung
 
-- [ ] **R4.1 — Disk-Space-Guard-Reparatur, atomares Cross-FS-Move & Orphan-Scanner-Fix**
+- [x] **R4.1 — Disk-Space-Guard-Reparatur, atomares Cross-FS-Move & Orphan-Scanner-Fix**
   - **Abhängigkeit:** `R2.1b`, `R3.4`.
   - **Zielowner & Dateien/Symbole:**
     - `src/server/disk-space.ts`, `src/types/provider.ts` (`TransferContext.reserveDiskSpace`-Callback — **kein `transports -> server`-Import!**),

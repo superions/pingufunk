@@ -39,6 +39,8 @@ export interface DownloadFileOptions {
   proxyScope?: ProxyScope;
   lookupHost?: HostLookupFn;
   pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
+  /** Worker-injected disk-space reservation hook invoked as soon as Content-Length is known. */
+  reserveDiskSpace?: (expectedBytes: number) => Promise<void>;
 }
 
 /**
@@ -302,6 +304,18 @@ export async function downloadFile(
               totalLength: expectedBytes,
             });
             if (!fileStream) await openFileStream(fileCreated ? "w" : "wx", attemptAbort);
+          }
+
+          if (expectedBytes !== null && expectedBytes > 0 && options?.reserveDiskSpace) {
+            try {
+              await options.reserveDiskSpace(expectedBytes);
+            } catch (diskError) {
+              attemptFailure = {
+                ...recordFailure("insufficient_disk_space", diskError),
+                code: "ENOSPC",
+              };
+              break;
+            }
           }
 
           let responseBytes = 0;

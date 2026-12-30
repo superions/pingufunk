@@ -1075,6 +1075,28 @@ for (const provider of backends) {
       expect(existsSync(freshFile)).toBe(true);
       expect(existsSync(outsideFile)).toBe(true);
       expect(lstatSync(linkInComplete).isSymbolicLink()).toBe(true);
+
+      // R4.1: deleteHistoryItems(..., delFiles=true) also removes a failed job's tempJobDir.
+      const { deleteHistoryItems } = await import("@/downloads/history");
+      const { jobDirectoryName } = await import("@/lib/download-paths");
+      const failedId = `${prefix}-failed-temp`;
+      const failedTitle = "Failed.Temp.Cleanup.S01E01";
+      const failedTempDir = path.join(tempRoot, jobDirectoryName(failedTitle, failedId));
+      mkdirSync(path.join(failedTempDir, ".audio-language-sub"), { recursive: true });
+      writeFileSync(path.join(failedTempDir, "partial.mp4"), "partial-bytes");
+      writeFileSync(path.join(failedTempDir, ".audio-language-sub", "probe.mp4"), "probe");
+      await prisma.download.create({
+        data: {
+          id: failedId,
+          title: failedTitle,
+          url: "https://example.invalid/failed-temp.mp4",
+          category: "sonarr",
+          status: "failed",
+          filePath: null,
+        },
+      });
+      expect(await deleteHistoryItems([failedId], true)).toBe(1);
+      expect(existsSync(failedTempDir)).toBe(false);
     } finally {
       await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
       clearSettingsCache();

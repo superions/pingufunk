@@ -22,15 +22,21 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { FolderSearch, Loader2, Trash2 } from "lucide-react";
+import { FolderSearch, Loader2, Save, Trash2 } from "lucide-react";
 import { formatSize } from "@/lib/formatters";
 import { apiFetch } from "@/lib/api-client";
+import type { useSettingsForm } from "@/hooks/use-settings-form";
 
 interface OrphanFileItem {
   scope: "complete" | "temp";
   relativePath: string;
   sizeBytes: number;
   modifiedAt: string;
+  kind?: "file" | "directory";
+}
+
+interface OrphanFilesCardProps {
+  form?: ReturnType<typeof useSettingsForm>;
 }
 
 interface OrphanScanResponse {
@@ -45,7 +51,7 @@ function itemKey(item: Pick<OrphanFileItem, "scope" | "relativePath">): string {
   return `${item.scope}:${item.relativePath}`;
 }
 
-export function OrphanFilesCard() {
+export function OrphanFilesCard({ form }: OrphanFilesCardProps = {}) {
   const [scan, setScan] = useState<OrphanScanResponse | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [isScanning, setIsScanning] = useState(false);
@@ -159,6 +165,47 @@ export function OrphanFilesCard() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {form && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+            <div className="flex items-start gap-2.5 text-sm">
+              <input
+                id="download-auto-clean-orphans"
+                type="checkbox"
+                checked={form.getFieldValue("download.autoCleanOrphans") === "true"}
+                onChange={(event) =>
+                  form.setFieldValue("download.autoCleanOrphans", String(event.target.checked))
+                }
+                className="mt-1"
+              />
+              <div>
+                <label
+                  htmlFor="download-auto-clean-orphans"
+                  className="font-medium block cursor-pointer"
+                >
+                  Verwaiste Dateien bei Wartung automatisch bereinigen
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  Entfernt während der 6-stündigen Wartung verifizierte verwaiste Dateien und leere
+                  Job-Ordner (&gt; 10 Min., ohne aktive DB- oder frische Resume-Referenz).
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void form.handleSave(["download.autoCleanOrphans"])}
+              aria-disabled={form.isSaving}
+              aria-busy={form.isSaving}
+            >
+              {form.isSaving ? (
+                <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4 mr-1.5" />
+              )}
+              Speichern
+            </Button>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
@@ -266,7 +313,9 @@ export function OrphanFilesCard() {
                             {item.relativePath}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-xs">
-                            {formatSize(item.sizeBytes)}
+                            {item.kind === "directory"
+                              ? "Leerer Ordner"
+                              : formatSize(item.sizeBytes)}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                             {new Date(item.modifiedAt).toLocaleString("de-DE", {

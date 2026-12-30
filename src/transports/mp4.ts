@@ -16,6 +16,7 @@ export const mp4DownloadAdapter: SourceDownloadAdapter = {
     const outputPath = path.join(context.stagingDirectory, context.filename + extension);
     const failure = await downloadFile(source.url, outputPath, context.onProgress, context.signal, {
       pace: paceDownloadBytes,
+      reserveDiskSpace: context.reserveDiskSpace,
     });
     if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
     return { path: outputPath, extension };

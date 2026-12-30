@@ -200,5 +200,155 @@ describe("orphan-scanner", () => {
 
     expect(scan.items).toHaveLength(500);
     expect(scan.truncated).toBe(true);
+    // Deterministic alphabetical ordering before the 500-entry cap
+    expect(scan.items[0].relativePath).toBe("many/f-0000.tmp");
+    expect(scan.items[499].relativePath).toBe("many/f-0499.tmp");
+  });
+
+  it("reports failed/completed temp orphans without fresh .resume.json, protects fresh .resume.json, and detects empty job dirs + removed custom categories (R4.1)", async () => {
+    rootDir = mkdtempSync(path.join(tmpdir(), "pf-orphan-r41-"));
+    const completeRoot = path.join(rootDir, "downloads");
+    const tempRoot = path.join(completeRoot, "incomplete");
+    const nowMs = Date.now();
+
+    // 1. Failed job WITHOUT .resume.json -> temp files MUST be reported as orphans.
+    const failedNoResumeId = "33333333-3333-4333-8333-333333333333";
+    const failedNoResumeTitle = "Failed.NoResume.S01E01";
+    const failedNoResumeDir = path.join(
+      tempRoot,
+      jobDirectoryName(failedNoResumeTitle, failedNoResumeId)
+    );
+    const failedNoResumeFile = path.join(failedNoResumeDir, "partial.mp4");
+
+    // 2. Failed job WITH fresh valid .resume.json (2h old <= 24h) -> MUST remain protected!
+    const failedFreshResumeId = "44444444-4444-4444-8444-444444444444";
+    const failedFreshResumeTitle = "Failed.FreshResume.S01E02";
+    const failedFreshResumeDir = path.join(
+      tempRoot,
+      jobDirectoryName(failedFreshResumeTitle, failedFreshResumeId)
+    );
+    const failedFreshResumePart = path.join(failedFreshResumeDir, "partial.mp4");
+    const failedFreshResumeSidecar = path.join(failedFreshResumeDir, "partial.mp4.resume.json");
+
+    // 3. Failed job WITH expired .resume.json (30h old > 24h) -> MUST be reported as orphans!
+    const failedExpiredResumeId = "55555555-5555-4555-8555-555555555555";
+    const failedExpiredResumeTitle = "Failed.ExpiredResume.S01E03";
+    const failedExpiredResumeDir = path.join(
+      tempRoot,
+      jobDirectoryName(failedExpiredResumeTitle, failedExpiredResumeId)
+    );
+    const failedExpiredResumeSidecar = path.join(failedExpiredResumeDir, "partial.mp4.resume.json");
+
+    // 4. Completed job leftover temp file -> MUST be reported as orphan!
+    const completedId = "66666666-6666-4666-8666-666666666666";
+    const completedTitle = "Completed.Job.S01E04";
+    const completedTempDir = path.join(tempRoot, jobDirectoryName(completedTitle, completedId));
+    const completedTempFile = path.join(completedTempDir, "stale.tmp");
+
+    // 5. Empty job dir under configured category (left after Arr import) + removed custom category folder.
+    const emptyImportedDir = path.join(completeRoot, "sonarr", "imported-empty-job");
+    const removedCustomJobDir = path.join(completeRoot, "removed_custom_cat", "old-job");
+    const removedCustomFile = path.join(removedCustomJobDir, "Old.Custom.mkv");
+
+    for (const dir of [
+      failedNoResumeDir,
+      failedFreshResumeDir,
+      failedExpiredResumeDir,
+      completedTempDir,
+      emptyImportedDir,
+      removedCustomJobDir,
+    ]) {
+      mkdirSync(dir, { recursive: true });
+    }
+
+    writeFileSync(failedNoResumeFile, "failed-no-resume");
+    writeFileSync(failedFreshResumePart, "resumable-bytes");
+    writeFileSync(failedFreshResumeSidecar, JSON.stringify({ etag: '"v1"', totalLength: 1000 }));
+    writeFileSync(failedExpiredResumeSidecar, JSON.stringify({ etag: '"old"', totalLength: 1000 }));
+    writeFileSync(completedTempFile, "leftover-temp");
+    writeFileSync(removedCustomFile, "removed-category-file");
+
+    setAgeMinutes(failedNoResumeFile, 30, nowMs);
+    setAgeMinutes(failedFreshResumePart, 120, nowMs);
+    setAgeMinutes(failedFreshResumeSidecar, 120, nowMs); // 2h <= 24h
+    setAgeMinutes(failedExpiredResumeSidecar, 30 * 60, nowMs); // 30h > 24h
+    setAgeMinutes(completedTempFile, 30, nowMs);
+    setAgeMinutes(emptyImportedDir, 30, nowMs);
+    setAgeMinutes(removedCustomFile, 30, nowMs);
+
+    const rows = [
+      {
+        id: failedNoResumeId,
+        title: failedNoResumeTitle,
+        category: "sonarr",
+        status: "failed",
+        filePath: null,
+      },
+      {
+        id: failedFreshResumeId,
+        title: failedFreshResumeTitle,
+        category: "sonarr",
+        status: "failed",
+        filePath: null,
+      },
+      {
+        id: failedExpiredResumeId,
+        title: failedExpiredResumeTitle,
+        category: "sonarr",
+        status: "failed",
+        filePath: null,
+      },
+      {
+        id: completedId,
+        title: completedTitle,
+        category: "sonarr",
+        status: "completed",
+        filePath: path.join(completeRoot, "sonarr", "done", "Completed.Job.mkv"),
+      },
+    ];
+
+    const scan = await scanOrphanFiles({
+      completePath: completeRoot,
+      tempPath: tempRoot,
+      categories: ["sonarr"], // removed_custom_cat is NOT in configured categories!
+      rows,
+      nowMs,
+      minAgeMs: ORPHAN_MIN_AGE_MS,
+    });
+
+    const reportedPaths = scan.items.map(
+      (item) => `${item.scope}:${item.relativePath}:${item.kind}`
+    );
+    expect(reportedPaths).toEqual([
+      "complete:removed_custom_cat/old-job/Old.Custom.mkv:file",
+      "complete:sonarr/imported-empty-job:directory",
+      `temp:${jobDirectoryName(completedTitle, completedId)}/stale.tmp:file`,
+      `temp:${jobDirectoryName(failedExpiredResumeTitle, failedExpiredResumeId)}/partial.mp4.resume.json:file`,
+      `temp:${jobDirectoryName(failedNoResumeTitle, failedNoResumeId)}/partial.mp4:file`,
+    ]);
+    // Fresh resumable failed job is strictly excluded from orphan results.
+    expect(reportedPaths.some((p) => p.includes("FreshResume"))).toBe(false);
+
+    // Delete all reported entries -> removes empty job dir AND prunes removed_custom_cat parent,
+    // while keeping configured `sonarr` category folder and fresh resumable staging files intact.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    const del = await deleteOrphanFiles(
+      scan.items.map(({ scope, relativePath }) => ({ scope, relativePath })),
+      {
+        completePath: completeRoot,
+        tempPath: tempRoot,
+        categories: ["sonarr"],
+        rows,
+        nowMs,
+        minAgeMs: ORPHAN_MIN_AGE_MS,
+      }
+    );
+    expect(del.deleted).toBe(5);
+    expect(del.skipped).toBe(0);
+    expect(existsSync(emptyImportedDir)).toBe(false);
+    expect(existsSync(path.join(completeRoot, "sonarr"))).toBe(true); // configured category preserved
+    expect(existsSync(path.join(completeRoot, "removed_custom_cat"))).toBe(false); // removed category pruned
+    expect(existsSync(failedFreshResumePart)).toBe(true);
+    expect(existsSync(failedFreshResumeSidecar)).toBe(true);
   });
 });

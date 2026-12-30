@@ -114,6 +114,8 @@ export interface SourceDownloadContext {
   getContainer: () => Promise<"mkv" | "mp4">;
   expectations: JobSpec | null;
   mkvMetadata?: MkvContainerMetadata;
+  /** Worker-injected disk-space reservation callback (keeps transports decoupled from server). */
+  reserveDiskSpace?: (expectedBytes: number, multiplier?: number) => Promise<void>;
   signal: AbortSignal;
   onProgress: (
     percent: number,

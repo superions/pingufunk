@@ -21,7 +21,7 @@ import { downloadSource, getTransportDescriptor, transferSource } from "@/transp
 import type { CatalogueDownloadMetadata } from "@/catalogue/types";
 import type { JobTransport, MkvContainerMetadata } from "@/types/provider";
 import type { WorkerLease } from "../worker-lease";
-import { assertSufficientDiskSpace } from "../disk-space";
+import { releaseDiskSpaceReservation, reserveDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
 import { convertMp4ToMkvWithOptionalDualAudio } from "../secondary-audio";
 import { SourceDownloadError } from "@/lib/download-failure";
@@ -124,9 +124,10 @@ export async function processOwnedDownload(
       await ensureOwnedDirectory(downloadTempPath, tempJobDir);
       await ensureOwnedDirectory(downloadBasePath, categoryDir);
 
-      // Fail closed before starting the HTTP/HLS transfer if free disk space is insufficient.
+      // Fail closed and reserve disk bytes process-wide before starting the HTTP/HLS/YouTube transfer.
       const expectedDiskBytes = Number(download.totalSize > 0 ? download.totalSize : download.size);
-      await assertSufficientDiskSpace([downloadTempPath, downloadBasePath], expectedDiskBytes);
+      const diskDirectories = [downloadTempPath, downloadBasePath];
+      await reserveDiskSpace(downloadId, diskDirectories, expectedDiskBytes);
 
       // Revalidate frozen programme binding before transfer when supported by the transport.
       if (
@@ -194,6 +195,13 @@ export async function processOwnedDownload(
         getContainer,
         expectations,
         mkvMetadata,
+        reserveDiskSpace: (bytes, multiplier) =>
+          reserveDiskSpace(
+            downloadId,
+            diskDirectories,
+            bytes,
+            multiplier !== undefined ? { multiplier } : undefined
+          ),
         signal: jobSignal,
         onProgress: async (progress, downloadedBytes, totalBytes, speed) => {
           if (lease.ownershipLost || jobSignal.aborted || isCancelled()) return;
@@ -239,6 +247,8 @@ export async function processOwnedDownload(
       assertNotCancelled();
 
       if (extension.toLowerCase() === ".mp4" && (await getContainer()) === "mkv") {
+        const stagedStat = await fs.lstat(stagedPath);
+        await reserveDiskSpace(downloadId, [downloadTempPath], stagedStat.size, { multiplier: 2 });
         const convertedPath = path.join(tempJobDir, `${filename}.mkv`);
         await assertNewOutputPath(convertedPath);
         assertNotCancelled();
@@ -277,6 +287,8 @@ export async function processOwnedDownload(
         stagedPath = convertedPath;
         extension = ".mkv";
       } else if (extension.toLowerCase() === ".mkv" && stagedSubtitles.length > 0) {
+        const stagedStat = await fs.lstat(stagedPath);
+        await reserveDiskSpace(downloadId, [downloadTempPath], stagedStat.size, { multiplier: 2 });
         const muxedPath = path.join(tempJobDir, `.${filename}.submux.mkv`);
         const { muxSubtitlesIntoMkv } = await import("@/transports/ffmpeg");
         const muxed = await muxSubtitlesIntoMkv(
@@ -317,7 +329,8 @@ export async function processOwnedDownload(
         tempJobDir,
         downloadBasePath,
         categoryDir,
-        completeJobDir
+        completeJobDir,
+        downloadId
       );
       // Sidecar SRT placement when MKV conversion is disabled; clean up staged SRTs after MKV muxing.
       if (extension.toLowerCase() === ".mp4" && stagedSubtitles.length > 0) {
@@ -413,6 +426,7 @@ export async function processOwnedDownload(
         lease
       );
     } finally {
+      releaseDiskSpaceReservation(downloadId);
       runtime.activeControllers.delete(downloadId);
       runtime.cancelledJobs.delete(downloadId);
       runtime.pausedJobs.delete(downloadId);

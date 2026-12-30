@@ -16,6 +16,9 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
     const { getFfmpegPath, mergeVideoAudio } = await import("./ffmpeg");
     await fs.access(getFfmpegPath());
     const resolved = await resolveYoutubeMedia(source, context.signal, source.selection);
+    if (resolved.size > 0 && context.reserveDiskSpace) {
+      await context.reserveDiskSpace(resolved.size);
+    }
     // VP9/AV1/Opus streams cannot be stream-copied conformantly into MP4; force lossless MKV.
     const requiresMkv =
       resolved.selection.vcodec === "vp9" ||
@@ -42,10 +45,19 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
             speed
           ),
         context.signal,
-        { chunkSize: 10 * 1024 * 1024, pace: paceDownloadBytes, proxyScope: "youtube" }
+        {
+          chunkSize: 10 * 1024 * 1024,
+          pace: paceDownloadBytes,
+          proxyScope: "youtube",
+          reserveDiskSpace: context.reserveDiskSpace,
+        }
       );
       if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
       completedBytes += (await fs.stat(/*turbopackIgnore: true*/ file)).size;
+    }
+    if (completedBytes > 0 && context.reserveDiskSpace) {
+      // Reserve 2x staging headroom before lossless FFmpeg muxing writes the combined container.
+      await context.reserveDiskSpace(completedBytes, 2);
     }
     const mkvMetadata = context.mkvMetadata
       ? { broadcaster: "YouTube", ...context.mkvMetadata }

@@ -2,13 +2,14 @@ import * as fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { prisma, writeTransaction } from "@/lib/db";
-import { getDownloadPathMapping } from "@/lib/env";
+import { getDownloadPathMapping, getDownloadTempPath } from "@/lib/env";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import { emitQueueUpdated } from "@/lib/live-events";
 import {
   assertLocalFileSafeForRemoval,
   getDownloadBasePath,
   InvalidDownloadInputError,
+  jobDirectoryName,
   localFilePathForRemoval,
   publicDownloadCategory,
   removeEmptyJobDirectory,
@@ -115,6 +116,47 @@ async function removeJobSidecarSubtitles(
   }
 }
 
+async function removeFailedTempJobDir(
+  title: string,
+  id: string,
+  localBasePath: string
+): Promise<void> {
+  const tempRoot = path.resolve(getDownloadTempPath(localBasePath));
+  let jobDirName: string;
+  try {
+    jobDirName = jobDirectoryName(title, id);
+  } catch {
+    return;
+  }
+  const tempJobDir = path.resolve(tempRoot, jobDirName);
+  const rel = path.relative(tempRoot, tempJobDir);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return;
+
+  const walkAndRemove = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 4) return;
+    let stat;
+    try {
+      stat = await fs.lstat(dir);
+    } catch {
+      return;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walkAndRemove(fullPath, depth + 1);
+      } else if (entry.isFile()) {
+        await fs.unlink(fullPath).catch(() => {});
+      }
+    }
+    await fs.rmdir(dir).catch(() => {});
+  };
+
+  await walkAndRemove(tempJobDir, 0);
+}
+
 export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promise<boolean> {
   assertWritesEnabled();
   const download = await prisma.download.findUnique({
@@ -127,39 +169,44 @@ export async function deleteHistoryItem(nzoId: string, delFiles: boolean): Promi
 
   // Map old remote paths only within the configured root. Unsafe paths leave
   // both the file and history entry intact instead of deleting a neighbor.
-  if (delFiles && download.filePath) {
+  if (delFiles) {
     const localBasePath = await getDownloadBasePath();
-    const pathMapping = getDownloadPathMapping();
-    const localPath = localFilePathForRemoval(
-      { ...download, filePath: download.filePath },
-      localBasePath,
-      pathMapping
-    );
-    const mappedPath = pathMapping
-      ? path.join(pathMapping, path.relative(path.resolve(localBasePath), localPath))
-      : localPath;
-    const otherOwner = await prisma.download.findFirst({
-      where: {
-        id: { not: nzoId },
-        filePath: { in: [...new Set([localPath, mappedPath, download.filePath])] },
-      },
-      select: { id: true },
-    });
-    if (otherOwner) {
-      throw new UnsafeDownloadPathError("Download file is also referenced by another job");
-    }
-    // Symlinks or root escapes throw UnsafeDownloadPathError inside assertLocalFileSafeForRemoval.
-    // A false return means the primary video is already gone (e.g. imported by Sonarr/Radarr), so
-    // any remaining job-owned sidecar .srt files and the empty job folder still get cleaned up.
-    if (await assertLocalFileSafeForRemoval(localPath, localBasePath)) {
-      try {
-        await fs.unlink(localPath);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (download.filePath) {
+      const pathMapping = getDownloadPathMapping();
+      const localPath = localFilePathForRemoval(
+        { ...download, filePath: download.filePath },
+        localBasePath,
+        pathMapping
+      );
+      const mappedPath = pathMapping
+        ? path.join(pathMapping, path.relative(path.resolve(localBasePath), localPath))
+        : localPath;
+      const otherOwner = await prisma.download.findFirst({
+        where: {
+          id: { not: nzoId },
+          filePath: { in: [...new Set([localPath, mappedPath, download.filePath])] },
+        },
+        select: { id: true },
+      });
+      if (otherOwner) {
+        throw new UnsafeDownloadPathError("Download file is also referenced by another job");
       }
+      // Symlinks or root escapes throw UnsafeDownloadPathError inside assertLocalFileSafeForRemoval.
+      // A false return means the primary video is already gone (e.g. imported by Sonarr/Radarr), so
+      // any remaining job-owned sidecar .srt files and the empty job folder still get cleaned up.
+      if (await assertLocalFileSafeForRemoval(localPath, localBasePath)) {
+        try {
+          await fs.unlink(localPath);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+      await removeJobSidecarSubtitles(localPath, localBasePath, nzoId);
+      await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
     }
-    await removeJobSidecarSubtitles(localPath, localBasePath, nzoId);
-    await removeEmptyJobDirectory(localPath, localBasePath).catch(() => {});
+    if (download.status === "failed") {
+      await removeFailedTempJobDir(download.title, download.id, localBasePath).catch(() => {});
+    }
   }
 
   await prisma.download.delete({

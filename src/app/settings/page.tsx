@@ -403,7 +403,7 @@ export default function SettingsPage() {
                 isReadingSystem={isReadingSystem}
                 onRefresh={() => void fetchSystemInfo()}
               />
-              <OrphanFilesCard />
+              <OrphanFilesCard form={form} />
             </TabsContent>
           </Tabs>
         </CardContent>

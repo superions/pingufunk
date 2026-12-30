@@ -1,7 +1,9 @@
 import { pruneExpiredDatabaseCaches, type DatabaseCachePruneResult } from "@/lib/cache";
 import { databaseProvider, prisma } from "@/lib/db";
 import { describeError, logger } from "@/lib/logger";
+import { getSetting } from "@/lib/settings";
 import { writesEnabled } from "@/lib/write-gate";
+import { deleteOrphanFiles, scanOrphanFiles } from "./orphan-scanner";
 
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -10,6 +12,8 @@ export interface DatabaseMaintenanceResult {
   pruned: DatabaseCachePruneResult;
   sqliteOptimized: boolean;
   sqliteWalCheckpointed: boolean;
+  orphansDeleted?: number;
+  orphansFreedBytes?: number;
 }
 
 let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
@@ -20,6 +24,7 @@ let inflightMaintenance: Promise<void> | null = null;
  * - Prunes expired reconstructible cache rows across SQLite and PostgreSQL (`SourceEnrichment`,
  *   `TvdbEpisode`, `TvdbSeries`, `TmdbMovie`, `EnqueueIntent`, `TopicCategory`).
  * - On SQLite, runs `PRAGMA optimize` and a non-blocking `PRAGMA wal_checkpoint(PASSIVE)`.
+ * - When opt-in `download.autoCleanOrphans` is enabled, cleans verified orphaned files/empty dirs.
  * Strict no-op under `PINGUFUNK_WRITES_ENABLED=0`.
  */
 export async function runDatabaseMaintenance(
@@ -73,6 +78,38 @@ export async function runDatabaseMaintenance(
     }
   }
 
+  let orphansDeleted: number | undefined;
+  let orphansFreedBytes: number | undefined;
+  const autoCleanOrphans =
+    (await getSetting("download.autoCleanOrphans").catch(() => null)) === "true";
+  if (autoCleanOrphans) {
+    try {
+      const scan = await scanOrphanFiles({ nowMs: now.getTime() });
+      if (scan.items.length > 0) {
+        const result = await deleteOrphanFiles(
+          scan.items.map(({ scope, relativePath }) => ({ scope, relativePath })),
+          { nowMs: now.getTime() }
+        );
+        orphansDeleted = result.deleted;
+        orphansFreedBytes = result.freedBytes;
+        if (result.deleted > 0) {
+          logger.info("DatabaseMaintenance", "Automatically cleaned orphaned download entries", {
+            deleted: result.deleted,
+            skipped: result.skipped,
+            freedBytes: result.freedBytes,
+          });
+        }
+      } else {
+        orphansDeleted = 0;
+        orphansFreedBytes = 0;
+      }
+    } catch (error) {
+      logger.warn("DatabaseMaintenance", "Automatic orphan cleanup failed", {
+        ...describeError(error),
+      });
+    }
+  }
+
   if (prunedTotal > 0) {
     logger.info("DatabaseMaintenance", "Pruned expired database cache rows", {
       ...pruned,
@@ -86,6 +123,7 @@ export async function runDatabaseMaintenance(
     pruned,
     sqliteOptimized,
     sqliteWalCheckpointed,
+    ...(orphansDeleted !== undefined ? { orphansDeleted, orphansFreedBytes } : {}),
   };
 }
 
