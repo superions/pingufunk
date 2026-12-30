@@ -209,6 +209,7 @@ export function buildExpandedPersistenceEntries(
       subtitleLanguages: row.subtitleLanguages,
       subtitleTracks: row.sourceSubtitleTracks,
       audioTracks: row.sourceAudioTracks,
+      ...(row.sourceMediaCodecs ? { mediaCodecs: row.sourceMediaCodecs } : {}),
       originalVersion: row.originalVersion ?? false,
       audioDescription: row.audioDescription ?? false,
       signLanguage: row.signLanguage ?? false,

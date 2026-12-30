@@ -667,7 +667,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R5 — Sendermodule, YouTube-Reife & DACH-Quellen-Ausbau
 
-- [ ] **R5.1a-1 — ARD-Regional-URLs, erweiterte CDN-Allowlist & Generic-Upgrade**
+- [x] **R5.1a-1 — ARD-Regional-URLs, erweiterte CDN-Allowlist & Generic-Upgrade**
   - **Abhängigkeit:** `R1.1`.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/ard/{index,page-gateway,media,hls,live-fallback}.ts` (`ard/index.ts` 420 LOC schneiden),

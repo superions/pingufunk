@@ -172,16 +172,18 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
   }
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(item).not.toHaveProperty("audioLanguage");
-  expect(isProbeableMp4(urls[0])).toBe(false);
+  expect(isProbeableMp4(urls[0])).toBe(true);
+  expect(isProbeableMp4("https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4")).toBe(false);
+  expect(isProbeableMp4("https://unknown-cdn.example.invalid/film.mp4")).toBe(false);
 });
 
 it.each([
   ["http://rbb-progressive.ard-mcdn.de/film.mp4", 0, false],
   ["https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4", 1, true],
-  ["https://other.ard-mcdn.de/film.mp4", 1, true],
+  ["https://other.ard-mcdn.de/film.mp4", 2, true],
   ["https://rbb-progressive.ard-mcdn.de:8443/film.mp4", 0, false],
   ["https://private:secret@rbb-progressive.ard-mcdn.de/film.mp4", 0, false],
-  ["https://rbb-progressive.ard-mcdn.de/film.m3u8", 1, false],
+  ["https://rbb-progressive.ard-mcdn.de/film.m3u8", 2, false],
   [`${urls[0]}#other`, 0, false],
   ["not-a-url", 0, false],
 ])(
@@ -201,10 +203,15 @@ it.each([
       )
     ).toBe(true);
     expect(fetch).toHaveBeenCalledTimes(requests);
-    for (const [target] of fetch.mock.calls)
-      expect(target).toBe(
-        `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`
-      );
+    const gatewayUrl = `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`;
+    if (requests >= 1) {
+      expect(fetch.mock.calls[0][0]).toBe(gatewayUrl);
+    }
+    for (const [target] of fetch.mock.calls.slice(1)) {
+      // Secondary fallback probes may only hit allowlisted public-broadcaster media URLs, never evil hosts.
+      expect(target).toBe(url);
+      expect(String(target)).not.toContain(".evil.invalid");
+    }
   }
 );
 
@@ -250,16 +257,33 @@ it.each([
     expect(facts?.sourceAudioEvidence).toBeUndefined();
     expect(facts?.audioLanguage ?? null).toBeNull();
   }
-  expect(fetch).toHaveBeenCalledTimes(kind === "expired" ? 2 : 1);
+  // "expired" queries Page-Gateway twice (enrich + enrichRenditions); "unknown" ("und") runs
+  // bounded MP4 header fallback on allowlisted rbb-progressive.ard-mcdn.de (1 gateway + 1 range probe).
+  expect(fetch).toHaveBeenCalledTimes(kind === "expired" || kind === "unknown" ? 2 : 1);
 });
 
 it("cannot transfer RBB evidence across selectors or invent it from an RBB sender label", async () => {
   const fetch = mock();
-  const candidate = { ...item, url_website: "https://example.invalid/film" };
+  const candidate = {
+    ...item,
+    url_website: "https://example.invalid/film",
+    url_video_hd: "https://unprobeable.example.invalid/film-1080.mp4",
+    url_video: "https://unprobeable.example.invalid/film-720.mp4",
+    url_video_low: "",
+  };
   expect((await enrichSourceAudio([candidate], new HttpRequestBudget())).get(candidate)).toEqual([
     candidate,
   ]);
   expect(fetch).not.toHaveBeenCalled();
+
+  // Even with probeable regional ARD CDN URLs, ARD Page-Gateway is never queried from an RBB channel label alone.
+  const regionalCandidate = { ...item, url_website: "https://example.invalid/film" };
+  expect(
+    (await enrichSourceAudio([regionalCandidate], new HttpRequestBudget())).get(regionalCandidate)
+  ).toEqual([regionalCandidate]);
+  expect(fetch.mock.calls.some(([target]) => String(target).includes("api.ardmediathek.de"))).toBe(
+    false
+  );
   expect(
     ardEdition(
       [
@@ -513,7 +537,7 @@ it("selects deterministically the smallest standard ARD OV-MP4 track and exclude
   expect(facts!.audioLanguage).toBe("de");
   expect(facts!.audioTracks).toEqual([
     {
-      language: "fr",
+      language: "fra",
       kind: "original",
       url: ovFr360,
       label: "Originalton (Französisch)",
@@ -769,9 +793,11 @@ it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.
   const adUndUrl = "https://ctv-videos.daserste.de/synthetic/ad-und.mp4";
   const signUndUrl = "https://ctv-videos.daserste.de/synthetic/sign-und.mp4";
   const mulUrl = "https://ctv-videos.daserste.de/synthetic/mul.mp4";
-  const nonProbeableUrl = "https://rbb-progressive.ard-mcdn.de/synthetic/undeclared-1080.mp4";
+  const regionalProbeableUrl = "https://rbb-progressive.ard-mcdn.de/synthetic/undeclared-1080.mp4";
+  const nonProbeableUrl = "https://unknown-cdn.example.invalid/synthetic/undeclared-1080.mp4";
 
   expect(isProbeableMp4(probeableUrl)).toBe(true);
+  expect(isProbeableMp4(regionalProbeableUrl)).toBe(true);
   expect(isProbeableMp4(nonProbeableUrl)).toBe(false);
 
   const mp4De = syntheticMp4(1920, 1080, ["deu"]);
@@ -933,7 +959,26 @@ it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.
   expect(mixedBatch[0].sourceAudioEvidence).toBeUndefined();
   expect(rangeCalls).toBe(0);
 
-  // 5. Non-standard kinds with und, mul, and non-probeable RBB host with audios: [] never probe.
+  // 5. Non-standard kinds with und, mul, and non-probeable arbitrary host with audios: [] never probe,
+  //    while regional ARD CDN hosts (rbb-progressive.ard-mcdn.de) probe undeclared MP4s without synthesizing ard_media.
+  rangeCalls = 0;
+  currentPage = buildSingleEntryPage({
+    url: regionalProbeableUrl,
+    mimeType: "video/mp4",
+    audios: [],
+  });
+  const regionalFacts = await ardSource.enrich(
+    { ...item, url_video_hd: regionalProbeableUrl, url_video: "", url_video_low: "" },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(regionalFacts).toMatchObject({
+    audioLanguage: "de",
+    width: 1920,
+    height: 1080,
+  });
+  expect(regionalFacts?.sourceAudioEvidence).toBeUndefined();
+  expect(rangeCalls).toBeGreaterThanOrEqual(1);
+
   for (const [targetUrl, audios] of [
     [adUndUrl, [{ kind: "audio-description", languageCode: "und" }]],
     [signUndUrl, [{ kind: "sign-language", languageCode: "und" }]],
@@ -1102,6 +1147,25 @@ it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs a
   for (const validId of [uuidId, uuidAdId, uuidDgsId, bridId, rbbId, rbbPubId]) {
     expect(ardVideoId(`https://www.ardmediathek.de/video/${validId}`)).toBe(validId);
     expect(ardVideoId(`https://www.ardmediathek.de/video/tatort/hr/${validId}`)).toBe(validId);
+    expect(
+      ardVideoId(`https://www.ardmediathek.de/video/${validId}?utm_source=feed&utm_medium=rss`)
+    ).toBe(validId);
+  }
+
+  for (const regionalUrl of [
+    `https://www.br.de/mediathek/video/${uuidId}`,
+    `https://www.ndr.de/fernsehen/sendungen/extra_3/video/${uuidId}?utm_source=x`,
+    `https://www1.wdr.de/mediathek/video/sendungen/quarks/${uuidId}.html`,
+    `https://www.swr.de/video/${uuidId}`,
+    `https://www.mdr.de/video/${uuidId}`,
+    `https://www.rbb-online.de/rbbpraxis/archiv/${rbbId}.html`,
+    `https://www.hr-fernsehen.de/sendungen-a-z/tatort/${uuidId}`,
+    `https://www.sr.de/sr/mediathek/video/${uuidId}`,
+    `https://www.daserste.de/unterhaltung/krimi/tatort/videos/${uuidId}`,
+    `https://www.tagesschau.de/multimedia/video/${uuidId}`,
+    `https://www.sportschau.de/video/${uuidId}`,
+  ]) {
+    expect(ardVideoId(regionalUrl)).not.toBeNull();
   }
 
   for (const invalidWebsite of [
@@ -1115,9 +1179,9 @@ it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs a
     `https://www.ardmediathek.de/video/${encodeId(`${uuidRaw}/a/b`)}`,
     `https://www.ardmediathek.de/video/${encodeId(`${uuidRaw}?x=1`)}`,
     `https://www.ardmediathek.de/video/${encodeId(`rbb_${uuidRaw}/nested`)}`,
-    `https://www.ardmediathek.de/video/${uuidId}?foo=1`,
     `https://www.ardmediathek.de/video/${uuidId}#fragment`,
     `https://www.ardmediathek.de/video/${uuidId}=`,
+    `https://www.br.de.evil.invalid/video/${uuidId}`,
     `https://example.invalid/video/${uuidId}`,
   ]) {
     expect(ardVideoId(invalidWebsite)).toBeNull();
@@ -1619,8 +1683,8 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
   ).toBeNull();
 
   // Matched undeclared_mp4 slot (unprobeable host, no dims) must NOT trigger live fallback to a sibling URL.
-  const unprobeableStale = "https://cdn-other.ard-mcdn.de/de/2026/08/26/stale.mp4";
-  const unprobeableSibling = "https://cdn-other.ard-mcdn.de/de/2026/11/25/sibling.mp4";
+  const unprobeableStale = "https://unprobeable-cdn.example.invalid/de/2026/08/26/stale.mp4";
+  const unprobeableSibling = "https://unprobeable-cdn.example.invalid/de/2026/11/25/sibling.mp4";
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof globalThis.fetch>(async () =>
@@ -1658,4 +1722,128 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
       { budget: new HttpRequestBudget(6, 5_000) }
     )
   ).toBeNull();
+
+  // Explicit Page-Gateway sign-language stream resolves DGS fallback with signLanguage: true,
+  // omits standard ard_media evidence, stays excluded under default policy, and is selectable
+  // only when policy.includeSignLanguage is true (R5.1a-1).
+  const liveDgsHd =
+    "https://ctv-videos.daserste.de/de/2026/11/25/DEGSM272483/DEGSM272483_33025_gebaerdensprache_1920x1080.mp4";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            ...repubPage.widgets[0],
+            mediaCollection: {
+              embedded: {
+                streams: [
+                  ...repubPage.widgets[0].mediaCollection.embedded.streams,
+                  {
+                    kind: "sign-language",
+                    media: [
+                      {
+                        url: liveDgsHd,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 1080,
+                        audios: [{ languageCode: "deu", kind: "standard" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+  const dgsExpanded = await ardSource.enrichRenditions!(
+    {
+      ...staleStandard,
+      url_website: `https://www.ardmediathek.de/video/${repubId}?utm_source=feed`,
+      title: "Die leisen und die großen Töne (Gebärdensprache)",
+    },
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(dgsExpanded).toHaveLength(1);
+  expect(dgsExpanded![0]).toMatchObject({
+    url_video_hd: liveDgsHd,
+    audioLanguage: "de",
+    signLanguage: true,
+  });
+  expect(dgsExpanded![0].sourceAudioEvidence).toBeUndefined();
+  expect(selectLanguageVariants(dgsExpanded!, DEFAULT_LANGUAGE_POLICY)).toEqual([]);
+  expect(
+    selectLanguageVariants(dgsExpanded!, { ...DEFAULT_LANGUAGE_POLICY, includeSignLanguage: true })
+  ).toHaveLength(1);
+});
+
+it("enriches ARD regional URLs and standardizes extractArdOriginalAudioTrack to ISO-639-2 eng (R5.1a-1)", async () => {
+  const regId = Buffer.from("crid://ard.de/r51a1-regional-eng").toString("base64url");
+  const mainUrl = "https://cdn-storage.br.de/synthetic/main-de-1080p.mp4";
+  const ovEnUrl = "https://cdn-storage.br.de/synthetic/ov-en-360p.mp4";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        widgets: [
+          {
+            id: regId,
+            type: "player_ondemand",
+            availableTo: "2099-06-01T00:00:00Z",
+            mediaCollection: {
+              embedded: {
+                meta: { ovLanguageCode: "en" },
+                streams: [
+                  {
+                    kind: "main",
+                    media: [
+                      {
+                        url: mainUrl,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 1920,
+                        maxVResolutionPx: 1080,
+                        audios: [{ languageCode: "deu", kind: "standard" }],
+                      },
+                      {
+                        url: ovEnUrl,
+                        mimeType: "video/mp4",
+                        maxHResolutionPx: 640,
+                        maxVResolutionPx: 360,
+                        audios: [{ languageCode: "eng", kind: "standard" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      })
+    )
+  );
+  const regionalItem: ApiResultItem = {
+    ...item,
+    channel: "BR",
+    url_website: `https://www.br.de/mediathek/video/${regId}?utm_source=x`,
+    url_video_hd: mainUrl,
+    url_video: "",
+    url_video_low: "",
+  };
+  expect(ardSource.matches(regionalItem)).toBe(true);
+  const facts = await ardSource.enrich(regionalItem, { budget: new HttpRequestBudget(6, 5_000) });
+  expect(facts).toMatchObject({
+    sourceModule: "ard",
+    audioLanguage: "de",
+    audioTracks: [
+      {
+        language: "eng",
+        kind: "original",
+        url: ovEnUrl,
+        label: "Originalton (Englisch)",
+      },
+    ],
+  });
 });

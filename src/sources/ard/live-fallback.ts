@@ -2,13 +2,19 @@ import type { SourceAvailability } from "@/lib/content-dates";
 import { classifyLanguageEdition, stableUrlIdentity } from "@/lib/language-editions";
 import { resolutionBucket, resolutionRank } from "@/lib/rendition-quality";
 import type { ApiResultItem } from "@/types";
-import type { SourceAudioEvidence, SourceAudioTrack, SourceSubtitleTrack } from "../types";
+import type {
+  SourceAudioEvidence,
+  SourceAudioTrack,
+  SourceMediaCodecs,
+  SourceSubtitleTrack,
+} from "../types";
 import {
   ardDimensions,
   classifyArdAudio,
   isArdHlsMediaEntry,
   isArdHlsUrl,
   isArdProgressiveMp4,
+  isArdSignLanguageUrl,
   isSafeArdHttpsUrl,
   type ArdMediaLike,
 } from "./media";
@@ -24,6 +30,8 @@ export interface LiveArdCandidate {
   liveUrl: string;
   staleSlotUrl: string;
   catalogueEdition: CatalogueArdEdition;
+  /** Which Page-Gateway stream pool matched (`sign-language` stream vs `main` stream). */
+  fromSignLanguageStream?: boolean;
 }
 
 const ARD_SLOTS: readonly ArdSlotKey[] = ["url_video_hd", "url_video", "url_video_low"];
@@ -120,14 +128,33 @@ function slotForDimensions(dim: { width: number; height: number } | null): {
  *   of a declared live `source.media` entry (blocking foreign hosts, `.evil.invalid`, HTTP,
  *   credentials, ports, and `.m3u8` vs `.mp4` cross-class leaks).
  * - Filters strictly to unambiguous declared Page-Gateway renditions matching the Filmliste row's
- *   edition (`standard`, `audio_description`, `clear_speech`, `original_version`; `sign_language`
- *   fails closed because ARD MP4 audio declarations carry no distinct DGS marker).
+ *   edition (`standard`, `audio_description`, `clear_speech`, `original_version`, and
+ *   `sign_language` ONLY when backed by explicit Page-Gateway sign-language evidence:
+ *   a `sign-language` stream, a DGS/Gebärdensprache media URL marker, or a `/gebaerdensprache`
+ *   item ID — never relabeling unmarked standard renditions as DGS or vice-versa).
  */
 export function selectLiveArdRenditions(
   media: ArdMedia[],
-  item: ApiResultItem
+  item: ApiResultItem,
+  signLanguageMedia: ArdMedia[] = []
 ): LiveArdCandidate[] {
-  if (media.length === 0) return [];
+  const catalogueEdition = classifyCatalogueArdEdition(item);
+  const id = ardVideoId(item.url_website);
+  const decodedId = id ? Buffer.from(id, "base64url").toString("utf8").toLowerCase() : "";
+  const isDedicatedDgsItem = /\/(?:gebaerdensprache|dgs)(?:$|[/?])/.test(decodedId);
+
+  const candidatePool: Array<{ entry: ArdMedia; fromSignLanguageStream: boolean }> =
+    catalogueEdition === "sign_language"
+      ? [
+          ...signLanguageMedia.map((entry) => ({ entry, fromSignLanguageStream: true })),
+          ...media
+            .filter((entry) => isDedicatedDgsItem || isArdSignLanguageUrl(entry.url))
+            .map((entry) => ({ entry, fromSignLanguageStream: false })),
+        ]
+      : media.map((entry) => ({ entry, fromSignLanguageStream: false }));
+
+  if (candidatePool.length === 0) return [];
+  const poolEntries = candidatePool.map((itemEntry) => itemEntry.entry);
 
   const activeSlots = ARD_SLOTS.map((slot) => ({
     slot,
@@ -146,15 +173,12 @@ export function selectLiveArdRenditions(
   );
   if (activeSlots.length === 0) return [];
 
-  if (activeSlots.some((entry) => hasQuerySelectorMismatch(media, entry.url))) {
+  if (activeSlots.some((entry) => hasQuerySelectorMismatch(poolEntries, entry.url))) {
     return [];
   }
 
-  const catalogueEdition = classifyCatalogueArdEdition(item);
-  if (catalogueEdition === "sign_language") return [];
-
   const livePairs = new Set<string>();
-  for (const entry of media) {
+  for (const { entry } of candidatePool) {
     const cls = entryMediaClass(entry);
     const parsed = urlOriginAndPath(entry.url);
     if (cls && parsed) livePairs.add(`${parsed.origin}|${cls}`);
@@ -175,18 +199,20 @@ export function selectLiveArdRenditions(
     originalVersion: boolean;
     audioDescription: boolean;
     clearSpeech: boolean;
+    fromSignLanguageStream: boolean;
     dim: { width: number; height: number } | null;
   }> = [];
   const seenIdentities = new Set<string>();
 
-  for (const entry of media) {
+  for (const { entry, fromSignLanguageStream } of candidatePool) {
     const cls = entryMediaClass(entry);
     const parsed = urlOriginAndPath(entry.url);
     if (!cls || !parsed || !allowedPairs.has(`${parsed.origin}|${cls}`)) continue;
 
     const identity = stableUrlIdentity(entry.url);
     if (seenIdentities.has(identity)) continue;
-    const classified = classifyArdAudio(media, entry.url);
+    const scopeMedia = fromSignLanguageStream ? signLanguageMedia : media;
+    const classified = classifyArdAudio(scopeMedia, entry.url);
     if (classified.status !== "declared") continue;
 
     seenIdentities.add(identity);
@@ -198,13 +224,16 @@ export function selectLiveArdRenditions(
       originalVersion: classified.edition.originalVersion,
       audioDescription: classified.edition.audioDescription,
       clearSpeech: classified.edition.clearSpeech,
-      dim: ardDimensions(media, entry.url),
+      fromSignLanguageStream,
+      dim: ardDimensions(scopeMedia, entry.url),
     });
   }
   if (declaredLive.length === 0) return [];
 
   let editionEntries = declaredLive.filter((entry) => {
     switch (catalogueEdition) {
+      case "sign_language":
+        return !entry.audioDescription && !entry.clearSpeech;
       case "audio_description":
         return entry.audioDescription;
       case "clear_speech":
@@ -213,10 +242,11 @@ export function selectLiveArdRenditions(
         return (
           !entry.audioDescription &&
           !entry.clearSpeech &&
+          !isArdSignLanguageUrl(entry.url) &&
           (entry.originalVersion || entry.audioLanguage !== "de")
         );
       case "standard":
-        return !entry.audioDescription && !entry.clearSpeech;
+        return !entry.audioDescription && !entry.clearSpeech && !isArdSignLanguageUrl(entry.url);
     }
   });
   if (editionEntries.length === 0) return [];
@@ -238,7 +268,7 @@ export function selectLiveArdRenditions(
       if (languages.size !== 1) return [];
     }
   } else {
-    // AD and Clear Speech prefer German when available; otherwise accept only a single language.
+    // AD, Clear Speech, and Sign Language prefer German when available; otherwise accept only a single language.
     const germanEntries = editionEntries.filter((entry) => entry.audioLanguage === "de");
     if (germanEntries.length > 0) {
       editionEntries = germanEntries;
@@ -261,7 +291,13 @@ export function selectLiveArdRenditions(
 
   const bestBySlot = new Map<
     ArdSlotKey,
-    { url: string; rank: number; pixels: number; staleSlotUrl: string }
+    {
+      url: string;
+      rank: number;
+      pixels: number;
+      staleSlotUrl: string;
+      fromSignLanguageStream: boolean;
+    }
   >();
 
   for (const entry of preferredEntries) {
@@ -283,6 +319,7 @@ export function selectLiveArdRenditions(
         rank,
         pixels,
         staleSlotUrl: fallbackStaleBySlot.get(slot) ?? firstEligibleStaleUrl,
+        fromSignLanguageStream: entry.fromSignLanguageStream,
       });
     }
   }
@@ -296,6 +333,7 @@ export function selectLiveArdRenditions(
       liveUrl: picked.url,
       staleSlotUrl: picked.staleSlotUrl,
       catalogueEdition,
+      ...(picked.fromSignLanguageStream ? { fromSignLanguageStream: true } : {}),
     });
   }
   return output;
@@ -314,6 +352,7 @@ export interface ArdExpandedSlotFacts {
   audioEvidence?: SourceAudioEvidence;
   effectiveDim: { width: number; height: number } | null;
   bandwidthBps?: number | null;
+  mediaCodecs?: SourceMediaCodecs;
   subtitleLanguages: string[];
   audioTracks: SourceAudioTrack[];
 }
@@ -326,7 +365,11 @@ export function buildArdExpandedSlotItem(
   availability: SourceAvailability,
   resolved: ArdExpandedSlotFacts,
   subtitleTracks: SourceSubtitleTrack[],
-  opts?: { resolvedFromUrl?: string; forceOriginalVersion?: boolean }
+  opts?: {
+    resolvedFromUrl?: string;
+    forceOriginalVersion?: boolean;
+    forceSignLanguage?: boolean;
+  }
 ): { expanded?: ApiResultItem; conflict?: ApiResultItem } {
   const slotBase: ApiResultItem = {
     ...item,
@@ -343,27 +386,30 @@ export function buildArdExpandedSlotItem(
   const originalVersion =
     resolved.originalVersion ||
     Boolean(opts?.forceOriginalVersion && resolved.audioLanguage !== "de");
+  const signLanguage = resolved.signLanguage || Boolean(opts?.forceSignLanguage);
+  const audioEvidence = signLanguage ? undefined : resolved.audioEvidence;
   return {
     expanded: {
       ...slotBase,
-      ...(resolved.hasEditionInfo
+      ...(resolved.hasEditionInfo || signLanguage
         ? {
             ...(resolved.audioLanguage !== null ? { audioLanguage: resolved.audioLanguage } : {}),
             ...(resolved.hasDeclaredOriginalVersion || originalVersion ? { originalVersion } : {}),
             ...(resolved.hasDeclaredTrackKind || resolved.audioDescription
               ? { audioDescription: resolved.audioDescription }
               : {}),
-            ...(resolved.signLanguage ? { signLanguage: true } : {}),
+            ...(signLanguage ? { signLanguage: true } : {}),
             ...(resolved.hasDeclaredTrackKind || resolved.clearSpeech
               ? { clearSpeech: resolved.clearSpeech }
               : {}),
-            ...(resolved.audioEvidence ? { sourceAudioEvidence: resolved.audioEvidence } : {}),
+            ...(audioEvidence ? { sourceAudioEvidence: audioEvidence } : {}),
           }
         : {}),
       ...(resolved.effectiveDim
         ? { sourceVideoDimensions: [{ url, ...resolved.effectiveDim }] }
         : {}),
       ...(resolved.bandwidthBps ? { bandwidthBps: resolved.bandwidthBps } : {}),
+      ...(resolved.mediaCodecs ? { sourceMediaCodecs: resolved.mediaCodecs } : {}),
       ...(resolved.subtitleLanguages[0] ? { subtitleLanguage: resolved.subtitleLanguages[0] } : {}),
       ...(resolved.subtitleLanguages.length > 0
         ? { subtitleLanguages: resolved.subtitleLanguages }

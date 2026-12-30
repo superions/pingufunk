@@ -79,7 +79,7 @@
         "src/lib/ip-safety*",
         "src/lib/job-diagnostics.ts",
         "src/lib/job-spec.ts",
-        "src/lib/mp4-audio-language.ts",
+        "src/lib/mp4-audio-language*",
         "src/lib/next-security-headers.test.ts",
         "src/lib/enqueue-request.ts",
         "src/lib/product-settings-context.ts",
