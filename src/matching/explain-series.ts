@@ -102,6 +102,9 @@ export async function loadReadOnlySeries(tvdbId: number): Promise<ReadOnlyLoaded
         seriesId: arrSeries.sonarrId,
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
+        ...(ep.absoluteEpisodeNumber !== null
+          ? { absoluteEpisodeNumber: ep.absoluteEpisodeNumber }
+          : {}),
         title: ep.title,
         aired: ep.airDateUtc ?? (ep.airDate ? new Date(`${ep.airDate}T00:00:00Z`) : null),
         ...(ep.airDate ? { airedDay: ep.airDate } : {}),
@@ -309,7 +312,7 @@ export function explainSeries(
     if (
       matches.length === 0 &&
       !item.sourceRef &&
-      item.duration >= options.minDurationSeconds &&
+      item.duration > 0 &&
       !hasMediathekProgrammeBinding(item, show)
     ) {
       const stage3 = evaluateSeriesRulesetsReadOnly(

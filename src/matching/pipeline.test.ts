@@ -1,11 +1,25 @@
 import { describe, expect, it, vi } from "vitest";
-import { MatchType, type ApiResultItem, type TvdbData, type TmdbMovieData } from "@/types";
+import { parseGermanDate } from "@/lib/german-date";
+import { isDocumentaryTopic } from "@/lib/ruleset-identity";
+import { generateGenericRssItems, generateRssItems } from "@/protocol/newznab";
+import {
+  EpisodeType,
+  MatchingStrategy,
+  MatchType,
+  type ApiResultItem,
+  type Ruleset,
+  type TvdbData,
+  type TmdbMovieData,
+} from "@/types";
 import {
   applyRulesetFilters,
+  getDesiredEpisodes,
   matchMovieItems,
   matchSonarrEpisodes,
   parseMultiPartNotation,
 } from "./pipeline";
+import { generateTitle, parseEpisodeFromTitle } from "./release-title";
+import { evaluateSingleRulesetForShow } from "./series-rulesets";
 import { filterMatches } from "./ruleset-eval";
 import { matchRulesetEpisodeByTitle } from "./title-normalize";
 
@@ -367,5 +381,195 @@ describe("Pillar 4 linear matching pipeline regressions (A5.1)", () => {
     expect(
       matchRulesetEpisodeByTitle("Grauroter Morgen", episodes, "strict", 0.85, "includes")
     ).toBeNull();
+  });
+
+  it("handles anime absoluteNumber, extended coordinate syntax, UTC German dates, null-airdate generateTitle, short episodes in Stage 3, and documentary 5080 categories (R3.2)", () => {
+    // 1. Extended parseEpisodeFromTitle syntax
+    expect(parseEpisodeFromTitle("Serie 1x02 - Der Anfang")).toEqual({
+      season: 1,
+      episodes: [2],
+      episodeName: "Serie - Der Anfang",
+    });
+    expect(parseEpisodeFromTitle("Serie S01 E02")).toEqual({
+      season: 1,
+      episodes: [2],
+      episodeName: "Serie",
+    });
+    expect(parseEpisodeFromTitle("Serie (S01 / E02)")).toEqual({
+      season: 1,
+      episodes: [2],
+      episodeName: "Serie",
+    });
+    expect(parseEpisodeFromTitle("Die Spur (1 / 6)")).toEqual({
+      season: null,
+      episodes: [1],
+      episodeName: "Die Spur",
+    });
+    expect(parseEpisodeFromTitle("Die Spur - Teil 1 von 6")).toEqual({
+      season: null,
+      episodes: [],
+      episodeName: "Die Spur",
+    });
+    expect(parseEpisodeFromTitle("Der Anfang - Folge 1 (1/6)")).toEqual({
+      season: null,
+      episodes: [1],
+      episodeName: "Der Anfang",
+    });
+    // Conflicting fraction still fails closed
+    expect(parseEpisodeFromTitle("Der Anfang - Folge 1 (2/6)")).toEqual({
+      season: null,
+      episodes: [],
+      episodeName: "Der Anfang - Folge 1 (2/6)",
+    });
+
+    // 2. UTC-safe single-digit German date parsing & null-airdate generateTitle
+    expect(parseGermanDate("7.6.2024")?.toISOString()).toBe("2024-06-07T00:00:00.000Z");
+    const nullAirdateTitle = generateTitle(
+      {
+        episode: {
+          seasonNumber: 2024,
+          episodeNumber: 5,
+          name: "Spezial",
+          aired: null,
+          runtime: 30,
+        },
+        item: makeItem({ topic: "heute-show", title: "Spezial" }),
+        showName: "heute-show",
+        matchedTitle: "Spezial",
+        tvdbId: 251351,
+        seriesType: "daily",
+      },
+      "1080p",
+      EpisodeType.Daily
+    );
+    expect(nullAirdateTitle).toContain(".S2024E05.");
+    expect(nullAirdateTitle).not.toContain(new Date().toISOString().slice(0, 10));
+
+    // 3. Anime persisted absoluteNumber preferred in getDesiredEpisodes & ByAbsoluteEpisodeNumber
+    const animeShow: TvdbData = {
+      id: 91001,
+      name: "Anime Test",
+      germanName: "Anime Test",
+      aliases: [],
+      seriesType: "anime",
+      episodes: [
+        {
+          seasonNumber: 1,
+          episodeNumber: 1,
+          absoluteNumber: 1,
+          name: "Ep 1",
+          aired: null,
+          runtime: 24,
+        },
+        {
+          seasonNumber: 2,
+          episodeNumber: 1,
+          absoluteNumber: 14,
+          name: "Ep 14",
+          aired: null,
+          runtime: 24,
+        },
+      ],
+    };
+    const desired = getDesiredEpisodes(animeShow, {
+      query: null,
+      tvdbId: 91001,
+      season: null,
+      episode: "14",
+    });
+    expect(desired?.map((e) => `${e.seasonNumber}:${e.episodeNumber}`)).toEqual(["2:1"]);
+    const animeRule: Ruleset = {
+      id: 1,
+      mediaId: 91001,
+      topic: "Anime Test",
+      priority: 0,
+      filters: "[]",
+      titleRegexRules: "[]",
+      episodeRegex: "Folge\\s*(\\d+)",
+      seasonRegex: null,
+      matchingStrategy: MatchingStrategy.ByAbsoluteEpisodeNumber,
+      media: {
+        media_id: 91001,
+        media_name: "Anime Test",
+        media_type: "show",
+        media_tvdbId: 91001,
+        media_tmdbId: null,
+        media_imdbId: null,
+      },
+    };
+    const animeOutcome = evaluateSingleRulesetForShow(
+      makeItem({ topic: "Anime Test", title: "Anime Test Folge 14", duration: 24 * 60 }),
+      animeRule,
+      animeShow,
+      300,
+      15,
+      "fuzzy",
+      0.7
+    );
+    expect(animeOutcome.kind).toBe("matched");
+    if (animeOutcome.kind === "matched") {
+      expect(animeOutcome.match.episode.seasonNumber).toBe(2);
+      expect(animeOutcome.match.episode.episodeNumber).toBe(1);
+    }
+
+    // 4. Short episode with known positive runtime is NOT blocked in Stage 3 even when duration < minDuration
+    const shortShow: TvdbData = {
+      id: 91002,
+      name: "Kurzserie",
+      germanName: "Kurzserie",
+      aliases: [],
+      episodes: [{ seasonNumber: 1, episodeNumber: 1, name: "Kurzfolge", aired: null, runtime: 7 }],
+    };
+    const shortRule: Ruleset = {
+      ...animeRule,
+      mediaId: 91002,
+      topic: "Kurzserie",
+      matchingStrategy: MatchingStrategy.SeasonAndEpisodeNumber,
+      seasonRegex: "S(\\d+)",
+      episodeRegex: "E(\\d+)",
+      media: { ...animeRule.media, media_id: 91002, media_tvdbId: 91002 },
+    };
+    const shortOutcome = evaluateSingleRulesetForShow(
+      makeItem({ topic: "Kurzserie", title: "Kurzserie S01E01", duration: 420 }),
+      shortRule,
+      shortShow,
+      900, // minDuration = 15 min > 7 min episode!
+      15,
+      "fuzzy",
+      0.7
+    );
+    expect(shortOutcome.kind).toBe("matched");
+
+    // 5. Documentary anthology topics emit Newznab category 5080
+    for (const topic of ["ZDFinfo Doku", "Terra X", "ARTE Reportage", "37 Grad", "NDR Story"]) {
+      expect(isDocumentaryTopic(topic)).toBe(true);
+    }
+    const dokuItems = generateRssItems(
+      {
+        episode: {
+          seasonNumber: 2024,
+          episodeNumber: 1,
+          name: "Der Ozean",
+          aired: new Date("2024-06-07T00:00:00Z"),
+          runtime: 45,
+        },
+        item: makeItem({ topic: "Terra X", title: "Der Ozean", duration: 2700 }),
+        showName: "Terra X",
+        matchedTitle: "Der Ozean",
+        tvdbId: 91003,
+      },
+      "best"
+    );
+    expect(dokuItems[0].attributes.some((a) => a.name === "category" && a.value === "5080")).toBe(
+      true
+    );
+    const genericDoku = generateGenericRssItems(
+      makeItem({ topic: "ZDFinfo Doku", title: "Geheimnisse", duration: 2700 }),
+      "best",
+      "tv"
+    );
+    expect(genericDoku[0].attributes.some((a) => a.name === "category" && a.value === "5080")).toBe(
+      true
+    );
   });
 });

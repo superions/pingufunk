@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { sourceEpoch } from "@/lib/content-dates";
-import { parseGermanDate } from "@/lib/german-date";
+import { parseGermanDate, resolveFallbackAirDate } from "@/lib/german-date";
 import { MAX_REGEX_LENGTH, validateSafeRegex } from "@/lib/safe-regex";
 import type {
   ApiResultItem,
@@ -643,13 +642,13 @@ export function evaluateRulesetDraftAgainstItem(
           rejectionReason: null,
         };
       }
-      const epoch = sourceEpoch(item.filmlisteTimestamp);
-      if (epoch !== undefined) {
+      const fallbackDate = resolveFallbackAirDate(item, true);
+      if (fallbackDate) {
         return {
           ...base,
           matched: true,
           extractedTitle: extracted,
-          extractedAirDate: new Date(epoch * 1000).toISOString().slice(0, 10),
+          extractedAirDate: fallbackDate.toISOString().slice(0, 10),
           rejectionReason: null,
         };
       }

@@ -2,6 +2,7 @@ import { matchedEpisodeScope } from "@/lib/episode-scope";
 import { buildReleaseJobSpec } from "@/lib/job-spec";
 import { languageNewznabName } from "@/lib/languages";
 import { resolveMediaCategories } from "@/lib/newznab-taxonomy";
+import { isDocumentaryTopic } from "@/lib/ruleset-identity";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import type { MovieMatchResult } from "@/matching/pipeline";
 import {
@@ -145,7 +146,13 @@ function createRssItems(
     ),
   ];
 
-  if ((info.episode.seasonNumber > 1950 || info.seriesType === "daily") && !info.pairedEpisodes) {
+  const hasValidAirDate =
+    info.episode.aired !== null && !Number.isNaN(new Date(info.episode.aired).getTime());
+  if (
+    (info.episode.seasonNumber > 1950 || info.seriesType === "daily") &&
+    !info.pairedEpisodes &&
+    hasValidAirDate
+  ) {
     items.push(
       createRssItem(
         info,
@@ -167,6 +174,7 @@ export function generateRssItems(
   qualityPreference: QualityPreference = "all"
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
+  const isDocumentary = isDocumentaryTopic(info.item.topic) || isDocumentaryTopic(info.showName);
 
   for (const rendition of selectRenditions(info.item, qualityPreference)) {
     // TV releases strictly emit TV categories (5000-series), never Movie categories (2000-series).
@@ -174,6 +182,7 @@ export function generateRssItems(
       kind: "tv",
       quality: rendition.quality,
       isAnime: info.seriesType === "anime",
+      isDocumentary,
     });
     items.push(
       ...createRssItems(
@@ -304,9 +313,14 @@ export function generateMatchedMovieRssItems(
   movie: TmdbMovieData,
   quality: QualityPreference
 ): NewznabItem[] {
-  return match.identityVerified === true
-    ? generateMovieRssItems(match, movie, quality)
-    : generateGenericRssItems(match.item, quality, "movie");
+  if (match.identityVerified === true) {
+    return generateMovieRssItems(match, movie, quality);
+  }
+  // Never pass an explicit remake year_conflict or runtime_outside_tolerance through as a generic RSS release.
+  if (match.conflictReason) {
+    return [];
+  }
+  return generateGenericRssItems(match.item, quality, "movie");
 }
 
 function createGenericRssItem(
@@ -423,6 +437,7 @@ export function generateGenericRssItems(
     const resolved = resolveMediaCategories({
       kind,
       quality: rendition.quality,
+      isDocumentary: kind === "tv" && isDocumentaryTopic(item.topic),
     });
     items.push(
       createGenericRssItem(

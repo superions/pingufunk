@@ -4,6 +4,7 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { sourceProductionYear } from "./series-programme";
 import { normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
 
 export interface MovieMatchResult {
@@ -13,6 +14,8 @@ export interface MovieMatchResult {
   durationDiff: number;
   /** Only this flag permits canonical naming/IDs, not the retrieval score. */
   identityVerified?: boolean;
+  /** Explicit conflict preventing ID-based movie searches from leaking remakes/wrong-runtime hits as generic RSS. */
+  conflictReason?: "year_conflict" | "runtime_outside_tolerance";
 }
 
 export interface MovieMatchTolerances {
@@ -93,37 +96,41 @@ export async function matchMovieItems(
       recordDecision("identity", "alias_conflict", "conflicting");
       continue;
     }
+    // Use explicit item.productionYear / description year ("Fernsehfilm ... YYYY") when (YYYY) is absent from title.
+    const effectiveSourceYear = source.year ?? sourceProductionYear(item);
     const duration = verifiedDurationCheck(item.duration, expected, minDurationSeconds, tolerance);
     const qualifiedShortFilm =
       exact &&
       year !== null &&
-      source.year !== null &&
-      Math.abs(source.year - year) <= yearTolerance &&
+      effectiveSourceYear !== null &&
+      Math.abs(effectiveSourceYear - year) <= yearTolerance &&
       duration.expectedVerified;
     if (item.duration < minDurationSeconds && !qualifiedShortFilm) {
       recordDecision("runtime", "minimum_duration", "conflicting");
       continue;
     }
+    const yearConflict =
+      effectiveSourceYear !== null &&
+      year !== null &&
+      Math.abs(effectiveSourceYear - year) > yearTolerance;
+    const runtimeConflict = expected !== null && !duration.expectedVerified;
+
     // Non-exact (partial) candidates must stay consistent with known runtime and release year
     // so short clips, reviews, or wrong-year releases never leak into ID-based movie searches.
-    if (!exact && expected !== null && !duration.expectedVerified) {
+    if (!exact && runtimeConflict) {
       recordDecision("runtime", "runtime_outside_tolerance", "conflicting");
       continue;
     }
-    if (
-      !exact &&
-      source.year !== null &&
-      year !== null &&
-      Math.abs(source.year - year) > yearTolerance
-    ) {
+    if (!exact && yearConflict) {
       recordDecision("identity", "year_conflict", "conflicting");
       continue;
     }
-    const identityVerified =
-      exact &&
-      duration.expectedVerified &&
-      year !== null &&
-      (source.year === null || Math.abs(source.year - year) <= yearTolerance);
+    const identityVerified = exact && duration.expectedVerified && year !== null && !yearConflict;
+    const conflictReason = yearConflict
+      ? "year_conflict"
+      : runtimeConflict
+        ? "runtime_outside_tolerance"
+        : undefined;
     recordDecision(
       "runtime",
       expected === null
@@ -137,16 +144,12 @@ export async function matchMovieItems(
       "identity",
       identityVerified
         ? "identity_verified"
-        : source.year !== null && year !== null && Math.abs(source.year - year) > yearTolerance
+        : yearConflict
           ? "year_conflict"
           : !exact
             ? "alias_conflict"
             : "identity_missing",
-      identityVerified
-        ? "proven"
-        : source.year !== null && year !== null && Math.abs(source.year - year) > yearTolerance
-          ? "conflicting"
-          : "missing"
+      identityVerified ? "proven" : yearConflict ? "conflicting" : "missing"
     );
     results.push({
       item,
@@ -154,6 +157,7 @@ export async function matchMovieItems(
       titleMatch: exact ? "exact" : "partial",
       durationDiff: expected === null ? 0 : Math.abs(item.duration - expected) / 60,
       identityVerified,
+      ...(conflictReason ? { conflictReason } : {}),
     });
   }
   return results.sort((a, b) => b.score - a.score);

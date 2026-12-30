@@ -471,7 +471,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/matching/rulesets.test.ts`, `src/lib/config-backup.test.ts`, neue API-Specs für `/api/rulesets/suggest` & `/api/rulesets/test`, aktualisierte Integrationstests `postgresql-rule-identity`, `postgresql-schema-catalog`, `sqlite-runtime`): `NotContains` schließt `"Making of"` aus; `seasonMap` mappt `S2024E01 → S08E01`; `replace`-Regel bereinigt Titel; zwei Rulesets auf gleichem `(tvdbId, topic)` koexistieren inkl. Config-Backup-Export/Import; `POST /api/rulesets/suggest` funktioniert unter `PINGUFUNK_WRITES_ENABLED=0`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite protocol.unit --suite protocol.sqlite --suite database.sqlite --suite ci.workflows --suite docs.guard --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R3.2 — Matching-Pipeline-Präzision: Konfliktschutz, Multi-Episode, Daily, Anime, Filme & PAL-Toleranz**
+- [x] **R3.2 — Matching-Pipeline-Präzision: Konfliktschutz, Multi-Episode, Daily, Anime, Filme & PAL-Toleranz**
   - **Abhängigkeit:** `R2.3`, `R2.4b`, `R3.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/matching/{series-episode-match,series-rulesets,series-candidates,series-programme,movies,title-normalize,release-title}.ts`,

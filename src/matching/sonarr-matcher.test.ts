@@ -183,38 +183,59 @@ describe("identity before duration/identity stamping", () => {
     ).toEqual([]);
     expect(match(target, { ...source, topic: "Another series" })).toEqual([]);
   });
-  it("uses verified complete source coordinates across localized titles without mutating metadata", () => {
+  it("uses verified complete source coordinates without mutating metadata and rejects contradicting concrete titles (R3.2)", async () => {
     const base = {
       ...show,
       episodes: [{ ...show.episodes[0], name: "English episode title", metadataSource: undefined }],
       sonarrVerifiedCoordinates: ["2:3"],
     };
     const original = structuredClone(base);
-    const source = { ...item, title: "Deutscher Quelltitel (S02/E03)" };
+    const source = { ...item, title: "Synthetic series (S02/E03)" };
     expect(matchSonarrEpisodes(base, [source], 300, 10)).toMatchObject([
       { episode: { name: "English episode title", seasonNumber: 2, episodeNumber: 3 } },
     ]);
     expect(base).toEqual(original);
+    // R3.2: Contradicting concrete titles must NOT be overridden by matching (S02/E03) + runtime.
+    const conflictRun = await withDecisionDiagnostics(async () =>
+      matchSonarrEpisodes(base, [{ ...item, title: "Deutscher Quelltitel (S02/E03)" }], 300, 10)
+    );
+    expect(conflictRun.result).toEqual([]);
+    expect(conflictRun.report.events).toContainEqual(
+      expect.objectContaining({ stage: "identity", reason: "alias_conflict" })
+    );
+    // Matching via R2.3 cross-language alternateNames succeeds cleanly.
+    const bilingualBase = {
+      ...base,
+      episodes: [{ ...base.episodes[0], alternateNames: ["Deutscher Quelltitel"] }],
+    };
+    expect(
+      matchSonarrEpisodes(
+        bilingualBase,
+        [{ ...item, title: "Deutscher Quelltitel (S02/E03)" }],
+        300,
+        10
+      )
+    ).toHaveLength(1);
     expect(
       matchSonarrEpisodes(
         { ...base, episodes: [{ ...base.episodes[0], name: "IQ" }] },
-        [source],
+        [{ ...item, title: "Deutscher Quelltitel (S02/E03)" }],
         300,
         10
       )
     ).toHaveLength(1);
     for (const override of [
       { topic: "Foreign series" },
-      { title: "Deutscher Quelltitel" },
-      { title: "Deutscher Quelltitel (S01/E03)" },
-      { title: "Deutscher Quelltitel (S02/E04)" },
-      { title: "Deutscher Quelltitel (S02/E03-E04)" },
-      { title: "Deutscher Quelltitel S02E03 Staffel 2 Folge 4" },
-      { title: "Deutscher Quelltitel S02E03/04" },
-      { title: "Deutscher Quelltitel Staffel 2 Folge 3-5" },
-      { title: "Deutscher Quelltitel S02E03 S03E03" },
-      { title: "Deutscher Quelltitel Staffel 3 (S02/E03)" },
-      { title: "Deutscher Quelltitel (2025) (S02/E03)" },
+      { title: "Synthetic series" },
+      { title: "Synthetic series (S01/E03)" },
+      { title: "Synthetic series (S02/E04)" },
+      { title: "Synthetic series (S02/E03-E04)" },
+      { title: "Synthetic series S02E03 Staffel 2 Folge 4" },
+      { title: "Synthetic series S02E03/04" },
+      { title: "Synthetic series Staffel 2 Folge 3-5" },
+      { title: "Synthetic series S02E03 S03E03" },
+      { title: "Synthetic series Staffel 3 (S02/E03)" },
+      { title: "Synthetic series (2025) (S02/E03)" },
       { duration: 200 },
     ])
       expect(matchSonarrEpisodes(base, [{ ...source, ...override }], 300, 10)).toEqual([]);
@@ -312,7 +333,11 @@ describe("identity before duration/identity stamping", () => {
         ...placeholder,
         episodes: [{ ...placeholder.episodes[0], name: "Concrete translated title" }],
       };
-      expect(matchSonarrEpisodes(concrete, [source], 300, 10)).toHaveLength(1);
+      // R3.2: Concrete title contradiction rejects coordinate override; matching title or title-free coordinate matches.
+      expect(matchSonarrEpisodes(concrete, [source], 300, 10)).toEqual([]);
+      expect(
+        matchSonarrEpisodes(concrete, [{ ...source, title: "Synthetic series (S02/E03)" }], 300, 10)
+      ).toHaveLength(1);
       expect(
         matchSonarrEpisodes(concrete, [{ ...source, title: "Actual source title" }], 300, 10)
       ).toEqual([]);
@@ -513,8 +538,8 @@ describe("S2.1 strictly intra-season runtime inference and S2.2 alternateNames m
       episodes: [
         mkEpisode(10, 1, "English Ep 1", 87),
         mkEpisode(10, 2, "English Ep 2", 87),
-        mkEpisode(10, 3, "English Ep 3", null),
-        mkEpisode(10, 4, "English Ep 4", 0),
+        mkEpisode(10, 3, "Episode 3", null),
+        mkEpisode(10, 4, "Episode 4", 0),
       ],
     };
 
@@ -699,5 +724,131 @@ describe("S2.1 strictly intra-season runtime inference and S2.2 alternateNames m
     expect(germanHit).toMatchObject([{ episode: { seasonNumber: 10, episodeNumber: 1 } }]);
     expect(englishHit).toMatchObject([{ episode: { seasonNumber: 10, episodeNumber: 1 } }]);
     expect(placeholderMiss).toEqual([]);
+  });
+
+  it("matches consecutive S01E01E02 / S01E01-E02 multi-episodes directly in Stage 2 against combined runtime (R3.2)", () => {
+    const multiShow: TvdbData = {
+      id: 83176,
+      name: "Doppelfolge",
+      germanName: "Doppelfolge",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1", "1:2", "1:3"],
+      episodes: [
+        mkEpisode(1, 1, "Der Auftakt (Teil 1)", 45),
+        mkEpisode(1, 2, "Der Auftakt (Teil 2)", 45),
+        mkEpisode(1, 3, "Die Rückkehr", 45),
+      ],
+    };
+
+    const doubleCompact: ApiResultItem = {
+      ...item,
+      topic: "Doppelfolge",
+      title: "Der Auftakt S01E01E02",
+      duration: 90 * 60,
+    };
+    const doubleRange: ApiResultItem = {
+      ...item,
+      topic: "Doppelfolge",
+      title: "Doppelfolge (S01/E01-E02)",
+      duration: 88 * 60,
+    };
+    const singleDurationMismatch: ApiResultItem = {
+      ...doubleCompact,
+      duration: 45 * 60,
+    };
+
+    const matched = matchSonarrEpisodes(
+      multiShow,
+      [doubleCompact, doubleRange, singleDurationMismatch],
+      300,
+      10
+    );
+    expect(matched).toHaveLength(2);
+    expect(
+      matched[0].pairedEpisodes?.map((ep) => `${ep.seasonNumber}:${ep.episodeNumber}`)
+    ).toEqual(["1:1", "1:2"]);
+    expect(
+      matched[1].pairedEpisodes?.map((ep) => `${ep.seasonNumber}:${ep.episodeNumber}`)
+    ).toEqual(["1:1", "1:2"]);
+  });
+
+  it("matches daily series natively in Stage 2 via German single-digit date and broadcastAt while guarding reruns (R3.2)", () => {
+    const dailyShow: TvdbData = {
+      id: 251351,
+      name: "heute-show",
+      germanName: "heute-show",
+      aliases: [],
+      seriesType: "daily",
+      sonarrVerifiedCoordinates: ["2024:20", "2024:21"],
+      episodes: [
+        mkEpisode(2024, 20, "Folge 20", 30, { aired: new Date("2024-06-07T00:00:00.000Z") }),
+        mkEpisode(2024, 21, "Sondersendung Europa", 30, {
+          aired: new Date("2024-06-14T00:00:00.000Z"),
+        }),
+      ],
+    };
+
+    const byTitleDate: ApiResultItem = {
+      ...item,
+      topic: "heute-show",
+      title: "heute-show vom 7.6.2024",
+      duration: 30 * 60,
+    };
+    const byBroadcastAt: ApiResultItem = {
+      ...item,
+      topic: "heute-show",
+      title: "heute-show",
+      duration: 30 * 60,
+      // 2024-06-07 22:30 CEST = 2024-06-07T20:30:00Z -> Europe/Berlin day 2024-06-07
+      contentDates: { broadcastAt: Date.parse("2024-06-07T20:30:00Z") / 1000 },
+    };
+    const conflictingRerun: ApiResultItem = {
+      ...item,
+      topic: "heute-show",
+      title: "heute-show: Jahresrückblick Spezial vom 14.6.2024",
+      duration: 30 * 60,
+    };
+
+    const matched = matchSonarrEpisodes(
+      dailyShow,
+      [byTitleDate, byBroadcastAt, conflictingRerun],
+      300,
+      15
+    );
+    expect(matched).toHaveLength(2);
+    expect(matched.every((m) => m.episode.episodeNumber === 20)).toBe(true);
+  });
+
+  it("tolerates a single double-length finale in buildSeasonConsistentRuntimes via trimmed median (R3.2)", () => {
+    const withLongFinale: TvdbData = {
+      id: 83177,
+      name: "Staffelfinale Serie",
+      germanName: "Staffelfinale Serie",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1", "1:2", "1:3", "1:4", "1:5", "1:6"],
+      episodes: [
+        mkEpisode(1, 1, "Episode 1", 45),
+        mkEpisode(1, 2, "Episode 2", 45),
+        mkEpisode(1, 3, "Episode 3", 44),
+        mkEpisode(1, 4, "Episode 4", 46),
+        mkEpisode(1, 5, "Überlanges Finale", 90),
+        mkEpisode(1, 6, "Episode 6", null),
+      ],
+    };
+
+    const ep6Ok: ApiResultItem = {
+      ...item,
+      topic: "Staffelfinale Serie",
+      title: "Staffelfinale Serie (S01/E06)",
+      duration: 45 * 60,
+    };
+    const ep6TooLong: ApiResultItem = {
+      ...ep6Ok,
+      duration: 90 * 60,
+    };
+
+    const matched = matchSonarrEpisodes(withLongFinale, [ep6Ok, ep6TooLong], 300, 15);
+    expect(matched).toHaveLength(1);
+    expect(matched[0].item.duration).toBe(45 * 60);
   });
 });

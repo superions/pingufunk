@@ -249,8 +249,8 @@ export enum TitleRegexRuleType {
 // Matched Episode Info
 export interface MatchedEpisodeInfo {
   episode: TvdbEpisode;
-  /** Complete scope of an explicitly verified whole programme; episode is its first member. */
-  pairedEpisodes?: [TvdbEpisode, TvdbEpisode];
+  /** Complete scope of an explicitly verified whole programme or consecutive multi-episode; episode is its first member. */
+  pairedEpisodes?: TvdbEpisode[];
   item: ApiResultItem;
   showName: string;
   releaseShowName?: string;
@@ -321,13 +321,18 @@ export enum EpisodeType {
 
 // Helper functions for TvdbData
 export function findEpisodeByAirDate(data: TvdbData, airDate: Date): TvdbEpisode | undefined {
+  if (Number.isNaN(airDate.getTime())) return undefined;
+  const targetYear = airDate.getUTCFullYear();
+  const targetMonth = airDate.getUTCMonth();
+  const targetDay = airDate.getUTCDate();
   return data.episodes.find((ep) => {
     if (!ep.aired) return false;
     const epDate = new Date(ep.aired);
+    if (Number.isNaN(epDate.getTime())) return false;
     return (
-      epDate.getFullYear() === airDate.getFullYear() &&
-      epDate.getMonth() === airDate.getMonth() &&
-      epDate.getDate() === airDate.getDate()
+      epDate.getUTCFullYear() === targetYear &&
+      epDate.getUTCMonth() === targetMonth &&
+      epDate.getUTCDate() === targetDay
     );
   });
 }
