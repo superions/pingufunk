@@ -8,7 +8,11 @@ import { writesEnabled } from "@/lib/write-gate";
 import { parseDownloadRead } from "@/lib/download-read";
 import { validateReleaseTitle } from "@/lib/download-paths";
 import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "@/lib/enqueue-request";
+import { getSetting } from "@/lib/settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import { parseNzbContent } from "@/protocol/nzb-release";
+import { downloadWorkerFamily, TRANSPORT_REGISTRY } from "@/transports/dispatch";
+import type { JobTransport } from "@/types/provider";
 import {
   addToQueue,
   changeQueueCategory,
@@ -18,9 +22,11 @@ import {
   getHistory,
   getQueue,
   pauseQueueItems,
+  reorderQueueItem,
   resumeQueueItems,
   retryDownload,
   retryFailedDownloads,
+  setDownloadSpeedLimit,
   setQueuePriority,
 } from "@/downloads/download";
 
@@ -67,6 +73,20 @@ const uiDownloadActionSchema = z.union([
         .string()
         .min(1)
         .max(256 * 1024),
+    }),
+    z
+      .object({
+        action: z.literal("reorder"),
+        id: idSchema,
+        targetIndex: z.number().int().min(0).max(10_000).optional(),
+        targetId: idSchema.optional(),
+      })
+      .refine((v) => v.targetIndex !== undefined || v.targetId !== undefined, {
+        message: "Zielposition (targetIndex oder targetId) erforderlich",
+      }),
+    z.object({
+      action: z.literal("speedlimit"),
+      value: z.string().trim().min(1).max(32),
     }),
   ]),
   z.object({
@@ -136,16 +156,48 @@ export const GET = withApiHandler(
     );
 
     const queueIds = queue.slots.map((slot) => slot.nzo_id);
-    const priorityRows =
-      queueIds.length > 0
-        ? await boundedRead(() =>
-            prisma.download.findMany({
-              where: { id: { in: queueIds } },
-              select: { id: true, priority: true },
-            })
-          )
-        : [];
-    const priorityById = Object.fromEntries(priorityRows.map((row) => [row.id, row.priority]));
+    const [detailRows, laneLimitEntries] = await Promise.all([
+      boundedRead(() =>
+        prisma.download.findMany({
+          where: {
+            OR: [
+              ...(queueIds.length > 0 ? [{ id: { in: queueIds } }] : []),
+              { status: { in: ["downloading", "converting"] } },
+            ],
+          },
+          select: {
+            id: true,
+            priority: true,
+            status: true,
+            url: true,
+            mediaExpectations: true,
+          },
+        })
+      ),
+      Promise.all(
+        Object.values(TRANSPORT_REGISTRY).map(async (descriptor) => {
+          const raw = await getSetting(descriptor.parallelSettingKey).catch(() => null);
+          return [
+            descriptor.id,
+            Number(configuredSetting(descriptor.parallelSettingKey, raw)),
+          ] as const;
+        })
+      ),
+    ]);
+    const priorityById = Object.fromEntries(detailRows.map((row) => [row.id, row.priority]));
+    const activeByLane: Record<JobTransport, number> = { mp4: 0, hls: 0, youtube: 0 };
+    for (const row of detailRows) {
+      if (row.status === "downloading" || row.status === "converting") {
+        const family = downloadWorkerFamily(row.url, row.mediaExpectations ?? null);
+        activeByLane[family]++;
+      }
+    }
+    const limitByLane = Object.fromEntries(laneLimitEntries) as Record<JobTransport, number>;
+    const lanes: Record<JobTransport, { active: number; limit: number }> = {
+      mp4: { active: activeByLane.mp4, limit: limitByLane.mp4 },
+      hls: { active: activeByLane.hls, limit: limitByLane.hls },
+      youtube: { active: activeByLane.youtube, limit: limitByLane.youtube },
+    };
 
     return NextResponse.json({
       queue: {
@@ -161,6 +213,9 @@ export const GET = withApiHandler(
         failed: failedCount,
       },
       categories,
+      lanes,
+      speedlimit: queue.speedlimit ?? "0",
+      speedlimit_abs: queue.speedlimit_abs ?? "0",
       writesEnabled: writesEnabled(),
     });
   }
@@ -333,13 +388,22 @@ export const POST = withApiHandler(
           const { validateReleaseSource } = await import("@/downloads/source-enqueue");
           await validateReleaseSource(release.url, release.mediaExpectations);
         }
-        const queueItem = await addToQueue(
-          release.url,
-          release.title,
-          payload.category,
-          release.mediaExpectations,
-          enqueueKey
-        );
+        const queueItem = release.sizeBytes
+          ? await addToQueue(
+              release.url,
+              release.title,
+              payload.category,
+              release.mediaExpectations,
+              enqueueKey,
+              { sizeBytes: release.sizeBytes }
+            )
+          : await addToQueue(
+              release.url,
+              release.title,
+              payload.category,
+              release.mediaExpectations,
+              enqueueKey
+            );
         recordActivity({
           category: "download",
           type: "ui.enqueue",
@@ -347,6 +411,45 @@ export const POST = withApiHandler(
           outcome: "ok",
         });
         return NextResponse.json({ status: true, nzo_ids: [queueItem.id] });
+      }
+
+      case "reorder": {
+        const target = payload.targetIndex !== undefined ? payload.targetIndex : payload.targetId!;
+        const ok = await reorderQueueItem(payload.id, target);
+        if (!ok) {
+          return NextResponse.json(
+            { status: false, error: "Download nicht gefunden" },
+            { status: 404 }
+          );
+        }
+        recordActivity({
+          category: "download",
+          type: "ui.queue.reorder",
+          target: `${payload.id} -> ${target}`,
+          outcome: "ok",
+        });
+        return NextResponse.json({ status: true });
+      }
+
+      case "speedlimit": {
+        const updated = await setDownloadSpeedLimit(payload.value);
+        if (!updated) {
+          return NextResponse.json(
+            { status: false, error: "Ungültiges Bandbreitenlimit" },
+            { status: 400 }
+          );
+        }
+        recordActivity({
+          category: "download",
+          type: "ui.speedlimit",
+          target: updated.kbps > 0 ? `${updated.kbps} KB/s` : "unlimited",
+          outcome: "ok",
+        });
+        return NextResponse.json({
+          status: true,
+          speedlimit: String(updated.kbps),
+          speedlimit_abs: String(updated.bytesPerSec),
+        });
       }
     }
   }

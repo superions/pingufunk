@@ -56,6 +56,8 @@ interface DownloadWorkerState {
   activeControllers: Map<string, AbortController>;
   activeWork: Map<string, Promise<void>>;
   cancelledJobs: Set<string>;
+  pausedJobs: Set<string>;
+  autoResumeTimer?: ReturnType<typeof setTimeout>;
   queuePaused: boolean;
   queuePausedHydrated: boolean;
   sourceWorkers: Set<JobTransport>;
@@ -82,6 +84,7 @@ export function getDownloadWorkerState(): DownloadWorkerState {
     activeControllers: new Map(),
     activeWork: new Map(),
     cancelledJobs: new Set(),
+    pausedJobs: new Set(),
     queuePaused: false,
     queuePausedHydrated: false,
     sourceWorkers: new Set(),
@@ -126,4 +129,48 @@ export function cancelActiveDownload(downloadId: string): Promise<void> | null {
 /** Release cancellation tombstone once a non-running queued job row is deleted from the DB. */
 export function clearCancelledDownload(downloadId: string): void {
   getDownloadWorkerState().cancelledJobs.delete(downloadId);
+}
+
+/**
+ * Abort an actively running download job to pause it cleanly (preserving staging files
+ * and avoiding any late "failed" write). Returns the settling promise when active.
+ */
+export function pauseActiveDownload(downloadId: string): Promise<void> | null {
+  const runtime = getDownloadWorkerState();
+  runtime.pausedJobs.add(downloadId);
+  runtime.pendingFailures.delete(downloadId);
+  const controller = runtime.activeControllers.get(downloadId);
+  if (controller && !controller.signal.aborted) {
+    controller.abort(new Error("Download paused"));
+  }
+  return runtime.activeWork.get(downloadId) ?? null;
+}
+
+/** Release pause tombstone when a paused job settles or had no live in-process transfer. */
+export function clearPausedDownload(downloadId: string): void {
+  getDownloadWorkerState().pausedJobs.delete(downloadId);
+}
+
+/** Cancel any pending SABnzbd timed auto-resume (`mode=config&name=set_pause`). */
+export function clearQueueAutoResume(): void {
+  const runtime = getDownloadWorkerState();
+  if (runtime.autoResumeTimer) {
+    clearTimeout(runtime.autoResumeTimer);
+    runtime.autoResumeTimer = undefined;
+  }
+}
+
+/** Schedule an unref'd auto-resume callback for SABnzbd `mode=config&name=set_pause`. */
+export function scheduleQueueAutoResume(minutes: number, onResume: () => void): void {
+  clearQueueAutoResume();
+  if (!Number.isFinite(minutes) || minutes <= 0) return;
+  const runtime = getDownloadWorkerState();
+  runtime.autoResumeTimer = setTimeout(
+    () => {
+      runtime.autoResumeTimer = undefined;
+      onResume();
+    },
+    Math.trunc(minutes) * 60_000
+  );
+  runtime.autoResumeTimer.unref();
 }

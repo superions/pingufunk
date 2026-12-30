@@ -39,6 +39,7 @@ export interface NzbRelease {
 }
 
 const EXPECTATIONS_META_TYPE = "pingufunk-media-expectations";
+const SIZE_META_TYPE = "pingufunk-size";
 const RELEASE_TOKEN_VERSION = "v2";
 export const MAX_RELEASE_TOKEN_LENGTH = 2_048;
 const MAX_RELEASE_TOKEN_DECOMPRESSED_BYTES = 8_192;
@@ -79,6 +80,23 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
   const metadataTitle = readMetaTag(nzbContent, "title");
   const metadataCategory = readMetaTag(nzbContent, "category");
   const metadataLanguage = readMetaTag(nzbContent, "language");
+  const metadataSizeRaw = readMetaTag(nzbContent, SIZE_META_TYPE);
+  let sizeBytes: number | undefined;
+  if (metadataSizeRaw && /^\d{1,16}$/.test(metadataSizeRaw)) {
+    const parsedSize = Number(metadataSizeRaw);
+    if (Number.isSafeInteger(parsedSize) && parsedSize > 0) sizeBytes = parsedSize;
+  }
+  if (sizeBytes === undefined) {
+    let segmentSum = 0;
+    for (const segMatch of nzbContent.matchAll(/<segment\b[^>]*\bbytes=["'](\d{1,16})["']/gi)) {
+      const segBytes = Number(segMatch[1]);
+      if (Number.isSafeInteger(segBytes) && segBytes > 0) segmentSum += segBytes;
+    }
+    // Ignore the historical 1024-byte synthetic dummy segment when no real size was encoded.
+    if (Number.isSafeInteger(segmentSum) && segmentSum > 1024) {
+      sizeBytes = segmentSum;
+    }
+  }
   let title: string | null = null;
   let url: string | null = null;
 
@@ -112,6 +130,7 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
     ...(mediaExpectations === undefined ? {} : { mediaExpectations }),
     ...(metadataCategory ? { category: metadataCategory } : {}),
     ...(metadataLanguage ? { language: metadataLanguage } : {}),
+    ...(sizeBytes !== undefined ? { sizeBytes } : {}),
   };
 }
 
@@ -415,11 +434,20 @@ export function generateFakeNzb(release: NzbRelease): string {
   const encodedUrl = Buffer.from(release.url, "utf-8").toString("base64");
   const encodedTitle = Buffer.from(release.title, "utf-8").toString("base64");
   const escapedTitle = escapeXml(release.title);
+  const safeSizeBytes =
+    typeof release.sizeBytes === "number" &&
+    Number.isSafeInteger(release.sizeBytes) &&
+    release.sizeBytes > 0
+      ? release.sizeBytes
+      : undefined;
   const categoryMeta = release.category
     ? `\n    <meta type="category">${escapeXml(release.category)}</meta>`
     : "";
   const languageMeta = release.language
     ? `\n    <meta type="language">${escapeXml(release.language)}</meta>`
+    : "";
+  const sizeMeta = safeSizeBytes
+    ? `\n    <meta type="${SIZE_META_TYPE}">${safeSizeBytes}</meta>`
     : "";
   const expectationsMeta =
     release.mediaExpectations === undefined
@@ -434,14 +462,14 @@ export function generateFakeNzb(release: NzbRelease): string {
 <!-- ${encodedUrl} -->
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
   <head>
-    <meta type="title">${escapedTitle}</meta>${categoryMeta}${languageMeta}${expectationsMeta}
+    <meta type="title">${escapedTitle}</meta>${categoryMeta}${languageMeta}${sizeMeta}${expectationsMeta}
   </head>
   <file poster="${PRODUCT_NAME}" date="${Math.floor(Date.now() / 1000)}" subject="${escapedTitle}">
     <groups>
       <group>a.b.zdf</group>
     </groups>
     <segments>
-      <segment bytes="1024" number="1">ExampleSegmentID@news.example.com</segment>
+      <segment bytes="${safeSizeBytes ?? 1024}" number="1">ExampleSegmentID@news.example.com</segment>
     </segments>
   </file>
 </nzb>`;

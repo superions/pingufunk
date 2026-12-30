@@ -232,6 +232,7 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
   // A failed insertion must not discard the old history entry; a new ID owns
   // the retry so its temp and completed paths cannot collide with the old job.
   const newId = randomUUID();
+  const persistedTotalSize = download.totalSize > BigInt(0) ? download.totalSize : download.size;
   await writeTransaction(async (tx) => {
     await tx.download.create({
       data: {
@@ -242,6 +243,7 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
         status: "queued",
         progress: 0,
         priority: download.priority,
+        totalSize: persistedTotalSize,
         mediaExpectations: download.mediaExpectations ?? null,
       },
     });

@@ -523,7 +523,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/app/api/newznab/route.test.ts`, `src/protocol/newznab/{tv-search-orchestrator,mediathek-rss-pagination}.test.ts`, `src/lib/newznab-taxonomy.test.ts`): Dual-Audio-Release trägt `GERMAN.DL`; ARTE-OV trägt `FRENCH.OV`/`ENGLISH.OV`; `t=movie`-Leer-RSS liefert Film-Validation-Item bei `offset=0`; `<caps>` listet weder `6000` noch totes `genre`; `tvsearch?imdbid=...` funktioniert ohne Sonarr; RSS sortiert nach `broadcastAt`; `previewReleaseTitle` stimmt 1:1 mit `generateTitle` überein.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite protocol.sqlite --strict`.
 
-- [ ] **R3.4 — SABnzbd-Protokoll-Parität, `sizeBytes`-Durchreichung, Paused-Diagnose-Fix & UI-Download-APIs**
+- [x] **R3.4 — SABnzbd-Protokoll-Parität, `sizeBytes`-Durchreichung, Paused-Diagnose-Fix & UI-Download-APIs**
   - **Abhängigkeit:** `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/protocol/{sab-api,sab-request-parsers,nzb-release,ui-nzb}.ts`,

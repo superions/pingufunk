@@ -47,14 +47,17 @@ export function parseDownloadRead(
     return Number(text);
   };
   const list = (text: string | undefined, maximum: number, pattern: RegExp) => {
-    if (text === undefined) return [];
-    const items = text.split(",");
+    if (text === undefined || text.trim() === "") return [];
+    const items = text.split(",").map((item) => item.trim());
     if (items.length > maximum || items.some((item) => !pattern.test(item)))
       throw new DownloadReadError();
     return [...new Set(items)];
   };
-  const cat = value("cat"),
-    category = value("category");
+  const rawCat = value("cat");
+  const rawCategory = value("category");
+  const cat = rawCat !== undefined && rawCat.trim() !== "" ? rawCat.trim() : undefined;
+  const category =
+    rawCategory !== undefined && rawCategory.trim() !== "" ? rawCategory.trim() : undefined;
   if (cat !== undefined && category !== undefined && cat !== category)
     throw new DownloadReadError();
   const search = value("search") ?? "";
@@ -67,12 +70,13 @@ export function parseDownloadRead(
     throw new DownloadReadError();
   if (failed === "1" && selected.length && selected.some((item) => item !== "Failed"))
     throw new DownloadReadError();
+  const rawCategories = list(cat ?? category, 16, /^(?:\*|[A-Za-z0-9_-]{1,96})$/);
+  // Per SABnzbd spec, `cat=*` means "all categories" (unfiltered), NOT `category === "default"`.
+  const categories = rawCategories.includes("*") ? [] : rawCategories;
   return {
     start: integer("start", 1_000_000),
     limit: integer("limit", 10_000),
-    categories: list(cat ?? category, 16, /^(?:\*|[A-Za-z0-9_-]{1,96})$/).map((item) =>
-      item === "*" ? "default" : item
-    ),
+    categories,
     ids: list(value("nzo_ids"), 100, /^[A-Za-z0-9_-]{1,128}$/),
     search,
     statuses: failed === "1" ? ["failed"] : selected.map((item) => allowed[item]),

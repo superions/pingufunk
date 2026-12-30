@@ -42,6 +42,13 @@ class JobCancelledError extends Error {
   }
 }
 
+class JobPausedError extends Error {
+  constructor() {
+    super("Download paused");
+    this.name = "JobPausedError";
+  }
+}
+
 export async function processOwnedDownload(
   downloadId: string,
   lease: WorkerLease,
@@ -50,6 +57,10 @@ export async function processOwnedDownload(
   lease.checkTransfer();
   if (runtime.cancelledJobs.has(downloadId)) {
     runtime.cancelledJobs.delete(downloadId);
+    return;
+  }
+  if (runtime.pausedJobs.has(downloadId)) {
+    runtime.pausedJobs.delete(downloadId);
     return;
   }
 
@@ -63,8 +74,11 @@ export async function processOwnedDownload(
     let completeJobDir: string | null = null;
     let failureMessage = "Download processing failed";
 
-    const isCancelled = () => jobController.signal.aborted || runtime.cancelledJobs.has(downloadId);
+    const isPaused = () => runtime.pausedJobs.has(downloadId);
+    const isCancelled = () =>
+      !isPaused() && (jobController.signal.aborted || runtime.cancelledJobs.has(downloadId));
     const assertNotCancelled = () => {
+      if (isPaused()) throw new JobPausedError();
       if (isCancelled()) throw new JobCancelledError();
     };
 
@@ -346,6 +360,21 @@ export async function processOwnedDownload(
         outcome: "ok",
       });
     } catch (error) {
+      // Explicit per-job pause stops the active transfer cleanly and marks the row paused
+      // without deleting partial staging bytes or recording a false failure.
+      if (error instanceof JobPausedError || isPaused()) {
+        await lease
+          .mutate((tx) =>
+            tx.download.updateMany({
+              where: { id: downloadId, status: { in: ["queued", "downloading", "converting"] } },
+              data: { status: "paused", speed: BigInt(0) },
+            })
+          )
+          .catch(() => {});
+        emitQueueUpdated("item.paused");
+        logger.info("Download", "Paused active download", { jobId: downloadId });
+        return;
+      }
       // Explicit user cancellation must clean staging files and never write a late "failed" row.
       if (error instanceof JobCancelledError || isCancelled()) {
         await cleanupCancelledStagingDir(tempJobDir);
@@ -386,6 +415,7 @@ export async function processOwnedDownload(
     } finally {
       runtime.activeControllers.delete(downloadId);
       runtime.cancelledJobs.delete(downloadId);
+      runtime.pausedJobs.delete(downloadId);
       // Remove only empty directories owned by this job. A failed tool's
       // unexpected leftovers remain visible for diagnosis, never swept broadly.
       for (const directory of [tempJobDir, completeJobDir]) {

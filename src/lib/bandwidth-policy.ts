@@ -79,18 +79,40 @@ export function computeHlsPerSlotLimitKbps(
   return Math.max(MIN_HLS_LIMIT_RATE_KBPS, perSlotKbps);
 }
 
+const DEFAULT_SAB_PERCENT_BASE_KBPS = 10_240;
+
 /**
  * Parse SABnzbd `set_speedlimit` / `speedlimit` values into KB/s (`0` = unlimited):
  * - `"0"` or `"100%"` -> `0` (unlimited)
+ * - `"1%"`..`"99%"` -> scaled against `referenceMaxKbps` (default 10 MB/s baseline, floor 64 KB/s)
  * - `<N>`, `<N>K`, `<N>KB` -> `N` KB/s
  * - `<N>M`, `<N>MB` -> `N * 1024` KB/s
- * Rejects negatives, decimals, overflow (`> 1_000_000 KB/s`), and percentages other than `"100%"`.
+ * Rejects negatives, decimals, overflow (`> 1_000_000 KB/s`), `"0%"`, and percentages `> 100%`.
  */
-export function parseSabSpeedLimitInput(raw: string | null | undefined): number | null {
+export function parseSabSpeedLimitInput(
+  raw: string | null | undefined,
+  referenceMaxKbps?: number
+): number | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
   if (trimmed === "0" || trimmed === "100%") return 0;
+
+  const percentMatch = /^(\d+)%$/.exec(trimmed);
+  if (percentMatch) {
+    const percent = Number(percentMatch[1]);
+    if (!Number.isSafeInteger(percent) || percent < 1 || percent > 99) return null;
+    const baseKbps =
+      typeof referenceMaxKbps === "number" &&
+      Number.isFinite(referenceMaxKbps) &&
+      referenceMaxKbps > 0
+        ? Math.min(MAX_SPEED_LIMIT_KBPS, Math.trunc(referenceMaxKbps))
+        : DEFAULT_SAB_PERCENT_BASE_KBPS;
+    return Math.min(
+      MAX_SPEED_LIMIT_KBPS,
+      Math.max(MIN_HLS_LIMIT_RATE_KBPS, Math.round((percent / 100) * baseKbps))
+    );
+  }
 
   const kbMatch = /^(\d+)\s*(?:k|kb)?$/i.exec(trimmed);
   if (kbMatch) {

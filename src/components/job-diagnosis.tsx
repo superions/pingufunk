@@ -12,10 +12,12 @@ const files = {
   unsafe: "Datei nicht sicher diesem Job zugeordnet",
   unavailable: "Dateizustand nicht verfügbar",
 };
-const states = {
+const states: Record<JobDiagnosis["job"], string> = {
   queued: "eingereiht",
+  paused: "pausiert",
   downloading: "Transfer läuft",
   converting: "Mux läuft",
+  processing: "Verarbeitung läuft",
   completed: "Download abgeschlossen",
   failed: "fehlgeschlagen",
 };

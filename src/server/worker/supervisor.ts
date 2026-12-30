@@ -42,7 +42,15 @@ export async function startDownloadProcessing(): Promise<void> {
   await hydrateQueuePausedFromDb();
   // Admissions stay durable while an operator waits for existing transfers.
   // Only the new process after rollout may schedule those queued jobs again.
-  if (runtime.drainRequested || runtime.queuePaused) return;
+  if (runtime.drainRequested) return;
+  if (runtime.queuePaused) {
+    // SABnzbd `Force` priority (>= 2) bypasses global queue pause and runs immediately.
+    const forced = await prisma.download.findFirst({
+      where: { status: "queued", priority: { gte: 2 } },
+      select: { id: true },
+    });
+    if (!forced) return;
+  }
   if (runtime.processingPromise) {
     // A new queue row can arrive just after the last empty poll. Run one
     // additional pass after the current drain rather than losing that wakeup.
@@ -77,7 +85,14 @@ async function processQueue(): Promise<void> {
     lease = await acquireWorkerLease();
     if (!lease) {
       runtime.ownershipState = "waiting";
-      if (!(await prisma.download.findFirst({ where: { status: "queued" }, select: { id: true } })))
+      if (
+        !(await prisma.download.findFirst({
+          where: runtime.queuePaused
+            ? { status: "queued", priority: { gte: 2 } }
+            : { status: "queued" },
+          select: { id: true },
+        }))
+      )
         return;
       // Waiting follows only a proved busy lease, never an ambiguous DB mutation.
       await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -131,20 +146,33 @@ async function processQueue(): Promise<void> {
       while (
         [...available.values()].some((slots) => slots > 0) &&
         !runtime.shuttingDown &&
-        !runtime.drainRequested &&
-        !runtime.queuePaused
+        !runtime.drainRequested
       ) {
         const queued = await prisma.download.findMany({
-          where: { status: "queued" },
-          orderBy: [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }],
+          where: runtime.queuePaused
+            ? { status: "queued", priority: { gte: 2 } }
+            : { status: "queued" },
+          orderBy: [
+            { priority: "desc" },
+            { queueOrder: "asc" },
+            { createdAt: "asc" },
+            { id: "asc" },
+          ],
           take: 100,
           ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         for (const job of queued) {
-          if (runtime.drainRequested || runtime.shuttingDown || runtime.queuePaused) break;
+          if (runtime.drainRequested || runtime.shuttingDown) break;
+          if (runtime.queuePaused && job.priority < 2) break;
           // Admission precedes the asynchronous status write. A subsequent scan
           // must not start the same still-queued row a second time.
-          if (active.has(job.id) || runtime.cancelledJobs.has(job.id)) continue;
+          if (
+            active.has(job.id) ||
+            runtime.cancelledJobs.has(job.id) ||
+            runtime.pausedJobs.has(job.id)
+          ) {
+            continue;
+          }
           const family = downloadWorkerFamily(job.url, job.mediaExpectations);
           const slots = available.get(family) ?? 0;
           if (slots <= 0) continue;

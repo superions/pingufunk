@@ -1,5 +1,5 @@
 import { getAvailableCategories } from "@/lib/download-paths";
-import { getDownloadFolderPathEnv } from "@/lib/env";
+import { getDownloadFolderPathEnv, getDownloadPathMapping } from "@/lib/env";
 
 export { getAvailableCategories };
 
@@ -15,11 +15,14 @@ export async function getConfigResponse(): Promise<object> {
     getAvailableCategories(),
   ]);
   const downloadPath = downloadPathSetting || getDownloadFolderPathEnv() || "/downloads";
+  // Report the Arr-visible root when DOWNLOAD_FOLDER_PATH_MAPPING is active so `complete_dir`
+  // and category `dir` align with `history[].storage`.
+  const reportedCompleteDir = getDownloadPathMapping() || downloadPath;
 
   return {
     config: {
       misc: {
-        complete_dir: downloadPath,
+        complete_dir: reportedCompleteDir,
         enable_tv_sorting: false,
         enable_movie_sorting: false,
         pre_check: false,
@@ -30,7 +33,7 @@ export async function getConfigResponse(): Promise<object> {
         name,
         pp: "",
         script: "Default",
-        dir: "",
+        dir: name === "default" ? "" : name,
         priority: -100,
       })),
       sorters: [],

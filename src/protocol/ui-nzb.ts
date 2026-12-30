@@ -9,6 +9,7 @@ import {
 import { buildReleaseJobSpec, serializeJobSpec } from "@/lib/job-spec";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { selectRenditions, itemForRendition, renditionSelector } from "@/lib/rendition-quality";
+import { estimateReleaseSizeBytes } from "@/protocol/newznab/serializer";
 import { generateFakeNzb, parseNzbContent } from "@/protocol/nzb-release";
 import { formatTitle, generateTitle } from "@/matching/release-title";
 
@@ -59,6 +60,7 @@ export function createUiNzbDownloads(
       : episode?.runtime
         ? episode.runtime * 60
         : undefined;
+    const sizeBytes = estimateReleaseSizeBytes(selected, rendition.quality, rendition.multiplier);
     downloads[key] = generateFakeNzb({
       title: match?.mediathekProgramme
         ? formatTitle(
@@ -66,6 +68,7 @@ export function createUiNzbDownloads(
           )
         : title,
       url,
+      ...(sizeBytes > 0 ? { sizeBytes } : {}),
       mediaExpectations: buildReleaseJobSpec(
         selected.sourceAudioEvidence && selected.sourceAudioEvidence.mediaIdentity !== identity
           ? { ...selected, sourceAudioEvidence: undefined, audioLanguage: undefined }

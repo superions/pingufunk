@@ -19,9 +19,11 @@ const { prismaMock, downloadMocks, recordActivityMock } = vi.hoisted(() => ({
     getHistory: vi.fn(),
     getQueue: vi.fn(),
     pauseQueueItems: vi.fn(),
+    reorderQueueItem: vi.fn(),
     resumeQueueItems: vi.fn(),
     retryDownload: vi.fn(),
     retryFailedDownloads: vi.fn(),
+    setDownloadSpeedLimit: vi.fn(),
     setQueuePriority: vi.fn(),
   },
   recordActivityMock: vi.fn(),
@@ -65,10 +67,12 @@ describe("/api/downloads route contract (P3.5)", () => {
     vi.unstubAllEnvs();
   });
 
-  it("GET returns queue enriched with priorityValue, history, historyCounts, categories and writesEnabled", async () => {
+  it("GET returns queue enriched with priorityValue, lanes, speedlimit, history, historyCounts, categories and writesEnabled (P3.5 + R3.4)", async () => {
     downloadMocks.getQueue.mockResolvedValueOnce({
       slots: [{ nzo_id: "q-1", filename: "Tatort.S2026E01.mkv", status: "Queued" }],
       noofslots: 1,
+      speedlimit: "2048",
+      speedlimit_abs: String(2048 * 1024),
     });
     downloadMocks.getHistory.mockResolvedValueOnce({
       slots: [{ nzo_id: "h-1", name: "Film.2025.mkv", status: "Completed" }],
@@ -76,7 +80,15 @@ describe("/api/downloads route contract (P3.5)", () => {
     });
     downloadMocks.getAvailableCategories.mockResolvedValueOnce(["sonarr", "radarr"]);
     prismaMock.download.count.mockResolvedValueOnce(10).mockResolvedValueOnce(2);
-    prismaMock.download.findMany.mockResolvedValueOnce([{ id: "q-1", priority: 2 }]);
+    prismaMock.download.findMany.mockResolvedValueOnce([
+      {
+        id: "q-1",
+        priority: 2,
+        status: "downloading",
+        url: "https://cdn.example.invalid/stream.m3u8",
+        mediaExpectations: null,
+      },
+    ]);
 
     const res = await GET(
       new NextRequest("http://localhost:3000/api/downloads?queueLimit=10&historyLimit=5")
@@ -87,6 +99,13 @@ describe("/api/downloads route contract (P3.5)", () => {
     expect(json.queue.slots).toEqual([
       { nzo_id: "q-1", filename: "Tatort.S2026E01.mkv", status: "Queued", priorityValue: 2 },
     ]);
+    expect(json.lanes).toEqual({
+      mp4: { active: 0, limit: 4 },
+      hls: { active: 1, limit: 1 },
+      youtube: { active: 0, limit: 1 },
+    });
+    expect(json.speedlimit).toBe("2048");
+    expect(json.speedlimit_abs).toBe(String(2048 * 1024));
     expect(json.history.noofslots).toBe(12);
     expect(json.historyCounts).toEqual({ completed: 10, failed: 2 });
     expect(json.categories).toEqual(["sonarr", "radarr"]);
@@ -214,5 +233,47 @@ describe("/api/downloads route contract (P3.5)", () => {
     expect(maintRes.status).toBe(503);
     expect(await maintRes.json()).toMatchObject({ status: false });
     expect(downloadMocks.pauseQueueItems).not.toHaveBeenCalled();
+  });
+
+  it("POST supports reorder, speedlimit, and sizeBytes forwarding on enqueue (R3.4)", async () => {
+    downloadMocks.reorderQueueItem.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const reorderOk = await postDownloads({ action: "reorder", id: "q-2", targetIndex: 0 });
+    expect(reorderOk.status).toBe(200);
+    expect(downloadMocks.reorderQueueItem).toHaveBeenNthCalledWith(1, "q-2", 0);
+
+    const reorderMissing = await postDownloads({ action: "reorder", id: "q-x", targetId: "q-1" });
+    expect(reorderMissing.status).toBe(404);
+    expect(downloadMocks.reorderQueueItem).toHaveBeenNthCalledWith(2, "q-x", "q-1");
+
+    downloadMocks.setDownloadSpeedLimit
+      .mockResolvedValueOnce({ kbps: 2048, bytesPerSec: 2048 * 1024 })
+      .mockResolvedValueOnce(null);
+    const speedOk = await postDownloads({ action: "speedlimit", value: "2M" });
+    expect(speedOk.status).toBe(200);
+    expect(await speedOk.json()).toEqual({
+      status: true,
+      speedlimit: "2048",
+      speedlimit_abs: String(2048 * 1024),
+    });
+
+    const speedBad = await postDownloads({ action: "speedlimit", value: "0%" });
+    expect(speedBad.status).toBe(400);
+
+    const sizedNzb = generateFakeNzb({
+      title: "Tatort.S2026E02.1080p.WEB.h264-MED",
+      url: "https://media.example.invalid/tatort-2.mp4",
+      sizeBytes: 2_000_000_000,
+    });
+    downloadMocks.addToQueue.mockResolvedValueOnce({ id: "job-sized" });
+    const sizedRes = await postDownloads({ action: "enqueue", category: "sonarr", nzb: sizedNzb });
+    expect(sizedRes.status).toBe(200);
+    expect(downloadMocks.addToQueue).toHaveBeenLastCalledWith(
+      "https://media.example.invalid/tatort-2.mp4",
+      "Tatort.S2026E02.1080p.WEB.h264-MED",
+      "sonarr",
+      undefined,
+      undefined,
+      { sizeBytes: 2_000_000_000 }
+    );
   });
 });

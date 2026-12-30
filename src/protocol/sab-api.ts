@@ -1,210 +1,46 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/db";
-import { parseSabSpeedLimitInput } from "@/lib/bandwidth-policy";
-import { clearSettingsCache } from "@/lib/settings";
 import { recordActivity } from "@/lib/activity-log";
 import { boundedRead } from "@/lib/errors";
-import {
-  InvalidDownloadInputError,
-  UnsafeDownloadPathError,
-  validateReleaseTitle,
-} from "@/lib/download-paths";
-import { JobSpecError } from "@/lib/job-spec";
 import { writesEnabled } from "@/lib/write-gate";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { parseDownloadRead } from "@/lib/download-read";
 import { verifyApiKey } from "@/lib/api-key-auth";
-import { getReleaseSigningKey } from "@/lib/release-signing-key";
-import { parseNzbContent } from "@/protocol/nzb-release";
 import { ENQUEUE_KEY_HEADER, parseEnqueueKey, resolveSabParameter } from "@/lib/enqueue-request";
 import {
-  addToQueue,
-  changeQueueCategory,
-  deleteHistoryItems,
-  deleteQueueItems,
   getCategoriesResponse,
   getConfigResponse,
   getFullStatus,
   getHistory,
   getQueue,
-  normalizeSabPriority,
   pauseQueueItems,
   resumeQueueItems,
-  retryDownload,
-  setQueuePriority,
 } from "@/downloads/download";
 import {
   isMutatingSabGet,
   mapSabGetError,
   mapSabPostError,
-  parseSabIdList,
   parseSabPostParams,
-  resolveInternalAddUrl,
   sabError,
 } from "./sab-request-parsers";
+import {
+  handleSabAddFile,
+  handleSabAddUrl,
+  handleSabHistoryAction,
+  handleSabQueueMutation,
+  handleSabSetPause,
+  handleSabSetSpeedLimit,
+  handleSabSwitch,
+  handleSabWarnings,
+} from "./sab-handlers";
 
-function recordSabActivity(type: string, target: string): void {
-  recordActivity({ category: "download", type, target, outcome: "ok" });
-}
-
-async function handleAddUrl(
-  request: NextRequest,
-  rawUrl: string | null,
-  cat: string,
-  nzbName: string | null,
-  rawPriority: string | null,
-  enqueueKey: string | undefined
-): Promise<NextResponse> {
-  if (!writesEnabled()) {
-    return sabError("Maintenance: writes disabled", 503);
+function dispatchConfigAction(name: string | null, value: string | null): Promise<NextResponse> {
+  if (name === "set_speedlimit" || name === "speedlimit") {
+    return handleSabSetSpeedLimit(value);
   }
-  if (!rawUrl || !rawUrl.trim()) {
-    return sabError("Missing NZB URL", 400);
+  if (name === "set_pause") {
+    return handleSabSetPause(value);
   }
-  const signingKey = await getReleaseSigningKey();
-  const release = resolveInternalAddUrl(rawUrl, request, signingKey);
-  if (release.mediaExpectations?.programmeBinding) {
-    const { validateReleaseSource } = await import("@/downloads/source-enqueue");
-    await validateReleaseSource(release.url, release.mediaExpectations);
-  }
-  const title = nzbName?.trim() ? nzbName.trim() : release.title;
-  validateReleaseTitle(title);
-  const { priority, pause } = normalizeSabPriority(rawPriority);
-  const queueItem = await addToQueue(
-    release.url,
-    title,
-    cat,
-    release.mediaExpectations,
-    enqueueKey,
-    { priority, paused: pause }
-  );
-  recordSabActivity("sab.addurl", title);
-  return NextResponse.json({ status: true, nzo_ids: [queueItem.id] });
-}
-
-async function handleQueueMutation(
-  name: string,
-  value: string | null,
-  value2: string | null,
-  delFiles: boolean
-): Promise<NextResponse> {
-  if (!writesEnabled()) return sabError("Maintenance: writes disabled", 503);
-  switch (name) {
-    case "delete": {
-      const ids = parseSabIdList(value);
-      if (!ids) return sabError("Missing item id", 400);
-      const deleted = await deleteQueueItems(ids, delFiles);
-      if (deleted > 0 || ids === "all") {
-        recordSabActivity("sab.queue.delete", ids === "all" ? "all" : ids.join(","));
-      }
-      // SABnzbd delete is idempotent: return status:true if an item was already removed.
-      return NextResponse.json({ status: true });
-    }
-    case "pause":
-    case "resume": {
-      const ids = value ? parseSabIdList(value) : null;
-      const mutate = name === "pause" ? pauseQueueItems : resumeQueueItems;
-      if (ids === "all") {
-        await mutate(null);
-        return NextResponse.json({ status: true });
-      }
-      if (!(await mutate(ids))) return sabError("Item not found", 404);
-      recordSabActivity(`sab.queue.${name}`, ids ? ids.join(",") : "all");
-      return NextResponse.json({ status: true });
-    }
-    case "priority": {
-      const ids = parseSabIdList(value);
-      if (!ids || ids === "all" || value2 === null) {
-        return sabError("Missing priority parameters", 400);
-      }
-      if (!(await setQueuePriority(ids, value2))) return sabError("Item not found", 404);
-      recordSabActivity("sab.queue.priority", `${ids.join(",")}:${value2}`);
-      return NextResponse.json({ status: true });
-    }
-    case "change_cat": {
-      const ids = parseSabIdList(value);
-      if (!ids || ids === "all" || !value2) {
-        return sabError("Missing category parameters", 400);
-      }
-      if (!(await changeQueueCategory(ids, value2))) return sabError("Item not found", 404);
-      recordSabActivity("sab.queue.change_cat", `${ids.join(",")}:${value2}`);
-      return NextResponse.json({ status: true });
-    }
-    default:
-      return sabError("Invalid queue action", 400);
-  }
-}
-
-async function handleSetSpeedLimit(rawValue: string | null): Promise<NextResponse> {
-  if (!writesEnabled()) {
-    return sabError("Maintenance: writes disabled", 503);
-  }
-  const kbps = parseSabSpeedLimitInput(rawValue);
-  if (kbps === null) {
-    return sabError("Invalid speedlimit value", 400);
-  }
-  await prisma.config.upsert({
-    where: { key: "download.speedLimitKbps" },
-    create: { key: "download.speedLimitKbps", value: String(kbps) },
-    update: { value: String(kbps) },
-  });
-  clearSettingsCache();
-  recordActivity({
-    category: "download",
-    type: "sab.speedlimit",
-    target: kbps > 0 ? `${kbps} KB/s` : "unlimited",
-    outcome: "ok",
-  });
-  return NextResponse.json({
-    status: true,
-    speedlimit: String(kbps),
-    speedlimit_abs: String(kbps * 1024),
-  });
-}
-
-async function handleHistoryAction(
-  name: string,
-  value: string,
-  delFiles: boolean
-): Promise<NextResponse> {
-  if (name === "delete") {
-    try {
-      const ids = parseSabIdList(value);
-      if (!ids) return sabError("Invalid item id", 400);
-      const deleted = await deleteHistoryItems(ids, delFiles);
-      if (deleted > 0 || ids === "all") {
-        recordActivity({
-          category: "download",
-          type: "sab.delete",
-          target: ids === "all" ? "all" : ids.join(","),
-          outcome: "ok",
-        });
-      }
-      // SABnzbd history delete is idempotent: Sonarr/Radarr treat 404 on duplicate cleanup as a client failure.
-      return NextResponse.json({ status: true });
-    } catch (error) {
-      // Preserve shipped external SAB 409 contract on mutating history delete errors.
-      if (error instanceof UnsafeDownloadPathError || error instanceof InvalidDownloadInputError) {
-        return sabError(error.message, 409);
-      }
-      throw error;
-    }
-  }
-
-  try {
-    const result = await retryDownload(value);
-    if (result) {
-      recordActivity({ category: "download", type: "sab.retry", target: value, outcome: "ok" });
-      return NextResponse.json({ status: true, nzo_id: result.id });
-    }
-    return sabError("Item not found", 404);
-  } catch (error) {
-    // Preserve shipped external SAB 409 contract on mutating history retry errors.
-    if (error instanceof InvalidDownloadInputError || error instanceof JobSpecError) {
-      return sabError(error.message, 409);
-    }
-    throw error;
-  }
+  return Promise.resolve(sabError("Unsupported config action", 400));
 }
 
 /** Both shipped SAB URLs share status, mutation and redacted failure contracts. */
@@ -249,9 +85,7 @@ async function getResponse(request: NextRequest) {
       return NextResponse.json(await boundedRead(getConfigResponse));
 
     case "config":
-      return name === "set_speedlimit" || name === "speedlimit"
-        ? handleSetSpeedLimit(value)
-        : sabError("Unsupported config action", 400);
+      return dispatchConfigAction(name, value);
 
     case "get_cats":
       return NextResponse.json(await boundedRead(getCategoriesResponse));
@@ -260,6 +94,12 @@ async function getResponse(request: NextRequest) {
     case "status":
     case "qstatus":
       return NextResponse.json(await boundedRead(getFullStatus));
+
+    case "warnings":
+      return handleSabWarnings(name);
+
+    case "switch":
+      return handleSabSwitch(value, value2);
 
     case "pause":
       if (!writesEnabled()) return sabError("Maintenance: writes disabled", 503);
@@ -276,7 +116,7 @@ async function getResponse(request: NextRequest) {
     case "addurl": {
       const cat = searchParams.get("cat") || "default";
       const key = parseEnqueueKey(request.headers.get(ENQUEUE_KEY_HEADER));
-      return handleAddUrl(
+      return handleSabAddUrl(
         request,
         name,
         cat,
@@ -287,7 +127,7 @@ async function getResponse(request: NextRequest) {
     }
 
     case "queue": {
-      if (name) return handleQueueMutation(name, value, value2, delFiles);
+      if (name) return handleSabQueueMutation(name, value, value2, delFiles);
       const options = parseDownloadRead(searchParams, "queue");
       return NextResponse.json({ queue: await boundedRead(() => getQueue(options)) });
     }
@@ -296,7 +136,7 @@ async function getResponse(request: NextRequest) {
       if (name && !writesEnabled()) return sabError("Maintenance: writes disabled", 503);
       if (name === "delete" || name === "retry") {
         if (!value) return sabError("Missing item id", 400);
-        return handleHistoryAction(name, value, delFiles);
+        return handleSabHistoryAction(name, value, delFiles);
       }
       const options = parseDownloadRead(searchParams, "history");
       return NextResponse.json({ history: await boundedRead(() => getHistory(options)) });
@@ -345,64 +185,60 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
         : sabError("API Key Incorrect", 401);
     }
 
-    if (mode === "addurl") {
-      return await handleAddUrl(
-        request,
-        resolveSabParameter(searchParams, fields, "name"),
-        cat,
-        nzbName,
-        rawPriority,
-        key
-      );
+    const name = resolveSabParameter(searchParams, fields, "name");
+    const value = resolveSabParameter(searchParams, fields, "value");
+    const value2 = resolveSabParameter(searchParams, fields, "value2");
+    const delFiles = resolveSabParameter(searchParams, fields, "del_files") === "1";
+
+    switch (mode) {
+      case "addurl":
+        return await handleSabAddUrl(request, name, cat, nzbName, rawPriority, key);
+
+      case "addfile":
+        return await handleSabAddFile(nzbContent, cat, nzbName, rawPriority, key);
+
+      case "pause":
+        await pauseQueueItems(null);
+        recordActivity({ category: "download", type: "sab.pause", target: "queue", outcome: "ok" });
+        return NextResponse.json({ status: true });
+
+      case "resume":
+        await resumeQueueItems(null);
+        recordActivity({
+          category: "download",
+          type: "sab.resume",
+          target: "queue",
+          outcome: "ok",
+        });
+        return NextResponse.json({ status: true });
+
+      case "config":
+        return await dispatchConfigAction(name, value);
+
+      case "switch":
+        return await handleSabSwitch(value, value2);
+
+      case "warnings":
+        return await handleSabWarnings(name);
+
+      case "queue":
+        if (name) return await handleSabQueueMutation(name, value, value2, delFiles);
+        return NextResponse.json({
+          queue: await boundedRead(() => getQueue(parseDownloadRead(searchParams, "queue"))),
+        });
+
+      case "history":
+        if (name === "delete" || name === "retry") {
+          if (!value) return sabError("Missing item id", 400);
+          return await handleSabHistoryAction(name, value, delFiles);
+        }
+        return NextResponse.json({
+          history: await boundedRead(() => getHistory(parseDownloadRead(searchParams, "history"))),
+        });
+
+      default:
+        return sabError("Invalid mode", 400);
     }
-
-    if (mode === "pause") {
-      await pauseQueueItems(null);
-      return NextResponse.json({ status: true });
-    }
-
-    if (mode === "resume") {
-      await resumeQueueItems(null);
-      return NextResponse.json({ status: true });
-    }
-
-    if (mode === "config") {
-      const name = resolveSabParameter(searchParams, fields, "name");
-      const value = resolveSabParameter(searchParams, fields, "value");
-      return name === "set_speedlimit" || name === "speedlimit"
-        ? await handleSetSpeedLimit(value)
-        : sabError("Unsupported config action", 400);
-    }
-
-    if (mode !== "addfile") return sabError("Invalid mode", 400);
-    if (!nzbContent) return sabError("Empty NZB body", 400);
-
-    const parsed = parseNzbContent(nzbContent);
-    if (!parsed) return sabError("Invalid NZB format", 400);
-
-    const { title: parsedTitle, url, mediaExpectations } = parsed;
-    const finalTitle = nzbName?.trim() ? nzbName.trim() : parsedTitle;
-    const { priority, pause } = normalizeSabPriority(rawPriority);
-    const queueItem = await addToQueue(
-      url,
-      finalTitle,
-      cat,
-      mediaExpectations,
-      key,
-      priority !== 0 || pause ? { priority, paused: pause } : undefined
-    );
-
-    recordActivity({
-      category: "download",
-      type: "sab.addfile",
-      target: finalTitle,
-      outcome: "ok",
-    });
-
-    return NextResponse.json({
-      status: true,
-      nzo_ids: [queueItem.id],
-    });
   } catch (error) {
     return mapSabPostError(error, categoryForLog);
   }

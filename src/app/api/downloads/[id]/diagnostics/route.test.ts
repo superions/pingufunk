@@ -282,4 +282,27 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
     const settled = await Promise.all(inFlight);
     expect(settled.every((res) => res.status === 404)).toBe(true);
   });
+
+  it("returns HTTP 200 without crashing for paused and legacy processing jobs (R3.4)", async () => {
+    for (const status of ["paused", "processing"] as const) {
+      findUniqueMock.mockResolvedValueOnce({
+        id: VALID_UUID,
+        title: `Job.${status}`,
+        category: "sonarr",
+        status,
+        size: BigInt(0),
+        filePath: null,
+        mediaExpectations: null,
+        error: null,
+      });
+      const res = await GET(
+        new NextRequest(`http://localhost:3000/api/downloads/${VALID_UUID}/diagnostics`),
+        { params: Promise.resolve({ id: VALID_UUID }) }
+      );
+      expect(res.status).toBe(200);
+      const body = jobDiagnosisSchema.parse(await res.json());
+      expect(body.job).toBe(status);
+      expect(body.file).toBe("unverified");
+    }
+  });
 });

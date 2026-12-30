@@ -84,16 +84,32 @@ describe("bandwidth-policy (F4.1)", () => {
     expect(computeHlsPerSlotLimitKbps(100 * 1024, 4)).toBe(64);
   });
 
-  it("parses SABnzbd speedlimit grammar strictly and rejects invalid inputs", () => {
+  it("parses SABnzbd speedlimit grammar incl. percentages and rejects invalid inputs (R3.4)", () => {
     expect(parseSabSpeedLimitInput("0")).toBe(0);
     expect(parseSabSpeedLimitInput("100%")).toBe(0);
+    expect(parseSabSpeedLimitInput("50%")).toBe(5120);
+    expect(parseSabSpeedLimitInput("50%", 2000)).toBe(1000);
+    expect(parseSabSpeedLimitInput("1%", 1000)).toBe(64); // respects 64 KB/s floor
     expect(parseSabSpeedLimitInput("512")).toBe(512);
     expect(parseSabSpeedLimitInput("2048K")).toBe(2048);
     expect(parseSabSpeedLimitInput("2048kb")).toBe(2048);
     expect(parseSabSpeedLimitInput("5M")).toBe(5120);
     expect(parseSabSpeedLimitInput("2MB")).toBe(2048);
 
-    for (const bad of ["", "  ", "-5", "50%", "0%", "1.5M", "1000001", "1000M", "fast", null]) {
+    for (const bad of [
+      "",
+      "  ",
+      "-5",
+      "0%",
+      "101%",
+      "-50%",
+      "50.5%",
+      "1.5M",
+      "1000001",
+      "1000M",
+      "fast",
+      null,
+    ]) {
       expect(parseSabSpeedLimitInput(bad)).toBeNull();
     }
   });

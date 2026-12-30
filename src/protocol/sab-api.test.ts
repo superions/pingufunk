@@ -2,11 +2,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { InvalidDownloadInputError } from "@/lib/download-paths";
 import { ENQUEUE_KEY_HEADER } from "@/lib/enqueue-key";
-import { encodeReleaseToken, generateFakeNzb } from "@/protocol/nzb-release";
-import { isMutatingSabGet, parseSabIdList, resolveInternalAddUrl } from "./sab-request-parsers";
+import { encodeReleaseToken, generateFakeNzb, parseNzbContent } from "@/protocol/nzb-release";
+import { createUiNzbDownloads } from "@/protocol/ui-nzb";
+import {
+  isMutatingSabGet,
+  parseSabHistoryIdList,
+  parseSabIdList,
+  resolveInternalAddUrl,
+} from "./sab-request-parsers";
 
-const { addToQueueMock } = vi.hoisted(() => ({
+const {
+  addToQueueMock,
+  pauseQueueForMinutesMock,
+  reorderQueueItemMock,
+  deleteHistoryItemsMock,
+  setDownloadSpeedLimitMock,
+} = vi.hoisted(() => ({
   addToQueueMock: vi.fn(async () => ({ id: "sab-job-1" })),
+  pauseQueueForMinutesMock: vi.fn(async () => undefined),
+  reorderQueueItemMock: vi.fn(async () => true),
+  deleteHistoryItemsMock: vi.fn(async () => 1),
+  setDownloadSpeedLimitMock: vi.fn(async () => ({ kbps: 5120, bytesPerSec: 5120 * 1024 })),
 }));
 
 vi.mock("@/lib/settings", () => ({
@@ -19,6 +35,10 @@ vi.mock("@/downloads/download", async (importOriginal) => {
   return {
     ...actual,
     addToQueue: addToQueueMock,
+    pauseQueueForMinutes: pauseQueueForMinutesMock,
+    reorderQueueItem: reorderQueueItemMock,
+    deleteHistoryItems: deleteHistoryItemsMock,
+    setDownloadSpeedLimit: setDownloadSpeedLimitMock,
   };
 });
 
@@ -92,6 +112,33 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
       )
     ).toThrow(InvalidDownloadInputError);
 
+    // Accepts internal container origins on same request port or Pingufunk listen port (6767),
+    // while still rejecting mismatched local ports (e.g. Sonarr :8989) and external hosts.
+    const resolvedContainerService = resolveInternalAddUrl(
+      `http://pingufunk:6767/api/newznab?t=get&id=${token}`,
+      req,
+      signingKey
+    );
+    expect(resolvedContainerService.title).toBe(resolved.title);
+
+    const resolvedPrivateBridge = resolveInternalAddUrl(
+      `http://172.18.0.5:6767/api/newznab?t=get&id=${token}`,
+      req,
+      signingKey
+    );
+    expect(resolvedPrivateBridge.title).toBe(resolved.title);
+
+    expect(() =>
+      resolveInternalAddUrl(`http://127.0.0.1:8989/api/newznab?t=get&id=${token}`, req, signingKey)
+    ).toThrow(InvalidDownloadInputError);
+    expect(() =>
+      resolveInternalAddUrl(
+        `http://169.254.169.254:6767/api/newznab?t=get&id=${token}`,
+        req,
+        signingKey
+      )
+    ).toThrow(InvalidDownloadInputError);
+
     // Rejects SSRF external host, userinfo, non-HTTP schemes, non-get paths, wrong-key/tampered tokens, and unsigned legacy params
     const legacyUnsignedUrl =
       "http://localhost:3000/api/newznab/fake_nzb_download?" +
@@ -115,11 +162,15 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
     }
   });
 
-  it("parseSabIdList deduplicates valid IDs, supports 'all', and rejects oversized or malformed lists", () => {
+  it("parseSabIdList and parseSabHistoryIdList support keywords and reject malformed lists (R3.4)", () => {
     expect(parseSabIdList(null)).toBeNull();
     expect(parseSabIdList("   ")).toBeNull();
     expect(parseSabIdList("all")).toBe("all");
     expect(parseSabIdList("id-1, id-2, id-1, id_3")).toEqual(["id-1", "id-2", "id_3"]);
+    expect(parseSabHistoryIdList("all")).toBe("all");
+    expect(parseSabHistoryIdList("completed")).toBe("completed");
+    expect(parseSabHistoryIdList("failed")).toBe("failed");
+    expect(parseSabHistoryIdList("h-1,h-2")).toEqual(["h-1", "h-2"]);
 
     const overLimit = Array.from({ length: 101 }, (_, idx) => `id_${idx}`).join(",");
     expect(() => parseSabIdList(overLimit)).toThrow(InvalidDownloadInputError);
@@ -132,11 +183,14 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
     expect(isMutatingSabGet("resume", null)).toBe(true);
     expect(isMutatingSabGet("addurl", "https://example")).toBe(true);
     expect(isMutatingSabGet("config", "set_speedlimit")).toBe(true);
+    expect(isMutatingSabGet("switch", null)).toBe(true);
+    expect(isMutatingSabGet("warnings", "clear")).toBe(true);
     expect(isMutatingSabGet("queue", "delete")).toBe(true);
     expect(isMutatingSabGet("history", "retry")).toBe(true);
 
     expect(isMutatingSabGet("version", null)).toBe(false);
     expect(isMutatingSabGet("get_config", null)).toBe(false);
+    expect(isMutatingSabGet("warnings", null)).toBe(false);
     expect(isMutatingSabGet("queue", null)).toBe(false);
     expect(isMutatingSabGet("history", null)).toBe(false);
   });
@@ -169,7 +223,7 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
     expect(maintPostRes.status).toBe(503);
   });
 
-  it("forwards priority, paused, enqueue key and mediaExpectations cleanly to addToQueue (P4.2)", async () => {
+  it("forwards priority, paused, sizeBytes, deduplicateSab, enqueue key and mediaExpectations cleanly to addToQueue (P4.2 + R3.4)", async () => {
     const expectations = {
       schema: "job_spec_v1" as const,
       transport: "mp4" as const,
@@ -179,7 +233,31 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
       title: "Tatort.S2026E01.1080p.WEB.h264-MED",
       url: "https://cdn.ardmediathek.de/video/tatort.mp4",
       mediaExpectations: expectations,
+      sizeBytes: 1_500_000_000,
     });
+    expect(nzb).toContain('<meta type="pingufunk-size">1500000000</meta>');
+    expect(nzb).toContain('<segment bytes="1500000000"');
+    expect(parseNzbContent(nzb)?.sizeBytes).toBe(1_500_000_000);
+
+    // UI NZB builder also embeds realistic estimated sizeBytes into generated NZBs
+    const uiDownloads = createUiNzbDownloads({
+      channel: "ARD",
+      topic: "Tatort",
+      title: "Folge 1",
+      description: "",
+      filmlisteTimestamp: 1_700_000_000,
+      duration: 5400,
+      size: 900_000_000,
+      url_website: "https://example.invalid/tatort",
+      url_video: "https://cdn.ardmediathek.de/video/tatort-720.mp4",
+      url_video_hd: "https://cdn.ardmediathek.de/video/tatort-1080.mp4",
+      url_video_low: "",
+      sourceVideoDimensions: [
+        { url: "https://cdn.ardmediathek.de/video/tatort-1080.mp4", width: 1920, height: 1080 },
+      ],
+    });
+    expect(parseNzbContent(uiDownloads.hd!)?.sizeBytes).toBe(Math.floor(900_000_000 * 1.6));
+
     const enqueueKey = `22222222-2222-4222-8222-222222222222:${Date.now()}`;
 
     const highPriRes = await POST(
@@ -200,7 +278,7 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
       "sonarr",
       expectations,
       enqueueKey,
-      { priority: 1, paused: false }
+      { priority: 1, paused: false, sizeBytes: 1_500_000_000, deduplicateSab: true }
     );
 
     const pausedRes = await POST(
@@ -217,7 +295,57 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
       "sonarr",
       expectations,
       undefined,
-      { priority: 0, paused: true }
+      { priority: 0, paused: true, sizeBytes: 1_500_000_000, deduplicateSab: true }
     );
+  });
+
+  it("supports mode=switch, mode=config&name=set_pause, mode=warnings, and POST history/queue mutations (R3.4)", async () => {
+    const switchRes = await POST(
+      new NextRequest("http://localhost:3000/api", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({ mode: "switch", value: "job-a", value2: "0" }).toString(),
+      })
+    );
+    expect(switchRes.status).toBe(200);
+    expect(reorderQueueItemMock).toHaveBeenCalledWith("job-a", "0");
+
+    const setPauseOk = await GET(
+      new NextRequest("http://localhost:3000/api?mode=config&name=set_pause&value=15")
+    );
+    expect(setPauseOk.status).toBe(200);
+    expect(pauseQueueForMinutesMock).toHaveBeenCalledWith(15);
+
+    const setPauseBad = await GET(
+      new NextRequest("http://localhost:3000/api?mode=config&name=set_pause&value=9999")
+    );
+    expect(setPauseBad.status).toBe(400);
+
+    const postHistDel = await POST(
+      new NextRequest("http://localhost:3000/api", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: new URLSearchParams({
+          mode: "history",
+          name: "delete",
+          value: "failed",
+          del_files: "1",
+        }).toString(),
+      })
+    );
+    expect(postHistDel.status).toBe(200);
+    expect(deleteHistoryItemsMock).toHaveBeenCalledWith("failed", true);
+
+    const warningsRes = await GET(new NextRequest("http://localhost:3000/api?mode=warnings"));
+    expect(warningsRes.status).toBe(200);
+    expect(await warningsRes.json()).toEqual({ warnings: expect.any(Array) });
   });
 });
