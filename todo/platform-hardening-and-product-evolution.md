@@ -246,7 +246,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/transports/hls.test.ts`, `src/lib/ytdlp.test.ts`, `src/app/api/newznab/route.test.ts`, neue `src/lib/release-signing-key.test.ts`): manipulierte oder unsignierte Tokens und Legacy-`encodedUrl`-Params werden mit `<error code="300"/>` abgewiesen; überlange URLs liefern typisierten Fehler statt unlesbarer Enclosures; Read-Only-Modus startet mit CSPRNG-Schlüssel ohne DB-Schreibversuch; `hls-downloader` setzt alle Sandbox-Flags und lehnt private Segment-/Key-URIs ab.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite transports.unit --suite ci.workflows --suite docs.guard --suite matrix.self-check --strict`.
 
-- [ ] **R1.4a — Web-UI-Auth, Proxy-Vertrauensgrenze, Session-Widerruf, Audit-Log, Gate G1 & `/api/settings`-500-Fix**
+- [x] **R1.4a — Web-UI-Auth, Proxy-Vertrauensgrenze, Session-Widerruf, Audit-Log, Gate G1 & `/api/settings`-500-Fix**
   - **Abhängigkeit:** keine — parallel zu `R1.1`–`R1.3` startbar (Forward-Auth/OIDC-Umfang gemäß **Gate G1**).
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/env.ts`, `src/lib/ui-auth.ts`, `src/lib/csrf-guard.ts`, `src/proxy.ts`,

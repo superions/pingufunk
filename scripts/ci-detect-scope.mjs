@@ -34,7 +34,7 @@ const DB_PATTERNS = [
   /^vitest\.config\.mts$/,
   /^\.forgejo\/workflows\/ci\.yml$/,
   /^scripts\/ci-detect-scope\.mjs$/,
-  /^src\/lib\/(?:prisma|database|db|write-gate|download-paths|cache|settings|notification-dedup)/,
+  /^src\/lib\/(?:prisma|database|db|write-gate|download-paths|cache|settings|notification-dedup|ui-session-revocation)/,
   /^src\/catalogue\/(?:store|store-pg|sync|types)\.ts$/,
   /^src\/sources\/enrichment-store\.ts$/,
   /^src\/inventory\/(?:store|sync)\.ts$/,

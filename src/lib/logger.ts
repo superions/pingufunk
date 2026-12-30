@@ -11,7 +11,7 @@ const QUERY_SECRET_PATTERN =
   /((?:[?&]|\b)(?:apikey|api_key|token|access_token|sig|signature|auth|key|secret|password|passwd)=)[^&\s"'<>]+/gi;
 
 const HEADER_SECRET_PATTERN =
-  /\b((?:authorization|x-api-key)\s*[:=]\s*(?:bearer\s+)?)[^\s,"';}]+/gi;
+  /\b((?:authorization|x-api-key|x-pingufunk-proxy-secret)\s*[:=]\s*(?:bearer\s+)?)[^\s,"';}]+/gi;
 
 const BEARER_PATTERN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 
@@ -22,30 +22,53 @@ const TELEGRAM_BOT_PATH_PATTERN = /(\/bot)\d+:[A-Za-z0-9_-]{12,}/gi;
 
 const DISCORD_WEBHOOK_PATH_PATTERN = /(\/api(?:\/v\d+)?\/webhooks\/\d+\/)[A-Za-z0-9._-]+/gi;
 
-const MAX_REGISTERED_SECRETS = 64;
+const MAX_REGISTERED_SECRETS = 192;
 const registeredSecrets = createProcessSingleton(
   "logger.registeredSecrets",
   () => new Set<string>()
 );
 
-/** Register a resolved server-side secret (e.g. loaded from *_FILE) for automatic log redaction. */
-export function registerRuntimeSecret(value: string): void {
-  const trimmed = value.trim();
-  if (trimmed.length < 4) return;
-  if (registeredSecrets.size >= MAX_REGISTERED_SECRETS && !registeredSecrets.has(trimmed)) {
+function addSecretToken(token: string): void {
+  if (token.length < 4) return;
+  if (registeredSecrets.size >= MAX_REGISTERED_SECRETS && !registeredSecrets.has(token)) {
     const oldest = registeredSecrets.values().next().value;
     if (oldest) registeredSecrets.delete(oldest);
   }
-  registeredSecrets.add(trimmed);
+  registeredSecrets.add(token);
+}
+
+/**
+ * Register a resolved server-side or legacy-DB secret (plus URL-encoded and Base64 variants)
+ * for automatic log redaction.
+ */
+export function registerRuntimeSecret(value: string): void {
+  const trimmed = value.trim();
+  if (trimmed.length < 4) return;
+  addSecretToken(trimmed);
+  const urlEncoded = encodeURIComponent(trimmed);
+  if (urlEncoded !== trimmed) {
+    addSecretToken(urlEncoded);
+  }
+  const base64Encoded = Buffer.from(trimmed, "utf8").toString("base64");
+  if (base64Encoded !== trimmed) {
+    addSecretToken(base64Encoded);
+  }
 }
 
 function collectRuntimeSecrets(): string[] {
   const secrets = new Set<string>(registeredSecrets);
   for (const name of SERVER_SECRET_ENVS) {
     const value = process.env[name]?.trim();
-    if (value && value.length >= 4) secrets.add(value);
+    if (value && value.length >= 4) {
+      secrets.add(value);
+      const urlEncoded = encodeURIComponent(value);
+      if (urlEncoded !== value) secrets.add(urlEncoded);
+      const base64Encoded = Buffer.from(value, "utf8").toString("base64");
+      if (base64Encoded !== value) secrets.add(base64Encoded);
+    }
   }
-  return [...secrets];
+  // Redact longer derived forms (e.g. URL-encoded) before shorter raw substrings.
+  return [...secrets].sort((a, b) => b.length - a.length);
 }
 
 /** Redact configured env secrets, DB/proxy credentials, auth headers and sensitive query params. */

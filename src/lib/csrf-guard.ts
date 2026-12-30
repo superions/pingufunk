@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getPublicUrl } from "./env";
+import { isTrustedProxyRequestFromEnv, type ProxyTrustOptions } from "./ui-auth";
 
 const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -23,15 +24,16 @@ function parseHttpOrigin(raw: string): string | null {
   }
 }
 
-function buildAllowedOrigins(request: NextRequest): Set<string> {
+function buildAllowedOrigins(request: NextRequest, options?: ProxyTrustOptions): Set<string> {
   const allowed = new Set<string>();
+  const trustProxy = Boolean(options?.trustProxy);
 
   const nextOrigin = parseHttpOrigin(request.nextUrl.origin);
   if (nextOrigin) allowed.add(nextOrigin);
 
-  const forwardedProto = rightmostHeaderValue(
-    request.headers.get("x-forwarded-proto")
-  )?.toLowerCase();
+  const forwardedProto = trustProxy
+    ? rightmostHeaderValue(request.headers.get("x-forwarded-proto"))?.toLowerCase()
+    : null;
   const protos = new Set<string>();
   if (forwardedProto === "http" || forwardedProto === "https") {
     protos.add(`${forwardedProto}:`);
@@ -46,7 +48,7 @@ function buildAllowedOrigins(request: NextRequest): Set<string> {
 
   const hosts = [
     rightmostHeaderValue(request.headers.get("host")),
-    rightmostHeaderValue(request.headers.get("x-forwarded-host")),
+    trustProxy ? rightmostHeaderValue(request.headers.get("x-forwarded-host")) : null,
     request.nextUrl.host || null,
   ].filter((host): host is string => Boolean(host));
 
@@ -66,26 +68,31 @@ function buildAllowedOrigins(request: NextRequest): Set<string> {
 }
 
 /**
- * Determine whether a browser-supplied Origin/Referer URL matches the active request host
- * or the explicitly configured PINGUFUNK_PUBLIC_URL.
+ * Determine whether a browser-supplied Origin/Referer URL matches the active request host,
+ * explicitly configured `PINGUFUNK_PUBLIC_URL`, or (only when `trustProxy` is verified)
+ * rightmost reverse-proxy forwarding headers.
  */
-export function isAllowedOrigin(candidateUrl: string, request: NextRequest): boolean {
+export function isAllowedOrigin(
+  candidateUrl: string,
+  request: NextRequest,
+  options?: ProxyTrustOptions
+): boolean {
   const candidateOrigin = parseHttpOrigin(candidateUrl);
   if (!candidateOrigin) return false;
-  return buildAllowedOrigins(request).has(candidateOrigin);
+  return buildAllowedOrigins(request, options).has(candidateOrigin);
 }
 
 /**
  * Default-active CSRF origin guard for mutating API routes (including SAB GET mutations when `includeGet` is set).
  * - Rejects `Sec-Fetch-Site: cross-site` immediately with 403.
- * - When `Origin` or `Referer` is present, requires an exact origin match against
- *   the request Host / X-Forwarded-Host / PINGUFUNK_PUBLIC_URL.
+ * - Ignores `X-Forwarded-Host` and `X-Forwarded-Proto` unless the request carries a verified
+ *   `PINGUFUNK_FORWARD_AUTH_SECRET(_FILE)` trust header (or caller explicitly specifies `trustProxy`).
  * - Direct server/CLI calls without browser origin headers remain permitted.
  */
-export function checkCsrfOrigin(
+export async function checkCsrfOrigin(
   request: NextRequest,
-  options?: { includeGet?: boolean }
-): NextResponse | null {
+  options?: { includeGet?: boolean; trustProxy?: boolean }
+): Promise<NextResponse | null> {
   const method = request.method.toUpperCase();
   if (!MUTATING_METHODS.has(method) && !(options?.includeGet && method === "GET")) {
     return null;
@@ -100,8 +107,18 @@ export function checkCsrfOrigin(
   }
 
   const origin = request.headers.get("origin")?.trim();
+  const referer = request.headers.get("referer")?.trim();
+  if (!origin && !referer) {
+    return null;
+  }
+
+  const trustProxy =
+    options?.trustProxy !== undefined
+      ? options.trustProxy
+      : await isTrustedProxyRequestFromEnv(request);
+
   if (origin) {
-    if (!isAllowedOrigin(origin, request)) {
+    if (!isAllowedOrigin(origin, request, { trustProxy })) {
       return NextResponse.json(
         { error: "Cross-origin request blocked" },
         { status: 403, headers: { "Cache-Control": "no-store" } }
@@ -110,14 +127,11 @@ export function checkCsrfOrigin(
     return null;
   }
 
-  const referer = request.headers.get("referer")?.trim();
-  if (referer) {
-    if (!isAllowedOrigin(referer, request)) {
-      return NextResponse.json(
-        { error: "Cross-origin referer blocked" },
-        { status: 403, headers: { "Cache-Control": "no-store" } }
-      );
-    }
+  if (referer && !isAllowedOrigin(referer, request, { trustProxy })) {
+    return NextResponse.json(
+      { error: "Cross-origin referer blocked" },
+      { status: 403, headers: { "Cache-Control": "no-store" } }
+    );
   }
 
   return null;

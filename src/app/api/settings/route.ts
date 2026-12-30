@@ -4,7 +4,7 @@ import { prisma, writeTransaction } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
-import { getUiAuthStatus } from "@/lib/ui-auth";
+import { getForwardAuthStatus, getUiAuthStatus, type UiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import { assertNotLinkLocalMetadataTarget } from "@/lib/ip-safety";
@@ -65,16 +65,23 @@ function settingsHeaders(settings: Record<string, string>): Record<string, strin
   };
 }
 
-async function credentialPresence(key: CredentialSettingKey) {
+async function credentialPresence(
+  key: CredentialSettingKey
+): Promise<{ value: string; status: UiAuthStatus }> {
   try {
     const value = (await getCredentialSetting(key)) ?? "";
-    return { value: visibleSetting(key, value), status: value ? "present" : "missing" };
-  } catch (error) {
-    if (
-      (key === "api.sonarr.key" || key === "api.radarr.key" || key === "api.pingufunk.key") &&
-      error instanceof CredentialConfigurationError
-    )
+    if (!value) {
+      return { value: "", status: "missing" };
+    }
+    // A legacy non-JWT TMDB v3 API key cannot be used for Bearer auth; report it explicitly as invalid.
+    if (key === "api.tmdb.key" && !value.startsWith("eyJ")) {
       return { value: "", status: "invalid" };
+    }
+    return { value: visibleSetting(key, value), status: "present" };
+  } catch (error) {
+    if (error instanceof CredentialConfigurationError) {
+      return { value: "", status: "invalid" };
+    }
     throw error;
   }
 }
@@ -106,10 +113,16 @@ export const GET = withApiHandler(
               : credential
                 ? credential.value
                 : visibleSetting(key, normalizeSetting(key, value) ?? value),
+          ...(credential ? { status: credential.status } : {}),
         },
         {
           headers: {
             ...settingsHeaders(value === null ? {} : { [key]: value }),
+            ...(credential
+              ? {
+                  "X-Pingufunk-Secret-Statuses": `${CREDENTIAL_ENV[key as CredentialSettingKey]}=${credential.status}`,
+                }
+              : {}),
             ...(credential && ["api.sonarr.key", "api.radarr.key"].includes(key)
               ? { "X-Pingufunk-Arr-Credentials": `${key.split(".")[1]}=${credential.status}` }
               : {}),
@@ -140,18 +153,26 @@ export const GET = withApiHandler(
       settings[config.key] = config.value;
     }
     const arrCredentials: string[] = [];
-    let pingufunkApiKeyStatus = "missing";
+    const secretStatuses: string[] = [];
+    let pingufunkApiKeyStatus: UiAuthStatus = "missing";
     for (const key of Object.keys(CREDENTIAL_ENV) as CredentialSettingKey[]) {
       const credential = await credentialPresence(key);
       settings[key] = credential.value;
+      secretStatuses.push(`${CREDENTIAL_ENV[key]}=${credential.status}`);
       if (["api.sonarr.key", "api.radarr.key"].includes(key))
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
-    const [uiAuthStatus, webhookStatus] = await Promise.all([
+    const [uiAuthStatus, forwardAuthStatus, webhookStatus] = await Promise.all([
       getUiAuthStatus(),
+      getForwardAuthStatus(),
       getWebhookStatus(),
     ]);
+    secretStatuses.push(
+      `PINGUFUNK_UI_PASSWORD=${uiAuthStatus}`,
+      `PINGUFUNK_FORWARD_AUTH_SECRET=${forwardAuthStatus}`,
+      `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`
+    );
     return NextResponse.json(
       Object.fromEntries(
         Object.entries(settings).map(([key, value]) => [
@@ -168,6 +189,7 @@ export const GET = withApiHandler(
           "X-Pingufunk-Api-Key-Status": pingufunkApiKeyStatus,
           "X-Pingufunk-Ui-Auth-Status": uiAuthStatus,
           "X-Pingufunk-Webhook-Status": webhookStatus,
+          "X-Pingufunk-Secret-Statuses": secretStatuses.join(","),
         },
       }
     );

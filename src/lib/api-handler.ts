@@ -81,7 +81,7 @@ export function withApiHandler<
   return async (request?: NextRequest, context?: TContext): Promise<NextResponse> => {
     if (options.csrf) {
       if (!request) return fail("Anfragekontext fehlt.", 400);
-      const csrfBlocked = checkCsrfOrigin(request);
+      const csrfBlocked = await checkCsrfOrigin(request);
       if (csrfBlocked) {
         csrfBlocked.headers.set("Cache-Control", "no-store");
         return csrfBlocked;

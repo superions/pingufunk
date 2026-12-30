@@ -67,12 +67,16 @@ export function Sidebar({ className }: SidebarProps) {
     let cancelled = false;
     void (async () => {
       try {
-        const data = await apiFetch<{ enabled?: boolean; authenticated?: boolean }>(
-          "/api/auth/session"
-        );
+        const data = await apiFetch<{
+          enabled?: boolean;
+          authenticated?: boolean;
+          mode?: "none" | "password" | "forward-auth";
+        }>("/api/auth/session");
         if (!cancelled) {
           checkedSession.current = true;
-          setCanLogout(Boolean(data?.enabled && data?.authenticated));
+          setCanLogout(
+            Boolean(data?.enabled && data?.authenticated && data?.mode !== "forward-auth")
+          );
         }
       } catch {
         // Ignore transient session lookup failures; proxy enforces auth server-side.

@@ -4,7 +4,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 1. **Umgebungsvariablen** (Infrastruktur, Pfade, Logging, Schreibschalter) —
    zentral deklariert in `src/lib/env.ts` (`RUNTIME_ENV_SPEC`).
-2. **Serverseitige Secrets** (13 Secret-Paare, bevorzugt über `*_FILE`) —
+2. **Serverseitige Secrets** (14 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
 3. **Produkteinstellungen in der Datenbank** (43 validierte Keys in
@@ -71,7 +71,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 ---
 
-## 2. Alle 13 serverseitigen Secret-Paare (`SERVER_SECRET_ENVS`)
+## 2. Alle 14 serverseitigen Secret-Paare (`SERVER_SECRET_ENVS`)
 
 Jedes Secret unterstützt entweder die direkte Umgebungsvariable **oder** die
 zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
@@ -87,21 +87,22 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 - Secrets werden niemals über `/api/settings` im Klartext zurückgegeben und
   niemals in Logs, Fehlermeldungen oder `GET /api/settings/export` ausgegeben.
 
-| #   | Umgebungsvariable                  | Secret-Datei-Variante                   | Zweck & Geltung                                                                          |
-| --- | ---------------------------------- | --------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 1   | `DATABASE_URL`                     | `DATABASE_URL_FILE`                     | SQLite- oder PostgreSQL-Verbindungs-URL (Env-only)                                       |
-| 2   | `PINGUFUNK_API_KEY`                | `PINGUFUNK_API_KEY_FILE`                | API-Key für Newznab & SABnzbd (Env schlägt optionalen Legacy-DB-Eintrag; ohne Key offen) |
-| 3   | `PINGUFUNK_UI_PASSWORD`            | `PINGUFUNK_UI_PASSWORD_FILE`            | Browser-Login für Web-UI & interne APIs (Env-only; sonst offen/Forward-Auth)             |
-| 4   | `PINGUFUNK_WEBHOOK_URL`            | `PINGUFUNK_WEBHOOK_URL_FILE`            | Ziel-URL für Benachrichtigungen (inkl. Telegram-Bot-Token im Pfad)                       |
-| 5   | `PINGUFUNK_WEBHOOK_TOKEN`          | `PINGUFUNK_WEBHOOK_TOKEN_FILE`          | Bearer / `X-Gotify-Key` / Pushover `<app_token>:<user_key>`                              |
-| 6   | `PINGUFUNK_TVDB_KEY`               | `PINGUFUNK_TVDB_KEY_FILE`               | TVDB-v4-API-Key (Env schlägt optionalen Legacy-DB-Eintrag)                               |
-| 7   | `PINGUFUNK_TVDB_PIN`               | `PINGUFUNK_TVDB_PIN_FILE`               | Optionale TVDB-Subscriber-PIN                                                            |
-| 8   | `PINGUFUNK_TMDB_READ_TOKEN`        | `PINGUFUNK_TMDB_READ_TOKEN_FILE`        | TMDB-v3-Read-Access-Token (Film- & Serien-Metadaten)                                     |
-| 9   | `PINGUFUNK_SONARR_API_KEY`         | `PINGUFUNK_SONARR_API_KEY_FILE`         | Read-Only-API-Key für Sonarr v3+                                                         |
-| 10  | `PINGUFUNK_RADARR_API_KEY`         | `PINGUFUNK_RADARR_API_KEY_FILE`         | Read-Only-API-Key für Radarr v3+                                                         |
-| 11  | `PINGUFUNK_SRGSSR_CONSUMER_KEY`    | `PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE`    | SRG-SSR OAuth Consumer Key für optionale SRF-Live-Suche                                  |
-| 12  | `PINGUFUNK_SRGSSR_CONSUMER_SECRET` | `PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE` | SRG-SSR OAuth Consumer Secret für optionale SRF-Live-Suche                               |
-| 13  | `PINGUFUNK_STREAMING_PROXY_URL`    | `PINGUFUNK_STREAMING_PROXY_URL_FILE`    | Proxy-URL für `yt-dlp`/HLS/SRF (ohne eingebettete Zugangsdaten!)                         |
+| #   | Umgebungsvariable                  | Secret-Datei-Variante                   | Zweck & Geltung                                                                                               |
+| --- | ---------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| 1   | `DATABASE_URL`                     | `DATABASE_URL_FILE`                     | SQLite- oder PostgreSQL-Verbindungs-URL (Env-only)                                                            |
+| 2   | `PINGUFUNK_API_KEY`                | `PINGUFUNK_API_KEY_FILE`                | API-Key für Newznab & SABnzbd (Env schlägt optionalen Legacy-DB-Eintrag; ohne Key offen)                      |
+| 3   | `PINGUFUNK_UI_PASSWORD`            | `PINGUFUNK_UI_PASSWORD_FILE`            | Browser-Login für Web-UI & interne APIs (Env-only; widerrufbare Sessions)                                     |
+| 4   | `PINGUFUNK_FORWARD_AUTH_SECRET`    | `PINGUFUNK_FORWARD_AUTH_SECRET_FILE`    | Shared-Secret-Vertrauensanker (`X-Pingufunk-Proxy-Secret`) für `X-Forwarded-*` & Forward-Auth (`Remote-User`) |
+| 5   | `PINGUFUNK_WEBHOOK_URL`            | `PINGUFUNK_WEBHOOK_URL_FILE`            | Ziel-URL für Benachrichtigungen (inkl. Telegram-Bot-Token im Pfad)                                            |
+| 6   | `PINGUFUNK_WEBHOOK_TOKEN`          | `PINGUFUNK_WEBHOOK_TOKEN_FILE`          | Bearer / `X-Gotify-Key` / Pushover `<app_token>:<user_key>`                                                   |
+| 7   | `PINGUFUNK_TVDB_KEY`               | `PINGUFUNK_TVDB_KEY_FILE`               | TVDB-v4-API-Key (Env schlägt optionalen Legacy-DB-Eintrag)                                                    |
+| 8   | `PINGUFUNK_TVDB_PIN`               | `PINGUFUNK_TVDB_PIN_FILE`               | Optionale TVDB-Subscriber-PIN                                                                                 |
+| 9   | `PINGUFUNK_TMDB_READ_TOKEN`        | `PINGUFUNK_TMDB_READ_TOKEN_FILE`        | TMDB-v3-Read-Access-Token (Bearer-JWT `eyJ…`, Film- & Serien-Metadaten)                                       |
+| 10  | `PINGUFUNK_SONARR_API_KEY`         | `PINGUFUNK_SONARR_API_KEY_FILE`         | Read-Only-API-Key für Sonarr v3+                                                                              |
+| 11  | `PINGUFUNK_RADARR_API_KEY`         | `PINGUFUNK_RADARR_API_KEY_FILE`         | Read-Only-API-Key für Radarr v3+                                                                              |
+| 12  | `PINGUFUNK_SRGSSR_CONSUMER_KEY`    | `PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE`    | SRG-SSR OAuth Consumer Key für optionale SRF-Live-Suche                                                       |
+| 13  | `PINGUFUNK_SRGSSR_CONSUMER_SECRET` | `PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE` | SRG-SSR OAuth Consumer Secret für optionale SRF-Live-Suche                                                    |
+| 14  | `PINGUFUNK_STREAMING_PROXY_URL`    | `PINGUFUNK_STREAMING_PROXY_URL_FILE`    | Proxy-URL für `yt-dlp`/HLS/SRF (ohne eingebettete Zugangsdaten!)                                              |
 
 ---
 

@@ -32,7 +32,9 @@ interface SettingsContextType {
   arrCredentials: Record<"sonarr" | "radarr", "present" | "missing" | "invalid" | "unknown">;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
+  forwardAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
+  secretStatuses: Partial<Record<string, PingufunkApiKeyStatus>>;
   updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
   refreshSettings: () => Promise<void>;
@@ -53,7 +55,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [pingufunkApiKeyStatus, setPingufunkApiKeyStatus] =
     useState<PingufunkApiKeyStatus>("unknown");
   const [uiAuthStatus, setUiAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
+  const [forwardAuthStatus, setForwardAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const [webhookStatus, setWebhookStatus] = useState<PingufunkApiKeyStatus>("unknown");
+  const [secretStatuses, setSecretStatuses] = useState<
+    Partial<Record<string, PingufunkApiKeyStatus>>
+  >({});
   const responseOrder = useRef(new SettingsResponseOrder());
   const hasFetchedForSession = useRef(false);
 
@@ -85,6 +91,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setPingufunkApiKeyStatus(parseSecretStatus(headers.get("X-Pingufunk-Api-Key-Status")));
         setUiAuthStatus(parseSecretStatus(headers.get("X-Pingufunk-Ui-Auth-Status")));
         setWebhookStatus(parseSecretStatus(headers.get("X-Pingufunk-Webhook-Status")));
+        const parsedSecrets: Partial<Record<string, PingufunkApiKeyStatus>> = {};
+        for (const pair of (headers.get("X-Pingufunk-Secret-Statuses") ?? "").split(",")) {
+          const [name, statusRaw] = pair.split("=");
+          if (!name) continue;
+          const status = parseSecretStatus(statusRaw ?? null);
+          if (status !== "unknown") parsedSecrets[name] = status;
+        }
+        setSecretStatuses(parsedSecrets);
+        setForwardAuthStatus(parsedSecrets.PINGUFUNK_FORWARD_AUTH_SECRET ?? "unknown");
       }
     } catch (err) {
       if (responseOrder.current.isCurrent(epoch))
@@ -159,7 +174,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         arrCredentials,
         pingufunkApiKeyStatus,
         uiAuthStatus,
+        forwardAuthStatus,
         webhookStatus,
+        secretStatuses,
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),
         ],

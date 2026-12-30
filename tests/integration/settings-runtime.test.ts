@@ -721,14 +721,67 @@ for (const provider of backends) {
         status: "present",
       });
 
+      const { proxy: authProxy } = await import("../../src/proxy");
+      const { clearUiSessionEpochCache } = await import("../../src/lib/ui-session-revocation");
+      const { redactText } = await import("../../src/lib/logger");
+      const { getCredentialSetting } = await import("../../src/lib/settings");
+
+      // Legacy DB credential read automatically registers raw, URL-encoded, and Base64 redaction.
+      const legacyDbSecret = "legacy:db/tvdb+secret-9988";
+      await prisma.config.upsert({
+        where: { key: "api.tvdb.key" },
+        create: { key: "api.tvdb.key", value: legacyDbSecret },
+        update: { value: legacyDbSecret },
+      });
+      clearCache2();
+      expect(await getCredentialSetting("api.tvdb.key")).toBe(legacyDbSecret);
+      const redactedLegacy = redactText(
+        `${legacyDbSecret} ${encodeURIComponent(legacyDbSecret)} ${Buffer.from(legacyDbSecret).toString("base64")}`
+      );
+      expect(redactedLegacy).toBe("[REDACTED] [REDACTED] [REDACTED]");
+      await prisma.config.delete({ where: { key: "api.tvdb.key" } });
+      clearCache2();
+
+      // Broken PINGUFUNK_TMDB_READ_TOKEN_FILE returns HTTP 200 status=invalid instead of 500.
+      process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE = "/nonexistent/tmdb-r14a.secret";
+      const brokenTmdbRes = await GET(new NextRequest("http://localhost:3000/api/settings"));
+      expect(brokenTmdbRes.status).toBe(200);
+      expect(brokenTmdbRes.headers.get("X-Pingufunk-Secret-Statuses")).toContain(
+        "PINGUFUNK_TMDB_READ_TOKEN=invalid"
+      );
+      delete process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE;
+
       const logoutRes = await authLogout(
         new NextRequest("http://localhost:3000/api/auth/logout", {
           method: "POST",
-          headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            Cookie: cookiePair,
+          },
         })
       );
       expect(logoutRes.status).toBe(200);
       expect(logoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
+      expect(await logoutRes.json()).toMatchObject({ success: true, serverRevoked: true });
+
+      // Clear process cache to prove the bumped revocation epoch is persisted in SQLite/PostgreSQL.
+      clearUiSessionEpochCache();
+      const revokedSession = await authSession(
+        new NextRequest("http://localhost:3000/api/auth/session", {
+          headers: { Cookie: cookiePair },
+        })
+      );
+      expect(await revokedSession.json()).toMatchObject({
+        enabled: true,
+        authenticated: false,
+      });
+      const revokedProxy = await authProxy(
+        new NextRequest("http://localhost:3000/api/settings", {
+          headers: { Cookie: cookiePair },
+        })
+      );
+      expect(revokedProxy.status).toBe(401);
     } finally {
       delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
       delete process.env.PINGUFUNK_UI_PASSWORD;

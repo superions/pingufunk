@@ -15,10 +15,16 @@ Forward-Auth und HTTP-Security-Headern.
   Ein Unterpfad in `PINGUFUNK_PUBLIC_URL` (z. B. `/pingufunk`) wird für
   Newznab-Download-Links, CSRF-Prüfungen und In-Process-`addurl` unterstützt,
   **nicht** für die vollständige Web-UI-Navigation.
-- **Weiterleitungs-Header:** Ohne `PINGUFUNK_PUBLIC_URL` nutzt Pingufunk den
-  Request-Origin; unsignierte Forwarding-Header werden für öffentliche
-  NZB-Links nicht blind vertraut. Setze `PINGUFUNK_PUBLIC_URL` im
-  Reverse-Proxy-Betrieb immer explizit.
+- **Weiterleitungs-Header & Vertrauensgrenze:** Da direkte HTTP-Clients
+  `X-Forwarded-*`-, `X-Real-IP`- und `Remote-User`-Header frei fälschen können,
+  **ignoriert** Pingufunk sämtliche Forwarding-Header standardmäßig vollständig.
+  Setze `PINGUFUNK_PUBLIC_URL` im Reverse-Proxy-Betrieb immer explizit für
+  Redirects, `Secure`-Cookies, HSTS und CSRF-Origin-Prüfungen. Nur wenn
+  zusätzlich das Shared-Secret `PINGUFUNK_FORWARD_AUTH_SECRET_FILE` gesetzt ist
+  **und** der Reverse-Proxy den Header `X-Pingufunk-Proxy-Secret` exakt sendet
+  (empfohlen in Kombination mit Loopback-Bind `127.0.0.1:6767`), wertet
+  Pingufunk `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
+  `X-Real-IP` und `Remote-User` aus.
 
 ---
 
@@ -34,11 +40,26 @@ Forward-Auth und HTTP-Security-Headern.
 > **Wichtige Sicherheitsregel:** Wenn Pingufunk außerhalb eines vertrauenswürdigen
 > LANs ohne Forward-Auth erreichbar ist, müssen **beide** Secrets gesetzt sein:
 > `PINGUFUNK_UI_PASSWORD_FILE` (Web-UI & interne APIs) **und**
-> `PINGUFUNK_API_KEY_FILE` (Newznab & SABnzbd). Ist `PINGUFUNK_UI_PASSWORD` ohne
+> `PINGUFUNK_API_KEY_FILE` (Newznab & SABnzbd). Ist Web-UI-Schutz ohne
 > `PINGUFUNK_API_KEY` aktiv, warnt Pingufunk sowohl beim Start im Log als auch
-> in `/settings` (Tab API-Keys). Bei aktiviertem Forward-Auth
-> bleibt `PINGUFUNK_UI_PASSWORD_FILE` ungesetzt, aber `PINGUFUNK_API_KEY_FILE`
-> sollte für die vom Forward-Auth ausgenommenen API-Pfade dennoch gesetzt sein.
+> in `/settings` (Tab API-Keys).
+>
+> **Verifizierte Forward-Auth (`PINGUFUNK_FORWARD_AUTH_SECRET_FILE`):**
+>
+> - Für Forward-Auth ohne doppeltes Login bleibt `PINGUFUNK_UI_PASSWORD_FILE`
+>   ungesetzt und `PINGUFUNK_FORWARD_AUTH_SECRET_FILE` wird gesetzt; Pingufunk
+>   lässt dann ausschließlich Anfragen durch, die sowohl den passenden Header
+>   `X-Pingufunk-Proxy-Secret` als auch ein nicht-leeres `Remote-User` tragen
+>   (direkte Zugriffe ohne Secret scheitern fail-closed mit `HTTP 401`). Der
+>   Reverse-Proxy muss eingehende Client-Header `X-Pingufunk-Proxy-Secret` und
+>   `Remote-User` zuvor entfernen/überschreiben und Pingufunk idealerweise nur
+>   an `127.0.0.1:6767` binden.
+> - Werden **beide** Secrets (`PINGUFUNK_UI_PASSWORD_FILE` +
+>   `PINGUFUNK_FORWARD_AUTH_SECRET_FILE`) gesetzt, dient das Proxy-Secret
+>   ausschließlich als Vertrauensanker für `X-Forwarded-For` (Per-IP-Login-Rate-Limit)
+>   und `X-Forwarded-Host`/`Proto`; `Remote-User` umgeht niemals das Passwort-Login.
+> - `PINGUFUNK_API_KEY_FILE` sollte für die vom Forward-Auth ausgenommenen
+>   Arr-Pfade stets zusätzlich gesetzt sein.
 
 ---
 
@@ -191,6 +212,7 @@ Pingufunk setzt für alle Antworten standardmäßig folgende Security-Header:
 
 Zusätzlich erzwingt `src/lib/csrf-guard.ts` für alle mutierenden Web-UI- und
 SAB-Routen eine Origin-/Host-Prüfung (Cross-Site → `HTTP 403`). Bei
-Reverse-Proxy-Betrieb `X-Forwarded-Proto: https` (oder eine `https://`-
-`PINGUFUNK_PUBLIC_URL`) setzen, damit `Secure`-Cookies und HSTS zuverlässig
-greifen.
+Reverse-Proxy-Betrieb `PINGUFUNK_PUBLIC_URL=https://…` setzen (und optional
+`PINGUFUNK_FORWARD_AUTH_SECRET_FILE` + `X-Pingufunk-Proxy-Secret` für
+vertrauenswürdige `X-Forwarded-*`-Header), damit `Secure`-Cookies, CSRF-Prüfung
+und HSTS zuverlässig greifen.

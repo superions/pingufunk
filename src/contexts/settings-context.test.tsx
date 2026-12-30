@@ -47,6 +47,8 @@ function makeSettingsResponse(overrides: Record<string, string> = {}) {
       "X-Pingufunk-Api-Key-Status": "present",
       "X-Pingufunk-Ui-Auth-Status": "missing",
       "X-Pingufunk-Webhook-Status": "invalid",
+      "X-Pingufunk-Secret-Statuses":
+        "PINGUFUNK_TMDB_READ_TOKEN=invalid,PINGUFUNK_FORWARD_AUTH_SECRET=present",
     }),
   };
 }
@@ -73,7 +75,9 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.arrCredentials).toEqual({ sonarr: "present", radarr: "missing" });
     expect(result.current.pingufunkApiKeyStatus).toBe("present");
     expect(result.current.uiAuthStatus).toBe("missing");
+    expect(result.current.forwardAuthStatus).toBe("present");
     expect(result.current.webhookStatus).toBe("invalid");
+    expect(result.current.secretStatuses.PINGUFUNK_TMDB_READ_TOKEN).toBe("invalid");
   });
 
   it("skips fetching /api/settings on /login and settles isLoading=false", async () => {

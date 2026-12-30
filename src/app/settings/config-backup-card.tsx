@@ -20,39 +20,76 @@ function collectPendingSecrets(params: {
   arrCredentials?: ReturnType<typeof useSettings>["arrCredentials"];
   pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
   uiAuthStatus?: PingufunkApiKeyStatus;
+  forwardAuthStatus?: PingufunkApiKeyStatus;
   webhookStatus?: PingufunkApiKeyStatus;
+  secretStatuses?: Partial<Record<string, PingufunkApiKeyStatus>>;
 }): SecretCheckItem[] {
-  const { settings, arrCredentials, pingufunkApiKeyStatus, uiAuthStatus, webhookStatus } = params;
+  const {
+    settings,
+    arrCredentials,
+    pingufunkApiKeyStatus,
+    uiAuthStatus,
+    forwardAuthStatus,
+    webhookStatus,
+    secretStatuses,
+  } = params;
   const items: SecretCheckItem[] = [];
   const checkStatus = (label: string, envVar: string, status?: PingufunkApiKeyStatus) => {
     if (status === "missing" || status === "invalid") {
       items.push({ label, envVar, state: status });
     }
   };
-  const checkMasked = (label: string, envVar: string, present: boolean) => {
-    if (!present) items.push({ label, envVar, state: "missing" });
+  const checkCredential = (
+    label: string,
+    envVar: string,
+    envKeys: readonly string[],
+    fallbackPresent: boolean
+  ) => {
+    const statuses = envKeys
+      .map((key) => secretStatuses?.[key])
+      .filter((s): s is PingufunkApiKeyStatus => Boolean(s && s !== "unknown"));
+    if (statuses.includes("invalid")) {
+      items.push({ label, envVar, state: "invalid" });
+      return;
+    }
+    if (statuses.length === envKeys.length) {
+      if (statuses.some((s) => s !== "present")) {
+        items.push({ label, envVar, state: "missing" });
+      }
+      return;
+    }
+    if (!fallbackPresent) items.push({ label, envVar, state: "missing" });
   };
 
   if (settings) {
-    checkMasked("TVDB API-Key", "PINGUFUNK_TVDB_KEY_FILE", Boolean(settings["api.tvdb.key"]));
-    checkMasked(
+    checkCredential(
+      "TVDB API-Key",
+      "PINGUFUNK_TVDB_KEY_FILE",
+      ["PINGUFUNK_TVDB_KEY"],
+      Boolean(settings["api.tvdb.key"])
+    );
+    checkCredential(
       "TMDB Read Access Token",
       "PINGUFUNK_TMDB_READ_TOKEN_FILE",
+      ["PINGUFUNK_TMDB_READ_TOKEN"],
       Boolean(settings["api.tmdb.key"])
     );
-    checkMasked(
+    checkCredential(
       "SRG-SSR OAuth (SRF)",
       "PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE / _SECRET_FILE",
+      ["PINGUFUNK_SRGSSR_CONSUMER_KEY", "PINGUFUNK_SRGSSR_CONSUMER_SECRET"],
       Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"])
     );
-    checkMasked(
+    checkCredential(
       "Streaming-Proxy",
       "PINGUFUNK_STREAMING_PROXY_URL_FILE",
+      ["PINGUFUNK_STREAMING_PROXY_URL"],
       Boolean(settings["download.proxyUrl"])
     );
   }
   checkStatus("Pingufunk API-Key", "PINGUFUNK_API_KEY_FILE", pingufunkApiKeyStatus);
   checkStatus("Web-UI-Passwort", "PINGUFUNK_UI_PASSWORD_FILE", uiAuthStatus);
+  checkStatus("Forward-Auth-Proxy-Secret", "PINGUFUNK_FORWARD_AUTH_SECRET_FILE", forwardAuthStatus);
   checkStatus("Sonarr API-Key", "PINGUFUNK_SONARR_API_KEY_FILE", arrCredentials?.sonarr);
   checkStatus("Radarr API-Key", "PINGUFUNK_RADARR_API_KEY_FILE", arrCredentials?.radarr);
   checkStatus("Webhook-URL", "PINGUFUNK_WEBHOOK_URL_FILE", webhookStatus);
@@ -65,7 +102,9 @@ export function ConfigBackupCard() {
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
+    forwardAuthStatus,
     webhookStatus,
+    secretStatuses,
     refreshSettings,
   } = useSettings();
   const pendingSecrets = collectPendingSecrets({
@@ -73,7 +112,9 @@ export function ConfigBackupCard() {
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
+    forwardAuthStatus,
     webhookStatus,
+    secretStatuses,
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [rawBackup, setRawBackup] = useState<string | null>(null);

@@ -16,20 +16,29 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sessionState, setSessionState] = useState<"checking" | "ready" | "misconfigured">(
-    "checking"
-  );
+  const [sessionState, setSessionState] = useState<
+    "checking" | "ready" | "misconfigured" | "forward-auth"
+  >("checking");
 
   useEffect(() => {
     let cancelled = false;
     void (async () => {
       try {
-        const data = await apiFetch<{ enabled?: boolean; authenticated?: boolean }>(
-          "/api/auth/session"
-        );
+        const data = await apiFetch<{
+          enabled?: boolean;
+          authenticated?: boolean;
+          mode?: "none" | "password" | "forward-auth";
+        }>("/api/auth/session");
         if (cancelled) return;
         if (!data?.enabled || data?.authenticated) {
           window.location.assign(nextPath);
+          return;
+        }
+        if (data?.mode === "forward-auth") {
+          setSessionState("forward-auth");
+          setError(
+            "Anmeldung erfolgt ausschließlich über Reverse-Proxy Forward-Auth (X-Pingufunk-Proxy-Secret + Remote-User)."
+          );
           return;
         }
         setSessionState("ready");
@@ -38,7 +47,7 @@ function LoginForm() {
         if (err instanceof ApiClientError && err.status === 503) {
           setSessionState("misconfigured");
           setError(
-            "Web-UI-Authentifizierung ist fehlkonfiguriert (PINGUFUNK_UI_PASSWORD / PINGUFUNK_UI_PASSWORD_FILE prüfen)."
+            "Web-UI-Authentifizierung ist fehlkonfiguriert (PINGUFUNK_UI_PASSWORD / PINGUFUNK_FORWARD_AUTH_SECRET prüfen)."
           );
           return;
         }

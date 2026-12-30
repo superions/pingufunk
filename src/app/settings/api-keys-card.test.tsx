@@ -71,4 +71,25 @@ describe("ApiKeysCards", () => {
     );
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("shows Forward-Auth proxy secret status, missing API-key warning, and TMDB invalid Bearer-JWT hint (R1.4a)", () => {
+    render(
+      <ApiKeysCards
+        settings={BASE_SETTINGS}
+        pingufunkApiKeyStatus="missing"
+        uiAuthStatus="missing"
+        forwardAuthStatus="present"
+        webhookStatus="missing"
+        secretStatuses={{
+          PINGUFUNK_FORWARD_AUTH_SECRET: "present",
+          PINGUFUNK_TMDB_READ_TOKEN: "invalid",
+        }}
+      />
+    );
+    expect(screen.getByText(/Forward-Auth-Proxy-Secret: Konfiguriert/)).toBeTruthy();
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.some((node) => node.textContent?.includes("PINGUFUNK_API_KEY"))).toBe(true);
+    expect(alerts.some((node) => node.textContent?.includes("TMDB-v3-API-Key"))).toBe(true);
+    expect(alerts.some((node) => node.textContent?.includes("eyJ"))).toBe(true);
+  });
 });

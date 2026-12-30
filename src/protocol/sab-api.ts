@@ -230,7 +230,7 @@ async function getResponse(request: NextRequest) {
   }
 
   // Block cross-site browser CSRF against mutating SAB GET actions while keeping Arr/CLI clients untouched.
-  if (isMutatingSabGet(mode, name) && checkCsrfOrigin(request, { includeGet: true })) {
+  if (isMutatingSabGet(mode, name) && (await checkCsrfOrigin(request, { includeGet: true }))) {
     return sabError("Cross-origin request blocked", 403);
   }
 
@@ -312,7 +312,7 @@ export async function POST(request: NextRequest) {
 }
 
 async function handlePost(request: NextRequest): Promise<NextResponse> {
-  if (checkCsrfOrigin(request)) {
+  if (await checkCsrfOrigin(request)) {
     return sabError("Cross-origin request blocked", 403);
   }
   if (!writesEnabled()) {

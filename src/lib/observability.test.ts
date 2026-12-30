@@ -101,6 +101,22 @@ it("redacts env secrets, DATABASE_URL, query tokens and auth headers while keepi
       "Failed with mounted-secret-file-token-9876 on postgresql://pguser@db.internal:5432/pingufunk"
     )
   ).toBe("Failed with [REDACTED] on postgresql://[REDACTED]@db.internal:5432/pingufunk");
+
+  // R1.4a: derived URL-encoded and Base64 variants plus X-Pingufunk-Proxy-Secret header redaction
+  const legacySecret = "legacy:secret/token+42";
+  registerRuntimeSecret(legacySecret);
+  const urlEncoded = encodeURIComponent(legacySecret);
+  const b64 = Buffer.from(legacySecret, "utf8").toString("base64");
+  const leaked = redactText(
+    `raw=${legacySecret} url=${urlEncoded} b64=${b64} X-Pingufunk-Proxy-Secret: top-proxy-hdr-secret`
+  );
+  expect(leaked).not.toContain(legacySecret);
+  expect(leaked).not.toContain(urlEncoded);
+  expect(leaked).not.toContain(b64);
+  expect(leaked).not.toContain("top-proxy-hdr-secret");
+  expect(leaked).toBe(
+    "raw=[REDACTED] url=[REDACTED] b64=[REDACTED] X-Pingufunk-Proxy-Secret: [REDACTED]"
+  );
   expect(
     redactContext({
       sonarrApiKey: "k1",

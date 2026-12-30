@@ -1,16 +1,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { CredentialConfigurationError } from "@/lib/credential-settings";
 import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import { resolveSettingInvalidations } from "@/lib/settings-schema";
 
 const {
+  findUniqueMock,
+  findManyMock,
   upsertMock,
+  getCredentialSettingMock,
   clearSettingsCacheMock,
   clearMetadataCachesMock,
   clearSearchSnapshotsMock,
   clearTTLCacheMock,
 } = vi.hoisted(() => ({
+  findUniqueMock: vi.fn(),
+  findManyMock: vi.fn(),
   upsertMock: vi.fn(),
+  getCredentialSettingMock: vi.fn(),
   clearSettingsCacheMock: vi.fn(),
   clearMetadataCachesMock: vi.fn(),
   clearSearchSnapshotsMock: vi.fn(),
@@ -20,8 +27,8 @@ const {
 vi.mock("@/lib/db", () => ({
   prisma: {
     config: {
-      findUnique: vi.fn(),
-      findMany: vi.fn(),
+      findUnique: findUniqueMock,
+      findMany: findManyMock,
       upsert: upsertMock,
       delete: vi.fn(),
     },
@@ -32,7 +39,7 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/settings", () => ({
   clearSettingsCache: clearSettingsCacheMock,
-  getCredentialSetting: vi.fn().mockResolvedValue(""),
+  getCredentialSetting: getCredentialSettingMock,
 }));
 
 vi.mock("@/lib/cache", () => ({
@@ -51,7 +58,7 @@ vi.mock("@/lib/activity-log", () => ({
   recordActivity: vi.fn(),
 }));
 
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 function postSettings(body: Record<string, unknown>) {
   return POST(
@@ -70,6 +77,9 @@ function postSettings(body: Record<string, unknown>) {
 describe("POST /api/settings declarative cache invalidation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    findUniqueMock.mockResolvedValue(null);
+    findManyMock.mockResolvedValue([]);
+    getCredentialSettingMock.mockResolvedValue("");
     upsertMock.mockImplementation(({ create }: { create: { key: string; value: string } }) =>
       Promise.resolve({ key: create.key, value: create.value })
     );
@@ -137,6 +147,78 @@ describe("POST /api/settings declarative cache invalidation", () => {
 
   afterEach(() => {
     setHostLookupImplementationForTests(null);
+    delete process.env.PINGUFUNK_FORWARD_AUTH_SECRET;
+    delete process.env.PINGUFUNK_FORWARD_AUTH_SECRET_FILE;
+  });
+
+  it("reports broken credentials and legacy non-JWT TMDB v3 keys as HTTP 200 status=invalid instead of 500 or missing (R1.4a)", async () => {
+    getCredentialSettingMock.mockImplementation(async (key: string) => {
+      if (key === "api.tmdb.key") throw new CredentialConfigurationError();
+      if (key === "api.tvdb.key") throw new CredentialConfigurationError();
+      if (key === "api.srgssr.consumerKey") throw new CredentialConfigurationError();
+      if (key === "download.proxyUrl") throw new CredentialConfigurationError();
+      return "";
+    });
+    process.env.PINGUFUNK_FORWARD_AUTH_SECRET_FILE = "/nonexistent/fwd.secret";
+
+    const bulkRes = await GET(new NextRequest("http://localhost:3000/api/settings"));
+    expect(bulkRes.status).toBe(200);
+    const bulkBody = await bulkRes.json();
+    expect(bulkBody["api.tmdb.key"]).toBe("");
+    expect(bulkBody["api.tvdb.key"]).toBe("");
+    const statuses = Object.fromEntries(
+      (bulkRes.headers.get("X-Pingufunk-Secret-Statuses") ?? "")
+        .split(",")
+        .map((pair) => pair.split("="))
+    );
+    expect(statuses.PINGUFUNK_TMDB_READ_TOKEN).toBe("invalid");
+    expect(statuses.PINGUFUNK_TVDB_KEY).toBe("invalid");
+    expect(statuses.PINGUFUNK_SRGSSR_CONSUMER_KEY).toBe("invalid");
+    expect(statuses.PINGUFUNK_STREAMING_PROXY_URL).toBe("invalid");
+    expect(statuses.PINGUFUNK_FORWARD_AUTH_SECRET).toBe("invalid");
+
+    // Legacy 32-hex TMDB v3 key is explicitly reported as "invalid" (never silently "missing").
+    delete process.env.PINGUFUNK_FORWARD_AUTH_SECRET_FILE;
+    process.env.PINGUFUNK_FORWARD_AUTH_SECRET = "valid-forward-auth-secret";
+    getCredentialSettingMock.mockImplementation(async (key: string) =>
+      key === "api.tmdb.key" ? "0123456789abcdef0123456789abcdef" : ""
+    );
+    const legacyTmdbBulk = await GET(new NextRequest("http://localhost:3000/api/settings"));
+    expect(legacyTmdbBulk.status).toBe(200);
+    expect((await legacyTmdbBulk.json())["api.tmdb.key"]).toBe("");
+    expect(legacyTmdbBulk.headers.get("X-Pingufunk-Secret-Statuses")).toContain(
+      "PINGUFUNK_TMDB_READ_TOKEN=invalid"
+    );
+    expect(legacyTmdbBulk.headers.get("X-Pingufunk-Secret-Statuses")).toContain(
+      "PINGUFUNK_FORWARD_AUTH_SECRET=present"
+    );
+
+    const legacyTmdbSingle = await GET(
+      new NextRequest("http://localhost:3000/api/settings?key=api.tmdb.key")
+    );
+    expect(legacyTmdbSingle.status).toBe(200);
+    expect(await legacyTmdbSingle.json()).toEqual({
+      key: "api.tmdb.key",
+      value: "",
+      status: "invalid",
+    });
+    expect(legacyTmdbSingle.headers.get("X-Pingufunk-Secret-Statuses")).toBe(
+      "PINGUFUNK_TMDB_READ_TOKEN=invalid"
+    );
+
+    // Valid Bearer-JWT TMDB Read Access Token is reported as "present" (masked, never raw).
+    getCredentialSettingMock.mockImplementation(async (key: string) =>
+      key === "api.tmdb.key" ? "eyJhbGciOiJIUzI1NiJ9.payload.sig" : ""
+    );
+    const validTmdb = await GET(
+      new NextRequest("http://localhost:3000/api/settings?key=api.tmdb.key")
+    );
+    expect(validTmdb.status).toBe(200);
+    expect(await validTmdb.json()).toEqual({
+      key: "api.tmdb.key",
+      value: "••••••••",
+      status: "present",
+    });
   });
 
   it("rejects cloud-metadata Arr URLs (literal and DNS-resolved) while allowing LAN URLs (R1.1)", async () => {

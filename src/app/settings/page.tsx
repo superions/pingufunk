@@ -45,7 +45,9 @@ export default function SettingsPage() {
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
+    forwardAuthStatus,
     webhookStatus,
+    secretStatuses,
     updateSettings,
     refreshSettings,
   } = useSettings();
@@ -219,7 +221,9 @@ export default function SettingsPage() {
                 settings={settings}
                 pingufunkApiKeyStatus={pingufunkApiKeyStatus}
                 uiAuthStatus={uiAuthStatus}
+                forwardAuthStatus={forwardAuthStatus}
                 webhookStatus={webhookStatus}
+                secretStatuses={secretStatuses}
               />
             </TabsContent>
 

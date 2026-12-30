@@ -202,6 +202,7 @@ for (const dbPath of [
   "src/lib/cache.ts",
   "src/lib/settings.ts",
   "src/lib/notification-dedup.ts",
+  "src/lib/ui-session-revocation.ts",
   "src/lib/write-gate.ts",
   "src/lib/download-paths.ts",
   "src/catalogue/store.ts",
