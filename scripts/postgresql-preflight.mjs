@@ -31,7 +31,7 @@ export const sourceFieldContract = {
     required: ["id", "seriesId", "seasonNumber", "episodeNumber"],
   },
   Download: {
-    int: ["progress", "priority", "queueOrder"],
+    int: ["progress", "priority", "queueOrder", "retryCount"],
     bigint: ["size", "totalSize", "downloadedBytes", "speed"],
     text: [
       "id",
@@ -44,7 +44,7 @@ export const sourceFieldContract = {
       "mediaExpectations",
       "mediaValidation",
     ],
-    date: ["createdAt", "completedAt"],
+    date: ["nextRetryAt", "createdAt", "completedAt"],
     required: [
       "id",
       "title",
@@ -54,6 +54,7 @@ export const sourceFieldContract = {
       "progress",
       "priority",
       "queueOrder",
+      "retryCount",
       "size",
       "totalSize",
       "downloadedBytes",

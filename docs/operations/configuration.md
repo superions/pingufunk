@@ -110,13 +110,13 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 49 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 51 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 49 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 51 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
-### Downloads, Medienverarbeitung & Bandbreite (18 Keys)
+### Downloads, Medienverarbeitung & Bandbreite (20 Keys)
 
 | Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                                                             |
 | ---------------------------------- | ---------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------ |
@@ -133,6 +133,8 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `download.failedRetentionDays`     | Ganzzahl `0..365` Tage                         | `0`          | Separate DB-only-Aufbewahrung nur für fehlgeschlagene History-Einträge (`0` = erbt `download.historyRetentionDays`)      |
 | `download.historyMaxEntries`       | Ganzzahl `0..10000`                            | `0`          | Maximale Anzahl gespeicherter History-Zeilen in der DB (`0` = unbegrenzt)                                                |
 | `download.autoCleanOrphans`        | Boolean                                        | `false`      | Optionale automatische Bereinigung verifizierter verwaister Dateien & leerer Job-Ordner während der periodischen Wartung |
+| `download.autoRetryMaxAttempts`    | Ganzzahl `0..5`                                | `2`          | Begrenzte automatische Wiederholungen mit Backoff ausschließlich für transiente Transferfehler (nie 404/403/SSRF/ENOSPC) |
+| `download.resumeAcrossRestarts`    | Boolean                                        | `true`       | Behält partielle Staging-Dateien samt `.resume.json` bei Neustart/Retry-Fehlern und setzt per `Range`/`If-Range` fort    |
 | `download.speedLimitKbps`          | Ganzzahl `0..1000000` KB/s                     | `0`          | Globales Bandbreitenlimit (`0` = unbegrenzt)                                                                             |
 | `download.schedule.enabled`        | Boolean                                        | `false`      | Zeitgesteuertes Bandbreitenlimit aktivieren                                                                              |
 | `download.schedule.startTime`      | `HH:MM` (`00:00`–`23:59`)                      | `07:00`      | Beginn des Zeitfensters (Container-`TZ`; unterstützt Über-Nacht-Fenster)                                                 |

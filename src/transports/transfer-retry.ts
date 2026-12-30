@@ -17,6 +17,25 @@ const RETRYABLE_ERROR_CODES = new Set([
   "ERR_STREAM_PREMATURE_CLOSE",
 ]);
 
+/** Detect deterministic redirect errors so they are never classified as transient exceptions. */
+export function isRedirectTransferError(error: unknown): boolean {
+  let cursor: unknown = error;
+  for (let depth = 0; depth < 4 && cursor && typeof cursor === "object"; depth++) {
+    const code = (cursor as { code?: unknown }).code;
+    if (code === "ERR_REDIRECT" || code === "UND_ERR_REDIRECT") return true;
+    const message = (cursor as { message?: unknown }).message;
+    if (typeof message === "string" && /\bunexpected redirect\b|\bredirect\b/i.test(message)) {
+      return true;
+    }
+    try {
+      cursor = (cursor as { cause?: unknown }).cause;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 /** Decide whether a failed HTTP/socket transfer attempt is safe to retry with backoff. */
 export function isRetryableTransferFailure(
   failure: TransferFailure,
@@ -25,12 +44,16 @@ export function isRetryableTransferFailure(
 ): boolean {
   if (parentAborted || hasFileError) return false;
   if (failure.reason === "http_status") {
-    return failure.httpStatus !== null && RETRYABLE_HTTP_STATUSES.has(failure.httpStatus);
+    if (failure.httpStatus === null) return false;
+    // Deterministic 3xx redirects and 4xx client errors (except 429) must never be retried.
+    if (failure.httpStatus >= 300 && failure.httpStatus < 400) return false;
+    return RETRYABLE_HTTP_STATUSES.has(failure.httpStatus);
   }
   if (failure.reason === "inactivity_timeout" || failure.reason === "length_mismatch") {
     return true;
   }
   if (failure.reason === "exception") {
+    if (failure.code === "ERR_REDIRECT") return false;
     if (RETRYABLE_ERROR_CODES.has(failure.code)) return true;
     return (
       failure.code === "UNKNOWN" &&

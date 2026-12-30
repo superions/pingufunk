@@ -1,5 +1,20 @@
-import { describe, expect, it, vi } from "vitest";
-import { TokenBucketPacer } from "./bandwidth-pacer";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const { getSettingMock } = vi.hoisted(() => ({
+  getSettingMock: vi.fn<(_key: string) => Promise<string | null>>(async () => null),
+}));
+
+vi.mock("./settings", () => ({
+  getSetting: getSettingMock,
+}));
+
+import {
+  getActiveTransferSlotCounts,
+  getEffectiveTokenBucketBytesPerSec,
+  getHlsSlotLimitKbps,
+  registerActiveTransferSlot,
+  TokenBucketPacer,
+} from "./bandwidth-pacer";
 import {
   computeHlsPerSlotLimitKbps,
   isWithinScheduleWindow,
@@ -136,5 +151,71 @@ describe("bandwidth-policy (F4.1)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("extends an active TokenBucketPacer wait when the rate limit is lowered live (schedule transition) (R4.3)", async () => {
+    vi.useFakeTimers();
+    try {
+      let currentRateBytesPerSec = 200_000; // 200 KB/s -> 100 KB waits ~400ms
+      const pacer = new TokenBucketPacer(async () => currentRateBytesPerSec);
+
+      let done = false;
+      const pending = pacer.consume(100_000).then(() => {
+        done = true;
+      });
+
+      // Lower limit 10x to 20 KB/s during the first 250ms slice (e.g. daytime schedule starts)
+      await vi.advanceTimersByTimeAsync(100);
+      currentRateBytesPerSec = 20_000;
+      // After 600ms total it must NOT have finished yet (original 400ms debt was scaled up)
+      await vi.advanceTimersByTimeAsync(500);
+      expect(done).toBe(false);
+
+      // Removing limit completes promptly on the next slice
+      currentRateBytesPerSec = 0;
+      await vi.advanceTimersByTimeAsync(250);
+      await pending;
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe("process-wide active slot coordination across MP4 + HLS lanes (R4.3)", () => {
+    afterEach(() => {
+      getSettingMock.mockReset();
+      getSettingMock.mockResolvedValue(null);
+    });
+
+    it("allocates 100% of global limit to a single active HLS slot even when parallel.hls=4 and splits MP4+HLS to <=1x cap", async () => {
+      getSettingMock.mockImplementation(async (key: string) => {
+        if (key === "download.speedLimitKbps") return "2000";
+        if (key === "download.parallel.hls") return "4";
+        return null;
+      });
+
+      // 1. Single active HLS transfer gets full 2000 KB/s (not 2000/4 = 500 KB/s).
+      const hlsSlot = registerActiveTransferSlot("hls");
+      try {
+        expect(getActiveTransferSlotCounts()).toMatchObject({ hls: 1, mp4: 0, total: 1 });
+        expect(await getHlsSlotLimitKbps(new Date(), hlsSlot)).toBe(2000);
+
+        // 2. When an MP4 transfer joins concurrently, HLS recalculates to 1000 KB/s and
+        // TokenBucket receives the remaining 1000 KB/s so MP4 + HLS <= 2000 KB/s (1x global cap).
+        const mp4Slot = registerActiveTransferSlot("mp4");
+        try {
+          const hlsRateKbps = await getHlsSlotLimitKbps(new Date(), hlsSlot);
+          const tokenBucketRateBytes = await getEffectiveTokenBucketBytesPerSec(new Date());
+          expect(hlsRateKbps).toBe(1000);
+          expect(tokenBucketRateBytes).toBe(1000 * 1024);
+          expect(hlsRateKbps! * 1024 + tokenBucketRateBytes).toBeLessThanOrEqual(2000 * 1024);
+        } finally {
+          mp4Slot.release();
+        }
+      } finally {
+        hlsSlot.release();
+      }
+      expect(getActiveTransferSlotCounts().total).toBe(0);
+    });
   });
 });

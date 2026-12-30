@@ -1,17 +1,27 @@
 import path from "node:path";
 import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
 import { assertNewOutputPath } from "@/lib/download-paths";
-import { extractHlsPlaylistUris } from "@/lib/hls-manifest";
+import {
+  extractHlsPlaylistUris,
+  parseHlsMasterManifest,
+  type HlsMediaTrack,
+} from "@/lib/hls-manifest";
 import { inferMediaProxyScope, safeFetch, type ProxyScope } from "@/lib/http-transport";
 import {
   assertSafePublicDownloadTarget,
   BlockedTargetError,
   isLoopbackTestHttpUrl,
 } from "@/lib/ip-safety";
+import {
+  DEFAULT_LANGUAGE_POLICY,
+  isGermanLanguageCode,
+  readLanguagePolicy,
+  type LanguagePolicy,
+} from "@/lib/language-policy";
 import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/stream-url";
-import { isOriginalAudioEnabled } from "@/lib/settings";
+import { getSetting, isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/lib/download-failure";
-import { getHlsSlotLimitKbps } from "@/lib/bandwidth-pacer";
+import { getHlsSlotLimitKbps, registerActiveTransferSlot } from "@/lib/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream } from "./hls-downloader";
@@ -27,6 +37,7 @@ const streamErrors = new Set([
   "yt-dlp not available",
   "FFmpeg not available for stream remuxing",
   "yt-dlp timed out after 10 minutes without output",
+  "yt-dlp exceeded maximum 4-hour transfer duration",
   "Failed to persist download progress",
   "Output file not found after download",
   "yt-dlp process failed",
@@ -115,6 +126,59 @@ async function fetchValidatedPlaylistText(
   throw new SourceDownloadError("Blocked download target");
 }
 
+function isAudioDescriptionTrack(track: HlsMediaTrack): boolean {
+  return (
+    track.describesVideo ||
+    /\b(?:audiodeskription|audio\s*description|hoerfilm|hörfilm|bildbeschreibung|ad)\b/i.test(
+      track.name
+    )
+  );
+}
+
+function isClearSpeechTrack(track: HlsMediaTrack): boolean {
+  return track.enhancesSpeech || /\b(?:klare\s*sprache|clear\s*speech)\b/i.test(track.name);
+}
+
+/**
+ * Choose a fallback separate audio playlist from a master HLS manifest while respecting
+ * Pingufunk's language & AD policy (never blindly picking AD when excluded by policy).
+ */
+function selectPolicyAlignedMasterAudio(
+  audioTracks: readonly HlsMediaTrack[],
+  policy: LanguagePolicy
+): { url: string; language?: string } | null {
+  const candidates = audioTracks.filter((track): track is HlsMediaTrack & { uri: string } => {
+    if (!track.uri) return false;
+    if (!policy.includeAudioDescription && isAudioDescriptionTrack(track)) return false;
+    if (!policy.includeClearSpeech && isClearSpeechTrack(track)) return false;
+    return true;
+  });
+  if (candidates.length === 0) return null;
+
+  const score = (track: HlsMediaTrack): number => {
+    let value = 0;
+    if (isGermanLanguageCode(track.language)) value += 100;
+    if (!isAudioDescriptionTrack(track)) value += 40;
+    if (!isClearSpeechTrack(track)) value += 10;
+    if (track.isDefault) value += 5;
+    if (track.autoSelect) value += 2;
+    return value;
+  };
+
+  const best = [...candidates].sort((a, b) => score(b) - score(a))[0];
+  return {
+    url: best.uri,
+    ...(best.language ? { language: best.language } : {}),
+  };
+}
+
+interface PlaylistPreflightSummary {
+  /** True when the primary playlist was fetched and confirmed to have NO separate audio track URIs. */
+  muxedSingleStream: boolean;
+  /** Audio tracks extracted from the primary master manifest (empty for media/muxed playlists). */
+  masterAudioTracks: HlsMediaTrack[];
+}
+
 /**
  * Inspect resolved HLS master and child media playlists before spawning `yt-dlp`, validating
  * every variant, media track, `#EXT-X-KEY`, `#EXT-X-MAP`, and segment URI against `ip-safety.ts`
@@ -123,9 +187,12 @@ async function fetchValidatedPlaylistText(
 export async function validateHlsPlaylistTargets(
   playlistUrls: readonly string[],
   options: { signal?: AbortSignal; proxyScope?: ProxyScope } = {}
-): Promise<void> {
+): Promise<PlaylistPreflightSummary> {
   const validatedOrigins = new Set<string>();
   const checkedPlaylists = new Set<string>();
+  let primaryInspected = false;
+  let primaryIsMuxed = false;
+  let masterAudioTracks: HlsMediaTrack[] = [];
 
   const assertHostOnce = async (uri: string): Promise<void> => {
     let originKey: string;
@@ -140,7 +207,7 @@ export async function validateHlsPlaylistTargets(
     validatedOrigins.add(originKey);
   };
 
-  const inspectOne = async (url: string, depth: number): Promise<void> => {
+  const inspectOne = async (url: string, depth: number, isPrimary: boolean): Promise<void> => {
     if (checkedPlaylists.has(url)) return;
     checkedPlaylists.add(url);
 
@@ -174,19 +241,39 @@ export async function validateHlsPlaylistTargets(
       await assertHostOnce(uri);
     }
 
+    if (isPrimary && depth === 0) {
+      primaryInspected = true;
+      if (!extracted.isMaster) {
+        primaryIsMuxed = true;
+      } else {
+        try {
+          const parsed = parseHlsMasterManifest(fetched.text, fetched.finalUrl);
+          masterAudioTracks = parsed.audioTracks;
+          primaryIsMuxed = !parsed.audioTracks.some((track) => Boolean(track.uri));
+        } catch {
+          primaryIsMuxed = false;
+        }
+      }
+    }
+
     if (depth === 0 && extracted.childPlaylistUris.length > 0) {
       for (const childUrl of extracted.childPlaylistUris.slice(
         0,
         HLS_PREFLIGHT_MAX_CHILD_PLAYLISTS
       )) {
-        await inspectOne(childUrl, 1);
+        await inspectOne(childUrl, 1, false);
       }
     }
   };
 
-  for (const playlistUrl of playlistUrls) {
-    await inspectOne(playlistUrl, 0);
+  for (let i = 0; i < playlistUrls.length; i++) {
+    await inspectOne(playlistUrls[i], 0, i === 0);
   }
+
+  return {
+    muxedSingleStream: primaryInspected && primaryIsMuxed,
+    masterAudioTracks,
+  };
 }
 
 /** HLS streaming transport owning playlist resolution and local FFmpeg muxing. */
@@ -234,35 +321,62 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       playlistTargets.push(resolvedStream.secondaryAudio.url);
     }
 
-    const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
     const proxyScope = inferMediaProxyScope(streamUrl) ?? inferMediaProxyScope(finalVideoUrl);
 
-    // Phase 3 SSRF guard: inspect master & child playlists (variants, keys, maps, segments)
-    // before spawning yt-dlp so poisoned manifests cannot reach internal hosts or file:// URIs.
-    await validateHlsPlaylistTargets(playlistTargets, {
+    // Phase 3 SSRF guard + manifest topology detection: inspect master & child playlists
+    // before spawning yt-dlp so poisoned manifests fail closed and muxed streams avoid double downloads.
+    const preflight = await validateHlsPlaylistTargets(playlistTargets, {
       signal: context.signal,
       proxyScope,
     });
 
-    const result = await downloadHlsStream(
-      finalVideoUrl,
-      outputPath,
-      context.onProgress,
-      container,
-      maxHeight,
-      context.signal,
-      resolvedStream?.audioUrl
-        ? {
-            url: resolvedStream.audioUrl,
-            ...(resolvedStream.language ? { language: resolvedStream.language } : {}),
-          }
-        : undefined,
-      includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
-      context.mkvMetadata,
-      limitRateKbps,
-      ...(proxyScope ? ([proxyScope] as const) : [])
-    );
-    if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
-    return { path: result.outputPath || outputPath, extension };
+    let selectedAudio: { url: string; language?: string } | undefined = resolvedStream?.audioUrl
+      ? {
+          url: resolvedStream.audioUrl,
+          ...(resolvedStream.language ? { language: resolvedStream.language } : {}),
+        }
+      : undefined;
+
+    if (!selectedAudio && preflight.masterAudioTracks.length > 0) {
+      const policy = await getSetting("matching.languagePolicy")
+        .then((raw) => readLanguagePolicy(raw))
+        .catch(() => DEFAULT_LANGUAGE_POLICY);
+      const picked = selectPolicyAlignedMasterAudio(preflight.masterAudioTracks, policy);
+      if (picked) {
+        await assertResolvedHttpTarget(picked.url);
+        selectedAudio = picked;
+      }
+    }
+
+    const slot = registerActiveTransferSlot("hls");
+    try {
+      const resolveLimitRateKbps = async () =>
+        (await getHlsSlotLimitKbps(new Date(), slot).catch(() => null)) ?? undefined;
+      const limitRateKbps = await resolveLimitRateKbps();
+      const result = await downloadHlsStream(
+        finalVideoUrl,
+        outputPath,
+        context.onProgress,
+        container,
+        maxHeight,
+        context.signal,
+        selectedAudio,
+        includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
+        context.mkvMetadata,
+        limitRateKbps,
+        proxyScope,
+        {
+          muxedSingleStream: !selectedAudio && preflight.muxedSingleStream,
+          onMuxStart: context.onPhaseChange
+            ? () => context.onPhaseChange!("converting")
+            : undefined,
+          resolveLimitRateKbps,
+        }
+      );
+      if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
+      return { path: result.outputPath || outputPath, extension };
+    } finally {
+      slot.release();
+    }
   },
 };

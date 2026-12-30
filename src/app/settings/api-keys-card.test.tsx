@@ -16,6 +16,8 @@ const BASE_SETTINGS = {
   "download.failedRetentionDays": "0",
   "download.historyMaxEntries": "0",
   "download.autoCleanOrphans": "false",
+  "download.autoRetryMaxAttempts": "2",
+  "download.resumeAcrossRestarts": "true",
   "download.speedLimitKbps": "0",
   "download.schedule.enabled": "false",
   "download.schedule.startTime": "07:00",

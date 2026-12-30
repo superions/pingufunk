@@ -16,6 +16,7 @@ interface DownloadWorkerState {
   processingPromise: Promise<void> | null;
   rerunRequested: boolean;
   recoveryTimer?: ReturnType<typeof setTimeout>;
+  retryTimer?: ReturnType<typeof setTimeout>;
   activeLease: WorkerLease | null;
   shuttingDown: boolean;
   drainRequested: boolean;

@@ -1,25 +1,22 @@
 import * as fs from "fs/promises";
-import { createWriteStream, type WriteStream } from "fs";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import { ProxyConfigurationError, safeFetch, type ProxyScope } from "@/lib/http-transport";
 import { BlockedTargetError, type HostLookupFn } from "@/lib/ip-safety";
-import {
-  safeTransferErrorCode,
-  type TransferFailure,
-  type TransferPhase,
-} from "@/lib/download-failure";
+import { safeTransferErrorCode, type TransferFailure } from "@/lib/download-failure";
+import { createTransferFileHandle, finalizeTransferFiles } from "./download-transfer-io";
 import {
   evaluateProgressiveResumeResponse,
+  inspectExistingPartialFile,
   parseContentLengthHeader,
   prepareResumeRequest,
   validateChunkedRangeResponse,
   writeResumeSidecar,
+  type ResumeValidator,
 } from "./transfer-resume";
 import {
-  closeWriteStream,
   createAttemptTimers,
   DEFAULT_CDN_RETRY_DELAYS_MS,
-  destroyWriteStream,
+  isRedirectTransferError,
   isRetryableTransferFailure,
   waitForTransferRetry,
 } from "./transfer-retry";
@@ -41,12 +38,18 @@ export interface DownloadFileOptions {
   pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
   /** Worker-injected disk-space reservation hook invoked as soon as Content-Length is known. */
   reserveDiskSpace?: (expectedBytes: number) => Promise<void>;
+  /** Resume from an existing validated partial file + `.resume.json` sidecar on disk. */
+  resumeExisting?: boolean;
+  /** Keep partial bytes + `.resume.json` on retryable failures or abort (restart/pause). */
+  preservePartialOnRetryableFailure?: boolean;
+  /** Mark sidecar `completed: true` on success (used by multi-half transports like YouTube). */
+  markCompletedSidecar?: boolean;
 }
 
 /**
  * Null confirms byte transfer and file close, not media validation.
- * Supports bounded CDN retries with backoff and validated `Range`/`If-Range`
- * resume for progressive MP4 downloads (never mixing mismatched ETag/Last-Modified assets).
+ * Supports bounded CDN retries with backoff, fail-closed non-retryable HTTP 3xx handling,
+ * and validated `Range`/`If-Range` resume across retries and server restarts.
  */
 export async function downloadFile(
   url: string,
@@ -66,49 +69,27 @@ export async function downloadFile(
   const maxDurationMs = options?.maxDurationMs ?? DEFAULT_MAX_TRANSFER_DURATION_MS;
   const sidecarPath = `${destPath}.resume.json`;
 
-  let fileStream: WriteStream | undefined;
-  let fileCreated = false;
+  const file = createTransferFileHandle(destPath);
   let completed = false;
   const startedAt = Date.now();
   const deadlineAt = startedAt + maxDurationMs;
-  let phase: TransferPhase = "request";
   let failure: TransferFailure | null = null;
-  let fileError: unknown;
-  let fileErrorPhase: TransferPhase = "file_open";
   let receivedBytes = 0;
   let downloadedBytes = 0;
   let expectedBytes: number | null = null;
   let httpStatus: number | null = null;
+  let entityTag: string | null = null;
+  let lastValidator: ResumeValidator | null = null;
+  let resumedFromDisk = false;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 
-  const openFileStream = async (flags: "wx" | "w" | "a", attemptAbort: AbortController) => {
-    phase = "file_open";
-    const stream = createWriteStream(destPath, { flags });
-    fileStream = stream;
-    stream.once("open", () => (fileCreated = true));
-    stream.on("error", (error) => {
-      fileError = error;
-      fileErrorPhase = fileCreated
-        ? phase === "file_finish"
-          ? "file_finish"
-          : "file_write"
-        : "file_open";
-      attemptAbort.abort();
-    });
-    await new Promise<void>((resolve, reject) => {
-      stream.once("open", () => resolve());
-      stream.once("error", reject);
-    });
-  };
-
   const resetProgressState = async () => {
-    if (fileStream) {
-      await destroyWriteStream(fileStream);
-      fileStream = undefined;
-    }
+    await file.destroy();
     downloadedBytes = 0;
     receivedBytes = 0;
     expectedBytes = null;
+    entityTag = null;
+    resumedFromDisk = false;
   };
 
   try {
@@ -134,11 +115,41 @@ export async function downloadFile(
       });
     }
 
-    let lastProgressUpdate = 0;
+    if (options?.resumeExisting) {
+      const existing = await inspectExistingPartialFile({
+        destPath,
+        sidecarPath,
+        maxBytes,
+        chunkSize,
+      });
+      if (existing.kind === "already-complete") {
+        completed = true;
+        downloadedBytes = existing.totalLength;
+        expectedBytes = existing.totalLength;
+        lastValidator = { etag: null, lastModified: null, totalLength: existing.totalLength };
+        return (failure = null);
+      }
+      if (existing.kind === "resume") {
+        file.fileCreated = true;
+        downloadedBytes = existing.offset;
+        receivedBytes = existing.offset;
+        expectedBytes = existing.validator.totalLength;
+        entityTag = existing.validator.etag;
+        lastValidator = existing.validator;
+        resumedFromDisk = true;
+      } else if (existing.kind === "clean-stale") {
+        await fs.unlink(destPath).catch(() => {});
+        await fs.unlink(sidecarPath).catch(() => {});
+      }
+    }
+
+    let lastProgressUpdate =
+      expectedBytes && downloadedBytes > 0
+        ? Math.floor((downloadedBytes / expectedBytes) * 100)
+        : 0;
     let lastSpeedCheck = Date.now();
-    let lastSpeedBytes = 0;
+    let lastSpeedBytes = downloadedBytes;
     let currentSpeed = 0;
-    let entityTag: string | null = null;
     let retryCount = 0;
 
     attemptLoop: while (true) {
@@ -151,14 +162,16 @@ export async function downloadFile(
       const recordFailure = (reason: TransferFailure["reason"], error?: unknown): TransferFailure =>
         (failure = {
           version: 1,
-          phase: fileError ? fileErrorPhase : phase,
+          phase: file.fileError ? file.fileErrorPhase : file.phase,
           reason:
-            timers.overallTimedOut && !fileError
+            timers.overallTimedOut && !file.fileError
               ? "transfer_timeout"
-              : timers.timedOut && !fileError
+              : timers.timedOut && !file.fileError
                 ? "inactivity_timeout"
                 : reason,
-          code: safeTransferErrorCode(fileError ?? error),
+          code: isRedirectTransferError(error)
+            ? "ERR_REDIRECT"
+            : safeTransferErrorCode(file.fileError ?? error),
           receivedBytes,
           writtenBytes: downloadedBytes,
           expectedBytes,
@@ -172,12 +185,12 @@ export async function downloadFile(
       try {
         attemptAbort.signal.throwIfAborted();
         do {
-          phase = "request";
+          file.phase = "request";
           timers.resetStall();
           const offset = downloadedBytes;
           const prepared = await prepareResumeRequest({
             offset,
-            fileCreated,
+            fileCreated: file.fileCreated,
             chunkSize,
             entityTag,
             sidecarPath,
@@ -192,7 +205,9 @@ export async function downloadFile(
             response = await safeFetch(
               url,
               {
-                redirect: "error",
+                // Manual redirect handling guarantees deterministic 3xx responses fail immediately
+                // with `http_status` (0 retries) instead of surfacing as a retryable fetch error.
+                redirect: "manual",
                 signal: attemptAbort.signal,
                 ...(Object.keys(prepared.headers).length > 0 ? { headers: prepared.headers } : {}),
               },
@@ -213,8 +228,13 @@ export async function downloadFile(
             }
             throw targetError;
           }
-          phase = "response";
+          file.phase = "response";
           httpStatus = response.status;
+          if (response.status >= 300 && response.status < 400) {
+            void response.body?.cancel().catch(() => {});
+            attemptFailure = recordFailure("http_status");
+            break;
+          }
           reader = response.body?.getReader();
           if (!response.ok || !response.body) {
             attemptFailure = recordFailure(response.ok ? "missing_body" : "http_status");
@@ -244,12 +264,34 @@ export async function downloadFile(
               responseEtag,
             });
             if (!check.ok) {
+              if (resumedFromDisk && offset > 0) {
+                if (reader) {
+                  await reader.cancel().catch(() => {});
+                  reader.releaseLock();
+                  reader = undefined;
+                }
+                await resetProgressState();
+                lastProgressUpdate = 0;
+                await fs.unlink(sidecarPath).catch(() => {});
+                restartFromZeroImmediately = true;
+                break;
+              }
               attemptFailure = recordFailure(check.reason);
               break;
             }
             expectedBytes = check.total;
             entityTag = check.nextEntityTag;
-            if (!fileStream) await openFileStream(fileCreated ? "a" : "wx", attemptAbort);
+            lastValidator = {
+              etag: entityTag,
+              lastModified: responseLastModified,
+              totalLength: expectedBytes,
+            };
+            if (offset === 0) {
+              await writeResumeSidecar(sidecarPath, lastValidator);
+            }
+            if (!file.stream) {
+              await file.open(file.fileCreated ? (offset > 0 ? "a" : "w") : "wx", attemptAbort);
+            }
           } else if (prepared.attemptingProgressiveResume && prepared.storedValidator) {
             const decision = evaluateProgressiveResumeResponse({
               status: response.status,
@@ -282,15 +324,17 @@ export async function downloadFile(
               await resetProgressState();
               lastProgressUpdate = 0;
               expectedBytes = decision.expectedBytes;
-              await writeResumeSidecar(sidecarPath, {
+              lastValidator = {
                 etag: responseEtag,
                 lastModified: responseLastModified,
                 totalLength: expectedBytes,
-              });
-              await openFileStream("w", attemptAbort);
+              };
+              await writeResumeSidecar(sidecarPath, lastValidator);
+              await file.open("w", attemptAbort);
             } else {
               expectedBytes = decision.expectedBytes;
-              if (!fileStream) await openFileStream("a", attemptAbort);
+              lastValidator = prepared.storedValidator;
+              if (!file.stream) await file.open("a", attemptAbort);
             }
           } else {
             expectedBytes = reliableLength ? contentLength : null;
@@ -298,12 +342,13 @@ export async function downloadFile(
               attemptFailure = recordFailure("size_limit_exceeded");
               break;
             }
-            await writeResumeSidecar(sidecarPath, {
+            lastValidator = {
               etag: responseEtag,
               lastModified: responseLastModified,
               totalLength: expectedBytes,
-            });
-            if (!fileStream) await openFileStream(fileCreated ? "w" : "wx", attemptAbort);
+            };
+            await writeResumeSidecar(sidecarPath, lastValidator);
+            if (!file.stream) await file.open(file.fileCreated ? "w" : "wx", attemptAbort);
           }
 
           if (expectedBytes !== null && expectedBytes > 0 && options?.reserveDiskSpace) {
@@ -320,7 +365,7 @@ export async function downloadFile(
 
           let responseBytes = 0;
           while (true) {
-            phase = "body_read";
+            file.phase = "body_read";
             const { done, value } = await reader!.read();
             attemptAbort.signal.throwIfAborted();
             timers.resetStall();
@@ -335,10 +380,7 @@ export async function downloadFile(
               attemptFailure = recordFailure("size_limit_exceeded");
               break;
             }
-            phase = "file_write";
-            await new Promise<void>((resolve, reject) => {
-              fileStream!.write(Buffer.from(value), (err) => (err ? reject(err) : resolve()));
-            });
+            await file.writeChunk(value);
             downloadedBytes += value.length;
 
             if (options?.pace && value.length > 0) {
@@ -363,7 +405,7 @@ export async function downloadFile(
               const percent = Math.floor((downloadedBytes / expectedBytes) * 100);
               if (percent > lastProgressUpdate) {
                 lastProgressUpdate = percent;
-                phase = "progress";
+                file.phase = "progress";
                 timers.pauseStall();
                 try {
                   await onProgress(percent, downloadedBytes, expectedBytes, currentSpeed);
@@ -386,11 +428,9 @@ export async function downloadFile(
         } while (chunkSize && downloadedBytes < expectedBytes!);
 
         if (!attemptFailure && !restartFromZeroImmediately) {
-          phase = "file_finish";
-          completed = await closeWriteStream(fileStream!);
-          fileStream = undefined;
-          if (!completed || fileError || attemptAbort.signal.aborted) {
-            attemptFailure = recordFailure("exception", fileError);
+          completed = await file.closeFinal();
+          if (!completed || file.fileError || attemptAbort.signal.aborted) {
+            attemptFailure = recordFailure("exception", file.fileError);
           } else {
             return (failure = null);
           }
@@ -417,14 +457,11 @@ export async function downloadFile(
         retryCount < retryDelays.length &&
         isRetryableTransferFailure(
           attemptFailure,
-          Boolean(fileError),
+          Boolean(file.fileError),
           Boolean(parentSignal?.aborted)
         )
       ) {
-        if (fileStream) {
-          await closeWriteStream(fileStream).catch(() => {});
-          fileStream = undefined;
-        }
+        await file.closeForRetry();
         const waitOutcome = await waitForTransferRetry(
           retryDelays[retryCount++],
           deadlineAt,
@@ -440,17 +477,32 @@ export async function downloadFile(
       return attemptFailure ?? failure;
     }
   } finally {
-    await fs.unlink(sidecarPath).catch(() => {});
-    if (!completed) {
-      if (fileStream) {
-        await destroyWriteStream(fileStream);
-        fileStream = undefined;
-      }
-      if (fileCreated) {
-        await fs.unlink(destPath).catch((error: unknown) => {
-          if (failure) failure.cleanupCode = safeTransferErrorCode(error);
-        });
-      }
-    }
+    const hasResumableValidator = Boolean(
+      lastValidator &&
+      lastValidator.totalLength !== null &&
+      lastValidator.totalLength > downloadedBytes &&
+      (options?.chunkSize ||
+        (lastValidator.etag !== null && !lastValidator.etag.startsWith("W/")) ||
+        lastValidator.lastModified !== null)
+    );
+    const preservePartial = Boolean(
+      options?.preservePartialOnRetryableFailure &&
+      hasResumableValidator &&
+      file.fileCreated &&
+      downloadedBytes > 0 &&
+      !file.fileError &&
+      (Boolean(parentSignal?.aborted) ||
+        (failure !== null && isRetryableTransferFailure(failure, false, false)))
+    );
+    await finalizeTransferFiles({
+      completed,
+      preservePartial,
+      markCompletedSidecar: Boolean(options?.markCompletedSidecar),
+      lastValidator,
+      destPath,
+      sidecarPath,
+      file,
+      failure,
+    });
   }
 }

@@ -116,6 +116,10 @@ export interface SourceDownloadContext {
   mkvMetadata?: MkvContainerMetadata;
   /** Worker-injected disk-space reservation callback (keeps transports decoupled from server). */
   reserveDiskSpace?: (expectedBytes: number, multiplier?: number) => Promise<void>;
+  /** Keep & validate partial staging bytes + `.resume.json` across retries/restarts. */
+  resumeAcrossRestarts?: boolean;
+  /** Optional phase transition hook so HLS/YouTube muxing transitions DB status to `converting`. */
+  onPhaseChange?: (phase: "downloading" | "converting") => Promise<void> | void;
   signal: AbortSignal;
   onProgress: (
     percent: number,

@@ -19,6 +19,9 @@ import {
 } from "@/lib/download-paths";
 import { JobSpecError, readPersistedJobSpec } from "@/lib/job-spec";
 import { describeError, logger } from "@/lib/logger";
+import { productSettingsContext } from "@/lib/product-settings-context";
+import { getSetting } from "@/lib/settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import { triggerDownloadProcessing } from "./queue-mutations";
 
 type HistoryDeleteSelector = string[] | "all" | "completed" | "failed";
@@ -260,6 +263,53 @@ export async function deleteHistoryItems(
   return result.deleted;
 }
 
+async function handoffResumableTempJobDir(
+  title: string,
+  oldId: string,
+  newId: string
+): Promise<void> {
+  const localBasePath = await getDownloadBasePath();
+  const tempRoot = path.resolve(getDownloadTempPath(localBasePath));
+  let oldDir: string;
+  let newDir: string;
+  try {
+    oldDir = path.resolve(tempRoot, jobDirectoryName(title, oldId));
+    newDir = path.resolve(tempRoot, jobDirectoryName(title, newId));
+  } catch {
+    return;
+  }
+  const relOld = path.relative(tempRoot, oldDir);
+  const relNew = path.relative(tempRoot, newDir);
+  if (
+    !relOld ||
+    !relNew ||
+    relOld.startsWith("..") ||
+    relNew.startsWith("..") ||
+    path.isAbsolute(relOld) ||
+    path.isAbsolute(relNew) ||
+    oldDir === newDir
+  ) {
+    return;
+  }
+
+  let stat;
+  try {
+    stat = await fs.lstat(oldDir);
+  } catch {
+    return;
+  }
+  if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+
+  const entries = await fs.readdir(oldDir, { withFileTypes: true }).catch(() => []);
+  const hasResumeSidecar = entries.some(
+    (entry) => entry.isFile() && !entry.isSymbolicLink() && entry.name.endsWith(".resume.json")
+  );
+  const hasSymlink = entries.some((entry) => entry.isSymbolicLink());
+  if (!hasResumeSidecar || hasSymlink) return;
+
+  await fs.rename(oldDir, newDir).catch(() => {});
+}
+
 export async function retryDownload(nzoId: string): Promise<{ id: string } | null> {
   assertWritesEnabled();
   const download = await prisma.download.findUnique({
@@ -290,12 +340,38 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
         status: "queued",
         progress: 0,
         priority: download.priority,
+        retryCount: 0,
+        nextRetryAt: null,
         totalSize: persistedTotalSize,
         mediaExpectations: download.mediaExpectations ?? null,
       },
     });
     await tx.download.delete({ where: { id: nzoId } });
   });
+
+  // Preserve validated partial bytes across restarts when manually retrying a failed job.
+  if (download.status === "failed") {
+    let resumeEnabled = true;
+    try {
+      resumeEnabled =
+        (await productSettingsContext.exit(() =>
+          getSetting("download.resumeAcrossRestarts").then((raw) =>
+            configuredSetting("download.resumeAcrossRestarts", raw)
+          )
+        )) !== "false";
+    } catch {
+      resumeEnabled = true;
+    }
+    if (resumeEnabled) {
+      await handoffResumableTempJobDir(download.title, nzoId, newId).catch(() => {});
+    } else {
+      const localBasePath = await getDownloadBasePath().catch(() => null);
+      if (localBasePath) {
+        await removeFailedTempJobDir(download.title, nzoId, localBasePath).catch(() => {});
+      }
+    }
+  }
+
   triggerDownloadProcessing();
   emitQueueUpdated("retried");
   return { id: newId };

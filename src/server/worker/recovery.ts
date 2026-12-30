@@ -2,11 +2,14 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { prisma } from "@/lib/db";
 import { assertWritesEnabled } from "@/lib/write-gate";
-import { getDownloadBasePath } from "@/lib/download-paths";
+import { getDownloadBasePath, jobDirectoryName } from "@/lib/download-paths";
 import { getDownloadTempPath as resolveEnvDownloadTempPath } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { notifyDownloadFailed } from "@/lib/notifications";
+import { productSettingsContext } from "@/lib/product-settings-context";
+import { getSetting } from "@/lib/settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import { downloadSourceFamilies } from "@/transports/dispatch";
 import {
   getDownloadWorkerState,
@@ -108,12 +111,37 @@ export async function recoverInterruptedDownloads(owned?: WorkerLease): Promise<
           status: "failed",
           error: INTERRUPTED_ERROR_MESSAGE,
           speed: BigInt(0),
+          nextRetryAt: null,
           completedAt: new Date(),
         },
       });
       return rows;
     });
     if (recovered.length > 0) {
+      let preserveStaging = true;
+      try {
+        preserveStaging =
+          (await productSettingsContext.exit(() =>
+            getSetting("download.resumeAcrossRestarts").then((raw) =>
+              configuredSetting("download.resumeAcrossRestarts", raw)
+            )
+          )) !== "false";
+      } catch {
+        preserveStaging = true;
+      }
+      if (!preserveStaging) {
+        const tempRoot = await getDownloadTempPath().catch(() => null);
+        if (tempRoot) {
+          for (const row of recovered) {
+            try {
+              const tempJobDir = path.join(tempRoot, jobDirectoryName(row.title, row.id));
+              await removeStagingDirContents(tempJobDir, true);
+            } catch {
+              /* Best-effort cleanup for invalid legacy titles. */
+            }
+          }
+        }
+      }
       emitQueueUpdated("recovered");
       for (const row of recovered) {
         void notifyDownloadFailed({
@@ -216,6 +244,7 @@ export async function markAsFailed(
         status: "failed",
         error,
         speed: BigInt(0),
+        nextRetryAt: null,
         completedAt: new Date(),
       },
     })

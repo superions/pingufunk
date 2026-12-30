@@ -44,6 +44,8 @@ export function sqliteDataFingerprint(db) {
       if (model === "Download") {
         row.priority ??= 0n;
         row.queueOrder ??= 0n;
+        row.retryCount ??= 0n;
+        row.nextRetryAt ??= null;
         row.mediaExpectations ??= null;
         row.mediaValidation ??= null;
       }

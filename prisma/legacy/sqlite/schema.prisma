@@ -58,10 +58,13 @@ model Download {
   mediaValidation   String? // Facts from the bounded local probe, never identity proof.
   priority          Int       @default(0) // SABnzbd queue priority (-1 Low, 0 Normal, 1 High, 2 Force).
   queueOrder        Int       @default(0) // Explicit queue ordering within the same priority.
+  retryCount        Int       @default(0) // Bounded automatic transient retry counter.
+  nextRetryAt       DateTime? // Earliest timestamp for automatic retry wakeup.
   createdAt         DateTime  @default(now())
   completedAt       DateTime?
 
   @@index([status])
+  @@index([status, nextRetryAt])
   @@index([status, priority, queueOrder, createdAt, id])
   @@index([status, completedAt, createdAt])
 }

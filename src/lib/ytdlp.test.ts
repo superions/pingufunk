@@ -1046,3 +1046,62 @@ it("passes --socket-timeout 30 and coalesces 500 rapid yt-dlp progress lines via
   expect(reported[0]).toBe(0.2);
   expect(reported[reported.length - 1]).toBe(100);
 });
+
+it("runs exactly 1 yt-dlp transfer without FFmpeg merge for verified muxed HLS streams and fires onMuxStart for demuxed streams (R4.3)", async () => {
+  const muxedDone = downloadHlsStream(
+    "https://srf-vod.akamaized.net/muxed.m3u8",
+    "/tmp/srf-muxed.mkv",
+    undefined,
+    "mkv",
+    720,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "srf",
+    { muxedSingleStream: true }
+  );
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  const [, muxedArgs] = spawn.mock.calls[0] as [string, string[]];
+  expect(muxedArgs[muxedArgs.indexOf("-o") + 1]).toBe("/tmp/srf-muxed.mkv");
+  expect(muxedArgs[muxedArgs.indexOf("-f") + 1]).toContain("best[height<=720]");
+  child.emit("close", 0);
+
+  expect(await muxedDone).toEqual({ success: true, outputPath: "/tmp/srf-muxed.mkv" });
+  expect(spawn).toHaveBeenCalledTimes(1);
+  expect(mergeVideoAudio).not.toHaveBeenCalled();
+
+  // Demuxed HLS stream invokes onMuxStart right before mergeVideoAudio runs.
+  spawn.mockClear();
+  const events: string[] = [];
+  mergeVideoAudio.mockImplementationOnce(async (_v, _a, outputPath) => {
+    events.push("merge");
+    return { success: true, outputPath };
+  });
+  const demuxedDone = downloadHlsStream(
+    "https://cdn.example.org/master.m3u8",
+    "/tmp/demuxed.mkv",
+    undefined,
+    "mkv",
+    undefined,
+    undefined,
+    { url: "https://cdn.example.org/de.m3u8", language: "de" },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    {
+      onMuxStart: async () => {
+        events.push("converting");
+      },
+    }
+  );
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  child.emit("close", 0);
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  child.emit("close", 0);
+
+  expect((await demuxedDone).success).toBe(true);
+  expect(events).toEqual(["converting", "merge"]);
+});

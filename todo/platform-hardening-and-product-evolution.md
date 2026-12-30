@@ -599,7 +599,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (neue `src/server/worker-lease.test.ts`, `tests/integration/worker-lease-runtime.test.ts`, `tests/integration/source-workers-runtime.test.ts`): `P2025`/transienter Fehler in Job A killt parallelen Job B nicht; einzelner Heartbeat-Aussetzer innerhalb TTL killt keine Transfers, echter Lease-Verlust schon; Boot mit `queuePaused=true` erholt unterbrochene `downloading`-Zeilen inkl. SSE & Notification; verschachtelte Temp-Unterordner werden bei Cancel sauber entfernt.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite transports.unit --suite workers.sqlite --suite database.sqlite --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R4.3 — Einheitliches Bandbreiten-Pacing, Cross-Restart-Resume, Job-Auto-Retry & Transport-Fixes**
+- [x] **R4.3 — Einheitliches Bandbreiten-Pacing, Cross-Restart-Resume, Job-Auto-Retry & Transport-Fixes**
   - **Abhängigkeit:** `R1.2`, `R1.3`, `R4.1`, `R4.2`.
   - **Zielowner & Dateien/Symbole:**
     - `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma` + Dual-Backend-Migration (`Download.retryCount Int @default(0)`, `Download.nextRetryAt DateTime?`), `scripts/postgresql-{preflight,row-transform}.mjs` (operatives Modell `Download`!),

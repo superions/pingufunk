@@ -45,7 +45,13 @@ export function GeneralSettingsCards({
   const parallelKeys = DOWNLOAD_TRANSPORT_META.map((transport) => transport.parallelSettingKey);
   const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
-  const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
+  const autoRetryError =
+    normalizeSetting(
+      "download.autoRetryMaxAttempts",
+      getFieldValue("download.autoRetryMaxAttempts")
+    ) === null;
+  const generalFormError =
+    downloadPathError || parallelFormError || categoriesFormError || autoRetryError;
   const globalProxyStatus: PingufunkApiKeyStatus =
     secretStatuses?.PINGUFUNK_STREAMING_PROXY_URL ??
     (settings["download.proxyUrl"] ? "present" : "missing");
@@ -268,6 +274,55 @@ export function GeneralSettingsCards({
               </p>
             )}
           </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="download-auto-retry" className="text-sm font-medium">
+                Automatische Wiederholungen (transiente Fehler)
+              </label>
+              <Input
+                id="download-auto-retry"
+                type="number"
+                min={SETTING_DEFINITIONS["download.autoRetryMaxAttempts"].min}
+                max={SETTING_DEFINITIONS["download.autoRetryMaxAttempts"].max}
+                step={1}
+                value={getFieldValue("download.autoRetryMaxAttempts")}
+                aria-invalid={autoRetryError}
+                onChange={(e) => setFieldValue("download.autoRetryMaxAttempts", e.target.value)}
+                className="mt-1"
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                Begrenztes Backoff-Retry (0–5) nur bei Netz-/5xx-/Stall-Fehlern (nie bei
+                404/403/SSRF/ENOSPC).
+              </p>
+              {autoRetryError && (
+                <p role="alert" className="text-sm text-destructive mt-1">
+                  Bitte eine ganze Zahl zwischen 0 und 5 angeben.
+                </p>
+              )}
+            </div>
+            <label
+              htmlFor="download-resume-across-restarts"
+              aria-label="Unterbrochene Downloads über Neustarts und Retries fortsetzen"
+              className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+            >
+              <span>
+                <span className="block text-sm font-medium">Cross-Restart-/Retry-Resume</span>
+                <span className="block text-xs text-muted-foreground mt-1">
+                  Behält gültige Teil-Dateien (<code>.resume.json</code>) bei retry-fähigen
+                  Abbrüchen und setzt per validiertem <code>Range</code>/<code>If-Range</code> fort.
+                </span>
+              </span>
+              <input
+                id="download-resume-across-restarts"
+                type="checkbox"
+                checked={getFieldValue("download.resumeAcrossRestarts") !== "false"}
+                onChange={(e) =>
+                  setFieldValue("download.resumeAcrossRestarts", String(e.target.checked))
+                }
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
+            </label>
+          </div>
           <Button
             onClick={() =>
               void handleSave([
@@ -278,6 +333,8 @@ export function GeneralSettingsCards({
                 "download.includeOriginalAudio",
                 ...parallelKeys,
                 "download.categories",
+                "download.autoRetryMaxAttempts",
+                "download.resumeAcrossRestarts",
               ])
             }
             disabled={generalFormError}

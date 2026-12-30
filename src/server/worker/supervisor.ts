@@ -36,6 +36,22 @@ function scheduleQueueRecovery(): void {
   runtime.recoveryTimer.unref();
 }
 
+function scheduleDelayedRetryWakeup(nextRetryAt: Date): void {
+  if (runtime.shuttingDown || runtime.drainRequested || !writesEnabled()) return;
+  clearTimeout(runtime.retryTimer);
+  const delayMs = Math.max(50, Math.min(nextRetryAt.getTime() - Date.now(), 2_147_483_647));
+  runtime.retryTimer = setTimeout(() => {
+    runtime.retryTimer = undefined;
+    if (runtime.shuttingDown || runtime.drainRequested || !writesEnabled()) return;
+    void startDownloadProcessing().catch((error) => {
+      logger.error("Download", "Scheduled retry wakeup failed; will reconcile again", {
+        ...describeError(error),
+      });
+    });
+  }, delayMs);
+  runtime.retryTimer.unref();
+}
+
 export async function startDownloadProcessing(): Promise<void> {
   assertWritesEnabled();
   if (runtime.shuttingDown) throw new Error("Worker is shutting down");
@@ -45,13 +61,18 @@ export async function startDownloadProcessing(): Promise<void> {
   if (runtime.drainRequested) return;
   if (runtime.queuePaused) {
     // Even while globally paused, run boot recovery for interrupted downloads and allow Force jobs.
+    const now = new Date();
     const [interrupted, forced] = await Promise.all([
       prisma.download.findFirst({
         where: { status: { in: ["downloading", "converting"] } },
         select: { id: true },
       }),
       prisma.download.findFirst({
-        where: { status: "queued", priority: { gte: 2 } },
+        where: {
+          status: "queued",
+          priority: { gte: 2 },
+          OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: now } }],
+        },
         select: { id: true },
       }),
     ]);
@@ -65,6 +86,8 @@ export async function startDownloadProcessing(): Promise<void> {
   }
   clearTimeout(runtime.recoveryTimer);
   runtime.recoveryTimer = undefined;
+  clearTimeout(runtime.retryTimer);
+  runtime.retryTimer = undefined;
 
   runtime.processingPromise = (async () => {
     try {
@@ -160,6 +183,7 @@ async function processQueue(): Promise<void> {
           ),
         ])
       );
+      const now = new Date();
       for (
         let page = 0;
         page < 50 &&
@@ -174,6 +198,7 @@ async function processQueue(): Promise<void> {
             ...(runtime.queuePaused
               ? { status: "queued", priority: { gte: 2 } }
               : { status: "queued" }),
+            OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: now } }],
             ...(excludeIds.length > 0 ? { id: { notIn: excludeIds } } : {}),
           },
           orderBy: [
@@ -219,7 +244,25 @@ async function processQueue(): Promise<void> {
         }
         if (queued.length < 100) break;
       }
-      if (!active.size) break;
+      if (!active.size) {
+        // Arm a bounded wakeup timer when auto-retry jobs are waiting for their backoff window.
+        if (!runtime.shuttingDown && !runtime.drainRequested) {
+          const nextDelayed = await prisma.download.findFirst({
+            where: {
+              ...(runtime.queuePaused
+                ? { status: "queued", priority: { gte: 2 } }
+                : { status: "queued" }),
+              nextRetryAt: { gt: new Date() },
+            },
+            orderBy: { nextRetryAt: "asc" },
+            select: { nextRetryAt: true },
+          });
+          if (nextDelayed?.nextRetryAt) {
+            scheduleDelayedRetryWakeup(nextDelayed.nextRetryAt);
+          }
+        }
+        break;
+      }
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         if (!finished.length)
@@ -283,6 +326,8 @@ export async function drainDownloadProcessing(): Promise<void> {
   runtime.drainRequested = true;
   clearTimeout(runtime.recoveryTimer);
   runtime.recoveryTimer = undefined;
+  clearTimeout(runtime.retryTimer);
+  runtime.retryTimer = undefined;
   await runtime.processingPromise;
 }
 
@@ -291,6 +336,8 @@ export async function shutdownDownloadProcessing(): Promise<void> {
   runtime.shuttingDown = true;
   clearTimeout(runtime.recoveryTimer);
   runtime.recoveryTimer = undefined;
+  clearTimeout(runtime.retryTimer);
+  runtime.retryTimer = undefined;
   runtime.activeLease?.abort();
   await runtime.processingPromise;
 }

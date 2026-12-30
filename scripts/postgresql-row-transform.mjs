@@ -25,6 +25,8 @@ export function convertRow(model, row) {
     row = {
       priority: 0n,
       queueOrder: 0n,
+      retryCount: 0n,
+      nextRetryAt: null,
       mediaExpectations: null,
       mediaValidation: null,
       ...row,

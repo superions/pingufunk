@@ -1,10 +1,12 @@
 import * as fs from "fs/promises";
 import type { TransferFailure } from "@/lib/download-failure";
 
-interface ResumeValidator {
+export interface ResumeValidator {
   etag: string | null;
   lastModified: string | null;
   totalLength: number | null;
+  /** Set on verified completed stream halves (e.g. YouTube `.video`) so retries skip finished halves. */
+  completed?: boolean;
 }
 
 export async function writeResumeSidecar(
@@ -28,10 +30,69 @@ export async function readResumeSidecar(sidecarPath: string): Promise<ResumeVali
         typeof parsed.totalLength === "number" && Number.isSafeInteger(parsed.totalLength)
           ? parsed.totalLength
           : null,
+      ...(typeof parsed.completed === "boolean" ? { completed: parsed.completed } : {}),
     };
   } catch {
     return null;
   }
+}
+
+export type ExistingPartialInspection =
+  | { kind: "fresh" }
+  | { kind: "clean-stale" }
+  | { kind: "already-complete"; totalLength: number }
+  | { kind: "resume"; offset: number; validator: ResumeValidator };
+
+/**
+ * Inspect an existing staging file + `.resume.json` sidecar before starting a cross-restart
+ * or cross-retry transfer. Refuses symlinks fail-closed and rejects invalid/stale partials.
+ */
+export async function inspectExistingPartialFile(params: {
+  destPath: string;
+  sidecarPath: string;
+  maxBytes: number;
+  chunkSize?: number;
+}): Promise<ExistingPartialInspection> {
+  let stat;
+  try {
+    stat = await fs.lstat(params.destPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { kind: "fresh" };
+    }
+    throw error;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    throw new Error("Refusing to resume non-regular or symlinked staging file");
+  }
+  if (stat.size <= 0) {
+    return { kind: "clean-stale" };
+  }
+  const sidecar = await readResumeSidecar(params.sidecarPath);
+  if (
+    !sidecar ||
+    sidecar.totalLength === null ||
+    sidecar.totalLength <= 0 ||
+    sidecar.totalLength > params.maxBytes ||
+    stat.size > sidecar.totalLength
+  ) {
+    return { kind: "clean-stale" };
+  }
+  if (stat.size === sidecar.totalLength && sidecar.completed === true) {
+    return { kind: "already-complete", totalLength: sidecar.totalLength };
+  }
+  if (stat.size >= sidecar.totalLength) {
+    return { kind: "clean-stale" };
+  }
+  if (params.chunkSize) {
+    return { kind: "resume", offset: stat.size, validator: sidecar };
+  }
+  const hasStrongValidator =
+    (sidecar.etag !== null && !sidecar.etag.startsWith("W/")) || sidecar.lastModified !== null;
+  if (!hasStrongValidator) {
+    return { kind: "clean-stale" };
+  }
+  return { kind: "resume", offset: stat.size, validator: sidecar };
 }
 
 export function parseContentLengthHeader(response: Response): {
@@ -120,6 +181,11 @@ export function validateChunkedRangeResponse(p: {
   | { ok: true; total: number; nextEntityTag: string | null }
   | { ok: false; reason: TransferFailure["reason"] } {
   const range = parseContentRange(p.contentRangeHeader);
+  const etagMismatch =
+    p.offset > 0 &&
+    p.entityTag !== null &&
+    p.responseEtag !== null &&
+    p.entityTag !== p.responseEtag;
   if (
     p.status !== 206 ||
     !p.reliableLength ||
@@ -130,7 +196,7 @@ export function validateChunkedRangeResponse(p: {
     range.end < range.start ||
     p.contentLength !== range.end - range.start + 1 ||
     (p.expectedBytes !== null && p.expectedBytes !== range.total) ||
-    (p.offset > 0 && p.entityTag !== p.responseEtag)
+    etagMismatch
   ) {
     return { ok: false, reason: "invalid_range" };
   }
@@ -138,7 +204,7 @@ export function validateChunkedRangeResponse(p: {
   return {
     ok: true,
     total: range.total,
-    nextEntityTag: p.offset === 0 ? p.responseEtag : p.entityTag,
+    nextEntityTag: p.offset === 0 ? p.responseEtag : (p.entityTag ?? p.responseEtag),
   };
 }
 

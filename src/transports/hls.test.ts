@@ -6,7 +6,9 @@ const {
   assertNewOutputPathMock,
   assertSafePublicDownloadTargetMock,
   isOriginalAudioEnabledMock,
+  getSettingMock,
   getHlsSlotLimitKbpsMock,
+  registerActiveTransferSlotMock,
   resolveSourceStreamMock,
   downloadHlsStreamMock,
 } = vi.hoisted(() => ({
@@ -23,7 +25,12 @@ const {
     }
   }),
   isOriginalAudioEnabledMock: vi.fn(async () => true),
+  getSettingMock: vi.fn(async () => null),
   getHlsSlotLimitKbpsMock: vi.fn(async () => 0),
+  registerActiveTransferSlotMock: vi.fn(() => ({
+    setReservedBytesPerSec: vi.fn(),
+    release: vi.fn(),
+  })),
   resolveSourceStreamMock: vi.fn(),
   downloadHlsStreamMock: vi.fn(),
 }));
@@ -42,10 +49,12 @@ vi.mock("@/lib/ip-safety", async (importOriginal) => {
 
 vi.mock("@/lib/settings", () => ({
   isOriginalAudioEnabled: isOriginalAudioEnabledMock,
+  getSetting: getSettingMock,
 }));
 
 vi.mock("@/lib/bandwidth-pacer", () => ({
   getHlsSlotLimitKbps: getHlsSlotLimitKbpsMock,
+  registerActiveTransferSlot: registerActiveTransferSlotMock,
 }));
 
 vi.mock("@/sources/registry", () => ({
@@ -172,10 +181,26 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       { url: "https://cdn.arte.tv/de.m3u8", language: "de" },
       { url: "https://cdn.arte.tv/fr.m3u8", language: "fra", title: "Français" },
       undefined,
-      0
+      0,
+      undefined,
+      expect.objectContaining({
+        muxedSingleStream: false,
+        resolveLimitRateKbps: expect.any(Function),
+      })
     );
 
-    // Known safe failure passes through
+    // Known safe failure (including 4-hour wall-clock timeout from R4.3) passes through verbatim.
+    downloadHlsStreamMock.mockResolvedValueOnce({
+      success: false,
+      error: "yt-dlp exceeded maximum 4-hour transfer duration",
+    });
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.arte.tv/entry.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow(new SourceDownloadError("yt-dlp exceeded maximum 4-hour transfer duration"));
+
     downloadHlsStreamMock.mockResolvedValueOnce({
       success: false,
       error: "yt-dlp exited with code 1",
@@ -311,5 +336,61 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
     await expect(
       validateHlsPlaylistTargets(["https://cdn.example.org/redirect.m3u8"])
     ).rejects.toThrow("Blocked download target");
+  });
+
+  it("detects muxed single-stream HLS playlists and applies LanguagePolicy when selecting fallback master audio (R4.3)", async () => {
+    // 1. Muxed master playlist (no separate AUDIO URIs, e.g. SRF) sets muxedSingleStream: true.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\nhttps://srf-vod.akamaized.net/muxed-720.m3u8\n`,
+            { status: 200 }
+          )
+      )
+    );
+    resolveSourceStreamMock.mockResolvedValueOnce({
+      videoUrl: "https://srf-vod.akamaized.net/master.m3u8",
+      language: "de",
+    });
+    await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "srgssr:urn:srf:video:12345678-1234-1234-1234-123456789abc" },
+      makeContext("mkv")
+    );
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[6]).toBeUndefined();
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[11]).toMatchObject({
+      muxedSingleStream: true,
+    });
+
+    // 2. Master playlist with AD default track + standard German track selects German non-AD under default policy.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            [
+              "#EXTM3U",
+              '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a1",NAME="Audiodeskription",LANGUAGE="de",DEFAULT=YES,CHARACTERISTICS="public.accessibility.describes-video",URI="https://cdn.example.org/ad.m3u8"',
+              '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a1",NAME="Deutsch",LANGUAGE="de",DEFAULT=NO,AUTOSELECT=YES,URI="https://cdn.example.org/de.m3u8"',
+              '#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,AUDIO="a1"',
+              "https://cdn.example.org/video.m3u8",
+            ].join("\n"),
+            { status: 200 }
+          )
+      )
+    );
+    resolveSourceStreamMock.mockResolvedValueOnce(null);
+    await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "https://cdn.example.org/master.m3u8" },
+      makeContext("mkv")
+    );
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[6]).toEqual({
+      url: "https://cdn.example.org/de.m3u8",
+      language: "de",
+    });
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[11]).toMatchObject({
+      muxedSingleStream: false,
+    });
   });
 });

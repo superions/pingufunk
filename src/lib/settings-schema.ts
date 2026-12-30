@@ -80,6 +80,8 @@ export const SETTING_DEFINITIONS = {
   "download.failedRetentionDays": integer(0, 0, 365, "days"),
   "download.historyMaxEntries": integer(0, 0, 10000, undefined),
   "download.autoCleanOrphans": bool(false),
+  "download.autoRetryMaxAttempts": integer(2, 0, 5, undefined),
+  "download.resumeAcrossRestarts": bool(true),
   "download.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
   "download.schedule.enabled": bool(false),
   "download.schedule.startTime": { kind: "time-hhmm", defaultValue: "07:00" },

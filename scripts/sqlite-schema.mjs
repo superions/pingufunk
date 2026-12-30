@@ -65,6 +65,7 @@ export function validateSourceLedger(db, variant) {
     runtimeIndexes: 11,
     tvdbEpisodeAbsoluteNumber: 12,
     arrCutoffTags: 13,
+    rulesetPowerFeatures: 14,
     current: known.length,
   }[variant];
   const expected = known.slice(0, prefixLength);
@@ -163,6 +164,7 @@ export function knownShapes() {
       runtimeIndexes: applyPrefix(11),
       tvdbEpisodeAbsoluteNumber: applyPrefix(12),
       arrCutoffTags: applyPrefix(13),
+      rulesetPowerFeatures: applyPrefix(14),
       current: applyPrefix(known.length),
     };
   } finally {
