@@ -449,3 +449,84 @@ async function buildShowFromDetails(
 
   return tvdbData;
 }
+
+const tmdbFindTvResultsSchema = z.object({
+  tv_results: z
+    .array(z.object({ id: z.number().int().positive() }))
+    .max(50)
+    .optional(),
+});
+
+const tmdbExternalIdsSchema = z.object({
+  tvdb_id: z.number().int().positive().nullable().optional(),
+});
+
+/**
+ * Resolve a TVDB series ID from external Newznab IDs (`tmdbId`, `imdbId`, `tvRageId`) via TMDB v3
+ * without requiring a configured Sonarr instance.
+ */
+export async function findTvdbIdByExternalId(
+  input: {
+    imdbId?: string | null;
+    tmdbId?: number | null;
+    tvRageId?: number | null;
+  },
+  budget?: RequestBudgetLike
+): Promise<number | null> {
+  const apiKey = await getApiKey();
+  if (!apiKey) return null;
+
+  const headers = getAuthHeaders(apiKey);
+  const deadline = budget?.deadlineAt ?? Date.now() + 15_000;
+  let tmdbSeriesId =
+    input.tmdbId && Number.isSafeInteger(input.tmdbId) && input.tmdbId > 0 ? input.tmdbId : null;
+
+  const lookupTmdbBySource = async (externalId: string, source: "imdb_id" | "tvrage_id") => {
+    const response = await fetchWithRetry(
+      getApiUrl(`/find/${encodeURIComponent(externalId)}?external_source=${source}`),
+      { headers },
+      { requestBudget: budget }
+    );
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const payload = tmdbFindTvResultsSchema.parse(
+      await readBoundedProviderJson(response, deadline, 512 * 1024)
+    );
+    return payload.tv_results?.[0]?.id ?? null;
+  };
+
+  try {
+    if (tmdbSeriesId === null && input.imdbId) {
+      const normalized = /^tt\d+$/i.test(input.imdbId.trim())
+        ? input.imdbId.trim().toLowerCase()
+        : /^\d+$/.test(input.imdbId.trim())
+          ? `tt${input.imdbId.trim()}`
+          : null;
+      if (normalized) tmdbSeriesId = await lookupTmdbBySource(normalized, "imdb_id");
+    }
+    if (tmdbSeriesId === null && input.tvRageId && input.tvRageId > 0) {
+      tmdbSeriesId = await lookupTmdbBySource(String(input.tvRageId), "tvrage_id");
+    }
+    if (tmdbSeriesId === null) return null;
+
+    const extResponse = await fetchWithRetry(
+      getApiUrl(`/tv/${tmdbSeriesId}/external_ids`),
+      { headers },
+      { requestBudget: budget }
+    );
+    if (!extResponse.ok) {
+      void extResponse.body?.cancel().catch(() => {});
+      return null;
+    }
+    const externalIds = tmdbExternalIdsSchema.parse(
+      await readBoundedProviderJson(extResponse, deadline, 64 * 1024)
+    );
+    return externalIds.tvdb_id ?? null;
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
+    logger.warn("TMDB", "External TV ID resolution failed", describeError(error));
+    return null;
+  }
+}

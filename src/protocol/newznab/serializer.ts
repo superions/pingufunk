@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { PRODUCT_NAME } from "@/lib/brand";
 import {
   appendIndexerApiKey,
+  getIndexerBaseUrl,
   getReleaseSigningKeyFromContext,
   indexerDownloadUrl,
 } from "@/lib/indexer-url";
@@ -12,6 +13,7 @@ import {
   renderCapabilitiesXml,
 } from "@/lib/newznab-taxonomy";
 import { buildXmlDocument, escapeXml } from "@/lib/xml";
+import { resolveItemMediaCodecs } from "@/matching/release-title";
 import type { ApiResultItem, NewznabRss, NewznabItem, NewznabAttribute } from "@/types";
 import { encodeReleaseToken, ReleaseTokenError, type NzbRelease } from "@/protocol/nzb-release";
 
@@ -148,12 +150,12 @@ export function buildCommonAttributes(options: {
     attrs.push({ name: "resolution", value: options.quality });
     const isYoutube =
       options.item.sourceProviderId === "youtube" || options.item.sourceRef !== undefined;
-    if (options.item.sourceRef && "selection" in options.item.sourceRef) {
-      attrs.push({ name: "video", value: options.item.sourceRef.selection.vcodec ?? "h264" });
-      attrs.push({ name: "audio", value: options.item.sourceRef.selection.acodec ?? "aac" });
-    } else if (!isYoutube) {
-      attrs.push({ name: "video", value: "h264" });
-      attrs.push({ name: "audio", value: "aac" });
+    const { videoCodec, audioCodec } = resolveItemMediaCodecs(options.item);
+    if (videoCodec || !isYoutube) {
+      attrs.push({ name: "video", value: videoCodec ?? "h264" });
+    }
+    if (audioCodec || !isYoutube) {
+      attrs.push({ name: "audio", value: audioCodec ?? "aac" });
     }
   }
   const language = languageNewznabName(options.item.audioLanguage);
@@ -298,5 +300,6 @@ export function convertItemsToRss(
 /** Build a single-item Newznab RSS document for `t=details&id=<token>`. */
 
 export function getCapabilitiesXml(): string {
-  return renderCapabilitiesXml();
+  const baseUrl = getIndexerBaseUrl()?.replace(/\/+$/, "") ?? "";
+  return renderCapabilitiesXml(baseUrl ? { url: baseUrl } : undefined);
 }

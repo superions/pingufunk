@@ -322,6 +322,11 @@ export async function fetchSearchResultsByString(
   }
   await ensureRulesetsLoaded(budget);
   const quality = await getQualityPreference();
+  const snapshotKey = `${cacheContextEpoch()}:str:${getRulesetContext()}:${tvSearchContextKey(context)}:${quality}`;
+  const cachedItems = getTvSearchSnapshot(snapshotKey, offset);
+  if (cachedItems) {
+    return convertItemsToRss(cachedItems, limit, offset, categoryIds);
+  }
 
   let results = await queryTvSearchCandidates(context, budget);
   if (results === null) {
@@ -369,6 +374,7 @@ export async function fetchSearchResultsByString(
       : [];
 
   const allItems = dedupeNewznabItems([...newznabItems, ...genericItems, ...unknownCandidates]);
+  storeTvSearchSnapshot(snapshotKey, allItems);
   const response = convertItemsToRss(allItems, limit, offset, categoryIds);
 
   return response;

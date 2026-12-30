@@ -7,6 +7,21 @@ import { isSafeDownloadUrl } from "@/lib/ip-safety";
 import { JobSpecError, parseJobSpec, serializeJobSpec, type JobSpec } from "@/lib/job-spec";
 import { decodeXmlEntities, escapeXml } from "@/lib/xml";
 
+/** Optional Newznab `t=details` metadata preserved compactly in signed v2 release tokens. */
+export interface NzbReleaseDetails {
+  guid?: string;
+  pubDate?: string;
+  comments?: string;
+  tvdbId?: number;
+  tmdbId?: number;
+  imdbId?: string;
+  season?: string;
+  episode?: string;
+  resolution?: string;
+  video?: string;
+  audio?: string;
+}
+
 /** Release identity shared by Newznab producers, NZB parsing, and the queue. */
 export interface NzbRelease {
   title: string;
@@ -19,6 +34,8 @@ export interface NzbRelease {
   language?: string;
   /** Optional positive release byte size preserved in compact `t=get`/`t=details` tokens. */
   sizeBytes?: number;
+  /** Optional Newznab `t=details` metadata (dropped automatically if a token nears 2048 chars). */
+  details?: NzbReleaseDetails;
 }
 
 const EXPECTATIONS_META_TYPE = "pingufunk-media-expectations";
@@ -162,6 +179,21 @@ function buildTokenPayload(
   if (includeOptionalMetadata) {
     if (release.category) payload.c = release.category;
     if (release.language) payload.l = release.language;
+    if (release.details) {
+      const d: Record<string, unknown> = {};
+      if (release.details.guid) d.g = release.details.guid;
+      if (release.details.pubDate) d.p = release.details.pubDate;
+      if (release.details.comments) d.cm = release.details.comments;
+      if (release.details.tvdbId) d.tv = release.details.tvdbId;
+      if (release.details.tmdbId) d.tm = release.details.tmdbId;
+      if (release.details.imdbId) d.im = release.details.imdbId;
+      if (release.details.season) d.se = release.details.season;
+      if (release.details.episode) d.ep = release.details.episode;
+      if (release.details.resolution) d.r = release.details.resolution;
+      if (release.details.video) d.v = release.details.video;
+      if (release.details.audio) d.a = release.details.audio;
+      if (Object.keys(d).length > 0) payload.d = d;
+    }
   }
   if (
     typeof release.sizeBytes === "number" &&
@@ -195,7 +227,7 @@ export function encodeReleaseToken(release: NzbRelease, signingKey: Buffer | str
     return fullToken;
   }
 
-  if (release.category || release.language) {
+  if (release.category || release.language || release.details) {
     const trimmedToken = encodeWithMetadata(false);
     if (trimmedToken.length <= MAX_RELEASE_TOKEN_LENGTH) {
       return trimmedToken;
@@ -294,6 +326,33 @@ export function decodeReleaseToken(token: string, signingKey: Buffer | string): 
       ? record.sz
       : undefined;
 
+  let details: NzbReleaseDetails | undefined;
+  if (record.d && typeof record.d === "object" && !Array.isArray(record.d)) {
+    const rawDetails = record.d as Record<string, unknown>;
+    const cleanStr = (val: unknown, maxLen: number): string | undefined =>
+      typeof val === "string" && val.trim() && val.length <= maxLen && isCleanControlFree(val)
+        ? val.trim()
+        : undefined;
+    const cleanPosInt = (val: unknown): number | undefined =>
+      typeof val === "number" && Number.isSafeInteger(val) && val > 0 ? val : undefined;
+    const commentsRaw = cleanStr(rawDetails.cm, 512);
+    const comments = commentsRaw && /^https?:\/\//i.test(commentsRaw) ? commentsRaw : undefined;
+    const parsedDetails: NzbReleaseDetails = {
+      ...(cleanStr(rawDetails.g, 256) ? { guid: cleanStr(rawDetails.g, 256) } : {}),
+      ...(cleanStr(rawDetails.p, 64) ? { pubDate: cleanStr(rawDetails.p, 64) } : {}),
+      ...(comments ? { comments } : {}),
+      ...(cleanPosInt(rawDetails.tv) ? { tvdbId: cleanPosInt(rawDetails.tv) } : {}),
+      ...(cleanPosInt(rawDetails.tm) ? { tmdbId: cleanPosInt(rawDetails.tm) } : {}),
+      ...(cleanStr(rawDetails.im, 16) ? { imdbId: cleanStr(rawDetails.im, 16) } : {}),
+      ...(cleanStr(rawDetails.se, 16) ? { season: cleanStr(rawDetails.se, 16) } : {}),
+      ...(cleanStr(rawDetails.ep, 16) ? { episode: cleanStr(rawDetails.ep, 16) } : {}),
+      ...(cleanStr(rawDetails.r, 16) ? { resolution: cleanStr(rawDetails.r, 16) } : {}),
+      ...(cleanStr(rawDetails.v, 16) ? { video: cleanStr(rawDetails.v, 16) } : {}),
+      ...(cleanStr(rawDetails.a, 16) ? { audio: cleanStr(rawDetails.a, 16) } : {}),
+    };
+    if (Object.keys(parsedDetails).length > 0) details = parsedDetails;
+  }
+
   return {
     title,
     url,
@@ -301,6 +360,7 @@ export function decodeReleaseToken(token: string, signingKey: Buffer | string): 
     ...(category ? { category } : {}),
     ...(language ? { language } : {}),
     ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+    ...(details ? { details } : {}),
   };
 }
 

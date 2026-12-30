@@ -379,7 +379,10 @@ export function explainSeries(
     return buildExplainCandidate(item, enrichmentSummary, edition, true, policyReason, {
       matching: { matched: true, detail: matchDetail, matchedEpisode: epCode },
       verdict: "matched",
-      releaseTitle: previewReleaseTitle(show.germanName ?? show.name, epCode, item, edition),
+      releaseTitle: previewReleaseTitle(
+        { kind: "episode", match: best },
+        { includeOriginalAudio: options.languagePolicy.includeOriginalAudio }
+      ),
       rejectionStage: null,
       rejectionReason: null,
     });

@@ -231,7 +231,10 @@ async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabI
   const items = await assembleRecentMovieReleases(matches, budget, quality);
   if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
     throw new Error("Search provider unavailable");
-  return items;
+  return dedupeNewznabItems(items).sort(
+    (a, b) =>
+      Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
+  );
 }
 
 /**
@@ -263,10 +266,13 @@ export async function fetchMixedSearchForRssSync(
 ): Promise<string> {
   const cached = getRssSnapshot("mixed", offset);
   if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
-  const budget = new HttpRequestBudget();
+  // Give TV and Movie RSS isolated request budgets so heavy Sonarr/ARTE activity
+  // cannot starve movie RSS attempts (or vice versa) inside a mixed-category poll.
+  const tvBudget = new HttpRequestBudget();
+  const movieBudget = new HttpRequestBudget();
   const [tvResult, movieResult] = await Promise.allSettled([
-    computeTvRssItems(budget),
-    computeMovieRssItems(budget),
+    computeTvRssItems(tvBudget),
+    computeMovieRssItems(movieBudget),
   ]);
   if (tvResult.status === "rejected" && movieResult.status === "rejected") {
     throw tvResult.reason;

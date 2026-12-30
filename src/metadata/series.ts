@@ -6,8 +6,14 @@ import { getCredentialSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
-import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
-import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
+import {
+  findTvdbIdByRemoteId as findTvdbIdViaTvdbRemoteId,
+  getShowInfoByTvdbId as getTvdbShow,
+} from "@/metadata/tvdb";
+import {
+  findTvdbIdByExternalId as findTvdbIdViaTmdb,
+  getShowInfoByTvdbId as getTmdbShow,
+} from "@/metadata/tmdb";
 import { mergeSonarrShow, SonarrUnavailableError, type SonarrShow } from "./sonarr-metadata";
 import {
   findArrSeriesTvdbIdByExternalId,
@@ -315,16 +321,49 @@ async function resolveTvdbIdFromExternalIds(
   if (snapshotTvdbId !== null) return snapshotTvdbId;
 
   const live = getLiveArrMetadataFallback();
-  if (!live) return null;
-  try {
-    return await live.findLiveSeriesTvdbId(input, budget);
-  } catch (error) {
-    if (await hasArrSeriesSnapshot()) {
-      logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
-      return null;
+  if (live) {
+    try {
+      const liveTvdbId = await live.findLiveSeriesTvdbId(input, budget);
+      if (liveTvdbId !== null) return liveTvdbId;
+    } catch (error) {
+      if (await hasArrSeriesSnapshot()) {
+        logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
+      } else {
+        // Still attempt TMDB/TVDB lookup before failing when metadata keys exist.
+        const hasMetadataKeys = Boolean(
+          (await getCredentialSetting("api.tmdb.key"))?.startsWith("eyJ") ||
+          (await getCredentialSetting("api.tvdb.key"))
+        );
+        if (!hasMetadataKeys) throw error;
+      }
     }
-    throw error;
   }
+
+  // Resolve external IDs via TMDB v3 and TVDB v4 even when Sonarr is unconfigured or absent.
+  const tmdbKey = await getCredentialSetting("api.tmdb.key");
+  if (tmdbKey?.startsWith("eyJ") && (input.tmdbId || input.imdbId || input.tvRageId)) {
+    const tmdbResolved = await findTvdbIdViaTmdb(
+      { imdbId: input.imdbId, tmdbId: input.tmdbId, tvRageId: input.tvRageId },
+      budget
+    );
+    if (tmdbResolved !== null) return tmdbResolved;
+  }
+
+  const tvdbKey = await getCredentialSetting("api.tvdb.key");
+  if (tvdbKey) {
+    const candidates = [
+      input.imdbId?.trim(),
+      input.tmdbId ? String(input.tmdbId) : null,
+      input.tvMazeId ? String(input.tvMazeId) : null,
+      input.tvRageId ? String(input.tvRageId) : null,
+    ].filter((val): val is string => Boolean(val));
+    for (const remoteId of candidates) {
+      const tvdbResolved = await findTvdbIdViaTvdbRemoteId(remoteId, budget);
+      if (tvdbResolved !== null) return tvdbResolved;
+    }
+  }
+
+  return null;
 }
 
 /**

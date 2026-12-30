@@ -148,10 +148,8 @@ export async function explainMovie(
         matching: { matched: true, detail: `Film-Match (${matched[0].titleMatch})` },
         verdict: "matched",
         releaseTitle: previewReleaseTitle(
-          movie.germanTitle || movie.title,
-          movieYear ? String(movieYear) : "",
-          item,
-          edition
+          { kind: "movie", movie, item },
+          { includeOriginalAudio: languagePolicy.includeOriginalAudio }
         ),
         rejectionStage: null,
         rejectionReason: null,

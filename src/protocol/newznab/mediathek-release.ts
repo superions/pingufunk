@@ -29,19 +29,23 @@ export function dedupeNewznabItems(items: NewznabItem[]): NewznabItem[] {
   });
 }
 
+async function getEditionOptions(): Promise<{ includeOriginalAudio: boolean }> {
+  const raw = await getSetting("download.includeOriginalAudio").catch(() => null);
+  return { includeOriginalAudio: raw === "true" };
+}
+
 /** Source proof precedes serialization; explicit searches and RSS retain their distinct policy. */
 export async function assembleTvReleases(
   matches: MatchedEpisodeInfo[],
   budget: HttpRequestBudget,
   quality: QualityPreference
 ): Promise<NewznabItem[]> {
-  const enriched = await enrichTvMatches(
-    matches,
-    budget,
-    await getConfiguredLanguagePolicy(),
-    quality
-  );
-  return enriched.flatMap((info) => generateRssItems(info, quality));
+  const [policy, editionOptions] = await Promise.all([
+    getConfiguredLanguagePolicy(),
+    getEditionOptions(),
+  ]);
+  const enriched = await enrichTvMatches(matches, budget, policy, quality);
+  return enriched.flatMap((info) => generateRssItems(info, quality, editionOptions));
 }
 
 export interface RecentMovieMatch {
@@ -66,18 +70,24 @@ export async function assembleRecentMovieReleases(
         item,
         owners.get(source)!.map((entry) => ({ ...entry, match: { ...entry.match, item } }))
       );
-  const selected = selectLanguageVariants(
-    [...editionOwners.keys()],
-    await getConfiguredLanguagePolicy()
-  );
+  const [policy, editionOptions] = await Promise.all([
+    getConfiguredLanguagePolicy(),
+    getEditionOptions(),
+  ]);
+  const selected = selectLanguageVariants([...editionOwners.keys()], policy);
   return dedupeNewznabItems(
     selected.flatMap((item) => {
       const entries = editionOwners.get(item)!;
       const verified = entries.filter(({ match }) => match.identityVerified);
       // Same-title remakes must not inherit whichever inventory entry was first.
       if (new Set(verified.map(({ movie }) => movie.tmdbId)).size !== 1)
-        return generateGenericRssItems(item, quality, "movie");
-      return generateMatchedMovieRssItems(verified[0].match, verified[0].movie, quality);
+        return generateGenericRssItems(item, quality, "movie", editionOptions);
+      return generateMatchedMovieRssItems(
+        verified[0].match,
+        verified[0].movie,
+        quality,
+        editionOptions
+      );
     })
   );
 }
@@ -90,19 +100,20 @@ export async function assembleMovieReleases(
   quality: QualityPreference
 ): Promise<NewznabItem[]> {
   // Generate RSS items using the same rendition setting used for matching.
-  const editions = await enrichSourceAudio(
-    matchResults.map((match) => match.item),
-    budget
-  );
+  const [editions, policy, editionOptions] = await Promise.all([
+    enrichSourceAudio(
+      matchResults.map((match) => match.item),
+      budget
+    ),
+    getConfiguredLanguagePolicy(),
+    getEditionOptions(),
+  ]);
   const matchesByItem = new Map<ApiResultItem, (typeof matchResults)[number]>();
   for (const match of matchResults)
     for (const item of editions.get(match.item)!) matchesByItem.set(item, { ...match, item });
-  const selected = selectLanguageVariants(
-    [...matchesByItem.keys()],
-    await getConfiguredLanguagePolicy()
-  );
+  const selected = selectLanguageVariants([...matchesByItem.keys()], policy);
   return selected.flatMap((item) =>
-    generateMatchedMovieRssItems(matchesByItem.get(item)!, movieData, quality)
+    generateMatchedMovieRssItems(matchesByItem.get(item)!, movieData, quality, editionOptions)
   );
 }
 
@@ -112,10 +123,13 @@ export async function assembleGenericMovieReleases(
   budget: HttpRequestBudget,
   quality: QualityPreference
 ): Promise<NewznabItem[]> {
-  const editions = await enrichSourceAudio(candidates, budget);
-  const selected = selectLanguageVariants(
-    [...editions.values()].flat(),
-    await getConfiguredLanguagePolicy()
+  const [editions, policy, editionOptions] = await Promise.all([
+    enrichSourceAudio(candidates, budget),
+    getConfiguredLanguagePolicy(),
+    getEditionOptions(),
+  ]);
+  const selected = selectLanguageVariants([...editions.values()].flat(), policy);
+  return selected.flatMap((item) =>
+    generateGenericRssItems(item, quality, "movie", editionOptions)
   );
-  return selected.flatMap((item) => generateGenericRssItems(item, quality, "movie"));
 }

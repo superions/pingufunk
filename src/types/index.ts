@@ -6,6 +6,7 @@ import type {
   SourceAudioEvidence,
   SourceAudioTrack,
   SourceAvailability,
+  SourceMediaCodecs,
   SourceSubtitleTrack,
   YoutubeSourceIdentity,
   YoutubeSourceReference,
@@ -90,6 +91,8 @@ export interface ApiResultItem {
   releaseVariantKey?: string;
   /** Server-authored dimensions bound to the exact rendition, never catalogue slot names. */
   sourceVideoDimensions?: Array<{ url: string; width: number; height: number }>;
+  /** Optional codec/channel hints proven by source adapters or MP4/HLS inspection. */
+  sourceMediaCodecs?: SourceMediaCodecs;
   /** Internal source owner only, never accepted from raw catalogue properties. */
   sourceProviderId?: "mediathekview" | "orf" | "srf" | "youtube";
   /** Internal stale Filmliste slot URL rewritten to a canonical live URL during enrichment. */

@@ -4,12 +4,14 @@ import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 
 const mocks = vi.hoisted(() => ({
   queryContent: vi.fn(),
+  queryTvSearchCandidates: vi.fn(),
   getSonarrRssMatches: vi.fn(),
   applyRulesetFilters: vi.fn(),
   ensureRulesetsLoaded: vi.fn(),
   resolveArteCatalogueCandidates: vi.fn(),
   listArrMovieSnapshots: vi.fn(),
   getRadarrMonitoredMovies: vi.fn(),
+  arrMovieToTmdbData: vi.fn((movie: Record<string, unknown>) => movie),
 }));
 
 vi.mock("@/orchestration/content-search", () => ({
@@ -22,9 +24,10 @@ vi.mock("@/orchestration/sonarr-rss", () => ({
 }));
 vi.mock("@/matching/rulesets", () => ({
   ensureRulesetsLoaded: mocks.ensureRulesetsLoaded,
+  getRulesetContext: () => "rss-pagination-test",
 }));
 vi.mock("@/orchestration/tv-search-candidates", () => ({
-  queryTvSearchCandidates: vi.fn(),
+  queryTvSearchCandidates: mocks.queryTvSearchCandidates,
   resolveArteCatalogueCandidates: mocks.resolveArteCatalogueCandidates,
 }));
 vi.mock("@/matching/pipeline", async (importOriginal) => {
@@ -37,7 +40,7 @@ vi.mock("@/matching/pipeline", async (importOriginal) => {
 vi.mock("@/inventory/store", () => ({
   listArrMovieSnapshots: mocks.listArrMovieSnapshots,
   listArrSeriesSnapshots: vi.fn(async () => []),
-  arrMovieToTmdbData: vi.fn(),
+  arrMovieToTmdbData: mocks.arrMovieToTmdbData,
 }));
 vi.mock("@/inventory/radarr-provider", () => ({
   getRadarrMonitoredMovies: mocks.getRadarrMonitoredMovies,
@@ -65,8 +68,12 @@ vi.mock("./mediathek-release", async (importOriginal) => {
 });
 
 import {
+  clearMovieSearchPageSnapshots,
   clearRssPageSnapshots,
+  fetchMixedSearchByQuery,
   fetchMixedSearchForRssSync,
+  fetchMovieSearchByQuery,
+  fetchMovieSearchResults,
   fetchSearchResultsForRssSync,
 } from "./mediathek";
 import { withIndexerApiKey, withIndexerUrl, withReleaseSigningKey } from "@/lib/indexer-url";
@@ -107,9 +114,11 @@ describe("A5.6 RSS snapshot pagination", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearRssPageSnapshots();
+    clearMovieSearchPageSnapshots();
     mocks.ensureRulesetsLoaded.mockResolvedValue(undefined);
     mocks.getSonarrRssMatches.mockResolvedValue([makeEpisode(1), makeEpisode(2), makeEpisode(3)]);
     mocks.queryContent.mockResolvedValue([]);
+    mocks.queryTvSearchCandidates.mockResolvedValue([]);
     mocks.resolveArteCatalogueCandidates.mockImplementation(async (rows: ApiResultItem[]) => rows);
     mocks.applyRulesetFilters.mockResolvedValue({ matchedEpisodes: [], unmatchedItems: [] });
     mocks.listArrMovieSnapshots.mockResolvedValue([]);
@@ -275,5 +284,141 @@ describe("A5.6 RSS snapshot pagination", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("sorts RSS items by contentDates.broadcastAt and gives TV and Movie RSS isolated budgets in mixed RSS (R3.3)", async () => {
+    // 1. broadcastAt controls pubDate & RSS ordering even when filmlisteTimestamp is inverted by a full sync
+    const olderBroadcast = makeEpisode(1);
+    olderBroadcast.item.filmlisteTimestamp = 1_790_000_999;
+    olderBroadcast.item.contentDates = {
+      broadcastAt: 1_710_000_000,
+      catalogueUpdatedAt: 1_790_000_999,
+    };
+    const newerBroadcast = makeEpisode(2);
+    newerBroadcast.item.filmlisteTimestamp = 1_780_000_000;
+    newerBroadcast.item.contentDates = {
+      broadcastAt: 1_720_000_000,
+      catalogueUpdatedAt: 1_780_000_000,
+    };
+    mocks.getSonarrRssMatches.mockResolvedValue([olderBroadcast, newerBroadcast]);
+
+    const sortedXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsForRssSync(10, 0)
+    );
+    expect(sortedXml.indexOf("Folge.2")).toBeLessThan(sortedXml.indexOf("Folge.1"));
+    expect(sortedXml).toContain(new Date(1_720_000_000 * 1000).toUTCString());
+
+    // 2. Mixed RSS passes distinct HttpRequestBudget instances to TV and Movie sub-tasks
+    clearRssPageSnapshots();
+    const observedBudgets: unknown[] = [];
+    mocks.getRadarrMonitoredMovies.mockResolvedValue([
+      {
+        tmdbId: 500,
+        title: "Alpenfilm",
+        germanTitle: "Alpenfilm",
+        year: 2024,
+        runtime: 90,
+        aliases: [],
+      },
+    ]);
+    mocks.queryContent.mockImplementation(async (_q, _limit, opts) => {
+      observedBudgets.push(opts?.requestBudget);
+      return [];
+    });
+
+    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMixedSearchForRssSync(10, 0, ["2000", "5000"])
+    );
+    expect(observedBudgets).toHaveLength(2);
+    expect(observedBudgets[0]).toBeDefined();
+    expect(observedBudgets[1]).toBeDefined();
+    expect(observedBudgets[0]).not.toBe(observedBudgets[1]);
+  });
+
+  it("caches offset > 0 pages for movie ID search, movie text search, and mixed text search and invalidates on clearMovieSearchPageSnapshots() (R3.3)", async () => {
+    const movieItems: ApiResultItem[] = [1, 2, 3].map((num) => ({
+      channel: "ARTE",
+      topic: "Spielfilm",
+      title: `Alpenfilm Teil ${num}`,
+      description: "",
+      filmlisteTimestamp: 1_700_000_000 + num * 60,
+      duration: 5400,
+      size: 1_200_000_000,
+      url_website: `https://example.org/movie/${num}`,
+      url_video: `https://example.org/movie/${num}.mp4?quality=720p`,
+      url_video_low: "",
+      url_video_hd: "",
+      audioLanguage: "deu",
+    }));
+
+    // 1. fetchMovieSearchByQuery pagination snapshot
+    mocks.queryContent.mockResolvedValue(movieItems);
+    const qPage0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMovieSearchByQuery("Alpenfilm 2024", 2, 0)
+    );
+    expect(qPage0).toContain('offset="0" total="3"');
+    const qCalls = mocks.queryContent.mock.calls.length;
+    const qPage1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMovieSearchByQuery("Alpenfilm 2024", 2, 2)
+    );
+    expect(qPage1).toContain('offset="2" total="3"');
+    expect(mocks.queryContent).toHaveBeenCalledTimes(qCalls);
+
+    clearMovieSearchPageSnapshots();
+    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMovieSearchByQuery("Alpenfilm 2024", 2, 2)
+    );
+    expect(mocks.queryContent.mock.calls.length).toBeGreaterThan(qCalls);
+
+    // 2. fetchMovieSearchResults pagination snapshot
+    clearMovieSearchPageSnapshots();
+    mocks.queryContent.mockClear();
+    mocks.queryContent.mockResolvedValue([
+      {
+        ...movieItems[0],
+        title: "Alpenfilm (2024)",
+        url_video: "https://example.org/movie/a.mp4?quality=720p",
+      },
+      {
+        ...movieItems[1],
+        title: "Alpenfilm (2024)",
+        url_video: "https://example.org/movie/b.mp4?quality=720p",
+      },
+    ]);
+    const tmdbMovie = {
+      tmdbId: 900,
+      imdbId: null,
+      title: "Alpenfilm",
+      germanTitle: "Alpenfilm",
+      releaseDate: "2024-05-01",
+      runtime: 90,
+      aliases: [],
+    };
+    const idPage0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMovieSearchResults(tmdbMovie, 1, 0)
+    );
+    expect(idPage0).toContain('offset="0"');
+    const idCalls = mocks.queryContent.mock.calls.length;
+    await withReleaseSigningKey(TEST_SIGNING_KEY, () => fetchMovieSearchResults(tmdbMovie, 1, 1));
+    expect(mocks.queryContent).toHaveBeenCalledTimes(idCalls);
+
+    // 3. fetchMixedSearchByQuery pagination snapshot
+    clearMovieSearchPageSnapshots();
+    mocks.queryContent.mockClear();
+    mocks.queryTvSearchCandidates.mockClear();
+    mocks.queryTvSearchCandidates.mockResolvedValue([]);
+    mocks.queryContent.mockResolvedValue(movieItems);
+    const mixedPage0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMixedSearchByQuery("Alpenfilm", 2, 0, ["2000", "5000"])
+    );
+    expect(mixedPage0).toContain('offset="0" total="3"');
+    const mixedQueryCalls = mocks.queryContent.mock.calls.length;
+    const mixedTvCalls = mocks.queryTvSearchCandidates.mock.calls.length;
+    const mixedPage1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchMixedSearchByQuery("Alpenfilm", 2, 2, ["2000", "5000"])
+    );
+    expect(mixedPage1).toContain('offset="2" total="3"');
+    expect(mocks.queryContent).toHaveBeenCalledTimes(mixedQueryCalls);
+    expect(mocks.queryTvSearchCandidates).toHaveBeenCalledTimes(mixedTvCalls);
   });
 });

@@ -595,7 +595,7 @@ describe("Newznab indexer validation", () => {
     );
     expect(await response.text()).toBe(EMPTY_RSS);
   });
-  it("routes the Radarr sync request to the movie Recent owner", async () => {
+  it("routes the Radarr sync request to the movie Recent owner and emits a movie validation item on empty page 0", async () => {
     const response = await GET(
       new NextRequest(
         "http://localhost/api/newznab/api?t=search&extended=1&cat=2040,2030,2000&apikey=test&limit=100&offset=0"
@@ -605,7 +605,11 @@ describe("Newznab indexer validation", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/xml");
-    expect(body).toContain('total="0"');
+    expect(body).toContain('total="1"');
+    expect(body).toContain("Pingufunk.Validation.2026.1080p.WEB.h264-TEST");
+    expect(body).toContain("Movies &gt; HD");
+    expect(body).toContain('name="category" value="2000"');
+    expect(body).toContain('name="category" value="2040"');
     expect(body).not.toContain('name="category" value="5000"');
     expect(mediathekMocks.fetchMovieSearchForRssSync).toHaveBeenCalledWith(
       100,
@@ -664,20 +668,165 @@ describe("Newznab indexer validation", () => {
     expect(mediathekMocks.fetchSearchResultsByString).not.toHaveBeenCalled();
   });
 
-  it("returns a genuinely empty film RSS feed rather than inventing a validation release", async () => {
-    const response = await GET(
+  it("emits a movie validation release on empty t=movie RSS at offset=0 and stays empty at offset>0 (R3.3)", async () => {
+    const page0 = await GET(
       new NextRequest("http://localhost/api/newznab/api?t=movie&limit=100&offset=0")
     );
-    const body = await response.text();
+    const page0Body = await page0.text();
 
-    expect(body).toContain('total="0"');
-    expect(body).not.toContain("<item>");
+    expect(page0.status).toBe(200);
+    expect(page0Body).toContain('total="1"');
+    expect(page0Body).toContain("Pingufunk.Validation.2026.1080p.WEB.h264-TEST");
+    expect(page0Body).toContain("pingufunk-validation-movie");
+    expect(page0Body).toContain("Movies &gt; HD");
+    expect(page0Body).toContain('name="category" value="2000"');
+    expect(page0Body).toContain('name="category" value="2040"');
+    expect(page0Body).not.toContain('name="category" value="5000"');
+    expect(extractRssReleaseTitles(page0Body)).toEqual([]);
     expect(mediathekMocks.fetchMovieSearchForRssSync).toHaveBeenCalledWith(
       100,
       0,
       expect.anything(),
       []
     );
+
+    const page1 = await GET(
+      new NextRequest("http://localhost/api/newznab/api?t=movie&limit=100&offset=100")
+    );
+    const page1Body = await page1.text();
+    expect(page1Body).toContain('total="0"');
+    expect(page1Body).not.toContain("<item>");
+  });
+
+  it("fast-paths t=movie&cat=5000 to empty XML, populates <server url>, accepts rageid=, and serves rich t=details (R3.3)", async () => {
+    // 1. Domain mismatch fast-path: t=movie restricted to TV category 5000 never calls orchestrators
+    const wrongDomain = await GET(
+      new NextRequest("http://localhost/api/newznab?t=movie&cat=5000&q=Tatort")
+    );
+    expect(wrongDomain.status).toBe(200);
+    expect(await wrongDomain.text()).toContain('total="0"');
+    expect(mediathekMocks.fetchMovieSearchByQuery).not.toHaveBeenCalled();
+    expect(mediathekMocks.fetchSearchResultsByString).not.toHaveBeenCalled();
+
+    // 2. <caps> populates <server url="..."/> and omits unproduced categories & dead genre param
+    const capsResp = await GET(
+      new NextRequest("https://indexer.example.invalid/api/newznab?t=caps")
+    );
+    const capsXml = await capsResp.text();
+    expect(capsXml).toContain('url="https://indexer.example.invalid"');
+    expect(capsXml).toContain('supportedParams="q,imdbid,tmdbid,year"');
+    expect(capsXml).not.toContain("genre");
+    expect(capsXml).not.toContain('id="6000"');
+
+    // 3. rageid= alias resolves tvRageId; conflicting rid + rageid returns <error code="201"/>
+    showMocks.resolveSeries.mockResolvedValueOnce({
+      id: 77777,
+      name: "Daily Show",
+      germanName: "Tagesmagazin",
+      aliases: [],
+      episodes: [],
+    });
+    mediathekMocks.fetchSearchResultsById.mockResolvedValueOnce(EMPTY_RSS);
+    const rageResp = await GET(
+      new NextRequest("http://localhost/api/newznab?t=tvsearch&rageid=4321&season=1&ep=2")
+    );
+    expect(rageResp.status).toBe(200);
+    expect(showMocks.resolveSeries).toHaveBeenCalledWith(
+      expect.objectContaining({ tvRageId: 4321 }),
+      expect.anything()
+    );
+
+    const conflictResp = await GET(
+      new NextRequest("http://localhost/api/newznab?t=tvsearch&rid=100&rageid=200")
+    );
+    expect(conflictResp.status).toBe(200);
+    expect(await conflictResp.text()).toContain('<error code="201"');
+
+    // 4. Rich t=details preserves broadcastAt pubDate, real guid, comments, codecs & IDs + topic dedupe
+    const signingKey = await getReleaseSigningKey();
+    const broadcastAt = 1_710_000_000;
+    const expectedPubDate = new Date(broadcastAt * 1000).toUTCString();
+    const item: ApiResultItem = {
+      channel: "ARTE",
+      topic: "Tatort",
+      title: "Tatort - Der Fall",
+      description: "",
+      filmlisteTimestamp: 1_790_000_000,
+      contentDates: { broadcastAt, catalogueUpdatedAt: 1_790_000_000 },
+      duration: 5400,
+      size: 1_800_000_000,
+      url_website: "https://www.arte.tv/de/videos/tatort-der-fall",
+      url_video: "https://cdn.example.invalid/tatort.mp4",
+      url_video_hd: "https://cdn.example.invalid/tatort-1080.mp4",
+      url_video_low: "",
+      audioLanguage: "deu",
+      sourceAudioTracks: [
+        { language: "deu", kind: "standard", url: "https://cdn.example.invalid/tatort-1080.mp4" },
+        {
+          language: "fra",
+          kind: "original",
+          url: "https://cdn.example.invalid/tatort-ov.mp4",
+        },
+      ],
+      sourceMediaCodecs: { videoCodec: "hevc", audioCodec: "eac3", audioChannels: "5.1" },
+      sourceVideoDimensions: [
+        { url: "https://cdn.example.invalid/tatort-1080.mp4", width: 1920, height: 1080 },
+      ],
+    };
+
+    const generic = generateGenericRssItems(item, "1080p", "tv", { includeOriginalAudio: true });
+    expect(generic).toHaveLength(1);
+    expect(generic[0].title).toBe("Tatort.-.Der.Fall.GERMAN.DL.1080p.WEB.DDP5.1.HEVC-MEDiATHEK");
+    expect(generic[0].pubDate).toBe(expectedPubDate);
+
+    const matched = generateRssItems(
+      {
+        tvdbId: 83214,
+        tmdbId: 4000,
+        imdbId: "tt0806910",
+        showName: "Tatort",
+        matchedTitle: "Tatort",
+        episode: {
+          name: "Der Fall",
+          seasonNumber: 2024,
+          episodeNumber: 5,
+          aired: new Date("2024-03-09T20:15:00Z"),
+          runtime: 90,
+        },
+        item,
+      },
+      "1080p",
+      { includeOriginalAudio: true }
+    );
+    expect(matched).toHaveLength(2);
+    expect(matched[0].title).toBe(
+      "Tatort.S2024E05.Der.Fall.GERMAN.DL.1080p.WEB.DDP5.1.HEVC-MEDiATHEK"
+    );
+    expect(matched[0].pubDate).toBe(expectedPubDate);
+    expect(matched[0].attributes).toContainEqual({ name: "video", value: "hevc" });
+    expect(matched[0].attributes).toContainEqual({ name: "audio", value: "eac3" });
+    expect(matched[0].attributes).toContainEqual({ name: "category", value: "5090" });
+
+    const enclosureUrl = withReleaseSigningKey(signingKey, () => matched[0].enclosure.url);
+    const token = new URL(enclosureUrl, "http://localhost").searchParams.get("id");
+    expect(token).toBeTruthy();
+
+    const detailsResp = await GET(
+      new NextRequest(`http://localhost/api/newznab?t=details&id=${encodeURIComponent(token!)}`)
+    );
+    expect(detailsResp.status).toBe(200);
+    const detailsXml = await detailsResp.text();
+    expect(detailsXml).toContain(`<guid isPermaLink="false">${matched[0].guid.value}</guid>`);
+    expect(detailsXml).toContain(`<pubDate>${expectedPubDate}</pubDate>`);
+    expect(detailsXml).toContain(`<comments>${item.url_website}</comments>`);
+    expect(detailsXml).toContain('name="tvdbid" value="83214"');
+    expect(detailsXml).toContain('name="tmdbid" value="4000"');
+    expect(detailsXml).toContain('name="imdbid" value="tt0806910"');
+    expect(detailsXml).toContain('name="season" value="2024"');
+    expect(detailsXml).toContain('name="episode" value="05"');
+    expect(detailsXml).toContain('name="resolution" value="1080p"');
+    expect(detailsXml).toContain('name="video" value="hevc"');
+    expect(detailsXml).toContain('name="audio" value="eac3"');
   });
 });
 

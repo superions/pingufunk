@@ -66,7 +66,11 @@ vi.mock("@/metadata", () => ({
   resolveSeries: vi.fn(async () => null),
 }));
 
-import { clearTvSearchPageSnapshots, fetchSearchResultsById } from "./tv-search-orchestrator";
+import {
+  clearTvSearchPageSnapshots,
+  fetchSearchResultsById,
+  fetchSearchResultsByString,
+} from "./tv-search-orchestrator";
 import {
   matchSonarrEpisodes,
   matchesNeutralCoordinatePlausibility,
@@ -527,6 +531,48 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
     clearTvSearchPageSnapshots();
     await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
       fetchSearchResultsById(tatortShow, ctx, 2, 2, new HttpRequestBudget(32))
+    );
+    expect(mocks.queryContent.mock.calls.length).toBeGreaterThan(callsAfterPage0);
+  });
+
+  it("caches offset > 0 pages for fetchSearchResultsByString and invalidates on clearTvSearchPageSnapshots() (R3.3)", async () => {
+    mocks.queryContent.mockResolvedValue([
+      makeItem({
+        topic: "Kulturzeit",
+        title: "Kulturzeit Beitrag A",
+        duration: 2400,
+        url_video: "https://cdn.example.invalid/k-a.mp4",
+      }),
+      makeItem({
+        topic: "Kulturzeit",
+        title: "Kulturzeit Beitrag B",
+        duration: 2400,
+        url_video: "https://cdn.example.invalid/k-b.mp4",
+      }),
+      makeItem({
+        topic: "Kulturzeit",
+        title: "Kulturzeit Beitrag C",
+        duration: 2400,
+        url_video: "https://cdn.example.invalid/k-c.mp4",
+      }),
+    ]);
+
+    const ctx = { query: "Kulturzeit", tvdbId: null, season: null, episode: null };
+    const page0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsByString(ctx, 2, 0, new HttpRequestBudget(32))
+    );
+    expect(page0).toContain('offset="0" total="3"');
+    const callsAfterPage0 = mocks.queryContent.mock.calls.length;
+
+    const page1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsByString(ctx, 2, 2, new HttpRequestBudget(32))
+    );
+    expect(page1).toContain('offset="2" total="3"');
+    expect(mocks.queryContent).toHaveBeenCalledTimes(callsAfterPage0);
+
+    clearTvSearchPageSnapshots();
+    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
+      fetchSearchResultsByString(ctx, 2, 2, new HttpRequestBudget(32))
     );
     expect(mocks.queryContent.mock.calls.length).toBeGreaterThan(callsAfterPage0);
   });

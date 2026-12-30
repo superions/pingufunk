@@ -1,3 +1,8 @@
+import { LRUCache } from "lru-cache";
+import { cacheContextEpoch, registerSearchSnapshotClearHook } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
+import { onCatalogueSynced } from "@/catalogue/sync";
+import { onInventorySynced } from "@/inventory/sync";
 import { getConfiguredLanguagePolicy, getMinDurationSeconds } from "@/lib/settings";
 import { logger } from "@/lib/logger";
 import { queryContent } from "@/orchestration/content-search";
@@ -7,7 +12,7 @@ import {
   matchMovieItems,
   matchesGenericSearchContext,
 } from "@/matching/pipeline";
-import { ensureRulesetsLoaded } from "@/matching/rulesets";
+import { ensureRulesetsLoaded, getRulesetContext } from "@/matching/rulesets";
 import {
   queryTvSearchCandidates,
   resolveArteCatalogueCandidates,
@@ -20,7 +25,7 @@ import {
   getEmptyRssResult,
 } from "./index";
 import { titleSearchTerms } from "@/lib/title-search-terms";
-import type { ApiResultItem, TmdbMovieData, TvSearchContext } from "@/types";
+import type { ApiResultItem, NewznabItem, TmdbMovieData, TvSearchContext } from "@/types";
 import {
   getQualityPreference,
   dedupeNewznabItems,
@@ -30,6 +35,47 @@ import {
 } from "./mediathek-release";
 
 const QUERY_FIELDS = ["topic", "title"];
+const MOVIE_SEARCH_SNAPSHOT_TTL_MS = 60_000;
+const MOVIE_SEARCH_SNAPSHOT_MAX_ENTRIES = 32;
+
+interface SearchPageSnapshot {
+  epoch: number;
+  items: NewznabItem[];
+  expiresAt: number;
+}
+
+const movieSearchPageSnapshots = createProcessSingleton(
+  "protocol.newznab.movieSearchPageSnapshots",
+  () => new LRUCache<string, SearchPageSnapshot>({ max: MOVIE_SEARCH_SNAPSHOT_MAX_ENTRIES })
+);
+
+/** Invalidate short-lived movie and mixed-search pagination snapshots on state changes. */
+export function clearMovieSearchPageSnapshots(): void {
+  movieSearchPageSnapshots.clear();
+}
+
+onCatalogueSynced(() => clearMovieSearchPageSnapshots());
+onInventorySynced(() => clearMovieSearchPageSnapshots());
+registerSearchSnapshotClearHook(clearMovieSearchPageSnapshots);
+
+function getMovieSearchSnapshot(key: string, offset: number): NewznabItem[] | null {
+  if (offset <= 0) return null;
+  const epoch = cacheContextEpoch();
+  const entry = movieSearchPageSnapshots.get(key);
+  if (!entry || entry.epoch !== epoch || Date.now() >= entry.expiresAt) {
+    movieSearchPageSnapshots.delete(key);
+    return null;
+  }
+  return entry.items;
+}
+
+function storeMovieSearchSnapshot(key: string, items: NewznabItem[]): void {
+  movieSearchPageSnapshots.set(key, {
+    epoch: cacheContextEpoch(),
+    items,
+    expiresAt: Date.now() + MOVIE_SEARCH_SNAPSHOT_TTL_MS,
+  });
+}
 
 export async function fetchMixedSearchByQuery(
   query: string,
@@ -42,6 +88,11 @@ export async function fetchMixedSearchByQuery(
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
   const trimmedQ = query.trim();
+  const snapshotKey = `${cacheContextEpoch()}:mixed:${getRulesetContext()}:${trimmedQ.toLocaleLowerCase("de-DE")}:${quality}:${minDuration}`;
+  const cachedItems = getMovieSearchSnapshot(snapshotKey, offset);
+  if (cachedItems) {
+    return convertItemsToRss(cachedItems, limit, offset, categoryIds);
+  }
   const context: TvSearchContext = { query: trimmedQ, tvdbId: null, season: null, episode: null };
 
   const tvResults = await queryTvSearchCandidates(context, budget);
@@ -84,6 +135,7 @@ export async function fetchMixedSearchByQuery(
   const movieItems = await assembleGenericMovieReleases(movieCandidates, budget, quality);
 
   const combined = dedupeNewznabItems([...tvItems, ...genericTvItems, ...movieItems]);
+  storeMovieSearchSnapshot(snapshotKey, combined);
   return convertItemsToRss(combined, limit, offset, categoryIds);
 }
 
@@ -99,6 +151,11 @@ export async function fetchMovieSearchResults(
 ): Promise<string> {
   const quality = await getQualityPreference();
   const minDuration = await getMinDurationSeconds();
+  const snapshotKey = `${cacheContextEpoch()}:movie-id:${movieData.tmdbId}:${movieData.releaseDate ?? ""}:${quality}:${minDuration}`;
+  const cachedItems = getMovieSearchSnapshot(snapshotKey, offset);
+  if (cachedItems) {
+    return convertItemsToRss(cachedItems, limit, offset, categoryIds);
+  }
   logger.info(
     "Mediathek",
     `fetchMovieSearchResults: tmdbId=${movieData.tmdbId}, title="${movieData.title}", germanTitle="${movieData.germanTitle}", runtime=${movieData.runtime} min, quality=${quality}, minDuration=${minDuration}s`
@@ -141,6 +198,7 @@ export async function fetchMovieSearchResults(
 
   if (allResults.length === 0) {
     logger.info("Mediathek", "No results found for movie");
+    storeMovieSearchSnapshot(snapshotKey, []);
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -152,6 +210,7 @@ export async function fetchMovieSearchResults(
 
   if (filteredResults.length === 0) {
     logger.info("Mediathek", "No results after filtering for movie");
+    storeMovieSearchSnapshot(snapshotKey, []);
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -161,18 +220,22 @@ export async function fetchMovieSearchResults(
 
   if (matchResults.length === 0) {
     logger.info("Mediathek", "No matches found for movie");
+    storeMovieSearchSnapshot(snapshotKey, []);
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
 
-  const newznabItems = await assembleMovieReleases(matchResults, movieData, requestBudget, quality);
+  const newznabItems = dedupeNewznabItems(
+    await assembleMovieReleases(matchResults, movieData, requestBudget, quality)
+  );
+  storeMovieSearchSnapshot(snapshotKey, newznabItems);
 
   logger.info(
     "Mediathek",
     `Generated ${newznabItems.length} Newznab items for movie (quality: ${quality})`
   );
 
-  const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset, categoryIds);
+  const response = convertItemsToRss(newznabItems, limit, offset, categoryIds);
   return response;
 }
 
@@ -194,6 +257,11 @@ export async function fetchMovieSearchByQuery(
   const cleanedQuery = query.replace(/\s+\d{4}$/, "").trim();
   const yearMatch = query.match(/\s+(\d{4})$/);
   const searchYear = yearMatch ? parseInt(yearMatch[1], 10) : null;
+  const snapshotKey = `${cacheContextEpoch()}:movie-q:${cleanedQuery.toLocaleLowerCase("de-DE")}:${quality}:${minDuration}`;
+  const cachedItems = getMovieSearchSnapshot(snapshotKey, offset);
+  if (cachedItems) {
+    return convertItemsToRss(cachedItems, limit, offset, categoryIds);
+  }
 
   logger.info(
     "Mediathek",
@@ -220,6 +288,7 @@ export async function fetchMovieSearchByQuery(
 
   if (results.length === 0) {
     logger.info("Mediathek", "No API response for movie query");
+    storeMovieSearchSnapshot(snapshotKey, []);
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
@@ -237,19 +306,23 @@ export async function fetchMovieSearchByQuery(
 
   if (filteredResults.length === 0) {
     logger.info("Mediathek", "No movie results after filtering");
+    storeMovieSearchSnapshot(snapshotKey, []);
     const response = serializeRss(getEmptyRssResult(offset));
     return response;
   }
 
   // The query year and optional metadata describe the search goal, not these
   // source videos. Do not stamp IDs or turn the broadcast timestamp into a year.
-  const newznabItems = await assembleGenericMovieReleases(filteredResults, requestBudget, quality);
+  const newznabItems = dedupeNewznabItems(
+    await assembleGenericMovieReleases(filteredResults, requestBudget, quality)
+  );
+  storeMovieSearchSnapshot(snapshotKey, newznabItems);
 
   logger.info(
     "Mediathek",
     `Generated ${newznabItems.length} Newznab items for movie query (quality: ${quality})`
   );
 
-  const response = convertItemsToRss(dedupeNewznabItems(newznabItems), limit, offset, categoryIds);
+  const response = convertItemsToRss(newznabItems, limit, offset, categoryIds);
   return response;
 }

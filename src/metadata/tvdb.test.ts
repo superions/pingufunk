@@ -64,7 +64,7 @@ vi.mock("./shows-catalogue", () => ({
 }));
 
 import { getShowInfoByTvdbId } from "./tvdb";
-import { getBaseSeriesMetadata } from "./series";
+import { getBaseSeriesMetadata, resolveSeries } from "./series";
 
 beforeEach(() => {
   configuredTvdbKey = "synthetic-tvdb-key";
@@ -471,5 +471,89 @@ describe("TVDB v4 localization, pagination and TMDB anti-shadowing (R2.3)", () =
     expect(tmdbHits).toBeGreaterThan(0);
     expect(degraded?.name).toBe("English Only");
     expect(degraded?.episodes[0]?.absoluteNumber).toBe(1);
+  });
+
+  it("resolves external imdbid and tmdbid series lookups via TMDB/TVDB without requiring Sonarr (R3.3)", async () => {
+    configuredTmdbKey = "eyJsynthetic-tmdb-token";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.hostname === "api.themoviedb.org") {
+          if (
+            url.pathname === "/3/find/tt1234567" &&
+            url.searchParams.get("external_source") === "imdb_id"
+          ) {
+            return Response.json({ tv_results: [{ id: 8888 }] });
+          }
+          if (url.pathname === "/3/tv/8888/external_ids") {
+            return Response.json({ tvdb_id: 91234 });
+          }
+        }
+        if (url.hostname === "api4.thetvdb.com") {
+          if (url.pathname === "/v4/login") {
+            return Response.json({ status: "success", data: { token: "tvdb-jwt-token" } });
+          }
+          if (url.pathname === "/v4/search/remoteid/tt7654321") {
+            return Response.json({ status: "success", data: [{ series: { id: 92345 } }] });
+          }
+          if (url.pathname === "/v4/series/91234/extended") {
+            return Response.json({
+              status: "success",
+              data: {
+                id: 91234,
+                name: "Resolved Via TMDB",
+                nameTranslations: ["deu"],
+                aliases: [],
+              },
+            });
+          }
+          if (url.pathname === "/v4/series/91234/translations/deu") {
+            return Response.json({ status: "success", data: { name: "Aufgelöst via TMDB" } });
+          }
+          if (url.pathname === "/v4/series/91234/episodes/default/deu") {
+            return Response.json({
+              status: "success",
+              data: { episodes: [] },
+              links: { next: null },
+            });
+          }
+          if (url.pathname === "/v4/series/92345/extended") {
+            return Response.json({
+              status: "success",
+              data: {
+                id: 92345,
+                name: "Resolved Via TVDB",
+                nameTranslations: ["deu"],
+                aliases: [],
+              },
+            });
+          }
+          if (url.pathname === "/v4/series/92345/translations/deu") {
+            return Response.json({ status: "success", data: { name: "Aufgelöst via TVDB" } });
+          }
+          if (url.pathname === "/v4/series/92345/episodes/default/deu") {
+            return Response.json({
+              status: "success",
+              data: { episodes: [] },
+              links: { next: null },
+            });
+          }
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const viaImdbTmdb = await resolveSeries({ imdbId: "tt1234567" }, new HttpRequestBudget());
+    expect(viaImdbTmdb?.id).toBe(91234);
+    expect(viaImdbTmdb?.germanName).toBe("Aufgelöst via TMDB");
+
+    const viaTmdbId = await resolveSeries({ tmdbId: 8888 }, new HttpRequestBudget());
+    expect(viaTmdbId?.id).toBe(91234);
+
+    // When TMDB has no match (404), TVDB /search/remoteid/{imdbId} resolves without Sonarr
+    const viaTvdbRemote = await resolveSeries({ imdbId: "tt7654321" }, new HttpRequestBudget());
+    expect(viaTvdbRemote?.id).toBe(92345);
+    expect(viaTvdbRemote?.germanName).toBe("Aufgelöst via TVDB");
   });
 });

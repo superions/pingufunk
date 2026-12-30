@@ -29,6 +29,13 @@ export type AvailabilityState =
 export type YoutubeVideoCodec = "h264" | "vp9" | "av1";
 export type YoutubeAudioCodec = "aac" | "opus";
 
+/** Optional codec/channel hints proven by source adapters or MP4/HLS inspection (`R3.3` / `R4.4a`). */
+export interface SourceMediaCodecs {
+  videoCodec?: "h264" | "hevc" | "vp9" | "av1";
+  audioCodec?: "aac" | "opus" | "ac3" | "eac3";
+  audioChannels?: "2.0" | "5.1" | "7.1";
+}
+
 type YoutubeProgrammeTarget =
   | { kind: "series"; targetId: number; season: number; episode: number }
   | { kind: "movie"; targetId: number };

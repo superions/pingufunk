@@ -498,7 +498,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/matching/{sonarr-matcher,movie-matcher,pipeline,stability-fixes}.test.ts`): `(S01/E01)` mit gegensätzlichem konkreten Episodentitel wird abgewiesen; `S01E01E02`-Doppelfolge matcht ohne `shows.json`; `"7.6.2024"` matcht in Stufe 2 zeitzonensicher in `Europe/Berlin`; `Dune (2021)` taucht bei `tmdbid`-Suche nach `Dune (1984)` nicht auf; `"Grosse Freiheit"` und `"Film (klare Sprache)"` matchen exakt; Anime nutzt echtes `absoluteEpisodeNumber`; 45-min-Film im 25fps-PAL-Tempo (43 min) wird akzeptiert.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite protocol.sqlite --strict`.
 
-- [ ] **R3.3 — Release-Titel (`GERMAN.DL`, OV-Sprachen, Video-/Audio-Tag-Hooks) & Newznab-Protokoll-Politur**
+- [x] **R3.3 — Release-Titel (`GERMAN.DL`, OV-Sprachen, Video-/Audio-Tag-Hooks) & Newznab-Protokoll-Politur**
   - **Abhängigkeit:** `R1.3`, `R2.2b`, `R3.2`.
   - **Zielowner & Dateien/Symbole:**
     - `src/matching/{release-title,explain-common}.ts`, `src/lib/{language-editions,newznab-taxonomy}.ts`,

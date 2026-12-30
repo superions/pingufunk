@@ -220,25 +220,94 @@ async function queryContentUncoalesced(
   }
 }
 
+const MIN_COALESCE_SEED_BUDGET_MS = 2_000;
+const MIN_COALESCE_SEED_ATTEMPTS = 4;
+
+async function awaitWithinDeadline(
+  operation: Promise<ApiResultItem[] | null>,
+  deadlineAt: number
+): Promise<ApiResultItem[] | null> {
+  if (!Number.isFinite(deadlineAt)) {
+    const items = await operation;
+    return items ? [...items] : null;
+  }
+  const remainingMs = Math.trunc(deadlineAt - Date.now());
+  if (remainingMs <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const items = await Promise.race([
+      operation,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), remainingMs);
+      }),
+    ]);
+    return items ? [...items] : null;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function coalesceKeyOptions(options: ContentSearchOptions): Record<string, unknown> {
+  return {
+    mediaType: options.mediaType ?? null,
+    sortBy: options.sortBy ?? null,
+    sortOrder: options.sortOrder ?? null,
+    future: options.future ?? null,
+    offset: options.offset ?? null,
+    deferLanguageSelection: Boolean(options.deferLanguageSelection),
+    maxCandidatePages: options.maxCandidatePages ?? null,
+    arteSeries: options.arteSeries
+      ? {
+          id: options.arteSeries.id,
+          name: options.arteSeries.name,
+          germanName: options.arteSeries.germanName,
+        }
+      : null,
+  };
+}
+
 /** Share only simultaneous identical searches; never retain failures or expiring media URLs. */
 export async function queryContent(
   queries: ContentQueryField[],
   size: number,
   options: ContentSearchOptions = {}
 ): Promise<ApiResultItem[] | null> {
-  // An explicit caller deadline is part of its contract and must not inherit
-  // another request's remaining budget through coalescing.
-  if (options.deadlineAt !== undefined || options.requestBudget)
+  // Caller-owned AbortSignals are not shared across independent requests.
+  if (options.signal) {
     return queryContentUncoalesced(queries, size, options);
+  }
+  const callerDeadlineAt = Math.min(
+    options.deadlineAt ?? Infinity,
+    options.requestBudget?.deadlineAt ?? Infinity
+  );
+  if (
+    (Number.isFinite(callerDeadlineAt) && callerDeadlineAt <= Date.now()) ||
+    (options.requestBudget && options.requestBudget.remainingAttempts <= 0)
+  ) {
+    return null;
+  }
   const context = await searchCacheContext();
-  const key = JSON.stringify([context, queries, size, options]);
+  const key = JSON.stringify([context, queries, size, coalesceKeyOptions(options)]);
   const pending = pendingSearches.get(key);
-  if (pending) return pending;
+  if (pending) {
+    // Join an identical in-flight search while strictly respecting the caller's own deadline.
+    return awaitWithinDeadline(pending, callerDeadlineAt);
+  }
+  // Only seed a shared in-flight entry when the initiating caller has healthy budget headroom;
+  // callers with tiny sub-budgets still join existing healthy entries above without poisoning new ones.
+  const canSeedShared =
+    (!Number.isFinite(callerDeadlineAt) ||
+      callerDeadlineAt - Date.now() >= MIN_COALESCE_SEED_BUDGET_MS) &&
+    (!options.requestBudget ||
+      options.requestBudget.remainingAttempts >= MIN_COALESCE_SEED_ATTEMPTS);
+  if (!canSeedShared) {
+    return queryContentUncoalesced(queries, size, options);
+  }
   if (pendingSearches.size >= MAX_PENDING_SEARCHES) return null;
   const operation = queryContentUncoalesced(queries, size, options);
   pendingSearches.set(key, operation);
   try {
-    return await operation;
+    return await awaitWithinDeadline(operation, callerDeadlineAt);
   } finally {
     if (pendingSearches.get(key) === operation) pendingSearches.delete(key);
   }

@@ -464,3 +464,63 @@ async function fetchAndCacheSeriesData(
     return null;
   }
 }
+
+const tvdbRemoteIdSearchSchema = z.object({
+  status: z.string(),
+  data: z
+    .array(
+      z.object({
+        series: z
+          .object({
+            id: z.coerce.number().int().positive(),
+          })
+          .nullable()
+          .optional(),
+      })
+    )
+    .max(50)
+    .optional(),
+});
+
+/**
+ * Resolve a TVDB series ID from an external remote identifier (`tt...` IMDB ID, TMDB ID, etc.)
+ * via TVDB v4 `/search/remoteid/{id}` without requiring Sonarr.
+ */
+export async function findTvdbIdByRemoteId(
+  remoteId: string,
+  budget?: RequestBudgetLike
+): Promise<number | null> {
+  const trimmed = remoteId.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  try {
+    const token = await getToken(budget);
+    if (!token) return null;
+    const response = await fetchWithRetry(
+      `${TVDB_API_URL}/search/remoteid/${encodeURIComponent(trimmed)}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      },
+      { requestBudget: budget }
+    );
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const payload = tvdbRemoteIdSearchSchema.parse(
+      await readBoundedProviderJson(response, budget?.deadlineAt ?? Date.now() + 15_000, 256 * 1024)
+    );
+    for (const entry of payload.data ?? []) {
+      if (entry.series?.id && Number.isSafeInteger(entry.series.id) && entry.series.id > 0) {
+        return entry.series.id;
+      }
+    }
+    return null;
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
+    logger.warn("TVDB", "Remote ID lookup failed", describeError(error));
+    return null;
+  }
+}
