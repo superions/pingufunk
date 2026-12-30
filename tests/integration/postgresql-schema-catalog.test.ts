@@ -71,7 +71,11 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     expect(indexNames).toContain("Download_status_priority_queueOrder_createdAt_id_idx");
     expect(indexNames).toContain("Download_status_completedAt_createdAt_idx");
     expect(indexNames).toContain("TopicCategory_expiresAt_idx");
-    // P2.1: Compact partial md5() URL expression B-trees replace raw URL & unused (channel, topic) indexes.
+    // P2.1 + R2.2a: Compact partial md5() URL expression B-trees and stopword-free 'simple' GIN search indexes.
+    expect(column("CatalogueItem", "searchText")?.data_type).toBe("text");
+    expect(column("CatalogueItem", "descriptionSearch")?.data_type).toBe("text");
+    expect(indexNames).toContain("CatalogueItem_fts_idx");
+    expect(indexNames).toContain("CatalogueItem_description_fts_idx");
     expect(indexNames).toContain("CatalogueItem_urlVideoHd_md5_idx");
     expect(indexNames).toContain("CatalogueItem_urlVideo_md5_idx");
     expect(indexNames).toContain("CatalogueItem_urlVideoLow_md5_idx");

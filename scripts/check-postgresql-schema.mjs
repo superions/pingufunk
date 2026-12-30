@@ -168,7 +168,14 @@ export async function validatePostgresqlStructure(pg) {
       table_name: "CatalogueItem",
       index_name: "CatalogueItem_fts_idx",
       access_method: "gin",
-      requiredSubstring: "to_tsvector('german'::regconfig,",
+      requiredSubstring: "to_tsvector('simple'::regconfig,",
+      partialPredicate: null,
+    },
+    {
+      table_name: "CatalogueItem",
+      index_name: "CatalogueItem_description_fts_idx",
+      access_method: "gin",
+      requiredSubstring: "to_tsvector('simple'::regconfig,",
       partialPredicate: null,
     },
     {

@@ -323,7 +323,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/app/api/health/route.test.ts`, neue `src/server/db-maintenance.test.ts`, `tests/integration/sqlite-runtime.test.ts`): abgelaufene Caches werden ohne Katalog-Sync bereinigt; `pruneDownloadHistory` prunt ohne `findMany`-Vollscan und respektiert `failedRetentionDays`; wiederholte `/api/health?mode=ready`-Calls spawnen 0 Child-Prozesse.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite transports.unit --suite workers.sqlite --suite database.sqlite --suite ui.unit --suite ci.workflows --suite docs.guard --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R2.2a — Katalog-Suchparität (PG-Stopword-Fix ohne Extensions, `ß`/Akzente/Umlaute, Komposita & `description`-Suche)**
+- [x] **R2.2a — Katalog-Suchparität (PG-Stopword-Fix ohne Extensions, `ß`/Akzente/Umlaute, Komposita & `description`-Suche)**
   - **Abhängigkeit:** `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/catalogue/types.ts` (`foldCatalogueSearchText` & Subtoken-Generator),

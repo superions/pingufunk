@@ -211,14 +211,17 @@ model MigrationCheckpoint {
 
 // PostgreSQL-only local MediathekView catalogue (SQLite uses a separate catalogue.sqlite with FTS5).
 // Natural SHA-256 primary key avoids sequences; never imported from legacy SQLite.
-// Expression/partial indexes (CatalogueItem_fts_idx GIN + CatalogueItem_urlVideo{Hd,,Low}_md5_idx)
-// and fillfactor = 80 are owned by append-only PostgreSQL migrations and verified by check-postgresql-schema.mjs.
+// Expression/partial indexes (CatalogueItem_fts_idx + CatalogueItem_description_fts_idx 'simple' GIN
+// + CatalogueItem_urlVideo{Hd,,Low}_md5_idx) and fillfactor = 80 are owned by append-only PostgreSQL
+// migrations and verified by check-postgresql-schema.mjs.
 model CatalogueItem {
   id                 String  @id
   channel            String
   topic              String
   title              String
   description        String  @default("")
+  searchText         String  @default("")
+  descriptionSearch  String  @default("")
   duration           Int     @default(0)
   size               BigInt  @default(0)
   broadcastAt        Int     @default(0)

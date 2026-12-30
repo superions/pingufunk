@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
   filterMatchedCatalogueEntries,
+  foldCatalogueSearchText,
   normalizeCatalogueInputEntry,
   resolveSearchWindow,
   resolveSortColumn,
@@ -22,10 +23,12 @@ import {
 import {
   buildFtsMatchExpression,
   buildSqliteFilterConditions,
+  buildSqliteRelevanceOrder,
   EMPTY_SYNC_STATE,
   initCatalogueSchema,
   mapSqliteRow,
   readSqliteSyncState,
+  rebuildFoldedSqliteFts,
   removeDbFiles,
   toSqliteItemParams,
   upsertSqliteSyncState,
@@ -165,8 +168,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
       }
       flush();
 
-      // Build FTS5 index in one fast bulk pass after all rows are loaded.
-      tempDb.exec("INSERT INTO items_fts(items_fts) VALUES('rebuild')");
+      // Build folded 4-column FTS5 index in one fast bulk pass after all rows are loaded.
+      rebuildFoldedSqliteFts(tempDb);
 
       const itemCount = this.countItems(tempDb);
       const nowIso = (meta?.syncedAt ?? new Date()).toISOString();
@@ -221,12 +224,10 @@ export class SqliteCatalogueStore implements CatalogueStore {
     const db = this.ensureOpen();
     const prev = this.readCurrentSyncState();
 
-    const findRowidStmt = db.prepare("SELECT rowid, title, topic, channel FROM items WHERE id = ?");
-    const deleteFtsStmt = db.prepare(
-      "INSERT INTO items_fts(items_fts, rowid, title, topic, channel) VALUES('delete', ?, ?, ?, ?)"
-    );
+    const findRowidStmt = db.prepare("SELECT rowid FROM items WHERE id = ?");
+    const deleteFtsStmt = db.prepare("DELETE FROM items_fts WHERE rowid = ?");
     const insertFtsStmt = db.prepare(
-      "INSERT INTO items_fts(rowid, title, topic, channel) VALUES(?, ?, ?, ?)"
+      "INSERT INTO items_fts(rowid, title, topic, channel, description) VALUES(?, ?, ?, ?, ?)"
     );
     const upsertStmt = db.prepare(`
       INSERT INTO items (
@@ -259,14 +260,19 @@ export class SqliteCatalogueStore implements CatalogueStore {
       try {
         for (const rawEntry of batch) {
           const entry = normalizeCatalogueInputEntry(rawEntry);
-          const existing = findRowidStmt.get(entry.id) as
-            { rowid: number; title: string; topic: string; channel: string } | undefined;
+          const existing = findRowidStmt.get(entry.id) as { rowid: number } | undefined;
           if (existing) {
-            deleteFtsStmt.run(existing.rowid, existing.title, existing.topic, existing.channel);
+            deleteFtsStmt.run(existing.rowid);
           }
           upsertStmt.run(...toSqliteItemParams(entry));
           const updated = findRowidStmt.get(entry.id) as { rowid: number };
-          insertFtsStmt.run(updated.rowid, entry.title, entry.topic, entry.channel);
+          insertFtsStmt.run(
+            updated.rowid,
+            foldCatalogueSearchText(entry.title),
+            foldCatalogueSearchText(entry.topic),
+            foldCatalogueSearchText(entry.channel),
+            foldCatalogueSearchText(entry.description)
+          );
           upsertedCount++;
         }
         db.exec("COMMIT");
@@ -339,6 +345,11 @@ export class SqliteCatalogueStore implements CatalogueStore {
 
     const { conditions, params } = buildSqliteFilterConditions(query, "i.");
     const ftsExpr = buildFtsMatchExpression(query.queries);
+    const relevanceOrder = ftsExpr ? buildSqliteRelevanceOrder(query.queries) : null;
+    const fullOrderBy = relevanceOrder
+      ? `${relevanceOrder.sql} ASC, ${orderByClause}`
+      : orderByClause;
+    const orderParams = relevanceOrder ? relevanceOrder.params : [];
     let rows: Record<string, unknown>[];
     if (ftsExpr) {
       conditions.push("items_fts MATCH ?");
@@ -348,10 +359,13 @@ export class SqliteCatalogueStore implements CatalogueStore {
         FROM items_fts
         JOIN items i ON i.rowid = items_fts.rowid
         WHERE ${conditions.join(" AND ")}
-        ORDER BY ${orderByClause}
+        ORDER BY ${fullOrderBy}
         LIMIT ?
       `;
-      rows = db.prepare(sql).all(...params, fetchLimit) as Record<string, unknown>[];
+      rows = db.prepare(sql).all(...params, ...orderParams, fetchLimit) as Record<
+        string,
+        unknown
+      >[];
     } else {
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
       const sql = `
