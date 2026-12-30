@@ -11,6 +11,11 @@ export async function register() {
     await initCacheTTL();
     logger.info("Startup", "Cache TTL initialized from database");
 
+    // Warm schema readiness once at boot so ongoing /api/health?mode=ready probes avoid spawning child processes.
+    void import("@/server/runtime-readiness")
+      .then(({ getSchemaReadiness }) => getSchemaReadiness())
+      .catch(() => {});
+
     // Warn once per boot when Web-UI auth or Forward-Auth is enabled without an Arr API key:
     // `/api`, `/api/download`, and `/api/newznab*` stay accessible without UI cookies/Forward-Auth.
     try {
@@ -56,7 +61,10 @@ export async function register() {
         const { startCatalogueSync, stopCatalogueSync } = await import("@/catalogue/sync");
         const { startEnrichmentWorker, stopEnrichmentWorker } =
           await import("@/server/enrichment-worker");
+        const { startDbMaintenanceScheduler, stopDbMaintenanceScheduler } =
+          await import("@/server/db-maintenance");
         startWithRollback(startHistoryRetentionScheduler, stopHistoryRetentionScheduler);
+        startWithRollback(startDbMaintenanceScheduler, stopDbMaintenanceScheduler);
         startWithRollback(startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh);
         startWithRollback(startInventorySync, stopInventorySync);
         startWithRollback(startCatalogueSync, stopCatalogueSync);

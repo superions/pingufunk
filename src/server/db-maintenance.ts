@@ -1,0 +1,118 @@
+import { pruneExpiredDatabaseCaches, type DatabaseCachePruneResult } from "@/lib/cache";
+import { databaseProvider, prisma } from "@/lib/db";
+import { describeError, logger } from "@/lib/logger";
+import { writesEnabled } from "@/lib/write-gate";
+
+const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+export interface DatabaseMaintenanceResult {
+  skipped: boolean;
+  pruned: DatabaseCachePruneResult;
+  sqliteOptimized: boolean;
+  sqliteWalCheckpointed: boolean;
+}
+
+let maintenanceTimer: ReturnType<typeof setInterval> | undefined;
+let inflightMaintenance: Promise<void> | null = null;
+
+/**
+ * Run periodic database housekeeping independently of the Filmliste catalogue sync:
+ * - Prunes expired reconstructible cache rows across SQLite and PostgreSQL (`SourceEnrichment`,
+ *   `TvdbEpisode`, `TvdbSeries`, `TmdbMovie`, `EnqueueIntent`, `TopicCategory`).
+ * - On SQLite, runs `PRAGMA optimize` and a non-blocking `PRAGMA wal_checkpoint(PASSIVE)`.
+ * Strict no-op under `PINGUFUNK_WRITES_ENABLED=0`.
+ */
+export async function runDatabaseMaintenance(
+  now: Date = new Date()
+): Promise<DatabaseMaintenanceResult> {
+  if (!writesEnabled()) {
+    return {
+      skipped: true,
+      pruned: {
+        skipped: true,
+        sourceEnrichments: 0,
+        tvdbEpisodes: 0,
+        tvdbSeries: 0,
+        tmdbMovies: 0,
+        enqueueIntents: 0,
+        topicCategories: 0,
+      },
+      sqliteOptimized: false,
+      sqliteWalCheckpointed: false,
+    };
+  }
+
+  const pruned = await pruneExpiredDatabaseCaches(now);
+  const prunedTotal =
+    pruned.sourceEnrichments +
+    pruned.tvdbEpisodes +
+    pruned.tvdbSeries +
+    pruned.tmdbMovies +
+    pruned.enqueueIntents +
+    pruned.topicCategories;
+
+  let sqliteOptimized = false;
+  let sqliteWalCheckpointed = false;
+
+  if (databaseProvider === "sqlite") {
+    try {
+      await prisma.$queryRawUnsafe("PRAGMA optimize");
+      sqliteOptimized = true;
+    } catch (error) {
+      logger.warn("DatabaseMaintenance", "SQLite PRAGMA optimize failed", {
+        ...describeError(error),
+      });
+    }
+    try {
+      await prisma.$queryRawUnsafe("PRAGMA wal_checkpoint(PASSIVE)");
+      sqliteWalCheckpointed = true;
+    } catch (error) {
+      logger.warn("DatabaseMaintenance", "SQLite WAL passive checkpoint failed", {
+        ...describeError(error),
+      });
+    }
+  }
+
+  if (prunedTotal > 0) {
+    logger.info("DatabaseMaintenance", "Pruned expired database cache rows", {
+      ...pruned,
+      sqliteOptimized,
+      sqliteWalCheckpointed,
+    });
+  }
+
+  return {
+    skipped: false,
+    pruned,
+    sqliteOptimized,
+    sqliteWalCheckpointed,
+  };
+}
+
+/** Start the independent 6-hour DB maintenance scheduler (strict no-op when writes are disabled). */
+export function startDbMaintenanceScheduler(): void {
+  if (!writesEnabled() || maintenanceTimer) return;
+  maintenanceTimer = setInterval(() => {
+    if (!writesEnabled() || inflightMaintenance) return;
+    const run = runDatabaseMaintenance()
+      .then(() => undefined)
+      .catch((error: unknown) => {
+        logger.warn("DatabaseMaintenance", "Periodic database maintenance run failed", {
+          ...describeError(error),
+        });
+      })
+      .finally(() => {
+        if (inflightMaintenance === run) inflightMaintenance = null;
+      });
+    inflightMaintenance = run;
+  }, MAINTENANCE_INTERVAL_MS);
+  maintenanceTimer.unref();
+}
+
+export async function stopDbMaintenanceScheduler(): Promise<void> {
+  if (maintenanceTimer) {
+    clearInterval(maintenanceTimer);
+    maintenanceTimer = undefined;
+  }
+  await inflightMaintenance;
+}

@@ -305,7 +305,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/lib/db-schema.test.ts`, `tests/integration/sqlite-runtime.test.ts`, `tests/integration/postgresql-runtime.test.ts`): SQLite-Haupt-DB meldet `journal_mode=wal` (im Schreibmodus) & `foreign_keys=1`; Read-Only-Modus scheitert nicht an `WAL`-PRAGMA; `sslmode=verify-ca`/`verify-full` wird in Config, Transport und Auto-Migrate akzeptiert; SQLite→PG-Preflight & Row-Transform bestehen für historische und neue Snapshots.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite database.sqlite --suite docs.guard --strict`, plus `--suite database.postgresql --strict` (CI / PG-Dev-Host).
 
-- [ ] **R2.1b — Unabhängiger DB-Wartungs-Scheduler, SQL-History-Retention & leichtgewichtiger Readiness-Check**
+- [x] **R2.1b — Unabhängiger DB-Wartungs-Scheduler, SQL-History-Retention & leichtgewichtiger Readiness-Check**
   - **Abhängigkeit:** `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - Neu: `src/server/db-maintenance.ts` (gestartet & geordnet gestoppt in `src/instrumentation.ts`),

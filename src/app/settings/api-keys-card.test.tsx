@@ -13,6 +13,7 @@ const BASE_SETTINGS = {
   "download.parallel.youtube": "1",
   "download.categories": "",
   "download.historyRetentionDays": "0",
+  "download.failedRetentionDays": "0",
   "download.historyMaxEntries": "0",
   "download.speedLimitKbps": "0",
   "download.schedule.enabled": "false",

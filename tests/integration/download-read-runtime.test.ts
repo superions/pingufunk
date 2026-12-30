@@ -836,12 +836,75 @@ for (const provider of backends) {
 
       // Pruned DB row's file on disk MUST remain untouched!
       expect(existsSync(retainedFile)).toBe(true);
+
+      // R2.1b: Separate download.failedRetentionDays prunes older failed jobs while keeping completed jobs.
+      const failedOldId = `${prefix}-failed-5d`;
+      const failedFreshId = `${prefix}-failed-1d`;
+      const completedMidId = `${prefix}-completed-5d`;
+      await prisma.download.createMany({
+        data: [
+          {
+            id: failedOldId,
+            title: "FailedOld.S01E01.1080p.WEB.h264-MED",
+            url: "https://example.invalid/failed-old.mp4",
+            category: "sonarr",
+            status: "failed",
+            createdAt: daysAgo(5),
+            completedAt: null,
+          },
+          {
+            id: failedFreshId,
+            title: "FailedFresh.S01E02.1080p.WEB.h264-MED",
+            url: "https://example.invalid/failed-fresh.mp4",
+            category: "sonarr",
+            status: "failed",
+            createdAt: daysAgo(1),
+            completedAt: null,
+          },
+          {
+            id: completedMidId,
+            title: "CompletedMid.S01E03.1080p.WEB.h264-MED",
+            url: "https://example.invalid/completed-mid.mp4",
+            category: "sonarr",
+            status: "completed",
+            createdAt: daysAgo(5),
+            completedAt: daysAgo(5),
+          },
+        ],
+      });
+      await prisma.config.upsert({
+        where: { key: "download.historyRetentionDays" },
+        create: { key: "download.historyRetentionDays", value: "30" },
+        update: { value: "30" },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.failedRetentionDays" },
+        create: { key: "download.failedRetentionDays", value: "3" },
+        update: { value: "3" },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.historyMaxEntries" },
+        create: { key: "download.historyMaxEntries", value: "0" },
+        update: { value: "0" },
+      });
+      clearSettingsCache();
+
+      const failedPruned = await pruneDownloadHistory();
+      expect(failedPruned).toEqual({ deletedByAge: 1, deletedByCap: 0, deletedTotal: 1 });
+      const afterFailedPrune = await prisma.download.findMany({
+        where: { id: { in: [failedOldId, failedFreshId, completedMidId] } },
+        select: { id: true },
+      });
+      expect(afterFailedPrune.map((r) => r.id).sort()).toEqual(
+        [completedMidId, failedFreshId].sort()
+      );
     } finally {
       await prisma.config.deleteMany({
         where: {
           key: {
             in: [
               "download.historyRetentionDays",
+              "download.failedRetentionDays",
               "download.historyMaxEntries",
               "internal.workerLease.v1",
             ],

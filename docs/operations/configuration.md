@@ -112,30 +112,31 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ## 3. Alle 43 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 43 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 44 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
-### Downloads, Medienverarbeitung & Bandbreite (16 Keys)
+### Downloads, Medienverarbeitung & Bandbreite (17 Keys)
 
-| Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                                                    |
-| ---------------------------------- | ---------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------- |
-| `download.path`                    | Pfad (max. 4096 B, kein Schema)                | `/downloads` | Zielverzeichnis für fertige Downloads                                                                           |
-| `download.quality`                 | `all` \| `best` \| `1080p` \| `720p` \| `480p` | `all`        | Qualitätsfilter für ausgegebene Newznab-Releases                                                                |
-| `download.convertToMkv`            | Boolean                                        | `true`       | Verlustfreies Remuxen von MP4 nach MKV (deaktivieren z. B. bei externem Tdarr)                                  |
-| `download.includeSubtitles`        | Boolean                                        | `true`       | Untertitel laden (TTML/VTT → SRT), in MKV muxen bzw. als `.srt`-Sidecar ablegen                                 |
-| `download.includeOriginalAudio`    | Boolean                                        | `false`      | Zweite verifizierte Originaltonspur im MKV behalten (ARD/ZDF MP4, ARTE/ZDF HLS)                                 |
-| `download.parallel.mp4`            | Ganzzahl `1..16`                               | `4`          | Parallele Download-Slots in der MP4-Lane                                                                        |
-| `download.parallel.hls`            | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der HLS-Lane                                                                        |
-| `download.parallel.youtube`        | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der YouTube-Lane                                                                    |
-| `download.categories`              | Kommaliste (max. 32 Namen)                     | `""`         | Zusätzliche SABnzbd-Kategorien neben `sonarr`, `tv`, `radarr`, `movies`, `sonarr_blackhole`, `radarr_blackhole` |
-| `download.historyRetentionDays`    | Ganzzahl `0..365` Tage                         | `0`          | DB-only-Aufbewahrung abgeschlossener History-Einträge (`0` = unbegrenzt)                                        |
-| `download.historyMaxEntries`       | Ganzzahl `0..10000`                            | `0`          | Maximale Anzahl gespeicherter History-Zeilen in der DB (`0` = unbegrenzt)                                       |
-| `download.speedLimitKbps`          | Ganzzahl `0..1000000` KB/s                     | `0`          | Globales Bandbreitenlimit (`0` = unbegrenzt)                                                                    |
-| `download.schedule.enabled`        | Boolean                                        | `false`      | Zeitgesteuertes Bandbreitenlimit aktivieren                                                                     |
-| `download.schedule.startTime`      | `HH:MM` (`00:00`–`23:59`)                      | `07:00`      | Beginn des Zeitfensters (Container-`TZ`; unterstützt Über-Nacht-Fenster)                                        |
-| `download.schedule.endTime`        | `HH:MM` (`00:00`–`23:59`)                      | `23:00`      | Ende des Zeitfensters                                                                                           |
-| `download.schedule.speedLimitKbps` | Ganzzahl `0..1000000` KB/s                     | `0`          | Bandbreitenlimit innerhalb des Zeitfensters (`0` = unbegrenzt)                                                  |
+| Setting-Key                        | Typ / Bereich                                  | Default      | Beschreibung                                                                                                          |
+| ---------------------------------- | ---------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `download.path`                    | Pfad (max. 4096 B, kein Schema)                | `/downloads` | Zielverzeichnis für fertige Downloads                                                                                 |
+| `download.quality`                 | `all` \| `best` \| `1080p` \| `720p` \| `480p` | `all`        | Qualitätsfilter für ausgegebene Newznab-Releases                                                                      |
+| `download.convertToMkv`            | Boolean                                        | `true`       | Verlustfreies Remuxen von MP4 nach MKV (deaktivieren z. B. bei externem Tdarr)                                        |
+| `download.includeSubtitles`        | Boolean                                        | `true`       | Untertitel laden (TTML/VTT → SRT), in MKV muxen bzw. als `.srt`-Sidecar ablegen                                       |
+| `download.includeOriginalAudio`    | Boolean                                        | `false`      | Zweite verifizierte Originaltonspur im MKV behalten (ARD/ZDF MP4, ARTE/ZDF HLS)                                       |
+| `download.parallel.mp4`            | Ganzzahl `1..16`                               | `4`          | Parallele Download-Slots in der MP4-Lane                                                                              |
+| `download.parallel.hls`            | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der HLS-Lane                                                                              |
+| `download.parallel.youtube`        | Ganzzahl `1..16`                               | `1`          | Parallele Download-Slots in der YouTube-Lane                                                                          |
+| `download.categories`              | Kommaliste (max. 32 Namen)                     | `""`         | Zusätzliche SABnzbd-Kategorien neben `sonarr`, `tv`, `radarr`, `movies`, `sonarr_blackhole`, `radarr_blackhole`       |
+| `download.historyRetentionDays`    | Ganzzahl `0..365` Tage                         | `0`          | DB-only-Aufbewahrung abgeschlossener (und mangels eigener Regel fehlgeschlagener) History-Einträge (`0` = unbegrenzt) |
+| `download.failedRetentionDays`     | Ganzzahl `0..365` Tage                         | `0`          | Separate DB-only-Aufbewahrung nur für fehlgeschlagene History-Einträge (`0` = erbt `download.historyRetentionDays`)   |
+| `download.historyMaxEntries`       | Ganzzahl `0..10000`                            | `0`          | Maximale Anzahl gespeicherter History-Zeilen in der DB (`0` = unbegrenzt)                                             |
+| `download.speedLimitKbps`          | Ganzzahl `0..1000000` KB/s                     | `0`          | Globales Bandbreitenlimit (`0` = unbegrenzt)                                                                          |
+| `download.schedule.enabled`        | Boolean                                        | `false`      | Zeitgesteuertes Bandbreitenlimit aktivieren                                                                           |
+| `download.schedule.startTime`      | `HH:MM` (`00:00`–`23:59`)                      | `07:00`      | Beginn des Zeitfensters (Container-`TZ`; unterstützt Über-Nacht-Fenster)                                              |
+| `download.schedule.endTime`        | `HH:MM` (`00:00`–`23:59`)                      | `23:00`      | Ende des Zeitfensters                                                                                                 |
+| `download.schedule.speedLimitKbps` | Ganzzahl `0..1000000` KB/s                     | `0`          | Bandbreitenlimit innerhalb des Zeitfensters (`0` = unbegrenzt)                                                        |
 
 ### Quellen & Provider (4 Keys)
 

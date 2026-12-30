@@ -75,6 +75,7 @@ export const SETTING_DEFINITIONS = {
   "download.parallel.youtube": integer(1, 1, 16, undefined),
   "download.categories": { kind: "category-list", defaultValue: "" },
   "download.historyRetentionDays": integer(0, 0, 365, "days"),
+  "download.failedRetentionDays": integer(0, 0, 365, "days"),
   "download.historyMaxEntries": integer(0, 0, 10000, undefined),
   "download.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
   "download.schedule.enabled": bool(false),

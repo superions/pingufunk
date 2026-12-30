@@ -334,3 +334,47 @@ it("keeps read-only SQLite databases untouched without failing on WAL PRAGMA (R2
     chmodSync(filename, 0o600);
   }
 });
+
+it("runs independent SQLite maintenance (expired TopicCategory prune + PRAGMA optimize + PASSIVE WAL checkpoint) without catalogue sync (R2.1b)", async () => {
+  const filename = location();
+  vi.stubEnv("DATABASE_URL", `file:${filename}`);
+  vi.stubEnv("DATABASE_PROVIDER", undefined);
+  vi.stubEnv("DATABASE_URL_FILE", undefined);
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+  expect(tool("database-auto-migrate.mjs", filename).status).toBe(0);
+  vi.resetModules();
+  const { prisma } = await import("@/lib/db");
+  const { runDatabaseMaintenance } = await import("@/server/db-maintenance");
+  try {
+    const now = new Date();
+    const expired = new Date(now.getTime() - 60_000);
+    const active = new Date(now.getTime() + 3_600_000);
+    await prisma.topicCategory.createMany({
+      data: [
+        { topic: "R21bExpiredTopic", category: "unknown", expiresAt: expired },
+        { topic: "R21bActiveTopic", category: "tv", expiresAt: active },
+      ],
+    });
+
+    // Read-only mode performs 0 writes and skips maintenance.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+    const skipped = await runDatabaseMaintenance(now);
+    expect(skipped.skipped).toBe(true);
+    expect(await prisma.topicCategory.count()).toBe(2);
+
+    // Write mode prunes expired TopicCategory and succeeds on PRAGMA optimize + PASSIVE WAL checkpoint.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    const ran = await runDatabaseMaintenance(now);
+    expect(ran.skipped).toBe(false);
+    expect(ran.pruned.topicCategories).toBe(1);
+    expect(ran.sqliteOptimized).toBe(true);
+    expect(ran.sqliteWalCheckpointed).toBe(true);
+    expect(await prisma.topicCategory.findMany({ select: { topic: true } })).toEqual([
+      { topic: "R21bActiveTopic" },
+    ]);
+  } finally {
+    await prisma.$disconnect();
+    (globalThis as { prisma?: unknown }).prisma = undefined;
+  }
+});

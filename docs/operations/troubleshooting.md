@@ -9,13 +9,13 @@ Fehler-Playbooks für häufige Störungen zusammen.
 
 ### Betriebs-Endpunkte
 
-| Endpunkt                              | Zweck                                                                            | Typischer Einsatz            |
-| ------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------- |
-| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                      | Liveness-Probe               |
-| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); blockiert nicht durch Syncs   | Docker/Kubernetes Readiness  |
-| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit | Betriebs-Check & `/settings` |
-| `GET /api/diagnostics`                | Letzte 100 redaktierte Aktivitäten aus dem Ringpuffer                            | Ursachenanalyse & `/logs`    |
-| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                        | Matching-Diagnose in `/logs` |
+| Endpunkt                              | Zweck                                                                                                              | Typischer Einsatz            |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                                                        | Liveness-Probe               |
+| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); Schema-Prüfung einmalig gecacht, laufend nur leichte DB-Abfrage | Docker/Kubernetes Readiness  |
+| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit                                   | Betriebs-Check & `/settings` |
+| `GET /api/diagnostics`                | Letzte 100 redaktierte Aktivitäten aus dem Ringpuffer                                                              | Ursachenanalyse & `/logs`    |
+| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                                                          | Matching-Diagnose in `/logs` |
 
 > **Ehrlicher Hinweis zu Metriken:** Pingufunk bietet derzeit **keinen**
 > Prometheus-`/metrics`-Endpunkt. Für Monitoring eignen sich `/api/health?mode=ready`,
@@ -85,8 +85,8 @@ Fehler-Playbooks für häufige Störungen zusammen.
      (`GET /api/system/orphans`) auf abgebrochene Transfers älter als 10 Minuten
      prüfen.
 - **Behebung:** Speicherplatz freigeben und bestätigte verwaiste Dateien über
-  die UI bereinigen; optional DB-History-Retention (`download.historyRetentionDays`
-  / `download.historyMaxEntries`) aktivieren.
+  die UI bereinigen; optional DB-History-Retention (`download.historyRetentionDays`,
+  `download.failedRetentionDays`, `download.historyMaxEntries`) aktivieren.
 
 ### Playbook 4: `SQLITE_BUSY` oder Legacy-Ledger-Abbruch beim Start
 

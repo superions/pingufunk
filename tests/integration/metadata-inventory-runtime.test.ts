@@ -1473,6 +1473,14 @@ for (const provider of selectedTestBackends()) {
         ],
       });
 
+      await prisma.topicCategory.createMany({
+        data: [
+          { topic: "P23ExpiredTopic", category: "unknown", expiresAt: pastExpiry },
+          { topic: "P23ActiveTopic", category: "tv", expiresAt: futureExpiry },
+          { topic: "P23LegacyNullExpiryTopic", category: "movie", expiresAt: null },
+        ],
+      });
+
       // Read-only maintenance mode performs 0 deletes.
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       expect(await pruneExpiredDatabaseCaches(sweepNow)).toEqual({
@@ -1482,10 +1490,11 @@ for (const provider of selectedTestBackends()) {
         tvdbSeries: 0,
         tmdbMovies: 0,
         enqueueIntents: 0,
+        topicCategories: 0,
       });
       expect(await prisma.tvdbSeries.count()).toBe(2);
 
-      // Write mode deletes every expired row with 0 orphaned TvdbEpisodes on SQLite.
+      // Write mode deletes every expired row (including TopicCategory) with 0 orphaned TvdbEpisodes on SQLite.
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       expect(await pruneExpiredDatabaseCaches(sweepNow)).toEqual({
         skipped: false,
@@ -1494,7 +1503,13 @@ for (const provider of selectedTestBackends()) {
         tvdbSeries: 1,
         tmdbMovies: 1,
         enqueueIntents: 1,
+        topicCategories: 1,
       });
+      expect(
+        (await prisma.topicCategory.findMany({ select: { topic: true } }))
+          .map((row) => row.topic)
+          .sort()
+      ).toEqual(["P23ActiveTopic", "P23LegacyNullExpiryTopic"]);
       expect(await prisma.tvdbSeries.findMany({ select: { id: true } })).toEqual([{ id: 99002 }]);
       expect(await prisma.tvdbEpisode.findMany({ select: { seriesId: true } })).toEqual([
         { seriesId: 99002 },

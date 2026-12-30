@@ -8,7 +8,7 @@
       "tier_default": false,
       "replacement_notes": "Selected by --changed on server/transports paths; excluded from --tier fast default because unit.all already runs all unit specs.",
       "owner_domain": "downloads-transports",
-      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/lib/bandwidth-policy.test.ts src/lib/live-events.test.ts src/lib/subtitle-convert.test.ts src/lib/ytdlp.test.ts src/server/audio-language.test.ts src/transports/dispatch.test.ts src/transports/download-transfer.test.ts src/transports/transfer-resume.test.ts src/transports/ffmpeg.test.ts src/transports/hls.test.ts src/server/orphan-scanner.test.ts src/instrumentation.test.ts src/lib/observability.test.ts src/app/api/downloads/route.test.ts src/app/api/health/route.test.ts src/app/api/proxy-test/route.test.ts",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/lib/bandwidth-policy.test.ts src/lib/live-events.test.ts src/lib/subtitle-convert.test.ts src/lib/ytdlp.test.ts src/server/audio-language.test.ts src/server/db-maintenance.test.ts src/transports/dispatch.test.ts src/transports/download-transfer.test.ts src/transports/transfer-resume.test.ts src/transports/ffmpeg.test.ts src/transports/hls.test.ts src/server/orphan-scanner.test.ts src/instrumentation.test.ts src/lib/observability.test.ts src/app/api/downloads/route.test.ts src/app/api/health/route.test.ts src/app/api/proxy-test/route.test.ts",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": false,

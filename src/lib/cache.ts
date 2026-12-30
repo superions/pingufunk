@@ -237,12 +237,13 @@ export interface DatabaseCachePruneResult {
   tvdbSeries: number;
   tmdbMovies: number;
   enqueueIntents: number;
+  topicCategories: number;
 }
 
 /**
  * Prune expired reconstructible database cache rows across SQLite and PostgreSQL.
  * Deletes expired `TvdbEpisode` children explicitly before `TvdbSeries` parents so SQLite
- * (`@prisma/adapter-better-sqlite3` without `PRAGMA foreign_keys = ON`) never retains orphans.
+ * never retains orphans even on older connections without `PRAGMA foreign_keys = ON`.
  * Strict no-op when `PINGUFUNK_WRITES_ENABLED=0`.
  */
 export async function pruneExpiredDatabaseCaches(
@@ -256,15 +257,18 @@ export async function pruneExpiredDatabaseCaches(
       tvdbSeries: 0,
       tmdbMovies: 0,
       enqueueIntents: 0,
+      topicCategories: 0,
     };
   }
   const expiredFilter = { expiresAt: { lte: now } };
-  const [sourceEnrichments, tvdbEpisodes, tmdbMovies, enqueueIntents] = await Promise.all([
-    prisma.sourceEnrichment.deleteMany({ where: expiredFilter }),
-    prisma.tvdbEpisode.deleteMany({ where: { series: expiredFilter } }),
-    prisma.tmdbMovie.deleteMany({ where: expiredFilter }),
-    prisma.enqueueIntent.deleteMany({ where: expiredFilter }),
-  ]);
+  const [sourceEnrichments, tvdbEpisodes, tmdbMovies, enqueueIntents, topicCategories] =
+    await Promise.all([
+      prisma.sourceEnrichment.deleteMany({ where: expiredFilter }),
+      prisma.tvdbEpisode.deleteMany({ where: { series: expiredFilter } }),
+      prisma.tmdbMovie.deleteMany({ where: expiredFilter }),
+      prisma.enqueueIntent.deleteMany({ where: expiredFilter }),
+      prisma.topicCategory.deleteMany({ where: expiredFilter }),
+    ]);
   // Delete TvdbSeries only after child TvdbEpisode rows are gone to prevent SQLite orphans.
   const tvdbSeries = await prisma.tvdbSeries.deleteMany({ where: expiredFilter });
   return {
@@ -274,5 +278,6 @@ export async function pruneExpiredDatabaseCaches(
     tvdbSeries: tvdbSeries.count,
     tmdbMovies: tmdbMovies.count,
     enqueueIntents: enqueueIntents.count,
+    topicCategories: topicCategories.count,
   };
 }

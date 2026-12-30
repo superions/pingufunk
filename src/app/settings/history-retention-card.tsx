@@ -10,13 +10,18 @@ interface HistoryRetentionCardProps {
   form: ReturnType<typeof useSettingsForm>;
 }
 
-const RETENTION_KEYS = ["download.historyRetentionDays", "download.historyMaxEntries"] as const;
+const RETENTION_KEYS = [
+  "download.historyRetentionDays",
+  "download.failedRetentionDays",
+  "download.historyMaxEntries",
+] as const;
 
 export function HistoryRetentionCard({ form }: HistoryRetentionCardProps) {
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const retentionDaysError = form.formError(["download.historyRetentionDays"]);
+  const failedDaysError = form.formError(["download.failedRetentionDays"]);
   const maxEntriesError = form.formError(["download.historyMaxEntries"]);
-  const hasError = retentionDaysError || maxEntriesError;
+  const hasError = retentionDaysError || failedDaysError || maxEntriesError;
 
   return (
     <Card>
@@ -32,7 +37,7 @@ export function HistoryRetentionCard({ form }: HistoryRetentionCardProps) {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label htmlFor="download-history-retention-days" className="text-sm font-medium block">
               Aufbewahrungsdauer (Tage, 0 = aus)
@@ -55,6 +60,34 @@ export function HistoryRetentionCard({ form }: HistoryRetentionCardProps) {
               (0–365 Tage; 0 deaktiviert die Altersgrenze).
             </p>
             {retentionDaysError && (
+              <p role="alert" className="text-xs text-destructive mt-1">
+                Bitte eine ganze Zahl zwischen 0 und 365 eingeben.
+              </p>
+            )}
+          </div>
+
+          <div>
+            <label htmlFor="download-failed-retention-days" className="text-sm font-medium block">
+              Fehlgeschlagene Jobs (Tage, 0 = allgemein)
+            </label>
+            <Input
+              id="download-failed-retention-days"
+              type="number"
+              min={0}
+              max={365}
+              step={1}
+              value={getFieldValue("download.failedRetentionDays")}
+              onChange={(event) =>
+                setFieldValue("download.failedRetentionDays", event.target.value)
+              }
+              aria-invalid={failedDaysError}
+              className="mt-1"
+            />
+            <p className="text-xs text-muted-foreground mt-1">
+              Optionale getrennte Aufbewahrung nur für fehlgeschlagene DB-Einträge (0–365 Tage; 0
+              nutzt die allgemeine Aufbewahrungsdauer).
+            </p>
+            {failedDaysError && (
               <p role="alert" className="text-xs text-destructive mt-1">
                 Bitte eine ganze Zahl zwischen 0 und 365 eingeben.
               </p>
