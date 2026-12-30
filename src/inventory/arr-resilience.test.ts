@@ -46,6 +46,8 @@ vi.mock("@/inventory/store", () => ({
 }));
 
 import { clearMetadataCaches } from "@/lib/cache";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
+import { ArrRequestError, createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { parseSonarrEpisodes, parseSonarrSeries } from "@/metadata/sonarr-metadata";
 import { openSonarrSession } from "@/inventory/sonarr-provider";
 import { getRadarrMonitoredMovies, parseRadarrMovie } from "@/inventory/radarr-provider";
@@ -59,6 +61,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setHostLookupImplementationForTests(null);
   clearMetadataCaches();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -338,4 +341,26 @@ it("drains an in-flight syncArrInventory run in stopInventorySync and bounds hun
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("blocks cloud-metadata Arr targets (literal and DNS-rebinding) before fetch while permitting LAN Arr hosts (R1.1)", async () => {
+  const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => Response.json([]));
+  vi.stubGlobal("fetch", fetchSpy);
+
+  expect(() => createReadOnlyArrJsonClient("http://169.254.169.254", "synthetic-key")).toThrow(
+    ArrRequestError
+  );
+
+  setHostLookupImplementationForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
+  const rebindClient = createReadOnlyArrJsonClient(
+    "http://sonarr-rebind.example:8989",
+    "synthetic-key"
+  );
+  await expect(rebindClient("api/v3/series")).rejects.toThrow(ArrRequestError);
+  expect(fetchSpy).not.toHaveBeenCalled();
+
+  setHostLookupImplementationForTests(async () => [{ address: "192.168.1.50", family: 4 }]);
+  const lanClient = createReadOnlyArrJsonClient("http://sonarr-lan.example:8989", "synthetic-key");
+  expect(await lanClient("api/v3/series")).toEqual([]);
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
 });

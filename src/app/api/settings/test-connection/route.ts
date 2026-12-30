@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withApiHandler } from "@/lib/api-handler";
 import { CredentialConfigurationError, externalCredential } from "@/lib/credential-settings";
-import { assertNotLinkLocalMetadataTarget } from "@/lib/ip-safety";
+import { isLinkLocalMetadataLiteral } from "@/lib/arr-base-url";
+import { safeFetch } from "@/lib/http-transport";
+import { BlockedTargetError } from "@/lib/ip-safety";
 import { getCredentialSetting, getSetting } from "@/lib/settings";
 import { arrApiUrl, ArrRequestError } from "@/lib/read-only-arr-client";
 import { redactText } from "@/lib/logger";
@@ -49,21 +51,40 @@ async function testArrTarget(
   if (!cred.configured || !cred.value) {
     return { ok: false, detail: `API-Key nicht konfiguriert (${credentialEnv} / _FILE).` };
   }
-  const url = arrApiUrl(baseUrl, "api/v3/system/status");
+  let parsedBase: URL | null = null;
   try {
-    await assertNotLinkLocalMetadataTarget(url);
+    parsedBase = new URL(baseUrl);
   } catch {
+    parsedBase = null;
+  }
+  if (parsedBase && isLinkLocalMetadataLiteral(parsedBase.hostname)) {
     return {
       ok: false,
       detail: "Link-Local-/Cloud-Metadata-Zieladresse ist aus Sicherheitsgründen blockiert.",
     };
   }
-  const response = await fetch(url, {
-    method: "GET",
-    headers: { "X-Api-Key": cred.value },
-    redirect: "error",
-    signal,
-  });
+  const url = arrApiUrl(baseUrl, "api/v3/system/status");
+  let response: Response;
+  try {
+    response = await safeFetch(
+      url,
+      {
+        method: "GET",
+        headers: { "X-Api-Key": cred.value },
+        redirect: "error",
+        signal,
+      },
+      { networkPolicy: "lan-no-metadata" }
+    );
+  } catch (error) {
+    if (error instanceof BlockedTargetError) {
+      return {
+        ok: false,
+        detail: "Link-Local-/Cloud-Metadata-Zieladresse ist aus Sicherheitsgründen blockiert.",
+      };
+    }
+    throw error;
+  }
   if (response.status === 401 || response.status === 403) {
     await cancelBody(response);
     return { ok: false, detail: `Authentifizierung fehlgeschlagen (HTTP ${response.status}).` };
@@ -89,13 +110,17 @@ async function testTvdb(signal: AbortSignal): Promise<{ ok: boolean; detail: str
   const body: Record<string, string> = { apikey: key };
   if (pin) body.pin = pin;
 
-  const response = await fetch("https://api4.thetvdb.com/v4/login", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-    redirect: "error",
-    signal,
-  });
+  const response = await safeFetch(
+    "https://api4.thetvdb.com/v4/login",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal,
+    },
+    { networkPolicy: "public" }
+  );
   await cancelBody(response);
   if (response.status === 401 || response.status === 403) {
     return { ok: false, detail: `TVDB-Anmeldung abgelehnt (HTTP ${response.status}).` };
@@ -117,12 +142,16 @@ async function testTmdb(signal: AbortSignal): Promise<{ ok: boolean; detail: str
       detail: "TMDB erfordert ein v4 Read Access Token (Bearer-JWT), keinen v3-Query-Key.",
     };
   }
-  const response = await fetch("https://api.themoviedb.org/3/configuration", {
-    method: "GET",
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
-    redirect: "error",
-    signal,
-  });
+  const response = await safeFetch(
+    "https://api.themoviedb.org/3/configuration",
+    {
+      method: "GET",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      redirect: "error",
+      signal,
+    },
+    { networkPolicy: "public" }
+  );
   await cancelBody(response);
   if (response.status === 401 || response.status === 403) {
     return { ok: false, detail: `TMDB-Token abgelehnt (HTTP ${response.status}).` };
@@ -140,14 +169,15 @@ async function testSrgSsr(signal: AbortSignal): Promise<{ ok: boolean; detail: s
     return { ok: false, detail: "SRG-SSR Consumer Key/Secret nicht vollständig konfiguriert." };
   }
   const basic = Buffer.from(`${key}:${secret}`).toString("base64");
-  const response = await fetch(
+  const response = await safeFetch(
     "https://api.srgssr.ch/oauth/v1/accesstoken?grant_type=client_credentials",
     {
       method: "POST",
       headers: { Authorization: `Basic ${basic}` },
       redirect: "error",
       signal,
-    }
+    },
+    { networkPolicy: "public" }
   );
   await cancelBody(response);
   if (response.status === 401 || response.status === 403) {

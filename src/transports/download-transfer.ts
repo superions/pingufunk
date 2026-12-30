@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import { createWriteStream, type WriteStream } from "fs";
-import { assertSafePublicDownloadTarget, type HostLookupFn } from "@/lib/ip-safety";
+import { safeFetch } from "@/lib/http-transport";
+import { BlockedTargetError, type HostLookupFn } from "@/lib/ip-safety";
 import {
   safeTransferErrorCode,
   type TransferFailure,
@@ -182,21 +183,27 @@ export async function downloadFile(
             lastProgressUpdate = 0;
           }
 
+          let response: Response;
           try {
-            await assertSafePublicDownloadTarget(
+            response = await safeFetch(
               url,
-              options?.lookupHost ? { lookupHost: options.lookupHost } : undefined
+              {
+                redirect: "error",
+                signal: attemptAbort.signal,
+                ...(Object.keys(prepared.headers).length > 0 ? { headers: prepared.headers } : {}),
+              },
+              {
+                networkPolicy: "public",
+                lookupHost: options?.lookupHost,
+              }
             );
           } catch (targetError) {
-            attemptFailure = recordFailure("blocked_target", targetError);
-            break;
+            if (targetError instanceof BlockedTargetError) {
+              attemptFailure = recordFailure("blocked_target", targetError);
+              break;
+            }
+            throw targetError;
           }
-
-          const response = await fetch(url, {
-            redirect: "error",
-            signal: attemptAbort.signal,
-            ...(Object.keys(prepared.headers).length > 0 ? { headers: prepared.headers } : {}),
-          });
           phase = "response";
           httpStatus = response.status;
           reader = response.body?.getReader();

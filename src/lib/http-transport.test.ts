@@ -1,0 +1,175 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchWithRetry } from "./fetch-retry";
+import { createPinnedHttpAgent, safeFetch } from "./http-transport";
+import { BlockedTargetError, setHostLookupImplementationForTests } from "./ip-safety";
+import { getLocalShow, loadLocalShows } from "@/metadata/shows-catalogue";
+
+async function startLocalServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void
+): Promise<{ port: number; close: () => Promise<void> }> {
+  const server = http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  return {
+    port,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+describe("Pinned Undici HTTP transport & SSRF guards (R1.1)", () => {
+  const closers: Array<() => Promise<void>> = [];
+
+  afterEach(async () => {
+    setHostLookupImplementationForTests(null);
+    delete process.env.SHOWS_URL;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    while (closers.length > 0) {
+      await closers.pop()!();
+    }
+  });
+
+  it("pins the validated DNS IP on a single lookup and blocks DNS-rebinding on subsequent resolution", async () => {
+    let serverHits = 0;
+    const seenHosts: string[] = [];
+    const server = await startLocalServer((req, res) => {
+      serverHits += 1;
+      seenHosts.push(String(req.headers.host ?? ""));
+      res.writeHead(200, { "Content-Type": "application/json", Connection: "close" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    closers.push(server.close);
+
+    // DNS rebinding simulation: 1st lookup returns valid local IP, 2nd lookup rebinds to cloud metadata.
+    let lookupCalls = 0;
+    const rebindingLookup = vi.fn(async () => {
+      lookupCalls += 1;
+      if (lookupCalls === 1) {
+        return [{ address: "127.0.0.1", family: 4 }];
+      }
+      return [{ address: "169.254.169.254", family: 4 }];
+    });
+
+    const first = await safeFetch(
+      `http://rebind-lan.example:${server.port}/api/v3/system/status`,
+      { headers: { Connection: "close" } },
+      { networkPolicy: "lan-no-metadata", lookupHost: rebindingLookup }
+    );
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ ok: true });
+    // Single DNS lookup was pinned directly to Undici's socket dial (no second lookup TOCTOU).
+    expect(lookupCalls).toBe(1);
+    expect(serverHits).toBe(1);
+    expect(seenHosts).toEqual([`rebind-lan.example:${server.port}`]);
+
+    // Second request observes the rebound metadata IP and aborts fail-closed before touching the socket.
+    await expect(
+      safeFetch(
+        `http://rebind-lan.example:${server.port}/api/v3/system/status`,
+        { headers: { Connection: "close" } },
+        { networkPolicy: "lan-no-metadata", lookupHost: rebindingLookup }
+      )
+    ).rejects.toThrow(BlockedTargetError);
+    expect(lookupCalls).toBe(2);
+    expect(serverHits).toBe(1);
+  });
+
+  it("enforces pinned lookup inside standalone createPinnedHttpAgent for public and lan-no-metadata policies", async () => {
+    const server = await startLocalServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain", Connection: "close" });
+      res.end("pinned-ok");
+    });
+    closers.push(server.close);
+
+    const lanAgent = createPinnedHttpAgent({
+      networkPolicy: "lan-no-metadata",
+      lookupHost: async () => [{ address: "127.0.0.1", family: 4 }],
+    });
+    closers.push(() => lanAgent.close());
+
+    const okRes = await fetch(`http://agent-lan.example:${server.port}/ok`, {
+      // @ts-expect-error Node 26 Undici dispatcher option
+      dispatcher: lanAgent,
+    });
+    expect(await okRes.text()).toBe("pinned-ok");
+
+    const publicAgent = createPinnedHttpAgent({
+      networkPolicy: "public",
+      lookupHost: async () => [{ address: "127.0.0.1", family: 4 }],
+    });
+    closers.push(() => publicAgent.close());
+
+    await expect(
+      fetch(`http://agent-rebind.example:${server.port}/blocked`, {
+        // @ts-expect-error Node 26 Undici dispatcher option
+        dispatcher: publicAgent,
+      })
+    ).rejects.toThrow();
+  });
+
+  it("never retries BlockedTargetError in fetchWithRetry and rejects 302 redirects fail-closed", async () => {
+    const rebindLookup = vi.fn(async () => [{ address: "127.0.0.1", family: 4 }]);
+    await expect(
+      fetchWithRetry(
+        "https://public-rebind.example/resource.json",
+        {},
+        { maxRetries: 3, baseDelayMs: 1, lookupHost: rebindLookup }
+      )
+    ).rejects.toThrow(BlockedTargetError);
+    // Must fail immediately on attempt 0 with zero retries.
+    expect(rebindLookup).toHaveBeenCalledTimes(1);
+
+    let redirectTargetHit = false;
+    const target = await startLocalServer((_req, res) => {
+      redirectTargetHit = true;
+      res.writeHead(200).end("secret");
+    });
+    closers.push(target.close);
+
+    const redirector = await startLocalServer((_req, res) => {
+      res.writeHead(302, { Location: `http://127.0.0.1:${target.port}/secret` });
+      res.end();
+    });
+    closers.push(redirector.close);
+
+    await expect(
+      safeFetch(`http://127.0.0.1:${redirector.port}/start`, {}, { networkPolicy: "public" })
+    ).rejects.toThrow();
+    expect(redirectTargetHit).toBe(false);
+  });
+
+  it("blocks private, metadata, and DNS-rebinding SHOWS_URL targets before fetch and falls back to bundled data/shows.json", async () => {
+    const fetchSpy = vi.fn<typeof globalThis.fetch>(() => {
+      throw new Error("SHOWS_URL SSRF target must never invoke fetch");
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    const nowSpy = vi.spyOn(Date, "now");
+    let fakeNow = Date.now() + 2 * 60 * 60 * 1000;
+
+    for (const unsafeUrl of [
+      "http://10.0.0.5/shows.json",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://192.168.1.10/shows.json",
+    ]) {
+      fakeNow += 2 * 60 * 60 * 1000;
+      nowSpy.mockReturnValue(fakeNow);
+      process.env.SHOWS_URL = unsafeUrl;
+      await loadLocalShows();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    }
+
+    fakeNow += 2 * 60 * 60 * 1000;
+    nowSpy.mockReturnValue(fakeNow);
+    process.env.SHOWS_URL = "https://rebind-shows.example/shows.json";
+    const lookupSpy = vi.fn(async () => [{ address: "127.0.0.1", family: 4 }]);
+    setHostLookupImplementationForTests(lookupSpy);
+    await loadLocalShows();
+    expect(lookupSpy).toHaveBeenCalledWith("rebind-shows.example");
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Bundled catalogue remained intact and readable.
+    expect(getLocalShow(481445)).not.toBeNull();
+  });
+});

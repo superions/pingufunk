@@ -1,7 +1,7 @@
 import { readBoundedProviderBytes } from "./bounded-provider-json";
 import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
-import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "./ip-safety";
+import { isPrivateOrLoopbackHostname } from "./ip-safety";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { LRUCache } from "lru-cache";
 
@@ -213,9 +213,6 @@ async function readMp4MediaFacts(
     // Parent metadata may precede a trailer seek by a few bytes. Include that
     // small look-behind instead of spending a second overlapping 1-MiB window.
     const rangeStart = Math.max(0, start - Math.min(256, MAX_BYTES - size));
-    if (requests === 1) {
-      await assertPublicHostnameResolves(url);
-    }
     const response = await fetchWithRetry(
       url,
       {

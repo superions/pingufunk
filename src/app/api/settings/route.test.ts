@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import { resolveSettingInvalidations } from "@/lib/settings-schema";
 
 const {
@@ -132,6 +133,38 @@ describe("POST /api/settings declarative cache invalidation", () => {
     expect(clearMetadataCachesMock).toHaveBeenCalledTimes(1);
     expect(clearSearchSnapshotsMock).toHaveBeenCalledTimes(1);
     expect(clearTTLCacheMock).not.toHaveBeenCalled();
+  });
+
+  afterEach(() => {
+    setHostLookupImplementationForTests(null);
+  });
+
+  it("rejects cloud-metadata Arr URLs (literal and DNS-resolved) while allowing LAN URLs (R1.1)", async () => {
+    const blockedLiteral = await postSettings({
+      "integration.sonarr.url": "http://169.254.169.254",
+    });
+    expect(blockedLiteral.status).toBe(400);
+    expect(upsertMock).not.toHaveBeenCalled();
+
+    const blockedIpv6 = await postSettings({
+      "integration.radarr.url": "http://[fe80::1]:7878",
+    });
+    expect(blockedIpv6.status).toBe(400);
+    expect(upsertMock).not.toHaveBeenCalled();
+
+    setHostLookupImplementationForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
+    const blockedDns = await postSettings({
+      "integration.sonarr.url": "http://meta-rebind.example:8989",
+    });
+    expect(blockedDns.status).toBe(400);
+    expect(upsertMock).not.toHaveBeenCalled();
+
+    setHostLookupImplementationForTests(async () => [{ address: "192.168.1.50", family: 4 }]);
+    const okLan = await postSettings({
+      "integration.sonarr.url": "http://sonarr.lan.example:8989",
+    });
+    expect(okLan.status).toBe(200);
+    expect(upsertMock).toHaveBeenCalledTimes(1);
   });
 
   it("invalidates metadata, search snapshots, and TTL cache for cache.ttl.metadata", async () => {

@@ -7,6 +7,7 @@ import { recordActivity } from "@/lib/activity-log";
 import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
+import { assertNotLinkLocalMetadataTarget } from "@/lib/ip-safety";
 import {
   DEFAULT_PRODUCT_SETTINGS,
   normalizeSetting,
@@ -237,6 +238,22 @@ export const POST = withApiHandler(
           { error: "Ungültige oder unbekannte Einstellung." },
           { status: 400 }
         );
+      }
+      if (
+        (key === "integration.sonarr.url" || key === "integration.radarr.url") &&
+        normalized !== ""
+      ) {
+        try {
+          await assertNotLinkLocalMetadataTarget(normalized);
+        } catch {
+          return NextResponse.json(
+            {
+              error:
+                "Link-Local-/Cloud-Metadata-Zieladresse ist aus Sicherheitsgründen nicht erlaubt.",
+            },
+            { status: 400 }
+          );
+        }
       }
       entries.push([key, normalized]);
     }

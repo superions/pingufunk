@@ -182,7 +182,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R1 — Sicherheit, SSRF-Transport, Proxy-Architektur, Auth & CSP
 
-- [ ] **R1.1 — Einheitlicher SSRF-fester Undici-HTTP-Transport (DNS-IP-Pinning, Arr-/Webhook-Metadata-Guard & Seed-URL-SSRF)**
+- [x] **R1.1 — Einheitlicher SSRF-fester Undici-HTTP-Transport (DNS-IP-Pinning, Arr-/Webhook-Metadata-Guard & Seed-URL-SSRF)**
   - **Abhängigkeit:** keine — sofort startbar.
   - **Zielowner & Dateien/Symbole:**
     - `package.json`, `yarn.lock` (explizite direkte Abhängigkeit `undici` deklarieren, kein Verlassen auf transitives Next.js-`undici`),

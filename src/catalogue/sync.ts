@@ -1,8 +1,12 @@
-import dns from "node:dns/promises";
 import net from "node:net";
 import { Readable } from "node:stream";
 import { pruneExpiredDatabaseCaches } from "@/lib/cache";
-import { isPrivateOrLoopbackIp } from "@/lib/ip-safety";
+import { safeFetch } from "@/lib/http-transport";
+import {
+  BlockedTargetError,
+  isPrivateOrLoopbackIp,
+  normalizeTargetHostname,
+} from "@/lib/ip-safety";
 import { logger, describeError } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
@@ -80,10 +84,7 @@ export function onCatalogueSynced(listener: CatalogueSyncedListener): () => void
   };
 }
 
-async function assertPublicHttpsUrl(
-  rawUrl: string,
-  lookupHost: (hostname: string) => Promise<Array<{ address: string; family: number }>>
-): Promise<URL> {
+function assertPublicHttpsFilmlisteUrl(rawUrl: string): URL {
   const url = new URL(rawUrl);
   if (url.protocol !== "https:") {
     throw new Error(`Blocked non-HTTPS Filmliste URL (${url.protocol})`);
@@ -91,24 +92,12 @@ async function assertPublicHttpsUrl(
   if (url.username || url.password) {
     throw new Error("Blocked Filmliste URL with embedded credentials");
   }
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const hostname = normalizeTargetHostname(url.hostname);
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")) {
     throw new Error("Blocked loopback Filmliste host");
   }
-  if (net.isIP(hostname)) {
-    if (isPrivateOrLoopbackIp(hostname)) {
-      throw new Error("Blocked private/loopback Filmliste IP");
-    }
-    return url;
-  }
-  const resolved = await lookupHost(hostname);
-  if (!resolved.length) {
-    throw new Error(`Could not resolve Filmliste host: ${hostname}`);
-  }
-  for (const record of resolved) {
-    if (isPrivateOrLoopbackIp(record.address)) {
-      throw new Error(`Blocked private/loopback Filmliste target (${hostname})`);
-    }
+  if (net.isIP(hostname) && isPrivateOrLoopbackIp(hostname)) {
+    throw new Error("Blocked private/loopback Filmliste IP");
   }
   return url;
 }
@@ -116,7 +105,7 @@ async function assertPublicHttpsUrl(
 /**
  * SSRF-safe HTTPS fetch for Filmliste distribution mirrors.
  * Follows at most 3 HTTPS 301/302/303/307/308 redirects to validated public hosts,
- * blocking HTTP downgrades and loopback/private IP targets.
+ * blocking HTTP downgrades and loopback/private IP targets with pinned DNS resolution.
  */
 export async function fetchWithSafeRedirects(
   initialUrl: string,
@@ -128,18 +117,35 @@ export async function fetchWithSafeRedirects(
     maxRedirects?: number;
   } = {}
 ): Promise<Response> {
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
-  const lookup = options.lookupHost ?? ((hostname: string) => dns.lookup(hostname, { all: true }));
   const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
 
-  let currentUrl = (await assertPublicHttpsUrl(initialUrl, lookup)).href;
+  let currentUrl = assertPublicHttpsFilmlisteUrl(initialUrl).href;
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const response = await fetchFn(currentUrl, {
-      method: "GET",
-      headers,
-      redirect: "manual",
-      ...(options.signal ? { signal: options.signal } : {}),
-    });
+    let response: Response;
+    try {
+      response = await safeFetch(
+        currentUrl,
+        {
+          method: "GET",
+          headers,
+          redirect: "manual",
+          ...(options.signal ? { signal: options.signal } : {}),
+        },
+        {
+          networkPolicy: "public",
+          lookupHost: options.lookupHost,
+          fetchImpl: options.fetchImpl,
+        }
+      );
+    } catch (error) {
+      if (error instanceof BlockedTargetError) {
+        throw new Error(
+          `Blocked private/loopback Filmliste target (${new URL(currentUrl).hostname})`,
+          { cause: error }
+        );
+      }
+      throw error;
+    }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       void response.body?.cancel().catch(() => {});
       if (hop >= maxRedirects) {
@@ -150,7 +156,7 @@ export async function fetchWithSafeRedirects(
         throw new Error(`Redirect response ${response.status} missing Location header`);
       }
       const nextUrl = new URL(location, currentUrl);
-      currentUrl = (await assertPublicHttpsUrl(nextUrl.href, lookup)).href;
+      currentUrl = assertPublicHttpsFilmlisteUrl(nextUrl.href).href;
       continue;
     }
     return response;

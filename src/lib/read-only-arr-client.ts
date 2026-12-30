@@ -41,7 +41,7 @@ async function fetchArrResponse(
     const response = await fetchWithRetry(
       url,
       { method: "GET", headers: { "X-Api-Key": credential } },
-      budget
+      { ...budget, networkPolicy: "lan-no-metadata" }
     );
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});

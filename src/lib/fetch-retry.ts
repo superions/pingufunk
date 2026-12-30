@@ -1,4 +1,6 @@
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { safeFetch } from "@/lib/http-transport";
+import { BlockedTargetError, type HostLookupFn, type NetworkPolicy } from "@/lib/ip-safety";
 import type { RequestBudgetLike } from "@/types/budget";
 
 /** Bounded retries for provider HTTP requests; response bodies need their own limit. */
@@ -14,6 +16,10 @@ export interface RetryOptions {
    * allowlisted callers can validate every redirect target explicitly (never `"follow"`).
    */
   redirect?: "error" | "manual";
+  /** Outbound SSRF network policy; defaults to `"public"`. */
+  networkPolicy?: NetworkPolicy;
+  /** Optional DNS lookup override for deterministic tests. */
+  lookupHost?: HostLookupFn;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -144,7 +150,14 @@ export async function fetchWithRetry(
       });
       const redirectMode = options.redirect === "manual" ? "manual" : "error";
       const response = await Promise.race([
-        fetch(url, { ...init, redirect: redirectMode, signal }),
+        safeFetch(
+          url,
+          { ...init, redirect: redirectMode, signal },
+          {
+            networkPolicy: options.networkPolicy ?? "public",
+            lookupHost: options.lookupHost,
+          }
+        ),
         timeout,
       ]);
       if (response.ok || !isRetryable(response.status) || attempt === maxRetries) {
@@ -153,6 +166,9 @@ export async function fetchWithRetry(
       controller.abort();
       void response.body?.cancel().catch(() => {});
     } catch (error) {
+      if (error instanceof BlockedTargetError) {
+        throw error;
+      }
       if (error instanceof FetchBudgetError || init.signal?.aborted || Date.now() >= deadlineAt) {
         recordDecision("request", "deadline_exceeded", "unavailable");
         throw new FetchBudgetError();

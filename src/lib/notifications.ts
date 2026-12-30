@@ -1,4 +1,7 @@
+import { isLinkLocalMetadataLiteral } from "./arr-base-url";
 import { CredentialConfigurationError, externalCredential } from "./credential-settings";
+import { safeFetch } from "./http-transport";
+import { BlockedTargetError, type HostLookupFn } from "./ip-safety";
 import { describeError, logger, redactText, registerRuntimeSecret } from "./logger";
 import { loadSentNotificationMap, mergeSentNotificationKeys } from "./notification-dedup";
 import { NOTIFICATION_FORMAT_META, type NotificationFormat } from "./notification-format-meta";
@@ -41,6 +44,8 @@ function parseWebhookUrl(raw: string): string | null {
     if (!parsed.hostname) return null;
     // Reject embedded credentials; supply secrets via PINGUFUNK_WEBHOOK_TOKEN_FILE instead.
     if (parsed.username || parsed.password) return null;
+    // Block cloud-metadata link-local literals while permitting LAN/Homelab webhook hosts.
+    if (isLinkLocalMetadataLiteral(parsed.hostname)) return null;
     return parsed.toString();
   } catch {
     return null;
@@ -99,7 +104,12 @@ async function resolveNotificationFormat(): Promise<NotificationFormat> {
  */
 export async function sendWebhookNotification(
   payload: NotificationPayload,
-  options?: { format?: NotificationFormat; telegramChatId?: string; fetchImpl?: typeof fetch }
+  options?: {
+    format?: NotificationFormat;
+    telegramChatId?: string;
+    fetchImpl?: typeof fetch;
+    lookupHost?: HostLookupFn;
+  }
 ): Promise<{ ok: boolean; status?: number; format: NotificationFormat; error?: string }> {
   const format = options?.format ?? (await resolveNotificationFormat());
   const config = await getWebhookConfig();
@@ -131,16 +141,22 @@ export async function sendWebhookNotification(
     }
     throw error;
   }
-  const fetchFn = options?.fetchImpl ?? fetch;
-
   try {
-    const response = await fetchFn(config.url, {
-      method: "POST",
-      headers: request.headers,
-      body: request.body,
-      redirect: "error",
-      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-    });
+    const response = await safeFetch(
+      config.url,
+      {
+        method: "POST",
+        headers: request.headers,
+        body: request.body,
+        redirect: "error",
+        signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+      },
+      {
+        networkPolicy: "lan-no-metadata",
+        fetchImpl: options?.fetchImpl,
+        lookupHost: options?.lookupHost,
+      }
+    );
     // Drain/cancel unused response stream so Undici sockets are released immediately.
     await response.body?.cancel().catch(() => {});
 
@@ -157,6 +173,13 @@ export async function sendWebhookNotification(
     }
     return { ok: true, status: response.status, format };
   } catch (error) {
+    if (error instanceof BlockedTargetError) {
+      return {
+        ok: false,
+        format,
+        error: "Webhook target blocked (link-local metadata address)",
+      };
+    }
     const details = describeError(error);
     const isRedirectError =
       details.message?.toLowerCase().includes("redirect") ||

@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   NOTIFICATION_FORMAT_META,
   NOTIFICATION_FORMATS,
@@ -375,6 +375,44 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     expect(redactText("err pushoverAppTok99 and pushoverUserKey88")).toBe(
       "err [REDACTED] and [REDACTED]"
     );
+  });
+
+  it("allows self-hosted LAN webhooks (192.168.1.50) while blocking cloud-metadata literals and DNS rebinding (R1.1)", async () => {
+    const payload: NotificationPayload = {
+      event: "notification.test",
+      title: "LAN Test",
+      message: "Check LAN vs metadata policy",
+      severity: "info",
+    };
+
+    // 1. LAN Ntfy webhook (RFC-1918 192.168.1.50) succeeds under `lan-no-metadata`.
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://192.168.1.50:8080/pingufunk";
+    const lanFetch = vi.fn<typeof fetch>(async () => new Response("ok", { status: 200 }));
+    const lanOk = await sendWebhookNotification(payload, { format: "ntfy", fetchImpl: lanFetch });
+    expect(lanOk.ok).toBe(true);
+    expect(lanFetch).toHaveBeenCalledTimes(1);
+
+    // 2. Cloud-metadata literal (169.254.169.254) is rejected fail-closed with zero network calls.
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://169.254.169.254/latest/meta-data/";
+    expect(await getWebhookStatus()).toBe("invalid");
+    const blockedFetch = vi.fn<typeof fetch>(async () => new Response("ok", { status: 200 }));
+    const metaLiteral = await sendWebhookNotification(payload, {
+      format: "generic",
+      fetchImpl: blockedFetch,
+    });
+    expect(metaLiteral.ok).toBe(false);
+    expect(blockedFetch).not.toHaveBeenCalled();
+
+    // 3. Hostname resolving via DNS to link-local metadata IP is blocked before fetch.
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://ntfy-rebind.example/pingufunk";
+    const metaDns = await sendWebhookNotification(payload, {
+      format: "ntfy",
+      fetchImpl: blockedFetch,
+      lookupHost: async () => [{ address: "169.254.169.254", family: 4 }],
+    });
+    expect(metaDns.ok).toBe(false);
+    expect(metaDns.error?.toLowerCase()).toContain("blocked");
+    expect(blockedFetch).not.toHaveBeenCalled();
   });
 
   it("keeps NOTIFICATION_FORMAT_META and NOTIFICATION_FORMAT_REGISTRY in 1:1 parity for all 6 formats (E3.5)", () => {
