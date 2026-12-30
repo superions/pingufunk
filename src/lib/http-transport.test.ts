@@ -2,8 +2,16 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchWithRetry } from "./fetch-retry";
-import { createPinnedHttpAgent, safeFetch } from "./http-transport";
+import {
+  createPinnedHttpAgent,
+  inferMediaProxyScope,
+  parseValidatedProxyUrl,
+  ProxyConfigurationError,
+  resolveProxyForScope,
+  safeFetch,
+} from "./http-transport";
 import { BlockedTargetError, setHostLookupImplementationForTests } from "./ip-safety";
+import { redactText } from "./logger";
 import { getLocalShow, loadLocalShows } from "@/metadata/shows-catalogue";
 
 async function startLocalServer(
@@ -24,6 +32,11 @@ describe("Pinned Undici HTTP transport & SSRF guards (R1.1)", () => {
   afterEach(async () => {
     setHostLookupImplementationForTests(null);
     delete process.env.SHOWS_URL;
+    delete process.env.PINGUFUNK_STREAMING_PROXY_URL;
+    delete process.env.PINGUFUNK_STREAMING_PROXY_URL_FILE;
+    delete process.env.PINGUFUNK_PROXY_ORF_URL;
+    delete process.env.PINGUFUNK_PROXY_SRF_URL;
+    delete process.env.PINGUFUNK_PROXY_YOUTUBE_URL;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     while (closers.length > 0) {
@@ -171,5 +184,83 @@ describe("Pinned Undici HTTP transport & SSRF guards (R1.1)", () => {
 
     // Bundled catalogue remained intact and readable.
     expect(getLocalShow(481445)).not.toBeNull();
+  });
+
+  it("routes ORF, SRF, and YouTube through scoped authenticated ProxyAgents while keeping ARD direct and rejecting socks5 (R1.2)", async () => {
+    const seenAuthHeaders: Array<{ url: string; auth?: string }> = [];
+    const proxyServer = await startLocalServer((req, res) => {
+      seenAuthHeaders.push({
+        url: String(req.url ?? ""),
+        auth:
+          typeof req.headers["proxy-authorization"] === "string"
+            ? req.headers["proxy-authorization"]
+            : undefined,
+      });
+      res.writeHead(200, { "Content-Type": "text/plain", Connection: "close" });
+      res.end("via-auth-proxy");
+    });
+    closers.push(proxyServer.close);
+
+    const orfProxy = `http://orfuser:orfSecretPass42@127.0.0.1:${proxyServer.port}`;
+    const srfProxy = `http://srfuser:srfSecretPass99@127.0.0.1:${proxyServer.port}`;
+    process.env.PINGUFUNK_PROXY_ORF_URL = orfProxy;
+    process.env.PINGUFUNK_PROXY_SRF_URL = srfProxy;
+
+    expect(await resolveProxyForScope("orf")).toBe(orfProxy);
+    expect(await resolveProxyForScope("srf")).toBe(srfProxy);
+    expect(await resolveProxyForScope("youtube")).toBeNull();
+    expect(await resolveProxyForScope("default")).toBeNull();
+
+    // ARD/ZDF/ARTE stay direct (undefined scope), while ORF/SRF/YouTube resolve to their sender scope.
+    expect(inferMediaProxyScope("https://mediathek.ard.de/video/123.mp4")).toBeUndefined();
+    expect(inferMediaProxyScope("https://nrodlzdf-a.akamaihd.net/video.mp4")).toBeUndefined();
+    expect(inferMediaProxyScope("https://www.arte.tv/de/videos/123/")).toBeUndefined();
+    expect(inferMediaProxyScope("https://on.orf.at/video/123")).toBe("orf");
+    expect(inferMediaProxyScope("https://il.srgssr.ch/integrationlayer/2.0/media.json")).toBe(
+      "srf"
+    );
+    expect(inferMediaProxyScope("https://rr1---sn.googlevideo.com/videoplayback?id=1")).toBe(
+      "youtube"
+    );
+
+    // Real Undici ProxyAgent forwards Proxy-Authorization Basic header and redacts password + Basic token.
+    const proxiedRes = await safeFetch(
+      "http://on.orf.at/api/test-episode",
+      { headers: { Connection: "close" } },
+      { proxyScope: "orf" }
+    );
+    expect(proxiedRes.status).toBe(200);
+    expect(await proxiedRes.text()).toBe("via-auth-proxy");
+    const expectedBasic = Buffer.from("orfuser:orfSecretPass42", "utf8").toString("base64");
+    expect(seenAuthHeaders).toEqual([
+      { url: "http://on.orf.at/api/test-episode", auth: `Basic ${expectedBasic}` },
+    ]);
+    const redacted = redactText(
+      `url=${orfProxy} pass=orfSecretPass42 hdr=Proxy-Authorization: Basic ${expectedBasic}`
+    );
+    expect(redacted).not.toContain("orfSecretPass42");
+    expect(redacted).not.toContain(expectedBasic);
+
+    // Fallback from global PINGUFUNK_STREAMING_PROXY_URL applies when scope-specific proxy is unset.
+    process.env.PINGUFUNK_STREAMING_PROXY_URL = `http://127.0.0.1:${proxyServer.port}`;
+    expect(await resolveProxyForScope("youtube")).toBe(`http://127.0.0.1:${proxyServer.port}`);
+    // Scope-specific ORF proxy still wins over global fallback.
+    expect(await resolveProxyForScope("orf")).toBe(orfProxy);
+
+    // socks5:// and socks5h:// are rejected cleanly with ProxyConfigurationError (and 0 retries in fetchWithRetry).
+    expect(() => parseValidatedProxyUrl("socks5://user:pass@127.0.0.1:1080")).toThrow(
+      ProxyConfigurationError
+    );
+    expect(() => parseValidatedProxyUrl("socks5h://127.0.0.1:1080")).toThrow(
+      ProxyConfigurationError
+    );
+    process.env.PINGUFUNK_PROXY_YOUTUBE_URL = "socks5://127.0.0.1:1080";
+    await expect(
+      fetchWithRetry(
+        "https://rr1---sn.googlevideo.com/videoplayback",
+        {},
+        { proxyScope: "youtube", maxRetries: 3, baseDelayMs: 1 }
+      )
+    ).rejects.toThrow(ProxyConfigurationError);
   });
 });

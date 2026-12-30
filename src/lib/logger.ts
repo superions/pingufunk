@@ -11,7 +11,7 @@ const QUERY_SECRET_PATTERN =
   /((?:[?&]|\b)(?:apikey|api_key|token|access_token|sig|signature|auth|key|secret|password|passwd)=)[^&\s"'<>]+/gi;
 
 const HEADER_SECRET_PATTERN =
-  /\b((?:authorization|x-api-key|x-pingufunk-proxy-secret)\s*[:=]\s*(?:bearer\s+)?)[^\s,"';}]+/gi;
+  /\b((?:authorization|proxy-authorization|x-api-key|x-pingufunk-proxy-secret)\s*[:=]\s*(?:(?:bearer|basic)\s+)?)[^\s,"';}]+/gi;
 
 const BEARER_PATTERN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { getCatalogueStore } from "@/catalogue/store";
 import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { inferMediaProxyScope } from "@/lib/http-transport";
 import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
@@ -136,6 +137,7 @@ export async function stageSubtitlesForDownload(
         ...(signal ? [signal] : []),
         AbortSignal.timeout(SUBTITLE_TIMEOUT_MS),
       ]);
+      const proxyScope = inferMediaProxyScope(downloadUrl) ?? inferMediaProxyScope(candidate.url);
       const response = await fetchWithRetry(
         candidate.url,
         {
@@ -143,7 +145,7 @@ export async function stageSubtitlesForDownload(
           headers: { Accept: "text/vtt,application/ttml+xml,application/xml,text/xml,*/*;q=0.1" },
           signal: trackSignal,
         },
-        { requestBudget: budget, maxRetries: 0 }
+        { requestBudget: budget, maxRetries: 0, proxyScope }
       );
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});

@@ -77,15 +77,14 @@ export async function readYoutubeMetadata(
     "--playlist-end",
     String(offset + 100),
   ];
-  const proxy = await getYtdlpProxyUrl();
-  if (proxy) args.push("--proxy", proxy);
+  const proxyUrl = await getYtdlpProxyUrl("youtube");
   args.push("--", input.url);
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      env: buildSafeChildEnv(),
+      env: buildSafeChildEnv(process.env, { proxyUrl }),
     });
     const owned = bindOwnedProcessAbort(child, signal);
     const chunks: Buffer[] = [];

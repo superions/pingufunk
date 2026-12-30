@@ -4,6 +4,7 @@ import * as path from "path";
 import { createHash } from "crypto";
 import release from "./ytdlp-release.json" with { type: "json" };
 import { getYtdlpPath } from "@/lib/env";
+import { resolveProxyForScope, type ProxyScope } from "@/lib/http-transport";
 import { getCredentialSetting, readLegacySettingRaw } from "@/lib/settings";
 import { describeError, logger } from "@/lib/logger";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
@@ -63,18 +64,10 @@ export async function getConfiguredYtdlpPath(): Promise<string> {
   return YTDLP_PATH;
 }
 
-export async function getYtdlpProxyUrl(): Promise<string | null> {
-  const proxyUrl = await getCredentialSetting("download.proxyUrl");
-  if (!proxyUrl?.trim()) return null;
-  const parsed = new URL(proxyUrl.trim());
-  if (
-    !["http:", "https:", "socks4:", "socks4a:", "socks5:", "socks5h:"].includes(parsed.protocol) ||
-    parsed.username ||
-    parsed.password
-  ) {
-    throw new Error("Unsupported proxy configuration");
-  }
-  return proxyUrl.trim();
+export async function getYtdlpProxyUrl(scope: ProxyScope = "default"): Promise<string | null> {
+  return resolveProxyForScope(scope, {
+    legacyFallback: () => getCredentialSetting("download.proxyUrl"),
+  });
 }
 
 export async function ensureYtdlpExists(): Promise<boolean> {
@@ -198,31 +191,53 @@ export async function testYtdlp(options?: {
   });
 }
 
+const DEFAULT_PROXY_TEST_URLS: Record<ProxyScope, string> = {
+  default: "https://www.srf.ch",
+  hls: "https://www.srf.ch",
+  srf: "https://www.srf.ch",
+  orf: "https://on.orf.at",
+  youtube: "https://www.youtube.com",
+};
+
 export async function testProxy(
-  testUrl: string = "https://www.srf.ch",
-  options?: { allowInstall?: boolean }
-): Promise<{ success: boolean; error?: string }> {
-  const proxyUrl = await getYtdlpProxyUrl();
+  testUrl?: string,
+  options?: { allowInstall?: boolean; scope?: ProxyScope }
+): Promise<{ success: boolean; scope?: ProxyScope; error?: string }> {
+  const scope: ProxyScope = options?.scope ?? "default";
+  const scopeField = options?.scope ? { scope } : {};
+  const resolvedUrl = testUrl ?? DEFAULT_PROXY_TEST_URLS[scope];
+  const proxyUrl = await getYtdlpProxyUrl(scope);
   if (!proxyUrl) {
-    return { success: false, error: "No proxy configured" };
+    return { success: false, ...scopeField, error: "No proxy configured" };
   }
 
   const ytdlpPath = await hasYtdlpBinary(options?.allowInstall ?? true);
   if (!ytdlpPath) {
-    return { success: false, error: "yt-dlp not available" };
+    return { success: false, ...scopeField, error: "yt-dlp not available" };
   }
 
   return new Promise((resolve) => {
     let settled = false;
     const controller = new AbortController();
+    // Never pass `--proxy` in CLI args so authenticated proxy credentials cannot appear in `/proc/<pid>/cmdline`.
     const proc = spawn(
       /*turbopackIgnore: true*/ ytdlpPath,
-      ["--proxy", proxyUrl, "--simulate", "--no-warnings", "--", testUrl],
+      [
+        "--ignore-config",
+        "--no-plugin-dirs",
+        "--no-remote-components",
+        "--no-update",
+        "--no-cache-dir",
+        "--simulate",
+        "--no-warnings",
+        "--",
+        resolvedUrl,
+      ],
       {
         detached: process.platform !== "win32",
         windowsHide: true,
         stdio: ["ignore", "ignore", "ignore"],
-        env: buildSafeChildEnv(),
+        env: buildSafeChildEnv(process.env, { proxyUrl }),
       }
     );
     bindOwnedProcessAbort(proc, controller.signal);
@@ -231,7 +246,7 @@ export async function testProxy(
       if (settled) return;
       settled = true;
       controller.abort(new Error("Proxy test timeout"));
-      resolve({ success: false, error: "Connection timeout" });
+      resolve({ success: false, ...scopeField, error: "Connection timeout" });
     }, YTDLP_PROXY_TIMEOUT_MS);
     timeout.unref?.();
 
@@ -240,9 +255,9 @@ export async function testProxy(
       settled = true;
       clearTimeout(timeout);
       if (code === 0) {
-        resolve({ success: true });
+        resolve({ success: true, ...scopeField });
       } else {
-        resolve({ success: false, error: `Connection failed (code ${code})` });
+        resolve({ success: false, ...scopeField, error: `Connection failed (code ${code})` });
       }
     });
 
@@ -250,7 +265,7 @@ export async function testProxy(
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
-      resolve({ success: false, error: "yt-dlp process failed" });
+      resolve({ success: false, ...scopeField, error: "yt-dlp process failed" });
     });
   });
 }

@@ -58,14 +58,19 @@ Fehler-Playbooks für häufige Störungen zusammen.
 - **Symptom:** Downloads oder Anreicherungen von ORF/SRF schlagen mit `HTTP 403`
   oder `unavailable` fehl.
 - **Prüfung:**
-  1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` gesetzt und ohne
-     eingebettete Zugangsdaten formuliert ist (Proxy-URLs mit `user:pass@`
-     werden aus Sicherheitsgründen abgelehnt).
-  2. Verbindung direkt in `/settings` → _Allgemein_ über **Proxy testen**
-     (oder per `POST /api/proxy-test`) prüfen — arbeitet rein lesend und läuft
-     auch im Wartungsmodus (`PINGUFUNK_WRITES_ENABLED=0`).
-- **Behebung:** Geeigneten geographisch passenden Proxy ohne eingebettete
-  URL-Credentials über `PINGUFUNK_STREAMING_PROXY_URL_FILE` bereitstellen;
+  1. Prüfen, ob ein gültiger `http://`- oder `https://`-Proxy über
+     `PINGUFUNK_PROXY_ORF_URL_FILE`, `PINGUFUNK_PROXY_SRF_URL_FILE` (oder den
+     globalen Fallback `PINGUFUNK_STREAMING_PROXY_URL_FILE`) konfiguriert ist.
+     Authentifizierte HTTP(S)-Proxys (`http://user:pass@host:port`) werden
+     unterstützt und automatisch redaktiert; `socks5://` wird von Undici
+     `ProxyAgent` abgelehnt.
+  2. Verbindung direkt in `/settings` → _Allgemein_ mit passendem **Proxy-Scope**
+     (`ORF`, `SRF`, `YouTube` oder `Global`) über **Proxy testen** (oder per
+     `POST /api/proxy-test` mit `{ "scope": "orf" | "srf" | "youtube" | "default" }`)
+     prüfen — arbeitet rein lesend und läuft auch im Wartungsmodus
+     (`PINGUFUNK_WRITES_ENABLED=0`).
+- **Behebung:** Geeigneten geographisch passenden HTTP(S)-Proxy über das
+  sender-spezifische Secret bereitstellen (ARD/ZDF/ARTE bleiben direkt);
   anschließend betroffenen Sender-Cache unter `/settings` → _Cache_ leeren.
 
 ### Playbook 3: Disk-Space-Guard blockiert Downloads / verwaiste Dateien

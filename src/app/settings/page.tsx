@@ -212,7 +212,12 @@ export default function SettingsPage() {
 
             {/* General Tab */}
             <TabsContent value="general" className="space-y-4">
-              <GeneralSettingsCards form={form} settings={settings} webhookStatus={webhookStatus} />
+              <GeneralSettingsCards
+                form={form}
+                settings={settings}
+                webhookStatus={webhookStatus}
+                secretStatuses={secretStatuses}
+              />
             </TabsContent>
 
             {/* API Keys Tab */}

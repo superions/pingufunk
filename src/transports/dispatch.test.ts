@@ -1,8 +1,11 @@
 import * as fs from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SourceDownloadError } from "@/lib/download-failure";
+import { downloadFile } from "./download-transfer";
 import type { YoutubeSourceReference } from "@/lib/youtube-source";
 import type { SourceDownloadContext } from "@/types/provider";
 import {
@@ -50,6 +53,8 @@ function makeContext(
 
 describe("transports/dispatch", () => {
   afterEach(() => {
+    delete process.env.PINGUFUNK_PROXY_YOUTUBE_URL;
+    delete process.env.PINGUFUNK_STREAMING_PROXY_URL;
     vi.restoreAllMocks();
   });
 
@@ -154,6 +159,54 @@ describe("transports/dispatch", () => {
     } finally {
       await fs.rm(stagingDir, { recursive: true, force: true });
       await fs.rm(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("routes YouTube googlevideo downloadFile transfers through PINGUFUNK_PROXY_YOUTUBE_URL with auth header (R1.2)", async () => {
+    const proxiedRequests: Array<{ url: string; auth?: string }> = [];
+    const payload = Buffer.from("synthetic-googlevideo-stream-bytes");
+    const proxyServer = http.createServer((req, res) => {
+      proxiedRequests.push({
+        url: String(req.url ?? ""),
+        auth:
+          typeof req.headers["proxy-authorization"] === "string"
+            ? req.headers["proxy-authorization"]
+            : undefined,
+      });
+      res.writeHead(206, {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(payload.length),
+        "Content-Range": `bytes 0-${payload.length - 1}/${payload.length}`,
+        Connection: "close",
+      });
+      res.end(payload);
+    });
+    await new Promise<void>((resolve) => proxyServer.listen(0, "127.0.0.1", resolve));
+    const { port } = proxyServer.address() as AddressInfo;
+
+    const stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "pf-yt-proxy-"));
+    try {
+      process.env.PINGUFUNK_PROXY_YOUTUBE_URL = `http://ytuser:ytPass99@127.0.0.1:${port}`;
+      const destFile = path.join(stagingDir, "stream.video");
+      const failure = await downloadFile(
+        "http://rr1---sn.googlevideo.com/videoplayback?id=test123",
+        destFile,
+        undefined,
+        new AbortController().signal,
+        { chunkSize: 1024 * 1024, proxyScope: "youtube" }
+      );
+      expect(failure).toBeNull();
+      expect(await fs.readFile(destFile)).toEqual(payload);
+      const expectedAuth = `Basic ${Buffer.from("ytuser:ytPass99", "utf8").toString("base64")}`;
+      expect(proxiedRequests).toEqual([
+        {
+          url: "http://rr1---sn.googlevideo.com/videoplayback?id=test123",
+          auth: expectedAuth,
+        },
+      ]);
+    } finally {
+      await new Promise<void>((resolve) => proxyServer.close(() => resolve()));
+      await fs.rm(stagingDir, { recursive: true, force: true });
     }
   });
 });

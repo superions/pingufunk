@@ -42,7 +42,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
             speed
           ),
         context.signal,
-        { chunkSize: 10 * 1024 * 1024, pace: paceDownloadBytes }
+        { chunkSize: 10 * 1024 * 1024, pace: paceDownloadBytes, proxyScope: "youtube" }
       );
       if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
       completedBytes += (await fs.stat(/*turbopackIgnore: true*/ file)).size;

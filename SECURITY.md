@@ -8,18 +8,20 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
 
 ## Sicherheitsarchitektur im Überblick
 
-- **Serverseitige Geheimnisse & Fail-Closed:** Alle 14 Server-Secrets
+- **Serverseitige Geheimnisse & Fail-Closed:** Alle 17 Server-Secrets
   (`DATABASE_URL`, `PINGUFUNK_API_KEY`, `PINGUFUNK_UI_PASSWORD`,
   `PINGUFUNK_FORWARD_AUTH_SECRET`, `PINGUFUNK_WEBHOOK_URL`,
-  `PINGUFUNK_WEBHOOK_TOKEN`, Arr-/Metadaten-/SRF-Keys und Streaming-Proxy)
+  `PINGUFUNK_WEBHOOK_TOKEN`, Arr-/Metadaten-/SRF-Keys sowie globaler und
+  Pro-Sender-Streaming-Proxys `PINGUFUNK_PROXY_{ORF,SRF,YOUTUBE}_URL`)
   liegen ausschließlich serverseitig (bevorzugt über nicht-symbolische
   `*_FILE`-Secret-Dateien). Leere, unlesbare, symbolisch verlinkte oder
   widersprüchliche Secret-Konfigurationen schlagen fail-closed fehl.
 - **Automatische Redaktion:** `src/lib/logger.ts` und alle API-Fehlerpfade
-  redaktieren bekannte Secrets (inkl. Legacy-DB-Credentials sowie URL- und
-  Base64-kodierter Varianten), Datenbank-URLs, Bearer-Tokens,
-  `X-Pingufunk-Proxy-Secret`, Query-`apikey`s, Telegram-Bot-Tokens und
-  Discord-Webhook-Tokens.
+  redaktieren bekannte Secrets (inkl. Legacy-DB-Credentials, Proxy-Zugangsdaten
+  samt Basic-Auth-Header sowie URL- und Base64-kodierter Varianten),
+  Datenbank-URLs, Bearer-Tokens, `X-Pingufunk-Proxy-Secret`, Query-`apikey`s,
+  Telegram-Bot-Tokens und Discord-Webhook-Tokens. Proxy-Zugangsdaten werden
+  niemals über CLI-Argumente (`--proxy`) an `yt-dlp` übergeben.
 - **CSRF-, Header- & Authentifizierungsschutz:** Mutierende Web-UI- und
   SABnzbd-Routen prüfen `Sec-Fetch-Site`, `Origin` und `Referer`. Alle Antworten
   liefern `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,

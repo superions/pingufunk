@@ -123,12 +123,45 @@ it("never installs a missing yt-dlp binary during maintenance", async () => {
   }
 });
 
-it("rejects proxy credentials before they can enter process arguments", async () => {
-  getSetting.mockImplementation(async (key: string) =>
-    key === "download.proxyUrl" ? "http://user:secret@proxy.invalid" : "/fixture/yt-dlp"
-  );
-  await expect(testProxy()).rejects.toThrow("Unsupported proxy configuration");
-  expect(spawn).not.toHaveBeenCalled();
+it("passes authenticated HTTP(S) proxy credentials via child env (never --proxy CLI argv) and rejects socks5 (R1.2)", async () => {
+  try {
+    getSetting.mockImplementation(async (key: string) =>
+      key === "download.proxyUrl" ? "http://user:secretPass@proxy.invalid:8080" : "/fixture/yt-dlp"
+    );
+    const run = testProxy("https://www.srf.ch", { allowInstall: false });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    const [, args, opts] = spawn.mock.calls[0] as [string, string[], { env?: NodeJS.ProcessEnv }];
+    expect(args).not.toContain("--proxy");
+    expect(args.join(" ")).not.toContain("secretPass");
+    expect(opts.env?.HTTPS_PROXY).toBe("http://user:secretPass@proxy.invalid:8080");
+    expect(opts.env?.HTTP_PROXY).toBe("http://user:secretPass@proxy.invalid:8080");
+    child.emit("close", 0);
+    expect(await run).toEqual({ success: true });
+
+    // Scope-specific ORF proxy wins over global fallback and targets ORF test URL.
+    vi.stubEnv("PINGUFUNK_PROXY_ORF_URL", "http://at:atPass@at-proxy.invalid:3128");
+    const orfRun = testProxy(undefined, { allowInstall: false, scope: "orf" });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+    const [, orfArgs, orfOpts] = spawn.mock.calls[1] as [
+      string,
+      string[],
+      { env?: NodeJS.ProcessEnv },
+    ];
+    expect(orfArgs).not.toContain("--proxy");
+    expect(orfArgs.slice(-2)).toEqual(["--", "https://on.orf.at"]);
+    expect(orfOpts.env?.HTTPS_PROXY).toBe("http://at:atPass@at-proxy.invalid:3128");
+    child.emit("close", 0);
+    expect(await orfRun).toEqual({ success: true, scope: "orf" });
+
+    // socks5:// is rejected before spawning yt-dlp.
+    vi.stubEnv("PINGUFUNK_PROXY_ORF_URL", "socks5://127.0.0.1:1080");
+    await expect(testProxy(undefined, { allowInstall: false, scope: "orf" })).rejects.toThrow(
+      /Unsupported proxy protocol/
+    );
+    expect(spawn).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it.each(["mkv", "mp4"] as const)(

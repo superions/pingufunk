@@ -1,5 +1,6 @@
 import path from "node:path";
 import { assertNewOutputPath } from "@/lib/download-paths";
+import { inferMediaProxyScope } from "@/lib/http-transport";
 import { assertSafePublicDownloadTarget } from "@/lib/ip-safety";
 import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/stream-url";
 import { isOriginalAudioEnabled } from "@/lib/settings";
@@ -86,6 +87,7 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     }
 
     const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
+    const proxyScope = inferMediaProxyScope(streamUrl) ?? inferMediaProxyScope(finalVideoUrl);
     const result = await downloadHlsStream(
       finalVideoUrl,
       outputPath,
@@ -101,7 +103,8 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
         : undefined,
       includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
       context.mkvMetadata,
-      limitRateKbps
+      limitRateKbps,
+      ...(proxyScope ? ([proxyScope] as const) : [])
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
     return { path: result.outputPath || outputPath, extension };

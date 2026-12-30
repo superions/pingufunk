@@ -1,6 +1,7 @@
 import * as fs from "fs/promises";
 import { createWriteStream, type WriteStream } from "fs";
-import { safeFetch } from "@/lib/http-transport";
+import { CredentialConfigurationError } from "@/lib/credential-settings";
+import { ProxyConfigurationError, safeFetch, type ProxyScope } from "@/lib/http-transport";
 import { BlockedTargetError, type HostLookupFn } from "@/lib/ip-safety";
 import {
   safeTransferErrorCode,
@@ -35,6 +36,7 @@ export interface DownloadFileOptions {
   stallTimeoutMs?: number;
   maxBytes?: number;
   maxDurationMs?: number;
+  proxyScope?: ProxyScope;
   lookupHost?: HostLookupFn;
   pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
 }
@@ -194,11 +196,16 @@ export async function downloadFile(
               },
               {
                 networkPolicy: "public",
+                proxyScope: options?.proxyScope,
                 lookupHost: options?.lookupHost,
               }
             );
           } catch (targetError) {
-            if (targetError instanceof BlockedTargetError) {
+            if (
+              targetError instanceof BlockedTargetError ||
+              targetError instanceof ProxyConfigurationError ||
+              targetError instanceof CredentialConfigurationError
+            ) {
               attemptFailure = recordFailure("blocked_target", targetError);
               break;
             }

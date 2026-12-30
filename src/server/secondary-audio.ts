@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { inferMediaProxyScope } from "@/lib/http-transport";
 import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
@@ -99,8 +100,10 @@ async function stageSecondaryMp4Audio(
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
 
   try {
+    const proxyScope = inferMediaProxyScope(downloadUrl) ?? inferMediaProxyScope(candidate.url);
     const failure = await downloadFile(candidate.url, tempPath, undefined, combinedSignal, {
       pace: paceDownloadBytes,
+      proxyScope,
     });
     if (failure) {
       await cleanup();

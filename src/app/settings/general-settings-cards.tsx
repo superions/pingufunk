@@ -18,13 +18,27 @@ import { HistoryRetentionCard } from "./history-retention-card";
 import { BandwidthSettingsCard } from "./bandwidth-settings-card";
 import { NotificationsSettingsCard } from "./notifications-settings-card";
 
+type ProxyTestScope = "default" | "orf" | "srf" | "youtube";
+
 interface GeneralSettingsProps {
   form: ReturnType<typeof useSettingsForm>;
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
   webhookStatus: PingufunkApiKeyStatus;
+  secretStatuses?: Partial<Record<string, PingufunkApiKeyStatus>>;
 }
 
-export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralSettingsProps) {
+const PROXY_SCOPE_ENV_KEYS: Record<Exclude<ProxyTestScope, "default">, string> = {
+  orf: "PINGUFUNK_PROXY_ORF_URL",
+  srf: "PINGUFUNK_PROXY_SRF_URL",
+  youtube: "PINGUFUNK_PROXY_YOUTUBE_URL",
+};
+
+export function GeneralSettingsCards({
+  form,
+  settings,
+  webhookStatus,
+  secretStatuses,
+}: GeneralSettingsProps) {
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const downloadPathError =
     normalizeSetting("download.path", getFieldValue("download.path")) === null;
@@ -32,18 +46,32 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
   const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
   const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
-  const proxyConfigured = Boolean(settings["download.proxyUrl"]);
+  const globalProxyStatus: PingufunkApiKeyStatus =
+    secretStatuses?.PINGUFUNK_STREAMING_PROXY_URL ??
+    (settings["download.proxyUrl"] ? "present" : "missing");
+  const globalProxyConfigured = globalProxyStatus === "present";
+  const [proxyScope, setProxyScope] = useState<ProxyTestScope>("default");
+  const selectedScopeStatus: PingufunkApiKeyStatus =
+    proxyScope === "default"
+      ? globalProxyStatus
+      : (secretStatuses?.[PROXY_SCOPE_ENV_KEYS[proxyScope]] ?? "missing");
+  const selectedScopeRunnable =
+    selectedScopeStatus === "present" ||
+    (selectedScopeStatus === "missing" && globalProxyConfigured);
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyFeedback, setProxyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   const handleTestProxy = async () => {
-    if (testingProxy || !proxyConfigured) return;
+    if (testingProxy || !selectedScopeRunnable) return;
     setTestingProxy(true);
     setProxyFeedback(null);
     try {
-      const data = await apiFetch<{ success?: boolean; error?: string } | null>("/api/proxy-test", {
-        method: "POST",
-      });
+      const data = await apiFetch<{ success?: boolean; error?: string } | null>(
+        "/api/proxy-test",
+        proxyScope === "default"
+          ? { method: "POST" }
+          : { method: "POST", body: { scope: proxyScope } }
+      );
       if (data?.success) {
         setProxyFeedback({ ok: true, message: "Proxy erreichbar (yt-dlp-Test erfolgreich)." });
       } else {
@@ -315,22 +343,74 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
             </p>
           </div>
           <div className="space-y-2">
-            <p className="text-sm font-medium">Streaming-Proxy (optional)</p>
+            <p className="text-sm font-medium">Streaming- &amp; Sender-Proxys (optional)</p>
             <p className="text-xs text-muted-foreground">
-              Serverseitig über <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> konfigurieren.
-              Proxy-URLs mit Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten
-              führen würde.
+              Serverseitig über <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> (globaler Fallback)
+              oder gezielt pro Sender über <code>PINGUFUNK_PROXY_ORF_URL_FILE</code>,{" "}
+              <code>PINGUFUNK_PROXY_SRF_URL_FILE</code> und{" "}
+              <code>PINGUFUNK_PROXY_YOUTUBE_URL_FILE</code> konfigurieren (ARD/ZDF/ARTE bleiben
+              standardmäßig direkt). Authentifizierte <code>http://</code>-/<code>https://</code>
+              -Proxys (<code>user:pass@host:port</code>) werden unterstützt, automatisch redaktiert
+              und sicher über die Prozessumgebung statt per CLI-Argument weitergereicht;{" "}
+              <code>socks5://</code> wird abgelehnt.
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">
-                {proxyConfigured ? "Konfiguriert" : "Nicht konfiguriert"}
+              <Badge
+                variant="outline"
+                className={
+                  globalProxyStatus === "invalid"
+                    ? "border-destructive text-destructive"
+                    : undefined
+                }
+              >
+                Global:{" "}
+                {globalProxyStatus === "present"
+                  ? "Konfiguriert"
+                  : globalProxyStatus === "invalid"
+                    ? "Fehlkonfiguriert"
+                    : "Nicht konfiguriert"}
               </Badge>
+              {(["orf", "srf", "youtube"] as const).map((scope) => {
+                const status = secretStatuses?.[PROXY_SCOPE_ENV_KEYS[scope]];
+                if (!status || status === "missing" || status === "unknown") return null;
+                return (
+                  <Badge
+                    key={scope}
+                    variant="outline"
+                    className={
+                      status === "invalid" ? "border-destructive text-destructive" : undefined
+                    }
+                  >
+                    {scope.toUpperCase()}:{" "}
+                    {status === "present" ? "Konfiguriert" : "Fehlkonfiguriert"}
+                  </Badge>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="proxy-test-scope" className="sr-only">
+                Proxy-Scope für Verbindungstest
+              </label>
+              <select
+                id="proxy-test-scope"
+                value={proxyScope}
+                onChange={(event) => {
+                  setProxyScope(event.target.value as ProxyTestScope);
+                  setProxyFeedback(null);
+                }}
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              >
+                <option value="default">Standard (Global)</option>
+                <option value="orf">ORF (AT)</option>
+                <option value="srf">SRF (CH)</option>
+                <option value="youtube">YouTube</option>
+              </select>
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 onClick={() => void handleTestProxy()}
-                disabled={!proxyConfigured || testingProxy}
+                disabled={!selectedScopeRunnable || testingProxy}
               >
                 {testingProxy ? (
                   <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />

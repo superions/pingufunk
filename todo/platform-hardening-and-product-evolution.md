@@ -206,7 +206,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (neue `src/lib/http-transport.test.ts` & `src/lib/ip-safety.test.ts`, erweitert in `src/inventory/arr-resilience.test.ts`, `src/lib/notifications.test.ts`, `src/matching/rulesets.test.ts`): DNS-Rebinding-Simulation (2. Lookup liefert `127.0.0.1` / `169.254.169.254`) nutzt gepinnte IP bzw. bricht ab; `integration.sonarr.url = http://169.254.169.254` wird beim Speichern und im Sync abgelehnt; LAN-Ntfy-Webhook (`192.168.1.50`) gelingt, Metadata-Webhook (`169.254.169.254`) wird blockiert; `SHOWS_URL`/`RULESETS_URL` auf private IPs schlagen fehl.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite transports.unit --suite metadata.unit --suite matrix.self-check --strict` (und `database.postgresql` in CI wegen `yarn.lock`).
 
-- [ ] **R1.2 — Einheitliches HTTP- & Pro-Sender-Proxy-Routing (Auth-Proxys, `ProxyAgent` für ORF/SRF/YouTube)**
+- [x] **R1.2 — Einheitliches HTTP- & Pro-Sender-Proxy-Routing (Auth-Proxys, `ProxyAgent` für ORF/SRF/YouTube)**
   - **Abhängigkeit:** `R1.1`.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/http-transport.ts` (`resolveProxyForScope`, Undici `ProxyAgent`),

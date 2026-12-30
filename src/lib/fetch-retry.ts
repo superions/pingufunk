@@ -1,5 +1,6 @@
+import { CredentialConfigurationError } from "@/lib/credential-settings";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
-import { safeFetch } from "@/lib/http-transport";
+import { ProxyConfigurationError, safeFetch, type ProxyScope } from "@/lib/http-transport";
 import { BlockedTargetError, type HostLookupFn, type NetworkPolicy } from "@/lib/ip-safety";
 import type { RequestBudgetLike } from "@/types/budget";
 
@@ -18,6 +19,8 @@ export interface RetryOptions {
   redirect?: "error" | "manual";
   /** Outbound SSRF network policy; defaults to `"public"`. */
   networkPolicy?: NetworkPolicy;
+  /** Optional sender proxy routing scope; omitted stays direct. */
+  proxyScope?: ProxyScope;
   /** Optional DNS lookup override for deterministic tests. */
   lookupHost?: HostLookupFn;
 }
@@ -155,6 +158,7 @@ export async function fetchWithRetry(
           { ...init, redirect: redirectMode, signal },
           {
             networkPolicy: options.networkPolicy ?? "public",
+            proxyScope: options.proxyScope,
             lookupHost: options.lookupHost,
           }
         ),
@@ -166,7 +170,11 @@ export async function fetchWithRetry(
       controller.abort();
       void response.body?.cancel().catch(() => {});
     } catch (error) {
-      if (error instanceof BlockedTargetError) {
+      if (
+        error instanceof BlockedTargetError ||
+        error instanceof ProxyConfigurationError ||
+        error instanceof CredentialConfigurationError
+      ) {
         throw error;
       }
       if (error instanceof FetchBudgetError || init.signal?.aborted || Date.now() >= deadlineAt) {

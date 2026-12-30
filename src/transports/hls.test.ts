@@ -174,5 +174,26 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
         makeContext()
       )
     ).rejects.toThrow(new SourceDownloadError("HLS download failed"));
+
+    // Sender-specific ORF and SRF HLS streams forward their scoped proxy identifier.
+    resolveSourceStreamMock.mockResolvedValueOnce({
+      videoUrl: "https://apasf.apa.at/cms-worldwide_episodes/master.m3u8",
+      language: "de",
+    });
+    await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "https://apasf.apa.at/cms-worldwide_episodes/entry.m3u8" },
+      makeContext("mkv")
+    );
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[10]).toBe("orf");
+
+    resolveSourceStreamMock.mockResolvedValueOnce({
+      videoUrl: "https://srf-vod.akamaized.net/master.m3u8",
+      language: "de",
+    });
+    await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "srgssr:urn:srf:video:12345678-1234-1234-1234-123456789abc" },
+      makeContext("mkv")
+    );
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[10]).toBe("srf");
   });
 });

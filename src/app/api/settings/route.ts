@@ -7,6 +7,12 @@ import { recordActivity } from "@/lib/activity-log";
 import { getForwardAuthStatus, getUiAuthStatus, type UiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
+import {
+  getPerSenderProxyStatuses,
+  parseValidatedProxyUrl,
+  PROXY_SCOPE_ENV,
+  ProxyConfigurationError,
+} from "@/lib/http-transport";
 import { assertNotLinkLocalMetadataTarget } from "@/lib/ip-safety";
 import {
   DEFAULT_PRODUCT_SETTINGS,
@@ -77,9 +83,12 @@ async function credentialPresence(
     if (key === "api.tmdb.key" && !value.startsWith("eyJ")) {
       return { value: "", status: "invalid" };
     }
+    if (key === "download.proxyUrl") {
+      parseValidatedProxyUrl(value);
+    }
     return { value: visibleSetting(key, value), status: "present" };
   } catch (error) {
-    if (error instanceof CredentialConfigurationError) {
+    if (error instanceof CredentialConfigurationError || error instanceof ProxyConfigurationError) {
       return { value: "", status: "invalid" };
     }
     throw error;
@@ -163,15 +172,19 @@ export const GET = withApiHandler(
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
-    const [uiAuthStatus, forwardAuthStatus, webhookStatus] = await Promise.all([
+    const [uiAuthStatus, forwardAuthStatus, webhookStatus, perSenderProxies] = await Promise.all([
       getUiAuthStatus(),
       getForwardAuthStatus(),
       getWebhookStatus(),
+      getPerSenderProxyStatuses(),
     ]);
     secretStatuses.push(
       `PINGUFUNK_UI_PASSWORD=${uiAuthStatus}`,
       `PINGUFUNK_FORWARD_AUTH_SECRET=${forwardAuthStatus}`,
-      `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`
+      `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`,
+      `${PROXY_SCOPE_ENV.orf}=${perSenderProxies.orf}`,
+      `${PROXY_SCOPE_ENV.srf}=${perSenderProxies.srf}`,
+      `${PROXY_SCOPE_ENV.youtube}=${perSenderProxies.youtube}`
     );
     return NextResponse.json(
       Object.fromEntries(
