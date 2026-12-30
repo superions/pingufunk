@@ -201,14 +201,16 @@ server {
 
 Pingufunk setzt für alle Antworten standardmäßig folgende Security-Header:
 
-| Header                      | Wert / Herkunft                                                                                 | Schutzwirkung                                            |
-| --------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| `X-Content-Type-Options`    | `nosniff` (`next.config.ts`)                                                                    | Verhindert MIME-Type-Sniffing                            |
-| `X-Frame-Options`           | `DENY` (`next.config.ts`)                                                                       | Blockiert Clickjacking per `<iframe>`                    |
-| `Referrer-Policy`           | `no-referrer` (`next.config.ts`)                                                                | Unterbindet Referrer-Weitergabe vollständig              |
-| `Permissions-Policy`        | `camera=(), microphone=(), geolocation=()` (`next.config.ts`)                                   | Deaktiviert ungenutzte Browser-Sensor-APIs               |
-| `Content-Security-Policy`   | `default-src 'self'; frame-ancestors 'none'; object-src 'none'; …` (`src/proxy.ts`)             | Begrenzt Skript-, Style-, Medien- und Verbindungsquellen |
-| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` (`src/proxy.ts`, automatisch auf HTTPS-Anfragen gesendet) | Erzwingt HTTPS-Transport bei aktivem TLS / HTTPS-Proxy   |
+| Header                         | Wert / Herkunft                                                                                           | Schutzwirkung                                                                        |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `X-Content-Type-Options`       | `nosniff` (`next.config.ts`)                                                                              | Verhindert MIME-Type-Sniffing                                                        |
+| `X-Frame-Options`              | `DENY` (`next.config.ts`)                                                                                 | Blockiert Clickjacking per `<iframe>`                                                |
+| `Referrer-Policy`              | `no-referrer` (`next.config.ts`)                                                                          | Unterbindet Referrer-Weitergabe vollständig                                          |
+| `Permissions-Policy`           | `camera=(), microphone=(), geolocation=()` (`next.config.ts`)                                             | Deaktiviert ungenutzte Browser-Sensor-APIs                                           |
+| `Cross-Origin-Resource-Policy` | `same-origin` (`next.config.ts`)                                                                          | Schützt Assets & API-Antworten vor Cross-Origin-Lesezugriffen                        |
+| `Cross-Origin-Opener-Policy`   | `same-origin` (`src/proxy.ts`, nur auf HTTPS / `localhost` / Loopback)                                    | Isoliert den Browser-Kontext ohne Console-Warnungen auf reinem LAN-HTTP              |
+| `Content-Security-Policy`      | `default-src 'self'; script-src 'self' 'nonce-<…>'; style-src 'self' 'unsafe-inline'; …` (`src/proxy.ts`) | Pro-Request-Nonce ohne `script-src 'unsafe-inline'` (`style-src` für Tailwind/Radix) |
+| `Strict-Transport-Security`    | `max-age=31536000; includeSubDomains` (`src/proxy.ts`, automatisch auf HTTPS-Anfragen gesendet)           | Erzwingt HTTPS-Transport bei aktivem TLS / HTTPS-Proxy                               |
 
 Zusätzlich erzwingt `src/lib/csrf-guard.ts` für alle mutierenden Web-UI- und
 SAB-Routen eine Origin-/Host-Prüfung (Cross-Site → `HTTP 403`). Bei

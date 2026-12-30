@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
   extractTrustedForwardAuthUser,
@@ -31,6 +32,7 @@ const EXEMPT_PREFIXES = [
   "/api/auth/",
 ];
 
+// `style-src 'self' 'unsafe-inline'` stays documented for Tailwind CSS / Radix inline styles.
 const BASE_CSP_DIRECTIVES = [
   "default-src 'self'",
   "style-src 'self' 'unsafe-inline'",
@@ -43,22 +45,73 @@ const BASE_CSP_DIRECTIVES = [
   "object-src 'none'",
 ];
 
-function buildContentSecurityPolicy(): string {
+function generateCspNonce(): string {
+  return randomBytes(16).toString("base64");
+}
+
+function buildContentSecurityPolicy(nonce: string): string {
   const scriptSrc =
     process.env.NODE_ENV === "development"
-      ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
-      : "script-src 'self' 'unsafe-inline'";
+      ? `script-src 'self' 'nonce-${nonce}' 'unsafe-eval'`
+      : `script-src 'self' 'nonce-${nonce}'`;
   return [BASE_CSP_DIRECTIVES[0], scriptSrc, ...BASE_CSP_DIRECTIVES.slice(1)].join("; ");
+}
+
+function isPotentiallyTrustworthyOrigin(request: NextRequest, trustProxy: boolean): boolean {
+  if (isHttpsRequest(request, { trustProxy })) return true;
+  try {
+    const origin = new URL(resolveRequestPublicOrigin(request, { trustProxy }));
+    if (origin.protocol === "https:") return true;
+    const host = origin.hostname.toLowerCase();
+    return (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host === "127.0.0.1" ||
+      host === "[::1]" ||
+      host === "::1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+interface RequestSecurityContext {
+  readonly csp: string;
+  readonly requestHeaders: Headers;
+  readonly trustProxy: boolean;
+}
+
+function createRequestSecurityContext(
+  request: NextRequest,
+  trustProxy: boolean
+): RequestSecurityContext {
+  const nonce = generateCspNonce();
+  const csp = buildContentSecurityPolicy(nonce);
+  // Forward both `x-nonce` (for `RootLayout`) and `Content-Security-Policy` (required so
+  // Next.js 16.5 attaches the per-request nonce to its own hydration `<script>` tags).
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+  return { csp, requestHeaders, trustProxy };
+}
+
+function nextWithSecurityContext(sec: RequestSecurityContext): NextResponse {
+  return NextResponse.next({ request: { headers: sec.requestHeaders } });
 }
 
 function attachSecurityHeaders(
   request: NextRequest,
   response: NextResponse,
-  trustProxy: boolean
+  sec: RequestSecurityContext
 ): NextResponse {
-  response.headers.set("Content-Security-Policy", buildContentSecurityPolicy());
-  if (isHttpsRequest(request, { trustProxy })) {
+  response.headers.set("Content-Security-Policy", sec.csp);
+  if (isHttpsRequest(request, { trustProxy: sec.trustProxy })) {
     response.headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  // Only emit COOP on trustworthy origins (HTTPS or localhost/loopback) so plain LAN HTTP
+  // (`http://192.168.x.x:6767`) does not emit noisy browser console warnings.
+  if (isPotentiallyTrustworthyOrigin(request, sec.trustProxy)) {
+    response.headers.set("Cross-Origin-Opener-Policy", "same-origin");
   }
   return response;
 }
@@ -80,7 +133,7 @@ function isApiPath(pathname: string): boolean {
 function serviceUnavailableResponse(
   request: NextRequest,
   pathname: string,
-  trustProxy: boolean,
+  sec: RequestSecurityContext,
   apiMessage: string,
   textMessage: string
 ): NextResponse {
@@ -91,7 +144,7 @@ function serviceUnavailableResponse(
         { error: apiMessage },
         { status: 503, headers: { "Cache-Control": "no-store" } }
       ),
-      trustProxy
+      sec
     );
   }
   return attachSecurityHeaders(
@@ -103,14 +156,14 @@ function serviceUnavailableResponse(
         "Cache-Control": "no-store",
       },
     }),
-    trustProxy
+    sec
   );
 }
 
 /**
- * Next.js 16 Node.js request proxy for security headers (CSP + conditional HSTS) and
+ * Next.js 16 Node.js request proxy for per-request CSP nonces, conditional HSTS/COOP, and
  * optional server-side Web-UI authentication (password cookie or verified Forward-Auth).
- * - Unconfigured auth: emits CSP/HSTS and passes through (ignoring spoofable proxy headers).
+ * - Unconfigured auth: emits nonce-based CSP/HSTS/COOP and passes through (ignoring spoofable proxy headers).
  * - Misconfigured secret file/env: fails closed with HTTP 503.
  * - Forward-Auth-only (`PINGUFUNK_FORWARD_AUTH_SECRET(_FILE)` without password): requires both
  *   a matching `X-Pingufunk-Proxy-Secret` header and a valid `Remote-User` identity (fail-closed 401).
@@ -123,9 +176,10 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
 
   const [auth, forwardAuth] = await Promise.all([getUiAuthConfig(), getForwardAuthConfig()]);
   const trustProxy = isTrustedProxyRequest(request, forwardAuth);
+  const sec = createRequestSecurityContext(request, trustProxy);
 
   if (auth.state === "disabled" && forwardAuth.state === "disabled") {
-    return attachSecurityHeaders(request, NextResponse.next(), false);
+    return attachSecurityHeaders(request, nextWithSecurityContext(sec), sec);
   }
 
   const normalizedPath = normalizePathname(pathname);
@@ -142,7 +196,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
             return serviceUnavailableResponse(
               request,
               pathname,
-              trustProxy,
+              sec,
               "Web UI session verification is temporarily unavailable",
               "Web UI session verification is temporarily unavailable."
             );
@@ -150,14 +204,14 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
           if (precheck.epoch >= minEpoch) {
             const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));
             const target = new URL(nextPath, resolveRequestPublicOrigin(request, { trustProxy }));
-            return attachSecurityHeaders(request, NextResponse.redirect(target), trustProxy);
+            return attachSecurityHeaders(request, NextResponse.redirect(target), sec);
           }
         }
       } else if (auth.state === "disabled" && forwardAuth.state === "enabled") {
         if (extractTrustedForwardAuthUser(request, forwardAuth)) {
           const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));
           const target = new URL(nextPath, resolveRequestPublicOrigin(request, { trustProxy }));
-          return attachSecurityHeaders(request, NextResponse.redirect(target), trustProxy);
+          return attachSecurityHeaders(request, NextResponse.redirect(target), sec);
         }
         return attachSecurityHeaders(
           request,
@@ -168,18 +222,18 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
               "Cache-Control": "no-store",
             },
           }),
-          trustProxy
+          sec
         );
       }
     }
-    return attachSecurityHeaders(request, NextResponse.next(), trustProxy);
+    return attachSecurityHeaders(request, nextWithSecurityContext(sec), sec);
   }
 
   if (auth.state === "misconfigured" || forwardAuth.state === "misconfigured") {
     return serviceUnavailableResponse(
       request,
       pathname,
-      trustProxy,
+      sec,
       "Web UI authentication is misconfigured",
       "Web UI authentication is misconfigured. Verify PINGUFUNK_UI_PASSWORD(_FILE) / PINGUFUNK_FORWARD_AUTH_SECRET(_FILE)."
     );
@@ -188,7 +242,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   // Forward-Auth-Only mode: password auth is disabled and proxy shared secret is active.
   if (auth.state !== "enabled") {
     if (extractTrustedForwardAuthUser(request, forwardAuth)) {
-      return attachSecurityHeaders(request, NextResponse.next(), trustProxy);
+      return attachSecurityHeaders(request, nextWithSecurityContext(sec), sec);
     }
     if (isApiPath(pathname)) {
       return attachSecurityHeaders(
@@ -197,7 +251,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
           { error: "Authentication required" },
           { status: 401, headers: { "Cache-Control": "no-store" } }
         ),
-        trustProxy
+        sec
       );
     }
     return attachSecurityHeaders(
@@ -209,7 +263,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
           "Cache-Control": "no-store",
         },
       }),
-      trustProxy
+      sec
     );
   }
 
@@ -224,13 +278,13 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       return serviceUnavailableResponse(
         request,
         pathname,
-        trustProxy,
+        sec,
         "Web UI session verification is temporarily unavailable",
         "Web UI session verification is temporarily unavailable."
       );
     }
     if (parsed.epoch >= minEpoch) {
-      const response = NextResponse.next();
+      const response = nextWithSecurityContext(sec);
       if (parsed.needsIdleRefresh) {
         const nowMs = Date.now();
         const remainingSeconds = Math.max(1, parsed.expiresAtSec - Math.floor(nowMs / 1000));
@@ -246,7 +300,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
           }
         );
       }
-      return attachSecurityHeaders(request, response, trustProxy);
+      return attachSecurityHeaders(request, response, sec);
     }
   }
 
@@ -257,14 +311,14 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         { error: "Authentication required" },
         { status: 401, headers: { "Cache-Control": "no-store" } }
       ),
-      trustProxy
+      sec
     );
   }
 
   const nextTarget = sanitizeNextPath(`${pathname}${search}`);
   const loginPath = nextTarget !== "/" ? `/login?next=${encodeURIComponent(nextTarget)}` : "/login";
   const loginUrl = new URL(loginPath, resolveRequestPublicOrigin(request, { trustProxy }));
-  return attachSecurityHeaders(request, NextResponse.redirect(loginUrl), trustProxy);
+  return attachSecurityHeaders(request, NextResponse.redirect(loginUrl), sec);
 }
 
 export const config = {

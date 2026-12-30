@@ -114,4 +114,51 @@ describe("Next 16 reverse-proxy redirect origin resolution & proxy trust anchor 
     expect(refreshedCookie).toBeTruthy();
     expect(refreshedCookie).not.toBe(oldToken);
   });
+
+  it("emits unique per-request CSP nonces without script unsafe-inline and sets COOP only on trustworthy origins (R1.4b)", async () => {
+    const first = await proxy(new NextRequest("http://localhost:6767/"));
+    const second = await proxy(new NextRequest("http://localhost:6767/"));
+
+    const csp1 = first.headers.get("content-security-policy") ?? "";
+    const csp2 = second.headers.get("content-security-policy") ?? "";
+    const nonce1 = csp1.match(/script-src 'self' 'nonce-([A-Za-z0-9+/=]+)'/)?.[1];
+    const nonce2 = csp2.match(/script-src 'self' 'nonce-([A-Za-z0-9+/=]+)'/)?.[1];
+
+    expect(nonce1).toBeTruthy();
+    expect(nonce2).toBeTruthy();
+    expect(nonce1).not.toBe(nonce2);
+    // Production/test script-src must never allow 'unsafe-inline' or 'unsafe-eval'.
+    const scriptDirective = csp1
+      .split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith("script-src "));
+    expect(scriptDirective).toBe(`script-src 'self' 'nonce-${nonce1}'`);
+    expect(csp1).toContain("style-src 'self' 'unsafe-inline'");
+
+    // Forwarded request headers carry matching x-nonce and CSP for Next.js 16.5 SSR hydration.
+    expect(first.headers.get("x-middleware-request-x-nonce")).toBe(nonce1);
+    expect(first.headers.get("x-middleware-request-content-security-policy")).toBe(csp1);
+
+    // Localhost receives COOP: same-origin (trustworthy origin).
+    expect(first.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+
+    // Plain LAN HTTP does NOT receive COOP (prevents Chrome console warnings on untrustworthy origins).
+    const lanHttp = await proxy(
+      new NextRequest("http://0.0.0.0:6767/", {
+        headers: { host: "192.168.1.50:6767" },
+      })
+    );
+    expect(lanHttp.headers.get("cross-origin-opener-policy")).toBeNull();
+    expect(lanHttp.headers.get("strict-transport-security")).toBeNull();
+
+    // HTTPS (direct or via PINGUFUNK_PUBLIC_URL) receives both COOP and HSTS.
+    process.env.PINGUFUNK_PUBLIC_URL = "https://pingufunk.example";
+    const httpsRes = await proxy(
+      new NextRequest("http://0.0.0.0:6767/", {
+        headers: { host: "192.168.1.50:6767" },
+      })
+    );
+    expect(httpsRes.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(httpsRes.headers.get("strict-transport-security")).toContain("max-age=31536000");
+  });
 });

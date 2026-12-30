@@ -23,8 +23,12 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
 - **CSRF-, Header- & Authentifizierungsschutz:** Mutierende Web-UI- und
   SABnzbd-Routen prüfen `Sec-Fetch-Site`, `Origin` und `Referer`. Alle Antworten
   liefern `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `Permissions-Policy`, eine
-  `Content-Security-Policy` sowie bei HTTPS `Strict-Transport-Security` (HSTS).
+  `Referrer-Policy: no-referrer`, `Permissions-Policy`,
+  `Cross-Origin-Resource-Policy: same-origin`, eine dynamische
+  Pro-Request-Nonce-`Content-Security-Policy` (ohne `'unsafe-inline'` in
+  `script-src`; `style-src 'self' 'unsafe-inline'` für Tailwind/Radix),
+  konditionales `Cross-Origin-Opener-Policy: same-origin` (HTTPS/`localhost`)
+  sowie bei HTTPS `Strict-Transport-Security` (HSTS).
   Ohne konfiguriertes Proxy-Shared-Secret (`PINGUFUNK_FORWARD_AUTH_SECRET_FILE`
   mit Header `X-Pingufunk-Proxy-Secret`) ignoriert Pingufunk sämtliche
   `X-Forwarded-*`-, `X-Real-IP`- und `Remote-User`-Header vollständig.

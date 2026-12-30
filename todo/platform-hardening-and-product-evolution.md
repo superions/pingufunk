@@ -269,7 +269,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/lib/ui-auth.test.ts`, `src/lib/csrf-guard.test.ts`, `src/proxy.test.ts`, `src/app/api/settings/route.test.ts`): gefälschte `X-Forwarded-For`-/`Remote-User`-Header ohne Vertrauensanker umgehen weder Rate-Limit noch Auth; nach `POST /api/auth/logout` liefert dasselbe Cookie sofort `401`; fehlgeschlagener Login erzeugt Audit-Event; defekte `PINGUFUNK_TMDB_READ_TOKEN_FILE` lässt `GET /api/settings` HTTP 200 mit Status `"invalid"` liefern.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite ui.unit --suite ci.workflows --suite docs.guard --strict`.
 
-- [ ] **R1.4b — Dynamische CSP-Nonces (Next.js 16.5 Standalone) & gehärtete Security-Header**
+- [x] **R1.4b — Dynamische CSP-Nonces (Next.js 16.5 Standalone) & gehärtete Security-Header**
   - **Abhängigkeit:** `R1.4a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/proxy.ts`, `src/app/layout.tsx`, `next.config.ts`, `docs/operations/reverse-proxy.md`, `SECURITY.md`.
