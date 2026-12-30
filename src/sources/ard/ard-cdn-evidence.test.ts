@@ -1528,7 +1528,8 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
     )
   ).toBeNull();
 
-  // Blocked / 404 / 410 players return explicit unavailable (`[]` / `status: "unavailable"`) instead of falling back to generic.
+  // Time-gated FSK players report transparent `fsk_time_gated` status instead of permanent `unavailable`,
+  // while 404 / 410 / geoblocked players remain `status: "unavailable"` (R5.1a-2).
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof globalThis.fetch>(async () =>
@@ -1537,12 +1538,19 @@ it("resolves canonical live ARD renditions when Filmliste carries stale re-encod
       })
     )
   );
+  let fskReason: string | null = null;
   expect(
-    await ardSource.enrichRenditions!(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
+    await ardSource.enrichRenditions!(staleStandard, {
+      budget: new HttpRequestBudget(6, 5_000),
+      onUnavailableReason: (status) => {
+        fskReason = status;
+      },
+    })
   ).toEqual([]);
+  expect(fskReason).toBe("fsk_time_gated");
   expect(
     await ardSource.enrich(staleStandard, { budget: new HttpRequestBudget(6, 5_000) })
-  ).toMatchObject({ status: "unavailable", sourceModule: "ard" });
+  ).toMatchObject({ status: "fsk_time_gated", sourceModule: "ard" });
 
   for (const statusCode of [404, 410]) {
     vi.stubGlobal(

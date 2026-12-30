@@ -36,7 +36,7 @@ const DB_PATTERNS = [
   /^scripts\/ci-detect-scope\.mjs$/,
   /^src\/lib\/(?:prisma|database|db|write-gate|download-paths|cache|settings|notification-dedup|ui-session-revocation|release-signing-key)/,
   /^src\/catalogue\/(?:store|store-pg|store-pg-query|sync|types)\.ts$/,
-  /^src\/sources\/enrichment-store\.ts$/,
+  /^src\/sources\/enrichment-(?:store|health)\.ts$/,
   /^src\/inventory\/(?:store|store-delta|sync)\.ts$/,
   /^src\/metadata\/(?:series|movies|arr-bridge|category)\.ts$/,
   /^src\/matching\/(?:explain|explain-series|ruleset-generator)\.ts$/,

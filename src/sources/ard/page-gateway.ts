@@ -154,7 +154,10 @@ export interface ArdSourceData {
 }
 
 export type ArdSourceResult =
-  { status: "ok"; data: ArdSourceData } | { status: "unavailable" } | { status: "invalid" };
+  | { status: "ok"; data: ArdSourceData }
+  | { status: "unavailable" }
+  | { status: "fsk_time_gated" }
+  | { status: "invalid" };
 
 /**
  * Query ARD Page-Gateway tolerantly, distinguishing active players (`ok`), explicit HTTP 404/410
@@ -196,8 +199,11 @@ export async function fetchArdSourceResult(
   if (!parsed.success) return { status: "invalid" };
   const player = parsed.data;
   if (player.id !== id) return { status: "invalid" };
-  if (player.blockedByLoginOnly || player.blockedByFsk || player.geoblocked) {
+  if (player.blockedByLoginOnly || player.geoblocked) {
     return { status: "unavailable" };
+  }
+  if (player.blockedByFsk) {
+    return { status: "fsk_time_gated" };
   }
   if (!player.mediaCollection?.embedded) return { status: "invalid" };
 

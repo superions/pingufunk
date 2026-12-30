@@ -682,7 +682,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/sources/ard/ard-cdn-evidence.test.ts`, `src/sources/sources.test.ts`): ARD-URL mit `?utm_source=x` und regionale ARD-CDN-MP4s werden angereichert; `extractArdOriginalAudioTrack` liefert `"eng"`; `genericSource` übernimmt `url_subtitle` und erkennt `(Audiodeskription)`/`(DGS)`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite sources.unit --suite matrix.self-check --strict`.
 
-- [ ] **R5.1a-2 — ZDF/3sat-Härtung, FSK-Zeitfenster (ARD & ZDF) & Enrichment-Hotspot-Schnitt**
+- [x] **R5.1a-2 — ZDF/3sat-Härtung, FSK-Zeitfenster (ARD & ZDF) & Enrichment-Hotspot-Schnitt**
   - **Abhängigkeit:** `R1.1`, `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/zdf/{index,document,ptmd,renditions,hls,urls}.ts` (`document.ts` 540 LOC & `renditions.ts` 437 LOC schneiden),

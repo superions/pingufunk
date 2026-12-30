@@ -44,7 +44,7 @@ export const ardSource: SourceModule = {
     if (!id) return null;
     const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
     const sourceResult = await fetchArdSourceResult(id, budget, ctx.signal);
-    if (sourceResult.status === "unavailable") {
+    if (sourceResult.status === "unavailable" || sourceResult.status === "fsk_time_gated") {
       return {
         sourceModule: "ard",
         audioLanguage: null,
@@ -52,7 +52,7 @@ export const ardSource: SourceModule = {
         audioDescription: false,
         signLanguage: false,
         clearSpeech: false,
-        status: "unavailable",
+        status: sourceResult.status,
       };
     }
     if (sourceResult.status !== "ok") return null;
@@ -151,7 +151,10 @@ export const ardSource: SourceModule = {
     if (!slots.some((slot) => item[slot] && isSupportedSlot(item[slot]))) return null;
     const budget = ctx.budget ?? new HttpRequestBudget(6, ctx.timeoutMs ?? 5_000);
     const sourceResult = await fetchArdSourceResult(id, budget, ctx.signal);
-    if (sourceResult.status === "unavailable") return [];
+    if (sourceResult.status === "unavailable" || sourceResult.status === "fsk_time_gated") {
+      ctx.onUnavailableReason?.(sourceResult.status);
+      return [];
+    }
     if (sourceResult.status !== "ok") return null;
     const source = sourceResult.data;
 

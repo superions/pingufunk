@@ -5,6 +5,7 @@ import { selectLanguageVariants } from "@/lib/language-editions";
 import { probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import type { ApiResultItem } from "@/types";
 import { mediaSourceIdentity } from "../enrichment-store";
+import { computeFskCooldownSeconds } from "../fsk-window";
 import { mp4Box, mp4RangeResponse, syntheticMp4 } from "../../../tests/fixtures/mp4";
 import {
   extractZdfOriginalAudioTrack,
@@ -79,6 +80,26 @@ describe("ZDF / 3sat URL normalization and SSRF boundaries", () => {
     });
     expect(normalizeZdfWebsiteUrl("https://www.zdf.de/filme")).toBeNull();
     expect(normalizeZdfWebsiteUrl("https://www.zdf.de/impressum")).toBeNull();
+    expect(normalizeZdfWebsiteUrl("https://www.zdf.de/datenschutz/cookies")).toBeNull();
+    expect(normalizeZdfWebsiteUrl("https://www.zdf.de/suche/tatort")).toBeNull();
+    expect(normalizeZdfWebsiteUrl("https://www.zdf.de/_next/static/chunk.js")).toBeNull();
+    expect(
+      normalizeZdfWebsiteUrl("https://www.zdf.de/krimi/kommissarin-lucas/folge-12-100")
+    ).toEqual({
+      url: "https://www.zdf.de/krimi/kommissarin-lucas/folge-12-100",
+      brand: "zdf",
+      host: "www.zdf.de",
+      slug: "folge-12-100",
+      canonicalId: "folge-12-100",
+      isLegacyHtml: false,
+    });
+    expect(
+      normalizeZdfWebsiteUrl("https://www.zdf.de/politik-und-zeitgeschehen/frontal/sendung-200")
+    ).toMatchObject({
+      url: "https://www.zdf.de/politik-und-zeitgeschehen/frontal/sendung-200",
+      brand: "zdf",
+      slug: "sendung-200",
+    });
     expect(
       normalizeZdfWebsiteUrl("https://www.3sat.de/kultur/kulturzeit/sendung-100.html")
     ).toEqual({
@@ -348,7 +369,7 @@ describe("ZDF / 3sat Stage-1 document & PTMD extraction", () => {
     expect(filtered[0].audioDescription).toBeUndefined();
   });
 
-  it("marks geoblocked, FSK-blocked, DRM, and expired ZDF documents as unavailable", async () => {
+  it("separates FSK time-gated blocks (`fsk_time_gated` with bounded evening cooldown) from permanent geoblock/DRM/expired `unavailable` (R5.1a-2)", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof globalThis.fetch>(async (input) => {
@@ -368,8 +389,48 @@ describe("ZDF / 3sat Stage-1 document & PTMD extraction", () => {
       })
     );
 
-    const facts = await zdfSource.enrich(makeZdfItem(), { budget: new HttpRequestBudget() });
-    expect(facts?.status).toBe("unavailable");
+    // New ZDF section route outside the old 21-segment allowlist resolves PTMD and reports fsk_time_gated.
+    const fskItem = makeZdfItem({
+      url_website: "https://www.zdf.de/krimi/nachtschicht/ab-16-folge-100",
+    });
+    const fskFacts = await zdfSource.enrich(fskItem, { budget: new HttpRequestBudget() });
+    expect(fskFacts?.status).toBe("fsk_time_gated");
+
+    // Permanent geoblock / DRM stays `unavailable` even if blockedByFsk is also set.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const href = String(input);
+        if (href.startsWith("https://www.zdf.de/")) {
+          return new Response(
+            `<script id="__NEXT_DATA__" type="application/json">{"props":{"ptmd":"https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/geo"}}</script>`,
+            { status: 200 }
+          );
+        }
+        return Response.json({
+          status: { statusCode: "wrongLocation" },
+          attributes: { geoblocked: true, endDate: "2099-01-01T00:00:00Z" },
+          priorityList: [],
+          captions: [],
+        });
+      })
+    );
+    const geoFacts = await zdfSource.enrich(makeZdfItem(), { budget: new HttpRequestBudget() });
+    expect(geoFacts?.status).toBe("unavailable");
+
+    // Bounded FSK cooldown targets next Europe/Berlin evening window (20:00 / 22:00 / 23:00), never a 24h lockout.
+    // 2026-01-15 is CET (UTC+1): 18:30Z = 19:30 Berlin -> 30m + 60s = 1860s
+    expect(computeFskCooldownSeconds(new Date("2026-01-15T18:30:00Z"))).toBe(1860);
+    // 20:30Z = 21:30 Berlin -> 22:00 window = 30m + 60s = 1860s
+    expect(computeFskCooldownSeconds(new Date("2026-01-15T20:30:00Z"))).toBe(1860);
+    // 21:45Z = 22:45 Berlin -> 23:00 window = 15m + 60s = 960s
+    expect(computeFskCooldownSeconds(new Date("2026-01-15T21:45:00Z"))).toBe(960);
+    // 00:30Z = 01:30 Berlin -> night window short retry = 900s
+    expect(computeFskCooldownSeconds(new Date("2026-01-15T00:30:00Z"))).toBe(900);
+    // 06:00Z = 07:00 Berlin -> 20:00 window = 13h + 60s (< 24h)
+    const morningCooldown = computeFskCooldownSeconds(new Date("2026-01-15T06:00:00Z"));
+    expect(morningCooldown).toBe(13 * 3600 + 60);
+    expect(morningCooldown).toBeLessThan(24 * 3600);
   });
 });
 

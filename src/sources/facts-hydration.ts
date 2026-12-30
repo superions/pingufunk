@@ -2,6 +2,7 @@ import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import type { ApiResultItem } from "@/types";
 import { ardVideoId } from "./ard/page-gateway";
 import { mediaSourceIdentity, urlIdentityHash, type StoredEnrichmentRow } from "./enrichment-store";
+import { isUnavailableEnrichmentStatus } from "./fsk-window";
 import type {
   SourceAudioEvidence,
   SourceAudioTrack,
@@ -138,7 +139,7 @@ export function isStoredEnrichmentSettled(
   url: string
 ): boolean {
   if (!row) return false;
-  if (row.status === "unavailable") return true;
+  if (isUnavailableEnrichmentStatus(row.status)) return true;
   if (row.status !== "ok") return false;
   if (item.sourceProviderId === "youtube" || Boolean(item.sourceRef)) {
     return isVerifiedYoutubeHydration(applyStoredFacts(item, row, url));

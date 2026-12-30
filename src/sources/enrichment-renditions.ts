@@ -8,6 +8,7 @@ import {
   isStoredEnrichmentSettled,
   readStoredResolvedUrl,
 } from "./facts-hydration";
+import { isUnavailableEnrichmentStatus } from "./fsk-window";
 import type { SourceFacts, SourceModuleId } from "./types";
 
 const RENDITION_SLOTS = ["url_video_hd", "url_video", "url_video_low"] as const;
@@ -80,7 +81,7 @@ export function resolveWarmMultiSlotItems(
     slotUrl: item[slot],
     slotCached: storedByHash.get(urlIdentityHash(item[slot])),
   }));
-  if (slotRows.some((entry) => entry.slotCached?.status === "unavailable")) return [];
+  if (slotRows.some((entry) => isUnavailableEnrichmentStatus(entry.slotCached?.status))) return [];
   if (
     isSettledModuleGenericFallback(slotRows[0]?.slotCached, moduleId) &&
     slotRows.every((entry) => !entry.slotCached || entry.slotCached.sourceModule === "generic")
@@ -126,7 +127,7 @@ export function hydrateMultiSlotItemFromStore(
   if (slotHits.length === 0) {
     const webRow = item.url_website ? storedMap.get(urlIdentityHash(item.url_website)) : undefined;
     if (!webRow) return { hydrated: item, unavailable: false };
-    if (webRow.status === "unavailable") {
+    if (isUnavailableEnrichmentStatus(webRow.status)) {
       return { hydrated: item, stored: webRow, unavailable: true };
     }
     return {
@@ -136,7 +137,7 @@ export function hydrateMultiSlotItemFromStore(
     };
   }
 
-  if (slotHits.some((entry) => entry.row.status === "unavailable")) {
+  if (slotHits.some((entry) => isUnavailableEnrichmentStatus(entry.row.status))) {
     return { hydrated: item, stored: slotHits[0].row, unavailable: true };
   }
 

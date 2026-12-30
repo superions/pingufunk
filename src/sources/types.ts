@@ -108,6 +108,8 @@ interface SourceDimension {
   height: number;
 }
 
+export type SourceEnrichmentStatus = "ok" | "unavailable" | "fsk_time_gated" | "error";
+
 export interface SourceFacts {
   sourceModule: SourceModuleId;
   audioLanguage: string | null;
@@ -132,13 +134,15 @@ export interface SourceFacts {
   /** Primary broadcaster module that fell back to generic probing (bounds self-healing retries). */
   fallbackFrom?: SourceModuleId;
   extraJson?: string | null;
-  status: "ok" | "unavailable" | "error";
+  status: SourceEnrichmentStatus;
 }
 
 export interface SourceEnrichmentContext {
   budget?: HttpRequestBudget;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Optional sink allowing multi-slot `enrichRenditions()` to distinguish `fsk_time_gated` from permanent `unavailable`. */
+  onUnavailableReason?: (status: "unavailable" | "fsk_time_gated") => void;
 }
 
 export interface ResolvedStream {

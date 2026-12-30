@@ -1,19 +1,23 @@
-import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
+import { FetchBudgetError } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
-import { createProcessSingleton } from "@/lib/process-singleton";
 import type { LanguagePolicy } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";
 import { selectRenditions, type QualityPreference } from "@/lib/rendition-quality";
 import type { RequestBudgetLike } from "@/types/budget";
 import type { ApiResultItem, MatchedEpisodeInfo } from "@/types";
-import { sourceModules } from "./modules";
-import { genericSource } from "./generic";
+import {
+  createIsolatedItemBudget,
+  DEFAULT_BATCH_CONCURRENCY,
+  EnrichmentTimeoutError,
+  getModuleEnrichmentSemaphore,
+  isParentBudgetExhausted,
+  withFirewallTimeout,
+} from "./batch-enrichment-control";
 import {
   buildExpandedPersistenceEntries,
   primaryItemUrl,
   resolveWarmMultiSlotItems,
 } from "./enrichment-renditions";
-import { applyLiveFacts, applyStoredFacts, isStoredEnrichmentSettled } from "./facts-hydration";
 import {
   getStoredEnrichments,
   isInNegativeCooldown,
@@ -21,154 +25,22 @@ import {
   saveStoredEnrichment,
   urlIdentityHash,
 } from "./enrichment-store";
+import { applyLiveFacts, applyStoredFacts, isStoredEnrichmentSettled } from "./facts-hydration";
+import { isUnavailableEnrichmentStatus } from "./fsk-window";
+import { genericSource } from "./generic";
+import { sourceModules } from "./modules";
 import {
   DEFAULT_HTTP_ENRICHMENT_PROFILE,
   type SourceEnrichmentContext,
   type SourceModule,
 } from "./types";
 
-const DEFAULT_BATCH_CONCURRENCY = 5;
-
-type ModuleSemaphore = {
-  acquire(signal?: AbortSignal, deadlineAt?: number): Promise<boolean>;
-  release(): void;
-};
-
-function createModuleSemaphore(limit: number): ModuleSemaphore {
-  let active = 0;
-  const waiters: Array<(acquired: boolean) => void> = [];
-  return {
-    acquire(signal?: AbortSignal, deadlineAt?: number): Promise<boolean> {
-      if (signal?.aborted || (deadlineAt !== undefined && Date.now() >= deadlineAt)) {
-        return Promise.resolve(false);
-      }
-      if (active < limit) {
-        active++;
-        return Promise.resolve(true);
-      }
-      return new Promise<boolean>((resolve) => {
-        let settled = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const waiter = (acquired: boolean) => {
-          if (settled) return;
-          settled = true;
-          if (timer !== undefined) clearTimeout(timer);
-          signal?.removeEventListener("abort", onCancel);
-          resolve(acquired);
-        };
-        const onCancel = () => {
-          const idx = waiters.indexOf(waiter);
-          if (idx !== -1) waiters.splice(idx, 1);
-          waiter(false);
-        };
-        waiters.push(waiter);
-        signal?.addEventListener("abort", onCancel, { once: true });
-        if (deadlineAt !== undefined) {
-          timer = setTimeout(onCancel, Math.max(1, deadlineAt - Date.now()));
-        }
-      });
-    },
-    release(): void {
-      const next = waiters.shift();
-      if (next) next(true);
-      else active = Math.max(0, active - 1);
-    },
-  };
-}
-
-/** Process-wide FIFO semaphore per source module capability cap across Next.js server chunks. */
-function getModuleEnrichmentSemaphore(
-  moduleId: string,
-  maxConcurrency: number
-): ModuleSemaphore | null {
-  const limit = Math.max(1, Math.trunc(maxConcurrency));
-  if (limit >= DEFAULT_BATCH_CONCURRENCY) return null;
-  const registry = createProcessSingleton(
-    "sources.enrichmentSemaphores",
-    () => new Map<string, ModuleSemaphore>()
-  );
-  const key = `${moduleId}:${limit}`;
-  let semaphore = registry.get(key);
-  if (!semaphore) {
-    semaphore = createModuleSemaphore(limit);
-    registry.set(key, semaphore);
-  }
-  return semaphore;
-}
-
-class EnrichmentTimeoutError extends Error {
-  constructor(timeoutMs: number) {
-    super(`Source enrichment timeout after ${timeoutMs}ms`);
-    this.name = "EnrichmentTimeoutError";
-  }
-}
-
-function isParentBudgetExhausted(budget: RequestBudgetLike | undefined): boolean {
-  return budget !== undefined && (budget.remainingAttempts <= 0 || Date.now() >= budget.deadlineAt);
-}
-
-/** Derive an isolated per-item HttpRequestBudget capped by parent deadline, or `null` if depleted. */
-function createIsolatedItemBudget(
-  parentBudget: RequestBudgetLike | undefined,
-  attempts: number,
-  timeoutMs: number
-) {
-  if (isParentBudgetExhausted(parentBudget)) return null;
-  const reqMs = Number.isFinite(timeoutMs)
-    ? Math.max(1, Math.min(Math.trunc(timeoutMs), 15_000))
-    : DEFAULT_HTTP_ENRICHMENT_PROFILE.timeoutMs;
-  const remMs = parentBudget ? parentBudget.deadlineAt - Date.now() : reqMs;
-  if (remMs <= 0) return null;
-  const effectiveTimeoutMs = Math.max(1, Math.min(reqMs, Math.trunc(remMs)));
-  return {
-    budget: new HttpRequestBudget(attempts, effectiveTimeoutMs),
-    timeoutMs: effectiveTimeoutMs,
-    clippedByParent: parentBudget !== undefined && remMs < reqMs,
-  };
-}
-
-async function withFirewallTimeout<T>(
-  operation: (signal: AbortSignal) => Promise<T>,
-  timeoutMs: number,
-  parentSignal?: AbortSignal
-): Promise<T> {
-  if (parentSignal?.aborted) {
-    throw parentSignal.reason ?? new Error("Source enrichment aborted");
-  }
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  let opPromise: Promise<T> | undefined;
-
-  const guardPromise = new Promise<never>((_, reject) => {
-    onAbort = () => {
-      reject(parentSignal?.reason ?? new Error("Source enrichment aborted"));
-      controller.abort();
-    };
-    parentSignal?.addEventListener("abort", onAbort, { once: true });
-    timer = setTimeout(() => {
-      // Reject before aborting so EnrichmentTimeoutError deterministically wins the race.
-      reject(new EnrichmentTimeoutError(timeoutMs));
-      controller.abort();
-    }, timeoutMs);
-  });
-  void guardPromise.catch(() => undefined);
-
-  try {
-    opPromise = operation(controller.signal);
-    return await Promise.race([opPromise, guardPromise]);
-  } finally {
-    clearTimeout(timer);
-    if (onAbort) parentSignal?.removeEventListener("abort", onAbort);
-    void opPromise?.catch(() => undefined);
-  }
-}
-
 async function persistExpandedRenditions(
   moduleId: SourceModule["id"],
   url: string,
   expanded: ApiResultItem[],
-  originalItem?: ApiResultItem
+  originalItem?: ApiResultItem,
+  unavailableStatus: "unavailable" | "fsk_time_gated" = "unavailable"
 ): Promise<ApiResultItem[]> {
   if (expanded.length === 0) {
     const unavailable = {
@@ -178,15 +50,16 @@ async function persistExpandedRenditions(
       audioDescription: false,
       signLanguage: false,
       clearSpeech: false,
-      status: "unavailable" as const,
+      status: unavailableStatus,
     };
     const slots = [
       originalItem?.url_video_hd,
       originalItem?.url_video,
       originalItem?.url_video_low,
     ].filter((u): u is string => Boolean(u));
+    const ttlOverride = unavailableStatus === "fsk_time_gated" ? undefined : 900;
     for (const targetUrl of new Set(slots.length > 0 ? slots : [url])) {
-      await saveStoredEnrichment(targetUrl, unavailable, 900);
+      await saveStoredEnrichment(targetUrl, unavailable, ttlOverride);
     }
     return [];
   }
@@ -203,8 +76,16 @@ async function runModuleEnrichment(
   ctx: SourceEnrichmentContext
 ): Promise<ApiResultItem[]> {
   if (mod.enrichRenditions) {
-    const expanded = await mod.enrichRenditions(item, ctx);
-    if (expanded !== null) return persistExpandedRenditions(mod.id, url, expanded, item);
+    let unavailableStatus: "unavailable" | "fsk_time_gated" = "unavailable";
+    const expanded = await mod.enrichRenditions(item, {
+      ...ctx,
+      onUnavailableReason: (status) => {
+        unavailableStatus = status;
+      },
+    });
+    if (expanded !== null) {
+      return persistExpandedRenditions(mod.id, url, expanded, item, unavailableStatus);
+    }
   } else {
     const facts = await mod.enrich(item, ctx);
     if (facts) {
@@ -212,7 +93,7 @@ async function runModuleEnrichment(
       if (facts.resolvedUrl && urlIdentityHash(facts.resolvedUrl) !== urlIdentityHash(url)) {
         await saveStoredEnrichment(facts.resolvedUrl, { ...facts, resolvedUrl: undefined });
       }
-      return facts.status === "unavailable" ? [] : [applyLiveFacts(item, facts)];
+      return isUnavailableEnrichmentStatus(facts.status) ? [] : [applyLiveFacts(item, facts)];
     }
   }
   if (!mod.enrichmentProfile.fallbackToGeneric) return [item];
@@ -408,7 +289,7 @@ export async function enrichSourceAudio(
       }
     } else {
       const cached = hash ? storedByHash.get(hash) : undefined;
-      if (cached?.status === "unavailable") {
+      if (isUnavailableEnrichmentStatus(cached?.status)) {
         output.set(item, []);
         continue;
       }

@@ -188,6 +188,12 @@ function classifyFacts(
   };
   if (facts.status === "error")
     return { ...base, status: "fail", note: "Source reported error status" };
+  if (facts.status === "fsk_time_gated")
+    return {
+      ...base,
+      status: "degraded",
+      note: "Sample currently gated by FSK time window (20/22–06 CET/CEST)",
+    };
   if (facts.status === "unavailable")
     return { ...base, status: "fail", note: "Sample unavailable (expired, geoblocked, or DRM)" };
   if (audioLanguage && base.width && base.height) return { ...base, status: "pass" };
