@@ -49,8 +49,6 @@ type UndiciLookupCallback = (
 
 type UndiciRequestInit = RequestInit & { dispatcher?: Dispatcher };
 
-const NATIVE_FETCH = globalThis.fetch;
-
 const pinnedLookupStorage = createProcessSingleton(
   "httpTransport.pinnedLookupStorage",
   () => new AsyncLocalStorage<PinnedLookupContext>()
@@ -170,20 +168,33 @@ function extractBlockedTargetError(error: unknown): BlockedTargetError | null {
   return null;
 }
 
+function isNativeNodeFetch(fn: typeof globalThis.fetch): boolean {
+  if (typeof fn !== "function") return false;
+  const candidate = fn as typeof globalThis.fetch & {
+    _isMockFunction?: boolean;
+    mock?: unknown;
+  };
+  if (candidate._isMockFunction || candidate.mock !== undefined) return false;
+  if (fn.name !== "fetch") return false;
+  const source = Function.prototype.toString.call(fn);
+  return source.includes("internal/deps/undici/undici") || source.includes("[native code]");
+}
+
 /**
  * Determine whether `fetchFn` is a real Undici fetch vs a test mock/stub.
  * In production this is always false (real Undici fetch is always used).
- * In Vitest, mocked fetches (`vi.stubGlobal("fetch", ...)` or custom `fetchImpl`) still
- * undergo full static URL validation and explicit `lookupHost`/test-lookup enforcement,
- * without performing real OS DNS lookups for offline synthetic hostnames like `*.example.invalid`.
+ * In Vitest, mocked fetches (`vi.stubGlobal("fetch", ...)` or custom `fetchImpl`,
+ * even when stubbed before this module is first imported) still undergo full static
+ * URL validation and explicit `lookupHost`/test-lookup enforcement without invoking
+ * real OS DNS lookups for offline synthetic hostnames like `*.invalid`.
  */
 function isMockedFetchImpl(
   fetchFn: typeof globalThis.fetch,
   explicitFetchImpl?: typeof globalThis.fetch
 ): boolean {
-  if (explicitFetchImpl && explicitFetchImpl !== NATIVE_FETCH) return true;
-  if (fetchFn === NATIVE_FETCH) return false;
-  return isVitestRuntime();
+  if (explicitFetchImpl && !isNativeNodeFetch(explicitFetchImpl)) return true;
+  if (!isVitestRuntime()) return false;
+  return !isNativeNodeFetch(fetchFn);
 }
 
 /**
