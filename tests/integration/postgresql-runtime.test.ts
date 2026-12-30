@@ -68,6 +68,11 @@ it("reads in maintenance and blocks model/transaction writes before PG mutation"
     const statusBody = await status.json();
     expect(statusBody.database.provider).toBe("postgresql");
     expect(statusBody.database.sizeBytes).toBeGreaterThan(0);
+    // R2.1a: Pool enforces server-side statement_timeout derived from socket_timeout (default 30s).
+    const [timeoutRow] = await pg.$queryRaw<Array<{ statement_timeout: string }>>`
+      SHOW statement_timeout
+    `;
+    expect(timeoutRow?.statement_timeout).toBe("30s");
     await expect(prisma.config.create({ data: { key, value: "synthetic" } })).rejects.toThrow(
       "Application writes are disabled"
     );

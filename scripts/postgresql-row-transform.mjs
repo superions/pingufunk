@@ -24,8 +24,15 @@ export function convertRow(model, row) {
     // Malformed existing text remains intact for the runtime to reject, not rewrite.
     row = {
       priority: 0n,
+      queueOrder: 0n,
       mediaExpectations: null,
       mediaValidation: null,
+      ...row,
+    };
+  }
+  if (model === "TopicCategory") {
+    row = {
+      expiresAt: null,
       ...row,
     };
   }

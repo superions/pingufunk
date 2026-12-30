@@ -61,6 +61,16 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_key");
     expect(indexNames).not.toContain("GeneratedRuleset_topic_key");
     expect(indexNames).toContain("TopicCategory_topic_key");
+    // R2.1a: Dual-backend cache expiry, Download queue/history composite indexes, and TopicCategory cleanup.
+    expect(column("Download", "queueOrder")?.data_type).toBe("integer");
+    expect(column("TopicCategory", "expiresAt")?.data_type).toBe("timestamp with time zone");
+    expect(indexNames).not.toContain("TopicCategory_topic_idx");
+    expect(indexNames).toContain("TvdbSeries_expiresAt_idx");
+    expect(indexNames).toContain("TmdbMovie_expiresAt_idx");
+    expect(indexNames).toContain("SourceEnrichment_expiresAt_idx");
+    expect(indexNames).toContain("Download_status_priority_queueOrder_createdAt_id_idx");
+    expect(indexNames).toContain("Download_status_completedAt_createdAt_idx");
+    expect(indexNames).toContain("TopicCategory_expiresAt_idx");
     // P2.1: Compact partial md5() URL expression B-trees replace raw URL & unused (channel, topic) indexes.
     expect(indexNames).toContain("CatalogueItem_urlVideoHd_md5_idx");
     expect(indexNames).toContain("CatalogueItem_urlVideo_md5_idx");

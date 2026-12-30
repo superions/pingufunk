@@ -74,9 +74,15 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
         data: { topic: original.topic, tvdbId: 7, showName: "Duplicate" },
       })
     ).rejects.toThrow();
-    await pg.topicCategory.create({ data: { topic: original.topic, category: "tv" } });
+    await pg.topicCategory.create({
+      data: { topic: original.topic, category: "tv" },
+      select: { id: true, topic: true, category: true },
+    });
     await expect(
-      pg.topicCategory.create({ data: { topic: original.topic, category: "movie" } })
+      pg.topicCategory.create({
+        data: { topic: original.topic, category: "movie" },
+        select: { id: true },
+      })
     ).rejects.toThrow();
     // Preserve the historical identity transition, then apply all actual
     // later additive migrations before checking the current generated client.
@@ -89,6 +95,9 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
         .split(";")
         .filter((sql) => sql.trim()))
         await pg.$executeRawUnsafe(statement);
+    expect(
+      (await pg.topicCategory.findUnique({ where: { topic: original.topic } }))?.expiresAt
+    ).toBeNull();
     const [{ version }] = await pg.$queryRaw<{ version: number }[]>`
         SELECT current_setting('server_version_num')::integer AS version
       `;

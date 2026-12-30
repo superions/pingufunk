@@ -2,11 +2,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { checkSqliteSchema } from "../../scripts/check-sqlite-schema.mjs";
+import { createSqliteClient } from "../../scripts/create-prisma-client.mjs";
 import { createSnapshot } from "../../scripts/postgresql-snapshot.mjs";
 import { transitionSqliteSnapshot } from "../../scripts/sqlite-baseline.mjs";
 
@@ -141,6 +142,19 @@ it.each(["bootstrap", "migrated"])(
     const { prisma, databaseProvider } = await import("@/lib/db");
     disconnect = () => prisma.$disconnect();
     expect(databaseProvider).toBe("sqlite");
+    // R2.1a: SQLite runtime connections enable WAL + foreign_keys + memory temp_store + 16 MiB cache.
+    const [journalRow] =
+      await prisma.$queryRawUnsafe<Array<{ journal_mode: string }>>("PRAGMA journal_mode");
+    const [fkRow] =
+      await prisma.$queryRawUnsafe<Array<{ foreign_keys: number }>>("PRAGMA foreign_keys");
+    const [tempStoreRow] =
+      await prisma.$queryRawUnsafe<Array<{ temp_store: number }>>("PRAGMA temp_store");
+    const [cacheSizeRow] =
+      await prisma.$queryRawUnsafe<Array<{ cache_size: number }>>("PRAGMA cache_size");
+    expect(journalRow.journal_mode.toLowerCase()).toBe("wal");
+    expect(Number(fkRow.foreign_keys)).toBe(1);
+    expect(Number(tempStoreRow.temp_store)).toBe(2);
+    expect(Number(cacheSizeRow.cache_size)).toBe(-16384);
     expect((await prisma.config.findUnique({ where: { key: "qa.config" } }))?.value).toBe(
       "synthetic-persisted"
     );
@@ -285,4 +299,38 @@ it("refuses missing or incompatible SQLite databases without creating or repairi
   const before = hash(filename);
   expect(tool("check-database-schema.mjs", filename).status).not.toBe(0);
   expect(hash(filename)).toBe(before);
+});
+
+it("keeps read-only SQLite databases untouched without failing on WAL PRAGMA (R2.1a)", async () => {
+  const filename = location();
+  expect(tool("database-migrate.mjs", filename).status).toBe(0);
+  seed(filename, false);
+
+  // 1. Maintenance mode (PINGUFUNK_WRITES_ENABLED=0): no WAL mode switch, no -wal file created.
+  const maintClient = createSqliteClient({ url: `file:${filename}`, writesEnabled: false });
+  try {
+    const [journal] =
+      await maintClient.$queryRawUnsafe<Array<{ journal_mode: string }>>("PRAGMA journal_mode");
+    const [fk] =
+      await maintClient.$queryRawUnsafe<Array<{ foreign_keys: number }>>("PRAGMA foreign_keys");
+    expect(journal.journal_mode.toLowerCase()).toBe("delete");
+    expect(Number(fk.foreign_keys)).toBe(1);
+    expect(existsSync(`${filename}-wal`)).toBe(false);
+  } finally {
+    await maintClient.$disconnect();
+  }
+
+  // 2. Read-only filesystem mount (chmod 0444): SQLITE_READONLY on WAL PRAGMA degrades cleanly.
+  chmodSync(filename, 0o444);
+  const roFileClient = createSqliteClient({ url: `file:${filename}`, writesEnabled: true });
+  try {
+    const row = await roFileClient.config.findUnique({ where: { key: "qa.config" } });
+    expect(row?.value).toBe("synthetic-persisted");
+    const [fk] =
+      await roFileClient.$queryRawUnsafe<Array<{ foreign_keys: number }>>("PRAGMA foreign_keys");
+    expect(Number(fk.foreign_keys)).toBe(1);
+  } finally {
+    await roFileClient.$disconnect();
+    chmodSync(filename, 0o600);
+  }
 });

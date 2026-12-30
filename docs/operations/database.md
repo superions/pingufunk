@@ -22,20 +22,30 @@ Verbindungsfehler führen **niemals** zu einem stillen Backend-Wechsel.
 
 ### Validierte PostgreSQL-URL-Parameter (`scripts/database-config.mjs`)
 
-| Parameter          | Default  | Erlaubter Bereich / Regel                                                              |
-| ------------------ | -------- | -------------------------------------------------------------------------------------- |
-| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                            |
-| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                              |
-| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                              |
-| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden                                                             |
-| `sslmode`          | (leer)   | Nur `disable`, `prefer` oder `require`; `verify-ca`/`verify-full` werden abgelehnt     |
-| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`) |
-| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                            |
+| Parameter          | Default  | Erlaubter Bereich / Regel                                                                                  |
+| ------------------ | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                                                |
+| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                                                  |
+| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                                                  |
+| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden (setzt clientseitiges `query_timeout` und serverseitiges `statement_timeout`)   |
+| `sslmode`          | (leer)   | `disable`, `prefer`, `require`, `verify-ca` oder `verify-full` (Migration-Cutover ohne `prefer`)           |
+| `sslrootcert`      | (leer)   | Optionaler absoluter Pfad zu einer regulären Nicht-Symlink-CA-PEM-Datei (unzulässig mit `sslmode=disable`) |
+| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`)                     |
+| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                                                |
 
-> **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=require` (TLS) oder
-> `sslmode=disable` (expliziter Klartext im isolierten Netz) setzen.
-> `sslmode=prefer` ist für Cutovers unzulässig, da der Client still auf Klartext
-> zurückfallen kann.
+> **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=verify-full`,
+> `sslmode=verify-ca`, `sslmode=require` (TLS) oder `sslmode=disable`
+> (expliziter Klartext im isolierten Netz) setzen. `sslmode=prefer` ist für
+> Cutovers unzulässig, da der Client still auf Klartext zurückfallen kann.
+
+### SQLite-Laufzeit-PRAGMAs (`scripts/create-prisma-client.mjs`)
+
+Jede Prisma-SQLite-Verbindung aktiviert lesesicher `PRAGMA foreign_keys = ON`,
+`PRAGMA temp_store = MEMORY` und `PRAGMA cache_size = -16384`. Im Schreibmodus
+(`PINGUFUNK_WRITES_ENABLED !== "0"`) werden zusätzlich `PRAGMA journal_mode = WAL`
+und `PRAGMA synchronous = NORMAL` gesetzt; auf Read-Only-Mounts oder im
+Wartungsmodus (`PINGUFUNK_WRITES_ENABLED=0`) werden keine schreibenden PRAGMAs
+ausgeführt.
 
 ### PostgreSQL-Rolle & Zieldatenbank vorbereiten (Least Privilege)
 

@@ -43,8 +43,12 @@ export function sqliteDataFingerprint(db) {
       // Present payloads are retained byte-for-byte, never normalized or discarded.
       if (model === "Download") {
         row.priority ??= 0n;
+        row.queueOrder ??= 0n;
         row.mediaExpectations ??= null;
         row.mediaValidation ??= null;
+      }
+      if (model === "TopicCategory") {
+        row.expiresAt ??= null;
       }
       digest.update(
         JSON.stringify(

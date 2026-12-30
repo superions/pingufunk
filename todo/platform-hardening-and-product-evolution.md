@@ -286,7 +286,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R2 — Datenbank-Fundament, Katalog-Suchparität, Metadaten & Arr-Inventory
 
-- [ ] **R2.1a — SQLite-Laufzeit-PRAGMAs, Dual-Backend-Indizes & PG-TLS (`verify-ca`/`verify-full`)**
+- [x] **R2.1a — SQLite-Laufzeit-PRAGMAs, Dual-Backend-Indizes & PG-TLS (`verify-ca`/`verify-full`)**
   - **Abhängigkeit:** keine — sofort startbar.
   - **Zielowner & Dateien/Symbole:**
     - `scripts/create-prisma-client.mjs`, `scripts/database-config.mjs`, `scripts/postgresql-transport.mjs`, `scripts/database-auto-migrate.mjs`, `scripts/postgresql-preflight.mjs`, `scripts/postgresql-row-transform.mjs` (alle `PROTECTED_RUNTIME_SCRIPTS`-Pfade unverändert!),

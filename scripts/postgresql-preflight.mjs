@@ -31,7 +31,7 @@ export const sourceFieldContract = {
     required: ["id", "seriesId", "seasonNumber", "episodeNumber"],
   },
   Download: {
-    int: ["progress", "priority"],
+    int: ["progress", "priority", "queueOrder"],
     bigint: ["size", "totalSize", "downloadedBytes", "speed"],
     text: [
       "id",
@@ -53,6 +53,7 @@ export const sourceFieldContract = {
       "status",
       "progress",
       "priority",
+      "queueOrder",
       "size",
       "totalSize",
       "downloadedBytes",
@@ -97,7 +98,7 @@ export const sourceFieldContract = {
   TopicCategory: {
     int: ["tmdbId"],
     text: ["id", "topic", "category"],
-    date: ["cachedAt"],
+    date: ["cachedAt", "expiresAt"],
     required: ["id", "topic", "category", "cachedAt"],
   },
 };

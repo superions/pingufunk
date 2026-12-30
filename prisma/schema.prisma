@@ -23,6 +23,8 @@ model TvdbSeries {
   cachedAt   DateTime      @default(now()) @db.Timestamptz(3)
   expiresAt  DateTime      @db.Timestamptz(3)
   episodes   TvdbEpisode[]
+
+  @@index([expiresAt])
 }
 
 model TvdbEpisode {
@@ -54,10 +56,13 @@ model Download {
   mediaExpectations String? // Versioned JSON; NULL denotes legacy unknown expectations.
   mediaValidation   String? // Facts from the bounded local probe, never identity proof.
   priority          Int       @default(0) // SABnzbd queue priority (-1 Low, 0 Normal, 1 High, 2 Force).
+  queueOrder        Int       @default(0) // Explicit queue ordering within the same priority.
   createdAt         DateTime  @default(now()) @db.Timestamptz(3)
   completedAt       DateTime? @db.Timestamptz(3)
 
   @@index([status])
+  @@index([status, priority, queueOrder, createdAt, id])
+  @@index([status, completedAt, createdAt])
 }
 
 // Receipt survives deliberate history removal/retry; no FK cascade to a job.
@@ -94,13 +99,14 @@ model GeneratedRuleset {
 }
 
 model TopicCategory {
-  id       String   @id @default(cuid())
-  topic    String   @unique
-  category String // "movie" | "tv" | "unknown"
-  tmdbId   Int?
-  cachedAt DateTime @default(now()) @db.Timestamptz(3)
+  id        String    @id @default(cuid())
+  topic     String    @unique
+  category  String // "movie" | "tv" | "unknown"
+  tmdbId    Int?
+  cachedAt  DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt DateTime? @db.Timestamptz(3)
 
-  @@index([topic])
+  @@index([expiresAt])
 }
 
 // Reconstructible movie metadata cache (TMDB); rebuilt automatically on miss.
@@ -116,6 +122,7 @@ model TmdbMovie {
   expiresAt      DateTime @db.Timestamptz(3)
 
   @@index([imdbId])
+  @@index([expiresAt])
 }
 
 // Read-only snapshots of monitored Sonarr/Radarr inventory; Arr remains sole source of truth.
@@ -193,6 +200,7 @@ model SourceEnrichment {
   expiresAt             DateTime  @db.Timestamptz(3)
 
   @@index([sourceModule, expiresAt])
+  @@index([expiresAt])
 }
 
 // PostgreSQL-only operational state; never imported from the legacy SQLite source.
