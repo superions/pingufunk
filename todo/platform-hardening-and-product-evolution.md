@@ -578,7 +578,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (neue `src/server/disk-space.test.ts`, `src/server/orphan-scanner.test.ts`, `tests/integration/source-workers-runtime.test.ts`): 5-GB-Download bei 1 GB frei bricht bei `Content-Length` ab; 2 parallele 400-MB-Jobs bei 700 MB frei überbuchen nicht; `statfs`-Fehler schlägt fail-closed fehl; Cross-FS-Copy hinterlässt bei Fehler keine korrupte Zieldatei; `failed`-Temp ohne gültiges `.resume.json` erscheint im Orphan-Scan, `failed`-Temp mit frischem `.resume.json` bleibt geschützt; leere Ordner und entfernte Kategorie-Ordner werden erkannt.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite transports.unit --suite workers.sqlite --suite ui.unit --suite docs.guard --suite matrix.self-check --strict`.
 
-- [ ] **R4.2 — Worker-Lease-Resilienz, Boot-Recovery bei Pause & Dead-State-Bereinigung**
+- [x] **R4.2 — Worker-Lease-Resilienz, Boot-Recovery bei Pause & Dead-State-Bereinigung**
   - **Abhängigkeit:** `R2.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/server/worker-lease.ts`, `src/server/download-worker-state.ts`,

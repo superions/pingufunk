@@ -22,6 +22,7 @@ import {
   scheduleQueueAutoResume,
   setQueuePaused,
 } from "@/server/download-worker-state";
+import { removeStagingDirContents } from "@/server/worker/recovery";
 import {
   assertLocalFileSafeForRemoval,
   categoryDirectory,
@@ -200,14 +201,7 @@ async function cleanupJobStagingDirectory(
       jobDir
     );
 
-    const entries = await fs.readdir(tempJobDir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isFile()) {
-        await fs.unlink(path.join(tempJobDir, entry.name)).catch(() => {});
-      }
-    }
-    await fs.rmdir(tempJobDir).catch(() => {});
+    await removeStagingDirContents(tempJobDir, true);
     await fs.rmdir(completeJobDir).catch(() => {});
   } catch {
     // Never abort queue deletion if staging directory was not created yet.

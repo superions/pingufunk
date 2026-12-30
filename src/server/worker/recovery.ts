@@ -19,6 +19,9 @@ import { acquireWorkerLease, type WorkerLease } from "../worker-lease";
 
 export const runtime = getDownloadWorkerState();
 
+const INTERRUPTED_ERROR_MESSAGE = "Interrupted by server restart; retry this job";
+const MAX_STAGING_CLEANUP_DEPTH = 4;
+
 export async function getDownloadTempPath(): Promise<string> {
   const basePath = await getDownloadBasePath();
   return resolveEnvDownloadTempPath(basePath);
@@ -53,10 +56,10 @@ export function getWorkerRuntimeState() {
     state:
       runtime.pendingFailures.size > 0 ||
       runtime.recoveryTimer ||
-      (runtime.queuePaused && !runtime.processingPromise && !runtime.directWork.size) ||
-      (runtime.drainRequested && !runtime.processingPromise && !runtime.directWork.size)
+      (runtime.queuePaused && !runtime.processingPromise) ||
+      (runtime.drainRequested && !runtime.processingPromise)
         ? "paused"
-        : runtime.processingPromise || runtime.directWork.size
+        : runtime.processingPromise
           ? "draining"
           : "idle",
     queuePaused: runtime.queuePaused,
@@ -80,23 +83,47 @@ export function getWorkerRuntimeState() {
   };
 }
 
-/** Recovery is legal only after exclusive acquisition; a busy owner is untouched. */
+/**
+ * Recovery is legal only after exclusive acquisition; a busy owner is untouched.
+ * Marks interrupted `downloading`/`converting` rows as `failed`, emits an SSE update,
+ * and triggers failure notifications while leaving staging directories untouched.
+ */
 export async function recoverInterruptedDownloads(owned?: WorkerLease): Promise<number> {
   assertWritesEnabled();
   const lease = owned ?? (await acquireWorkerLease());
   if (!lease) return 0;
   try {
-    const result = await lease.mutate((tx) =>
-      tx.download.updateMany({
+    const recovered = await lease.mutate(async (tx) => {
+      const rows = await tx.download.findMany({
         where: { status: { in: ["downloading", "converting"] } },
+        select: { id: true, title: true, category: true },
+      });
+      if (rows.length === 0) return [];
+      await tx.download.updateMany({
+        where: {
+          id: { in: rows.map((row) => row.id) },
+          status: { in: ["downloading", "converting"] },
+        },
         data: {
           status: "failed",
-          error: "Interrupted by server restart; retry this job",
+          error: INTERRUPTED_ERROR_MESSAGE,
+          speed: BigInt(0),
           completedAt: new Date(),
         },
-      })
-    );
-    return result.count;
+      });
+      return rows;
+    });
+    if (recovered.length > 0) {
+      emitQueueUpdated("recovered");
+      for (const row of recovered) {
+        void notifyDownloadFailed({
+          title: row.title,
+          category: row.category,
+          error: INTERRUPTED_ERROR_MESSAGE,
+        });
+      }
+    }
+    return recovered.length;
   } finally {
     if (!owned) await lease.release();
   }
@@ -120,16 +147,46 @@ export async function hydrateQueuePausedFromDb(): Promise<boolean> {
   return isQueuePaused();
 }
 
+/**
+ * Recursively clean files and nested staging subdirectories (e.g. `.audio-language-*`)
+ * inside a job-owned temporary directory without ever following symlinks.
+ */
+export async function removeStagingDirContents(rootDir: string, removeRoot = false): Promise<void> {
+  const resolvedRoot = path.resolve(rootDir);
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > MAX_STAGING_CLEANUP_DEPTH) return;
+    let stat;
+    try {
+      stat = await fs.lstat(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+    const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue;
+      const fullPath = path.resolve(dir, entry.name);
+      const rel = path.relative(resolvedRoot, fullPath);
+      if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+      if (entry.isDirectory()) {
+        await walk(fullPath, depth + 1);
+        await fs.rmdir(fullPath).catch(() => {});
+      } else if (entry.isFile()) {
+        await fs.unlink(fullPath).catch(() => {});
+      }
+    }
+  };
+  await walk(resolvedRoot, 0);
+  if (removeRoot) {
+    await fs.rmdir(resolvedRoot).catch(() => {});
+  }
+}
+
 export async function cleanupCancelledStagingDir(tempJobDir: string | null): Promise<void> {
   if (!tempJobDir) return;
   try {
-    const entries = await fs.readdir(tempJobDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isFile()) {
-        await fs.unlink(path.join(tempJobDir, entry.name)).catch(() => {});
-      }
-    }
+    await removeStagingDirContents(tempJobDir, false);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
       logger.warn("Download", "Could not clean staging files after cancellation", {
@@ -152,17 +209,19 @@ export async function markAsFailed(
     runtime.pendingFailures.delete(downloadId);
     return;
   }
-  await lease.mutate((tx) =>
-    tx.download.update({
-      where: { id: downloadId },
+  const updated = await lease.mutate((tx) =>
+    tx.download.updateMany({
+      where: { id: downloadId, status: { notIn: ["completed", "failed"] } },
       data: {
         status: "failed",
         error,
+        speed: BigInt(0),
         completedAt: new Date(),
       },
     })
   );
   runtime.pendingFailures.delete(downloadId);
+  if (updated.count === 0) return;
   emitQueueUpdated("failed");
   void notifyDownloadFailed({
     title: row.title,
