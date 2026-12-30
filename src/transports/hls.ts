@@ -24,7 +24,7 @@ import { SourceDownloadError } from "@/lib/download-failure";
 import { getHlsSlotLimitKbps, registerActiveTransferSlot } from "@/lib/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
-import { downloadHlsStream } from "./hls-downloader";
+import { downloadHlsStream, type HlsAdditionalAudioTrack } from "./hls-downloader";
 
 const HTTP_URL_SCHEME = /^https?:/i;
 const HLS_PREFLIGHT_TIMEOUT_MS = 5_000;
@@ -142,10 +142,12 @@ function isClearSpeechTrack(track: HlsMediaTrack): boolean {
 /**
  * Choose a fallback separate audio playlist from a master HLS manifest while respecting
  * Pingufunk's language & AD policy (never blindly picking AD when excluded by policy).
+ * Optionally boosts 5.1/surround (`CHANNELS >= 6`) when `preferSurroundAudio` is enabled.
  */
 function selectPolicyAlignedMasterAudio(
   audioTracks: readonly HlsMediaTrack[],
-  policy: LanguagePolicy
+  policy: LanguagePolicy,
+  preferSurroundAudio = false
 ): { url: string; language?: string } | null {
   const candidates = audioTracks.filter((track): track is HlsMediaTrack & { uri: string } => {
     if (!track.uri) return false;
@@ -160,6 +162,7 @@ function selectPolicyAlignedMasterAudio(
     if (isGermanLanguageCode(track.language)) value += 100;
     if (!isAudioDescriptionTrack(track)) value += 40;
     if (!isClearSpeechTrack(track)) value += 10;
+    if (preferSurroundAudio && track.channels && track.channels >= 6) value += 25;
     if (track.isDefault) value += 5;
     if (track.autoSelect) value += 2;
     return value;
@@ -170,6 +173,30 @@ function selectPolicyAlignedMasterAudio(
     url: best.uri,
     ...(best.language ? { language: best.language } : {}),
   };
+}
+
+function collectAdditionalMasterAudioTracks(
+  audioTracks: readonly HlsMediaTrack[],
+  excludedUrls: ReadonlySet<string>
+): HlsAdditionalAudioTrack[] {
+  const extras: HlsAdditionalAudioTrack[] = [];
+  const seen = new Set(excludedUrls);
+  for (const track of audioTracks) {
+    if (extras.length >= 3) break;
+    if (!track.uri || seen.has(track.uri)) continue;
+    const isAd = isAudioDescriptionTrack(track);
+    const isClear = isClearSpeechTrack(track);
+    const isOriginal = Boolean(track.language && !isGermanLanguageCode(track.language));
+    if (!isAd && !isClear && !isOriginal) continue;
+    seen.add(track.uri);
+    extras.push({
+      url: track.uri,
+      language: track.language ?? "de",
+      ...(track.name ? { title: track.name } : {}),
+      kind: isAd ? "audio-description" : isClear ? "clear-speech" : "original",
+    });
+  }
+  return extras;
 }
 
 interface PlaylistPreflightSummary {
@@ -330,6 +357,15 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       proxyScope,
     });
 
+    const [preferSurroundAudio, includeAdditionalAudioTracks] = await Promise.all([
+      getSetting("download.preferSurroundAudio")
+        .then((raw) => raw === "true")
+        .catch(() => false),
+      getSetting("download.includeAdditionalAudioTracks")
+        .then((raw) => raw === "true")
+        .catch(() => false),
+    ]);
+
     let selectedAudio: { url: string; language?: string } | undefined = resolvedStream?.audioUrl
       ? {
           url: resolvedStream.audioUrl,
@@ -341,11 +377,35 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       const policy = await getSetting("matching.languagePolicy")
         .then((raw) => readLanguagePolicy(raw))
         .catch(() => DEFAULT_LANGUAGE_POLICY);
-      const picked = selectPolicyAlignedMasterAudio(preflight.masterAudioTracks, policy);
+      const picked = selectPolicyAlignedMasterAudio(
+        preflight.masterAudioTracks,
+        policy,
+        preferSurroundAudio
+      );
       if (picked) {
         await assertResolvedHttpTarget(picked.url);
         selectedAudio = picked;
       }
+    }
+
+    let additionalAudioTracks: HlsAdditionalAudioTrack[] | undefined;
+    if (container === "mkv" && includeAdditionalAudioTracks) {
+      const excluded = new Set<string>([
+        ...(selectedAudio ? [selectedAudio.url] : []),
+        ...(includeOriginalAudio && resolvedStream?.secondaryAudio?.url
+          ? [resolvedStream.secondaryAudio.url]
+          : []),
+      ]);
+      const candidates: HlsAdditionalAudioTrack[] = [
+        ...(resolvedStream?.additionalAudioTracks ?? []).filter(
+          (track) => !excluded.has(track.url)
+        ),
+        ...collectAdditionalMasterAudioTracks(preflight.masterAudioTracks, excluded),
+      ].slice(0, 3);
+      for (const candidate of candidates) {
+        await assertResolvedHttpTarget(candidate.url);
+      }
+      if (candidates.length > 0) additionalAudioTracks = candidates;
     }
 
     const slot = registerActiveTransferSlot("hls");
@@ -371,6 +431,7 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
             ? () => context.onPhaseChange!("converting")
             : undefined,
           resolveLimitRateKbps,
+          ...(additionalAudioTracks ? { additionalAudioTracks } : {}),
         }
       );
       if (!result.success) throw new SourceDownloadError(streamFailure(result.error));

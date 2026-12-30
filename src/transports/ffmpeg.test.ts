@@ -35,6 +35,7 @@ vi.mock("fs/promises", () => ({
 
 import {
   convertMp4ToMkv,
+  correctAudioLanguageTag,
   correctGermanAudioTag,
   ensureFfmpegExists,
   mergeVideoAudio,
@@ -429,5 +430,66 @@ describe("FFmpeg language metadata", () => {
       { path: "/synthetic/ov.mp4", language: "fra" }
     );
     assertEveryInputWhitelisted(state.calls[0]);
+  });
+
+  it("tags primary audio, subtitles, and 3rd AD track (visual_impaired) in a single FFmpeg pass and supports non-German language tags (R4.4a)", async () => {
+    state.calls.length = 0;
+    const singlePass = await convertMp4ToMkv(
+      "/synthetic/video.mp4",
+      "/synthetic/single-pass.mkv",
+      undefined,
+      undefined,
+      [{ path: "/synthetic/sub.srt", language: "deu", hearingImpaired: false, forced: false }],
+      { title: "Tatort", broadcaster: "ARD" },
+      [
+        { path: "/synthetic/ov.mp4", language: "eng", title: "Originalton", kind: "original" },
+        {
+          path: "/synthetic/ad.mp4",
+          language: "de",
+          title: "Audiodeskription",
+          kind: "audio-description",
+        },
+      ],
+      "de"
+    );
+    expect(singlePass.success).toBe(true);
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining([
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0",
+        "-map",
+        "1:a:0",
+        "-map",
+        "2:a:0",
+        "-map",
+        "3:0",
+        "-metadata:s:a:0",
+        "language=deu",
+        "-disposition:a:0",
+        "default",
+        "-metadata:s:a:1",
+        "language=eng",
+        "-disposition:a:1",
+        "0",
+        "-metadata:s:a:2",
+        "language=deu",
+        "-disposition:a:2",
+        "visual_impaired",
+        "-metadata:s:s:0",
+        "language=deu",
+      ])
+    );
+
+    // Non-German language tag helper supports eng/fra and rejects und.
+    state.calls.length = 0;
+    await correctAudioLanguageTag("/synthetic/en.mp4", "/synthetic/en-tagged.mp4", "eng");
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]).toEqual(expect.arrayContaining(["-metadata:s:a:0", "language=eng"]));
+    await expect(
+      correctAudioLanguageTag("/synthetic/x.mp4", "/synthetic/y.mp4", "und")
+    ).rejects.toThrow(/Invalid audio language code/);
   });
 });

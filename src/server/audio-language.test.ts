@@ -7,7 +7,7 @@ import type { WorkerLease } from "./worker-lease";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), correct: vi.fn() }));
 vi.mock("./bounded-process", () => ({ readBoundedProcess: mocks.read }));
-vi.mock("@/transports/ffmpeg", () => ({ correctGermanAudioTag: mocks.correct }));
+vi.mock("@/transports/ffmpeg", () => ({ correctAudioLanguageTag: mocks.correct }));
 
 import { correctAudioLanguage } from "./audio-language";
 
@@ -54,7 +54,7 @@ it.each(["und", "eng", undefined])(
       });
       await correctAudioLanguage(file, root, sourceUrl, germanJobSpec, lease);
       expect(fetchSpy).not.toHaveBeenCalled();
-      expect(mocks.correct).toHaveBeenCalledOnce();
+      expect(mocks.correct).toHaveBeenCalledWith(file, expect.any(String), "deu", lease.signal);
       expect(await readFile(file, "utf8")).toBe("copied with corrected label");
     } finally {
       vi.unstubAllGlobals();
@@ -62,8 +62,33 @@ it.each(["und", "eng", undefined])(
   }
 );
 
-it("does nothing when JobSpec has no German audioLanguage", async () => {
+it("tags non-German single tracks (eng, fra) from JobSpec while ignoring null/und (R4.4a)", async () => {
   await correctAudioLanguage(file, root, sourceUrl, null, lease);
+  await correctAudioLanguage(
+    file,
+    root,
+    sourceUrl,
+    createJobSpec({ url: sourceUrl, audioLanguage: "und" }),
+    lease
+  );
+  expect(mocks.read).not.toHaveBeenCalled();
+  expect(mocks.correct).not.toHaveBeenCalled();
+
+  await correctAudioLanguage(
+    file,
+    root,
+    sourceUrl,
+    createJobSpec({ url: sourceUrl, audioLanguage: "en" }),
+    lease
+  );
+  expect(mocks.correct).toHaveBeenCalledWith(file, expect.any(String), "eng", lease.signal);
+  expect(await readFile(file, "utf8")).toBe("copied with corrected label");
+
+  mocks.correct.mockClear();
+  mocks.read.mockResolvedValueOnce({
+    state: "ok",
+    output: JSON.stringify({ streams: [{ tags: { language: "fra" } }] }),
+  });
   await correctAudioLanguage(
     file,
     root,
@@ -71,9 +96,7 @@ it("does nothing when JobSpec has no German audioLanguage", async () => {
     createJobSpec({ url: sourceUrl, audioLanguage: "fr" }),
     lease
   );
-  expect(mocks.read).not.toHaveBeenCalled();
   expect(mocks.correct).not.toHaveBeenCalled();
-  expect(await readFile(file, "utf8")).toBe("original bytes");
 });
 
 it.each([

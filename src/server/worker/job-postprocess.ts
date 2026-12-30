@@ -5,7 +5,7 @@ import { assertNewOutputPath } from "@/lib/download-paths";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { describeError, logger } from "@/lib/logger";
 import { isSubtitlesEnabled } from "@/lib/settings";
-import { correctAudioLanguage } from "../audio-language";
+import { correctAudioLanguage, resolveTargetAudioIso2 } from "../audio-language";
 import { reserveDiskSpace } from "../disk-space";
 import { completeDownload, moveIntoJobDir } from "../download-completion";
 import { convertMp4ToMkvWithOptionalDualAudio } from "../secondary-audio";
@@ -64,6 +64,8 @@ export async function postprocessAndCompleteDownload(
   let stagedPath = params.stagedPath;
   let extension = params.extension;
   let convertedInput: string | undefined;
+  let audioLanguageTaggedInPass = false;
+  const primaryAudioLanguage = resolveTargetAudioIso2(expectations?.audioLanguage) ?? undefined;
 
   const includeSubtitles = await isSubtitlesEnabled();
   const stagedSubtitles = includeSubtitles
@@ -138,6 +140,7 @@ export async function postprocessAndCompleteDownload(
       convertedPath,
       subtitles: stagedSubtitles,
       mkvMetadata,
+      primaryAudioLanguage,
       onProgress: onFfmpegProgress,
       signal: jobSignal,
       isCancelled,
@@ -151,6 +154,10 @@ export async function postprocessAndCompleteDownload(
     convertedInput = stagedPath;
     stagedPath = convertedPath;
     extension = ".mkv";
+    // Primary audio tag was already written in the single-pass MP4->MKV FFmpeg invocation.
+    if (primaryAudioLanguage) {
+      audioLanguageTaggedInPass = true;
+    }
   } else if (extension.toLowerCase() === ".mkv" && stagedSubtitles.length > 0) {
     const stagedStat = await fs.lstat(stagedPath);
     await reserveDiskSpace(downloadId, [downloadTempPath], stagedStat.size, { multiplier: 2 });
@@ -175,7 +182,9 @@ export async function postprocessAndCompleteDownload(
   }
 
   assertNotCancelled();
-  await correctAudioLanguage(stagedPath, tempJobDir, downloadUrl, expectations, lease, jobSignal);
+  if (!audioLanguageTaggedInPass) {
+    await correctAudioLanguage(stagedPath, tempJobDir, downloadUrl, expectations, lease, jobSignal);
+  }
   assertNotCancelled();
 
   const finalPath = path.join(/*turbopackIgnore: true*/ completeJobDir, filename + extension);

@@ -700,6 +700,7 @@ describe("ZDF / 3sat production regressions (redirects, Next.js RSC, 3sat conten
     expect(facts).toEqual({
       audioLanguage: "de",
       videoDimensions: { width: 1920, height: 1080 },
+      mediaCodecs: { videoCodec: "h264" },
     });
     expect(rangeCalls).toBeLessThanOrEqual(2);
 

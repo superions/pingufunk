@@ -139,4 +139,6 @@ export interface SourceAudioTrack {
   kind: SourceAudioKind;
   label?: string;
   url?: string;
+  codec?: SourceMediaCodecs["audioCodec"];
+  channels?: number;
 }

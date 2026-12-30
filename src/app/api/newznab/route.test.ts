@@ -807,6 +807,23 @@ describe("Newznab indexer validation", () => {
     expect(matched[0].attributes).toContainEqual({ name: "audio", value: "eac3" });
     expect(matched[0].attributes).toContainEqual({ name: "category", value: "5090" });
 
+    // R4.4a: HLS CHANNELS="6" on SourceAudioTrack (without explicit sourceMediaCodecs) tags DD5.1 + ac3.
+    const surroundItem: ApiResultItem = {
+      ...item,
+      sourceMediaCodecs: undefined,
+      sourceAudioTracks: [
+        {
+          language: "deu",
+          kind: "standard",
+          channels: 6,
+          url: "https://cdn.example.invalid/tatort-51.m3u8",
+        },
+      ],
+    };
+    const surroundRelease = generateGenericRssItems(surroundItem, "1080p", "tv");
+    expect(surroundRelease[0].title).toContain(".1080p.WEB.DD5.1.h264-MEDiATHEK");
+    expect(surroundRelease[0].attributes).toContainEqual({ name: "audio", value: "ac3" });
+
     const enclosureUrl = withReleaseSigningKey(signingKey, () => matched[0].enclosure.url);
     const token = new URL(enclosureUrl, "http://localhost").searchParams.get("id");
     expect(token).toBeTruthy();

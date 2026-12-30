@@ -625,7 +625,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/transports/{download-transfer,transfer-resume,hls,ffmpeg,dispatch}.test.ts`, `src/lib/bandwidth-policy.test.ts`, `tests/integration/source-workers-runtime.test.ts`): 302-Redirect schlägt nach 1 Versuch fehl; 4h-HLS-Timeout bleibt sichtbar; gemuxter HLS-Stream startet nur 1 `yt-dlp`-Transfer; transienter 503-Job führt bounded Auto-Retry + `Range`-Resume über Restart aus; 404 führt 0 Retries aus; YouTube-Progress ist byte-gewichtet.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite transports.unit --suite workers.sqlite --suite database.sqlite --suite ui.unit --suite ci.workflows --suite docs.guard --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R4.4a — Single-Pass-FFmpeg, All-Language-Audio-Tagging, 5.1-/Codec-Erkennung & Multi-Track-Audio**
+- [x] **R4.4a — Single-Pass-FFmpeg, All-Language-Audio-Tagging, 5.1-/Codec-Erkennung & Multi-Track-Audio**
   - **Abhängigkeit:** `R4.3`, `R3.3`.
   - **Zielowner & Dateien/Symbole:**
     - `src/types/source-media.ts` (`SourceAudioTrack` um `codec?: string`, `channels?: number` erweitern),

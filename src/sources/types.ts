@@ -6,6 +6,7 @@ import type {
   SourceAudioEvidence,
   SourceAudioKind,
   SourceAudioTrack,
+  SourceMediaCodecs,
   SourceSubtitleFormat,
   SourceSubtitleTrack,
 } from "@/types/source-media";
@@ -14,6 +15,7 @@ export type {
   SourceAudioEvidence,
   SourceAudioKind,
   SourceAudioTrack,
+  SourceMediaCodecs,
   SourceSubtitleFormat,
   SourceSubtitleTrack,
 };
@@ -113,6 +115,7 @@ export interface SourceFacts {
   subtitleLanguages?: string[];
   subtitleTracks?: SourceSubtitleTrack[];
   audioTracks?: SourceAudioTrack[];
+  mediaCodecs?: SourceMediaCodecs;
   originalVersion: boolean;
   audioDescription: boolean;
   signLanguage: boolean;
@@ -150,7 +153,14 @@ export interface ResolvedStream {
     url: string;
     language: string;
     title?: string;
+    kind?: SourceAudioKind;
   };
+  additionalAudioTracks?: Array<{
+    url: string;
+    language: string;
+    title?: string;
+    kind?: SourceAudioKind;
+  }>;
   subtitleTracks?: SourceSubtitleTrack[];
 }
 

@@ -72,6 +72,8 @@ export const SETTING_DEFINITIONS = {
   "download.convertToMkv": bool(true),
   "download.includeSubtitles": bool(true),
   "download.includeOriginalAudio": bool(false),
+  "download.preferSurroundAudio": bool(false),
+  "download.includeAdditionalAudioTracks": bool(false),
   "download.parallel.mp4": integer(4, 1, 16, undefined),
   "download.parallel.hls": integer(1, 1, 16, undefined),
   "download.parallel.youtube": integer(1, 1, 16, undefined),

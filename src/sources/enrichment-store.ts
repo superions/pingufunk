@@ -238,6 +238,7 @@ export async function saveStoredEnrichment(
   if (
     facts.subtitleTracks?.length ||
     facts.audioTracks?.length ||
+    facts.mediaCodecs ||
     facts.resolvedUrl ||
     facts.sourceAudioEvidence ||
     facts.fallbackFrom
@@ -258,6 +259,9 @@ export async function saveStoredEnrichment(
     }
     if (facts.audioTracks?.length && !base.audioTracks) {
       base.audioTracks = facts.audioTracks;
+    }
+    if (facts.mediaCodecs && !base.mediaCodecs) {
+      base.mediaCodecs = facts.mediaCodecs;
     }
     if (facts.resolvedUrl && !base.resolvedUrl) {
       base.resolvedUrl = facts.resolvedUrl;

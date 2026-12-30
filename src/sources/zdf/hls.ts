@@ -1,6 +1,10 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
-import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
+import {
+  parseHlsCodecsToSourceMediaCodecs,
+  parseHlsMasterManifest,
+  type HlsMediaTrack,
+} from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { getStreamHeight } from "@/lib/stream-url";
 import {
@@ -62,6 +66,7 @@ export function inspectZdfHlsManifest(
     kind: entry.kind,
     ...(entry.track.name ? { label: entry.track.name } : {}),
     ...(entry.track.uri ? { url: entry.track.uri } : {}),
+    ...(entry.track.channels ? { channels: entry.track.channels } : {}),
   }));
 
   // Select primary audio track: German Standard > German Clear Speech; NEVER AD or DGS.
@@ -146,6 +151,10 @@ export function inspectZdfHlsManifest(
 
   const bestVariant = eligibleVariants[0] ?? manifest.variants[0];
   if (!bestVariant) return null;
+  const mediaCodecs = parseHlsCodecsToSourceMediaCodecs(
+    bestVariant.codecs,
+    chosenAudio?.track.channels
+  );
 
   return {
     videoUrl: bestVariant.uri,
@@ -169,6 +178,7 @@ export function inspectZdfHlsManifest(
       : {}),
     subtitleTracks,
     audioTracks,
+    ...(mediaCodecs ? { mediaCodecs } : {}),
   };
 }
 

@@ -3,6 +3,8 @@ import * as path from "path";
 import type { ProxyScope } from "@/lib/http-transport";
 import { describeError, logger } from "@/lib/logger";
 import type { MkvContainerMetadata } from "@/types/provider";
+import type { SourceAudioKind } from "@/types/source-media";
+import type { SecondaryAudioInput } from "./ffmpeg-args";
 import {
   downloadVideo,
   parseYtdlpProgressLine,
@@ -14,6 +16,13 @@ import {
 
 export { downloadVideo, parseYtdlpProgressLine, type YtdlpDownloadResult, type YtdlpProgressBytes };
 
+export interface HlsAdditionalAudioTrack {
+  url: string;
+  language: string;
+  title?: string;
+  kind?: SourceAudioKind;
+}
+
 export interface DownloadHlsStreamExtras {
   /** When true (e.g. muxed SRF HLS without separate audio playlist), run 1 transfer instead of 2. */
   muxedSingleStream?: boolean;
@@ -21,11 +30,13 @@ export interface DownloadHlsStreamExtras {
   onMuxStart?: () => Promise<void> | void;
   /** Re-evaluated before each stream half so live schedule/slot changes apply cleanly. */
   resolveLimitRateKbps?: () => Promise<number | undefined>;
+  /** Optional extra audio tracks (>2 tracks, e.g. AD with `visual_impaired`, clear speech). */
+  additionalAudioTracks?: readonly HlsAdditionalAudioTrack[];
 }
 
 /**
  * Download an HLS stream (single transfer for verified muxed streams, or separate video + audio
- * halves muxed locally with FFmpeg for demuxed/multi-audio manifests).
+ * halves plus optional multi-track audio muxed locally with FFmpeg in one pass).
  * Forwards monotonic `downloadedBytes` and refined cumulative `totalBytes` (>= `downloadedBytes`)
  * so SABnzbd `mb`/`mbleft` counts down realistically; keeps `0`/`0` on `N/A`/`Unknown`.
  */
@@ -42,7 +53,7 @@ export async function downloadHlsStream(
   maxHeight?: 480 | 720 | 1080,
   signal?: AbortSignal,
   selectedAudio?: { url: string; language?: string },
-  secondaryAudio?: { url: string; language: string; title?: string },
+  secondaryAudio?: HlsAdditionalAudioTrack,
   mkvMetadata?: MkvContainerMetadata,
   limitRateKbps?: number,
   proxyScope?: ProxyScope,
@@ -52,10 +63,14 @@ export async function downloadHlsStream(
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const videoTempPath = path.join(tempDir, `.hls-video-${uid}.mp4`);
   const audioTempPath = path.join(tempDir, `.hls-audio-${uid}.mp4`);
-  const secondaryAudioTempPath = path.join(tempDir, `.hls-audio2-${uid}.mp4`);
   let videoOutputPath = videoTempPath;
   let audioOutputPath = audioTempPath;
-  let secondaryAudioOutputPath: string | null = null;
+  const extraTempPaths: string[] = [];
+
+  const allExtraSources: HlsAdditionalAudioTrack[] = [
+    ...(secondaryAudio ? [secondaryAudio] : []),
+    ...(extras?.additionalAudioTracks ?? []),
+  ];
 
   let lastOverallPercent = 0;
   let lastDownloadedBytes = 0;
@@ -87,7 +102,7 @@ export async function downloadHlsStream(
   try {
     // Verified muxed single-stream HLS (e.g. SRF without separate audio media URIs):
     // download once directly instead of fetching the whole stream twice.
-    if (extras?.muxedSingleStream && !selectedAudio && !secondaryAudio) {
+    if (extras?.muxedSingleStream && !selectedAudio && allExtraSources.length === 0) {
       const activeLimit = await resolveRate();
       const singleResult = await downloadVideo(hlsUrl, {
         outputPath,
@@ -136,7 +151,7 @@ export async function downloadHlsStream(
     }
 
     if (extras?.muxedSingleStream && !selectedAudio) {
-      // Primary stream already carries muxed audio; reuse it as the primary audio input for dual-audio muxing.
+      // Primary stream already carries muxed audio; reuse it as the primary audio input for multi-track muxing.
       audioOutputPath = videoOutputPath;
     } else {
       const audioLimit = await resolveRate();
@@ -153,30 +168,36 @@ export async function downloadHlsStream(
       if (!audioResult.success) return audioResult;
     }
 
-    // Optional original-language secondary track for dual-audio MKV; failures fall back cleanly to primary.
-    let secondaryMuxInput: { path: string; language: string; title?: string } | undefined;
-    if (secondaryAudio && !signal?.aborted) {
-      const secondaryLimit = await resolveRate();
-      const secondaryResult = await downloadVideo(secondaryAudio.url, {
-        outputPath: secondaryAudioTempPath,
+    // Optional original / AD / clear-speech additional tracks for multi-track MKV; failures fail open per track.
+    const stagedExtraInputs: SecondaryAudioInput[] = [];
+    for (let i = 0; i < allExtraSources.length; i++) {
+      if (signal?.aborted) break;
+      const track = allExtraSources[i];
+      const trackTempPath = path.join(tempDir, `.hls-audio${i + 2}-${uid}.mp4`);
+      const extraLimit = await resolveRate();
+      const extraResult = await downloadVideo(track.url, {
+        outputPath: trackTempPath,
         container: "mp4",
         format: "bestaudio/best",
         ...(proxyScope ? { proxyScope } : {}),
-        ...(secondaryLimit ? { limitRateKbps: secondaryLimit } : {}),
+        ...(extraLimit ? { limitRateKbps: extraLimit } : {}),
         signal,
       });
-      if (secondaryResult.success) {
-        secondaryAudioOutputPath = secondaryResult.outputPath ?? secondaryAudioTempPath;
-        secondaryMuxInput = {
-          path: secondaryAudioOutputPath,
-          language: secondaryAudio.language,
-          ...(secondaryAudio.title ? { title: secondaryAudio.title } : {}),
-        };
+      if (extraResult.success) {
+        const resolvedPath = extraResult.outputPath ?? trackTempPath;
+        extraTempPaths.push(resolvedPath);
+        stagedExtraInputs.push({
+          path: resolvedPath,
+          language: track.language,
+          ...(track.title ? { title: track.title } : {}),
+          ...(track.kind ? { kind: track.kind } : {}),
+        });
       } else {
+        extraTempPaths.push(trackTempPath);
         logger.warn(
           "HLS",
-          "Optional secondary original audio download failed; falling back to primary track",
-          { language: secondaryAudio.language }
+          "Optional additional audio download failed; continuing without extra track",
+          { language: track.language, kind: track.kind }
         );
       }
     }
@@ -184,13 +205,19 @@ export async function downloadHlsStream(
     await extras?.onMuxStart?.();
 
     const { mergeVideoAudio } = await import("./ffmpeg");
-    const runMerge = (withSecondary: typeof secondaryMuxInput) => {
+    const runMerge = (additionalTracks: SecondaryAudioInput[] | undefined) => {
       const base = [videoOutputPath, audioOutputPath, outputPath, signal] as const;
+      const audioArg =
+        additionalTracks && additionalTracks.length === 1
+          ? additionalTracks[0]
+          : additionalTracks && additionalTracks.length > 1
+            ? additionalTracks
+            : undefined;
       if (mkvMetadata) {
-        return mergeVideoAudio(...base, true, selectedAudio?.language, withSecondary, mkvMetadata);
+        return mergeVideoAudio(...base, true, selectedAudio?.language, audioArg, mkvMetadata);
       }
-      if (withSecondary) {
-        return mergeVideoAudio(...base, true, selectedAudio?.language, withSecondary);
+      if (audioArg) {
+        return mergeVideoAudio(...base, true, selectedAudio?.language, audioArg);
       }
       if (selectedAudio?.language) {
         return mergeVideoAudio(...base, true, selectedAudio.language);
@@ -198,12 +225,12 @@ export async function downloadHlsStream(
       return mergeVideoAudio(...base);
     };
 
-    let mergeResult = await runMerge(secondaryMuxInput);
-    if (!mergeResult.success && secondaryMuxInput && !signal?.aborted) {
+    let mergeResult = await runMerge(stagedExtraInputs.length > 0 ? stagedExtraInputs : undefined);
+    if (!mergeResult.success && stagedExtraInputs.length > 0 && !signal?.aborted) {
       logger.warn(
         "HLS",
-        "Optional dual-audio HLS mux failed; retrying single-track primary audio mux",
-        { language: secondaryMuxInput.language }
+        "Optional multi-track HLS mux failed; retrying single-track primary audio mux",
+        { extraTrackCount: stagedExtraInputs.length }
       );
       await fs.unlink(outputPath).catch(() => {});
       mergeResult = await runMerge(undefined);
@@ -228,12 +255,16 @@ export async function downloadHlsStream(
     logger.error("HLS", "Stream download failed", describeError(error));
     return { success: false, error: "Stream download failed" };
   } finally {
-    const prefixes = [`.hls-video-${uid}.`, `.hls-audio-${uid}.`, `.hls-audio2-${uid}.`];
+    const prefixes = [
+      `.hls-video-${uid}.`,
+      `.hls-audio-${uid}.`,
+      ...allExtraSources.map((_, idx) => `.hls-audio${idx + 2}-${uid}.`),
+    ];
     const entries = await fs.readdir(tempDir).catch(() => [] as string[]);
     const cleanupPaths = new Set([
       videoOutputPath,
       ...(audioOutputPath !== videoOutputPath ? [audioOutputPath] : []),
-      ...(secondaryAudioOutputPath ? [secondaryAudioOutputPath] : []),
+      ...extraTempPaths,
       ...entries
         .filter((name) => prefixes.some((prefix) => name.startsWith(prefix)))
         .map((name) => path.join(tempDir, name)),

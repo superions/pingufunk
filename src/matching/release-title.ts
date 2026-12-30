@@ -72,7 +72,7 @@ function codecReleaseTag(codec?: ReleaseVideoCodec): string {
   }
 }
 
-/** Resolve proven video/audio codec & channel metadata from explicit hooks or YouTube selection. */
+/** Resolve proven video/audio codec & channel metadata from explicit hooks, tracks, or YouTube selection. */
 export function resolveItemMediaCodecs(item: ApiResultItem): {
   videoCodec: ReleaseVideoCodec | undefined;
   audioCodec: SourceMediaCodecs["audioCodec"];
@@ -82,21 +82,42 @@ export function resolveItemMediaCodecs(item: ApiResultItem): {
   const explicit = item.sourceMediaCodecs;
   const ytSelection =
     item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection : undefined;
+  const primaryTrack = item.sourceAudioTracks?.find(
+    (track) => track.kind === "standard" || track.kind === "original"
+  );
+  const surroundTrack = item.sourceAudioTracks?.find(
+    (track) =>
+      (track.kind === "standard" || track.kind === "original") &&
+      typeof track.channels === "number" &&
+      track.channels >= 6
+  );
+  const trackChannels: SourceMediaCodecs["audioChannels"] | undefined = surroundTrack?.channels
+    ? surroundTrack.channels >= 8
+      ? "7.1"
+      : "5.1"
+    : primaryTrack?.channels && primaryTrack.channels >= 6
+      ? primaryTrack.channels >= 8
+        ? "7.1"
+        : "5.1"
+      : undefined;
+
   const videoCodec = explicit?.videoCodec ?? ytSelection?.vcodec;
-  const audioCodec = explicit?.audioCodec ?? ytSelection?.acodec;
-  const audioChannels = explicit?.audioChannels;
+  const audioChannels = explicit?.audioChannels ?? trackChannels;
+  const audioCodec =
+    explicit?.audioCodec ??
+    surroundTrack?.codec ??
+    primaryTrack?.codec ??
+    ytSelection?.acodec ??
+    (audioChannels === "5.1" || audioChannels === "7.1" ? "ac3" : undefined);
 
   let audioReleaseTag: string | undefined;
-  if (explicit?.audioCodec === "eac3") {
+  if (audioCodec === "eac3") {
     audioReleaseTag =
       audioChannels === "5.1" || audioChannels === "7.1" ? `DDP${audioChannels}` : "EAC3";
-  } else if (explicit?.audioCodec === "ac3") {
+  } else if (audioCodec === "ac3") {
     audioReleaseTag =
       audioChannels === "5.1" || audioChannels === "7.1" ? `DD${audioChannels}` : "DD";
-  } else if (
-    explicit?.audioCodec === "aac" &&
-    (audioChannels === "5.1" || audioChannels === "7.1")
-  ) {
+  } else if (audioCodec === "aac" && (audioChannels === "5.1" || audioChannels === "7.1")) {
     audioReleaseTag = `AAC${audioChannels}`;
   }
   return { videoCodec, audioCodec, audioChannels, audioReleaseTag };

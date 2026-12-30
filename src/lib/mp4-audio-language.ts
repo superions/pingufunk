@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
 import { isPrivateOrLoopbackHostname } from "./ip-safety";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { normalizeAudioChannelsTag } from "@/lib/hls-manifest";
+import type { SourceMediaCodecs } from "@/types/source-media";
 import { LRUCache } from "lru-cache";
 
 const MAX_BYTES = 1024 * 1024;
@@ -40,6 +42,7 @@ class AssetVersionChanged extends Error {}
 export interface Mp4MediaFacts {
   audioLanguage: string | null;
   videoDimensions: { width: number; height: number } | null;
+  mediaCodecs?: SourceMediaCodecs;
 }
 const unknownFacts = (): Mp4MediaFacts => {
   recordDecision("language", "language_unknown", "missing");
@@ -68,7 +71,7 @@ interface ProbeFlight {
 }
 const proofs = new LRUCache<string, AssetProof>({ max: 256 });
 const flights = new Map<string, ProbeFlight>();
-const PARSER_VERSION = "mp4-tracks-v3";
+const PARSER_VERSION = "mp4-tracks-v4";
 
 function strongEtag(value: string | null): string | null {
   // Last-Modified alone is not a strong validator: shared CDN clock provenance
@@ -289,12 +292,15 @@ async function readMp4MediaFacts(
     return result;
   }
 
-  async function videoDimensions(metadata: Awaited<ReturnType<typeof fields>>) {
+  async function inspectVideoStsd(metadata: Awaited<ReturnType<typeof fields>>): Promise<{
+    dimensions: { width: number; height: number } | null;
+    videoCodec?: SourceMediaCodecs["videoCodec"];
+  }> {
     try {
       const minf = metadata.filter((b) => b.type === "minf");
-      if (minf.length !== 1) return null;
+      if (minf.length !== 1) return { dimensions: null };
       const stbl = (await fields(minf[0].start, minf[0].end)).filter((b) => b.type === "stbl");
-      if (stbl.length !== 1) return null;
+      if (stbl.length !== 1) return { dimensions: null };
       let stsdBox: Awaited<ReturnType<typeof headerAt>> | null = null;
       for (let cursor = stbl[0].start; cursor < stbl[0].end;) {
         // Sample tables (stts/ctts/stsz/stco) can span many MiB in feature-length MP4s.
@@ -304,28 +310,98 @@ async function readMp4MediaFacts(
         const current = await headerAt(cursor, stbl[0].end);
         cursor = current.end;
         if (current.type === "stsd") {
-          if (stsdBox) return null;
+          if (stsdBox) return { dimensions: null };
           stsdBox = current;
         }
       }
-      if (!stsdBox || stsdBox.end - stsdBox.start < 8) return null;
+      if (!stsdBox || stsdBox.end - stsdBox.start < 8) return { dimensions: null };
       const description = await read(stsdBox.start, 8);
       // FullBox v0, one VisualSampleEntry. Multiple/changing descriptions are unknown.
-      if (description.readUInt32BE(0) !== 0 || description.readUInt32BE(4) !== 1) return null;
+      if (description.readUInt32BE(0) !== 0 || description.readUInt32BE(4) !== 1) {
+        return { dimensions: null };
+      }
       const entry = await headerAt(stsdBox.start + 8, stsdBox.end);
       if (
         entry.end !== stsdBox.end ||
         !["avc1", "avc3", "hvc1", "hev1", "vp09", "av01", "mp4v"].includes(entry.type) ||
         entry.end - entry.start < 78
-      )
-        return null;
+      ) {
+        return { dimensions: null };
+      }
+      const videoCodec: SourceMediaCodecs["videoCodec"] | undefined =
+        entry.type === "hvc1" || entry.type === "hev1"
+          ? "hevc"
+          : entry.type === "av01"
+            ? "av1"
+            : entry.type === "vp09"
+              ? "vp9"
+              : entry.type === "avc1" || entry.type === "avc3"
+                ? "h264"
+                : undefined;
       const dimensions = await read(entry.start + 24, 4);
       const width = dimensions.readUInt16BE(0),
         height = dimensions.readUInt16BE(2);
-      return width > 0 && height > 0 ? { width, height } : null;
+      return {
+        dimensions: width > 0 && height > 0 ? { width, height } : null,
+        ...(videoCodec ? { videoCodec } : {}),
+      };
     } catch (error) {
       if (!(error instanceof UnsupportedMetadata)) throw error;
-      return null;
+      return { dimensions: null };
+    }
+  }
+
+  async function inspectAudioStsd(metadata: Awaited<ReturnType<typeof fields>>): Promise<{
+    audioCodec?: SourceMediaCodecs["audioCodec"];
+    audioChannels?: SourceMediaCodecs["audioChannels"];
+  }> {
+    try {
+      const minf = metadata.filter((b) => b.type === "minf");
+      if (minf.length !== 1) return {};
+      if (!hasCachedRange(minf[0].start, 8)) return {};
+      const stbl = (await fields(minf[0].start, minf[0].end)).filter((b) => b.type === "stbl");
+      if (stbl.length !== 1) return {};
+      let stsdBox: Awaited<ReturnType<typeof headerAt>> | null = null;
+      for (let cursor = stbl[0].start; cursor < stbl[0].end;) {
+        if (!hasCachedRange(cursor, 8)) break;
+        const current = await headerAt(cursor, stbl[0].end);
+        cursor = current.end;
+        if (current.type === "stsd") {
+          if (stsdBox) return {};
+          stsdBox = current;
+          break;
+        }
+      }
+      if (!stsdBox || stsdBox.end - stsdBox.start < 28 || !hasCachedRange(stsdBox.start, 28)) {
+        return {};
+      }
+      const description = await read(stsdBox.start, 8);
+      if (description.readUInt32BE(0) !== 0 || description.readUInt32BE(4) !== 1) return {};
+      const entry = await headerAt(stsdBox.start + 8, stsdBox.end);
+      if (entry.end - entry.start < 20 || !hasCachedRange(entry.start, 20)) return {};
+      const audioCodec: SourceMediaCodecs["audioCodec"] | undefined =
+        entry.type === "ec-3"
+          ? "eac3"
+          : entry.type === "ac-3"
+            ? "ac3"
+            : entry.type === "Opus"
+              ? "opus"
+              : entry.type === "mp4a"
+                ? "aac"
+                : undefined;
+      // ISO-BMFF AudioSampleEntry: reserved[6] (6) + data_ref_idx (2) + reserved[2] (8) => channelcount @ +16.
+      const channelCount = (await read(entry.start + 16, 2)).readUInt16BE(0);
+      const audioChannels =
+        channelCount >= 1 && channelCount <= 16
+          ? normalizeAudioChannelsTag(channelCount)
+          : undefined;
+      return {
+        ...(audioCodec ? { audioCodec } : {}),
+        ...(audioChannels ? { audioChannels } : {}),
+      };
+    } catch (error) {
+      if (!(error instanceof UnsupportedMetadata)) throw error;
+      return {};
     }
   }
 
@@ -355,6 +431,9 @@ async function readMp4MediaFacts(
       if (current.type !== "moov") continue;
       const languages: Array<string | null> = [];
       const videos: Array<{ width: number; height: number } | null> = [];
+      let detectedVideoCodec: SourceMediaCodecs["videoCodec"];
+      let detectedAudioCodec: SourceMediaCodecs["audioCodec"];
+      let detectedAudioChannels: SourceMediaCodecs["audioChannels"];
       for (const track of (await fields(current.start, current.end)).filter(
         (b) => b.type === "trak"
       )) {
@@ -366,7 +445,13 @@ async function readMp4MediaFacts(
           return unknownFacts();
         const handler = (await read(handlers[0].start + 8, 4)).toString("ascii");
         if (handler === "vide") {
-          if (includeDimensions) videos.push(await videoDimensions(metadata));
+          if (includeDimensions) {
+            const inspected = await inspectVideoStsd(metadata);
+            videos.push(inspected.dimensions);
+            if (inspected.videoCodec && !detectedVideoCodec) {
+              detectedVideoCodec = inspected.videoCodec;
+            }
+          }
           continue;
         }
         if (handler !== "soun") continue;
@@ -390,14 +475,28 @@ async function readMp4MediaFacts(
           }
         }
         languages.push(language);
+        const audioInfo = await inspectAudioStsd(metadata);
+        if (audioInfo.audioCodec && !detectedAudioCodec) detectedAudioCodec = audioInfo.audioCodec;
+        if (audioInfo.audioChannels && !detectedAudioChannels) {
+          detectedAudioChannels = audioInfo.audioChannels;
+        }
       }
       if (Date.now() >= budget.deadlineAt) throw new FetchBudgetError();
+      const mediaCodecs: SourceMediaCodecs | undefined =
+        detectedVideoCodec || detectedAudioCodec || detectedAudioChannels
+          ? {
+              ...(detectedVideoCodec ? { videoCodec: detectedVideoCodec } : {}),
+              ...(detectedAudioCodec ? { audioCodec: detectedAudioCodec } : {}),
+              ...(detectedAudioChannels ? { audioChannels: detectedAudioChannels } : {}),
+            }
+          : undefined;
       const facts: Mp4MediaFacts = {
         audioLanguage:
           languages.length && languages.every((language) => language && language === languages[0])
             ? languages[0]
             : null,
         videoDimensions: videos.length === 1 ? videos[0] : null,
+        ...(mediaCodecs ? { mediaCodecs } : {}),
       };
       if (context?.isCurrent() === false) return unknownFacts();
       const fingerprint = createHash("sha256")

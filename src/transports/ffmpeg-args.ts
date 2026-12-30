@@ -1,13 +1,54 @@
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import type { MkvContainerMetadata, StagedSubtitleTrack } from "@/types/provider";
+import type { SourceAudioKind } from "@/types/source-media";
 
 const MAX_METADATA_VALUE_LENGTH = 250;
 const ISO_DATE_PATTERN = /^(\d{4}-\d{2}-\d{2})(?:$|T)/;
+const NON_CONCRETE_ISO2 = new Set(["und", "mul", "zxx"]);
 
 export interface SecondaryAudioInput {
   path: string;
   language: string;
   title?: string;
+  kind?: SourceAudioKind;
+}
+
+export type AdditionalAudioArg = SecondaryAudioInput | readonly SecondaryAudioInput[] | undefined;
+
+function normalizeAdditionalAudioList(input: AdditionalAudioArg): SecondaryAudioInput[] {
+  if (!input) return [];
+  return Array.isArray(input) ? [...input] : [input as SecondaryAudioInput];
+}
+
+function resolveConcreteIso2(language: string | null | undefined): string | null {
+  if (!language) return null;
+  const iso2 = normalizeLanguageIso639_2(language);
+  if (!iso2 || NON_CONCRETE_ISO2.has(iso2)) return null;
+  return iso2;
+}
+
+function defaultAudioTrackTitle(iso2: string, kind?: SourceAudioKind): string {
+  const langNames: Record<string, string> = {
+    deu: "Deutsch",
+    eng: "Englisch",
+    fra: "Französisch",
+    ita: "Italienisch",
+    spa: "Spanisch",
+    pol: "Polnisch",
+    nld: "Niederländisch",
+    dan: "Dänisch",
+    swe: "Schwedisch",
+    nor: "Norwegisch",
+  };
+  const base = langNames[iso2] ?? iso2.toUpperCase();
+  if (kind === "audio-description") return `${base} (Audiodeskription)`;
+  if (kind === "clear-speech") return `${base} (Klare Sprache)`;
+  return base;
+}
+
+function audioTrackDisposition(kind?: SourceAudioKind): string {
+  if (kind === "audio-description") return "visual_impaired";
+  return "0";
 }
 
 /** Strip control chars, NUL, and line breaks; trim and cap to 250 characters. */
@@ -84,68 +125,81 @@ function buildSubtitleMuxArgs(
   return { inputs, maps, metadata };
 }
 
+function buildAdditionalAudioArgs(
+  tracks: readonly SecondaryAudioInput[],
+  firstInputIndex: number
+): { inputs: string[]; maps: string[]; metadata: string[] } {
+  const inputs: string[] = [];
+  const maps: string[] = [];
+  const metadata: string[] = [];
+  for (let i = 0; i < tracks.length; i++) {
+    const track = tracks[i];
+    const outStreamIdx = i + 1;
+    const trackLang = normalizeLanguageIso639_2(track.language) ?? track.language;
+    const trackTitle =
+      sanitizeMkvTagValue(track.title) ?? defaultAudioTrackTitle(trackLang, track.kind);
+    inputs.push("-protocol_whitelist", "file", "-i", track.path);
+    maps.push("-map", `${firstInputIndex + i}:a:0`);
+    metadata.push(
+      `-metadata:s:a:${outStreamIdx}`,
+      `language=${trackLang}`,
+      `-metadata:s:a:${outStreamIdx}`,
+      `title=${trackTitle}`,
+      `-disposition:a:${outStreamIdx}`,
+      audioTrackDisposition(track.kind)
+    );
+  }
+  return { inputs, maps, metadata };
+}
+
+/**
+ * Single-pass lossless MP4->MKV arguments combining optional primary audio language tagging,
+ * 1..N additional audio tracks (with `visual_impaired` disposition for AD), staged SRT subtitles,
+ * and sanitized MKV container metadata in one FFmpeg invocation.
+ */
 export function buildConvertMp4ToMkvArgs(
   mp4Path: string,
   mkvPath: string,
   subtitles: StagedSubtitleTrack[] = [],
   mkvMetadata?: MkvContainerMetadata,
-  secondaryAudio?: SecondaryAudioInput
+  additionalAudio?: AdditionalAudioArg,
+  primaryAudioLanguage?: string
 ): string[] {
-  const subArgs = buildSubtitleMuxArgs(subtitles, secondaryAudio ? 2 : 1);
-  if (secondaryAudio) {
-    const secondaryLang =
-      normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language;
-    const secondaryTitle = sanitizeMkvTagValue(secondaryAudio.title) ?? secondaryLang;
-    return [
-      "-nostdin",
-      "-protocol_whitelist",
-      "file",
-      "-i",
-      mp4Path,
-      "-protocol_whitelist",
-      "file",
-      "-i",
-      secondaryAudio.path,
-      ...subArgs.inputs,
-      "-map",
-      "0:v:0",
-      "-map",
-      "0:a:0",
-      "-map",
-      "1:a:0",
-      ...subArgs.maps,
-      ...(subtitles.length > 0 ? ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"] : ["-c", "copy"]),
-      "-metadata:s:a:0",
-      "language=deu",
-      "-metadata:s:a:0",
-      "title=Deutsch",
-      "-disposition:a:0",
-      "default",
-      "-metadata:s:a:1",
-      `language=${secondaryLang}`,
-      "-metadata:s:a:1",
-      `title=${secondaryTitle}`,
-      "-disposition:a:1",
-      "0",
-      ...subArgs.metadata,
-      ...buildMkvMetadataArgs(mkvMetadata),
-      "-n", // Never overwrite another output, even on a stale-owner race.
-      mkvPath,
-    ];
-  }
+  const extras = normalizeAdditionalAudioList(additionalAudio);
+  const primaryLang =
+    resolveConcreteIso2(primaryAudioLanguage) ?? (extras.length > 0 ? "deu" : null);
+  const extraAudioArgs = buildAdditionalAudioArgs(extras, 1);
+  const subArgs = buildSubtitleMuxArgs(subtitles, 1 + extras.length);
+
+  const primaryAudioMeta: string[] = primaryLang
+    ? [
+        "-metadata:s:a:0",
+        `language=${primaryLang}`,
+        ...(extras.length > 0
+          ? [
+              "-metadata:s:a:0",
+              `title=${defaultAudioTrackTitle(primaryLang)}`,
+              "-disposition:a:0",
+              "default",
+            ]
+          : []),
+      ]
+    : [];
+
   return [
     "-nostdin",
     "-protocol_whitelist",
     "file",
     "-i",
     mp4Path,
+    ...extraAudioArgs.inputs,
     ...subArgs.inputs,
-    "-map",
-    "0:v",
-    "-map",
-    "0:a",
+    ...(extras.length > 0 ? ["-map", "0:v:0", "-map", "0:a:0"] : ["-map", "0:v", "-map", "0:a"]),
+    ...extraAudioArgs.maps,
     ...subArgs.maps,
     ...(subtitles.length > 0 ? ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"] : ["-c", "copy"]),
+    ...primaryAudioMeta,
+    ...extraAudioArgs.metadata,
     ...subArgs.metadata,
     ...buildMkvMetadataArgs(mkvMetadata),
     "-n", // Never overwrite another output, even on a stale-owner race.
@@ -196,25 +250,18 @@ export function buildMergeVideoAudioArgs(
   audioPath: string,
   outputPath: string,
   selectedAudioLanguage?: string,
-  secondaryAudio?: SecondaryAudioInput,
+  additionalAudio?: AdditionalAudioArg,
   mkvMetadata?: MkvContainerMetadata
 ): string[] {
-  const primaryLang = selectedAudioLanguage
-    ? normalizeLanguageIso639_2(selectedAudioLanguage)
-    : secondaryAudio
-      ? "deu"
-      : null;
-  const secondaryLang = secondaryAudio
-    ? (normalizeLanguageIso639_2(secondaryAudio.language) ?? secondaryAudio.language)
-    : undefined;
-  const secondaryTitle = secondaryAudio
-    ? (sanitizeMkvTagValue(secondaryAudio.title) ?? secondaryLang)
-    : undefined;
+  const extras = normalizeAdditionalAudioList(additionalAudio);
+  const primaryLang =
+    resolveConcreteIso2(selectedAudioLanguage) ?? (extras.length > 0 ? "deu" : null);
+  const extraAudioArgs = buildAdditionalAudioArgs(extras, 2);
   const containerMetaArgs = outputPath.toLowerCase().endsWith(".mkv")
     ? buildMkvMetadataArgs(mkvMetadata)
     : [];
   // Tag primary audio with its verified ISO-639-2/T language code (never `und`).
-  // When dual-audio is active, tag 0:a:0 as default German and 0:a:1 as non-default original.
+  // When multi-track audio is active, mark 0:a:0 default and apply track-specific dispositions (e.g. visual_impaired for AD).
   return [
     "-nostdin",
     "-protocol_whitelist",
@@ -225,29 +272,24 @@ export function buildMergeVideoAudioArgs(
     "file",
     "-i",
     audioPath,
-    ...(secondaryAudio ? ["-protocol_whitelist", "file", "-i", secondaryAudio.path] : []),
+    ...extraAudioArgs.inputs,
     "-map",
     "0:v:0",
     "-map",
     "1:a:0",
-    ...(secondaryAudio ? ["-map", "2:a:0"] : []),
+    ...extraAudioArgs.maps,
     "-c",
     "copy",
     ...(primaryLang ? ["-metadata:s:a:0", `language=${primaryLang}`] : []),
-    ...(secondaryAudio
+    ...(extras.length > 0 && primaryLang
       ? [
           "-disposition:a:0",
           "default",
           "-metadata:s:a:0",
-          "title=Deutsch",
-          "-metadata:s:a:1",
-          `language=${secondaryLang}`,
-          "-disposition:a:1",
-          "0",
-          "-metadata:s:a:1",
-          `title=${secondaryTitle}`,
+          `title=${defaultAudioTrackTitle(primaryLang)}`,
         ]
       : []),
+    ...extraAudioArgs.metadata,
     ...containerMetaArgs,
     "-n",
     outputPath,

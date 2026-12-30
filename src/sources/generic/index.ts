@@ -45,6 +45,7 @@ export const genericSource: SourceModule = {
       width: dim?.width ?? null,
       height: dim?.height ?? null,
       ...(dim ? { videoDimensions: [{ url: probeTarget, ...dim }] } : {}),
+      ...(facts.mediaCodecs ? { mediaCodecs: facts.mediaCodecs } : {}),
       status: "ok",
     };
   },

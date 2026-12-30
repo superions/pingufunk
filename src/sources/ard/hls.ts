@@ -1,6 +1,6 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
-import { parseHlsMasterManifest } from "@/lib/hls-manifest";
+import { parseHlsCodecsToSourceMediaCodecs, parseHlsMasterManifest } from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { getStreamHeight } from "@/lib/stream-url";
@@ -13,6 +13,7 @@ import {
 import {
   inferDirectSubtitleFormat,
   type SourceAudioTrack,
+  type SourceMediaCodecs,
   type SourceSubtitleTrack,
 } from "../types";
 import { isArdHlsUrl, isHearingImpairedKind } from "./media";
@@ -36,6 +37,7 @@ export interface ArdHlsResolution {
   subtitleTracks: SourceSubtitleTrack[];
   subtitleLanguages: string[];
   audioTracks: SourceAudioTrack[];
+  mediaCodecs?: SourceMediaCodecs;
 }
 
 /**
@@ -57,6 +59,7 @@ function inspectArdHlsManifest(
     kind: entry.kind,
     ...(entry.track.name ? { label: entry.track.name } : {}),
     ...(entry.track.uri ? { url: entry.track.uri } : {}),
+    ...(entry.track.channels ? { channels: entry.track.channels } : {}),
   }));
 
   const subtitleTracks: SourceSubtitleTrack[] = [];
@@ -160,6 +163,10 @@ function inspectArdHlsManifest(
 
   const bestVariant = eligibleVariants[0] ?? manifest.variants[0];
   if (!bestVariant) return null;
+  const mediaCodecs = parseHlsCodecsToSourceMediaCodecs(
+    bestVariant.codecs,
+    chosenAudio?.track.channels
+  );
 
   return {
     videoUrl: bestVariant.uri,
@@ -184,6 +191,7 @@ function inspectArdHlsManifest(
     subtitleTracks,
     subtitleLanguages: [...subtitleLangs],
     audioTracks,
+    ...(mediaCodecs ? { mediaCodecs } : {}),
   };
 }
 

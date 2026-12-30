@@ -6,9 +6,12 @@ import { stableUrlIdentity } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
-import { isOriginalAudioEnabled } from "@/lib/settings";
+import { productSettingsContext } from "@/lib/product-settings-context";
+import { getSetting, isOriginalAudioEnabled } from "@/lib/settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import { getStoredEnrichment } from "@/sources/enrichment-store";
 import type { MkvContainerMetadata, StagedSubtitleTrack } from "@/types/provider";
+import type { SourceAudioKind } from "@/types/source-media";
 import { getActiveSpeedLimitBytesPerSec, paceDownloadBytes } from "@/lib/bandwidth-pacer";
 import { downloadFile } from "@/transports/download-transfer";
 import type { ConversionResult } from "@/transports/ffmpeg";
@@ -20,9 +23,10 @@ const MAX_SECONDARY_MP4_TIMEOUT_MS = 2 * 60 * 60 * 1000;
 const UNLIMITED_FALLBACK_BYTES_PER_SEC = 512 * 1024;
 /** Safety factor covering shared-slot contention and protocol overhead under active bandwidth limits. */
 const BANDWIDTH_TIMEOUT_SAFETY_FACTOR = 2.5;
+const MAX_ADDITIONAL_MP4_TRACKS = 4;
 
 /**
- * Calculate a bounded timeout for downloading an optional secondary OV-MP4 track based on
+ * Calculate a bounded timeout for downloading an optional secondary/additional MP4 track based on
  * expected file size and active bandwidth limit (minimum 2 min, maximum 2 h).
  */
 export function computeSecondaryAudioTimeoutMs(
@@ -45,7 +49,7 @@ export function computeSecondaryAudioTimeoutMs(
   );
 }
 
-interface StagedSecondaryAudio extends SecondaryAudioInput {
+interface StagedAdditionalAudio extends SecondaryAudioInput {
   cleanup: () => Promise<void>;
 }
 
@@ -64,113 +68,184 @@ function isSafeSecondaryMp4Url(raw: string, mainDownloadUrl: string): boolean {
   }
 }
 
-interface SecondaryMp4Candidate {
+interface AdditionalMp4Candidate {
   url: string;
   language: string;
   title?: string;
+  kind: SourceAudioKind;
 }
 
-function parseOriginalMp4Track(
+function parseAdditionalMp4Tracks(
   extraJson: string | null,
-  mainDownloadUrl: string
-): SecondaryMp4Candidate | null {
-  if (!extraJson) return null;
+  mainDownloadUrl: string,
+  options: { includeOriginal: boolean; includeAdditional: boolean }
+): AdditionalMp4Candidate[] {
+  if (!extraJson) return [];
   try {
     const parsed = JSON.parse(extraJson) as { audioTracks?: unknown };
-    if (!Array.isArray(parsed.audioTracks)) return null;
+    if (!Array.isArray(parsed.audioTracks)) return [];
+    const results: AdditionalMp4Candidate[] = [];
+    const seenUrls = new Set<string>([stableUrlIdentity(mainDownloadUrl)]);
+    let originalAdded = false;
+
     for (const entry of parsed.audioTracks) {
+      if (results.length >= MAX_ADDITIONAL_MP4_TRACKS) break;
       if (!entry || typeof entry !== "object") continue;
       const track = entry as Record<string, unknown>;
-      if (track.kind !== "original") continue;
-      if (typeof track.language !== "string" || isGermanLanguageCode(track.language)) continue;
+      const kind = track.kind;
+      if (typeof track.language !== "string") continue;
       const iso2 = normalizeLanguageIso639_2(track.language);
-      if (!iso2 || iso2 === "deu") continue;
+      if (!iso2 || iso2 === "und" || iso2 === "mul" || iso2 === "zxx") continue;
       if (typeof track.url !== "string" || !isSafeSecondaryMp4Url(track.url, mainDownloadUrl)) {
         continue;
       }
-      return {
-        url: track.url,
-        language: track.language,
-        title:
-          typeof track.label === "string" && track.label.trim()
-            ? track.label.trim()
-            : `Originalton (${track.language.toUpperCase()})`,
-      };
+      const identity = stableUrlIdentity(track.url);
+      if (seenUrls.has(identity)) continue;
+
+      if (kind === "original") {
+        if (!options.includeOriginal && !options.includeAdditional) continue;
+        if (!options.includeAdditional && (originalAdded || isGermanLanguageCode(track.language))) {
+          continue;
+        }
+        originalAdded = true;
+        seenUrls.add(identity);
+        results.push({
+          url: track.url,
+          language: track.language,
+          kind: "original",
+          title:
+            typeof track.label === "string" && track.label.trim()
+              ? track.label.trim()
+              : `Originalton (${track.language.toUpperCase()})`,
+        });
+      } else if (
+        options.includeAdditional &&
+        (kind === "audio-description" || kind === "clear-speech")
+      ) {
+        seenUrls.add(identity);
+        results.push({
+          url: track.url,
+          language: track.language,
+          kind,
+          title:
+            typeof track.label === "string" && track.label.trim()
+              ? track.label.trim()
+              : kind === "audio-description"
+                ? `Audiodeskription (${track.language.toUpperCase()})`
+                : `Klare Sprache (${track.language.toUpperCase()})`,
+        });
+      }
     }
-    return null;
+    return results;
   } catch {
-    return null;
+    return [];
+  }
+}
+
+async function isAdditionalAudioTracksEnabled(): Promise<boolean> {
+  try {
+    return (
+      (await productSettingsContext.exit(() =>
+        getSetting("download.includeAdditionalAudioTracks").then((raw) =>
+          configuredSetting("download.includeAdditionalAudioTracks", raw)
+        )
+      )) === "true"
+    );
+  } catch {
+    return false;
   }
 }
 
 /**
- * Optionally download a verified smallest OV-MP4 rendition from `SourceEnrichment.extraJson.audioTracks`
- * for single-pass ARD dual-audio MKV muxing. Fails open (returns `null`) so optional OV errors never fail the video.
+ * Optionally download verified secondary/additional MP4 renditions from `SourceEnrichment.extraJson.audioTracks`
+ * (ARD, ZDF, ARTE, SRF, ORF) for single-pass multi-track MKV muxing. Fails open per track.
  */
-async function stageSecondaryMp4Audio(
+async function stageAdditionalMp4AudioTracks(
   downloadUrl: string,
   stagingDir: string,
   filename: string,
   stagedPrimaryBytes: number,
   signal?: AbortSignal
-): Promise<StagedSecondaryAudio | null> {
-  if (signal?.aborted) return null;
-  if (!(await isOriginalAudioEnabled())) return null;
+): Promise<StagedAdditionalAudio[]> {
+  if (signal?.aborted) return [];
+  const [includeOriginal, includeAdditional] = await Promise.all([
+    isOriginalAudioEnabled(),
+    isAdditionalAudioTracksEnabled(),
+  ]);
+  if (!includeOriginal && !includeAdditional) return [];
 
   const stored = await getStoredEnrichment(downloadUrl);
-  const candidate = parseOriginalMp4Track(stored?.extraJson ?? null, downloadUrl);
-  if (!candidate) return null;
+  const candidates = parseAdditionalMp4Tracks(stored?.extraJson ?? null, downloadUrl, {
+    includeOriginal,
+    includeAdditional,
+  });
+  if (candidates.length === 0) return [];
 
-  const tempPath = path.join(stagingDir, `.${filename}.ov-audio.mp4`);
-  const cleanup = async () => {
-    await fs.unlink(tempPath).catch(() => {});
-  };
   const activeLimitBytesPerSec = await getActiveSpeedLimitBytesPerSec().catch(() => 0);
   const timeoutMs = computeSecondaryAudioTimeoutMs(stagedPrimaryBytes, activeLimitBytesPerSec);
-  const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  const staged: StagedAdditionalAudio[] = [];
 
-  try {
-    const proxyScope = inferMediaProxyScope(downloadUrl) ?? inferMediaProxyScope(candidate.url);
-    const failure = await downloadFile(candidate.url, tempPath, undefined, combinedSignal, {
-      pace: paceDownloadBytes,
-      proxyScope,
-    });
-    if (failure) {
+  for (let i = 0; i < candidates.length; i++) {
+    if (signal?.aborted) break;
+    const candidate = candidates[i];
+    const tempPath = path.join(stagingDir, `.${filename}.extra-audio-${i}.mp4`);
+    const cleanup = async () => {
+      await fs.unlink(tempPath).catch(() => {});
+    };
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+
+    try {
+      const proxyScope = inferMediaProxyScope(downloadUrl) ?? inferMediaProxyScope(candidate.url);
+      const failure = await downloadFile(candidate.url, tempPath, undefined, combinedSignal, {
+        pace: paceDownloadBytes,
+        proxyScope,
+      });
+      if (failure) {
+        await cleanup();
+        if (!signal?.aborted) {
+          logger.warn(
+            "DualAudio",
+            "Optional additional MP4 audio download failed; continuing without extra track",
+            {
+              kind: candidate.kind,
+              language: candidate.language,
+              reason: failure.reason,
+              httpStatus: failure.httpStatus,
+            }
+          );
+        }
+        continue;
+      }
+      staged.push({
+        path: tempPath,
+        language: candidate.language,
+        title: candidate.title,
+        kind: candidate.kind,
+        cleanup,
+      });
+    } catch (error) {
       await cleanup();
       if (!signal?.aborted) {
         logger.warn(
           "DualAudio",
-          "Optional OV-MP4 audio download failed; falling back to German MKV",
+          "Optional additional MP4 audio staging failed; continuing without extra track",
           {
-            reason: failure.reason,
-            httpStatus: failure.httpStatus,
+            kind: candidate.kind,
+            language: candidate.language,
+            ...describeError(error),
           }
         );
       }
-      return null;
     }
-    return {
-      path: tempPath,
-      language: candidate.language,
-      title: candidate.title,
-      cleanup,
-    };
-  } catch (error) {
-    await cleanup();
-    if (!signal?.aborted) {
-      logger.warn("DualAudio", "Optional OV-MP4 audio staging failed; falling back to German MKV", {
-        ...describeError(error),
-      });
-    }
-    return null;
   }
+  return staged;
 }
 
 /**
- * Convert an MP4 to MKV in one lossless pass with optional staged OV-MP4 dual-audio,
- * subtitles, live FFmpeg progress, and container metadata, falling back gracefully on optional
- * track failures while guaranteeing cleanup of any staged OV-MP4 file.
+ * Convert an MP4 to MKV in one single lossless FFmpeg pass with primary audio language tagging,
+ * optional verified additional audio tracks (original, AD with `visual_impaired`, clear-speech),
+ * staged subtitles, live progress, and container metadata, falling back gracefully on optional failures.
  */
 export async function convertMp4ToMkvWithOptionalDualAudio(options: {
   downloadId: string;
@@ -182,12 +257,13 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
   convertedPath: string;
   subtitles: StagedSubtitleTrack[];
   mkvMetadata?: MkvContainerMetadata;
+  primaryAudioLanguage?: string;
   onProgress?: (percent: number) => void;
   signal: AbortSignal;
   isCancelled: () => boolean;
 }): Promise<ConversionResult> {
   const { convertMp4ToMkv } = await import("@/transports/ffmpeg");
-  const secondaryAudio = await stageSecondaryMp4Audio(
+  const additionalTracks = await stageAdditionalMp4AudioTracks(
     options.downloadUrl,
     options.stagingDir,
     options.filename,
@@ -202,10 +278,11 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
       options.signal,
       options.subtitles,
       options.mkvMetadata,
-      secondaryAudio ?? undefined
+      additionalTracks.length > 0 ? additionalTracks : undefined,
+      options.primaryAudioLanguage
     );
-    if (!conversion.success && secondaryAudio && !options.isCancelled()) {
-      logger.warn("DualAudio", "MKV dual-audio mux failed; retrying single-track German MKV", {
+    if (!conversion.success && additionalTracks.length > 0 && !options.isCancelled()) {
+      logger.warn("DualAudio", "MKV multi-track audio mux failed; retrying single-track MKV", {
         jobId: options.downloadId,
       });
       await fs.unlink(options.convertedPath).catch(() => {});
@@ -215,7 +292,9 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
         options.onProgress,
         options.signal,
         options.subtitles,
-        options.mkvMetadata
+        options.mkvMetadata,
+        undefined,
+        options.primaryAudioLanguage
       );
     }
     if (!conversion.success && options.subtitles.length > 0 && !options.isCancelled()) {
@@ -233,11 +312,13 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
         options.onProgress,
         options.signal,
         [],
-        options.mkvMetadata
+        options.mkvMetadata,
+        undefined,
+        options.primaryAudioLanguage
       );
     }
     return conversion;
   } finally {
-    await secondaryAudio?.cleanup();
+    await Promise.all(additionalTracks.map((track) => track.cleanup()));
   }
 }

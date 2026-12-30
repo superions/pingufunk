@@ -8,6 +8,8 @@ const BASE_SETTINGS = {
   "download.convertToMkv": "true",
   "download.includeSubtitles": "true",
   "download.includeOriginalAudio": "false",
+  "download.preferSurroundAudio": "false",
+  "download.includeAdditionalAudioTracks": "false",
   "download.parallel.mp4": "4",
   "download.parallel.hls": "1",
   "download.parallel.youtube": "1",

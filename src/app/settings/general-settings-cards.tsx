@@ -216,6 +216,52 @@ export function GeneralSettingsCards({
               className="h-4 w-4 shrink-0 accent-primary"
             />
           </label>
+          <div className="grid grid-cols-2 gap-4">
+            <label
+              htmlFor="download-prefer-surround-audio"
+              aria-label="5.1-Surround-Tonspuren bevorzugen"
+              className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+            >
+              <span>
+                <span className="block text-sm font-medium">5.1-Surround bevorzugen</span>
+                <span className="block text-xs text-muted-foreground mt-1">
+                  Wählt bei HLS-Manifesten mit <code>CHANNELS=&quot;6&quot;</code> (DD5.1 / DDP5.1)
+                  bevorzugt Mehrkanalton statt Stereo.
+                </span>
+              </span>
+              <input
+                id="download-prefer-surround-audio"
+                type="checkbox"
+                checked={getFieldValue("download.preferSurroundAudio") === "true"}
+                onChange={(e) =>
+                  setFieldValue("download.preferSurroundAudio", String(e.target.checked))
+                }
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
+            </label>
+            <label
+              htmlFor="download-include-additional-audio-tracks"
+              aria-label="Weitere Zusatz-Tonspuren (AD / Klare Sprache) im MKV muxen"
+              className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+            >
+              <span>
+                <span className="block text-sm font-medium">Zusatz-Tonspuren (AD / KS) muxen</span>
+                <span className="block text-xs text-muted-foreground mt-1">
+                  Muxt optionale Zusatzspuren (z. B. Audiodeskription mit{" "}
+                  <code>visual_impaired</code>-Disposition, Klare Sprache) in einem FFmpeg-Pass.
+                </span>
+              </span>
+              <input
+                id="download-include-additional-audio-tracks"
+                type="checkbox"
+                checked={getFieldValue("download.includeAdditionalAudioTracks") === "true"}
+                onChange={(e) =>
+                  setFieldValue("download.includeAdditionalAudioTracks", String(e.target.checked))
+                }
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
+            </label>
+          </div>
 
           <div className="space-y-2">
             <div className="grid grid-cols-3 gap-4">
@@ -331,6 +377,8 @@ export function GeneralSettingsCards({
                 "download.convertToMkv",
                 "download.includeSubtitles",
                 "download.includeOriginalAudio",
+                "download.preferSurroundAudio",
+                "download.includeAdditionalAudioTracks",
                 ...parallelKeys,
                 "download.categories",
                 "download.autoRetryMaxAttempts",

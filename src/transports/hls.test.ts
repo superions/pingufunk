@@ -25,7 +25,7 @@ const {
     }
   }),
   isOriginalAudioEnabledMock: vi.fn(async () => true),
-  getSettingMock: vi.fn(async () => null),
+  getSettingMock: vi.fn<(_key: string) => Promise<string | null>>(async () => null),
   getHlsSlotLimitKbpsMock: vi.fn(async () => 0),
   registerActiveTransferSlotMock: vi.fn(() => ({
     setReservedBytesPerSec: vi.fn(),
@@ -391,6 +391,47 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
     });
     expect(downloadHlsStreamMock.mock.calls.at(-1)?.[11]).toMatchObject({
       muxedSingleStream: false,
+    });
+
+    // 3. R4.4a: preferSurroundAudio prefers CHANNELS="6" and includeAdditionalAudioTracks forwards AD with kind.
+    getSettingMock.mockImplementation(async (key: string) => {
+      if (key === "download.preferSurroundAudio") return "true";
+      if (key === "download.includeAdditionalAudioTracks") return "true";
+      return null;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(
+            [
+              "#EXTM3U",
+              '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a1",NAME="Deutsch Stereo",LANGUAGE="de",CHANNELS="2",DEFAULT=YES,URI="https://cdn.example.org/de-20.m3u8"',
+              '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a1",NAME="Deutsch 5.1",LANGUAGE="de",CHANNELS="6",DEFAULT=NO,URI="https://cdn.example.org/de-51.m3u8"',
+              '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a1",NAME="Audiodeskription",LANGUAGE="de",CHARACTERISTICS="public.accessibility.describes-video",URI="https://cdn.example.org/ad.m3u8"',
+              '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="a1"',
+              "https://cdn.example.org/video.m3u8",
+            ].join("\n"),
+            { status: 200 }
+          )
+      )
+    );
+    resolveSourceStreamMock.mockResolvedValueOnce(null);
+    await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "https://cdn.example.org/surround-master.m3u8" },
+      makeContext("mkv")
+    );
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[6]).toEqual({
+      url: "https://cdn.example.org/de-51.m3u8",
+      language: "de",
+    });
+    expect(downloadHlsStreamMock.mock.calls.at(-1)?.[11]).toMatchObject({
+      additionalAudioTracks: [
+        expect.objectContaining({
+          url: "https://cdn.example.org/ad.m3u8",
+          kind: "audio-description",
+        }),
+      ],
     });
   });
 });

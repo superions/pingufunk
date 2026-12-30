@@ -9,10 +9,8 @@ import {
   buildConvertMp4ToMkvArgs,
   buildMergeVideoAudioArgs,
   buildMuxSubtitlesIntoMkvArgs,
-  type SecondaryAudioInput,
+  type AdditionalAudioArg,
 } from "./ffmpeg-args";
-
-export type { SecondaryAudioInput };
 
 const isWindows = process.platform === "win32";
 const APP_DIR = process.cwd();
@@ -72,12 +70,16 @@ export interface ConversionResult {
   error?: string;
 }
 
-/** Copy streams unchanged while correcting the first audio track's language tag. */
-export async function correctGermanAudioTag(
+/** Copy streams unchanged while correcting the first audio track's ISO-639-2 language tag. */
+export async function correctAudioLanguageTag(
   inputPath: string,
   outputPath: string,
+  iso639_2: string,
   signal?: AbortSignal
 ): Promise<void> {
+  if (!/^[a-z]{3}$/.test(iso639_2) || ["und", "mul", "zxx"].includes(iso639_2)) {
+    throw new Error("Invalid audio language code");
+  }
   const ffmpegPath = getFfmpegPath();
   await fs.access(ffmpegPath);
   const bounded = createBoundedSignal(signal, 10 * 60 * 1000);
@@ -101,7 +103,7 @@ export async function correctGermanAudioTag(
           "-c",
           "copy",
           "-metadata:s:a:0",
-          "language=deu",
+          `language=${iso639_2}`,
           "-n",
           outputPath,
         ],
@@ -125,6 +127,15 @@ export async function correctGermanAudioTag(
   }
 }
 
+/** Copy streams unchanged while correcting the first audio track's language tag to German (`deu`). */
+export function correctGermanAudioTag(
+  inputPath: string,
+  outputPath: string,
+  signal?: AbortSignal
+): Promise<void> {
+  return correctAudioLanguageTag(inputPath, outputPath, "deu", signal);
+}
+
 export async function convertMp4ToMkv(
   mp4Path: string,
   mkvPath: string,
@@ -132,7 +143,8 @@ export async function convertMp4ToMkv(
   signal?: AbortSignal,
   subtitles: StagedSubtitleTrack[] = [],
   mkvMetadata?: MkvContainerMetadata,
-  secondaryAudio?: SecondaryAudioInput
+  additionalAudio?: AdditionalAudioArg,
+  primaryAudioLanguage?: string
 ): Promise<ConversionResult> {
   // Ensure FFmpeg exists
   const ffmpegExists = await ensureFfmpegExists();
@@ -153,10 +165,16 @@ export async function convertMp4ToMkv(
       return;
     }
     const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
-    // Stream copy preserves source tracks without re-encoding; optional secondary audio,
-    // subtitles, and sanitized MKV container tags are muxed in the same pass.
-    // The caller (`job-runner.ts`) owns deleting `mp4Path` after the converted file moves safely.
-    const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata, secondaryAudio);
+    // Stream copy preserves source tracks without re-encoding; primary audio tag, optional
+    // additional audio tracks, subtitles, and MKV container tags are muxed in one single pass.
+    const args = buildConvertMp4ToMkvArgs(
+      mp4Path,
+      mkvPath,
+      subtitles,
+      mkvMetadata,
+      additionalAudio,
+      primaryAudioLanguage
+    );
 
     logger.info("FFmpeg", `Starting conversion: ${mp4Path} -> ${mkvPath}`);
     const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
@@ -271,7 +289,7 @@ export async function mergeVideoAudio(
   signal?: AbortSignal,
   allowInstall = true,
   selectedAudioLanguage?: string,
-  secondaryAudio?: SecondaryAudioInput,
+  additionalAudio?: AdditionalAudioArg,
   mkvMetadata?: MkvContainerMetadata
 ): Promise<ConversionResult> {
   const ffmpegPath = getFfmpegPath();
@@ -296,7 +314,7 @@ export async function mergeVideoAudio(
       audioPath,
       outputPath,
       selectedAudioLanguage,
-      secondaryAudio,
+      additionalAudio,
       mkvMetadata
     );
 

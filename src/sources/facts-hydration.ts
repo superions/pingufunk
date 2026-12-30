@@ -6,6 +6,7 @@ import type {
   SourceAudioEvidence,
   SourceAudioTrack,
   SourceFacts,
+  SourceMediaCodecs,
   SourceModuleId,
   SourceSubtitleTrack,
 } from "./types";
@@ -20,6 +21,7 @@ interface ParsedExtraJson {
   bandwidthBps?: number;
   subtitleTracks?: SourceSubtitleTrack[];
   audioTracks?: SourceAudioTrack[];
+  mediaCodecs?: SourceMediaCodecs;
   resolvedUrl?: string;
   sourceAudioEvidence?: unknown;
   fallbackFrom?: SourceModuleId;
@@ -255,6 +257,7 @@ export function applyStoredFacts(
     ...(Array.isArray(extra?.audioTracks) && extra.audioTracks.length > 0
       ? { sourceAudioTracks: extra.audioTracks }
       : {}),
+    ...(extra?.mediaCodecs ? { sourceMediaCodecs: extra.mediaCodecs } : {}),
     ...(row.originalVersion ? { originalVersion: true } : {}),
     ...(row.audioDescription ? { audioDescription: true } : {}),
     ...(row.signLanguage ? { signLanguage: true } : {}),
@@ -312,6 +315,9 @@ export function applyLiveFacts(item: ApiResultItem, facts: SourceFacts): ApiResu
     ...(facts.subtitleLanguages?.length ? { subtitleLanguages: facts.subtitleLanguages } : {}),
     ...(subtitleTracks ? { sourceSubtitleTracks: subtitleTracks } : {}),
     ...(audioTracks ? { sourceAudioTracks: audioTracks } : {}),
+    ...((facts.mediaCodecs ?? extra?.mediaCodecs)
+      ? { sourceMediaCodecs: facts.mediaCodecs ?? extra?.mediaCodecs }
+      : {}),
     ...(typeof extra?.bandwidthBps === "number" && extra.bandwidthBps > 0
       ? { bandwidthBps: extra.bandwidthBps }
       : {}),
