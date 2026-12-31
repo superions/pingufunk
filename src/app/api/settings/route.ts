@@ -9,7 +9,7 @@ import { getForwardAuthStatus, getUiAuthStatus, type UiAuthStatus } from "@/lib/
 import { getReleaseTokenSecretStatus } from "@/lib/release-signing-key";
 import { getWebhookStatus } from "@/lib/notifications";
 import { getYoutubeCookiesFileStatus, getYoutubePoTokenStatus } from "@/lib/youtube-auth";
-import { CredentialConfigurationError } from "@/lib/credential-settings";
+import { CredentialConfigurationError, externalCredential } from "@/lib/credential-settings";
 import {
   getPerSenderProxyStatuses,
   parseValidatedProxyUrl,
@@ -180,6 +180,7 @@ export const GET = withApiHandler(
       forwardAuthStatus,
       tokenSecretStatus,
       webhookStatus,
+      webhookTokenStatus,
       perSenderProxies,
       youtubeCookiesStatus,
       youtubePoTokenStatus,
@@ -188,6 +189,12 @@ export const GET = withApiHandler(
       getForwardAuthStatus(),
       getReleaseTokenSecretStatus(),
       getWebhookStatus(),
+      externalCredential("PINGUFUNK_WEBHOOK_TOKEN")
+        .then((cred): UiAuthStatus => (cred.configured ? "present" : "missing"))
+        .catch((err): UiAuthStatus => {
+          if (err instanceof CredentialConfigurationError) return "invalid";
+          throw err;
+        }),
       getPerSenderProxyStatuses(),
       getYoutubeCookiesFileStatus(),
       getYoutubePoTokenStatus(),
@@ -197,6 +204,7 @@ export const GET = withApiHandler(
       `PINGUFUNK_FORWARD_AUTH_SECRET=${forwardAuthStatus}`,
       `PINGUFUNK_TOKEN_SECRET=${tokenSecretStatus}`,
       `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`,
+      `PINGUFUNK_WEBHOOK_TOKEN=${webhookTokenStatus}`,
       `${PROXY_SCOPE_ENV.orf}=${perSenderProxies.orf}`,
       `${PROXY_SCOPE_ENV.srf}=${perSenderProxies.srf}`,
       `${PROXY_SCOPE_ENV.youtube}=${perSenderProxies.youtube}`,

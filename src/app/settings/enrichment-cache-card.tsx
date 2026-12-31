@@ -7,6 +7,7 @@ import { ApiClientError, apiFetch } from "@/lib/api-client";
 import * as T from "@/components/ui/table";
 import * as Alert from "@/components/ui/alert-dialog";
 import { Loader2, RefreshCw, Trash2 } from "lucide-react";
+import { useWritesEnabled } from "@/contexts/live-events-context";
 import type { EnrichmentHealthSummary } from "@/sources/enrichment-store";
 import { SOURCE_MODULE_DISPLAY_NAMES, type SourceModuleId } from "@/sources/types";
 
@@ -30,6 +31,7 @@ const moduleLabel = (id: SourceModuleId): string => SOURCE_MODULE_DISPLAY_NAMES[
 const errSuffix = (e: unknown) => (e instanceof Error && e.message ? `: ${e.message}` : "");
 
 export function EnrichmentCacheCard() {
+  const writesEnabled = useWritesEnabled();
   const [summary, setSummary] = useState<EnrichmentHealthSummary | null>(null);
   const [busy, setBusy] = useState<"load" | "clear" | null>(null);
   const [pending, setPending] = useState<ClearTarget | null>(null);
@@ -117,7 +119,12 @@ export function EnrichmentCacheCard() {
             <RefreshCw className={`w-4 h-4 mr-2 ${busy === "load" ? "animate-spin" : ""}`} />
             Aktualisieren
           </Button>
-          <Button {...BTN} disabled={busy !== null} onClick={() => setPending("all")}>
+          <Button
+            {...BTN}
+            disabled={busy !== null || !writesEnabled}
+            title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
+            onClick={() => setPending("all")}
+          >
             <ClearIcon className={`w-4 h-4 mr-2 ${busy === "clear" ? "animate-spin" : ""}`} />
             Alle Sender leeren
           </Button>
@@ -175,7 +182,8 @@ export function EnrichmentCacheCard() {
                           <Button
                             {...BTN}
                             aria-label={`Cache leeren (${label})`}
-                            disabled={busy !== null}
+                            disabled={busy !== null || !writesEnabled}
+                            title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
                             onClick={() => setPending(row.sourceModule)}
                           >
                             <Trash2 className="w-3.5 h-3.5 mr-1.5" />

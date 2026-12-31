@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { useSettings } from "@/contexts/settings-context";
 import { normalizeSetting, type WritableSettingKey } from "@/lib/settings-schema";
 import {
@@ -27,7 +27,10 @@ function clearSubmittedFields(
 export function useSettingsForm({
   settings,
   updateSettings,
-}: Pick<ReturnType<typeof useSettings>, "settings" | "updateSettings">) {
+  resetSetting,
+}: Pick<ReturnType<typeof useSettings>, "settings" | "updateSettings"> & {
+  resetSetting?: ReturnType<typeof useSettings>["resetSetting"];
+}) {
   const [isSaving, setIsSaving] = useState(false);
   const saving = useRef(false);
   const [saveFeedback, setSaveFeedback] = useState<{ error: boolean; message: string } | null>(
@@ -44,11 +47,32 @@ export function useSettingsForm({
     setFormState((prev) => ({ ...prev, [key]: value }));
   };
 
+  const dirtyKeys = useMemo(
+    () =>
+      (Object.keys(formState) as WritableSettingKey[]).filter(
+        (key) => formState[key] !== undefined && formState[key] !== (settings?.[key] ?? "")
+      ),
+    [formState, settings]
+  );
+
   const hasUnsavedChanges = (keys?: readonly WritableSettingKey[]): boolean => {
-    const targetKeys = keys ?? (Object.keys(formState) as WritableSettingKey[]);
-    return targetKeys.some(
+    if (!keys) return dirtyKeys.length > 0;
+    return keys.some(
       (key) => formState[key] !== undefined && formState[key] !== (settings?.[key] ?? "")
     );
+  };
+
+  const resetDraft = (keys?: readonly WritableSettingKey[]): void => {
+    if (!keys) {
+      setFormState({});
+      setSaveFeedback(null);
+      return;
+    }
+    setFormState((prev) => {
+      const next = { ...prev };
+      for (const key of keys) delete next[key];
+      return next;
+    });
   };
 
   const dismissSaveFeedback = (): void => {
@@ -57,6 +81,7 @@ export function useSettingsForm({
 
   const formError = (keys: readonly WritableSettingKey[]) =>
     keys.some((key) => normalizeSetting(key, getFieldValue(key)) === null);
+
   const integrationFormError = (app: "sonarr" | "radarr") => {
     const urlKey: WritableSettingKey =
       app === "sonarr" ? "integration.sonarr.url" : "integration.radarr.url";
@@ -144,17 +169,66 @@ export function useSettingsForm({
     }
   };
 
+  const handleSaveAll = async (): Promise<boolean> => {
+    if (dirtyKeys.length === 0) return true;
+    if (formError(dirtyKeys)) {
+      setSaveFeedback({
+        error: true,
+        message:
+          "Mindestens eine geänderte Einstellung ist ungültig. Bitte markierte Felder vor dem Speichern korrigieren.",
+      });
+      return false;
+    }
+    return handleSave(dirtyKeys);
+  };
+
+  const handleResetKey = async (key: WritableSettingKey): Promise<boolean> => {
+    if (!resetSetting || saving.current) return false;
+    saving.current = true;
+    setIsSaving(true);
+    setSaveFeedback(null);
+    try {
+      await resetSetting(key);
+      setFormState((prev) => {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setSaveFeedback({
+        error: false,
+        message: "Einstellung auf Standardwert zurückgesetzt.",
+      });
+      return true;
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message.trim() : "";
+      setSaveFeedback({
+        error: true,
+        message: rawMessage || "Zurücksetzen nicht bestätigt.",
+      });
+      return false;
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
+    }
+  };
+
   return {
     formState,
+    dirtyKeys,
     getFieldValue,
     setFieldValue,
     hasUnsavedChanges,
+    resetDraft,
     formError,
     sonarrFormError,
     radarrFormError,
     getLanguagePolicy,
     setLanguagePreference,
     handleSave,
+    handleSaveAll,
+    handleResetKey,
+    canResetSetting: Boolean(resetSetting),
     isSaving,
     saveFeedback,
     dismissSaveFeedback,

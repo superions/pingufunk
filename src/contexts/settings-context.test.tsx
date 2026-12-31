@@ -209,4 +209,50 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.error).toBeNull();
     expect(result.current.settings?.["download.path"]).toBe("/recovered");
   });
+
+  it("serializes resetSetting(key) via DELETE /api/settings?key=… through SettingsResponseOrder and restores product default (R6.6)", async () => {
+    apiFetchResponseMock.mockResolvedValueOnce(
+      makeSettingsResponse({ "cache.ttl.metadata": "1200" })
+    );
+    const { result } = renderHook(() => useSettings(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const order: string[] = [];
+    let releasePost!: () => void;
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve;
+    });
+
+    apiFetchMock
+      .mockImplementationOnce(async () => {
+        order.push("post:start");
+        await postGate;
+        order.push("post:end");
+        return { success: true, updated: 1, settings: { "cache.ttl.metadata": "3600" } };
+      })
+      .mockImplementationOnce(async (url: string, opts: { method?: string }) => {
+        order.push(`${opts.method}:${url}`);
+        return { success: true, key: "cache.ttl.metadata" };
+      });
+
+    let pPost!: Promise<void>;
+    let pReset!: Promise<void>;
+    act(() => {
+      pPost = result.current.updateSetting("cache.ttl.metadata", "3600");
+      pReset = result.current.resetSetting("cache.ttl.metadata");
+    });
+
+    await waitFor(() => expect(order).toEqual(["post:start"]));
+    releasePost();
+    await act(async () => {
+      await Promise.all([pPost, pReset]);
+    });
+
+    expect(order).toEqual([
+      "post:start",
+      "post:end",
+      "DELETE:/api/settings?key=cache.ttl.metadata",
+    ]);
+    expect(result.current.settings?.["cache.ttl.metadata"]).toBe("86400");
+  });
 });

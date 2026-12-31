@@ -1,10 +1,12 @@
 "use client";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Loader2, Save } from "lucide-react";
 import { ConnectionTestButton } from "@/components/shared/connection-test-button";
+import { useWritesEnabled } from "@/contexts/live-events-context";
 import type { useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 import {
@@ -132,6 +134,7 @@ export function ArrIntegrationCard({
   form: ReturnType<typeof useSettingsForm>;
   credentialStatus: ReturnType<typeof useSettings>["arrCredentials"]["sonarr"];
 }) {
+  const writesEnabled = useWritesEnabled();
   const spec = ARR_CARD_SPECS[target];
   const { getFieldValue, setFieldValue, handleSave, isSaving, hasUnsavedChanges } = form;
   const formError = target === "sonarr" ? form.sonarrFormError : form.radarrFormError;
@@ -143,14 +146,28 @@ export function ArrIntegrationCard({
     "inventory.includeCutoffUnmet",
   ];
   const dirty = hasUnsavedChanges(managedKeys);
+  const urlValue = getFieldValue(spec.urlKey);
+  const enabledValue = getFieldValue(spec.enabledKey) === "true";
+  const urlInvalid =
+    normalizeSetting(spec.urlKey, urlValue) === null || (enabledValue && !urlValue.trim());
   const tagFilterValue = getFieldValue(spec.tagFilterKey);
   const tagFilterInvalid = normalizeSetting(spec.tagFilterKey, tagFilterValue) === null;
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{spec.title}</CardTitle>
-        <CardDescription>{spec.description}</CardDescription>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+        <div>
+          <CardTitle as="h2">{spec.title}</CardTitle>
+          <CardDescription>{spec.description}</CardDescription>
+        </div>
+        {dirty && (
+          <Badge
+            variant="outline"
+            className="border-status-warning-border bg-status-warning-surface text-status-warning"
+          >
+            Ungespeichert
+          </Badge>
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         <label className="flex items-center gap-3">
@@ -169,7 +186,8 @@ export function ArrIntegrationCard({
           <Input
             id={spec.urlId}
             type="url"
-            value={getFieldValue(spec.urlKey)}
+            value={urlValue}
+            aria-invalid={urlInvalid}
             onChange={(event) => setFieldValue(spec.urlKey, event.target.value)}
             className="mt-1"
           />
@@ -251,9 +269,10 @@ export function ArrIntegrationCard({
         <div className="flex flex-wrap items-start gap-3">
           <Button
             onClick={() => void handleSave(managedKeys)}
-            disabled={formError !== null}
-            aria-disabled={isSaving}
+            disabled={formError !== null || !writesEnabled}
+            aria-disabled={isSaving || !writesEnabled}
             aria-busy={isSaving}
+            title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
           >
             {isSaving ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

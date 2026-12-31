@@ -13,6 +13,7 @@ import { usePathname } from "next/navigation";
 import { ApiClientError, apiFetch, apiFetchResponse } from "@/lib/api-client";
 import { confirmedSettings } from "@/lib/settings-confirmation";
 import {
+  DEFAULT_PRODUCT_SETTINGS,
   invalidSettingKeys,
   isWritableSettingKey,
   type WritableSettingKey,
@@ -37,6 +38,7 @@ interface SettingsContextType {
   secretStatuses: Partial<Record<string, PingufunkApiKeyStatus>>;
   updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
+  resetSetting: (key: WritableSettingKey) => Promise<void>;
   refreshSettings: () => Promise<void>;
 }
 
@@ -165,6 +167,36 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [updateSettings]
   );
 
+  const resetSetting = useCallback((key: WritableSettingKey): Promise<void> => {
+    // Serialize DELETE resets through the same response-order queue as POST updates.
+    return responseOrder.current.enqueueWrite(async () => {
+      setIsLoading(false);
+      try {
+        try {
+          await apiFetch(`/api/settings?key=${encodeURIComponent(key)}`, {
+            method: "DELETE",
+          });
+        } catch (err) {
+          const detail =
+            err instanceof ApiClientError && err.message.trim().length > 0
+              ? `: ${err.message.trim()}`
+              : "";
+          throw new Error(
+            `Zurücksetzen nicht bestätigt${detail}; Einstellungen neu laden, bevor du erneut speicherst`
+          );
+        }
+        setError(null);
+        setSettings((prev) => (prev ? { ...prev, [key]: DEFAULT_PRODUCT_SETTINGS[key] } : null));
+        setStoredInvalidKeys((previous) => previous.filter((item) => item !== key));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Unknown error");
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    });
+  }, []);
+
   return (
     <SettingsContext.Provider
       value={{
@@ -182,6 +214,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         ],
         updateSetting,
         updateSettings,
+        resetSetting,
         refreshSettings: fetchSettings,
       }}
     >

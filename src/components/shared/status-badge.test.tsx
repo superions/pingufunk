@@ -114,6 +114,6 @@ describe("getStatusBadge, German Sidebar & semantic link/button structure (P3.3)
     expect(container.querySelectorAll("button a").length).toBe(0);
     expect(screen.getByRole("link", { name: /Match prüfen/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Suchen/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /Konfiguration exportieren/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Konfiguration exportieren/i })).toBeTruthy();
   });
 });

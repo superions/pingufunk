@@ -1,102 +1,20 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CheckCircle2, Download, Loader2, Upload } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { useSettings, type PingufunkApiKeyStatus } from "@/contexts/settings-context";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useToast } from "@/components/shared/toast-provider";
+import { useWritesEnabled } from "@/contexts/live-events-context";
+import { useSettings } from "@/contexts/settings-context";
 import { apiFetch } from "@/lib/api-client";
 import type { ConfigBackupDiff } from "@/lib/config-backup";
-
-interface SecretCheckItem {
-  label: string;
-  envVar: string;
-  state: "missing" | "invalid";
-}
-
-function collectPendingSecrets(params: {
-  settings: ReturnType<typeof useSettings>["settings"];
-  arrCredentials?: ReturnType<typeof useSettings>["arrCredentials"];
-  pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
-  uiAuthStatus?: PingufunkApiKeyStatus;
-  forwardAuthStatus?: PingufunkApiKeyStatus;
-  webhookStatus?: PingufunkApiKeyStatus;
-  secretStatuses?: Partial<Record<string, PingufunkApiKeyStatus>>;
-}): SecretCheckItem[] {
-  const {
-    settings,
-    arrCredentials,
-    pingufunkApiKeyStatus,
-    uiAuthStatus,
-    forwardAuthStatus,
-    webhookStatus,
-    secretStatuses,
-  } = params;
-  const items: SecretCheckItem[] = [];
-  const checkStatus = (label: string, envVar: string, status?: PingufunkApiKeyStatus) => {
-    if (status === "missing" || status === "invalid") {
-      items.push({ label, envVar, state: status });
-    }
-  };
-  const checkCredential = (
-    label: string,
-    envVar: string,
-    envKeys: readonly string[],
-    fallbackPresent: boolean
-  ) => {
-    const statuses = envKeys
-      .map((key) => secretStatuses?.[key])
-      .filter((s): s is PingufunkApiKeyStatus => Boolean(s && s !== "unknown"));
-    if (statuses.includes("invalid")) {
-      items.push({ label, envVar, state: "invalid" });
-      return;
-    }
-    if (statuses.length === envKeys.length) {
-      if (statuses.some((s) => s !== "present")) {
-        items.push({ label, envVar, state: "missing" });
-      }
-      return;
-    }
-    if (!fallbackPresent) items.push({ label, envVar, state: "missing" });
-  };
-
-  if (settings) {
-    checkCredential(
-      "TVDB API-Key",
-      "PINGUFUNK_TVDB_KEY_FILE",
-      ["PINGUFUNK_TVDB_KEY"],
-      Boolean(settings["api.tvdb.key"])
-    );
-    checkCredential(
-      "TMDB Read Access Token",
-      "PINGUFUNK_TMDB_READ_TOKEN_FILE",
-      ["PINGUFUNK_TMDB_READ_TOKEN"],
-      Boolean(settings["api.tmdb.key"])
-    );
-    checkCredential(
-      "SRG-SSR OAuth (SRF)",
-      "PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE / _SECRET_FILE",
-      ["PINGUFUNK_SRGSSR_CONSUMER_KEY", "PINGUFUNK_SRGSSR_CONSUMER_SECRET"],
-      Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"])
-    );
-    checkCredential(
-      "Streaming-Proxy",
-      "PINGUFUNK_STREAMING_PROXY_URL_FILE",
-      ["PINGUFUNK_STREAMING_PROXY_URL"],
-      Boolean(settings["download.proxyUrl"])
-    );
-  }
-  checkStatus("Pingufunk API-Key", "PINGUFUNK_API_KEY_FILE", pingufunkApiKeyStatus);
-  checkStatus("Web-UI-Passwort", "PINGUFUNK_UI_PASSWORD_FILE", uiAuthStatus);
-  checkStatus("Forward-Auth-Proxy-Secret", "PINGUFUNK_FORWARD_AUTH_SECRET_FILE", forwardAuthStatus);
-  checkStatus("Sonarr API-Key", "PINGUFUNK_SONARR_API_KEY_FILE", arrCredentials?.sonarr);
-  checkStatus("Radarr API-Key", "PINGUFUNK_RADARR_API_KEY_FILE", arrCredentials?.radarr);
-  checkStatus("Webhook-URL", "PINGUFUNK_WEBHOOK_URL_FILE", webhookStatus);
-  return items;
-}
+import { collectPendingBackupSecrets } from "@/lib/secret-catalog";
 
 export function ConfigBackupCard() {
+  const writesEnabled = useWritesEnabled();
+  const { pushToast } = useToast();
   const {
     settings,
     arrCredentials,
@@ -107,7 +25,7 @@ export function ConfigBackupCard() {
     secretStatuses,
     refreshSettings,
   } = useSettings();
-  const pendingSecrets = collectPendingSecrets({
+  const pendingSecrets = collectPendingBackupSecrets({
     settings,
     arrCredentials,
     pingufunkApiKeyStatus,
@@ -121,12 +39,44 @@ export function ConfigBackupCard() {
   const [fileName, setFileName] = useState<string | null>(null);
   const [preview, setPreview] = useState<ConfigBackupDiff | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const resetFileInput = () => {
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    setError(null);
+    try {
+      const response = await fetch("/api/settings/export", { cache: "no-store" });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error || `Export fehlgeschlagen (HTTP ${response.status}).`);
+      }
+      const text = await response.text();
+      const blob = new Blob([text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "pingufunk-config-v1.json";
+      anchor.click();
+      URL.revokeObjectURL(url);
+      pushToast({
+        title: "Konfiguration exportiert",
+        description: "pingufunk-config-v1.json wurde heruntergeladen.",
+        variant: "success",
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message ? err.message : "Konfigurations-Export fehlgeschlagen.";
+      setError(msg);
+      pushToast({ title: "Export fehlgeschlagen", description: msg, variant: "error" });
+    } finally {
+      setExporting(false);
     }
   };
 
@@ -166,7 +116,7 @@ export function ConfigBackupCard() {
   };
 
   const applyImport = async () => {
-    if (!rawBackup) return;
+    if (!rawBackup || !writesEnabled) return;
     setBusy(true);
     setError(null);
     setSuccess(null);
@@ -184,6 +134,11 @@ export function ConfigBackupCard() {
         throw new Error(data?.error || "Import fehlgeschlagen.");
       }
       setSuccess("Konfiguration atomar importiert und aktiviert.");
+      pushToast({
+        title: "Konfiguration importiert",
+        description: "Alle Änderungen wurden atomar übernommen.",
+        variant: "success",
+      });
       setPreview(null);
       setRawBackup(null);
       setFileName(null);
@@ -200,7 +155,7 @@ export function ConfigBackupCard() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Konfigurations-Backup (Export &amp; Import)</CardTitle>
+        <CardTitle as="h2">Konfigurations-Backup (Export &amp; Import)</CardTitle>
         <CardDescription>
           Exportiert ausschließlich nicht-geheime Einstellungen, benutzerdefinierte Rulesets und
           YouTube-Zuordnungen (Schema <code>pingufunk_config_v1</code>). API-Keys, Passwörter,
@@ -209,14 +164,19 @@ export function ConfigBackupCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <a
-            href="/api/settings/export"
-            download="pingufunk-config-v1.json"
-            className={buttonVariants({ variant: "outline" })}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={exporting}
+            onClick={() => void handleExport()}
           >
-            <Download className="w-4 h-4 mr-2" />
+            {exporting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
             Konfiguration exportieren (JSON)
-          </a>
+          </Button>
           <label className="inline-flex items-center gap-2 text-sm">
             <span className="sr-only">Backup-JSON-Datei auswählen</span>
             <input
@@ -231,13 +191,13 @@ export function ConfigBackupCard() {
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm text-status-error">
             {error}
           </p>
         )}
 
         {success && (
-          <output className="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
+          <output className="flex items-center gap-2 text-sm text-status-success">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             {success}
           </output>
@@ -248,7 +208,7 @@ export function ConfigBackupCard() {
             <div className="text-sm font-medium">
               Dry-Run-Vorschau für <code>{fileName}</code>
             </div>
-            <ul className="text-xs text-muted-foreground space-y-1">
+            <ul className="text-xs text-muted-foreground space-y-1 tabular-nums">
               <li>
                 Einstellungen: <strong>{preview.settingsChanged.length}</strong> geändert,{" "}
                 {preview.settingsUnchanged} unverändert
@@ -273,11 +233,17 @@ export function ConfigBackupCard() {
               </div>
             )}
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" disabled={busy} onClick={() => void applyImport()}>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || !writesEnabled}
+                title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
+                onClick={() => void applyImport()}
+              >
                 {busy ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Upload className="w-4 h-4 mr-2" />
+                  <Upload className="w-4 h-4" />
                 )}
                 Import atomar anwenden
               </Button>
@@ -316,7 +282,14 @@ export function ConfigBackupCard() {
                     <span>
                       <strong>{item.label}</strong> (<code>{item.envVar}</code>)
                     </span>
-                    <Badge variant={item.state === "invalid" ? "destructive" : "outline"}>
+                    <Badge
+                      variant="outline"
+                      className={
+                        item.state === "invalid"
+                          ? "border-status-error-border bg-status-error-surface text-status-error"
+                          : undefined
+                      }
+                    >
                       {item.state === "invalid" ? "Fehlkonfiguriert" : "Nicht konfiguriert"}
                     </Badge>
                   </li>

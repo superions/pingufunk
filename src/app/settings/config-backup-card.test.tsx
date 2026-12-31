@@ -104,4 +104,26 @@ describe("ConfigBackupCard file-input reset & import lifecycle (P3.2)", () => {
     expect(refreshSettingsMock).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("");
   });
+
+  it("shows an error alert instead of downloading an error JSON when /api/settings/export fails (R6.6)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "Export wegen DB-Fehler fehlgeschlagen." }), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      })
+    );
+    const createObjectUrlSpy = vi.spyOn(URL, "createObjectURL");
+
+    try {
+      render(<ConfigBackupCard />);
+      fireEvent.click(screen.getByRole("button", { name: /Konfiguration exportieren/i }));
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "Export wegen DB-Fehler fehlgeschlagen."
+      );
+      expect(createObjectUrlSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      createObjectUrlSpy.mockRestore();
+    }
+  });
 });

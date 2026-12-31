@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ApiKeysCards } from "./api-keys-card";
+import { SecretsOverviewCard } from "./secrets-overview-card";
 
 const BASE_SETTINGS = {
   "download.path": "/downloads",
@@ -135,5 +136,28 @@ describe("ApiKeysCards", () => {
     );
     expect(screen.getByText(/Release-Token-Secret: Fehlkonfiguriert/)).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toContain("PINGUFUNK_TOKEN_SECRET");
+  });
+
+  it("renders SecretsOverviewCard with unified status badges across all server secret groups (R6.6)", () => {
+    render(
+      <SecretsOverviewCard
+        settings={BASE_SETTINGS}
+        arrCredentials={{ sonarr: "present", radarr: "missing" }}
+        pingufunkApiKeyStatus="present"
+        uiAuthStatus="missing"
+        forwardAuthStatus="present"
+        webhookStatus="present"
+        secretStatuses={{
+          PINGUFUNK_TVDB_PIN: "present",
+          PINGUFUNK_WEBHOOK_TOKEN: "present",
+          PINGUFUNK_PROXY_ORF_URL: "invalid",
+        }}
+      />
+    );
+    expect(screen.getByText("Übersicht aller Server-Secrets")).toBeTruthy();
+    expect(screen.getByText("TVDB Subscriber-PIN (optional)")).toBeTruthy();
+    expect(screen.getByText("Webhook-Token (optional)")).toBeTruthy();
+    expect(screen.getByText("ORF-Sender-Proxy (AT)")).toBeTruthy();
+    expect(screen.getByText("1 fehlerhaft")).toBeTruthy();
   });
 });

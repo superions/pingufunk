@@ -33,18 +33,37 @@ export function CopyButton({
   }, []);
 
   const handleCopy = async () => {
+    let copiedOk = false;
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(value);
-      } else {
-        return;
+        copiedOk = true;
       }
-      setCopied(true);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setCopied(false), 2_000);
     } catch {
-      /* Ignore clipboard denial in restricted browser contexts. */
+      /* Fall through to non-HTTPS LAN textarea fallback below. */
     }
+    if (!copiedOk && typeof document !== "undefined") {
+      const textarea = document.createElement("textarea");
+      textarea.value = value;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      textarea.style.pointerEvents = "none";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      try {
+        copiedOk = document.execCommand("copy");
+      } catch {
+        copiedOk = false;
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    if (!copiedOk) return;
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 2_000);
   };
 
   return (

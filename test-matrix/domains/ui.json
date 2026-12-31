@@ -69,6 +69,7 @@
         "src/lib/enqueue-key.ts",
         "src/lib/expiry-format.ts",
         "src/lib/formatters.ts",
+        "src/lib/secret-catalog.ts",
         "src/lib/ui-diagnostics.ts",
         "src/lib/ui-enqueue*",
         "src/lib/ui-redirect.ts",

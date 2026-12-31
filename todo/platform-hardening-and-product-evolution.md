@@ -878,7 +878,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/lib/observability.test.ts`, `src/app/logs/page.test.tsx`, `tests/integration/{sqlite,postgresql}-runtime.test.ts`): Events überleben Restart; `filter=sync` & Volltextsuche funktionieren; pausierter Stream hält Tabelle stabil; CSV/JSON-Export enthält 0 Secrets; `PINGUFUNK_WRITES_ENABLED=0` schreibt 0 Zeilen; `database.postgresql` CI läuft mit `"ActivityEvent"`-Grants grün. Desktop-Visual-QA auf `/logs`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite database.schema --suite transports.unit --suite ui.unit --suite database.sqlite --suite ci.workflows --suite docs.guard --suite matrix.self-check --strict`, plus `--suite database.postgresql --strict`.
 
-- [ ] **R6.6 — Einstellungen (`/settings`) & Setup-Assistent (`/setup`): State-Loss-Fixes, Ergonomie & einheitliche Secret-Übersicht**
+- [x] **R6.6 — Einstellungen (`/settings`) & Setup-Assistent (`/setup`): State-Loss-Fixes, Ergonomie & einheitliche Secret-Übersicht**
   - **Abhängigkeit:** `R1.2`, `R1.4a`, `R2.2b`, `R6.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/hooks/use-settings-form.ts`, `src/contexts/settings-context.tsx` (`resetSetting(key)` über `SettingsResponseOrder`),

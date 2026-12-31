@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Bell, Loader2, Save, Send } from "lucide-react";
+import { useWritesEnabled } from "@/contexts/live-events-context";
 import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
 import {
@@ -24,6 +25,7 @@ interface NotificationsSettingsCardProps {
 }
 
 export function NotificationsSettingsCard({ form, webhookStatus }: NotificationsSettingsCardProps) {
+  const writesEnabled = useWritesEnabled();
   const { getFieldValue, setFieldValue, handleSave, isSaving, hasUnsavedChanges } = form;
   const [testingWebhook, setTestingWebhook] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{
@@ -272,9 +274,12 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
                 "notifications.expiringDays",
               ]);
             }}
-            disabled={telegramChatIdFormError || expiringDaysInvalid}
-            aria-disabled={isSaving || telegramChatIdFormError || expiringDaysInvalid}
+            disabled={telegramChatIdFormError || expiringDaysInvalid || !writesEnabled}
+            aria-disabled={
+              isSaving || telegramChatIdFormError || expiringDaysInvalid || !writesEnabled
+            }
             aria-busy={isSaving}
+            title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
           >
             {isSaving ? (
               <Loader2 className="w-4 h-4 mr-2 animate-spin" />

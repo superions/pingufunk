@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { History, Loader2, Save } from "lucide-react";
+import { useWritesEnabled } from "@/contexts/live-events-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 
 interface HistoryRetentionCardProps {
@@ -17,6 +18,7 @@ const RETENTION_KEYS = [
 ] as const;
 
 export function HistoryRetentionCard({ form }: HistoryRetentionCardProps) {
+  const writesEnabled = useWritesEnabled();
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const retentionDaysError = form.formError(["download.historyRetentionDays"]);
   const failedDaysError = form.formError(["download.failedRetentionDays"]);
@@ -123,9 +125,10 @@ export function HistoryRetentionCard({ form }: HistoryRetentionCardProps) {
 
         <Button
           onClick={() => void handleSave([...RETENTION_KEYS])}
-          disabled={hasError}
-          aria-disabled={isSaving || hasError}
+          disabled={hasError || !writesEnabled}
+          aria-disabled={isSaving || hasError || !writesEnabled}
           aria-busy={isSaving}
+          title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
         >
           {isSaving ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />

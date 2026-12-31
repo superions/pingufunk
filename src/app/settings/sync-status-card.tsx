@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { RefreshCw, Save } from "lucide-react";
+import { useWritesEnabled } from "@/contexts/live-events-context";
 import { normalizeSetting, type WritableSettingKey } from "@/lib/settings-schema";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
+import { ResetSettingButton } from "./reset-setting-button";
 
 export interface SyncStatusTile {
   title: string;
@@ -23,6 +25,8 @@ interface SyncStatusCardProps<TStatus> {
   description: string;
   endpoint: string;
   postBody?: Record<string, unknown>;
+  secondarySyncLabel?: string;
+  secondaryPostBody?: Record<string, unknown>;
   extractPostStatus?: (payload: unknown) => TStatus | null;
   fallbackError: string;
   renderTiles: (status: TStatus, syncing: boolean) => SyncStatusTile[];
@@ -43,6 +47,8 @@ export function SyncStatusCard<TStatus>({
   description,
   endpoint,
   postBody,
+  secondarySyncLabel,
+  secondaryPostBody,
   extractPostStatus,
   fallbackError,
   renderTiles,
@@ -56,10 +62,12 @@ export function SyncStatusCard<TStatus>({
   saveLabel,
   syncLabel,
 }: SyncStatusCardProps<TStatus>) {
-  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
+  const writesEnabled = useWritesEnabled();
+  const { getFieldValue, setFieldValue, handleSave, hasUnsavedChanges, isSaving } = form;
   const [status, setStatus] = useState<TStatus | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const dirty = hasUnsavedChanges([settingKey]);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -73,13 +81,15 @@ export function SyncStatusCard<TStatus>({
     void loadStatus();
   }, [loadStatus]);
 
-  const triggerSync = async () => {
+  const triggerSync = async (overrideBody?: Record<string, unknown>) => {
+    if (!writesEnabled) return;
+    const bodyToSend = overrideBody ?? postBody;
     setSyncing(true);
     setSyncError(null);
     try {
       const response = await apiFetch<unknown>(endpoint, {
         method: "POST",
-        ...(postBody ? { body: postBody } : {}),
+        ...(bodyToSend ? { body: bodyToSend } : {}),
       });
       const next = extractPostStatus ? extractPostStatus(response) : (response as TStatus);
       if (next) setStatus(next);
@@ -103,9 +113,19 @@ export function SyncStatusCard<TStatus>({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-        <CardDescription>{description}</CardDescription>
+      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+        <div>
+          <CardTitle as="h2">{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
+        </div>
+        {dirty && (
+          <Badge
+            variant="outline"
+            className="border-status-warning-border bg-status-warning-surface text-status-warning"
+          >
+            Ungespeichert
+          </Badge>
+        )}
       </CardHeader>
       <CardContent className="space-y-4">
         {status && (
@@ -126,9 +146,12 @@ export function SyncStatusCard<TStatus>({
           </div>
         )}
         <div>
-          <label htmlFor={inputId} className="text-sm font-medium">
-            {inputLabel}
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor={inputId} className="text-sm font-medium">
+              {inputLabel}
+            </label>
+            <ResetSettingButton form={form} settingKey={settingKey} label={inputLabel} />
+          </div>
           <Input
             id={inputId}
             type="number"
@@ -138,29 +161,43 @@ export function SyncStatusCard<TStatus>({
             value={inputValue}
             aria-invalid={inputInvalid}
             onChange={(event) => setFieldValue(settingKey, event.target.value)}
-            className="mt-1"
+            className="mt-1 tabular-nums"
           />
           <p className="text-xs text-muted-foreground mt-1">{inputHelp}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
             onClick={() => void handleSave([settingKey])}
-            disabled={inputInvalid}
-            aria-disabled={isSaving}
+            disabled={inputInvalid || !writesEnabled}
+            aria-disabled={isSaving || !writesEnabled}
             aria-busy={isSaving}
+            title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
           >
-            <Save className="w-4 h-4 mr-2" />
+            <Save className="w-4 h-4" />
             {saveLabel}
           </Button>
           <Button
             variant="outline"
             onClick={() => void triggerSync()}
-            disabled={syncing}
+            disabled={syncing || !writesEnabled}
             aria-busy={syncing}
+            title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
           >
-            <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
             {syncLabel}
           </Button>
+          {secondarySyncLabel && secondaryPostBody && (
+            <Button
+              variant="outline"
+              onClick={() => void triggerSync(secondaryPostBody)}
+              disabled={syncing || !writesEnabled}
+              aria-busy={syncing}
+              title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`} />
+              {secondarySyncLabel}
+            </Button>
+          )}
         </div>
         {syncError && (
           <p role="alert" className="text-sm text-destructive">
