@@ -32,6 +32,7 @@ interface LiveEventsContextValue {
   connected: boolean;
   status: LiveConnectionStatus;
   badges: LiveBadgesSummary;
+  writesEnabled: boolean;
   subscribeQueue: (handler: () => void) => () => void;
   subscribeActivity: (handler: (event: LiveActivityEvent) => void) => () => void;
 }
@@ -52,6 +53,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   // Keep initial SSR and client hydration state identical; the effect transitions to "polling" when EventSource is absent.
   const [status, setStatus] = useState<LiveConnectionStatus>("connecting");
   const [badges, setBadges] = useState<LiveBadgesSummary>({ activeDownloads: 0, expiringSoon: 0 });
+  const [writesEnabled, setWritesEnabled] = useState(true);
 
   const queueListeners = useRef(new Set<() => void>());
   const activityListeners = useRef(new Set<(event: LiveActivityEvent) => void>());
@@ -88,6 +90,26 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
     if (isLogin) return;
     void refreshBadges(true);
   }, [isLogin, refreshBadges]);
+
+  // Probe server readiness once per navigation so MaintenanceBanner & write controls share one source of truth.
+  useEffect(() => {
+    if (isLogin || typeof fetch !== "function") {
+      setWritesEnabled(true);
+      return;
+    }
+    const controller = new AbortController();
+    void fetch("/api/health?mode=ready", { cache: "no-store", signal: controller.signal })
+      .then((res) => res.json().catch(() => null))
+      .then((body: { writesEnabled?: unknown } | null) => {
+        if (!controller.signal.aborted && body && typeof body.writesEnabled === "boolean") {
+          setWritesEnabled(body.writesEnabled);
+        }
+      })
+      .catch(() => {
+        /* Ignore transient health-probe failures; write APIs remain enforced server-side. */
+      });
+    return () => controller.abort();
+  }, [isLogin, pathname]);
 
   useEffect(() => {
     if (isLogin) {
@@ -257,10 +279,11 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
       connected: status === "connected",
       status,
       badges,
+      writesEnabled,
       subscribeQueue,
       subscribeActivity,
     }),
-    [status, badges, subscribeQueue, subscribeActivity]
+    [status, badges, writesEnabled, subscribeQueue, subscribeActivity]
   );
 
   return <LiveEventsContext.Provider value={value}>{children}</LiveEventsContext.Provider>;
@@ -268,6 +291,12 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
 
 export function useOptionalLiveEventsContext(): LiveEventsContextValue | null {
   return useContext(LiveEventsContext);
+}
+
+/** Authoritative read-only maintenance state from the shared readiness probe (defaults to `true` outside provider). */
+export function useWritesEnabled(): boolean {
+  const ctx = useContext(LiveEventsContext);
+  return ctx ? ctx.writesEnabled : true;
 }
 
 const FALLBACK_STATUS: {

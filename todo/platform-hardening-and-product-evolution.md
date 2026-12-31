@@ -844,7 +844,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/orchestration/ui-search.test.ts`, `src/lib/ui-enqueue.test.tsx`, `src/hooks/use-content-search.test.tsx`, `src/app/shows/page.test.tsx`, neue Search-UI-Specs): `type=series` filtert real; `availability=match_blocked` funktioniert durchgängig API → UI; 403/503 Wartungsfehler triggern niemals `UncertainEnqueue`; Mediathek-Link, Geo-Badge & Pixelmaß-Labels rendern; Batch-Enqueue nutzt getrennte Idempotenz-Keys. Desktop-Visual-QA auf `/shows` & `/search`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite ui.unit --strict`, `./scripts/pf build`.
 
-- [ ] **R6.4 — Rulesets (`/rulesets`): Visueller Builder, 110 Bundled-Rulesets, Auto-Suggest & Import/Export**
+- [x] **R6.4 — Rulesets (`/rulesets`): Visueller Builder, 110 Bundled-Rulesets, Auto-Suggest & Import/Export**
   - **Abhängigkeit:** `R2.4a`, `R3.1b`, `R6.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/rulesets/{page,ruleset-editor-dialog,ruleset-json-help}.tsx` (`ruleset-editor-dialog.tsx` 402 LOC schneiden `<= 320 LOC`),

@@ -3,18 +3,21 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
+import { useOptionalLiveEventsContext } from "@/contexts/live-events-context";
 
 /**
  * Global maintenance-mode banner rendered across all authenticated routes whenever
  * `PINGUFUNK_WRITES_ENABLED=0` (`/api/health?mode=ready` reports `writesEnabled === false`).
+ * Reuses the shared `LiveEventsProvider` readiness state when available to avoid duplicate probes.
  */
 export function MaintenanceBanner() {
   const pathname = usePathname();
-  const [maintenance, setMaintenance] = useState(false);
+  const liveContext = useOptionalLiveEventsContext();
+  const [standaloneMaintenance, setStandaloneMaintenance] = useState(false);
 
   useEffect(() => {
-    if (pathname === "/login") {
-      setMaintenance(false);
+    if (liveContext !== null || pathname === "/login") {
+      setStandaloneMaintenance(false);
       return;
     }
     const controller = new AbortController();
@@ -22,15 +25,16 @@ export function MaintenanceBanner() {
       .then((res) => res.json().catch(() => null))
       .then((body: { writesEnabled?: unknown } | null) => {
         if (!controller.signal.aborted && body && typeof body.writesEnabled === "boolean") {
-          setMaintenance(!body.writesEnabled);
+          setStandaloneMaintenance(!body.writesEnabled);
         }
       })
       .catch(() => {
         /* Ignore transient health-probe failures; write APIs remain enforced server-side. */
       });
     return () => controller.abort();
-  }, [pathname]);
+  }, [liveContext, pathname]);
 
+  const maintenance = liveContext !== null ? !liveContext.writesEnabled : standaloneMaintenance;
   if (!maintenance || pathname === "/login") return null;
 
   return (
