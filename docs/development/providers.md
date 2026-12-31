@@ -48,6 +48,12 @@ begrenzten Negativ-Cooldown und lässt alle übrigen Treffer unberührt weiterla
 | **`youtube`** | Kuratierte Kanäle & Playlists (`provider.youtube.enabled`) | Multi-Codec (`h264`/`vp9`/`av1`, `aac`/`opus`, bis 4K `2160p`; VP9/AV1/Opus erzwingen MKV-Muxing); Cinemascope-Buckets; Dual-Audio-OV & redaktionelle VTT/TTML/SRT-Untertitel (niemals `automatic_captions`); Request-Pacing + 429-Backoff; >10 private Videos isoliert übersprungen; Opt-in Cookies (`O_NOFOLLOW`), PO-Token, Age-Gate & SponsorBlock (`off` \| `chapters` \| `remove`); 0 `yt-dlp`-Spawns bei Cache-Hits, max. 8 uncached synchron.                                                                    |
 | **`generic`** | Funk, DW und sonstige Filmlisten-Sender                    | Katalog-Metadaten (`url_subtitle`), titelbasierte AD/DGS/KS/OV-Klassifikation und begrenztes Multi-Slot-MP4-/HLS-Probing auf kuratierten ÖR-CDNs (Funk & DW nutzen mangels stabiler secret-freier Public-JSON-API bewusst keinen fragilen HTML-Scraper).                                                                                                                                                                                                                                                                 |
 
+### Bewusst ausgeschlossene externe Plattformen (Gate G3 / `R5.3b`)
+
+- **Play Suisse:** Erfordert persönlichen SRG-SSR-Benutzeraccount (`sso.srgssr.ch`) sowie überwiegend Widevine-/FairPlay-DRM-geschützte Streams; kein unauthentifizierter öffentlicher Wiedergabevertrag. Freie SRG-SSR-Mediathekinhalte (`SRF`, `RTS`, `RSI`, `RTR`) werden stattdessen vollständig über `src/sources/srf/` (`il.srgssr.ch`) abgedeckt.
+- **ServusTV On:** Hohe DRM-Quote bei Lizenzinhalten, strenge Geo-Restriktionen und fehlende stabile, secret-freie öffentliche JSON-API außerhalb der MediathekView-Filmliste.
+- **Joyn / RTL+:** Dauerhaft wegen Account-Zwang und Widevine-DRM ausgeschlossen (kein DRM-Bypass, keine fest einkodierten Client-Secrets).
+
 ---
 
 ## 3. Persistentes `SourceEnrichment` & Sprachpolitik

@@ -743,7 +743,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Synthetische Unit-Tests je neuem Modul + `src/sources/canary.test.ts` + Offline-Fixture-Canary (`./scripts/pf canary-sources --fixture ... --strict`).
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite sources.unit --suite architecture.guard --suite docs.guard --suite matrix.self-check --strict`.
 
-- [ ] **R5.3b — Optional: Externe Nicht-Filmlisten-Quellen (Play Suisse / ServusTV On — Gate G3)**
+- [x] **R5.3b — Optional: Externe Nicht-Filmlisten-Quellen (Play Suisse / ServusTV On — Gate G3)** _(Gate G3 abgelehnt & in `docs/development/{providers,decisions}.md` dokumentiert)_
   - **Abhängigkeit:** `R5.3a` sowie explizite Freigabe in **Gate G3**.
   - **Zielowner & Dateien/Symbole:**
     - Nur bei positivem Gate-G3-Bescheid: deklarative Opt-in-Module unter `src/sources/{playsuisse,servustv}/index.ts`, `src/lib/settings-schema.ts` (`provider.*.enabled`, Default `false`), `src/sources/modules.ts`, `test-matrix/domains/catalogue-sources.json`, `docs/development/providers.md`, `docs/operations/configuration.md`.
