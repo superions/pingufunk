@@ -56,7 +56,10 @@ export async function getSchemaReadiness(): Promise<SchemaReadiness> {
       state: ready ? "compatible" : result.state === "timeout" ? "timeout" : "unavailable",
     };
     if (state.pending === check) {
-      state.cache = { expires: Date.now() + (ready ? 10_000 : 1000), value };
+      // Latch compatible schema readiness for the current database scope while `/api/health?mode=ready`
+      // continues executing a live bounded DB ping on every request (avoids spawning Node every 10s).
+      // Unhealthy/timeout states still expire after 1s so recovery is observed promptly.
+      state.cache = { expires: ready ? Number.POSITIVE_INFINITY : Date.now() + 1000, value };
     }
     return value;
   });

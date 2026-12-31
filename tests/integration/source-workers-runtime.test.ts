@@ -2189,6 +2189,12 @@ fs.copyFileSync(${JSON.stringify(fixtureMp4)}, output);
             { status: 200, headers: { "Content-Type": "application/json" } }
           );
         }
+        if (url === "https://cdn-srf.example/srf/master.m3u8") {
+          return new Response(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nhttps://cdn-srf.example/srf/seg0.ts\n#EXT-X-ENDLIST\n",
+            { status: 200, headers: { "Content-Type": "application/vnd.apple.mpegurl" } }
+          );
+        }
         if (url.includes(srfMissingId)) {
           return new Response("Not found", { status: 404 });
         }

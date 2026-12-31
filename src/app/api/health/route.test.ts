@@ -87,11 +87,22 @@ describe("/api/health route + runtime-readiness", () => {
       },
     });
 
-    // Cached schema readiness survives a subsequent call within TTL, while DB liveness is still checked.
-    const res3 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
-    expect(res3.status).toBe(200);
-    expect(readBoundedProcessMock).toHaveBeenCalledTimes(1);
-    expect(configCountMock).toHaveBeenCalledTimes(3);
+    // Compatible schema readiness stays latched past the old 10s TTL (no recurring Node spawns)
+    // while live DB liveness (`config.count`) still runs on every probe and catches DB outages.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
+      const res3 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
+      expect(res3.status).toBe(200);
+      expect(readBoundedProcessMock).toHaveBeenCalledTimes(1);
+      expect(configCountMock).toHaveBeenCalledTimes(3);
+
+      configCountMock.mockRejectedValueOnce(new Error("DB offline"));
+      const res4 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
+      expect(res4.status).toBe(503);
+      expect(readBoundedProcessMock).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
   });
 
   it("returns 503 on schema timeout or DB failure without leaking raw errors", async () => {

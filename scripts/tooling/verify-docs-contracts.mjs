@@ -19,7 +19,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_REPO_ROOT = path.resolve(import.meta.dirname, "../..");
-const CONTAINER_STANDARD_ENVS = new Set(["TZ", "PUID", "PGID", "PORT", "NODE_ENV"]);
+const CONTAINER_STANDARD_ENVS = new Set(["TZ", "PUID", "PGID", "UMASK", "PORT", "NODE_ENV"]);
 const FORBIDDEN_STRATEGY_RE = /\b(?:DateBased|TitleMatch)\b/;
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 

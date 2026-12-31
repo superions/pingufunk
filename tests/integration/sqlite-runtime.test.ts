@@ -286,3 +286,76 @@ it("refuses missing or incompatible SQLite databases without creating or repairi
   expect(tool("check-database-schema.mjs", filename).status).not.toBe(0);
   expect(hash(filename)).toBe(before);
 });
+
+it("applies per-connection SQLite PRAGMAs (foreign_keys, temp_store, cache_size, WAL when writable) without mutating journal_mode in read-only mode", async () => {
+  const filename = location();
+  expect(tool("database-migrate.mjs", filename).status).toBe(0);
+
+  // Force journal_mode back to delete first so we prove read-only mode does not flip it to WAL.
+  const prep = new DatabaseSync(filename);
+  try {
+    prep.exec("PRAGMA journal_mode = DELETE;");
+  } finally {
+    prep.close();
+  }
+
+  const { createDatabaseClient, createSqliteClient } =
+    await import("../../scripts/create-prisma-client.mjs");
+
+  // Explicit readonly=true (used by root startup helper) enforces query_only=ON and never
+  // mutates journal_mode to WAL even while PINGUFUNK_WRITES_ENABLED=1.
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+  vi.stubEnv("DATABASE_URL", `file:${filename}`);
+  vi.stubEnv("DATABASE_PROVIDER", "sqlite");
+  const { client: explicitRoClient } = createDatabaseClient({ readonly: true });
+  try {
+    const [qo] = await explicitRoClient.$queryRaw<
+      Array<{ query_only: bigint | number }>
+    >`PRAGMA query_only`;
+    const [jm] = await explicitRoClient.$queryRaw<
+      Array<{ journal_mode: string }>
+    >`PRAGMA journal_mode`;
+    expect(Number(qo.query_only)).toBe(1);
+    expect(jm.journal_mode.toLowerCase()).toBe("delete");
+  } finally {
+    await explicitRoClient.$disconnect();
+  }
+
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+  const roClient = createSqliteClient({ url: `file:${filename}` });
+  try {
+    const [fk] = await roClient.$queryRaw<
+      Array<{ foreign_keys: bigint | number }>
+    >`PRAGMA foreign_keys`;
+    const [ts] = await roClient.$queryRaw<
+      Array<{ temp_store: bigint | number }>
+    >`PRAGMA temp_store`;
+    const [cs] = await roClient.$queryRaw<
+      Array<{ cache_size: bigint | number }>
+    >`PRAGMA cache_size`;
+    const [jm] = await roClient.$queryRaw<Array<{ journal_mode: string }>>`PRAGMA journal_mode`;
+    expect(Number(fk.foreign_keys)).toBe(1);
+    expect(Number(ts.temp_store)).toBe(2);
+    expect(Number(cs.cache_size)).toBe(-16000);
+    expect(jm.journal_mode.toLowerCase()).toBe("delete");
+  } finally {
+    await roClient.$disconnect();
+  }
+
+  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+  const rwClient = createSqliteClient({ url: `file:${filename}` });
+  try {
+    const [fk] = await rwClient.$queryRaw<
+      Array<{ foreign_keys: bigint | number }>
+    >`PRAGMA foreign_keys`;
+    const [jm] = await rwClient.$queryRaw<Array<{ journal_mode: string }>>`PRAGMA journal_mode`;
+    const [sync] = await rwClient.$queryRaw<
+      Array<{ synchronous: bigint | number }>
+    >`PRAGMA synchronous`;
+    expect(Number(fk.foreign_keys)).toBe(1);
+    expect(jm.journal_mode.toLowerCase()).toBe("wal");
+    expect(Number(sync.synchronous)).toBe(1); // NORMAL
+  } finally {
+    await rwClient.$disconnect();
+  }
+});

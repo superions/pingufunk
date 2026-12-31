@@ -5,9 +5,11 @@ import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/str
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/lib/download-failure";
 import { getHlsSlotLimitKbps } from "@/lib/bandwidth-pacer";
+import { getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
 import { downloadHlsStream } from "./hls-downloader";
+import { assertSafeHlsPlaylistTree } from "./hls-playlist-guard";
 
 const HTTP_URL_SCHEME = /^https?:/i;
 
@@ -84,6 +86,20 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     }
     if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
       await assertResolvedHttpTarget(resolvedStream.secondaryAudio.url);
+    }
+
+    // Phase 2b fail-closed playlist SSRF guard: inspect master/child manifests, segments,
+    // EXT-X-KEY, EXT-X-MAP, and LL-HLS URIs before spawning yt-dlp. Skipped only when an
+    // explicit streaming proxy is configured (avoids leaking client IP or failing geo-blocks).
+    const proxyUrl = await getYtdlpProxyUrl();
+    if (!proxyUrl) {
+      await assertSafeHlsPlaylistTree(finalVideoUrl, context.signal);
+      if (resolvedStream?.audioUrl) {
+        await assertSafeHlsPlaylistTree(resolvedStream.audioUrl, context.signal);
+      }
+      if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
+        await assertSafeHlsPlaylistTree(resolvedStream.secondaryAudio.url, context.signal);
+      }
     }
 
     const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;

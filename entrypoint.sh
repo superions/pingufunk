@@ -12,6 +12,13 @@ PGID=${PGID:-1001}
 case "$PUID" in ''|*[!0-9]*) fail "Invalid PUID" ;; esac
 case "$PGID" in ''|*[!0-9]*) fail "Invalid PGID" ;; esac
 
+if [ -n "${UMASK:-}" ]; then
+    case "$UMASK" in
+        [0-7][0-7][0-7]|0[0-7][0-7][0-7]) ;;
+        *) fail "Invalid UMASK" ;;
+    esac
+fi
+
 echo "Starting with UID: $PUID, GID: $PGID"
 
 # Get or create group with desired GID
@@ -71,6 +78,11 @@ if [ "$PINGUFUNK_WRITES_ENABLED" = 1 ]; then
     # Existing media, adjacent paths and volume permissions remain untouched.
     node /app/scripts/download-directories.mjs prepare "$PUID" "$PGID" || fail "Download directory initialization failed"
     su-exec "$PUID:$PGID" node /app/scripts/download-directories.mjs check || fail "Download directories are not writable by the configured execution user"
+fi
+
+if [ -n "${UMASK:-}" ]; then
+    umask "$UMASK"
+    echo "Using UMASK: $UMASK"
 fi
 
 exec su-exec "$PUID:$PGID" "$@"

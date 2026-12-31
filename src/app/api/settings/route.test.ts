@@ -3,13 +3,19 @@ import { NextRequest } from "next/server";
 import { resolveSettingInvalidations } from "@/lib/settings-schema";
 
 const {
+  findUniqueMock,
+  findManyMock,
   upsertMock,
+  getCredentialSettingMock,
   clearSettingsCacheMock,
   clearMetadataCachesMock,
   clearSearchSnapshotsMock,
   clearTTLCacheMock,
 } = vi.hoisted(() => ({
+  findUniqueMock: vi.fn(),
+  findManyMock: vi.fn(),
   upsertMock: vi.fn(),
+  getCredentialSettingMock: vi.fn(),
   clearSettingsCacheMock: vi.fn(),
   clearMetadataCachesMock: vi.fn(),
   clearSearchSnapshotsMock: vi.fn(),
@@ -19,8 +25,8 @@ const {
 vi.mock("@/lib/db", () => ({
   prisma: {
     config: {
-      findUnique: vi.fn(),
-      findMany: vi.fn(),
+      findUnique: findUniqueMock,
+      findMany: findManyMock,
       upsert: upsertMock,
       delete: vi.fn(),
     },
@@ -31,7 +37,7 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/settings", () => ({
   clearSettingsCache: clearSettingsCacheMock,
-  getCredentialSetting: vi.fn().mockResolvedValue(""),
+  getCredentialSetting: getCredentialSettingMock,
 }));
 
 vi.mock("@/lib/cache", () => ({
@@ -50,7 +56,8 @@ vi.mock("@/lib/activity-log", () => ({
   recordActivity: vi.fn(),
 }));
 
-import { POST } from "./route";
+import { CredentialConfigurationError } from "@/lib/credential-settings";
+import { GET, POST } from "./route";
 
 function postSettings(body: Record<string, unknown>) {
   return POST(
@@ -69,6 +76,9 @@ function postSettings(body: Record<string, unknown>) {
 describe("POST /api/settings declarative cache invalidation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    findUniqueMock.mockResolvedValue(null);
+    findManyMock.mockResolvedValue([]);
+    getCredentialSettingMock.mockResolvedValue("");
     upsertMock.mockImplementation(({ create }: { create: { key: string; value: string } }) =>
       Promise.resolve({ key: create.key, value: create.value })
     );
@@ -141,5 +151,42 @@ describe("POST /api/settings declarative cache invalidation", () => {
     expect(clearMetadataCachesMock).toHaveBeenCalledTimes(1);
     expect(clearSearchSnapshotsMock).toHaveBeenCalledTimes(1);
     expect(clearTTLCacheMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never returns 500 on CredentialConfigurationError for any secret and flags legacy non-JWT TMDB keys as invalid", async () => {
+    getCredentialSettingMock.mockImplementation(async (key: string) => {
+      if (key === "api.tvdb.key" || key === "download.proxyUrl") {
+        throw new CredentialConfigurationError();
+      }
+      if (key === "api.tmdb.key") {
+        return "0123456789abcdef0123456789abcdef"; // legacy v3 32-hex key (non-JWT)
+      }
+      return "";
+    });
+
+    const bulkRes = await GET(new NextRequest("http://localhost:3000/api/settings"));
+    expect(bulkRes.status).toBe(200);
+    const bulkBody = (await bulkRes.json()) as Record<string, string>;
+    expect(bulkBody["api.tvdb.key"]).toBe("");
+    expect(bulkBody["api.tmdb.key"]).toBe("");
+    expect(bulkBody["download.proxyUrl"]).toBe("");
+    const invalidHeader = (bulkRes.headers.get("X-Pingufunk-Invalid-Credentials") ?? "")
+      .split(",")
+      .sort();
+    expect(invalidHeader).toEqual(["api.tmdb.key", "api.tvdb.key", "download.proxyUrl"]);
+
+    const singleTvdb = await GET(
+      new NextRequest("http://localhost:3000/api/settings?key=api.tvdb.key")
+    );
+    expect(singleTvdb.status).toBe(200);
+    expect(await singleTvdb.json()).toEqual({ key: "api.tvdb.key", value: "" });
+    expect(singleTvdb.headers.get("X-Pingufunk-Invalid-Credentials")).toBe("api.tvdb.key");
+
+    const singleTmdb = await GET(
+      new NextRequest("http://localhost:3000/api/settings?key=api.tmdb.key")
+    );
+    expect(singleTmdb.status).toBe(200);
+    expect(await singleTmdb.json()).toEqual({ key: "api.tmdb.key", value: "" });
+    expect(singleTmdb.headers.get("X-Pingufunk-Invalid-Credentials")).toBe("api.tmdb.key");
   });
 });

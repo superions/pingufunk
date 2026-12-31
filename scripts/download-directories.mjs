@@ -72,7 +72,8 @@ export async function checkDownloadDirectories(base, temporary) {
 }
 
 async function configuredPaths() {
-  const { client: db } = createDatabaseClient();
+  // Open strictly read-only so the root `prepare` step never mutates SQLite to WAL mode as UID 0.
+  const { client: db } = createDatabaseClient({ readonly: true });
   try {
     const row = await db.config.findUnique({ where: { key: "download.path" } });
     const base =

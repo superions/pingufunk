@@ -2,6 +2,7 @@ import { CredentialConfigurationError } from "./credential-settings";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "./fetch-retry";
 import { readBoundedProviderJson } from "./bounded-provider-json";
 import { parseArrBaseUrl } from "./arr-base-url";
+import { assertNotLinkLocalMetadataTarget } from "./ip-safety";
 
 export class ArrRequestError extends Error {
   constructor() {
@@ -38,6 +39,7 @@ async function fetchArrResponse(
 ): Promise<Response> {
   const url = arrApiUrl(baseUrl, route, query);
   try {
+    await assertNotLinkLocalMetadataTarget(url);
     const response = await fetchWithRetry(
       url,
       { method: "GET", headers: { "X-Api-Key": credential } },

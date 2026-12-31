@@ -21,6 +21,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 | -------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `TZ`                       | `UTC`              | Zeitzone für Zeitfenster (`download.schedule.*`) und Log-Zeitstempel (empfohlen: `Europe/Berlin`)                                                    |
 | `PUID` / `PGID`            | `1001`             | Benutzer- und Gruppen-ID im Container (`entrypoint.sh`; Compose-Vorlage setzt `1000`)                                                                |
+| `UMASK`                    | ungesetzt (`022`)  | Optionale oktale Dateierstellungsmaske im Container (`000`–`0777`, z. B. `002` für gruppenbeschreibbare SMB-/NFS-Freigaben)                          |
 | `PORT`                     | `6767`             | HTTP-Port des Standalone-Servers im Container (`3000` im lokalen `dev`-Modus)                                                                        |
 | `PINGUFUNK_PUBLIC_URL`     | Request-Origin     | Öffentliche Basis-URL für Newznab-Links, CSRF und `addurl`. Keine Zugangsdaten/Query/Fragment. Siehe Hinweis in [reverse-proxy.md](reverse-proxy.md) |
 | `PINGUFUNK_WRITES_ENABLED` | SQLite `1`, PG `0` | Expliziter Schreibschalter (`0` = strikter Lesemodus / Wartung, `1` = Schreib- und Worker-Betrieb)                                                   |

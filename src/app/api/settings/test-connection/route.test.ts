@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
+import { ArrRequestError, createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 
 const { getSettingMock, getCredentialSettingMock, externalCredentialMock } = vi.hoisted(() => ({
   getSettingMock: vi.fn(),
@@ -47,6 +49,7 @@ describe("/api/settings/test-connection route", () => {
   });
 
   afterEach(() => {
+    setHostLookupImplementationForTests(null);
     vi.unstubAllGlobals();
   });
 
@@ -200,5 +203,37 @@ describe("/api/settings/test-connection route", () => {
     const timedOut = await (await postTarget({ target: "tmdb" })).json();
     expect(timedOut.ok).toBe(false);
     expect(timedOut.detail).toContain("Zeitüberschreitung");
+  });
+
+  it("blocks link-local cloud metadata targets in createReadOnlyArrJsonClient before fetch while allowing LAN RFC-1918 hosts", async () => {
+    const fetchSpy = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ version: "4.0.1" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+    );
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const literalMetaClient = createReadOnlyArrJsonClient("http://169.254.169.254", "arr-key");
+    await expect(literalMetaClient("api/v3/system/status")).rejects.toThrow(ArrRequestError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    setHostLookupImplementationForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
+    const rebindMetaClient = createReadOnlyArrJsonClient(
+      "http://sonarr-rebind.example:8989",
+      "arr-key"
+    );
+    await expect(rebindMetaClient("api/v3/system/status")).rejects.toThrow(ArrRequestError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    setHostLookupImplementationForTests(async () => [{ address: "fe80::1", family: 6 }]);
+    await expect(rebindMetaClient("api/v3/system/status")).rejects.toThrow(ArrRequestError);
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    setHostLookupImplementationForTests(null);
+    const lanClient = createReadOnlyArrJsonClient("http://192.168.1.50:8989", "arr-key");
+    expect(await lanClient("api/v3/system/status")).toEqual({ version: "4.0.1" });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

@@ -25,16 +25,20 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
   `Content-Security-Policy` sowie bei HTTPS `Strict-Transport-Security` (HSTS).
   Außerhalb eines vertrauenswürdigen LANs ohne Reverse-Proxy-Forward-Auth müssen
   **sowohl** `PINGUFUNK_API_KEY_FILE` (für Newznab/SAB) **als auch**
-  `PINGUFUNK_UI_PASSWORD_FILE` (für Web-UI & interne APIs, inkl. Per-IP- und
-  globalem Login-Rate-Limit) gesetzt sein.
+  `PINGUFUNK_UI_PASSWORD_FILE` (für Web-UI & interne APIs, inkl.
+  prozesslokalem In-Memory-Per-Client-Login-Rate-Limit mit progressivem
+  Backoff; Zähler werden bei Prozessneustart zurückgesetzt und nicht über
+  mehrere Replikas geteilt) gesetzt sein.
 - **Expliziter Schreibschalter (Read-Only-Wartungsmodus):**
   `PINGUFUNK_WRITES_ENABLED=0` (Standard bei PostgreSQL) blockiert sämtliche
   Schreib-APIs, Hintergrund-Syncs und Download-Worker fail-closed (`HTTP 503`).
-- **SSRF- & Medien-Schutz:** Downloads, HLS-Auflösungen, MP4-Header-Probes,
+- **SSRF- & Medien-Schutz:** Downloads, HLS-Auflösungen, fail-closed
+  HLS-Playlist-Vorprüfungen (bei direktem Zugriff ohne Proxy), MP4-Header-Probes,
   Untertitel-Abrufe, Webhook-Zustellungen (`redirect: "error"`) und
   In-Process-`addurl`-Aufrufe erzwingen strikte IP-/DNS-/Origin-Prüfungen und
-  laden keine unverifizierten Binaries nach. LAN-fähige Arr-Verbindungstests
-  blockieren Link-Local-Cloud-Metadata-Adressen (`169.254.0.0/16`, `fe80::/10`).
+  laden keine unverifizierten Binaries nach. LAN-fähige Arr-Clients und
+  Verbindungstests blockieren Link-Local-Cloud-Metadata-Adressen
+  (`169.254.0.0/16`, `fe80::/10`).
 - **Dependency-Audit:** `./scripts/pf audit` prüft alle direkten und transitiven
   Laufzeit- und Entwicklungsabhängigkeiten ab Schweregrad `low` als reguläres
   CI-Gate.

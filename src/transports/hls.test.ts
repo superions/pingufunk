@@ -4,6 +4,8 @@ import { SourceDownloadError } from "@/lib/download-failure";
 const {
   assertNewOutputPathMock,
   assertSafePublicDownloadTargetMock,
+  assertSafeHlsPlaylistTreeMock,
+  getYtdlpProxyUrlMock,
   isOriginalAudioEnabledMock,
   getHlsSlotLimitKbpsMock,
   resolveSourceStreamMock,
@@ -20,6 +22,8 @@ const {
       throw new Error("Blocked private target");
     }
   }),
+  assertSafeHlsPlaylistTreeMock: vi.fn(async () => undefined),
+  getYtdlpProxyUrlMock: vi.fn(async (): Promise<string | null> => null),
   isOriginalAudioEnabledMock: vi.fn(async () => true),
   getHlsSlotLimitKbpsMock: vi.fn(async () => 0),
   resolveSourceStreamMock: vi.fn(),
@@ -40,6 +44,14 @@ vi.mock("@/lib/settings", () => ({
 
 vi.mock("@/lib/bandwidth-pacer", () => ({
   getHlsSlotLimitKbps: getHlsSlotLimitKbpsMock,
+}));
+
+vi.mock("@/lib/ytdlp-binary", () => ({
+  getYtdlpProxyUrl: getYtdlpProxyUrlMock,
+}));
+
+vi.mock("./hls-playlist-guard", () => ({
+  assertSafeHlsPlaylistTree: assertSafeHlsPlaylistTreeMock,
 }));
 
 vi.mock("@/sources/registry", () => ({
@@ -66,6 +78,8 @@ function makeContext(container: "mkv" | "mp4" = "mkv") {
 describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    getYtdlpProxyUrlMock.mockResolvedValue(null);
+    assertSafeHlsPlaylistTreeMock.mockResolvedValue(undefined);
     isOriginalAudioEnabledMock.mockResolvedValue(true);
     resolveSourceStreamMock.mockResolvedValue(null);
     downloadHlsStreamMock.mockResolvedValue({
@@ -185,5 +199,29 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
         makeContext()
       )
     ).rejects.toThrow(new SourceDownloadError("HLS download failed"));
+  });
+
+  it("enforces fail-closed playlist tree validation on direct HLS and skips unproxied fetch when a streaming proxy is active", async () => {
+    assertSafeHlsPlaylistTreeMock.mockRejectedValueOnce(
+      new SourceDownloadError("Blocked download target")
+    );
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.arte.tv/malicious.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow(new SourceDownloadError("Blocked download target"));
+    expect(downloadHlsStreamMock).not.toHaveBeenCalled();
+
+    // When a streaming proxy is configured, skip direct unproxied playlist pre-fetch (avoids IP leak / geo-block 403).
+    assertSafeHlsPlaylistTreeMock.mockClear();
+    getYtdlpProxyUrlMock.mockResolvedValueOnce("socks5h://proxy.internal:1080");
+    const proxied = await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "https://cdn.srf.ch/geo.m3u8" },
+      makeContext()
+    );
+    expect(proxied.extension).toBe(".mkv");
+    expect(assertSafeHlsPlaylistTreeMock).not.toHaveBeenCalled();
+    expect(downloadHlsStreamMock).toHaveBeenCalledTimes(1);
   });
 });

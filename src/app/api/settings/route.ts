@@ -64,16 +64,20 @@ function settingsHeaders(settings: Record<string, string>): Record<string, strin
   };
 }
 
-async function credentialPresence(key: CredentialSettingKey) {
+async function credentialPresence(key: CredentialSettingKey): Promise<{
+  value: string;
+  status: "present" | "missing" | "invalid";
+}> {
   try {
     const value = (await getCredentialSetting(key)) ?? "";
+    if (key === "api.tmdb.key" && value && !value.startsWith("eyJ")) {
+      return { value: "", status: "invalid" };
+    }
     return { value: visibleSetting(key, value), status: value ? "present" : "missing" };
   } catch (error) {
-    if (
-      (key === "api.sonarr.key" || key === "api.radarr.key" || key === "api.pingufunk.key") &&
-      error instanceof CredentialConfigurationError
-    )
+    if (error instanceof CredentialConfigurationError) {
       return { value: "", status: "invalid" };
+    }
     throw error;
   }
 }
@@ -115,6 +119,9 @@ export const GET = withApiHandler(
             ...(credential && key === "api.pingufunk.key"
               ? { "X-Pingufunk-Api-Key-Status": credential.status }
               : {}),
+            ...(credential && credential.status === "invalid"
+              ? { "X-Pingufunk-Invalid-Credentials": key }
+              : {}),
           },
         }
       );
@@ -139,10 +146,12 @@ export const GET = withApiHandler(
       settings[config.key] = config.value;
     }
     const arrCredentials: string[] = [];
+    const invalidCredentials: CredentialSettingKey[] = [];
     let pingufunkApiKeyStatus = "missing";
     for (const key of Object.keys(CREDENTIAL_ENV) as CredentialSettingKey[]) {
       const credential = await credentialPresence(key);
       settings[key] = credential.value;
+      if (credential.status === "invalid") invalidCredentials.push(key);
       if (["api.sonarr.key", "api.radarr.key"].includes(key))
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
@@ -167,6 +176,9 @@ export const GET = withApiHandler(
           "X-Pingufunk-Api-Key-Status": pingufunkApiKeyStatus,
           "X-Pingufunk-Ui-Auth-Status": uiAuthStatus,
           "X-Pingufunk-Webhook-Status": webhookStatus,
+          ...(invalidCredentials.length > 0
+            ? { "X-Pingufunk-Invalid-Credentials": invalidCredentials.join(",") }
+            : {}),
         },
       }
     );

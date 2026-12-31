@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { spawnSync } from "node:child_process";
+import * as http from "node:http";
 import { copyFile, mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -68,6 +69,13 @@ const timer = setInterval(() => {
       { mode: 0o700 }
     );
     vi.stubEnv("PINGUFUNK_YTDLP_PATH", tool);
+    const hlsServer = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
+      res.end("#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXTINF:10,\nseg0.ts\n#EXT-X-ENDLIST\n");
+    });
+    await new Promise<void>((resolve) => hlsServer.listen(0, "127.0.0.1", resolve));
+    const hlsAddress = hlsServer.address();
+    if (!hlsAddress || typeof hlsAddress === "string") throw new Error("Failed to bind HLS server");
     let running: Promise<unknown> | undefined;
     try {
       await prisma.config.createMany({
@@ -81,7 +89,7 @@ const timer = setInterval(() => {
           id: `hls-${i}`,
           title: `Synthetic.HLS.${i}`,
           category: "movies",
-          url: `http://127.0.0.1:1/${i}.m3u8`,
+          url: `http://127.0.0.1:${hlsAddress.port}/${i}.m3u8`,
         })),
       });
       running = manager.startDownloadProcessing().catch((error: unknown) => error);
@@ -107,6 +115,8 @@ const timer = setInterval(() => {
     } finally {
       await manager.shutdownDownloadProcessing();
       await running;
+      hlsServer.closeAllConnections();
+      await new Promise<void>((resolve) => hlsServer.close(() => resolve()));
       getDownloadWorkerState().shuttingDown = false;
       getDownloadWorkerState().drainRequested = false;
       if (pg) {

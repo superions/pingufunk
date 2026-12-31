@@ -48,10 +48,36 @@ export function createSqliteAdapter(url, options = {}) {
     typeof options.timeout === "number" && Number.isFinite(options.timeout) && options.timeout > 0
       ? options.timeout
       : DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
-  return new PrismaBetterSqlite3({
+  const factory = new PrismaBetterSqlite3({
     url: normalizedUrl,
     timeout,
   });
+  const baseConnect = factory.connect.bind(factory);
+  factory.connect = async () => {
+    const adapter = await baseConnect();
+    // Apply per-connection integrity and performance PRAGMAs once on connection open.
+    // WAL/synchronous run only when writes are enabled and degrade cleanly on read-only DBs.
+    const explicitReadonly = options.readonly === true;
+    const skipWal = explicitReadonly || process.env.PINGUFUNK_WRITES_ENABLED === "0";
+    try {
+      await adapter.executeScript(
+        `PRAGMA foreign_keys = ON;\nPRAGMA busy_timeout = ${Math.trunc(timeout)};\nPRAGMA temp_store = MEMORY;\nPRAGMA cache_size = -16000;`
+      );
+      if (explicitReadonly) {
+        await adapter.executeScript("PRAGMA query_only = ON;");
+      } else if (!skipWal) {
+        try {
+          await adapter.executeScript("PRAGMA journal_mode = WAL;\nPRAGMA synchronous = NORMAL;");
+        } catch {
+          // Degrade cleanly on read-only SQLite files/mounts without failing read queries.
+        }
+      }
+    } catch {
+      // Never block connection creation if an optional PRAGMA fails on a restricted handle.
+    }
+    return adapter;
+  };
+  return factory;
 }
 
 /**
@@ -81,7 +107,7 @@ export function createPostgresqlClient(options = {}) {
 /**
  * Create a Prisma 7 SQLite client backed by `@prisma/adapter-better-sqlite3`.
  *
- * @param {{ url?: string; timeout?: number }} [options]
+ * @param {{ url?: string; timeout?: number; readonly?: boolean }} [options]
  * @returns {SqliteClient}
  */
 export function createSqliteClient(options = {}) {
@@ -98,14 +124,17 @@ export function createSqliteClient(options = {}) {
     }
     url = config.url;
   }
-  const adapter = createSqliteAdapter(url, { timeout: options.timeout });
+  const adapter = createSqliteAdapter(url, {
+    timeout: options.timeout,
+    readonly: options.readonly,
+  });
   return new SqliteClient({ adapter, log: [] });
 }
 
 /**
  * Create a Prisma 7 client for the currently configured provider (SQLite or PostgreSQL).
  *
- * @param {{ env?: NodeJS.ProcessEnv; timeout?: number }} [options]
+ * @param {{ env?: NodeJS.ProcessEnv; timeout?: number; readonly?: boolean }} [options]
  */
 export function createDatabaseClient(options = {}) {
   let config;
@@ -117,7 +146,11 @@ export function createDatabaseClient(options = {}) {
   const client =
     config.provider === "postgresql"
       ? createPostgresqlClient({ url: config.url })
-      : createSqliteClient({ url: config.url, timeout: options.timeout });
+      : createSqliteClient({
+          url: config.url,
+          timeout: options.timeout,
+          readonly: options.readonly,
+        });
   return { provider: config.provider, config, client };
 }
 
