@@ -1,4 +1,6 @@
 # PostgreSQL 18 override for docker-compose.yml (requires Docker Compose >= 2.24.4 for `!reset`):
+# Inherits hardened security defaults (`read_only: true`, `tmpfs`, `cap_drop`, `no-new-privileges`)
+# from docker-compose.yml; `./prisma/data` is unused when PostgreSQL is selected.
 # 1. Initialize the target schema first via the one-shot `migrator` target (or set PINGUFUNK_AUTO_MIGRATE=1).
 # 2. Start in read-only maintenance mode (PINGUFUNK_WRITES_ENABLED defaults to "0") to verify readiness.
 # 3. Export PINGUFUNK_WRITES_ENABLED=1 (or set in .env) only after verification succeeds.

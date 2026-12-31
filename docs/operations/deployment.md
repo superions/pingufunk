@@ -13,10 +13,12 @@ Pingufunk veröffentlicht mehrstufig gebaute OCI-Images unter `ghcr.io/superions
 | `ghcr.io/superions/pingufunk:sha-<commit>`          | Eindeutiger Commit-Tag  | Reproduzierbare Rollouts                                    |
 | `ghcr.io/superions/pingufunk:sha-<commit>@sha256:…` | Unveränderlicher Digest | Produktionsbetrieb mit nachvollziehbarem Rollback-Zeitpunkt |
 
-- Das Produktions-Image (`runner`) enthält ausschließlich die Next.js-16.5-Standalone-Ausgabe,
-  die Rust-freien Prisma-7-Clients, FFmpeg/FFprobe, ein SHA-256-verifiziertes
-  `yt-dlp`-Binary (`/app/ytdlp/yt-dlp`) und die geprüften Container-Skripte
-  — weder `npm`, `yarn`, `corepack` noch Entwicklungs-Tooling.
+- Das Produktions-Image (`runner`) baut auf Multi-Arch-OCI-Index-Digests
+  (`node:26-alpine3.25@sha256:…` / `alpine:3.25@sha256:…`) auf und enthält
+  ausschließlich die Next.js-16.5-Standalone-Ausgabe, die Rust-freien
+  Prisma-7-Clients, FFmpeg/FFprobe, ein SHA-256-verifiziertes `yt-dlp`-Binary
+  (`/app/ytdlp/yt-dlp`) und die geprüften Container-Skripte — weder `npm`,
+  `yarn`, `corepack`, `tar`, `shadow` noch setuid/setgid-Binaries.
   GHCR veröffentlicht ausschließlich das `runner`-Image; das One-Shot-Target
   `migrator` wird bei Bedarf lokal aus dem Dockerfile gebaut (siehe Abschnitt 4).
 - **Einzel-Instanz-Vertrag:** Pingufunk ist auf **genau eine schreibende Instanz**
@@ -111,25 +113,45 @@ docker run --rm \
   pingufunk-migrator
 ```
 
-## 5. `PUID`/`PGID` & nicht-destruktive Volume-Berechtigungen
+## 5. Container-Härtung (`read_only: true`), `PUID`/`PGID` & Volume-Berechtigungen
 
-`entrypoint.sh` legt im Container zur Laufzeit Benutzer und Gruppe mit den
-gesetzten `PUID`/`PGID` an (Container-Standard `1001`, Compose-Vorlage `1000`
-passend zu LinuxServer-Arr-Images):
+`entrypoint.sh` beschreibt **weder `/etc/passwd` noch `/etc/group`** und ist
+vollständig mit einem schreibgeschützten Root-Dateisystem (`read_only: true`)
+kompatibel:
 
-1. `DATABASE_URL_FILE` wird **vor** dem Privilegienwechsel aufgelöst, sodass
-   dessen Secret-Datei nur für `root` lesbar sein muss (`0400`/`0600`). Alle
-   weiteren Laufzeit-Secret-Dateien (`PINGUFUNK_*_FILE`, z. B. API-Keys,
-   UI-Passwort, Webhook-URL) werden hingegen vom laufenden Node-Prozess unter
-   `PUID:PGID` gelesen und müssen daher für diese UID/GID lesbar sein (`0400`
-   mit Eigentümer `PUID:PGID` oder `0440` mit Gruppe `PGID`).
-2. Beim Anlegen fehlender Download-Verzeichnisse setzt
-   `scripts/download-directories.mjs` Eigentümerrechte **ausschließlich** für
-   neu erstellte Verzeichnisse. Bestehende Medien, angrenzende Mounts und
-   Host-Berechtigungen werden niemals rekursiv überschrieben.
-3. Im Schreibmodus prüft der Container vor dem Start, ob der Ausführungsbenutzer
-   in die Download-Verzeichnisse schreiben darf.
-4. `docker-compose.yml` setzt `stop_grace_period: 20s`, passend zum
+1. **Zwei Ausführungsmodi:**
+   - **Standard (`PUID`/`PGID`, Standard `1001`, Compose `1000`):** Beim Start
+     als `root` löst `entrypoint.sh` zunächst `DATABASE_URL_FILE` auf (sodass
+     dessen Secret-Datei `0400 root:root` bleiben kann), legt fehlende
+     Download-Unterordner an und wechselt per numerischem `su-exec "$PUID:$PGID"`
+     ohne Rootfs-Änderung in den Zielbenutzer. Dafür genügen in
+     `docker-compose.yml` `cap_drop: [ALL]` + minimalem
+     `cap_add: [SETUID, SETGID, CHOWN, DAC_OVERRIDE]`.
+   - **Direkter Non-Root-Start (`user: "1000:1000"` / `--user`):** Startet der
+     Container direkt als Non-Root-UID/GID, überspringt `entrypoint.sh`
+     `su-exec` vollständig und führt Node direkt aus — `cap_add` kann in diesem
+     Modus komplett entfallen (`cap_drop: [ALL]`). Alle gemounteten
+     Secret-Dateien inkl. `DATABASE_URL_FILE` müssen dann für diese UID/GID
+     lesbar sein (`0400`/`0440`).
+2. **`read_only: true` & `/tmp`-`tmpfs`:** `Dockerfile` und `entrypoint.sh`
+   exportieren explizit `HOME=/tmp` und `TMPDIR=/tmp`, damit `yt-dlp`
+   (benötigt `exec` auf `/tmp`), Online-SQLite-Backups und FFmpeg-Hilfsdateien
+   ausschließlich im flüchtigen `tmpfs` (`/tmp:exec,nosuid,nodev,size=256m`)
+   arbeiten. `docker-compose.yml` aktiviert zusätzlich
+   `security_opt: [no-new-privileges:true]`, `pids_limit: 256` und
+   `mem_limit: 2g`. Hinter einem lokalen Reverse Proxy sollte die Portfreigabe
+   auf `"127.0.0.1:6767:6767"` begrenzt werden.
+3. **Weitere Laufzeit-Secrets:** Alle weiteren `PINGUFUNK_*_FILE`-Secret-Dateien
+   (z. B. API-Keys, UI-Passwort, Forward-Auth-Secret, Webhook-URL) werden vom
+   laufenden Node-Prozess unter `PUID:PGID` gelesen (`0400` mit Eigentümer
+   `PUID:PGID` oder `0440` mit Gruppe `PGID`).
+4. **Nicht-destruktive Volume-Berechtigungen:** Beim Anlegen fehlender
+   Download-Verzeichnisse setzt `scripts/download-directories.mjs`
+   Eigentümerrechte **ausschließlich** für neu erstellte Verzeichnisse.
+   Bestehende Medien, angrenzende Mounts und Host-Berechtigungen werden niemals
+   rekursiv überschrieben. Im Schreibmodus prüft der Container vor dem Start,
+   ob der Ausführungsbenutzer schreiben darf.
+5. `docker-compose.yml` setzt `stop_grace_period: 20s`, passend zum
    15-Sekunden-`SIGTERM`-Drain-Fenster in `entrypoint.sh`, sodass laufende
    Worker-Leases, Downloads und Syncs geordnet beendet werden.
 

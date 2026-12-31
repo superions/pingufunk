@@ -967,7 +967,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R8 — Container-Härtung, CI/Releases & Browser-E2E
 
-- [ ] **R8.1 — Container-Sicherheit, `read_only: true`-Kompatibilität & Compose-Härtung**
+- [x] **R8.1 — Container-Sicherheit, `read_only: true`-Kompatibilität & Compose-Härtung**
   - **Abhängigkeit:** `R1.4b`.
   - **Zielowner & Dateien/Symbole:**
     - `Dockerfile`, `entrypoint.sh`, `docker-compose.yml`, `docker-compose.postgresql.yml`,

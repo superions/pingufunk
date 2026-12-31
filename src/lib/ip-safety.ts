@@ -157,7 +157,7 @@ export function isPrivateOrLoopbackHostname(rawHostname: string): boolean {
  * Match the exact `--network none` container media-QA harness (`scripts/media-container-provider.mjs`)
  * so disposable QA smoke containers can serve `/pingufunk-media-qa/*` without opening production.
  */
-function isMediaQaContainerHarness(): boolean {
+export function isMediaQaContainerHarness(): boolean {
   const owner = process.env.PINGUFUNK_MEDIA_QA_OWNER;
   if (!/^\d+-\d+$/.test(owner ?? "")) return false;
   const rawDb = process.env.DATABASE_URL ?? "";

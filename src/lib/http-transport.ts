@@ -11,6 +11,7 @@ import {
   BlockedTargetError,
   getHostLookupImplementationForTests,
   isLoopbackTestHttpUrl,
+  isMediaQaContainerHarness,
   normalizeTargetHostname,
   validateResolvedAddresses,
   type HostLookupFn,
@@ -397,7 +398,7 @@ function isMockedFetchImpl(
   explicitFetchImpl?: typeof globalThis.fetch
 ): boolean {
   if (explicitFetchImpl && !isNativeNodeFetch(explicitFetchImpl)) return true;
-  if (!isVitestRuntime()) return false;
+  if (!isVitestRuntime() && !isMediaQaContainerHarness()) return false;
   return !isNativeNodeFetch(fetchFn);
 }
 

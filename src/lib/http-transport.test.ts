@@ -263,4 +263,43 @@ describe("Pinned Undici HTTP transport & SSRF guards (R1.1)", () => {
       )
     ).rejects.toThrow(ProxyConfigurationError);
   });
+
+  it("allows preloaded --network none media-QA fetch harness without OS DNS while preserving SSRF checks (R8.1)", async () => {
+    const prevVitest = process.env.VITEST;
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevOwner = process.env.PINGUFUNK_MEDIA_QA_OWNER;
+    const prevDb = process.env.DATABASE_URL;
+    const prevFetch = globalThis.fetch;
+
+    const harnessFetch = vi.fn(async () => new Response("synthetic-ok", { status: 200 }));
+    try {
+      delete process.env.VITEST;
+      (process.env as Record<string, string | undefined>).NODE_ENV = "production";
+      process.env.PINGUFUNK_MEDIA_QA_OWNER = "123-456";
+      process.env.DATABASE_URL = "file:/qa/database.sqlite";
+      globalThis.fetch = harnessFetch as unknown as typeof fetch;
+
+      const res = await safeFetch("https://mediathekviewweb.de/api/query", { method: "POST" });
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe("synthetic-ok");
+      expect(harnessFetch).toHaveBeenCalledTimes(1);
+
+      // Static SSRF validation still blocks private/metadata targets even inside the harness.
+      await expect(safeFetch("http://169.254.169.254/latest/meta-data/")).rejects.toThrow(
+        BlockedTargetError
+      );
+      expect(harnessFetch).toHaveBeenCalledTimes(1);
+    } finally {
+      globalThis.fetch = prevFetch;
+      if (prevVitest === undefined) delete process.env.VITEST;
+      else process.env.VITEST = prevVitest;
+      if (prevNodeEnv === undefined)
+        delete (process.env as Record<string, string | undefined>).NODE_ENV;
+      else (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+      if (prevOwner === undefined) delete process.env.PINGUFUNK_MEDIA_QA_OWNER;
+      else process.env.PINGUFUNK_MEDIA_QA_OWNER = prevOwner;
+      if (prevDb === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = prevDb;
+    }
+  });
 });

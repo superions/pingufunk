@@ -1,9 +1,11 @@
 # Keep Node runtime and media-tools builder pinned to the same Alpine minor
-# release so the compiled ffmpeg APK links against an identical musl/OpenSSL ABI.
-ARG ALPINE_VERSION=3.25
+# release via multi-arch OCI index digests so the compiled ffmpeg APK links
+# against an identical musl/OpenSSL ABI across linux/amd64 and linux/arm64.
+ARG NODE_BASE_IMAGE=node:26-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+ARG ALPINE_BASE_IMAGE=alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 # Stage 1: Dependencies
-FROM node:26-alpine${ALPINE_VERSION} AS deps
+FROM ${NODE_BASE_IMAGE} AS deps
 WORKDIR /app
 
 # Install dependencies needed for native modules
@@ -20,7 +22,7 @@ RUN --mount=type=cache,id=pingufunk-yarn-cache,target=/usr/local/share/.cache/ya
 
 # Build only the media CLI's required external libraries. Keep an actual APK
 # receipt for vulnerability/package coverage; the build key never leaves here.
-FROM alpine:${ALPINE_VERSION} AS media-tools
+FROM ${ALPINE_BASE_IMAGE} AS media-tools
 RUN apk add --no-cache alpine-sdk openssl-dev x264-dev dav1d-dev zlib-dev nasm
 COPY docker/media-tools/APKBUILD /build/media-tools/APKBUILD
 WORKDIR /build/media-tools
@@ -67,7 +69,7 @@ RUN mkdir -p /app/standalone-out && \
     ls -la /app/standalone-out/
 
 # Stage 3: Runner
-FROM node:26-alpine${ALPINE_VERSION} AS runner
+FROM ${NODE_BASE_IMAGE} AS runner
 WORKDIR /app
 
 # Installation belongs to the build stages; the server never invokes package managers.
@@ -75,17 +77,17 @@ WORKDIR /app
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack
 
-# Install the build-owned media package and runtime user management.
-# Note: yt-dlp standalone binary includes bundled Python, no separate install needed
+# Install the build-owned media package and minimal runtime tools.
+# Deliberately excludes `shadow` (setuid binaries) and `tar`; entrypoint drops
+# privileges via numeric `su-exec "$PUID:$PGID"` without writing `/etc/passwd`.
+# Note: yt-dlp standalone binary includes bundled Python, no separate install needed.
 COPY --from=media-tools /ffmpeg.apk /tmp/ffmpeg.apk
 COPY --from=media-tools /media-package-keys /tmp/media-package-keys
 RUN cp /etc/apk/keys/* /tmp/media-package-keys/ \
     && apk add --no-cache --keys-dir /tmp/media-package-keys \
-    tar \
     xz \
     curl \
     su-exec \
-    shadow \
     /tmp/ffmpeg.apk \
     && rm /tmp/ffmpeg.apk \
     && rm -r /tmp/media-package-keys \
@@ -108,6 +110,8 @@ RUN case "$(apk --print-arch)" in \
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
+ENV HOME=/tmp
+ENV TMPDIR=/tmp
 
 # Create non-root user
 RUN addgroup --system --gid 1001 nodejs
