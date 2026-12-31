@@ -91,32 +91,32 @@ describe("ui-search (parseUiSearchParams & executeUiSearch)", () => {
     expect(parseUiSearchParams(new URLSearchParams("q=a"))).toEqual({
       ok: false,
       status: 200,
-      error: "Query too short",
+      error: "Suchbegriff zu kurz (mindestens 2 Zeichen).",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&limit=101"))).toEqual({
       ok: false,
       status: 400,
-      error: "Invalid search parameters",
+      error: "Ungültige Suchparameter.",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&q=second"))).toEqual({
       ok: false,
       status: 400,
-      error: "Invalid search parameters",
+      error: "Ungültige Suchparameter.",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&type=music"))).toEqual({
       ok: false,
       status: 400,
-      error: "Invalid search parameters",
+      error: "Ungültige Suchparameter.",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&provider=netflix"))).toEqual({
       ok: false,
       status: 400,
-      error: "Invalid search parameters",
+      error: "Ungültige Suchparameter.",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort\x00bad"))).toEqual({
       ok: false,
       status: 400,
-      error: "Invalid search parameters",
+      error: "Ungültige Suchparameter.",
     });
 
     const parsed = parseUiSearchParams(
@@ -255,7 +255,7 @@ describe("ui-search (parseUiSearchParams & executeUiSearch)", () => {
       providerId: "mediathek",
     });
     expect(partialRes.body.errors).toEqual([
-      { providerId: "srf", error: "Provider search failed" },
+      { providerId: "srf", error: "Anbieter-Suche fehlgeschlagen." },
     ]);
 
     // Unfiltered search returns both ARD and ZDF and omits expired availableUntil on ZDF item.
@@ -303,6 +303,6 @@ describe("ui-search (parseUiSearchParams & executeUiSearch)", () => {
       fakeBuildNzb
     );
     expect(failedRes.status).toBe(502);
-    expect(failedRes.body.error).toBe("Provider search failed");
+    expect(failedRes.body.error).toBe("Anbieter-Suche fehlgeschlagen.");
   });
 });

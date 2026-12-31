@@ -3,7 +3,7 @@ import { withApiHandler } from "@/lib/api-handler";
 import { getInventorySyncStatus, syncArrInventory } from "@/inventory/sync";
 
 export const GET = withApiHandler(
-  { scope: "Inventory", errorMessage: "Inventory status unavailable" },
+  { scope: "Inventory", errorMessage: "Bestandsstatus derzeit nicht verfügbar." },
   async () => NextResponse.json(await getInventorySyncStatus())
 );
 
@@ -12,8 +12,7 @@ export const POST = withApiHandler(
     scope: "Inventory",
     csrf: true,
     requireWrites: true,
-    maintenanceMessage: "Maintenance: writes disabled",
-    errorMessage: "Inventory sync failed",
+    errorMessage: "Bestands-Synchronisation fehlgeschlagen.",
   },
   async () => NextResponse.json(await syncArrInventory())
 );

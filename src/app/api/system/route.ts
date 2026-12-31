@@ -15,7 +15,7 @@ function sanitizedPublicUrl(): string | null {
 
 // GET /api/system - Get system information
 export const GET = withApiHandler(
-  { scope: "System", errorMessage: "System information temporarily unavailable" },
+  { scope: "System", errorMessage: "Systeminformationen derzeit nicht verfügbar." },
   async () => {
     const toolsPromise = boundedRuntimeRead(getToolCapabilities()).catch(
       unavailableToolCapabilities

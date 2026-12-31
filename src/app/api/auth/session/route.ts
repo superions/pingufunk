@@ -18,7 +18,7 @@ export const GET = withApiHandler({ scope: "Auth" }, async ({ request }) => {
         enabled: true,
         authenticated: false,
         status: "invalid",
-        error: "Web UI authentication is misconfigured",
+        error: "Web-UI-Authentifizierung ist fehlkonfiguriert.",
       },
       { status: 503 }
     );
@@ -63,7 +63,7 @@ export const GET = withApiHandler({ scope: "Auth" }, async ({ request }) => {
         enabled: true,
         authenticated: false,
         status: "invalid",
-        error: "Web UI session verification is temporarily unavailable",
+        error: "Sitzungsprüfung derzeit nicht verfügbar.",
       },
       { status: 503 }
     );

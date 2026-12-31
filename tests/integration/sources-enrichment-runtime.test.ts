@@ -867,7 +867,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       expect(storedOrfGeo?.sourceModule).toBe("orf");
       expect(storedOrfGeo?.status).toBe("unavailable");
 
-      // 7. E1.2/F1.3: GET /api/providers reports all 7 source modules including native orf
+      // 7. E1.2/F1.3/R5.3a: GET /api/providers reports all 9 source modules including kika & phoenix
       const { GET: getProviders } = await import("../../src/app/api/providers/route");
       const providersRes = await getProviders();
       expect(providersRes.status).toBe(200);
@@ -881,6 +881,8 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         "arte",
         "srf",
         "orf",
+        "kika",
+        "phoenix",
         "youtube",
         "generic",
       ]);
@@ -1072,6 +1074,8 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         "arte",
         "srf",
         "orf",
+        "kika",
+        "phoenix",
         "youtube",
         "generic",
       ]);

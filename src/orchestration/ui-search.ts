@@ -50,7 +50,9 @@ export function parseUiSearchParams(params: URLSearchParams): ParsedUiSearchPara
   const rawChannel = params.get("channel");
   const channelFilter = rawChannel?.trim() ?? "";
 
-  if (!q || q.length < 2) return { ok: false, status: 200, error: "Query too short" };
+  if (!q || q.length < 2) {
+    return { ok: false, status: 200, error: "Suchbegriff zu kurz (mindestens 2 Zeichen)." };
+  }
   if (
     q.length > MAX_QUERY_LENGTH ||
     /[\x00-\x1f\x7f]/.test(params.get("q") ?? "") ||
@@ -66,7 +68,7 @@ export function parseUiSearchParams(params: URLSearchParams): ParsedUiSearchPara
     (provider !== null && !PROVIDERS.includes(provider as SearchProviderId)) ||
     (rawProviders !== null && rawProviders !== "true" && rawProviders !== "false")
   ) {
-    return { ok: false, status: 400, error: "Invalid search parameters" };
+    return { ok: false, status: 400, error: "Ungültige Suchparameter." };
   }
 
   return {
@@ -244,7 +246,7 @@ export async function executeUiSearch(
     );
     const errors = window.coverage.sources
       .filter((s) => s.state === "failed")
-      .map(({ providerId }) => ({ providerId, error: "Provider search failed" }));
+      .map(({ providerId }) => ({ providerId, error: "Anbieter-Suche fehlgeschlagen." }));
     const allFailed =
       errors.length > 0 && window.coverage.sources.every((s) => s.state !== "complete");
     const providerCounts = params.providerForm
@@ -264,7 +266,7 @@ export async function executeUiSearch(
         coverage,
         ...(providerCounts ? { providerCounts } : {}),
         ...(errors.length ? { errors } : {}),
-        ...(allFailed ? { error: "Provider search failed" } : {}),
+        ...(allFailed ? { error: "Anbieter-Suche fehlgeschlagen." } : {}),
       },
     };
   });

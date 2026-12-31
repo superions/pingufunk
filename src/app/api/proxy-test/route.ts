@@ -16,15 +16,18 @@ async function parseOptionalProxyScope(
   try {
     parsed = JSON.parse(rawBody);
   } catch {
-    return { ok: false, error: "Invalid JSON body" };
+    return { ok: false, error: "Ungültiger JSON-Body." };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, error: "Invalid JSON body" };
+    return { ok: false, error: "Ungültiger JSON-Body." };
   }
   const scopeRaw = (parsed as Record<string, unknown>).scope;
   if (scopeRaw === undefined) return { ok: true };
   if (typeof scopeRaw !== "string" || !ALLOWED_PROXY_TEST_SCOPES.has(scopeRaw as ProxyScope)) {
-    return { ok: false, error: "Invalid proxy scope (expected default, orf, srf, or youtube)" };
+    return {
+      ok: false,
+      error: "Ungültiger Proxy-Bereich (erwartet default, orf, srf oder youtube).",
+    };
   }
   return { ok: true, scope: scopeRaw as ProxyScope };
 }
@@ -41,7 +44,7 @@ export const POST = withApiHandler({ scope: "ProxyTest", csrf: true }, async ({ 
     if (!ytdlpResult.success) {
       return NextResponse.json({
         success: false,
-        error: `yt-dlp not available: ${ytdlpResult.error}`,
+        error: `yt-dlp nicht verfügbar: ${ytdlpResult.error}`,
       });
     }
     const proxyResult = await testProxy(undefined, {
@@ -61,11 +64,14 @@ export const POST = withApiHandler({ scope: "ProxyTest", csrf: true }, async ({ 
       return NextResponse.json({
         success: false,
         ...(parsedScope.scope ? { scope: parsedScope.scope } : {}),
-        error: "Proxy secret configuration is invalid",
+        error: "Proxy-Secret-Konfiguration ist ungültig.",
       });
     }
     logger.error("ProxyTest", "Proxy test failed", describeError(error));
-    return NextResponse.json({ success: false, error: "Proxy test failed" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: "Proxy-Test fehlgeschlagen." },
+      { status: 500 }
+    );
   }
 });
 
@@ -76,6 +82,9 @@ export const GET = withApiHandler({ scope: "ProxyTest" }, async () => {
     return NextResponse.json(result);
   } catch (error) {
     logger.error("ProxyTest", "yt-dlp test failed", describeError(error));
-    return NextResponse.json({ success: false, error: "yt-dlp test failed" }, { status: 500 });
+    return NextResponse.json(
+      { success: false, error: "yt-dlp-Prüfung fehlgeschlagen." },
+      { status: 500 }
+    );
   }
 });

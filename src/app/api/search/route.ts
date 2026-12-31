@@ -26,7 +26,7 @@ export const GET = withApiHandler({ scope: "Search" }, async ({ request }) => {
       recordDecision("request", "request_failed", "unavailable");
       return {
         status: 503,
-        body: { results: [], error: "Search temporarily unavailable" },
+        body: { results: [], error: "Suche derzeit nicht verfügbar." },
       };
     }
   });

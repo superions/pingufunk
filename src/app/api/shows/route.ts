@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 
 // GET /api/shows - Fetch all cached shows
 export const GET = withApiHandler(
-  { scope: "Shows", errorMessage: "Failed to fetch shows" },
+  { scope: "Shows", errorMessage: "Gespeicherte Serien konnten nicht geladen werden." },
   async () => {
     const shows = await prisma.tvdbSeries.findMany({
       orderBy: { name: "asc" },

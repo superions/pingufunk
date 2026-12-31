@@ -787,7 +787,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale UI-Tests (`src/components/shared/status-badge.test.tsx`, `src/app/login/page.test.tsx`, `src/hooks/use-live-events.test.tsx`, neue Specs für Theme-Toggle, `LiveEventsProvider`, Toast & Sidebar-A11y) + Desktop-Visual-QA (Light + Dark Mode, 1024 px & 1440 px, 0 Console-/CSP-Errors).
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ui.unit --strict`, `./scripts/pf build`.
 
-- [ ] **R6.1b — Einheitliche deutsche UI-API-Fehlermeldungen (ohne Protokoll-Drift)**
+- [x] **R6.1b — Einheitliche deutsche UI-API-Fehlermeldungen (ohne Protokoll-Drift)**
   - **Abhängigkeit:** `R1.4a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/api/{proxy-test,search,cache,inventory/sync,downloads/[id]/diagnostics,auth/session,system,providers}/route.ts`,

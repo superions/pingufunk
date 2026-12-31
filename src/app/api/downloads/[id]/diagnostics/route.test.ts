@@ -81,7 +81,7 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
     );
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ error: "Job unavailable" });
+    expect(await res.json()).toEqual({ error: "Auftrag nicht gefunden." });
   });
 
   it("verifies real on-disk completed files against jobDiagnosisSchema and detects size tamper, symlinks, traversal, and missing files", async () => {
@@ -255,7 +255,7 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
     expect(errRes.status).toBe(503);
     expect(errRes.headers.get("cache-control")).toBe("no-store");
     const errBody = (await errRes.json()) as { error: string };
-    expect(errBody).toEqual({ error: "Diagnosis unavailable" });
+    expect(errBody).toEqual({ error: "Diagnose derzeit nicht verfügbar." });
     expect(errBody.error).not.toContain("xyz");
 
     // 3. Coalescing cap: 8 concurrent distinct jobs saturate capacity; 9th returns 503

@@ -1741,6 +1741,8 @@ for (const provider of backends) {
         "arte",
         "srf",
         "orf",
+        "kika",
+        "phoenix",
         "youtube",
         "generic",
       ]);

@@ -35,7 +35,7 @@ describe("/api/proxy-test route", () => {
     const errRes = await GET(new NextRequest("http://localhost:3000/api/proxy-test"));
     expect(errRes.status).toBe(500);
     const errBody = (await errRes.json()) as { success: boolean; error: string };
-    expect(errBody).toEqual({ success: false, error: "yt-dlp test failed" });
+    expect(errBody).toEqual({ success: false, error: "yt-dlp-Prüfung fehlgeschlagen." });
     expect(errBody.error).not.toContain("leak123");
   });
 
@@ -76,7 +76,7 @@ describe("/api/proxy-test route", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       success: false,
-      error: "yt-dlp not available: binary missing",
+      error: "yt-dlp nicht verfügbar: binary missing",
     });
     expect(testProxyMock).not.toHaveBeenCalled();
   });
@@ -90,7 +90,7 @@ describe("/api/proxy-test route", () => {
     );
     expect(res.status).toBe(500);
     const body = (await res.json()) as { success: boolean; error: string };
-    expect(body).toEqual({ success: false, error: "Proxy test failed" });
+    expect(body).toEqual({ success: false, error: "Proxy-Test fehlgeschlagen." });
     expect(body.error).not.toContain("pass");
   });
 

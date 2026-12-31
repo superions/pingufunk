@@ -35,7 +35,7 @@ describe("/api/inventory/sync route", () => {
     const errRes = await GET(new NextRequest("http://localhost:3000/api/inventory/sync"));
     expect(errRes.status).toBe(500);
     const errBody = (await errRes.json()) as { error: string };
-    expect(errBody.error).toBe("Inventory status unavailable");
+    expect(errBody.error).toBe("Bestandsstatus derzeit nicht verfügbar.");
     expect(errBody.error).not.toContain("arrsecret");
   });
 
@@ -73,7 +73,7 @@ describe("/api/inventory/sync route", () => {
     );
     expect(errRes.status).toBe(500);
     const body = (await errRes.json()) as { error: string };
-    expect(body.error).toBe("Inventory sync failed");
+    expect(body.error).toBe("Bestands-Synchronisation fehlgeschlagen.");
     expect(body.error).not.toContain("secret-sonarr-key");
   });
 });
