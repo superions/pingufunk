@@ -128,6 +128,9 @@ for (const provider of backends)
     vi.stubEnv("DATABASE_URL_FILE", undefined);
     vi.stubEnv("DATABASE_PROVIDER", provider);
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("PINGUFUNK_WORKER_LEASE_TTL_MS", "2000");
+    vi.stubEnv("PINGUFUNK_WORKER_LEASE_MARGIN_MS", "400");
+    vi.stubEnv("PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS", "200");
     vi.resetModules();
     expect(
       spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
@@ -142,9 +145,9 @@ for (const provider of backends)
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       NODE_ENV: "test",
-      PINGUFUNK_WORKER_LEASE_TTL_MS: "1000",
-      PINGUFUNK_WORKER_LEASE_MARGIN_MS: "200",
-      PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS: "200",
+      PINGUFUNK_WORKER_LEASE_TTL_MS: "2500",
+      PINGUFUNK_WORKER_LEASE_MARGIN_MS: "500",
+      PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS: "300",
       DOWNLOAD_TEMP_PATH: path.join(root, "incomplete"),
     };
     delete env.DATABASE_URL_FILE;
@@ -344,6 +347,9 @@ for (const provider of backends)
     vi.stubEnv("DATABASE_URL_FILE", undefined);
     vi.stubEnv("DATABASE_PROVIDER", provider);
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("PINGUFUNK_WORKER_LEASE_TTL_MS", "2000");
+    vi.stubEnv("PINGUFUNK_WORKER_LEASE_MARGIN_MS", "400");
+    vi.stubEnv("PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS", "200");
     vi.resetModules();
     expect(
       spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
@@ -367,12 +373,46 @@ for (const provider of backends)
       lease = await acquireWorkerLease();
       expect(lease).not.toBeNull();
 
-      // 1. Transient DB error inside writeProgress rejects without losing ownership or aborting transfer.
+      // 1. Transient DB error inside writeProgress and mutate rejects without losing ownership or aborting transfer.
       await expect(
         lease!.writeProgress(async () => {
           throw new Error("Simulated transient pool timeout");
         })
       ).rejects.toThrow("Simulated transient pool timeout");
+      expect(lease!.ownershipLost).toBe(false);
+      expect(lease!.signal.aborted).toBe(false);
+
+      await expect(
+        lease!.mutate(async () => {
+          throw new Error("Simulated transient job-row mutation error");
+        })
+      ).rejects.toThrow("Simulated transient job-row mutation error");
+      expect(lease!.ownershipLost).toBe(false);
+      expect(lease!.signal.aborted).toBe(false);
+
+      // 1b. Single transient heartbeat DB error does not revoke ownership; next tick renews lease.
+      const beforeHbValue = (
+        await prisma.config.findUniqueOrThrow({
+          where: { key: WORKER_LEASE_KEY },
+        })
+      ).value;
+      const queryRawSpy = vi
+        .spyOn(prisma, "$queryRaw")
+        .mockRejectedValueOnce(new Error("Simulated transient heartbeat timeout"));
+      try {
+        await vi.waitFor(
+          async () => {
+            expect(queryRawSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+            const currentVal = (
+              await prisma.config.findUniqueOrThrow({ where: { key: WORKER_LEASE_KEY } })
+            ).value;
+            expect(currentVal).not.toBe(beforeHbValue);
+          },
+          { timeout: 1500, interval: 40 }
+        );
+      } finally {
+        queryRawSpy.mockRestore();
+      }
       expect(lease!.ownershipLost).toBe(false);
       expect(lease!.signal.aborted).toBe(false);
 
@@ -427,6 +467,41 @@ for (const provider of backends)
       await expect(lease!.writeProgress(async (tx) => tx.download.count())).rejects.toThrow(
         "Worker ownership unavailable"
       );
+      expect(lease!.ownershipLost).toBe(true);
+      expect(lease!.signal.aborted).toBe(true);
+
+      // 4. MaintenanceModeError revokes lease immediately in mutate() without waiting for heartbeat.
+      await prisma.config.update({
+        where: { key: WORKER_LEASE_KEY },
+        data: { value: JSON.stringify({ version: 1, owner: "", fence: "99", expiresAt: 0 }) },
+      });
+      lease = await acquireWorkerLease();
+      expect(lease).not.toBeNull();
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+      await expect(lease!.mutate(async (tx) => tx.download.count())).rejects.toThrow(
+        "writes are disabled"
+      );
+      expect(lease!.ownershipLost).toBe(true);
+      expect(lease!.signal.aborted).toBe(true);
+      vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
+      // 5. Pre-CAS DB outage inside mutate() fails closed and aborts lease signal immediately.
+      await prisma.config.update({
+        where: { key: WORKER_LEASE_KEY },
+        data: { value: JSON.stringify({ version: 1, owner: "", fence: "100", expiresAt: 0 }) },
+      });
+      lease = await acquireWorkerLease();
+      expect(lease).not.toBeNull();
+      const txSpy = vi
+        .spyOn(prisma, "$transaction")
+        .mockRejectedValueOnce(new Error("Simulated DB unreachable before CAS"));
+      try {
+        await expect(lease!.mutate(async (tx) => tx.download.count())).rejects.toThrow(
+          "Simulated DB unreachable before CAS"
+        );
+      } finally {
+        txSpy.mockRestore();
+      }
       expect(lease!.ownershipLost).toBe(true);
       expect(lease!.signal.aborted).toBe(true);
     } finally {

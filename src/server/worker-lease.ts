@@ -178,7 +178,13 @@ export class WorkerLease {
         this.record = next;
         this.value = value;
         this.armWatchdog(performance.now() - started);
-      }).catch(() => this.lose());
+      }).catch((error) => {
+        // Only definitive ownership or write-gate loss revokes immediately; transient DB
+        // hiccups let the next heartbeat retry while the monotonic watchdog enforces expiry.
+        if (error instanceof WorkerOwnershipError || error instanceof MaintenanceModeError) {
+          this.lose();
+        }
+      });
     }, HEARTBEAT_MS);
     this.heartbeat.unref();
   }
@@ -229,20 +235,35 @@ export class WorkerLease {
   /** Hold the lease-row lock through the job write, fencing late old owners. */
   async mutate<T>(operation: (tx: Transaction) => Promise<T>): Promise<T> {
     return this.serial(async () => {
-      this.check();
+      let casVerified = false;
+      let operationCompleted = false;
       try {
+        this.check();
         await prisma.$prepareMutation();
         return await prisma.$transaction(
           async (tx) => {
             this.check();
             if ((await cas(tx, this.value, this.value, this.record.expiresAt, "owned")) !== 1)
               throw new WorkerOwnershipError();
-            return operation(tx);
+            casVerified = true;
+            const result = await operation(tx);
+            operationCompleted = true;
+            return result;
           },
           { maxWait: 5000, timeout: 5000 }
         );
       } catch (error) {
-        this.lose();
+        // Fail closed on pre-CAS outages, ambiguous COMMIT failures, ownership loss, or
+        // maintenance mode; post-CAS job errors rolled back inside `operation(tx)` reject
+        // to the caller without aborting sibling lanes.
+        if (
+          !casVerified ||
+          operationCompleted ||
+          error instanceof WorkerOwnershipError ||
+          error instanceof MaintenanceModeError
+        ) {
+          this.lose();
+        }
         throw error;
       }
     });
@@ -255,8 +276,8 @@ export class WorkerLease {
    */
   async writeProgress<T>(operation: (tx: Transaction) => Promise<T>): Promise<T> {
     return this.serial(async () => {
-      this.check();
       try {
+        this.check();
         await prisma.$prepareMutation();
         return await prisma.$transaction(
           async (tx) => {
