@@ -170,3 +170,38 @@ export async function databaseSizeBytes(): Promise<number> {
     throw new Error("Database size is not representable");
   return bytes;
 }
+
+/**
+ * Return lightweight read-only connection pool metrics for Prometheus `/api/metrics`.
+ * On PostgreSQL queries `pg_stat_activity` for the active database (degrading cleanly to `null`
+ * if restricted by role permissions); on SQLite reports the single local connection.
+ */
+export async function databasePoolMetrics(): Promise<{
+  total: number;
+  idle: number;
+  waiting: number;
+} | null> {
+  if (databaseProvider !== "postgresql") {
+    return { total: 1, idle: 0, waiting: 0 };
+  }
+  try {
+    const [row] = await prisma.$queryRaw<
+      Array<{ total: number | bigint; idle: number | bigint; waiting: number | bigint }>
+    >`
+      SELECT
+        COUNT(*)::int AS total,
+        COUNT(*) FILTER (WHERE state = 'idle')::int AS idle,
+        COUNT(*) FILTER (WHERE state = 'active' AND wait_event_type IS NOT NULL)::int AS waiting
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+    `;
+    if (!row) return null;
+    return {
+      total: Number(row.total ?? 0),
+      idle: Number(row.idle ?? 0),
+      waiting: Number(row.waiting ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}

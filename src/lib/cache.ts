@@ -2,6 +2,7 @@ import { LRUCache } from "lru-cache";
 import { prisma } from "@/lib/db";
 import { createHash } from "node:crypto";
 import { getDatabaseCacheScope } from "./database-identity";
+import { recordCacheEvent } from "./metrics";
 import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
@@ -37,13 +38,18 @@ class DynamicTTLCache<T> {
 
   get(key: string): T | undefined {
     const entry = this.cache.get(key);
-    if (!entry) return undefined;
-
-    if (Date.now() >= entry.expiresAt) {
-      this.cache.delete(key);
+    if (!entry) {
+      recordCacheEvent("tvdb", "miss");
       return undefined;
     }
 
+    if (Date.now() >= entry.expiresAt) {
+      this.cache.delete(key);
+      recordCacheEvent("tvdb", "miss");
+      return undefined;
+    }
+
+    recordCacheEvent("tvdb", "hit");
     return entry.value;
   }
 
@@ -176,9 +182,16 @@ const metadataMissCache = cacheState.metadataMissCache;
 
 export function hasMetadataMiss(key: string): boolean {
   const entry = metadataMissCache.get(key);
-  if (!entry) return false;
-  if (Date.now() < entry.expiresAt) return true;
+  if (!entry) {
+    recordCacheEvent("miss", "miss");
+    return false;
+  }
+  if (Date.now() < entry.expiresAt) {
+    recordCacheEvent("miss", "hit");
+    return true;
+  }
   metadataMissCache.delete(key);
+  recordCacheEvent("miss", "miss");
   return false;
 }
 

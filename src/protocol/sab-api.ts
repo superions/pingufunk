@@ -1,6 +1,8 @@
+import { performance } from "node:perf_hooks";
 import { NextRequest, NextResponse } from "next/server";
 import { recordActivity } from "@/lib/activity-log";
 import { boundedRead } from "@/lib/errors";
+import { observeHttpRequest } from "@/lib/metrics";
 import { writesEnabled } from "@/lib/write-gate";
 import { checkCsrfOrigin } from "@/lib/csrf-guard";
 import { parseDownloadRead } from "@/lib/download-read";
@@ -45,13 +47,22 @@ function dispatchConfigAction(name: string | null, value: string | null): Promis
 
 /** Both shipped SAB URLs share status, mutation and redacted failure contracts. */
 export async function GET(request: NextRequest) {
+  const startedAt = performance.now();
+  const mode = request.nextUrl.searchParams.get("mode") ?? "unknown";
+  let response: NextResponse;
   try {
-    const response = await getResponse(request);
+    response = await getResponse(request);
     response.headers.set("Cache-Control", "no-store");
-    return response;
   } catch (error) {
-    return mapSabGetError(error, request.nextUrl.searchParams.get("mode"));
+    response = mapSabGetError(error, request.nextUrl.searchParams.get("mode"));
   }
+  observeHttpRequest({
+    surface: "sab",
+    action: mode,
+    status: response.status,
+    durationMs: performance.now() - startedAt,
+  });
+  return response;
 }
 
 async function getResponse(request: NextRequest) {
@@ -148,8 +159,16 @@ async function getResponse(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const startedAt = performance.now();
+  const mode = request.nextUrl.searchParams.get("mode") ?? "post";
   const response = await handlePost(request);
   response.headers.set("Cache-Control", "no-store");
+  observeHttpRequest({
+    surface: "sab",
+    action: mode,
+    status: response.status,
+    durationMs: performance.now() - startedAt,
+  });
   return response;
 }
 

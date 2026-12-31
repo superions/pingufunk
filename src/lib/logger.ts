@@ -1,6 +1,41 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ZodError } from "zod";
 import { getLogConfig, SERVER_SECRET_ENVS, type LogLevel } from "./env";
 import { createProcessSingleton } from "./process-singleton";
+
+export interface LogCorrelationContext {
+  readonly requestId?: string;
+  readonly correlationId?: string;
+}
+
+const CORRELATION_TOKEN_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+const correlationStorage = createProcessSingleton(
+  "logger.correlationStorage",
+  () => new AsyncLocalStorage<LogCorrelationContext>()
+);
+
+/** Sanitize an inbound correlation / request ID header so logs never ingest untrusted payloads. */
+export function sanitizeCorrelationToken(raw: string | null | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed || !CORRELATION_TOKEN_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/**
+ * Attach optional `requestId` / `correlationId` fields to all structured JSON logs emitted within `fn`.
+ * Nested calls merge with the outer context so `withDecisionDiagnostics` preserves an outer `requestId`.
+ */
+export function withLogCorrelation<T>(ctx: LogCorrelationContext, fn: () => T): T {
+  const parent = correlationStorage.getStore();
+  const merged: LogCorrelationContext = {
+    ...(parent?.requestId ? { requestId: parent.requestId } : {}),
+    ...(parent?.correlationId ? { correlationId: parent.correlationId } : {}),
+    ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
+    ...(ctx.correlationId ? { correlationId: ctx.correlationId } : {}),
+  };
+  return correlationStorage.run(merged, fn);
+}
 
 const REDACTED = "[REDACTED]";
 
@@ -166,7 +201,10 @@ function emit(level: LogLevel, scope: string, message: string, context?: LogCont
       : undefined;
 
   if (logConfig.format === "json") {
+    const correlation = correlationStorage.getStore();
     const entry: Record<string, unknown> = {
+      ...(correlation?.requestId ? { requestId: correlation.requestId } : {}),
+      ...(correlation?.correlationId ? { correlationId: correlation.correlationId } : {}),
       ...redactedContext,
       ts: new Date().toISOString(),
       level,

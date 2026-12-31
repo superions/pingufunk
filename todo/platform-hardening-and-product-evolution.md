@@ -917,7 +917,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R7 — Observability, Alerting & Online-Backup
 
-- [ ] **R7.1 — Prometheus-`/api/metrics`, `X-Pingufunk-Diagnostic-Id`-Abruf & Request-Korrelations-Logs**
+- [x] **R7.1 — Prometheus-`/api/metrics`, `X-Pingufunk-Diagnostic-Id`-Abruf & Request-Korrelations-Logs**
   - **Abhängigkeit:** `R2.1b`, `R6.2`, `R6.5`.
   - **Zielowner & Dateien/Symbole:**
     - Neu: `src/lib/metrics.ts` (schlanke, abhängigkeitsfreie Prometheus-Text-Format-Registry, Process-Singleton),

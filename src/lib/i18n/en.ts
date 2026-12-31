@@ -183,6 +183,10 @@ export const EN_MESSAGES: MessageDictionary = {
   "logs.tabDiagnosisReload": "Reload report",
   "logs.tabDiagnosisHint":
     "Loaded automatically on open (valid for up to 5 minutes). No search terms, media URLs, library data, or tokens are stored.",
+  "logs.lookupLabel": "Look up Diagnostic ID (X-Pingufunk-Diagnostic-Id)",
+  "logs.lookupPlaceholder": "Paste UUID from X-Pingufunk-Diagnostic-Id…",
+  "logs.lookupSubmit": "Fetch",
+  "logs.lookupInvalid": "Please enter a valid diagnostic UUID.",
   "logs.guidanceTitle": "Inspect states separately",
 
   // Settings page & Appearance card

@@ -187,6 +187,10 @@ export const DE_MESSAGES = {
   "logs.tabDiagnosisReload": "Bericht neu lesen",
   "logs.tabDiagnosisHint":
     "Automatisch beim Öffnen geladen (max. 5 Minuten gültig). Keine Suchtexte, Medien-URLs, Bibliotheksdaten oder Tokens gespeichert.",
+  "logs.lookupLabel": "Diagnose-ID abrufen (X-Pingufunk-Diagnostic-Id)",
+  "logs.lookupPlaceholder": "UUID aus X-Pingufunk-Diagnostic-Id einfügen…",
+  "logs.lookupSubmit": "Abrufen",
+  "logs.lookupInvalid": "Bitte eine gültige Diagnose-UUID eingeben.",
   "logs.guidanceTitle": "Die Zustände getrennt prüfen",
 
   // Settings page & Appearance card

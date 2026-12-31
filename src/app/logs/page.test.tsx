@@ -11,9 +11,13 @@ const { apiFetchMock, enqueueUiNzbMock, writesEnabledState, sseCallbackRef } = v
   sseCallbackRef: { current: null as ((event: LiveActivityEvent) => void) | null },
 }));
 
-vi.mock("@/lib/api-client", () => ({
-  apiFetch: apiFetchMock,
-}));
+vi.mock("@/lib/api-client", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api-client")>("@/lib/api-client");
+  return {
+    ...actual,
+    apiFetch: apiFetchMock,
+  };
+});
 
 vi.mock("@/lib/ui-enqueue", () => ({
   enqueueUiNzb: enqueueUiNzbMock,
@@ -334,5 +338,41 @@ describe("LogsPage (/logs) persistent audit log, pause/export & Match-Debugger (
       )
     );
     expect(await screen.findByRole("button", { name: /Eingereiht/i })).toBeTruthy();
+  });
+
+  it("looks up a decision report by X-Pingufunk-Diagnostic-Id UUID via GET /api/diagnostics/decisions/[id] (R7.1)", async () => {
+    const user = userEvent.setup();
+    const diagUuid = "11111111-2222-4333-8444-555555555555";
+    apiFetchMock.mockImplementation((url: string) => {
+      if (url.startsWith("/api/diagnostics?filter=")) {
+        return Promise.resolve({ total: 0, source: "memory", events: [] });
+      }
+      if (url === `/api/diagnostics/decisions/${diagUuid}`) {
+        return Promise.resolve({
+          report: {
+            version: 1,
+            correlationId: diagUuid,
+            state: "recorded",
+            events: [
+              { stage: "identity", reason: "coordinate_conflict", evidence: "proven", count: 3 },
+            ],
+            overflow: false,
+          },
+        });
+      }
+      return Promise.resolve({});
+    });
+
+    render(<LogsPage />);
+    const input = screen.getByLabelText(/Diagnose-ID abrufen/i);
+    await user.type(input, diagUuid);
+    await user.click(screen.getByRole("button", { name: "Abrufen" }));
+
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith(`/api/diagnostics/decisions/${diagUuid}`)
+    );
+    expect(
+      await screen.findByText(/Identität: Episodenkoordinaten widersprüchlich · belegt \(3\)/)
+    ).toBeTruthy();
   });
 });

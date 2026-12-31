@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import { NextRequest, NextResponse } from "next/server";
 import "@/inventory/arr-metadata-bridge";
 import {
@@ -26,12 +27,21 @@ import {
   withDecisionDiagnostics,
 } from "@/lib/decision-diagnostics-runtime";
 import { describeError, logger } from "@/lib/logger";
+import { observeHttpRequest } from "@/lib/metrics";
 import { recordActivity } from "@/lib/activity-log";
 import { handleNewznabSearch, xmlResponse } from "./search-handlers";
 
 export async function GET(request: NextRequest) {
+  const startedAt = performance.now();
+  const action = request.nextUrl.searchParams.get("t") ?? "unknown";
   const { result, report } = await withDecisionDiagnostics(() => handleIndexerRequest(request));
   result.headers.set("X-Pingufunk-Diagnostic-Id", report.correlationId);
+  observeHttpRequest({
+    surface: "newznab",
+    action,
+    status: result.status,
+    durationMs: performance.now() - startedAt,
+  });
   return result;
 }
 

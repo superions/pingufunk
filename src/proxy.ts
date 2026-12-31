@@ -18,6 +18,7 @@ const EXEMPT_EXACT_PATHS = new Set([
   "/api",
   "/api/download",
   "/api/health",
+  "/api/metrics",
   "/api/newznab",
   "/login",
   "/favicon.ico",

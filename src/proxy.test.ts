@@ -161,4 +161,23 @@ describe("Next 16 reverse-proxy redirect origin resolution & proxy trust anchor 
     expect(httpsRes.headers.get("cross-origin-opener-policy")).toBe("same-origin");
     expect(httpsRes.headers.get("strict-transport-security")).toContain("max-age=31536000");
   });
+
+  it("exempts /api/metrics from proxy Web-UI blocking so API-key Prometheus scrapers reach the route guard (R7.1)", async () => {
+    process.env.PINGUFUNK_UI_PASSWORD = "super-secret-ui-password";
+    const metricsRes = await proxy(
+      new NextRequest("http://localhost:6767/api/metrics", {
+        headers: { "X-Api-Key": "prometheus-key" },
+      })
+    );
+    expect(metricsRes.status).toBe(200);
+    expect(metricsRes.headers.get("x-middleware-next")).toBe("1");
+
+    // Regular UI API routes remain blocked with 401 without session cookie.
+    const diagRes = await proxy(
+      new NextRequest(
+        "http://localhost:6767/api/diagnostics/decisions/00000000-0000-4000-8000-000000000000"
+      )
+    );
+    expect(diagRes.status).toBe(401);
+  });
 });

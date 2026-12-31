@@ -9,23 +9,36 @@ Fehler-Playbooks für häufige Störungen zusammen.
 
 ### Betriebs-Endpunkte
 
-| Endpunkt                              | Zweck                                                                                                              | Typischer Einsatz            |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                                                        | Liveness-Probe               |
-| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); Schema-Prüfung einmalig gecacht, laufend nur leichte DB-Abfrage | Docker/Kubernetes Readiness  |
-| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit                                   | Betriebs-Check & `/settings` |
-| `GET /api/diagnostics`                | Letzte 100 redaktierte Aktivitäten aus dem Ringpuffer                                                              | Ursachenanalyse & `/logs`    |
-| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                                                          | Matching-Diagnose in `/logs` |
+| Endpunkt                              | Zweck                                                                                                                                                         | Typischer Einsatz             |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                                                                                                   | Liveness-Probe                |
+| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); Schema-Prüfung einmalig gecacht, laufend nur leichte DB-Abfrage                                            | Docker/Kubernetes Readiness   |
+| `GET /api/metrics`                    | Prometheus-Textformat (`text/plain; version=0.0.4`): Request-/Latenz-, Katalog-, Worker-, Cache-, Enrichment-, DB- & Disk-Metriken (`X-Api-Key` / UI-Session) | Prometheus / Grafana Scraping |
+| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit                                                                              | Betriebs-Check & `/settings`  |
+| `GET /api/diagnostics`                | Persistentes redaktiertes Audit-Log (`ActivityEvent`, bis 3.000 Einträge) + Live-Ringpuffer                                                                   | Ursachenanalyse & `/logs`     |
+| `GET /api/diagnostics/decisions/[id]` | Abruf eines gespeicherten, redaktierten `DecisionReport` per `X-Pingufunk-Diagnostic-Id`-UUID (5-Min-TTL)                                                     | Newznab-/Such-Korrelation     |
+| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                                                                                                     | Matching-Diagnose in `/logs`  |
 
-> **Ehrlicher Hinweis zu Metriken:** Pingufunk bietet derzeit **keinen**
-> Prometheus-`/metrics`-Endpunkt. Für Monitoring eignen sich `/api/health?mode=ready`,
-> strukturierte JSON-Logs (`LOG_FORMAT=json`) und die integrierten Webhooks.
+### Prometheus-Scraping (`/api/metrics`)
 
-### Strukturierte Logs & Webhooks
+- `GET /api/metrics` liefert Standard-Prometheus-Textformat ohne Secrets oder
+  Suchbegriffe (`Cache-Control: no-store`).
+- **Auth-Vertrag:** Zulässig mit gültigem `PINGUFUNK_API_KEY` (`X-Api-Key`-Header
+  oder `?apikey=`, auch wenn `PINGUFUNK_UI_PASSWORD` aktiv ist), einer gültigen
+  Web-UI-Session (bzw. verifizierter Forward-Auth) oder im offenen Betrieb ohne
+  konfigurierte Auth; sonst `401` (`503` bei fehlkonfigurierten Secrets).
+
+### Strukturierte Logs & Request-Korrelation
 
 - Mit `LOG_FORMAT=json` schreibt `src/lib/logger.ts` zeilenweises NDJSON mit den
-  Feldern `ts`, `level`, `scope`, `msg` und automatisch redaktierten
-  Kontext-Metadaten (geeignet für Loki, Vector, Fluent Bit oder `journald`).
+  Feldern `ts`, `level`, `scope`, `msg`, automatischer `requestId` (über
+  `AsyncLocalStorage`, optional via `X-Request-Id`-Header) sowie `correlationId`
+  (identisch zum Antwort-Header `X-Pingufunk-Diagnostic-Id` auf `/api/newznab`)
+  und automatisch redaktierten Kontext-Metadaten (geeignet für Loki, Vector,
+  Fluent Bit oder `journald`).
+- Jede `X-Pingufunk-Diagnostic-Id`-UUID aus einem Newznab-Response lässt sich
+  innerhalb von 5 Minuten über `GET /api/diagnostics/decisions/<uuid>` oder
+  direkt unter `/logs` nachschlagen.
 - Über `LOG_LEVEL=warn` lässt sich das Grundrauschen reduzieren (`info` ist
   Standard; `LOG_LEVEL=debug` aktiviert zusätzliche Diagnosemeldungen wie
   gecachte Quellen-Fehlschläge).

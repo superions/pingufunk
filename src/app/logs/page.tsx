@@ -1,20 +1,24 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { PageHeader } from "@/components/shared/page-header";
 import { useLiveEventsStatus } from "@/contexts/live-events-context";
 import { useLocale } from "@/contexts/locale-context";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
 import { ActivityLogPanel } from "./activity-log-panel";
 import { MatchDebugger, type MatchDebuggerInitialTarget } from "./match-debugger";
+
+const DIAGNOSTIC_UUID_RE = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i;
 
 function parsePositiveInt(value: string | null): number | undefined {
   if (!value || !/^\d+$/.test(value.trim())) return undefined;
@@ -35,7 +39,37 @@ export default function LogsPage() {
     null
   );
   const [report, setReport] = useState<DecisionReport | null>(null);
+  const [diagnosticIdInput, setDiagnosticIdInput] = useState("");
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupBusy, setLookupBusy] = useState(false);
   const { connected: sseConnected } = useLiveEventsStatus();
+
+  const fetchDecisionById = useCallback(
+    async (rawId: string) => {
+      const normalized = rawId.trim().toLowerCase();
+      if (!DIAGNOSTIC_UUID_RE.test(normalized)) {
+        setLookupError(t("logs.lookupInvalid"));
+        return;
+      }
+      setLookupBusy(true);
+      setLookupError(null);
+      try {
+        const data = await apiFetch<{ report?: DecisionReport }>(
+          `/api/diagnostics/decisions/${encodeURIComponent(normalized)}`
+        );
+        if (data?.report) {
+          setReport(data.report);
+        } else {
+          setLookupError(t("logs.lookupInvalid"));
+        }
+      } catch (err) {
+        setLookupError(err instanceof ApiClientError ? err.message : t("common.actionFailed"));
+      } finally {
+        setLookupBusy(false);
+      }
+    },
+    [t]
+  );
 
   // Read deep-link query params + auto-load last browser-tab diagnosis on mount (0 writes).
   useEffect(() => {
@@ -48,6 +82,7 @@ export default function LogsPage() {
     const tmdbId = parsePositiveInt(params.get("tmdbId"));
     const season = parseNonNegativeInt(params.get("season"));
     const episode = parseNonNegativeInt(params.get("episode"));
+    const diagId = params.get("diagnosticId")?.trim() ?? "";
 
     if (tab === "match" || kind === "series" || kind === "movie") {
       setActiveTab("match");
@@ -57,7 +92,11 @@ export default function LogsPage() {
     } else if (kind === "movie" && tmdbId !== undefined) {
       setInitialMatchTarget({ kind: "movie", id: tmdbId });
     }
-  }, []);
+    if (diagId && DIAGNOSTIC_UUID_RE.test(diagId)) {
+      setDiagnosticIdInput(diagId);
+      void fetchDecisionById(diagId);
+    }
+  }, [fetchDecisionById]);
 
   const handleTabChange = (value: string) => {
     const next = value === "match" ? "match" : "live";
@@ -117,7 +156,10 @@ export default function LogsPage() {
                 type="button"
                 size="xs"
                 variant="outline"
-                onClick={() => setReport(readUiDiagnosis())}
+                onClick={() => {
+                  setLookupError(null);
+                  setReport(readUiDiagnosis());
+                }}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 {t("logs.tabDiagnosisReload")}
@@ -125,6 +167,38 @@ export default function LogsPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <p className="text-xs text-muted-foreground">{t("logs.tabDiagnosisHint")}</p>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void fetchDecisionById(diagnosticIdInput);
+                }}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <Input
+                  aria-label={t("logs.lookupLabel")}
+                  placeholder={t("logs.lookupPlaceholder")}
+                  value={diagnosticIdInput}
+                  onChange={(event) => {
+                    setDiagnosticIdInput(event.target.value);
+                    if (lookupError) setLookupError(null);
+                  }}
+                  className="max-w-md font-mono text-xs"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  disabled={lookupBusy || diagnosticIdInput.trim().length === 0}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  {t("logs.lookupSubmit")}
+                </Button>
+              </form>
+              {lookupError && (
+                <p role="alert" className="text-xs text-status-error">
+                  {lookupError}
+                </p>
+              )}
               <DecisionDiagnosis report={report} />
             </CardContent>
           </Card>
