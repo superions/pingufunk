@@ -18,9 +18,41 @@ import {
   parseTmdbMovieDetails,
 } from "./client";
 
+const DACH_COUNTRY_CODES = new Set(["DE", "AT", "CH"]);
+
+const movieAlternativeTitlesSchema = z.object({
+  alternative_titles: z
+    .object({
+      titles: z
+        .array(z.object({ iso_3166_1: z.string(), title: z.string().max(500) }))
+        .max(500)
+        .optional(),
+    })
+    .optional(),
+});
+
+function extractDachMovieAliases(payload: unknown, primaryTitles: readonly string[]): string[] {
+  const parsed = movieAlternativeTitlesSchema.safeParse(payload);
+  if (!parsed.success) return [];
+  const entries = parsed.data.alternative_titles?.titles ?? [];
+  const seen = new Set(
+    primaryTitles.filter(Boolean).map((v) => v.trim().toLocaleLowerCase("de-DE"))
+  );
+  const aliases: string[] = [];
+  for (const entry of entries) {
+    if (!DACH_COUNTRY_CODES.has(entry.iso_3166_1.toUpperCase())) continue;
+    const trimmed = entry.title.trim();
+    const key = trimmed.toLocaleLowerCase("de-DE");
+    if (!trimmed || seen.has(key)) continue;
+    seen.add(key);
+    aliases.push(trimmed);
+  }
+  return aliases;
+}
+
 /**
  * Get movie info by TMDB ID
- * Uses German locale to get German title
+ * Uses German locale to get German title and DACH alternative titles
  */
 export async function getMovieInfoByTmdbId(
   tmdbId: number,
@@ -90,21 +122,22 @@ async function fetchAndCacheMovie(
     );
     if (details.id !== tmdbId) throw new ProviderResponseError();
 
-    // Now get the German title
-    const germanUrl = getApiUrl(`/movie/${tmdbId}?language=de-DE`);
+    // Now get the German title plus DACH alternative titles in the same request
+    const germanUrl = getApiUrl(
+      `/movie/${tmdbId}?language=de-DE&append_to_response=alternative_titles`
+    );
     const germanResponse = await fetchWithRetry(germanUrl, { headers }, { requestBudget: budget });
 
     if (!germanResponse.ok) {
       void germanResponse.body?.cancel().catch(() => {});
       throw new ProviderResponseError();
     }
-    const germanDetails = parseTmdbMovieDetails(
-      await readBoundedProviderJson(
-        germanResponse,
-        budget?.deadlineAt ?? Date.now() + 15_000,
-        1024 * 1024
-      )
+    const germanRaw = await readBoundedProviderJson(
+      germanResponse,
+      budget?.deadlineAt ?? Date.now() + 15_000,
+      1024 * 1024
     );
+    const germanDetails = parseTmdbMovieDetails(germanRaw);
     if (
       germanDetails.id !== tmdbId ||
       germanDetails.release_date !== details.release_date ||
@@ -112,12 +145,18 @@ async function fetchAndCacheMovie(
     )
       throw new ProviderResponseError();
     const germanTitle = germanDetails.title || details.title;
+    const aliases = extractDachMovieAliases(germanRaw, [
+      details.title,
+      details.original_title,
+      germanTitle,
+    ]);
 
     const movieData: TmdbMovieData = {
       tmdbId: details.id,
       imdbId: details.imdb_id,
       title: details.original_title || details.title,
       germanTitle: germanTitle,
+      ...(aliases.length > 0 ? { aliases } : {}),
       runtime: details.runtime,
       releaseDate: details.release_date,
     };

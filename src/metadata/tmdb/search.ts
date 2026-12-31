@@ -11,53 +11,72 @@ import {
   type TmdbMultiSearchResult,
 } from "./client";
 
-interface TmdbMultiSearchResponse {
-  results: Array<{
-    id: number;
-    media_type: "movie" | "tv" | "person";
-    name?: string;
-    title?: string;
-  }>;
+const tmdbMultiSearchResponseSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        id: z.number().int().positive(),
+        media_type: z.string(),
+      })
+    )
+    .max(100)
+    .optional(),
+});
+
+export interface TmdbCheckedMultiSearchResult extends TmdbMultiSearchResult {
+  /** True only when TMDB responded with HTTP 200 and valid JSON (safe to cache). */
+  authoritative: boolean;
 }
 
 /**
- * Search TMDB with multi-search to determine if a topic is a movie or TV show
- * Returns the first matching result's media type
+ * Search TMDB multi-search with bounded JSON + Zod validation and explicit provenance so
+ * callers never permanently cache `"unknown"` on missing keys or transient TMDB errors.
  */
-export async function searchMulti(query: string): Promise<TmdbMultiSearchResult> {
+export async function searchMultiChecked(
+  query: string,
+  budget?: RequestBudgetLike
+): Promise<TmdbCheckedMultiSearchResult> {
   if (!query) {
-    return { mediaType: "unknown", tmdbId: null };
+    return { mediaType: "unknown", tmdbId: null, authoritative: false };
   }
 
   const apiKey = await getApiKey();
   if (!apiKey) {
     logger.error("TMDB", "No API key configured");
-    return { mediaType: "unknown", tmdbId: null };
+    return { mediaType: "unknown", tmdbId: null, authoritative: false };
   }
 
   try {
     const headers = getAuthHeaders(apiKey);
     const searchUrl = getApiUrl(`/search/multi?query=${encodeURIComponent(query)}&language=de-DE`);
 
-    const response = await fetchWithRetry(searchUrl, { headers });
+    const response = await fetchWithRetry(searchUrl, { headers }, { requestBudget: budget });
 
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       logger.error("TMDB", `Multi-search request failed: ${response.status}`);
-      return { mediaType: "unknown", tmdbId: null };
+      return { mediaType: "unknown", tmdbId: null, authoritative: false };
     }
 
-    const data: TmdbMultiSearchResponse = await response.json();
+    const parsed = tmdbMultiSearchResponseSchema.safeParse(
+      await readBoundedProviderJson(response, budget?.deadlineAt ?? Date.now() + 15_000, 512 * 1024)
+    );
+    if (!parsed.success) {
+      logger.warn("TMDB", `Invalid multi-search payload for "${query}"`);
+      return { mediaType: "unknown", tmdbId: null, authoritative: false };
+    }
 
-    if (!data.results || data.results.length === 0) {
+    const results = parsed.data.results ?? [];
+    if (results.length === 0) {
       logger.info("TMDB", `No results for multi-search: "${query}"`);
-      return { mediaType: "unknown", tmdbId: null };
+      return { mediaType: "unknown", tmdbId: null, authoritative: true };
     }
 
     // Find first movie or TV result (skip person results)
-    const mediaResult = data.results.find((r) => r.media_type === "movie" || r.media_type === "tv");
+    const mediaResult = results.find((r) => r.media_type === "movie" || r.media_type === "tv");
 
     if (!mediaResult) {
-      return { mediaType: "unknown", tmdbId: null };
+      return { mediaType: "unknown", tmdbId: null, authoritative: true };
     }
 
     logger.info(
@@ -68,11 +87,24 @@ export async function searchMulti(query: string): Promise<TmdbMultiSearchResult>
     return {
       mediaType: mediaResult.media_type as "movie" | "tv",
       tmdbId: mediaResult.id,
+      authoritative: true,
     };
   } catch (error) {
     logger.error("TMDB", "Error in multi-search", describeError(error));
-    return { mediaType: "unknown", tmdbId: null };
+    return { mediaType: "unknown", tmdbId: null, authoritative: false };
   }
+}
+
+/**
+ * Search TMDB with multi-search to determine if a topic is a movie or TV show.
+ * Returns the first matching result's media type.
+ */
+export async function searchMulti(
+  query: string,
+  budget?: RequestBudgetLike
+): Promise<TmdbMultiSearchResult> {
+  const { mediaType, tmdbId } = await searchMultiChecked(query, budget);
+  return { mediaType, tmdbId };
 }
 
 export async function findProgrammeIdentity(

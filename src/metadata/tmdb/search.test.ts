@@ -9,7 +9,7 @@ vi.mock("@/lib/settings", () => ({
   getCredentialSetting: async (key: string) => (key === "api.tmdb.key" ? configuredTmdbKey : null),
 }));
 
-import { findProgrammeIdentity, searchMulti } from "./search";
+import { findProgrammeIdentity, searchMulti, searchMultiChecked } from "./search";
 
 const normalizeTitleKey = (title: string) =>
   title
@@ -45,8 +45,25 @@ describe("TMDB multi-search & programme identity resolution (P3.6)", () => {
     expect(await searchMulti("Broken")).toEqual({ mediaType: "unknown", tmdbId: null });
     expect(await searchMulti("")).toEqual({ mediaType: "unknown", tmdbId: null });
 
+    // searchMultiChecked distinguishes authoritative TMDB misses from errors / unconfigured keys
+    expect(await searchMultiChecked("Tatort")).toEqual({
+      mediaType: "tv",
+      tmdbId: 42,
+      authoritative: true,
+    });
+    expect(await searchMultiChecked("Broken")).toEqual({
+      mediaType: "unknown",
+      tmdbId: null,
+      authoritative: false,
+    });
+
     configuredTmdbKey = null;
     expect(await searchMulti("Tatort")).toEqual({ mediaType: "unknown", tmdbId: null });
+    expect(await searchMultiChecked("Tatort")).toEqual({
+      mediaType: "unknown",
+      tmdbId: null,
+      authoritative: false,
+    });
   });
 
   it("findProgrammeIdentity resolves unique alias/year movie matches and marks truncated or ambiguous searches ambiguous", async () => {

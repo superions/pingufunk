@@ -79,7 +79,10 @@ describe("TMDB movie lookups (P3.6)", () => {
             release_date: "1999-10-15",
           });
         }
-        if (url.pathname === "/3/movie/550" && url.search === "?language=de-DE") {
+        if (
+          url.pathname === "/3/movie/550" &&
+          url.search === "?language=de-DE&append_to_response=alternative_titles"
+        ) {
           return Response.json({
             id: 550,
             imdb_id: "tt0137523",
@@ -87,6 +90,14 @@ describe("TMDB movie lookups (P3.6)", () => {
             original_title: "Fight Club",
             runtime: 139,
             release_date: "1999-10-15",
+            alternative_titles: {
+              titles: [
+                { iso_3166_1: "DE", title: "Fight Club - Der Club" },
+                { iso_3166_1: "AT", title: "Fight Club - Der Club" }, // duplicate ignored
+                { iso_3166_1: "CH", title: "Fight Club Schweiz" },
+                { iso_3166_1: "US", title: "Fight Club US Alias" }, // non-DACH ignored
+              ],
+            },
           });
         }
         if (url.pathname === "/3/movie/999999") {
@@ -102,12 +113,16 @@ describe("TMDB movie lookups (P3.6)", () => {
       imdbId: "tt0137523",
       title: "Fight Club",
       germanTitle: "Fight Club (DE)",
+      aliases: ["Fight Club - Der Club", "Fight Club Schweiz"],
       runtime: 139,
       releaseDate: "1999-10-15",
     });
     // Second call hits in-memory cache without additional HTTP requests
     expect(await getMovieInfoByTmdbId(550)).toEqual(first);
-    expect(requested).toEqual(["/3/movie/550", "/3/movie/550?language=de-DE"]);
+    expect(requested).toEqual([
+      "/3/movie/550",
+      "/3/movie/550?language=de-DE&append_to_response=alternative_titles",
+    ]);
 
     // 404 caches a negative miss so repeated queries do not hammer TMDB
     expect(await getMovieInfoByTmdbId(999999)).toBeNull();
@@ -243,5 +258,101 @@ describe("TMDB movie lookups (P3.6)", () => {
       });
       warnSpy.mockRestore();
     }
+  });
+
+  it("supplements English Radarr movie snapshots with German TMDB title & DACH aliases while preserving offline continuity", async () => {
+    prismaMocks.arrMovie.findUnique.mockResolvedValueOnce({
+      tmdbId: 155,
+      radarrId: 1,
+      imdbId: "tt0468569",
+      title: "The Dark Knight",
+      originalTitle: "The Dark Knight",
+      year: 2008,
+      runtimeMinutes: 152,
+      monitored: true,
+      hasFile: false,
+      syncedAt: new Date(),
+    } as never);
+    prismaMocks.tmdbMovie.findUnique.mockResolvedValueOnce(null);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        if (url.search.includes("language=de-DE")) {
+          return Response.json({
+            id: 155,
+            imdb_id: "tt0468569",
+            title: "The Dark Knight - Der dunkle Ritter",
+            original_title: "The Dark Knight",
+            runtime: 152,
+            release_date: "2008-07-18",
+            alternative_titles: {
+              titles: [{ iso_3166_1: "DE", title: "Batman - The Dark Knight" }],
+            },
+          });
+        }
+        return Response.json({
+          id: 155,
+          imdb_id: "tt0468569",
+          title: "The Dark Knight",
+          original_title: "The Dark Knight",
+          runtime: 152,
+          release_date: "2008-07-18",
+        });
+      })
+    );
+
+    const enriched = await resolveMovie({ tmdbId: 155 }, new HttpRequestBudget(6, 5_000));
+    expect(enriched).toMatchObject({
+      tmdbId: 155,
+      title: "The Dark Knight",
+      germanTitle: "The Dark Knight - Der dunkle Ritter",
+      aliases: ["Batman - The Dark Knight"],
+    });
+
+    // Offline continuity: TMDB 503 never breaks an existing ArrMovie snapshot
+    clearMetadataCaches();
+    prismaMocks.arrMovie.findUnique.mockResolvedValueOnce({
+      tmdbId: 156,
+      radarrId: 2,
+      imdbId: "tt0000156",
+      title: "Offline Film",
+      originalTitle: "Offline Film",
+      year: 2020,
+      runtimeMinutes: 100,
+      monitored: true,
+      hasFile: false,
+      syncedAt: new Date(),
+    } as never);
+    prismaMocks.tmdbMovie.findUnique.mockResolvedValueOnce(null);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () => new Response("Unavailable", { status: 503 }))
+    );
+    const offline = await resolveMovie({ tmdbId: 156 }, new HttpRequestBudget(4, 5_000));
+    expect(offline).toMatchObject({ tmdbId: 156, germanTitle: "Offline Film" });
+
+    // Tight caller budget (remainingAttempts < 4 or <4s reserve) skips live TMDB without draining attempts
+    clearMetadataCaches();
+    prismaMocks.arrMovie.findUnique.mockResolvedValueOnce({
+      tmdbId: 157,
+      radarrId: 3,
+      imdbId: "tt0000157",
+      title: "Tight Budget Film",
+      originalTitle: "Tight Budget Film",
+      year: 2020,
+      runtimeMinutes: 100,
+      monitored: true,
+      hasFile: false,
+      syncedAt: new Date(),
+    } as never);
+    prismaMocks.tmdbMovie.findUnique.mockResolvedValueOnce(null);
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const callerBudget = new HttpRequestBudget(3, 5_000);
+    const tight = await resolveMovie({ tmdbId: 157 }, callerBudget);
+    expect(tight).toMatchObject({ tmdbId: 157, germanTitle: "Tight Budget Film" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(callerBudget.remainingAttempts).toBe(3);
   });
 });

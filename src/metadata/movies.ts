@@ -1,10 +1,12 @@
 import { prisma } from "@/lib/db";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL } from "@/lib/cache";
 import { describeError, logger } from "@/lib/logger";
 import { parseAliases } from "@/lib/title-search-terms";
 import type { RequestBudgetLike } from "@/types/budget";
 import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/metadata/tmdb";
+import { getTmdbApiKey } from "@/metadata/tmdb/client";
 import { getLiveArrMetadataFallback, readArrMovieSnapshotForMetadata } from "./arr-bridge";
 import type { TmdbMovieData } from "@/types";
 import type { ArrMetadataSource, MovieLookupInput } from "./types";
@@ -81,6 +83,90 @@ async function hasArrMovieSnapshot(): Promise<boolean> {
   return (await prisma.arrMovie.count()) > 0;
 }
 
+const MOVIE_TMDB_ENRICH_RESERVE_MS = 4_000;
+const MOVIE_TMDB_ENRICH_MAX_MS = 3_000;
+
+function positiveRuntime(value: number | null | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function mergeMovieLocalization(base: TmdbMovieData, tmdb: TmdbMovieData): TmdbMovieData {
+  const norm = (value: string | null | undefined) =>
+    (value ?? "").trim().toLocaleLowerCase("de-DE");
+  const baseSameTitle = norm(base.germanTitle) === norm(base.title);
+  const tmdbHasDistinctGerman =
+    Boolean(tmdb.germanTitle.trim()) && norm(tmdb.germanTitle) !== norm(base.germanTitle);
+
+  // When Radarr stores an English/original title in both title & germanTitle, promote TMDB's
+  // German title while keeping Radarr's original title in aliases so both languages still match.
+  const germanTitle = baseSameTitle && tmdbHasDistinctGerman ? tmdb.germanTitle : base.germanTitle;
+  const seen = new Set([norm(base.title), norm(germanTitle)].filter(Boolean));
+  const aliases: string[] = [];
+  for (const candidate of [
+    ...(base.aliases ?? []),
+    base.germanTitle,
+    tmdb.germanTitle,
+    tmdb.title,
+    ...(tmdb.aliases ?? []),
+  ]) {
+    const trimmed = candidate?.trim();
+    const key = norm(trimmed);
+    if (!trimmed || seen.has(key)) continue;
+    seen.add(key);
+    aliases.push(trimmed);
+  }
+
+  return {
+    ...base,
+    imdbId: base.imdbId ?? tmdb.imdbId,
+    germanTitle,
+    aliases,
+    runtime: positiveRuntime(base.runtime) ?? positiveRuntime(tmdb.runtime),
+    releaseDate: base.releaseDate ?? tmdb.releaseDate,
+  };
+}
+
+/**
+ * Best-effort localization enrichment for Radarr movies (which often carry English titles):
+ * checks persistent TmdbMovie first (0 HTTP), then optional TMDB API behind an isolated tight
+ * sub-budget so a TMDB outage or hang can never drain the caller's primary search budget.
+ */
+async function supplementArrMovieLocalization(
+  arrMovie: TmdbMovieData,
+  budget?: RequestBudgetLike,
+  persistFetched = true
+): Promise<TmdbMovieData> {
+  if (!Number.isSafeInteger(arrMovie.tmdbId) || arrMovie.tmdbId <= 0) return arrMovie;
+  const cached = await readPersistentTmdbMovie(arrMovie.tmdbId, arrMovie.imdbId);
+  if (cached) return mergeMovieLocalization(arrMovie, cached);
+
+  if (!(await getTmdbApiKey())) return arrMovie;
+  let subBudget: HttpRequestBudget;
+  if (budget) {
+    const remainingMs = budget.deadlineAt - Date.now();
+    if (remainingMs <= MOVIE_TMDB_ENRICH_RESERVE_MS || budget.remainingAttempts < 4) {
+      return arrMovie;
+    }
+    subBudget = new HttpRequestBudget(
+      3,
+      Math.min(MOVIE_TMDB_ENRICH_MAX_MS, remainingMs - MOVIE_TMDB_ENRICH_RESERVE_MS)
+    );
+  } else {
+    subBudget = new HttpRequestBudget(3, MOVIE_TMDB_ENRICH_MAX_MS);
+  }
+
+  try {
+    const fetched = await getMovieInfoByTmdbId(arrMovie.tmdbId, subBudget);
+    if (fetched) {
+      if (persistFetched) await persistTmdbMovie(fetched);
+      return mergeMovieLocalization(arrMovie, fetched);
+    }
+  } catch {
+    /* Optional TMDB supplementation must never break Radarr snapshot continuity. */
+  }
+  return arrMovie;
+}
+
 /**
  * Source-agnostic movie resolution shared by ARD, ARTE, ZDF, SRF and YouTube.
  * Precedence: ArrInventory snapshot -> persistent TmdbMovie DB cache -> live Radarr fallback -> TMDB API.
@@ -100,7 +186,7 @@ export async function resolveMovie(
   } else {
     // Prefer persistent read-only ArrInventory snapshot before live Radarr API calls.
     const snapshot = await readArrMovieSnapshotForMetadata(tmdbId, imdbId);
-    if (snapshot) return snapshot;
+    if (snapshot) return supplementArrMovieLocalization(snapshot, budget);
   }
 
   const persisted = await readPersistentTmdbMovie(tmdbId, imdbId);
@@ -114,8 +200,9 @@ export async function resolveMovie(
       try {
         const fromLiveArr = await live.getLiveMovie(tmdbId, imdbId, budget);
         if (fromLiveArr) {
-          await persistTmdbMovie(fromLiveArr);
-          return fromLiveArr;
+          const enriched = await supplementArrMovieLocalization(fromLiveArr, budget, false);
+          await persistTmdbMovie(enriched);
+          return enriched;
         }
       } catch (error) {
         // On cold start (no persistent ArrMovie snapshot yet), fail closed immediately so

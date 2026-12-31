@@ -10,6 +10,7 @@ import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { describeError, logger } from "@/lib/logger";
+import { markIncompleteSeriesMetadata } from "@/metadata/partial-marker";
 import type { TvdbAlias, TvdbData, TvdbEpisode } from "@/types";
 import {
   getTmdbApiKey as getApiKey,
@@ -18,6 +19,23 @@ import {
 } from "./client";
 
 const DACH_COUNTRY_CODES = new Set(["DE", "AT", "CH"]);
+// TMDB v3 `append_to_response` supports up to 20 sub-requests per call, allowing 55+ season
+// long-runners (Tatort, Polizeiruf 110, Der Alte) to load in 3 requests instead of exhausting budget.
+const TMDB_APPEND_SEASONS_BATCH_SIZE = 20;
+
+const tmdbSeasonPayloadSchema = z.object({
+  episodes: z
+    .array(
+      z.object({
+        name: z.string().nullable().optional(),
+        season_number: z.number().int().nonnegative(),
+        episode_number: z.number().int().nonnegative(),
+        air_date: z.string().nullable().optional(),
+        runtime: z.number().finite().nonnegative().nullable().optional(),
+      })
+    )
+    .max(100_000),
+});
 
 export async function getShowInfoByTvdbId(
   tvdbId: number,
@@ -214,63 +232,178 @@ async function buildShowFromDetails(
     aliases.push({ name: trimmed, language: "deu" });
   }
 
-  const episodes: TvdbEpisode[] = [];
+  const episodesByCoord = new Map<string, TvdbEpisode>();
+  const uniqueSeasons = [...new Set(details.seasons.map((s) => s.season_number))];
+  const hasSeasonZero = uniqueSeasons.includes(0);
+  // Fetch newest regular seasons first so degraded partial responses never keep only 1970s
+  // seasons while dropping current years; final episodes are sorted ascending.
+  const regularSeasons = uniqueSeasons.filter((n) => n > 0).sort((a, b) => b - a);
+  const orderedSeasons = hasSeasonZero ? [...regularSeasons, 0] : regularSeasons;
+  let loadedRegularSeasons = 0;
+  let sawFatalError = false;
+  let sawIncompleteRegularSeason = false;
+  let budgetExhaustedError: FetchBudgetError | null = null;
 
-  for (const season of details.seasons) {
-    if (season.season_number === 0) continue;
+  const appendSeasonEpisodes = (seasonNumber: number, payload: unknown): void => {
+    const parsed = tmdbSeasonPayloadSchema.parse(payload);
+    for (const ep of parsed.episodes) {
+      if (ep.season_number !== seasonNumber) throw new ProviderResponseError();
+      const parsedAirDate = ep.air_date ? new Date(ep.air_date) : null;
+      episodesByCoord.set(`${ep.season_number}:${ep.episode_number}`, {
+        name: ep.name || "",
+        nameLanguage: "de",
+        aired: parsedAirDate && Number.isFinite(parsedAirDate.getTime()) ? parsedAirDate : null,
+        runtime: ep.runtime || null,
+        seasonNumber: ep.season_number,
+        episodeNumber: ep.episode_number,
+      });
+    }
+    if (seasonNumber > 0) loadedRegularSeasons++;
+  };
 
-    try {
-      const seasonUrl = getApiUrl(`/tv/${tmdbId}/season/${season.season_number}?language=de-DE`);
-      const seasonResponse = await fetchWithRetry(
-        seasonUrl,
-        { headers },
-        { requestBudget: budget }
-      );
-
-      if (!seasonResponse.ok) {
-        void seasonResponse.body?.cancel().catch(() => {});
-        throw new ProviderResponseError();
-      }
-      const seasonData = z
-        .object({
-          episodes: z
-            .array(
-              z.object({
-                name: z.string().nullable().optional(),
-                season_number: z.number().int().nonnegative(),
-                episode_number: z.number().int().nonnegative(),
-                air_date: z.string().nullable().optional(),
-                runtime: z.number().finite().nonnegative().nullable().optional(),
-              })
-            )
-            .max(100_000),
-        })
-        .parse(
-          await readBoundedProviderJson(
-            seasonResponse,
-            budget?.deadlineAt ?? Date.now() + 15_000,
-            5 * 1024 * 1024
-          )
-        );
-
-      for (const ep of seasonData.episodes) {
-        if (ep.season_number !== season.season_number) throw new ProviderResponseError();
-        episodes.push({
-          name: ep.name || "",
-          nameLanguage: "de",
-          aired: ep.air_date ? new Date(ep.air_date) : null,
-          runtime: ep.runtime || null,
-          seasonNumber: ep.season_number,
-          episodeNumber: ep.episode_number,
+  const fetchSingleSeason = async (seasonNumber: number): Promise<void> => {
+    const seasonUrl = getApiUrl(`/tv/${tmdbId}/season/${seasonNumber}?language=de-DE`);
+    const seasonResponse = await fetchWithRetry(seasonUrl, { headers }, { requestBudget: budget });
+    if (seasonResponse.status === 404 && seasonNumber === 0) {
+      void seasonResponse.body?.cancel().catch(() => {});
+      return;
+    }
+    if (!seasonResponse.ok) {
+      void seasonResponse.body?.cancel().catch(() => {});
+      throw new ProviderResponseError();
+    }
+    const raw = await readBoundedProviderJson(
+      seasonResponse,
+      budget?.deadlineAt ?? Date.now() + 15_000,
+      5 * 1024 * 1024
+    );
+    if (seasonNumber === 0) {
+      try {
+        appendSeasonEpisodes(0, raw);
+      } catch (error) {
+        logger.warn("TMDB", `Ignoring malformed Season 0 specials payload for "${details.name}"`, {
+          ...describeError(error),
         });
       }
+      return;
+    }
+    appendSeasonEpisodes(seasonNumber, raw);
+  };
+
+  const fetchSeasonChunk = async (seasonNumbers: number[], splitDepth = 0): Promise<void> => {
+    if (seasonNumbers.length === 0) return;
+    if (seasonNumbers.length === 1) {
+      await fetchSingleSeason(seasonNumbers[0]);
+      return;
+    }
+
+    const appendList = seasonNumbers.map((n) => `season/${n}`).join(",");
+    const batchUrl = getApiUrl(`/tv/${tmdbId}?language=de-DE&append_to_response=${appendList}`);
+    let batchBody: Record<string, unknown>;
+    let jsonPayloadResponse = false;
+    try {
+      const batchResponse = await fetchWithRetry(batchUrl, { headers }, { requestBudget: budget });
+      if (!batchResponse.ok) {
+        void batchResponse.body?.cancel().catch(() => {});
+        throw new ProviderResponseError();
+      }
+      const contentType = batchResponse.headers.get("content-type");
+      jsonPayloadResponse = !contentType || contentType.toLowerCase().includes("json");
+      batchBody = (await readBoundedProviderJson(
+        batchResponse,
+        budget?.deadlineAt ?? Date.now() + 15_000,
+        12 * 1024 * 1024
+      )) as Record<string, unknown>;
     } catch (error) {
-      if (error instanceof FetchBudgetError) throw error;
-      logger.error("TMDB", `Error fetching season ${season.season_number}`, describeError(error));
-      if (budget) throw new ProviderResponseError();
-      return null;
+      // Split oversized multi-season HTTP 200 JSON payloads (e.g. >12 MiB daily soaps) up to
+      // 2 levels without bisecting HTTP 5xx outages, HTML error pages, or identity mismatches.
+      if (
+        jsonPayloadResponse &&
+        splitDepth < 2 &&
+        !(error instanceof FetchBudgetError) &&
+        seasonNumbers.length >= 2 &&
+        (!budget || budget.remainingAttempts >= 2)
+      ) {
+        const mid = Math.ceil(seasonNumbers.length / 2);
+        await fetchSeasonChunk(seasonNumbers.slice(0, mid), splitDepth + 1);
+        await fetchSeasonChunk(seasonNumbers.slice(mid), splitDepth + 1);
+        return;
+      }
+      throw error;
+    }
+
+    if (!batchBody || typeof batchBody !== "object" || batchBody.id !== tmdbId) {
+      throw new ProviderResponseError();
+    }
+
+    const matchedAnyKey = seasonNumbers.some((n) => `season/${n}` in batchBody);
+    if (!matchedAnyKey) {
+      // Compatibility fallback if an endpoint/proxy omitted `append_to_response` season keys.
+      for (const seasonNumber of seasonNumbers) {
+        await fetchSingleSeason(seasonNumber);
+      }
+      return;
+    }
+
+    for (const seasonNumber of seasonNumbers) {
+      const payload = batchBody[`season/${seasonNumber}`];
+      if (payload === undefined || payload === null) {
+        if (seasonNumber === 0) continue;
+        // Missing regular season in a batched response must fall back explicitly, never drop silently.
+        await fetchSingleSeason(seasonNumber);
+        continue;
+      }
+      if (seasonNumber === 0) {
+        // Isolate optional Season 0 Specials parsing so a malformed special never wipes regular seasons.
+        try {
+          appendSeasonEpisodes(0, payload);
+        } catch (error) {
+          logger.warn(
+            "TMDB",
+            `Ignoring malformed Season 0 specials payload in batch for "${details.name}"`,
+            describeError(error)
+          );
+        }
+        continue;
+      }
+      appendSeasonEpisodes(seasonNumber, payload);
+    }
+  };
+
+  for (let i = 0; i < orderedSeasons.length; i += TMDB_APPEND_SEASONS_BATCH_SIZE) {
+    const chunk = orderedSeasons.slice(i, i + TMDB_APPEND_SEASONS_BATCH_SIZE);
+    try {
+      await fetchSeasonChunk(chunk);
+    } catch (error) {
+      if (chunk.some((n) => n > 0)) sawIncompleteRegularSeason = true;
+      if (error instanceof FetchBudgetError) {
+        budgetExhaustedError = error;
+        logger.warn(
+          "TMDB",
+          `Season batch budget exhausted after ${loadedRegularSeasons}/${regularSeasons.length} regular seasons for "${details.name}"`
+        );
+        break;
+      }
+      sawFatalError = true;
+      logger.warn("TMDB", `Error fetching season batch [${chunk.join(",")}]`, describeError(error));
     }
   }
+
+  // Fail closed when 0 regular seasons loaded for a show with regular seasons, or on a failed Season-0-only show.
+  if (
+    (regularSeasons.length > 0 && loadedRegularSeasons === 0) ||
+    (regularSeasons.length === 0 &&
+      hasSeasonZero &&
+      (sawFatalError || budgetExhaustedError !== null))
+  ) {
+    if (budgetExhaustedError) throw budgetExhaustedError;
+    if (budget) throw new ProviderResponseError();
+    return null;
+  }
+
+  const episodes = [...episodesByCoord.values()].sort(
+    (a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber
+  );
 
   logger.info("TMDB", `Loaded ${episodes.length} episodes for "${details.name}"`);
 
@@ -283,7 +416,15 @@ async function buildShowFromDetails(
     episodes,
   };
 
-  tvdbCache.set(cacheKey, tvdbData);
+  const isComplete =
+    !sawIncompleteRegularSeason &&
+    !budgetExhaustedError &&
+    loadedRegularSeasons >= regularSeasons.length;
+  if (isComplete) {
+    tvdbCache.set(cacheKey, tvdbData);
+  } else {
+    markIncompleteSeriesMetadata(tvdbData);
+  }
 
   return tvdbData;
 }

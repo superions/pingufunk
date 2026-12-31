@@ -172,4 +172,157 @@ describe("TMDB series lookup (S2.2)", () => {
     expect(await getShowInfoByTvdbId(83172, new HttpRequestBudget(), 33804)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it("batches 55+ seasons (incl. Season 0 Specials) via append_to_response inside default budget and tolerates partial batch failure", async () => {
+    const requestedUrls: string[] = [];
+    const seasons = Array.from({ length: 56 }, (_, idx) => ({ season_number: idx })); // 0..55
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        requestedUrls.push(`${url.pathname}${url.search}`);
+        const append = url.searchParams.get("append_to_response") ?? "";
+        if (url.pathname === "/3/tv/65432" && append.includes("external_ids")) {
+          return Response.json({
+            id: 65432,
+            name: "Tatort",
+            original_name: "Tatort",
+            seasons,
+            external_ids: { tvdb_id: 83214 },
+            translations: {
+              translations: [{ iso_639_1: "de", data: { name: "Tatort" } }],
+            },
+          });
+        }
+        if (url.pathname === "/3/tv/65432" && append.startsWith("season/")) {
+          const payload: Record<string, unknown> = { id: 65432 };
+          for (const part of append.split(",")) {
+            const seasonNum = Number(part.slice("season/".length));
+            payload[part] = {
+              episodes: [
+                {
+                  name: seasonNum === 0 ? "Tatort Spezial" : `Fall Staffel ${seasonNum}`,
+                  season_number: seasonNum,
+                  episode_number: 1,
+                  air_date: "2024-01-01",
+                  runtime: 90,
+                },
+              ],
+            };
+          }
+          return Response.json(payload);
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const tatort = await getShowInfoByTvdbId(83214, new HttpRequestBudget(), 65432);
+    expect(tatort).not.toBeNull();
+    // 1 details + 3 batched requests (20 + 20 + 16 = 56 seasons) = 4 requests total (well under 32 cap)
+    expect(requestedUrls).toHaveLength(4);
+    expect(tatort?.episodes).toHaveLength(56);
+    expect(tatort?.episodes[0]).toMatchObject({
+      seasonNumber: 0,
+      episodeNumber: 1,
+      name: "Tatort Spezial",
+    });
+    expect(tatort?.episodes.at(-1)).toMatchObject({
+      seasonNumber: 55,
+      episodeNumber: 1,
+      name: "Fall Staffel 55",
+    });
+
+    // Partial batch failure (older batch 2 returns 500) preserves newest 20 seasons WITHOUT poisoning tvdbCache
+    clearMetadataCaches();
+    let failOlderBatch = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        const append = url.searchParams.get("append_to_response") ?? "";
+        if (append.includes("external_ids")) {
+          return Response.json({
+            id: 65433,
+            name: "Partial Show",
+            seasons: Array.from({ length: 25 }, (_, i) => ({ season_number: i + 1 })),
+            external_ids: { tvdb_id: 83215 },
+          });
+        }
+        if (failOlderBatch && append.includes("season/5")) {
+          return new Response("Server Error", { status: 500 });
+        }
+        const payload: Record<string, unknown> = { id: 65433 };
+        for (const part of append.split(",")) {
+          const seasonNum = Number(part.slice("season/".length));
+          payload[part] = {
+            episodes: [
+              {
+                name: `Folge S${seasonNum}`,
+                season_number: seasonNum,
+                episode_number: 1,
+                air_date: "2024-01-01",
+                runtime: 45,
+              },
+            ],
+          };
+        }
+        return Response.json(payload);
+      })
+    );
+
+    const partial = await getShowInfoByTvdbId(83215, new HttpRequestBudget(12, 5_000), 65433);
+    expect(partial?.episodes).toHaveLength(20);
+    // Newest seasons (6..25) were fetched first, not 1..20
+    expect(partial?.episodes.at(-1)?.seasonNumber).toBe(25);
+    expect(partial?.episodes[0]?.seasonNumber).toBe(6);
+
+    // Because partial was NOT cached in tvdbCache, recovering TMDB immediately loads all 25 seasons
+    failOlderBatch = false;
+    const recovered = await getShowInfoByTvdbId(83215, new HttpRequestBudget(12, 5_000), 65433);
+    expect(recovered?.episodes).toHaveLength(25);
+
+    // Malformed Season 0 payload & duplicate season_number entries never wipe regular seasons or duplicate episodes
+    clearMetadataCaches();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        const append = url.searchParams.get("append_to_response") ?? "";
+        if (append.includes("external_ids")) {
+          return Response.json({
+            id: 65434,
+            name: "Dupe & Bad Specials",
+            seasons: [{ season_number: 0 }, { season_number: 1 }, { season_number: 1 }],
+            external_ids: { tvdb_id: 83216 },
+          });
+        }
+        return Response.json({
+          id: 65434,
+          "season/0": { episodes: null }, // malformed specials payload
+          "season/1": {
+            episodes: [
+              {
+                name: "Eins",
+                season_number: 1,
+                episode_number: 1,
+                air_date: "2024-01-01",
+                runtime: 45,
+              },
+              {
+                name: "Eins",
+                season_number: 1,
+                episode_number: 1,
+                air_date: "2024-01-01",
+                runtime: 45,
+              },
+            ],
+          },
+        });
+      })
+    );
+    const clean = await getShowInfoByTvdbId(83216, new HttpRequestBudget(8, 5_000), 65434);
+    expect(clean?.episodes).toHaveLength(1);
+    expect(clean?.episodes[0]).toMatchObject({ seasonNumber: 1, episodeNumber: 1, name: "Eins" });
+  });
 });

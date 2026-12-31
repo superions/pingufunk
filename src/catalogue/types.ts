@@ -176,8 +176,6 @@ function fieldValue(entry: CatalogueEntry, field: string): string {
       return entry.topic;
     case "title":
       return entry.title;
-    case "description":
-      return entry.description;
     default:
       return "";
   }

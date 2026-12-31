@@ -8,6 +8,10 @@ import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
 import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
 import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
+import {
+  isIncompleteSeriesMetadata,
+  markIncompleteSeriesMetadata,
+} from "@/metadata/partial-marker";
 import { mergeSonarrShow, SonarrUnavailableError, type SonarrShow } from "./sonarr-metadata";
 import {
   findArrSeriesTvdbIdByExternalId,
@@ -72,11 +76,15 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
 }
 
 async function persistTvdbSeries(data: TvdbData): Promise<void> {
-  if (!writesEnabled()) return;
+  if (!writesEnabled() || isIncompleteSeriesMetadata(data)) return;
   const ttlSeconds = Math.max(60, getMetadataTTL());
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
-  const languageSlug = data.episodeNameLanguage === "de" ? "tmdb:de" : null;
+  // Persist localized German provenance whenever any episode carries a localized German title,
+  // preventing partially-German TVDB series from turning into Sonarr conflicts after DB reload.
+  const hasLocalizedGerman =
+    data.episodeNameLanguage === "de" || data.episodes.some((ep) => ep.nameLanguage === "de");
+  const languageSlug = hasLocalizedGerman ? "tmdb:de" : null;
   try {
     await writeTransaction(
       async (tx) => {
@@ -123,6 +131,106 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   }
 }
 
+function toUtcIsoDay(date: Date | null | undefined): string | null {
+  return date && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null;
+}
+
+/**
+ * Merge TMDB German episodes & DACH aliases into a TVDB series when TVDB lacks predominant
+ * German episode localization so configuring both providers never degrades German matching.
+ * Never overlays TMDB titles across conflicting UTC air days (TVDB/TMDB season-split safety)
+ * and preserves already-verified TVDB German episode titles.
+ */
+function mergeTvdbAndTmdbShow(tvdb: TvdbData, tmdb: TvdbData): TvdbData {
+  const germanName =
+    tvdb.germanName &&
+    tvdb.germanName.trim().toLocaleLowerCase("de-DE") !==
+      tvdb.name.trim().toLocaleLowerCase("de-DE")
+      ? tvdb.germanName
+      : tmdb.germanName || tvdb.germanName;
+
+  const seenAliases = new Set(
+    [tvdb.name, germanName].filter(Boolean).map((v) => v!.trim().toLocaleLowerCase("de-DE"))
+  );
+  const aliases: TvdbAlias[] = [];
+  for (const alias of [...tvdb.aliases, ...tmdb.aliases]) {
+    const trimmed = alias.name.trim();
+    const key = trimmed.toLocaleLowerCase("de-DE");
+    if (!trimmed || seenAliases.has(key)) continue;
+    seenAliases.add(key);
+    aliases.push({ name: trimmed, language: alias.language });
+  }
+
+  const episodesByCoord = new Map(
+    tvdb.episodes.map((ep) => [`${ep.seasonNumber}:${ep.episodeNumber}`, ep])
+  );
+  for (const tmdbEp of tmdb.episodes) {
+    const coord = `${tmdbEp.seasonNumber}:${tmdbEp.episodeNumber}`;
+    const existing = episodesByCoord.get(coord);
+    const tmdbName = tmdbEp.name.trim();
+    if (existing && tmdbName) {
+      const existingDay = toUtcIsoDay(existing.aired);
+      const tmdbDay = toUtcIsoDay(tmdbEp.aired);
+      // Fail closed when TVDB and TMDB disagree on the episode's air date (different season split).
+      if (existingDay && tmdbDay && existingDay !== tmdbDay) {
+        continue;
+      }
+      // Preserve an already-verified German TVDB episode title rather than overwriting it.
+      if (existing.nameLanguage === "de" && existing.name.trim()) {
+        const alternateNames =
+          existing.name.trim().toLocaleLowerCase("de-DE") !== tmdbName.toLocaleLowerCase("de-DE")
+            ? [...new Set([...(existing.alternateNames ?? []), tmdbName])]
+            : existing.alternateNames;
+        episodesByCoord.set(coord, {
+          ...existing,
+          ...(alternateNames && alternateNames.length > 0 ? { alternateNames } : {}),
+          aired: existing.aired ?? tmdbEp.aired,
+          runtime: existing.runtime ?? tmdbEp.runtime,
+        });
+        continue;
+      }
+      const prevName = existing.name.trim();
+      const alternateNames =
+        prevName && prevName.toLocaleLowerCase("de-DE") !== tmdbName.toLocaleLowerCase("de-DE")
+          ? [...new Set([...(existing.alternateNames ?? []), prevName])]
+          : existing.alternateNames;
+      episodesByCoord.set(coord, {
+        ...existing,
+        name: tmdbName,
+        nameLanguage: tmdbEp.nameLanguage ?? "de",
+        ...(alternateNames && alternateNames.length > 0 ? { alternateNames } : {}),
+        aired: existing.aired ?? tmdbEp.aired,
+        runtime: existing.runtime ?? tmdbEp.runtime,
+      });
+    } else if (!existing) {
+      episodesByCoord.set(coord, tmdbEp);
+    }
+  }
+
+  const episodes = [...episodesByCoord.values()].sort(
+    (a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber
+  );
+
+  const merged: TvdbData = {
+    ...tvdb,
+    germanName,
+    aliases,
+    episodeNameLanguage: tmdb.episodeNameLanguage ?? tvdb.episodeNameLanguage,
+    episodes,
+  };
+  if (isIncompleteSeriesMetadata(tvdb) || isIncompleteSeriesMetadata(tmdb)) {
+    markIncompleteSeriesMetadata(merged);
+  }
+  return merged;
+}
+
+function supplementWithCompleteness(localShow: TvdbData | null, data: TvdbData): TvdbData {
+  const supplemented = supplementLocalShow(localShow, data);
+  return isIncompleteSeriesMetadata(data)
+    ? markIncompleteSeriesMetadata(supplemented)
+    : supplemented;
+}
+
 export async function getBaseSeriesMetadata(
   tvdbId: number,
   budget?: RequestBudgetLike,
@@ -135,35 +243,56 @@ export async function getBaseSeriesMetadata(
 
   // Check persistent DB cache before calling external TVDB/TMDB APIs.
   const persisted = await readPersistentTvdbSeries(tvdbId);
-  if (persisted) return supplementLocalShow(localShow, persisted);
+  if (persisted) return supplementWithCompleteness(localShow, persisted);
 
   let providerUnavailable = false;
   const tvdbApiKey = await getCredentialSetting("api.tvdb.key");
+  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
+  const hasValidTmdb = Boolean(tmdbApiKey?.startsWith("eyJ"));
+
+  let tvdbResult: TvdbData | null = null;
   if (tvdbApiKey) {
     try {
-      const tvdbResult = await getTvdbShow(tvdbId, budget);
-      if (tvdbResult) {
-        await persistTvdbSeries(tvdbResult);
-        return supplementLocalShow(localShow, tvdbResult);
-      }
+      tvdbResult = await getTvdbShow(tvdbId, budget);
     } catch {
       budget?.assertAvailable();
       providerUnavailable = true;
     }
   }
 
-  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
-  if (tmdbApiKey?.startsWith("eyJ")) {
+  // If TVDB succeeded with predominant German localization (or no TMDB key exists), return it;
+  // otherwise allow TMDB to enrich missing German episode titles & DACH aliases.
+  if (tvdbResult && (tvdbResult.episodeNameLanguage === "de" || !hasValidTmdb)) {
+    await persistTvdbSeries(tvdbResult);
+    return supplementWithCompleteness(localShow, tvdbResult);
+  }
+
+  let tmdbEnrichmentFailed = false;
+  if (hasValidTmdb) {
     try {
       const tmdbResult = await getTmdbShow(tvdbId, budget, knownTmdbId);
       if (tmdbResult) {
-        await persistTvdbSeries(tmdbResult);
-        return supplementLocalShow(localShow, tmdbResult);
+        const merged = tvdbResult ? mergeTvdbAndTmdbShow(tvdbResult, tmdbResult) : tmdbResult;
+        await persistTvdbSeries(merged);
+        return supplementWithCompleteness(localShow, merged);
       }
     } catch {
-      budget?.assertAvailable();
-      providerUnavailable = true;
+      tmdbEnrichmentFailed = true;
+      if (!tvdbResult) {
+        budget?.assertAvailable();
+        providerUnavailable = true;
+      }
     }
+  }
+
+  if (tvdbResult) {
+    // Do NOT persist un-localized TVDB fallback when optional TMDB enrichment failed transiently.
+    // Clone before marking incomplete so we never taint `tvdbCache`'s live cached object reference.
+    if (tmdbEnrichmentFailed) {
+      return supplementWithCompleteness(localShow, markIncompleteSeriesMetadata({ ...tvdbResult }));
+    }
+    await persistTvdbSeries(tvdbResult);
+    return supplementWithCompleteness(localShow, tvdbResult);
   }
 
   if (localShow) return localShow;
@@ -258,7 +387,7 @@ export async function resolveSeries(
     budget?.assertAvailable();
     baseUnavailable = true;
   }
-  if (base) {
+  if (base && !isIncompleteSeriesMetadata(base)) {
     const cacheKey = metadataCacheKey("sonarr-base", tvdbId, null);
     baseShowMisses.delete(cacheKey);
     baseShows.set(cacheKey, structuredClone(base));
