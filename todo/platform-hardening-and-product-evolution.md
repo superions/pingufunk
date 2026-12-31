@@ -949,7 +949,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/lib/notifications.test.ts`, neue `src/app/settings/notifications-settings-card.test.tsx`): 503 → 200-Retry liefert aus; 400 wird nicht retried; jedes neue Event respektiert Opt-in, Dedup und alle 6 Payload-Formate; 0 Secret-Leaks.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite ui.unit --suite docs.guard --strict`.
 
-- [ ] **R7.3 — Online-SQLite-Backup & `replace`-Modus für Config-Import**
+- [x] **R7.3 — Online-SQLite-Backup & `replace`-Modus für Config-Import**
   - **Abhängigkeit:** `R2.1a`, `R3.1b`, `R6.1a`.
   - **Zielowner & Dateien/Symbole:**
     - Neu: `src/server/sqlite-backup.ts`, neu: `src/app/api/system/backup/route.ts`,

@@ -215,7 +215,7 @@ export function SystemInfoCard({
           </div>
         </CardContent>
       </Card>
-      <ConfigBackupCard />
+      <ConfigBackupCard databaseProvider={systemInfo?.database.provider} />
     </div>
   );
 }

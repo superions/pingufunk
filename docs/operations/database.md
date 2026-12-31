@@ -231,6 +231,18 @@ DATABASE_URL_FILE=/srv/secrets/pingufunk_database_url \
 Niemals eine aktiv beschriebene SQLite-Datei einfach mit `cp` kopieren, ohne
 WAL zu berücksichtigen:
 
+- **1-Klick Online-Backup per Web-UI / HTTP (`GET /api/system/backup`):**
+  Über `/settings` → Tab _System_ → _Datenbank-Backup (.sqlite)_ oder direkt
+  über den UI-Auth-geschützten Endpunkt `GET /api/system/backup` erstellt
+  Pingufunk mittels `node:sqlite` `backup()` auf einer lesenden Verbindung eine
+  transaktionskonsistente, WAL-bereinigte Einzeldatei-Kopie von
+  `rundfunkarr.db` in einem privaten Temp-Verzeichnis (`0700`, kompatibel mit
+  `read_only: true`), prüft `PRAGMA quick_check` und streamt die Datei mit
+  `Cache-Control: no-store`. Temporäre Dateien werden sauber nach Stream-Ende
+  oder Abbruch entfernt. Auf PostgreSQL liefert der Endpunkt ehrlich HTTP `400`
+  mit Verweis auf `pg_dump`.
+- **CLI-Snapshot (offline / automatisiert):**
+
 ```bash
 # Konsistente Online-Kopie über SQLite-Backup-API (Snapshot-Tool oder sqlite3 .backup)
 node scripts/postgresql-snapshot.mjs \
@@ -241,10 +253,16 @@ node scripts/postgresql-snapshot.mjs \
 - **`catalogue.sqlite` bewusst aussparen:** Der lokale Mediathek-Katalog wird
   beim nächsten Start automatisch neu geladen und spart hunderte Megabyte im
   Backup.
-- **Konfigurations-Export:** Über `GET /api/settings/export` (oder `/settings`
-  → Tab _System_ → _Konfiguration sichern / wiederherstellen_) lässt sich ein
+- **Konfigurations-Export & Import (`merge` | `replace`):** Über
+  `GET /api/settings/export` (oder `/settings` → Tab _System_) lässt sich ein
   geheimnisfreies JSON-Backup (`pingufunk_config_v1`: Settings, Rulesets,
-  YouTube-Register) sichern.
+  YouTube-Register) sichern und per `POST /api/settings/import` wiederherstellen:
+  - `?mode=merge` (Standard): aktualisiert/ergänzt Einträge aus dem Backup und
+    behält bestehende Einträge außerhalb des Backups.
+  - `?mode=replace`: entfernt zusätzlich atomar alle exportierbaren Settings
+    und benutzerdefinierten Rulesets, die nicht im Backup enthalten sind
+    (`internal.*`-Laufzeitdaten und Server-Secrets bleiben immer unberührt;
+    `?dryRun=1&mode=replace` weist alle Löschungen vorab aus).
 - **Secrets getrennt sichern:** Die bis zu 13 Secret-Dateien (`*_FILE`) gehören
   ausschließlich in das verschlüsselte Offline-/Host-Backup, niemals in die
   Datenbank oder das JSON-Config-Backup.

@@ -509,4 +509,115 @@ describe("config-backup (pingufunk_config_v1)", () => {
       });
     }
   });
+
+  it("computes mode=replace deletions for unmatched exportable settings and rulesets while protecting internal.* and secrets (R7.3)", () => {
+    const incoming = parseConfigBackup({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {
+        "download.quality": "1080p",
+      },
+      rulesets: [
+        {
+          id: "rule-keep",
+          topic: "Feuer & Flamme",
+          tvdbId: 329324,
+          showName: "Feuer & Flamme",
+          germanName: "Feuer & Flamme",
+          priority: 0,
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: "[]",
+          episodeRegex: "Folge\\s*(\\d+)",
+          seasonRegex: "Staffel\\s*(\\d+)",
+          titleRegexRules: "[]",
+        },
+      ],
+      youtube: null,
+    });
+    expect(incoming.ok).toBe(true);
+    if (!incoming.ok) return;
+
+    const currentState = {
+      configRows: [
+        { key: "download.quality", value: "all" },
+        { key: "download.categories", value: "dokus" },
+        { key: "matching.strategy", value: "fuzzy" },
+        { key: "internal.queue.paused", value: "true" },
+        { key: "internal.workerLease.v1", value: "{}" },
+        { key: "api.tvdb.key", value: "legacy-secret-do-not-delete" },
+        { key: YOUTUBE_REGISTRY_KEY, value: "{}" },
+      ],
+      rulesets: [
+        {
+          id: "rule-keep",
+          topic: "Feuer & Flamme",
+          tvdbId: 329324,
+          showName: "Feuer & Flamme",
+          germanName: "Feuer & Flamme",
+          priority: 0,
+          matchingStrategy: "SeasonAndEpisodeNumber" as const,
+          filters: "[]",
+          episodeRegex: "Folge\\s*(\\d+)",
+          seasonRegex: "Staffel\\s*(\\d+)",
+          titleRegexRules: "[]",
+        },
+        {
+          id: "rule-drop-sibling",
+          topic: "Feuer & Flamme",
+          tvdbId: 329324,
+          showName: "Feuer & Flamme",
+          germanName: "Feuer & Flamme",
+          priority: 20,
+          matchingStrategy: "ItemTitleExact" as const,
+          filters: "[]",
+          episodeRegex: "",
+          seasonRegex: "",
+          titleRegexRules: "[]",
+        },
+        {
+          id: "rule-drop-other",
+          topic: "Tatort",
+          tvdbId: 83214,
+          showName: "Tatort",
+          germanName: "Tatort",
+          priority: 0,
+          matchingStrategy: "ItemTitleExact" as const,
+          filters: "[]",
+          episodeRegex: "",
+          seasonRegex: "",
+          titleRegexRules: "[]",
+        },
+      ],
+    };
+
+    const mergeDiff = computeConfigBackupDiff(currentState, incoming.data);
+    expect(mergeDiff.mode).toBe("merge");
+    expect(mergeDiff.settingsRemoved).toEqual([]);
+    expect(mergeDiff.rulesetsRemoved).toEqual([]);
+
+    const replaceDiff = computeConfigBackupDiff(currentState, incoming.data, { mode: "replace" });
+    expect(replaceDiff.mode).toBe("replace");
+    expect(replaceDiff.settingsChanged).toEqual([
+      { key: "download.quality", before: "all", after: "1080p" },
+    ]);
+    expect(replaceDiff.settingsRemoved).toEqual([
+      { key: "download.categories", before: "dokus" },
+      { key: "matching.strategy", before: "fuzzy" },
+    ]);
+    expect(replaceDiff.rulesetsUnchanged).toBe(1);
+    expect(replaceDiff.rulesetsRemoved).toEqual([
+      {
+        id: "rule-drop-sibling",
+        tvdbId: 329324,
+        topic: "Feuer & Flamme",
+        showName: "Feuer & Flamme",
+      },
+      {
+        id: "rule-drop-other",
+        tvdbId: 83214,
+        topic: "Tatort",
+        showName: "Tatort",
+      },
+    ]);
+  });
 });

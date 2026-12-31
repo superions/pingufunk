@@ -9,6 +9,7 @@ import {
   MAX_CONFIG_BACKUP_BYTES,
   parseConfigBackup,
   planRulesetBackupImport,
+  type ConfigBackupImportMode,
   type ConfigBackupRuleset,
 } from "@/lib/config-backup";
 import { describeError, logger } from "@/lib/logger";
@@ -81,6 +82,18 @@ export const POST = withApiHandler(
   async ({ request }) => {
     const dryRunParam = request.nextUrl.searchParams.get("dryRun");
     const dryRun = dryRunParam === "1" || dryRunParam === "true";
+
+    const rawMode = request.nextUrl.searchParams.get("mode");
+    let mode: ConfigBackupImportMode = "merge";
+    if (rawMode !== null && rawMode !== "") {
+      if (rawMode !== "merge" && rawMode !== "replace") {
+        return NextResponse.json(
+          { error: 'Ungültiger Import-Modus (erlaubt: "merge" oder "replace").' },
+          { status: 400 }
+        );
+      }
+      mode = rawMode;
+    }
 
     if (!dryRun && !writesEnabled()) {
       return NextResponse.json(
@@ -178,14 +191,31 @@ export const POST = withApiHandler(
       }
     }
 
-    const diff = computeConfigBackupDiff({ configRows, rulesets: currentRulesets }, validated.data);
+    const diff = computeConfigBackupDiff(
+      { configRows, rulesets: currentRulesets },
+      validated.data,
+      {
+        mode,
+      }
+    );
 
     if (dryRun) {
-      return NextResponse.json({ ok: true, dryRun: true, diff });
+      return NextResponse.json({ ok: true, dryRun: true, mode, diff });
     }
 
     await writeTransaction(
       async (tx) => {
+        if (mode === "replace") {
+          const settingsToDelete = diff.settingsRemoved.map((entry) => entry.key);
+          if (settingsToDelete.length > 0) {
+            await tx.config.deleteMany({ where: { key: { in: settingsToDelete } } });
+          }
+          const rulesetIdsToDelete = diff.rulesetsRemoved.map((entry) => entry.id);
+          if (rulesetIdsToDelete.length > 0) {
+            await tx.generatedRuleset.deleteMany({ where: { id: { in: rulesetIdsToDelete } } });
+          }
+        }
+
         for (const [key, value] of Object.entries(validated.data.settings)) {
           if (value === undefined) continue;
           await tx.config.upsert({
@@ -253,7 +283,7 @@ export const POST = withApiHandler(
       youtubeCatalogueRuntime.controller?.abort();
       clearEnrichmentMemoryState();
     }
-    if (validated.data.rulesets.length > 0) {
+    if (validated.data.rulesets.length > 0 || diff.rulesetsRemoved.length > 0) {
       try {
         await loadGeneratedRulesets();
       } catch (error) {
@@ -265,6 +295,6 @@ export const POST = withApiHandler(
         );
       }
     }
-    return NextResponse.json({ ok: true, dryRun: false, diff });
+    return NextResponse.json({ ok: true, dryRun: false, mode, diff });
   }
 );

@@ -220,12 +220,24 @@ export interface ConfigBackupV1 {
   ignoredLegacyKeys?: string[];
 }
 
+export type ConfigBackupImportMode = "merge" | "replace";
+
+interface RemovedRulesetDiffEntry {
+  id: string;
+  tvdbId: number;
+  topic: string;
+  showName: string;
+}
+
 export interface ConfigBackupDiff {
+  mode: ConfigBackupImportMode;
   settingsChanged: Array<{ key: string; before: string | null; after: string }>;
+  settingsRemoved: Array<{ key: string; before: string }>;
   settingsUnchanged: number;
   ignoredLegacyKeys?: string[];
   rulesetsAdded: number;
   rulesetsUpdated: number;
+  rulesetsRemoved: RemovedRulesetDiffEntry[];
   rulesetsUnchanged: number;
   youtubeChanged: boolean;
   youtubeChannels: number;
@@ -529,16 +541,49 @@ export function buildConfigBackupExport(input: {
   };
 }
 
+/**
+ * Identify existing persisted rulesets NOT matched by `planRulesetBackupImport`, used exclusively
+ * by `mode=replace` so dry-run preview and atomic transaction deletions agree 100%.
+ */
+function planRulesetBackupDeletions(
+  currentRulesets: ReadonlyArray<ConfigBackupRulesetInput>,
+  plan: ReadonlyArray<PlannedRulesetImportEntry>
+): RemovedRulesetDiffEntry[] {
+  const matchedIds = new Set<string>();
+  for (const entry of plan) {
+    if (entry.action === "update" || entry.action === "unchanged") {
+      matchedIds.add(entry.existingId);
+    }
+  }
+  const removals: RemovedRulesetDiffEntry[] = [];
+  for (let index = 0; index < currentRulesets.length; index++) {
+    const rule = currentRulesets[index];
+    const effectiveId = rule.id ?? `__existing_${index}`;
+    if (!matchedIds.has(effectiveId)) {
+      removals.push({
+        id: effectiveId,
+        tvdbId: rule.tvdbId,
+        topic: rule.topic,
+        showName: rule.showName,
+      });
+    }
+  }
+  return removals;
+}
+
 /** Compute a human-readable dry-run diff between current DB state and an incoming backup. */
 export function computeConfigBackupDiff(
   current: {
     configRows: Array<{ key: string; value: string }>;
     rulesets: ConfigBackupRulesetInput[];
   },
-  incoming: ConfigBackupV1
+  incoming: ConfigBackupV1,
+  options?: { mode?: ConfigBackupImportMode }
 ): ConfigBackupDiff {
+  const mode: ConfigBackupImportMode = options?.mode ?? "merge";
   const currentMap = new Map(current.configRows.map((row) => [row.key, row.value]));
   const settingsChanged: Array<{ key: string; before: string | null; after: string }> = [];
+  const settingsRemoved: Array<{ key: string; before: string }> = [];
   let settingsUnchanged = 0;
 
   for (const [key, after] of Object.entries(incoming.settings)) {
@@ -555,6 +600,15 @@ export function computeConfigBackupDiff(
     }
   }
 
+  if (mode === "replace") {
+    for (const row of [...current.configRows].sort((a, b) => a.key.localeCompare(b.key))) {
+      if (!isExportableSettingKey(row.key)) continue;
+      if (!Object.hasOwn(incoming.settings, row.key)) {
+        settingsRemoved.push({ key: row.key, before: row.value });
+      }
+    }
+  }
+
   const plan = planRulesetBackupImport(current.rulesets, incoming.rulesets);
   let rulesetsAdded = 0;
   let rulesetsUpdated = 0;
@@ -564,6 +618,8 @@ export function computeConfigBackupDiff(
     else if (entry.action === "update") rulesetsUpdated++;
     else rulesetsUnchanged++;
   }
+  const rulesetsRemoved =
+    mode === "replace" ? planRulesetBackupDeletions(current.rulesets, plan) : [];
 
   const currentYoutubeRaw = currentMap.get(YOUTUBE_REGISTRY_KEY) ?? null;
   const currentYoutube = currentYoutubeRaw
@@ -574,13 +630,16 @@ export function computeConfigBackupDiff(
     JSON.stringify(currentYoutube) !== JSON.stringify(incoming.youtube);
 
   return {
+    mode,
     settingsChanged,
+    settingsRemoved,
     settingsUnchanged,
     ...(incoming.ignoredLegacyKeys?.length
       ? { ignoredLegacyKeys: [...incoming.ignoredLegacyKeys] }
       : {}),
     rulesetsAdded,
     rulesetsUpdated,
+    rulesetsRemoved,
     rulesetsUnchanged,
     youtubeChanged,
     youtubeChannels: incoming.youtube?.channels.length ?? 0,
