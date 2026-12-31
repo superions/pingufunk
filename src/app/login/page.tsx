@@ -2,20 +2,34 @@
 
 import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Lock, Loader2, LogIn } from "lucide-react";
+import { Eye, EyeOff, Loader2, Lock, LogIn, ShieldCheck } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/button";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { sanitizeNextPath } from "@/lib/ui-redirect";
+
+function parseRetryAfterSeconds(headers: Headers): number {
+  const raw = headers.get("retry-after")?.trim();
+  if (!raw) return 0;
+  if (/^\d+$/.test(raw)) return Math.max(1, Math.min(3600, Number(raw)));
+  const parsedDate = Date.parse(raw);
+  if (Number.isFinite(parsedDate)) {
+    const diff = Math.ceil((parsedDate - Date.now()) / 1000);
+    return Math.max(1, Math.min(3600, diff));
+  }
+  return 0;
+}
 
 function LoginForm() {
   const searchParams = useSearchParams();
   const nextPath = sanitizeNextPath(searchParams.get("next"));
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryAfterSec, setRetryAfterSec] = useState(0);
   const [sessionState, setSessionState] = useState<
     "checking" | "ready" | "misconfigured" | "forward-auth"
   >("checking");
@@ -59,9 +73,17 @@ function LoginForm() {
     };
   }, [nextPath]);
 
+  useEffect(() => {
+    if (retryAfterSec <= 0) return;
+    const timer = setInterval(() => {
+      setRetryAfterSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1_000);
+    return () => clearInterval(timer);
+  }, [retryAfterSec]);
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submitting || sessionState !== "ready") return;
+    if (submitting || sessionState !== "ready" || retryAfterSec > 0) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -76,7 +98,15 @@ function LoginForm() {
       }
       window.location.assign(nextPath);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : "Netzwerkfehler bei der Anmeldung");
+      if (err instanceof ApiClientError) {
+        if (err.status === 429) {
+          const seconds = parseRetryAfterSeconds(err.headers) || 30;
+          setRetryAfterSec(seconds);
+        }
+        setError(err.message);
+      } else {
+        setError("Netzwerkfehler bei der Anmeldung");
+      }
       setSubmitting(false);
     }
   };
@@ -86,7 +116,7 @@ function LoginForm() {
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-3">
           <Brand />
-          <CardTitle className="flex items-center gap-2 text-xl">
+          <CardTitle as="h2" className="flex items-center gap-2 text-xl">
             <Lock className="w-5 h-5 text-primary" />
             Web-UI Anmeldung
           </CardTitle>
@@ -95,48 +125,84 @@ function LoginForm() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="ui-login-password" className="text-sm font-medium block">
-                Passwort
-              </label>
-              <Input
-                id="ui-login-password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                disabled={submitting || sessionState !== "ready"}
-                placeholder="Web-UI Passwort eingeben"
-                required
-              />
-            </div>
-
-            {sessionState === "checking" && (
-              <output className="block text-xs text-muted-foreground">
+          {sessionState === "checking" ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              <output className="block text-sm text-muted-foreground">
                 Sitzungsstatus wird geprüft…
               </output>
-            )}
-
-            {error && (
-              <p role="alert" className="text-sm text-destructive">
+            </div>
+          ) : sessionState === "forward-auth" || sessionState === "misconfigured" ? (
+            <div className="space-y-3">
+              <div
+                role="alert"
+                className="rounded-lg border border-status-error-border bg-status-error-surface p-3 text-sm text-status-error"
+              >
                 {error}
-              </p>
-            )}
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="ui-login-password" className="text-sm font-medium block">
+                  Passwort
+                </label>
+                <div className="relative">
+                  <Input
+                    id="ui-login-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    disabled={submitting}
+                    aria-invalid={Boolean(error)}
+                    placeholder="Web-UI Passwort eingeben"
+                    className="pr-10"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? "Passwort verbergen" : "Passwort anzeigen"}
+                    aria-pressed={showPassword}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
 
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={submitting || sessionState !== "ready" || !password}
-            >
-              {submitting || sessionState === "checking" ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <LogIn className="w-4 h-4 mr-2" />
+              {retryAfterSec > 0 && (
+                <output className="block rounded-md border border-status-warning-border bg-status-warning-surface px-3 py-2 text-xs text-status-warning tabular-nums">
+                  Zu viele Anmeldeversuche. Bitte in {retryAfterSec} s erneut versuchen.
+                </output>
               )}
-              {sessionState === "checking" ? "Prüfe Sitzung…" : "Anmelden"}
-            </Button>
-          </form>
+
+              {error && (
+                <p role="alert" className="text-sm text-status-error">
+                  {error}
+                </p>
+              )}
+
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={submitting || !password || retryAfterSec > 0}
+              >
+                {submitting ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogIn className="w-4 h-4" />
+                )}
+                {retryAfterSec > 0 ? `Warten (${retryAfterSec} s)…` : "Anmelden"}
+              </Button>
+
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                Sitzung wird per HttpOnly-Cookie geschützt und kann serverseitig widerrufen werden.
+              </p>
+            </form>
+          )}
         </CardContent>
       </Card>
     </div>

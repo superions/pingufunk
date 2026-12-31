@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useOptionalLiveEventsContext } from "@/contexts/live-events-context";
 import type { LiveActivityEvent } from "@/lib/live-events";
 
 interface UseLiveEventsOptions {
@@ -11,15 +12,16 @@ interface UseLiveEventsOptions {
 
 /**
  * Subscribe to Pingufunk's `/api/events` SSE stream while the page is active.
- * Returns `connected` so callers automatically fall back to throttled polling
- * whenever the EventSource disconnects or the browser does not support SSE.
+ * Automatically reuses the shared tab-wide `LiveEventsProvider` stream when mounted inside
+ * `RootLayout` (1 EventSource per tab), with a standalone EventSource fallback for isolated tests.
  */
 export function useLiveEvents({
   enabled = true,
   onQueueUpdated,
   onActivityRecorded,
 }: UseLiveEventsOptions): boolean {
-  const [connected, setConnected] = useState(false);
+  const shared = useOptionalLiveEventsContext();
+  const [standaloneConnected, setStandaloneConnected] = useState(false);
   const queueHandlerRef = useRef(onQueueUpdated);
   const activityHandlerRef = useRef(onActivityRecorded);
 
@@ -31,9 +33,22 @@ export function useLiveEvents({
     activityHandlerRef.current = onActivityRecorded;
   }, [onActivityRecorded]);
 
+  // Shared 1-stream subscription when inside LiveEventsProvider.
   useEffect(() => {
+    if (!shared || !enabled) return;
+    const unsubQueue = shared.subscribeQueue(() => queueHandlerRef.current?.());
+    const unsubActivity = shared.subscribeActivity((event) => activityHandlerRef.current?.(event));
+    return () => {
+      unsubQueue();
+      unsubActivity();
+    };
+  }, [shared, enabled]);
+
+  // Standalone fallback for isolated hook tests rendered outside LiveEventsProvider.
+  useEffect(() => {
+    if (shared) return;
     if (!enabled || typeof EventSource === "undefined") {
-      setConnected(false);
+      setStandaloneConnected(false);
       return;
     }
 
@@ -82,11 +97,9 @@ export function useLiveEvents({
       }
     };
 
-    const handleOpen = () => setConnected(true);
+    const handleOpen = () => setStandaloneConnected(true);
     const handleError = () => {
-      setConnected(false);
-      // EventSource cannot inspect HTTP status codes directly: probe session state so an expired
-      // UI cookie closes the stream instead of looping 401 reconnects forever.
+      setStandaloneConnected(false);
       if (disposed || sessionProbeInFlight || typeof fetch !== "function") return;
       sessionProbeInFlight = true;
       void probeSessionOnError();
@@ -122,9 +135,10 @@ export function useLiveEvents({
       source.removeEventListener("queue.updated", handleQueueUpdated);
       source.removeEventListener("activity.recorded", handleActivityRecorded as EventListener);
       source.close();
-      setConnected(false);
+      setStandaloneConnected(false);
     };
-  }, [enabled]);
+  }, [shared, enabled]);
 
-  return connected;
+  if (shared) return enabled && shared.connected;
+  return standaloneConnected;
 }

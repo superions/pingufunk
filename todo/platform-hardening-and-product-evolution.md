@@ -757,7 +757,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R6 — Hochwertige Desktop-UI, UX-Exzellenz & Freischaltung aller Backend-Features
 
-- [ ] **R6.1a — Design-System-Exzellenz, Kontrast-Tokens, Theme-Switcher, Shared-UI-Primitive, 1-Stream-SSE & Login-Politur**
+- [x] **R6.1a — Design-System-Exzellenz, Kontrast-Tokens, Theme-Switcher, Shared-UI-Primitive, 1-Stream-SSE & Login-Politur**
   - **Abhängigkeit:** `R1.4b`.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/globals.css`, `src/app/layout.tsx`, `src/components/layout/sidebar.tsx`,
