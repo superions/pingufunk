@@ -66,8 +66,8 @@ it("keeps generated domain contracts equal across both clients", () => {
         })),
       }));
   expect(domain(sqliteDmmf.datamodel.models)).toEqual(domain(pgDmmf.datamodel.models));
-  expect(sqliteDmmf.datamodel.models).toHaveLength(12);
-  expect(pgDmmf.datamodel.models).toHaveLength(15);
+  expect(sqliteDmmf.datamodel.models).toHaveLength(13);
+  expect(pgDmmf.datamodel.models).toHaveLength(16);
   expect(Object.keys(SqlitePrisma.ModelName).sort()).toEqual(
     sqliteDmmf.datamodel.models.map((m) => m.name).sort()
   );
@@ -99,7 +99,7 @@ describe("PostgreSQL schema lineage", () => {
     expect(schema).toContain('provider = "postgresql"');
     expect(lock).toContain('provider = "postgresql"');
     expect(legacy).toContain('provider = "sqlite"');
-    expect(modelNames(schema)).toHaveLength(15);
+    expect(modelNames(schema)).toHaveLength(16);
     for (const model of modelNames(schema)) {
       expect(allMigrationsSql).toContain(`CREATE TABLE "${model}"`);
     }

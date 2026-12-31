@@ -858,7 +858,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale UI-Tests (`src/app/rulesets/ruleset-editor-dialog.test.tsx`, neue Builder-/Bundled-Specs): Erstellen/Testen rein über den visuellen Builder; Klonen eines gebündelten Rulesets; Auto-Suggest befüllt Strategie & Regex; Dry-Run sendet `tvdbId`; `writesEnabled=false` sperrt Save/Delete, erlaubt Dry-Run. Desktop-Visual-QA auf `/rulesets`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ui.unit --strict`, `./scripts/pf build`.
 
-- [ ] **R6.5 — Diagnose & Logs (`/logs`): Persistentes Audit-Log, `Sync`-Filter, Suche/Export & Match-Debugger-Ausbau**
+- [x] **R6.5 — Diagnose & Logs (`/logs`): Persistentes Audit-Log, `Sync`-Filter, Suche/Export & Match-Debugger-Ausbau**
   - **Abhängigkeit:** `R2.1b`, `R2.4a`, `R6.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `prisma/schema.prisma`, `prisma/legacy/sqlite/schema.prisma` + Dual-Backend-Migration (rekonstruierbare Tabelle `ActivityEvent` mit `id String @id @default(cuid())` — ausdrücklich **kein** `@default(autoincrement())`, damit `postgresql-verify.mjs` `synchronizeOwnedSequences` nicht fehlschlägt — und Retention-Cap 2.000–5.000 Zeilen),

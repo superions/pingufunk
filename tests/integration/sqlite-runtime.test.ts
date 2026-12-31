@@ -394,3 +394,87 @@ it("runs independent SQLite maintenance (expired TopicCategory prune + PRAGMA op
     (globalThis as { prisma?: unknown }).prisma = undefined;
   }
 });
+
+it("persists redacted ActivityEvent rows across restarts, honors PINGUFUNK_WRITES_ENABLED=0, and prunes retention cap on SQLite (R6.5)", async () => {
+  const filename = location();
+  vi.stubEnv("DATABASE_URL", `file:${filename}`);
+  vi.stubEnv("DATABASE_PROVIDER", undefined);
+  vi.stubEnv("DATABASE_URL_FILE", undefined);
+  vi.stubEnv("PINGUFUNK_API_KEY", "sqlite-secret-token-999");
+
+  expect(tool("database-auto-migrate.mjs", filename).status).toBe(0);
+  vi.resetModules();
+  const { prisma } = await import("@/lib/db");
+  const { clearActivities, recordActivity } = await import("@/lib/activity-log");
+  const { flushActivityPersistence, pruneActivityEvents, registerActivityPersistence } =
+    await import("@/server/activity-store");
+  const { GET: getDiagnostics } = await import("@/app/api/diagnostics/route");
+
+  const unregister = registerActivityPersistence();
+  try {
+    clearActivities();
+
+    // 1. Read-only mode writes 0 rows to ActivityEvent.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+    recordActivity({
+      category: "sync",
+      type: "catalogue.diff",
+      target: "Must-Not-Persist-ReadOnly",
+      outcome: "ok",
+    });
+    await flushActivityPersistence();
+    expect(await prisma.activityEvent.count()).toBe(0);
+
+    // 2. Write mode persists redacted events and survives ring-buffer wipe (restart).
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    recordActivity({
+      category: "sync",
+      type: "catalogue.full",
+      target: "Filmliste sqlite-secret-token-999",
+      outcome: "ok",
+      detail: "Sync ok sqlite-secret-token-999",
+    });
+    recordActivity({
+      category: "download",
+      type: "download.completed",
+      target: "Tatort.S01E01",
+      outcome: "ok",
+    });
+    recordActivity({
+      category: "sync",
+      type: "inventory.sonarr",
+      target: "Sonarr-Sync",
+      outcome: "ok",
+    });
+    await flushActivityPersistence();
+    expect(await prisma.activityEvent.count()).toBe(3);
+
+    // Simulate process restart by clearing the in-memory ring buffer
+    clearActivities();
+    const res = await getDiagnostics(
+      new NextRequest("http://localhost/api/diagnostics?filter=sync&q=Filmliste")
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      source: string;
+      total: number;
+      events: Array<{ target: string; detail?: string; category: string }>;
+    };
+    expect(body.source).toBe("database");
+    expect(body.total).toBe(1);
+    expect(body.events[0]?.category).toBe("sync");
+    expect(body.events[0]?.target).toContain("[REDACTED]");
+    expect(body.events[0]?.target).not.toContain("sqlite-secret-token-999");
+    expect(body.events[0]?.detail).not.toContain("sqlite-secret-token-999");
+
+    // 3. Retention pruning enforces maxRows cap cleanly.
+    const pruned = await pruneActivityEvents(2);
+    expect(pruned).toBe(1);
+    expect(await prisma.activityEvent.count()).toBe(2);
+  } finally {
+    unregister();
+    clearActivities();
+    await prisma.$disconnect();
+    (globalThis as { prisma?: unknown }).prisma = undefined;
+  }
+});

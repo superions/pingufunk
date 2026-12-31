@@ -32,15 +32,15 @@ Pingufunk stellt genau **33 Next.js-App-Router-API-Routen** unter
 
 ## 3. System-, Betriebs- & Diagnose-Endpunkte (7 Routen)
 
-| Pfad                             | Methoden      | Auth-Schicht | CSRF        | Write-Gate       | Zweck & Besonderheiten                                                                              |
-| -------------------------------- | ------------- | ------------ | ----------- | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `/api/health`                    | `GET`         | Öffentlich   | Nein        | Nein             | `?mode=live` (Prozess lebt) und `?mode=ready` (DB erreichbar, `200` / `503`).                       |
-| `/api/system`                    | `GET`         | UI-Auth      | Nein        | Nein             | Backend, Schema, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeiten.                           |
-| `/api/system/orphans`            | `GET`, `POST` | UI-Auth      | Ja (`POST`) | Ja (`POST`)      | Read-Only-Scan nach verwaisten Dateien (> 10 Min) und bestätigte Einzel-Löschung per `POST`.        |
-| `/api/diagnostics`               | `GET`         | UI-Auth      | Nein        | Nein             | Letzte 100 redaktierte Aktivitäten aus dem In-Memory-Ringpuffer.                                    |
-| `/api/diagnostics/match-explain` | `POST`        | UI-Auth      | Ja          | Nein (Read-Only) | Schreibfreier Dry-Run-Match-Debugger für Serien (`tvdbId`) und Filme (`tmdbId`).                    |
-| `/api/events`                    | `GET`         | UI-Auth      | Nein        | Nein             | Server-Sent Events (`text/event-stream`, `X-Accel-Buffering: no`, 20-s-Heartbeat, max. 32 Clients). |
-| `/api/providers`                 | `GET`         | UI-Auth      | Nein        | Nein             | Deklarative Provider-Karten-Übersicht aller Sendermodule aus `src/sources/registry.ts`.             |
+| Pfad                             | Methoden      | Auth-Schicht | CSRF        | Write-Gate       | Zweck & Besonderheiten                                                                                                                                                                                  |
+| -------------------------------- | ------------- | ------------ | ----------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/health`                    | `GET`         | Öffentlich   | Nein        | Nein             | `?mode=live` (Prozess lebt) und `?mode=ready` (DB erreichbar, `200` / `503`).                                                                                                                           |
+| `/api/system`                    | `GET`         | UI-Auth      | Nein        | Nein             | Backend, Schema, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeiten.                                                                                                                               |
+| `/api/system/orphans`            | `GET`, `POST` | UI-Auth      | Ja (`POST`) | Ja (`POST`)      | Read-Only-Scan nach verwaisten Dateien (> 10 Min) und bestätigte Einzel-Löschung per `POST`.                                                                                                            |
+| `/api/diagnostics`               | `GET`         | UI-Auth      | Nein        | Nein             | Redaktiertes persistentes Audit-Log (`ActivityEvent`, bis 3.000 Einträge) + Live-Ringpuffer mit `filter` (`all\|search\|download\|sync\|error`), Volltextsuche `q` sowie Pagination (`limit`/`offset`). |
+| `/api/diagnostics/match-explain` | `POST`        | UI-Auth      | Ja          | Nein (Read-Only) | Schreibfreier Dry-Run-Match-Debugger für Serien (`tvdbId`) und Filme (`tmdbId`).                                                                                                                        |
+| `/api/events`                    | `GET`         | UI-Auth      | Nein        | Nein             | Server-Sent Events (`text/event-stream`, `X-Accel-Buffering: no`, 20-s-Heartbeat, max. 32 Clients).                                                                                                     |
+| `/api/providers`                 | `GET`         | UI-Auth      | Nein        | Nein             | Deklarative Provider-Karten-Übersicht aller Sendermodule aus `src/sources/registry.ts`.                                                                                                                 |
 
 ---
 

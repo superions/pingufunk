@@ -21,6 +21,7 @@ import {
   previewReleaseTitle,
   summarizeEnrichment,
   type MatchExplainCandidate,
+  type MatchExplainEnqueueBuilder,
   type StoredEnrichmentLike,
 } from "./explain-common";
 import {
@@ -48,6 +49,7 @@ export interface ExplainSeriesOptions {
   languagePolicy: LanguagePolicy;
   enrichmentByItem: ReadonlyMap<ApiResultItem, StoredEnrichmentLike>;
   ruleTopics: readonly string[];
+  buildEnqueue?: MatchExplainEnqueueBuilder;
 }
 
 function formatEpisodeCode(ep: { seasonNumber: number; episodeNumber: number }): string {
@@ -376,13 +378,15 @@ export function explainSeries(
       });
     }
 
+    const releaseTitle = previewReleaseTitle(
+      { kind: "episode", match: best },
+      { includeOriginalAudio: options.languagePolicy.includeOriginalAudio }
+    );
     return buildExplainCandidate(item, enrichmentSummary, edition, true, policyReason, {
       matching: { matched: true, detail: matchDetail, matchedEpisode: epCode },
       verdict: "matched",
-      releaseTitle: previewReleaseTitle(
-        { kind: "episode", match: best },
-        { includeOriginalAudio: options.languagePolicy.includeOriginalAudio }
-      ),
+      releaseTitle,
+      ...(options.buildEnqueue ? { enqueue: options.buildEnqueue(item, releaseTitle) } : {}),
       rejectionStage: null,
       rejectionReason: null,
     });

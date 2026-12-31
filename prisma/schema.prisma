@@ -232,6 +232,27 @@ model SourceEnrichment {
   @@index([expiresAt])
 }
 
+// Reconstructible redacted operational audit log; capped by retention in db-maintenance.ts.
+// Uses string CUID primary key (never autoincrement) so PostgreSQL sequence ownership checks stay untouched.
+model ActivityEvent {
+  id                String   @id @default(cuid())
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+  category          String // "search" | "download" | "sync" | "error"
+  type              String
+  target            String
+  outcome           String // "ok" | "partial" | "error"
+  durationMs        Int?
+  resultCount       Int?
+  enrichmentStatus  String?
+  errorCode         String?
+  detail            String?
+  releaseSampleJson String?
+
+  @@index([createdAt])
+  @@index([category, createdAt])
+  @@index([outcome, createdAt])
+}
+
 // PostgreSQL-only operational state; never imported from the legacy SQLite source.
 model MigrationCheckpoint {
   key       String   @id

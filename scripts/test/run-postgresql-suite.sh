@@ -112,7 +112,7 @@ docker exec "$CI_PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_
   -c 'GRANT CONNECT ON DATABASE pingufunk_qa TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE ON SCHEMA public TO pingufunk_qa_runtime' \
   -c 'GRANT SELECT ON TABLE "_prisma_migrations" TO pingufunk_qa_runtime' \
-  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "SourceEnrichment", "CatalogueItem", "CatalogueSyncState", "MigrationCheckpoint" TO pingufunk_qa_runtime' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "SourceEnrichment", "ActivityEvent", "CatalogueItem", "CatalogueSyncState", "MigrationCheckpoint" TO pingufunk_qa_runtime' \
   -c 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO pingufunk_qa_runtime' \
   >/dev/null
 

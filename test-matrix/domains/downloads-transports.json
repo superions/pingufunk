@@ -54,6 +54,7 @@
         "src/lib/ytdlp*",
         "src/lib/live-events*",
         "src/lib/subtitle-convert*",
+        "src/app/api/diagnostics/**",
         "src/app/api/downloads/**",
         "src/app/api/events/**",
         "src/app/api/health/**",

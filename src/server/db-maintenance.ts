@@ -3,6 +3,7 @@ import { databaseProvider, prisma } from "@/lib/db";
 import { describeError, logger } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
 import { writesEnabled } from "@/lib/write-gate";
+import { pruneActivityEvents } from "./activity-store";
 import { deleteOrphanFiles, scanOrphanFiles } from "./orphan-scanner";
 
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -10,6 +11,7 @@ const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 export interface DatabaseMaintenanceResult {
   skipped: boolean;
   pruned: DatabaseCachePruneResult;
+  activityEventsPruned?: number;
   sqliteOptimized: boolean;
   sqliteWalCheckpointed: boolean;
   orphansDeleted?: number;
@@ -48,13 +50,15 @@ export async function runDatabaseMaintenance(
   }
 
   const pruned = await pruneExpiredDatabaseCaches(now);
+  const activityEventsPruned = await pruneActivityEvents();
   const prunedTotal =
     pruned.sourceEnrichments +
     pruned.tvdbEpisodes +
     pruned.tvdbSeries +
     pruned.tmdbMovies +
     pruned.enqueueIntents +
-    pruned.topicCategories;
+    pruned.topicCategories +
+    activityEventsPruned;
 
   let sqliteOptimized = false;
   let sqliteWalCheckpointed = false;
@@ -121,6 +125,7 @@ export async function runDatabaseMaintenance(
   return {
     skipped: false,
     pruned,
+    ...(activityEventsPruned > 0 ? { activityEventsPruned } : {}),
     sqliteOptimized,
     sqliteWalCheckpointed,
     ...(orphansDeleted !== undefined ? { orphansDeleted, orphansFreedBytes } : {}),

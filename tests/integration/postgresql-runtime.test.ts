@@ -277,3 +277,77 @@ it("serves queue, history, rulesets and category cache from disposable PostgreSQ
     await prisma.$disconnect();
   }
 });
+
+it("persists redacted ActivityEvent rows across restarts, honors PINGUFUNK_WRITES_ENABLED=0, and prunes retention cap on PostgreSQL (R6.5)", async () => {
+  vi.stubEnv("DATABASE_URL", testUrl);
+  vi.stubEnv("DATABASE_PROVIDER", undefined);
+  vi.stubEnv("PINGUFUNK_API_KEY", "pg-secret-token-888");
+  vi.resetModules();
+
+  const { prisma } = await import("@/lib/db");
+  const { clearActivities, recordActivity } = await import("@/lib/activity-log");
+  const { flushActivityPersistence, pruneActivityEvents, registerActivityPersistence } =
+    await import("@/server/activity-store");
+  const { GET: getDiagnostics } = await import("@/app/api/diagnostics/route");
+
+  const marker = `pg-act-${randomUUID()}`;
+  const unregister = registerActivityPersistence();
+  try {
+    clearActivities();
+
+    // 1. Read-only mode writes 0 rows to PostgreSQL ActivityEvent.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+    recordActivity({
+      category: "sync",
+      type: "catalogue.diff",
+      target: `${marker}-ro`,
+      outcome: "ok",
+    });
+    await flushActivityPersistence();
+    expect(await prisma.activityEvent.count({ where: { target: { contains: marker } } })).toBe(0);
+
+    // 2. Write mode persists redacted events and survives restart (ring-buffer clear) + case-insensitive PG search.
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    recordActivity({
+      category: "sync",
+      type: "catalogue.full",
+      target: `${marker}-Filmliste pg-secret-token-888`,
+      outcome: "ok",
+      detail: "Synced pg-secret-token-888",
+    });
+    recordActivity({
+      category: "sync",
+      type: "inventory.radarr",
+      target: `${marker}-Radarr`,
+      outcome: "ok",
+    });
+    await flushActivityPersistence();
+
+    clearActivities();
+    const res = await getDiagnostics(
+      new NextRequest(
+        `http://localhost/api/diagnostics?filter=sync&q=${encodeURIComponent(`${marker}-filmliste`)}`
+      )
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      source: string;
+      total: number;
+      events: Array<{ target: string; detail?: string }>;
+    };
+    expect(body.source).toBe("database");
+    expect(body.total).toBe(1);
+    expect(body.events[0]?.target).toContain("[REDACTED]");
+    expect(body.events[0]?.target).not.toContain("pg-secret-token-888");
+
+    // 3. Retention pruning trims cleanly without touching PostgreSQL sequences.
+    await pruneActivityEvents(1);
+    expect(await prisma.activityEvent.count()).toBeLessThanOrEqual(1);
+  } finally {
+    unregister();
+    clearActivities();
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    await prisma.activityEvent.deleteMany({ where: { target: { contains: marker } } });
+    await prisma.$disconnect();
+  }
+});

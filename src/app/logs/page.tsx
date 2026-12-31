@@ -1,48 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RefreshCw } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
+import { PageHeader } from "@/components/shared/page-header";
+import { useLiveEventsStatus } from "@/contexts/live-events-context";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
-import type { LiveActivityEvent } from "@/lib/live-events";
-import { useLiveEvents } from "@/hooks/use-live-events";
-import { apiFetch } from "@/lib/api-client";
+import { ActivityLogPanel } from "./activity-log-panel";
 import { MatchDebugger, type MatchDebuggerInitialTarget } from "./match-debugger";
-
-type FilterKey = "all" | "search" | "download" | "error";
-type DiagnosticEvent = LiveActivityEvent;
-
-const FILTERS: { key: FilterKey; label: string }[] = [
-  { key: "all", label: "Alle" },
-  { key: "search", label: "Suche/RSS" },
-  { key: "download", label: "Downloads" },
-  { key: "error", label: "Fehler" },
-];
-
-const OUTCOME_BADGE: Record<
-  DiagnosticEvent["outcome"],
-  { label: string; variant: "default" | "secondary" | "destructive" | "outline" }
-> = {
-  ok: { label: "OK", variant: "secondary" },
-  partial: { label: "Teilfehler", variant: "outline" },
-  error: { label: "Fehler", variant: "destructive" },
-};
-
-function formatTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleTimeString("de-DE", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
 
 function parsePositiveInt(value: string | null): number | undefined {
   if (!value || !/^\d+$/.test(value.trim())) return undefined;
@@ -61,18 +32,13 @@ export default function LogsPage() {
   const [initialMatchTarget, setInitialMatchTarget] = useState<MatchDebuggerInitialTarget | null>(
     null
   );
-  const [filter, setFilter] = useState<FilterKey>("all");
-  const [events, setEvents] = useState<DiagnosticEvent[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<DecisionReport | null>(null);
-  const [visible, setVisible] = useState(true);
-  const eventsAbortRef = useRef<AbortController | null>(null);
+  const { connected: sseConnected } = useLiveEventsStatus();
 
-  useEffect(() => () => eventsAbortRef.current?.abort(), []);
-
-  // Read deep-link query params safely on the client (Next 16 static-build safe, zero hydration mismatch).
+  // Read deep-link query params + auto-load last browser-tab diagnosis on mount (0 writes).
   useEffect(() => {
+    setReport(readUiDiagnosis());
+
     const params = new URLSearchParams(window.location.search);
     const tab = params.get("tab");
     const kind = params.get("kind");
@@ -91,263 +57,86 @@ export default function LogsPage() {
     }
   }, []);
 
-  const loadEvents = useCallback(async (selectedFilter: FilterKey) => {
-    eventsAbortRef.current?.abort();
-    const controller = new AbortController();
-    eventsAbortRef.current = controller;
-    setLoading(true);
-    setError(null);
-    try {
-      const payload = await apiFetch<{ events?: DiagnosticEvent[] }>(
-        `/api/diagnostics?filter=${selectedFilter}`,
-        { signal: controller.signal }
-      );
-      if (controller.signal.aborted) return;
-      setEvents(Array.isArray(payload?.events) ? payload.events : []);
-    } catch {
-      if (controller.signal.aborted) return;
-      setError("Diagnose-Ringpuffer konnte nicht geladen werden.");
-      setEvents([]);
-    } finally {
-      if (eventsAbortRef.current === controller) {
-        eventsAbortRef.current = null;
-      }
-      if (!controller.signal.aborted) {
-        setLoading(false);
-      }
+  const handleTabChange = (value: string) => {
+    const next = value === "match" ? "match" : "live";
+    setActiveTab(next);
+    const params = new URLSearchParams(window.location.search);
+    if (next === "match") params.set("tab", "match");
+    else {
+      params.delete("tab");
+      params.delete("kind");
+      params.delete("tvdbId");
+      params.delete("tmdbId");
+      params.delete("season");
+      params.delete("episode");
     }
-  }, []);
-
-  useEffect(() => {
-    void loadEvents(filter);
-  }, [filter, loadEvents]);
-
-  useEffect(() => {
-    const onVisibility = () => {
-      const next = document.visibilityState === "visible";
-      setVisible(next);
-      if (next) void loadEvents(filter);
-    };
-    setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [filter, loadEvents]);
-
-  const sseConnected = useLiveEvents({
-    enabled: visible,
-    onActivityRecorded: (incoming) => {
-      const matchesFilter =
-        filter === "all" ||
-        (filter === "error"
-          ? incoming.category === "error" || incoming.outcome !== "ok"
-          : incoming.category === filter);
-      if (!matchesFilter) return;
-      setEvents((prev) => {
-        if (prev.some((entry) => entry.id === incoming.id)) return prev;
-        return [incoming, ...prev].slice(0, 100);
-      });
-    },
-  });
-
-  useEffect(() => {
-    if (!visible || sseConnected) return;
-    const timer = setInterval(() => {
-      void loadEvents(filter);
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [visible, sseConnected, filter, loadEvents]);
+    const qs = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      "",
+      qs ? `${window.location.pathname}?${qs}` : window.location.pathname
+    );
+  };
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Diagnose &amp; Live-Aktivität</h1>
-          <p className="text-muted-foreground text-sm">
-            Redaktierter Ringpuffer der letzten 100 Newznab-, SAB- und Worker-Ereignisse
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="text-xs font-normal">
+      <PageHeader
+        title="Diagnose & Live-Aktivität"
+        description="Persistentes, redaktiertes Audit-Log aller Newznab-, SAB-, Sync- und Worker-Ereignisse sowie schreibfreier Match-Debugger."
+        actions={
+          <Badge
+            variant="outline"
+            className={
+              sseConnected
+                ? "border-status-success-border bg-status-success-surface text-status-success text-xs"
+                : "text-xs text-muted-foreground"
+            }
+          >
             {sseConnected ? "Live (SSE)" : "Polling"}
           </Badge>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void loadEvents(filter)}
-            disabled={loading}
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />
-            Aktualisieren
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
-      <Tabs
-        value={activeTab}
-        onValueChange={(value) => setActiveTab(value === "match" ? "match" : "live")}
-        className="space-y-4"
-      >
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
         <TabsList>
-          <TabsTrigger value="live">Live-Aktivität</TabsTrigger>
+          <TabsTrigger value="live">Audit-Log &amp; Live</TabsTrigger>
           <TabsTrigger value="match">Match-Diagnose</TabsTrigger>
         </TabsList>
 
         <TabsContent value="live" className="space-y-6">
-          <Card>
-            <CardHeader className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <CardTitle>Live-Ereignisse</CardTitle>
-                  <CardDescription>
-                    API-Keys, Tokens und Zugangsdaten werden automatisch durch [REDACTED] ersetzt.
-                  </CardDescription>
-                </div>
-                <fieldset className="border-0 p-0 m-0 min-w-0">
-                  <legend className="sr-only">Ereignisfilter</legend>
-                  <div className="flex flex-wrap gap-2">
-                    {FILTERS.map((entry) => (
-                      <Button
-                        key={entry.key}
-                        type="button"
-                        size="sm"
-                        variant={filter === entry.key ? "default" : "outline"}
-                        aria-pressed={filter === entry.key}
-                        onClick={() => setFilter(entry.key)}
-                      >
-                        {entry.label}
-                      </Button>
-                    ))}
-                  </div>
-                </fieldset>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              {!error && !loading && events.length === 0 && (
-                <p className="text-sm text-muted-foreground py-6 text-center">
-                  Keine passenden Ereignisse im Ringpuffer vorhanden.
-                </p>
-              )}
-              {!error && events.length > 0 && (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b text-left text-xs text-muted-foreground">
-                        <th className="py-2 pr-3 font-medium">Zeit</th>
-                        <th className="py-2 pr-3 font-medium">Typ</th>
-                        <th className="py-2 pr-3 font-medium">Ziel</th>
-                        <th className="py-2 pr-3 font-medium">Dauer</th>
-                        <th className="py-2 pr-3 font-medium">Treffer</th>
-                        <th className="py-2 pr-3 font-medium">Status</th>
-                        <th className="py-2 font-medium">Hinweis</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y">
-                      {events.map((event) => {
-                        const badge = OUTCOME_BADGE[event.outcome];
-                        const statusNote = [event.enrichmentStatus, event.errorCode]
-                          .filter(Boolean)
-                          .join(" · ");
-                        const releaseSample = Array.isArray(event.releaseSample)
-                          ? event.releaseSample.slice(0, 3)
-                          : [];
-                        const hasNote =
-                          Boolean(statusNote) || Boolean(event.detail) || releaseSample.length > 0;
-                        return (
-                          <tr key={event.id} className="align-top">
-                            <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs text-muted-foreground">
-                              {formatTime(event.timestamp)}
-                            </td>
-                            <td className="py-2 pr-3 whitespace-nowrap font-medium">
-                              {event.type}
-                            </td>
-                            <td className="py-2 pr-3 max-w-[14rem] truncate" title={event.target}>
-                              {event.target}
-                            </td>
-                            <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
-                              {event.durationMs !== undefined ? `${event.durationMs} ms` : "–"}
-                            </td>
-                            <td className="py-2 pr-3 whitespace-nowrap font-mono text-xs">
-                              {event.resultCount !== undefined ? event.resultCount : "–"}
-                            </td>
-                            <td className="py-2 pr-3 whitespace-nowrap">
-                              <Badge variant={badge.variant}>{badge.label}</Badge>
-                            </td>
-                            <td className="py-2 min-w-[16rem] max-w-md text-xs text-muted-foreground">
-                              {!hasNote ? (
-                                "–"
-                              ) : (
-                                <div className="max-w-md min-w-0 space-y-1">
-                                  {statusNote && (
-                                    <p
-                                      className={
-                                        event.detail || releaseSample.length > 0
-                                          ? "break-words font-medium text-foreground/85"
-                                          : "break-words"
-                                      }
-                                    >
-                                      {statusNote}
-                                    </p>
-                                  )}
-                                  {event.detail && (
-                                    <p className="break-words leading-snug text-muted-foreground">
-                                      {event.detail}
-                                    </p>
-                                  )}
-                                  {releaseSample.length > 0 && (
-                                    <div className="flex flex-wrap gap-1 pt-0.5">
-                                      {releaseSample.map((title, index) => (
-                                        <Badge
-                                          key={`${event.id}-rel-${index}`}
-                                          variant="outline"
-                                          className="max-w-full min-w-0 font-mono text-[11px] font-normal text-foreground/85"
-                                          title={title}
-                                        >
-                                          <span className="truncate">{title}</span>
-                                        </Badge>
-                                      ))}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <ActivityLogPanel />
 
           <Card>
-            <CardHeader>
-              <CardTitle>Letzte Suchdiagnose dieses Browser-Tabs</CardTitle>
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
+              <CardTitle as="h2" className="text-base">
+                Letzte Suchdiagnose dieses Browser-Tabs
+              </CardTitle>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setReport(readUiDiagnosis())}
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Bericht neu lesen
+              </Button>
             </CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                Gespeichert höchstens fünf Minuten verfügbar; die Anzeige ist eine Momentaufnahme
-                bis zum erneuten Lesen. Keine Suchtexte, Medien-URLs, Bibliotheksdaten, Tokens oder
-                freien Exceptiontexte gespeichert. Ein neuer Suchversuch ersetzt den vorherigen
-                Bericht.
+              <p className="text-xs text-muted-foreground">
+                Automatisch beim Öffnen geladen (max. 5 Minuten gültig). Keine Suchtexte,
+                Medien-URLs, Bibliotheksdaten oder Tokens gespeichert.
               </p>
-              <Button variant="outline" onClick={() => setReport(readUiDiagnosis())}>
-                Gespeicherten Bericht lesen
-              </Button>
               <DecisionDiagnosis report={report} />
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
-              <CardTitle>Die Zustände getrennt prüfen</CardTitle>
+              <CardTitle as="h2" className="text-base">
+                Die Zustände getrennt prüfen
+              </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3 text-sm">
+            <CardContent className="space-y-2.5 text-sm">
               <p>
                 <Link href="/search" className="underline">
                   Suche

@@ -11,6 +11,7 @@ import {
   clearActivities,
   listActivities,
   recordActivity,
+  registerActivityPersistenceSink,
 } from "@/lib/activity-log";
 import {
   recordDecision,
@@ -30,6 +31,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  registerActivityPersistenceSink(null);
   clearActivities();
   resetLiveEventsForTests();
   vi.unstubAllEnvs();
@@ -497,4 +499,65 @@ it("strips control characters, protocol-relative URLs, query strings and hyphena
   expect(runtimeB.readDecisionReport(report.correlationId)?.events).toEqual([
     { stage: "catalogue", reason: "catalogue_candidates", evidence: "proven", count: 7 },
   ]);
+});
+
+it("supports filter=sync, full-text q search, limit/offset pagination on /api/diagnostics and isolates failing persistence sinks (R6.5)", async () => {
+  // Throwing sink must never disrupt recordActivity()
+  const received: string[] = [];
+  registerActivityPersistenceSink((event) => {
+    received.push(event.id);
+    throw new Error("simulated DB outage");
+  });
+
+  const syncA = recordActivity({
+    category: "sync",
+    type: "catalogue.diff",
+    target: "Filmliste-diff",
+    outcome: "ok",
+    detail: "Alpha Delta 42 items",
+  });
+  const syncB = recordActivity({
+    category: "sync",
+    type: "inventory.sonarr",
+    target: "Sonarr-Inventory",
+    outcome: "ok",
+    detail: "Beta Sync",
+  });
+  recordActivity({
+    category: "download",
+    type: "download.completed",
+    target: "Tatort.S01E01",
+    outcome: "ok",
+  });
+
+  expect(received).toContain(syncA.id);
+  expect(received).toContain(syncB.id);
+
+  // Clear sink so in-memory diagnostics query runs without a DB in unit-shared
+  registerActivityPersistenceSink(null);
+
+  const syncRes = await getDiagnostics(
+    new NextRequest("http://localhost/api/diagnostics?filter=sync&limit=1&offset=1")
+  );
+  expect(syncRes.status).toBe(200);
+  const syncBody = (await syncRes.json()) as {
+    events: Array<{ id: string; category: string }>;
+    total: number;
+    limit: number;
+    offset: number;
+    filter: string;
+  };
+  expect(syncBody.filter).toBe("sync");
+  expect(syncBody.total).toBe(2);
+  expect(syncBody.limit).toBe(1);
+  expect(syncBody.offset).toBe(1);
+  expect(syncBody.events).toHaveLength(1);
+  expect(syncBody.events[0]?.id).toBe(syncA.id);
+
+  const searchRes = await getDiagnostics(
+    new NextRequest("http://localhost/api/diagnostics?filter=all&q=alpha%20delta")
+  );
+  const searchBody = (await searchRes.json()) as { events: Array<{ id: string }>; total: number };
+  expect(searchBody.total).toBe(1);
+  expect(searchBody.events[0]?.id).toBe(syncA.id);
 });

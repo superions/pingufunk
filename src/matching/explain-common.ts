@@ -25,6 +25,19 @@ export interface MatchExplainEnrichmentSummary {
   availableUntil: string | null;
 }
 
+export interface MatchExplainEnqueueCandidate {
+  nzb: string;
+  fingerprint: string;
+  quality: string;
+  title: string;
+  category: string;
+}
+
+export type MatchExplainEnqueueBuilder = (
+  item: ApiResultItem,
+  releaseTitle: string
+) => MatchExplainEnqueueCandidate | null;
+
 export interface MatchExplainCandidate {
   channel: string;
   topic: string;
@@ -44,6 +57,7 @@ export interface MatchExplainCandidate {
   };
   verdict: "matched" | "rejected";
   releaseTitle: string | null;
+  enqueue?: MatchExplainEnqueueCandidate | null;
   rejectionStage: "stream" | "matching" | "language_policy" | null;
   rejectionReason: string | null;
 }
@@ -170,7 +184,7 @@ export function buildExplainCandidate(
   policyReason: string,
   outcome: Pick<
     MatchExplainCandidate,
-    "matching" | "verdict" | "releaseTitle" | "rejectionStage" | "rejectionReason"
+    "matching" | "verdict" | "releaseTitle" | "enqueue" | "rejectionStage" | "rejectionReason"
   >
 ): MatchExplainCandidate {
   return {

@@ -4,6 +4,7 @@ const state = vi.hoisted(() => ({
   provider: "sqlite" as "sqlite" | "postgresql",
   autoCleanOrphans: null as string | null,
   pruneExpiredDatabaseCachesMock: vi.fn(),
+  pruneActivityEventsMock: vi.fn(),
   queryRawUnsafeMock: vi.fn(),
   scanOrphanFilesMock: vi.fn(),
   deleteOrphanFilesMock: vi.fn(),
@@ -11,6 +12,10 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/lib/cache", () => ({
   pruneExpiredDatabaseCaches: state.pruneExpiredDatabaseCachesMock,
+}));
+
+vi.mock("./activity-store", () => ({
+  pruneActivityEvents: state.pruneActivityEventsMock,
 }));
 
 vi.mock("@/lib/settings", () => ({
@@ -45,6 +50,7 @@ describe("independent DB maintenance scheduler (R2.1b)", () => {
     vi.unstubAllEnvs();
     state.provider = "sqlite";
     state.autoCleanOrphans = null;
+    state.pruneActivityEventsMock.mockResolvedValue(0);
     state.queryRawUnsafeMock.mockResolvedValue([]);
     state.scanOrphanFilesMock.mockResolvedValue({
       items: [],

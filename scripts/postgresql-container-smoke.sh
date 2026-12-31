@@ -149,7 +149,7 @@ docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -U postgres -d pingufunk_smo
   -c 'GRANT CONNECT ON DATABASE pingufunk_smoke TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
   -c 'GRANT USAGE ON SCHEMA public TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
   -c 'GRANT SELECT ON TABLE "_prisma_migrations" TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
-  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "SourceEnrichment", "CatalogueItem", "CatalogueSyncState" TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
+  -c 'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "TvdbSeries", "TvdbEpisode", "Download", "EnqueueIntent", "Config", "GeneratedRuleset", "TopicCategory", "TmdbMovie", "ArrSeries", "ArrEpisode", "ArrMovie", "SourceEnrichment", "ActivityEvent", "CatalogueItem", "CatalogueSyncState" TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
   -c 'GRANT SELECT ON TABLE "MigrationCheckpoint" TO pingufunk_smoke_import' \
   -c 'GRANT SELECT, INSERT ON TABLE "MigrationCheckpoint" TO pingufunk_smoke_runtime' \
   -c 'GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO pingufunk_smoke_import, pingufunk_smoke_runtime' \
@@ -317,6 +317,7 @@ if [[ -n "$ROLLBACK_IMAGE" ]]; then
           (SELECT jsonb_agg(t ORDER BY "sonarrEpisodeId") FROM "ArrEpisode" t),
           (SELECT jsonb_agg(t ORDER BY "tmdbId") FROM "ArrMovie" t),
           (SELECT jsonb_agg(t ORDER BY "urlHash") FROM "SourceEnrichment" t),
+          (SELECT jsonb_agg(t ORDER BY id) FROM "ActivityEvent" t),
           (SELECT jsonb_agg(t ORDER BY id) FROM "CatalogueItem" t),
           (SELECT jsonb_agg(t ORDER BY key) FROM "CatalogueSyncState" t),
           (SELECT jsonb_agg(t ORDER BY key) FROM "MigrationCheckpoint" t)

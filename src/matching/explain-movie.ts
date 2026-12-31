@@ -10,6 +10,7 @@ import {
   previewReleaseTitle,
   summarizeEnrichment,
   type MatchExplainCandidate,
+  type MatchExplainEnqueueBuilder,
   type StoredEnrichmentLike,
 } from "./explain-common";
 import { matchMovieItems } from "./movies";
@@ -27,6 +28,7 @@ export interface ExplainMovieOptions {
   languagePolicy?: LanguagePolicy;
   /** Optional cached enrichment facts keyed by hydrated candidate object identity. */
   enrichmentByItem?: ReadonlyMap<ApiResultItem, StoredEnrichmentLike>;
+  buildEnqueue?: MatchExplainEnqueueBuilder;
 }
 
 /**
@@ -143,14 +145,16 @@ export async function explainMovie(
       continue;
     }
 
+    const releaseTitle = previewReleaseTitle(
+      { kind: "movie", movie, item },
+      { includeOriginalAudio: languagePolicy.includeOriginalAudio }
+    );
     candidates.push(
       buildExplainCandidate(item, enrichmentSummary, edition, true, policyReason, {
         matching: { matched: true, detail: `Film-Match (${matched[0].titleMatch})` },
         verdict: "matched",
-        releaseTitle: previewReleaseTitle(
-          { kind: "movie", movie, item },
-          { includeOriginalAudio: languagePolicy.includeOriginalAudio }
-        ),
+        releaseTitle,
+        ...(options.buildEnqueue ? { enqueue: options.buildEnqueue(item, releaseTitle) } : {}),
         rejectionStage: null,
         rejectionReason: null,
       })

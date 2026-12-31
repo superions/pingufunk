@@ -43,6 +43,11 @@ const dbMaintenance = vi.hoisted(() => ({
   stopDbMaintenanceScheduler: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("@/server/db-maintenance", () => dbMaintenance);
+const activityStore = vi.hoisted(() => ({
+  registerActivityPersistence: vi.fn(),
+  flushActivityPersistence: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/server/activity-store", () => activityStore);
 const readiness = vi.hoisted(() => ({
   getSchemaReadiness: vi.fn().mockResolvedValue({ ready: true, state: "compatible" }),
 }));
@@ -100,6 +105,8 @@ it("rolls back already-started schedulers in reverse order when hydrateQueuePaus
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(dbMaintenance.stopDbMaintenanceScheduler).toHaveBeenCalledOnce();
+  expect(activityStore.registerActivityPersistence).toHaveBeenCalled();
+  expect(activityStore.flushActivityPersistence).toHaveBeenCalledOnce();
   expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker.mock.invocationCallOrder[0]).toBeLessThan(
     stopHistoryRetentionScheduler.mock.invocationCallOrder[0]
@@ -132,6 +139,8 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   await shutdownHook();
   expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
   expect(dbMaintenance.stopDbMaintenanceScheduler).toHaveBeenCalledOnce();
+  expect(activityStore.registerActivityPersistence).toHaveBeenCalled();
+  expect(activityStore.flushActivityPersistence).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();

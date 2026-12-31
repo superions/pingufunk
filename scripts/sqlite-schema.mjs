@@ -19,6 +19,7 @@ export const modelNames = [
 
 /** Reconstructible caches/snapshots; optional in historical SQLite snapshots and not imported into PG. */
 export const reconstructibleModelNames = [
+  "ActivityEvent",
   "ArrEpisode",
   "ArrMovie",
   "ArrSeries",

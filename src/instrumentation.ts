@@ -7,6 +7,9 @@ export async function register() {
   // Only run on server
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { initCacheTTL } = await import("@/lib/cache");
+    const { registerActivityPersistence, flushActivityPersistence } =
+      await import("@/server/activity-store");
+    registerActivityPersistence();
     await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
     logger.info("Startup", "Cache TTL initialized from database");
@@ -69,6 +72,7 @@ export async function register() {
         startWithRollback(startInventorySync, stopInventorySync);
         startWithRollback(startCatalogueSync, stopCatalogueSync);
         startWithRollback(startEnrichmentWorker, stopEnrichmentWorker);
+        startedStops.push(flushActivityPersistence);
         await hydrateQueuePausedFromDb();
         installWorkerShutdownHandlers(async () => {
           for (let i = startedStops.length - 1; i >= 0; i--) {

@@ -1,22 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
-import { Loader2, Play, CheckCircle2, XCircle, Settings2 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { apiFetch } from "@/lib/api-client";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { buildRulesetDraftHref, detectRulesetSePreset } from "@/lib/ruleset-draft";
+import { SearchableCombobox, type ComboboxOption } from "@/components/shared/searchable-combobox";
+import { apiFetch } from "@/lib/api-client";
 import type { MatchExplainResult } from "@/matching/explain";
 import type { InventoryTargetsResponse } from "@/inventory/types";
+import { MatchDebuggerResults } from "./match-debugger-results";
 
 interface InventoryQuickOption {
   value: string;
   kind: "series" | "movie";
   id: number;
   label: string;
+  subtitle: string;
 }
 
 export interface MatchDebuggerInitialTarget {
@@ -30,16 +30,44 @@ interface MatchDebuggerProps {
   initialTarget?: MatchDebuggerInitialTarget | null;
 }
 
+function syncMatchUrl(
+  kind: "series" | "movie",
+  id: number,
+  season?: number,
+  episode?: number
+): void {
+  const params = new URLSearchParams();
+  params.set("tab", "match");
+  params.set("kind", kind);
+  if (kind === "series") {
+    params.set("tvdbId", String(id));
+    if (season !== undefined) params.set("season", String(season));
+    if (episode !== undefined) params.set("episode", String(episode));
+  } else {
+    params.set("tmdbId", String(id));
+  }
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${window.location.pathname}?${params.toString()}`
+  );
+}
+
+/** Interactive zero-write Match-Debugger with Arr SearchableCombobox, AbortController, and URL sync. */
 export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
   const [kind, setKind] = useState<"series" | "movie">("series");
   const [idInput, setIdInput] = useState("");
   const [seasonInput, setSeasonInput] = useState("");
   const [episodeInput, setEpisodeInput] = useState("");
   const [quickOptions, setQuickOptions] = useState<InventoryQuickOption[]>([]);
+  const [selectedQuick, setSelectedQuick] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<MatchExplainResult | null>(null);
   const autoRanKeyRef = useRef<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     let active = true;
@@ -51,13 +79,15 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
             value: `series:${s.tvdbId}`,
             kind: "series" as const,
             id: s.tvdbId,
-            label: `Serie: ${s.title} (TVDB ${s.tvdbId})`,
+            label: s.title,
+            subtitle: `Serie · TVDB ${s.tvdbId}`,
           })),
           ...(data.movies ?? []).map((m) => ({
             value: `movie:${m.tmdbId}`,
             kind: "movie" as const,
             id: m.tmdbId,
-            label: `Film: ${m.title}${m.year ? ` (${m.year})` : ""} (TMDB ${m.tmdbId})`,
+            label: `${m.title}${m.year ? ` (${m.year})` : ""}`,
+            subtitle: `Film · TMDB ${m.tmdbId}`,
           })),
         ];
         setQuickOptions(options);
@@ -70,7 +100,18 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
     };
   }, []);
 
+  const comboboxOptions = useMemo<ComboboxOption[]>(
+    () =>
+      quickOptions.map((o) => ({
+        value: o.value,
+        label: o.label,
+        subtitle: o.subtitle,
+      })),
+    [quickOptions]
+  );
+
   const handleSelectQuick = (value: string) => {
+    setSelectedQuick(value);
     const found = quickOptions.find((o) => o.value === value);
     if (!found) return;
     setKind(found.kind);
@@ -94,6 +135,8 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
         return;
       }
 
+      let season: number | undefined;
+      let episode: number | undefined;
       const body: Record<string, unknown> =
         targetKind === "series"
           ? { kind: "series", tvdbId: numericId }
@@ -101,22 +144,29 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
 
       if (targetKind === "series") {
         if (rawSeason.trim() !== "") {
-          const season = Number.parseInt(rawSeason.trim(), 10);
-          if (!Number.isInteger(season) || season < 0) {
+          const parsed = Number.parseInt(rawSeason.trim(), 10);
+          if (!Number.isInteger(parsed) || parsed < 0) {
             setError("Staffel muss eine ganze Zahl ≥ 0 sein.");
             return;
           }
-          body.season = season;
+          season = parsed;
+          body.season = parsed;
         }
         if (rawEpisode.trim() !== "") {
-          const episode = Number.parseInt(rawEpisode.trim(), 10);
-          if (!Number.isInteger(episode) || episode < 0) {
+          const parsed = Number.parseInt(rawEpisode.trim(), 10);
+          if (!Number.isInteger(parsed) || parsed < 0) {
             setError("Episode muss eine ganze Zahl ≥ 0 sein.");
             return;
           }
-          body.episode = episode;
+          episode = parsed;
+          body.episode = parsed;
         }
       }
+
+      syncMatchUrl(targetKind, numericId, season, episode);
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       setRunning(true);
       setError(null);
@@ -124,19 +174,23 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
         const data = await apiFetch<MatchExplainResult>("/api/diagnostics/match-explain", {
           method: "POST",
           body,
+          signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         setResult(data);
       } catch (err) {
+        if (controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Match-Diagnose fehlgeschlagen.");
         setResult(null);
       } finally {
-        setRunning(false);
+        if (abortRef.current === controller) abortRef.current = null;
+        if (!controller.signal.aborted) setRunning(false);
       }
     },
     []
   );
 
-  // One-shot auto-run when opened via deep-link from /shows (read-only dry-run).
+  // One-shot auto-run when opened via bookmark or deep-link from /shows (read-only dry-run).
   useEffect(() => {
     if (!initialTarget) return;
     const key = JSON.stringify(initialTarget);
@@ -152,41 +206,36 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
     void executeExplain(initialTarget.kind, idStr, seasonStr, episodeStr);
   }, [initialTarget, executeExplain]);
 
-  const runExplain = async (event: React.FormEvent) => {
-    event.preventDefault();
-    await executeExplain(kind, idInput, seasonInput, episodeInput);
-  };
-
   return (
     <div className="space-y-4">
       <Card>
         <CardHeader>
-          <CardTitle>Interaktiver Match-Debugger (Dry-Run)</CardTitle>
+          <CardTitle as="h2">Interaktiver Match-Debugger (Dry-Run)</CardTitle>
           <CardDescription>
             Simuliert die komplette Matching-Pipeline rein lesend (0 DB-Writes, 0 Downloads — auch
             im Wartungsmodus) und erklärt für jeden Katalog-Kandidaten Treffer oder Ablehnungsgrund.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={(event) => void runExplain(event)} className="space-y-4">
-            {quickOptions.length > 0 && (
-              <div className="space-y-1">
-                <label htmlFor="match-inventory-select" className="text-sm font-medium">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              void executeExplain(kind, idInput, seasonInput, episodeInput);
+            }}
+            className="space-y-4"
+          >
+            {comboboxOptions.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-sm font-medium block">
                   Aus überwachtem Bestand übernehmen (optional)
-                </label>
-                <select
-                  id="match-inventory-select"
-                  className="block w-full h-9 rounded-md border bg-background px-3 text-sm"
-                  defaultValue=""
-                  onChange={(event) => handleSelectQuick(event.target.value)}
-                >
-                  <option value="">– Titel aus Arr-Bestand wählen –</option>
-                  {quickOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                </span>
+                <SearchableCombobox
+                  ariaLabel="Aus überwachtem Bestand übernehmen (optional)"
+                  placeholder="Serie oder Film nach Titel oder TVDB/TMDB-ID suchen…"
+                  options={comboboxOptions}
+                  value={selectedQuick}
+                  onChange={handleSelectQuick}
+                />
               </div>
             )}
 
@@ -257,16 +306,16 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
 
               <Button type="submit" disabled={running}>
                 {running ? (
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Play className="w-4 h-4 mr-2" />
+                  <Play className="w-4 h-4" />
                 )}
                 Dry-Run starten
               </Button>
             </div>
 
             {error && (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="text-sm text-status-error">
                 {error}
               </p>
             )}
@@ -274,130 +323,7 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
         </CardContent>
       </Card>
 
-      {result && (
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <CardTitle className="text-base">
-                  {result.target.found
-                    ? `${result.target.title}${result.target.year ? ` (${result.target.year})` : ""}`
-                    : "Titel lokal nicht gefunden"}
-                </CardTitle>
-                <CardDescription>
-                  Quelle: {result.target.source} · Katalog-Kandidaten: {result.catalogueCount} ·
-                  Treffer: {result.matchedCount} · Abgelehnt: {result.rejectedCount}
-                </CardDescription>
-              </div>
-              <div className="flex gap-2">
-                <Badge variant="secondary">{result.matchedCount} Treffer</Badge>
-                <Badge variant="outline">{result.rejectedCount} Abgelehnt</Badge>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {!result.target.found ? (
-              <p className="text-sm text-muted-foreground">
-                Für diese ID liegen keine lokalen Arr- oder Metadaten-Cache-Einträge vor.
-                Synchronisiere Sonarr/Radarr in den Einstellungen oder wähle einen Titel aus dem
-                Bestand.
-              </p>
-            ) : result.candidates.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                Keine passenden Katalog-Kandidaten im lokalen Mediathek-Katalog gefunden.
-              </p>
-            ) : (
-              result.candidates.map((candidate, idx) => {
-                // Read-only link to pre-fill a new series ruleset draft when matching rejected a candidate.
-                const draftHref =
-                  result.query.kind === "series" &&
-                  candidate.verdict === "rejected" &&
-                  candidate.rejectionStage === "matching" &&
-                  candidate.topic.trim() !== "" &&
-                  result.target.title &&
-                  result.target.title.trim() !== ""
-                    ? buildRulesetDraftHref({
-                        tvdbId: result.query.tvdbId,
-                        topic: candidate.topic,
-                        showName: result.target.title,
-                        channel: candidate.channel,
-                        sePreset: detectRulesetSePreset(candidate.title),
-                      })
-                    : null;
-
-                return (
-                  <div
-                    key={`${candidate.channel}-${candidate.title}-${idx}`}
-                    className="rounded-lg border p-3 space-y-2 text-sm"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        {candidate.verdict === "matched" ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        ) : (
-                          <XCircle className="w-4 h-4 text-destructive shrink-0" />
-                        )}
-                        <Badge variant="outline">{candidate.channel}</Badge>
-                        <span className="font-medium truncate">{candidate.title}</span>
-                      </div>
-                      <Badge variant={candidate.verdict === "matched" ? "default" : "secondary"}>
-                        {candidate.verdict === "matched" ? "Akzeptiert" : "Abgelehnt"}
-                      </Badge>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs text-muted-foreground">
-                      <div>
-                        <strong>Enrichment:</strong>{" "}
-                        {candidate.enrichment.cached
-                          ? `${candidate.enrichment.sourceModule ?? "cache"} · Ton: ${candidate.enrichment.audioLanguage ?? "unbekannt"}${candidate.enrichment.resolution ? ` · ${candidate.enrichment.resolution}` : ""}`
-                          : "nicht im Cache"}
-                      </div>
-                      <div>
-                        <strong>Matching:</strong> {candidate.matching.detail}
-                      </div>
-                      <div>
-                        <strong>Sprachpolitik:</strong> {candidate.languagePolicy.reason}
-                      </div>
-                    </div>
-                    {candidate.releaseTitle && (
-                      <p className="text-xs">
-                        <strong>Release-Vorschau:</strong>{" "}
-                        <code className="bg-muted px-1.5 py-0.5 rounded">
-                          {candidate.releaseTitle}
-                        </code>
-                      </p>
-                    )}
-                    {(candidate.rejectionReason || draftHref) && (
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        {candidate.rejectionReason ? (
-                          <p className="text-xs text-destructive">
-                            <strong>Ablehnung ({candidate.rejectionStage}):</strong>{" "}
-                            {candidate.rejectionReason}
-                          </p>
-                        ) : (
-                          <span />
-                        )}
-                        {draftHref && (
-                          <Button
-                            asChild
-                            size="sm"
-                            variant="outline"
-                            className="h-7 px-2.5 text-xs shrink-0"
-                          >
-                            <Link href={draftHref}>
-                              <Settings2 className="w-3.5 h-3.5" />
-                              Ruleset-Entwurf erstellen
-                            </Link>
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </CardContent>
-        </Card>
-      )}
+      {result && <MatchDebuggerResults result={result} />}
     </div>
   );
 }
