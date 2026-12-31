@@ -30,6 +30,15 @@ migration oder Dienständerung an einer bestehenden Installation.
 - Secret-Datei vor Prisma-Start auflösen; Leere/Widersprüche fail closed,
   URL nie ausgeben. Provider explizit wählen, niemals bei Verbindungsfehler
   automatisch wechseln. Entrypoint, Image, Devconfig und Tests gemeinsam prüfen.
+- **Hot-Table-DDL- & Auto-Migrate-Schutz (`CatalogueItem`, `Download`, `ArrEpisode`):**
+  Keine Schema-Migration auf `CatalogueItem` (~600k+ Zeilen) ohne explizites
+  Nutzer-Entscheidungsgate mit Lock-, Backfill-, Indexgrößen-, WAL- und
+  Timeout-Rechnung. Niemals Voll-Tabellen-`UPDATE`s oder schwere synchrone
+  GIN-Index-Neubauten im `PINGUFUNK_AUTO_MIGRATE`-Container-Boot (kollidiert mit
+  Docker-`HEALTHCHECK` ~100 s und `database-migrate.mjs` 120 s); `fillfactor = 80`
+  (HOT-Updates) und kompakte partielle `md5(...)`-URL-Indizes schützen; keine
+  `CREATE EXTENSION`-Anforderungen (`NOSUPERUSER`); niemals Indizes oder
+  materialisierte Kopiespalten für Pfade ohne reale Produktions-Aufrufer anlegen.
 - Keinen PostgreSQL-Zugriffsweg fest verdrahten. Serverversion, Primary,
   Transport/TLS und Berechtigungen für die konkrete Installation verifizieren,
   nicht schätzen oder fremde Host-/Poolannahmen kopieren. Einzelworker beibehalten,
@@ -38,8 +47,9 @@ migration oder Dienständerung an einer bestehenden Installation.
 ## Validierung und autorisierter Cutover
 
 Disposable PostgreSQL, disposable SQLite und synthetische Quellen verwenden. Fresh install,
-vollständige Übernahme, Datenvergleich, Restart, Secret/DB-Ausfälle, Resume und
-Rollback prüfen. Roundtrip-Vergleich der semantischen Daten schützt mehr als
+**vorbefüllte Upgrade-Bestände** (nicht nur leere 0-Zeilen-Tabellen; inkl. deutscher
+Umlaute/Diakritika und bestehender Indizes), vollständige Übernahme, Datenvergleich,
+Restart, Secret/DB-Ausfälle, Resume und Rollback prüfen. Roundtrip-Vergleich der semantischen Daten schützt mehr als
 Tabellenname-, Rowcount- oder HTTP-200-Prüfungen; keine Secrets im Bericht.
 
 Für Produktionsausführung zuerst explizite Freigabe und konkrete Zielidentität.

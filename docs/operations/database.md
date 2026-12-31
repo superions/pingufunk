@@ -80,6 +80,26 @@ Anwendungs-Schreibzugriffs.
     HOT-Updates (gilt für neu geschriebene Heap-Seiten; Bestandsseiten ziehen
     über den normalen Sync- und Autovacuum-Umschlag nach).
 
+### Betriebs- & Migrations-Leitplanken für große Tabellen
+
+- **`CatalogueItem` (~600.000+ Zeilen, ~1,35 GB Richtgröße unter PG 18):**
+  Der lokale Katalog dominiert Speicherverbrauch, WAL-Volumen und
+  Upgrade-Laufzeit. Bestehende `fillfactor = 80`-HOT-Updates und die kompakten
+  partiellen `md5(...)`-URL-Indizes bleiben dauerhaft geschützt; PostgreSQL-
+  Erweiterungen (`CREATE EXTENSION`) sind aufgrund der `NOSUPERUSER`-Rolle
+  ausgeschlossen.
+- **Boot- & Timeout-Budget bei `PINGUFUNK_AUTO_MIGRATE`:** Das
+  Container-`HEALTHCHECK`-Fenster liegt bei ~100 s (`start-period=10s`,
+  `interval=30s`, `retries=3`), `scripts/database-migrate.mjs` bricht nach 120 s
+  ab. Voll-Tabellen-`UPDATE`s oder schwere synchrone GIN-Neubauten auf
+  `CatalogueItem` gehören daher nicht ungeprüft in automatische
+  Boot-Migrationen und erfordern vorab eine explizite Lock-, Laufzeit-,
+  Speicher- und WAL-Rechnung.
+- **Pool- & Query-Disziplin:** Der Standard-PG-Pool umfasst `connection_limit = 5`
+  bei `socket_timeout = 30 s`. Parallele Hintergrund- oder Bestandsabfragen
+  dürfen diesen Pool nicht gegenüber `/api/health?mode=ready` oder Arr-Anfragen
+  sättigen.
+
 ---
 
 ## 3. Ausführbares Runbook: Optionaler SQLite→PostgreSQL-Cutover

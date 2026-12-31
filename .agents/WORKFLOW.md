@@ -9,7 +9,25 @@ KI-Agenten. Wiederverwendbare Arbeitsabläufe liegen projektlokal unter
 ## 1. Übernommene Arbeitsprinzipien
 
 - Klare Code-Ownership innerhalb der 4-Säulen-Architektur, serverseitige
-  Autorität für Identität, Sprache, Secrets und Persistenz.
+  Autorität für Identität, Sprache, Secrets und Persistenz sowie laufend
+  fortgeschriebene quantitative Bestandsarchitektur-Invarianten in
+  [Architektur](../docs/development/architecture.md) und
+  [Datenbankbetrieb](../docs/operations/database.md).
+- **Code-Review vor Tests (materialitätsgesteuert, gedeckelt):** Inhaltlich
+  relevante Änderungen (DB/Migrationen/Hot-Table-Queries,
+  Security/Auth/Proxy/CSRF/SSRF/Secrets/Container,
+  Matching/Protokolle/Sender/Worker/Dateisystem, zustandsbehaftete UI/SSE,
+  CI/Release/GHCR, mehrschichtige Refactors) durchlaufen vor der Abnahme ein
+  unabhängiges Diff-Code-Review (max. **3 Zyklen** je Paket, max. **4 Zyklen**
+  für TODO-Authoring oder Abschluss-Review; nur P0/P1/echte funktionale P2
+  lösen Folgerunden aus; offenes P0/P1 nach dem Limit erzwingt sofortigen Stopp
+  & Nutzer-Eskalation). Marginale Änderungen brauchen keine separate
+  Review-Schleife.
+- **Stop-on-Red-CI & Migrations-Sperre:** Kein Weiterstapeln auf `main` bei
+  roter CI; keine Hot-Table-Migrationen (`CatalogueItem`, `Download`,
+  `ArrEpisode`) oder Subsystem-Umbauten ohne Caller-Nachweis (0 Aufrufer →
+  entfernen statt ausbauen) und explizites Nutzer-Entscheidungsgate mit
+  Lock-/Laufzeit-/Größenrechnung.
 - Geschützte persistierte Verträge, getrennte append-only Migrationsketten für
   SQLite und PostgreSQL 18 ohne stilles Fallback.
 - Isolierte, kausale Tests mit echtem Fehlersignal (alle Ratchet-Zähler auf `0`),

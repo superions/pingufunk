@@ -85,6 +85,14 @@ request determines scope; a plan or skill never supplies deployment permission.
   (or the active exception branch when explicitly used) during long
   implementation tasks. A pushed checkpoint is not a release, deployment or
   proof that another checkout or served bundle changed.
+- **Stop on red CI:** Never stack further commits on `main` while the previous
+  CI run is failing; diagnose and fix red CI before continuing.
+- Keep quantitative architecture and operational invariants current in
+  `docs/development/architecture.md` and `docs/operations/database.md`. Never
+  introduce schema migrations on large/hot tables (`CatalogueItem`, `Download`,
+  `ArrEpisode`) or subsystem rewrites without checking real production callers
+  (0 callers → remove under KISS) and obtaining an explicit user decision gate
+  with lock, backfill, index-size, timeout and rollback math.
 - Generate Prisma clients and other generated artifacts with their actual tools;
   do not hand-edit them. Inspect staged paths for local config, audit artifacts
   and database dumps before committing.
@@ -131,6 +139,22 @@ request determines scope; a plan or skill never supplies deployment permission.
 
 ## Verification and evidence
 
+- **Code review takes precedence over tests (materiality-gated, bounded cycles):**
+  - Marginal changes (pure docs/typos, cosmetic CSS/label tweaks, trivial
+    single-file fixes with no schema, security, protocol, worker or state risk)
+    do **not** require a separate code-review loop; normal self-check and
+    relevant gates suffice.
+  - Substantive changes — touching database schemas/migrations or hot-table
+    queries, security/auth/proxy/CSRF/SSRF/secrets/container scripts,
+    matching/Newznab/SAB/sources/worker/filesystem/resume, stateful UI
+    architecture (SSE, contexts, dialogs/form state, auth flows),
+    CI/release/GHCR workflows, or multi-module refactors — require an
+    independent diff code review **before** treating green tests as acceptance.
+  - **Cycle cap & escalation:** Max **3 cycles** per substantive packet (target
+    1–2) and max **4 cycles** for TODO authoring or final pre-rollout review.
+    Only P0/P1 (and real functional P2) findings trigger another cycle — never
+    P3/style nitpicks. If P0/P1 remain open after the cap, **stop and escalate
+    to the user** instead of continuing to patch.
 - Select gates from current `package.json`, `test-matrix/`, tests and workflow definitions.
   Use focused tests for diagnosis (`./scripts/pf vitest run ...`), then the relevant owning
   matrix suite at the coherent milestone. The normal implementation gates are
