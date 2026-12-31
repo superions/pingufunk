@@ -122,6 +122,15 @@ if (
   );
 }
 
+if (!ciContent.includes("pull_request:") || !ciContent.includes("github.event_name == 'push'")) {
+  errors.push(
+    ".forgejo/workflows/ci.yml: must enable pull_request trigger and strictly gate release on github.event_name == 'push'"
+  );
+}
+if (/^\s*schedule:/m.test(ciContent)) {
+  errors.push(".forgejo/workflows/ci.yml: must not activate an unauthorized schedule cron trigger");
+}
+
 if (ciContent.includes("canary-sources")) {
   errors.push(".forgejo/workflows/ci.yml: must never run manual canary-sources in standard CI");
 }

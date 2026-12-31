@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
     tags: ["v*.*.*"]
+  pull_request:
+    branches: ["main"]
 
 # Cancel superseded runs immediately on the same branch (including main: older main commits
 # are rejected by export-public-source anyway and must never stall newer commits in the queue).
@@ -28,7 +30,7 @@ jobs:
       - name: Detect runtime and DB CI scope
         id: detect
         env:
-          BEFORE_SHA: ${{ github.event.before }}
+          BEFORE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/ci-detect-scope.mjs
 
@@ -154,10 +156,10 @@ jobs:
       - name: Run Trivy CVE scan and CycloneDX/SPDX SBOM verification
         run: bash scripts/ci-scan-container.sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"
 
-      # On non-release branches or failed/cancelled builds, clean up immediately;
-      # on passing main/SemVer builds, release retains the verified local images for zero-rebuild GHCR push.
+      # On pull requests, non-release branches, or failed/cancelled builds, clean up immediately;
+      # on passing main/SemVer push builds, release retains the verified local images for zero-rebuild GHCR push.
       - name: Remove run image tags when not handed off to release
-        if: always() && ((github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')) || failure() || cancelled())
+        if: always() && (github.event_name != 'push' || (github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')) || failure() || cancelled())
         run: |
           set -e
           for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
@@ -170,6 +172,7 @@ jobs:
     needs: [scope, checks, postgresql-integration, container-build]
     if: >-
       always() &&
+      github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
       (
         (!cancelled() &&

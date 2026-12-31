@@ -994,7 +994,8 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - `scripts/test/verify-ci-workflows.mjs` aktualisiert & grün; Workflow-Validierung in Forgejo CI.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ci.workflows --suite matrix.self-check --strict`.
 
-- [ ] **R8.2b — Optional: Multi-Arch (`linux/arm64`), Cosign-Signierung & geplante CI-Läufe (Gates G5, G6, G7)**
+- [x] **R8.2b — Optional: Multi-Arch (`linux/arm64`), Cosign-Signierung & geplante CI-Läufe (Gates G5, G6, G7)**
+  - **Gate-Entscheid (2026-12-31):** G5 (`linux/arm64` vorerst zurückgestellt, Base-Images & `yt-dlp` bereits Multi-Arch-ready), G6 (Cosign vorerst deaktiviert, Trivy + CycloneDX/SPDX SBOM aus `R8.2a` aktiv), G7 (`pull_request`-Trigger in `ci.yml` aktiviert, `schedule:`-Verbot beibehalten).
   - **Abhängigkeit:** `R8.2a` sowie die jeweiligen expliziten Freigaben (**Gate G5** Multi-Arch, **Gate G6** Cosign, **Gate G7** PR-/Schedule-Trigger).
   - **Zielowner & Dateien/Symbole:**
     - `.forgejo/workflows/{ci,integration}.yml`, `scripts/ci-publish-ghcr.sh`, `scripts/test/verify-ci-workflows.mjs`, `docs/development/testing-and-ci.md`.

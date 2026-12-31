@@ -105,6 +105,24 @@ Rebuild aus:
 
 Eine CI-Veröffentlichung löst niemals automatisch einen Produktionsrollout aus.
 
+### CI-Trigger, Architektur- & Signatur-Entscheidungen (Gates G5–G7)
+
+- **Trigger (`ci.yml`):** Läuft auf `push` (alle Branches + SemVer-Tags `v*.*.*`)
+  sowie auf **`pull_request`** gegen `main` (PRs durchlaufen `scope`, `checks`,
+  `postgresql-integration` und `container-build`, sind über
+  `github.event_name == 'push'` jedoch strikt vom `release`-Job ausgeschlossen).
+- **Keine unbeaufsichtigten Cron-Schedules (Gate G7):** Das `schedule:`-Verbot
+  bleibt sowohl in `ci.yml` als auch in `integration.yml` verbindlich aktiv und
+  wird von `scripts/test/verify-ci-workflows.mjs` erzwungen.
+- **Plattformen (Gate G5):** Die CI baut und prüft vorerst bewusst nur
+  `linux/amd64` (der selbstgehostete x64-Runner besitzt kein QEMU-binfmt und
+  kompiliert FFmpeg 9.1 aus Quellen). Basis-Images im `Dockerfile` (Multi-Arch
+  OCI Index Digests) und die `yt-dlp`-Architekturauswahl sind bereits auf
+  `linux/arm64` vorbereitet, sobald ein nativer ARM64-Runner verfügbar ist.
+- **Image-Signierung (Gate G6):** Cosign-Signierung/Attestation bleibt vorerst
+  bewusst deaktiviert; Lieferketten-Prüfung erfolgt über gepinnte Base-Digests,
+  Zero-Rebuild-Image-ID-Prüfung sowie Trivy-CVE-Scan + CycloneDX-/SPDX-SBOM.
+
 ### Erweiterte Integration & manueller Canary (`.forgejo/workflows/integration.yml`)
 
 Der manuell startbare Workflow `Pingufunk extended integration` unterstützt den
