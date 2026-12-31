@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
 import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
-import { describeError, logger } from "@/lib/logger";
-import { writesEnabled } from "@/lib/write-gate";
 import { executeUiSearch, parseUiSearchParams } from "@/orchestration/ui-search";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
 import type { ApiResultItem } from "@/types";
@@ -24,19 +22,18 @@ export const GET = withApiHandler({ scope: "Search" }, async ({ request }) => {
     }
     try {
       return await executeUiSearch(parsed.params, buildUiNzbPayload);
-    } catch (error) {
-      logger.warn("Search", "UI search failed", describeError(error));
+    } catch {
       recordDecision("request", "request_failed", "unavailable");
       return {
         status: 503,
-        body: { results: [], error: "Suche derzeit nicht verfügbar." },
+        body: { results: [], error: "Search temporarily unavailable" },
       };
     }
   });
 
   // Same operation/read boundary, never a lookup of another caller's report.
   return NextResponse.json(
-    { ...result.body, writesEnabled: writesEnabled(), diagnostics: report },
+    { ...result.body, diagnostics: report },
     {
       status: result.status,
       headers: { "X-Pingufunk-Diagnostic-Id": report.correlationId },

@@ -1,45 +1,144 @@
-import { prisma } from "@/lib/db";
-import { matchesArrTagFilter, readArrTagFilter } from "@/lib/arr-tag-filter";
-import { getSetting } from "@/lib/settings";
+import { prisma, writeTransaction } from "@/lib/db";
 import { parseAliases } from "@/lib/title-search-terms";
-import {
-  arrMovieToTmdbData,
-  arrSeriesToSonarrShow,
-  mapMovieRow,
-  mapSeriesRow,
-  maxSyncTimestamp,
-  parseSeriesType,
-  parseStringArrayJson,
-} from "./store-mappers";
-import {
-  clearRadarrSnapshot,
-  clearSonarrSnapshot,
-  RADARR_LAST_SYNCED_AT_KEY,
-  RADARR_PAYLOAD_HASH_KEY,
-  replaceRadarrSnapshot,
-  replaceSonarrSnapshot,
-  SONARR_LAST_SYNCED_AT_KEY,
-  SONARR_PAYLOAD_HASH_KEY,
-} from "./store-delta";
+import { writesEnabled } from "@/lib/write-gate";
+import type { SonarrShow } from "@/inventory/sonarr-provider";
+import type { SonarrEpisodeMetadata, SonarrSeriesMetadata } from "@/metadata/sonarr-metadata";
+import type { RadarrLibraryMovie } from "@/inventory/radarr-provider";
+import type { TmdbMovieData } from "@/types";
 import type {
   InventoryEpisodeSnapshot,
   InventoryMovieSnapshot,
   InventorySeriesSnapshot,
-  InventoryTargetsResponse,
 } from "./types";
 
-export {
-  arrMovieToTmdbData,
-  arrSeriesToSonarrShow,
-  clearRadarrSnapshot,
-  clearSonarrSnapshot,
-  RADARR_LAST_SYNCED_AT_KEY,
-  RADARR_PAYLOAD_HASH_KEY,
-  replaceRadarrSnapshot,
-  replaceSonarrSnapshot,
-  SONARR_LAST_SYNCED_AT_KEY,
-  SONARR_PAYLOAD_HASH_KEY,
-};
+export const SONARR_PAYLOAD_HASH_KEY = "internal.inventory.sonarrPayloadHash";
+export const SONARR_LAST_SYNCED_AT_KEY = "internal.inventory.sonarrLastSyncedAt";
+export const RADARR_PAYLOAD_HASH_KEY = "internal.inventory.radarrPayloadHash";
+export const RADARR_LAST_SYNCED_AT_KEY = "internal.inventory.radarrLastSyncedAt";
+
+function maxSyncTimestamp(rowDate: Date | null, configIso: string | undefined): Date | null {
+  const parsed = configIso ? Date.parse(configIso) : Number.NaN;
+  const configDate = Number.isFinite(parsed) ? new Date(parsed) : null;
+  if (!rowDate) return configDate;
+  if (!configDate) return rowDate;
+  return configDate.getTime() > rowDate.getTime() ? configDate : rowDate;
+}
+
+export function arrMovieToTmdbData(row: InventoryMovieSnapshot): TmdbMovieData {
+  return {
+    tmdbId: row.tmdbId,
+    imdbId: row.imdbId,
+    title: row.originalTitle || row.title,
+    germanTitle: row.title,
+    aliases: row.aliases,
+    runtime: row.runtimeMinutes,
+    productionYear: row.year,
+    releaseDate: null,
+  };
+}
+
+export function arrSeriesToSonarrShow(row: InventorySeriesSnapshot): SonarrShow {
+  return {
+    series: {
+      sonarrId: row.sonarrId,
+      tvdbId: row.tvdbId,
+      title: row.title,
+      monitored: row.monitored,
+      seriesType: row.seriesType,
+      imdbId: row.imdbId,
+      tmdbId: row.tmdbId,
+      tvMazeId: row.tvMazeId,
+      tvRageId: row.tvRageId,
+      aliases: row.aliases,
+    },
+    episodes: row.episodes.map((ep) => ({
+      sonarrId: ep.sonarrEpisodeId,
+      seriesId: row.sonarrId,
+      seasonNumber: ep.seasonNumber,
+      episodeNumber: ep.episodeNumber,
+      title: ep.title,
+      aired: ep.airDateUtc,
+      ...(ep.airDate ? { airedDay: ep.airDate } : {}),
+      expectedRuntimeSeconds: ep.runtimeMinutes !== null ? ep.runtimeMinutes * 60 : null,
+      monitored: ep.monitored,
+      hasFile: ep.hasFile,
+    })),
+  };
+}
+
+function parseSeriesType(raw: string | undefined): "standard" | "daily" | "anime" {
+  return raw === "daily" || raw === "anime" ? raw : "standard";
+}
+
+function mapSeriesRow(row: {
+  tvdbId: number;
+  sonarrId: number;
+  title: string;
+  aliasesJson: string;
+  seriesType: string;
+  imdbId: string | null;
+  tmdbId: number | null;
+  tvMazeId: number | null;
+  tvRageId: number | null;
+  monitored: boolean;
+  syncedAt: Date;
+  episodes?: Array<{
+    sonarrEpisodeId: number;
+    seriesTvdbId: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    title: string;
+    airDate: string | null;
+    airDateUtc: Date | null;
+    runtimeMinutes: number | null;
+    monitored: boolean;
+    hasFile: boolean;
+    syncedAt: Date;
+  }>;
+}): InventorySeriesSnapshot {
+  return {
+    tvdbId: row.tvdbId,
+    sonarrId: row.sonarrId,
+    title: row.title,
+    aliases: parseAliases(row.aliasesJson),
+    seriesType: parseSeriesType(row.seriesType),
+    imdbId: row.imdbId,
+    tmdbId: row.tmdbId,
+    tvMazeId: row.tvMazeId,
+    tvRageId: row.tvRageId,
+    monitored: row.monitored,
+    syncedAt: row.syncedAt,
+    episodes: (row.episodes ?? []).map((ep) => ({ ...ep })),
+  };
+}
+
+function mapMovieRow(row: {
+  tmdbId: number;
+  radarrId: number;
+  imdbId: string | null;
+  title: string;
+  originalTitle: string;
+  aliasesJson: string;
+  year: number | null;
+  runtimeMinutes: number | null;
+  monitored: boolean;
+  hasFile: boolean;
+  syncedAt: Date;
+}): InventoryMovieSnapshot {
+  return {
+    tmdbId: row.tmdbId,
+    radarrId: row.radarrId,
+    imdbId: row.imdbId,
+    title: row.title,
+    originalTitle: row.originalTitle,
+    aliases: parseAliases(row.aliasesJson),
+    year: row.year,
+    runtimeMinutes: row.runtimeMinutes,
+    monitored: row.monitored,
+    hasFile: row.hasFile,
+    syncedAt: row.syncedAt,
+  };
+}
 
 /** Resolve an ArrSeries snapshot by external Newznab IDs (`imdbid`, `tmdbid`, `tvmazeid`, `rid`). */
 export async function findArrSeriesByExternalId(lookup: {
@@ -91,7 +190,6 @@ export async function findArrSeriesByExternalId(lookup: {
 export async function listArrSeriesSnapshots(options?: {
   monitoredOnly?: boolean;
   includeEpisodes?: boolean;
-  tagFilter?: readonly string[];
 }): Promise<InventorySeriesSnapshot[]> {
   try {
     const rows = await prisma.arrSeries.findMany({
@@ -101,118 +199,53 @@ export async function listArrSeriesSnapshots(options?: {
         : undefined,
       orderBy: { title: "asc" },
     });
-    const mapped = rows.map((row) => mapSeriesRow(row));
-    return options?.tagFilter?.length
-      ? mapped.filter((row) => matchesArrTagFilter(row.tags, options.tagFilter))
-      : mapped;
+    return rows.map((row) => mapSeriesRow(row));
   } catch {
     return [];
   }
 }
 
-/**
- * Lightweight Arr target index for UI selectors (`MatchDebugger`, `/rulesets` autocomplete).
- * Reads only IDs & display titles from `ArrSeries` / `ArrMovie` with zero episode joins or
- * catalogue queries.
- */
-export async function listInventoryTargets(options?: {
-  type?: "all" | "series" | "movies";
-}): Promise<InventoryTargetsResponse> {
-  const type = options?.type ?? "all";
-  const [series, movies] = await Promise.all([
-    type === "movies"
-      ? Promise.resolve([])
-      : prisma.arrSeries
-          .findMany({
-            select: { tvdbId: true, title: true, monitored: true },
-            orderBy: { title: "asc" },
-          })
-          .catch(() => []),
-    type === "series"
-      ? Promise.resolve([])
-      : prisma.arrMovie
-          .findMany({
-            select: { tmdbId: true, title: true, year: true, monitored: true },
-            orderBy: { title: "asc" },
-          })
-          .catch(() => []),
-  ]);
-  return { mode: "targets", series, movies };
-}
-
-export async function listWantedArrEpisodes(options?: {
-  includeCutoffUnmet?: boolean;
-  tagFilter?: readonly string[];
-}): Promise<
+export async function listWantedArrEpisodes(): Promise<
   Array<{ series: Omit<InventorySeriesSnapshot, "episodes">; episode: InventoryEpisodeSnapshot }>
 > {
   try {
-    const includeCutoffUnmet =
-      options?.includeCutoffUnmet !== undefined
-        ? options.includeCutoffUnmet
-        : (await getSetting("inventory.includeCutoffUnmet").catch(() => null)) === "true";
-    const tagFilter =
-      options?.tagFilter !== undefined
-        ? options.tagFilter
-        : readArrTagFilter(await getSetting("integration.sonarr.tagFilter").catch(() => null));
     const rows = await prisma.arrEpisode.findMany({
       where: {
         monitored: true,
+        hasFile: false,
         series: { monitored: true },
-        ...(includeCutoffUnmet
-          ? { OR: [{ hasFile: false }, { cutoffUnmet: true }] }
-          : { hasFile: false }),
       },
       include: { series: true },
       orderBy: [{ seriesTvdbId: "asc" }, { seasonNumber: "asc" }, { episodeNumber: "asc" }],
     });
-    const results: Array<{
-      series: Omit<InventorySeriesSnapshot, "episodes">;
-      episode: InventoryEpisodeSnapshot;
-    }> = [];
-    for (const row of rows) {
-      const seriesTags = parseStringArrayJson(row.series.tagsJson);
-      if (!matchesArrTagFilter(seriesTags, tagFilter)) continue;
-      results.push({
-        series: {
-          tvdbId: row.series.tvdbId,
-          sonarrId: row.series.sonarrId,
-          title: row.series.title,
-          aliases: parseAliases(row.series.aliasesJson),
-          tags: seriesTags,
-          qualityProfileId: row.series.qualityProfileId,
-          languageProfileId: row.series.languageProfileId,
-          seriesType: parseSeriesType(row.series.seriesType),
-          imdbId: row.series.imdbId,
-          tmdbId: row.series.tmdbId,
-          tvMazeId: row.series.tvMazeId,
-          tvRageId: row.series.tvRageId,
-          monitored: row.series.monitored,
-          syncedAt: row.series.syncedAt,
-        },
-        episode: {
-          sonarrEpisodeId: row.sonarrEpisodeId,
-          seriesTvdbId: row.seriesTvdbId,
-          seasonNumber: row.seasonNumber,
-          episodeNumber: row.episodeNumber,
-          absoluteEpisodeNumber: row.absoluteEpisodeNumber,
-          sceneSeasonNumber: row.sceneSeasonNumber,
-          sceneEpisodeNumber: row.sceneEpisodeNumber,
-          sceneAbsoluteEpisodeNumber: row.sceneAbsoluteEpisodeNumber,
-          title: row.title,
-          airDate: row.airDate,
-          airDateUtc: row.airDateUtc,
-          runtimeMinutes: row.runtimeMinutes,
-          monitored: row.monitored,
-          hasFile: row.hasFile,
-          cutoffUnmet: row.cutoffUnmet,
-          currentQuality: row.currentQuality,
-          currentLanguages: parseStringArrayJson(row.currentLanguagesJson),
-          syncedAt: row.syncedAt,
-        },
-      });
-    }
-    return results;
+    return rows.map((row) => ({
+      series: {
+        tvdbId: row.series.tvdbId,
+        sonarrId: row.series.sonarrId,
+        title: row.series.title,
+        aliases: parseAliases(row.series.aliasesJson),
+        seriesType: parseSeriesType(row.series.seriesType),
+        imdbId: row.series.imdbId,
+        tmdbId: row.series.tmdbId,
+        tvMazeId: row.series.tvMazeId,
+        tvRageId: row.series.tvRageId,
+        monitored: row.series.monitored,
+        syncedAt: row.series.syncedAt,
+      },
+      episode: {
+        sonarrEpisodeId: row.sonarrEpisodeId,
+        seriesTvdbId: row.seriesTvdbId,
+        seasonNumber: row.seasonNumber,
+        episodeNumber: row.episodeNumber,
+        title: row.title,
+        airDate: row.airDate,
+        airDateUtc: row.airDateUtc,
+        runtimeMinutes: row.runtimeMinutes,
+        monitored: row.monitored,
+        hasFile: row.hasFile,
+        syncedAt: row.syncedAt,
+      },
+    }));
   } catch {
     return [];
   }
@@ -221,42 +254,159 @@ export async function listWantedArrEpisodes(options?: {
 export async function listArrMovieSnapshots(options?: {
   monitoredOnly?: boolean;
   missingOnly?: boolean;
-  includeCutoffUnmet?: boolean;
-  excludeUnreleased?: boolean;
-  tagFilter?: readonly string[];
 }): Promise<InventoryMovieSnapshot[]> {
   try {
-    const includeCutoffUnmet =
-      options?.includeCutoffUnmet !== undefined
-        ? options.includeCutoffUnmet
-        : options?.missingOnly
-          ? (await getSetting("inventory.includeCutoffUnmet").catch(() => null)) === "true"
-          : false;
-    const tagFilter =
-      options?.tagFilter !== undefined
-        ? options.tagFilter
-        : options?.missingOnly
-          ? readArrTagFilter(await getSetting("integration.radarr.tagFilter").catch(() => null))
-          : [];
     const rows = await prisma.arrMovie.findMany({
       where: {
         ...(options?.monitoredOnly ? { monitored: true } : {}),
-        ...(options?.missingOnly
-          ? includeCutoffUnmet
-            ? { OR: [{ hasFile: false }, { cutoffUnmet: true }] }
-            : { hasFile: false }
-          : {}),
-        ...(options?.excludeUnreleased ? { isAvailable: true } : {}),
+        ...(options?.missingOnly ? { hasFile: false } : {}),
       },
       orderBy: { title: "asc" },
     });
-    const mapped = rows.map(mapMovieRow);
-    return tagFilter.length > 0
-      ? mapped.filter((row) => matchesArrTagFilter(row.tags, tagFilter))
-      : mapped;
+    return rows.map(mapMovieRow);
   } catch {
     return [];
   }
+}
+
+/**
+ * Atomically replace the read-only Sonarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0.
+ * Optional `retainTvdbIds` keeps previously synced rows for series whose per-series fetch failed.
+ * Uses chunked deletes and chunked createMany (500 rows/chunk) with a bounded 60s transaction
+ * timeout so large Homelab libraries never hit SQLite bind-parameter limits or Prisma's 5s timeout.
+ */
+export async function replaceSonarrSnapshot(
+  items: Array<{ series: SonarrSeriesMetadata; episodes: SonarrEpisodeMetadata[] }>,
+  syncedAt = new Date(),
+  options?: { retainTvdbIds?: number[] }
+): Promise<void> {
+  if (!writesEnabled()) return;
+  const chunkSize = 500;
+  await writeTransaction(
+    async (tx) => {
+      const keepSet = new Set([
+        ...items.map((item) => item.series.tvdbId),
+        ...(options?.retainTvdbIds ?? []),
+      ]);
+      if (keepSet.size === 0) {
+        await tx.arrSeries.deleteMany();
+        return;
+      }
+      const existingSeries = await tx.arrSeries.findMany({ select: { tvdbId: true } });
+      const obsoleteTvdbIds = existingSeries
+        .map((row) => row.tvdbId)
+        .filter((tvdbId) => !keepSet.has(tvdbId));
+      for (let i = 0; i < obsoleteTvdbIds.length; i += chunkSize) {
+        await tx.arrSeries.deleteMany({
+          where: { tvdbId: { in: obsoleteTvdbIds.slice(i, i + chunkSize) } },
+        });
+      }
+      for (const { series, episodes } of items) {
+        await tx.arrSeries.upsert({
+          where: { tvdbId: series.tvdbId },
+          create: {
+            tvdbId: series.tvdbId,
+            sonarrId: series.sonarrId,
+            title: series.title,
+            aliasesJson: JSON.stringify(series.aliases ?? []),
+            seriesType: parseSeriesType(series.seriesType),
+            imdbId: series.imdbId ?? null,
+            tmdbId: series.tmdbId ?? null,
+            tvMazeId: series.tvMazeId ?? null,
+            tvRageId: series.tvRageId ?? null,
+            monitored: series.monitored,
+            syncedAt,
+          },
+          update: {
+            sonarrId: series.sonarrId,
+            title: series.title,
+            aliasesJson: JSON.stringify(series.aliases ?? []),
+            seriesType: parseSeriesType(series.seriesType),
+            imdbId: series.imdbId ?? null,
+            tmdbId: series.tmdbId ?? null,
+            tvMazeId: series.tvMazeId ?? null,
+            tvRageId: series.tvRageId ?? null,
+            monitored: series.monitored,
+            syncedAt,
+          },
+        });
+        await tx.arrEpisode.deleteMany({ where: { seriesTvdbId: series.tvdbId } });
+        const dedupedEpisodes = [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()];
+        for (let i = 0; i < dedupedEpisodes.length; i += chunkSize) {
+          const slice = dedupedEpisodes.slice(i, i + chunkSize);
+          await tx.arrEpisode.createMany({
+            data: slice.map((ep) => ({
+              sonarrEpisodeId: ep.sonarrId,
+              seriesTvdbId: series.tvdbId,
+              seasonNumber: ep.seasonNumber,
+              episodeNumber: ep.episodeNumber,
+              title: ep.title,
+              airDate: ep.airedDay ?? null,
+              airDateUtc: ep.aired,
+              runtimeMinutes:
+                ep.expectedRuntimeSeconds !== null
+                  ? Math.round(ep.expectedRuntimeSeconds / 60)
+                  : null,
+              monitored: ep.monitored,
+              hasFile: ep.hasFile,
+              syncedAt,
+            })),
+          });
+        }
+      }
+    },
+    { timeout: 60_000 }
+  );
+}
+
+export async function clearSonarrSnapshot(): Promise<void> {
+  if (!writesEnabled()) return;
+  await prisma.arrSeries.deleteMany();
+  await prisma.config.deleteMany({
+    where: { key: { in: [SONARR_PAYLOAD_HASH_KEY, SONARR_LAST_SYNCED_AT_KEY] } },
+  });
+}
+
+/** Atomically replace the read-only Radarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0. */
+export async function replaceRadarrSnapshot(
+  movies: RadarrLibraryMovie[],
+  syncedAt = new Date()
+): Promise<void> {
+  if (!writesEnabled()) return;
+  const chunkSize = 500;
+  const deduped = [...new Map(movies.map((movie) => [movie.tmdbId, movie])).values()];
+  await writeTransaction(
+    async (tx) => {
+      await tx.arrMovie.deleteMany();
+      for (let i = 0; i < deduped.length; i += chunkSize) {
+        const slice = deduped.slice(i, i + chunkSize);
+        await tx.arrMovie.createMany({
+          data: slice.map((movie) => ({
+            tmdbId: movie.tmdbId,
+            radarrId: movie.radarrId,
+            imdbId: movie.imdbId,
+            title: movie.title,
+            originalTitle: movie.originalTitle,
+            aliasesJson: JSON.stringify(movie.aliases),
+            year: movie.year,
+            runtimeMinutes: movie.runtimeMinutes,
+            monitored: movie.monitored,
+            hasFile: movie.hasFile,
+            syncedAt,
+          })),
+        });
+      }
+    },
+    { timeout: 60_000 }
+  );
+}
+
+export async function clearRadarrSnapshot(): Promise<void> {
+  if (!writesEnabled()) return;
+  await prisma.arrMovie.deleteMany();
+  await prisma.config.deleteMany({
+    where: { key: { in: [RADARR_PAYLOAD_HASH_KEY, RADARR_LAST_SYNCED_AT_KEY] } },
+  });
 }
 
 export async function getInventoryCounts(): Promise<{

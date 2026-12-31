@@ -367,21 +367,12 @@ for (const provider of backends)
       lease = await acquireWorkerLease();
       expect(lease).not.toBeNull();
 
-      // 1. Transient DB error inside writeProgress and P2025/transient errors inside mutate
-      // reject without losing ownership or aborting parallel transfers.
+      // 1. Transient DB error inside writeProgress rejects without losing ownership or aborting transfer.
       await expect(
         lease!.writeProgress(async () => {
           throw new Error("Simulated transient pool timeout");
         })
       ).rejects.toThrow("Simulated transient pool timeout");
-      await expect(
-        lease!.mutate((tx) =>
-          tx.download.update({
-            where: { id: "nonexistent-row-r42" },
-            data: { progress: 12 },
-          })
-        )
-      ).rejects.toThrow();
       expect(lease!.ownershipLost).toBe(false);
       expect(lease!.signal.aborted).toBe(false);
 
@@ -421,8 +412,7 @@ for (const provider of backends)
       expect(lease!.ownershipLost).toBe(false);
       expect(await prisma.download.count()).toBe(1);
 
-      // 3. Genuine CAS loss immediately revokes ownership on fenced mutations and aborts signal,
-      // which also fences subsequent writeProgress calls.
+      // 3. Genuine CAS loss inside writeProgress immediately revokes ownership and aborts signal.
       const currentRow = await prisma.config.findUniqueOrThrow({
         where: { key: WORKER_LEASE_KEY },
       });
@@ -434,163 +424,14 @@ for (const provider of backends)
         where: { key: WORKER_LEASE_KEY },
         data: { value: JSON.stringify(stolen) },
       });
-      await expect(lease!.mutate(async (tx) => tx.download.count())).rejects.toThrow(
+      await expect(lease!.writeProgress(async (tx) => tx.download.count())).rejects.toThrow(
         "Worker ownership unavailable"
       );
       expect(lease!.ownershipLost).toBe(true);
       expect(lease!.signal.aborted).toBe(true);
-      await expect(lease!.writeProgress(async (tx) => tx.download.count())).rejects.toThrow(
-        "Worker ownership unavailable"
-      );
     } finally {
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       if (lease) await lease.release();
-      if (provider === "postgresql") {
-        await prisma.download.deleteMany();
-        await prisma.config.deleteMany();
-      }
-      await prisma.$disconnect();
-      rmSync(root, { recursive: true, force: true });
-    }
-  }, 20000);
-
-for (const provider of backends)
-  it(`recovers interrupted downloads on boot even when queuePaused=true, emits SSE + failure notification, and leaves queued jobs & staging untouched on ${provider} (R4.2)`, async () => {
-    const root = mkdtempSync(path.join(tmpdir(), "pingufunk-paused-boot-"));
-    const target = provider === "postgresql" ? new URL(pgUrl!) : null;
-    target?.searchParams.set("schema", "p15_workers");
-    const url = target?.href ?? `file:${path.join(root, "db.sqlite")}`;
-    const webhookBodies: string[] = [];
-    const webhookServer = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", () => {
-        webhookBodies.push(Buffer.concat(chunks).toString("utf8"));
-        res.writeHead(204);
-        res.end();
-      });
-    });
-    await new Promise<void>((resolve) => webhookServer.listen(0, "127.0.0.1", resolve));
-    const webhookAddress = webhookServer.address() as { port: number };
-
-    vi.stubEnv("DATABASE_URL", url);
-    vi.stubEnv("DATABASE_URL_FILE", undefined);
-    vi.stubEnv("DATABASE_PROVIDER", provider);
-    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-    vi.stubEnv("PINGUFUNK_WEBHOOK_URL", `http://127.0.0.1:${webhookAddress.port}/hook`);
-    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
-    vi.resetModules();
-    expect(
-      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
-        env: process.env,
-        encoding: "utf8",
-        timeout: 30000,
-      }).status
-    ).toBe(0);
-
-    const { prisma } = await import("../../src/lib/db");
-    const { clearSettingsCache } = await import("../../src/lib/settings");
-    const { subscribeLiveEvents } = await import("../../src/lib/live-events");
-    const { jobDirectoryName } = await import("../../src/lib/download-paths");
-    const { QUEUE_PAUSED_CONFIG_KEY, getDownloadWorkerState } =
-      await import("../../src/server/download-worker-state");
-    const { startDownloadProcessing } = await import("../../src/server/worker/supervisor");
-
-    const receivedEvents: Array<{ type: string; reason?: string }> = [];
-    const unsubscribe = subscribeLiveEvents((event) => {
-      if (event.type === "queue.updated") {
-        receivedEvents.push({ type: event.type, reason: event.reason });
-      }
-    });
-
-    try {
-      await prisma.download.deleteMany();
-      await prisma.config.deleteMany();
-      clearSettingsCache();
-      const state = getDownloadWorkerState();
-      state.queuePaused = false;
-      state.queuePausedHydrated = false;
-      state.shuttingDown = false;
-      state.drainRequested = false;
-
-      await prisma.config.createMany({
-        data: [
-          { key: "download.path", value: root },
-          { key: QUEUE_PAUSED_CONFIG_KEY, value: "true" },
-          { key: "notifications.onDownloadFailed", value: "true" },
-        ],
-      });
-      await prisma.download.createMany({
-        data: [
-          {
-            id: "r42-interrupted-dl",
-            title: "Interrupted.Show.S01E01",
-            status: "downloading",
-            speed: BigInt(123456),
-            category: "tv",
-            url: "https://example.invalid/interrupted.mp4",
-          },
-          {
-            id: "r42-queued-normal",
-            title: "Normal.Queued.Show.S01E02",
-            status: "queued",
-            priority: 0,
-            category: "tv",
-            url: "https://example.invalid/queued.mp4",
-          },
-        ],
-      });
-
-      const stagingDir = path.join(
-        root,
-        "incomplete",
-        jobDirectoryName("Interrupted.Show.S01E01", "r42-interrupted-dl")
-      );
-      const { mkdirSync } = await import("node:fs");
-      mkdirSync(stagingDir, { recursive: true });
-      const partialFile = path.join(stagingDir, "Interrupted.Show.S01E01.mp4");
-      writeFileSync(partialFile, "partial-resume-bytes");
-
-      await startDownloadProcessing();
-
-      const recovered = await prisma.download.findUniqueOrThrow({
-        where: { id: "r42-interrupted-dl" },
-      });
-      expect(recovered.status).toBe("failed");
-      expect(recovered.error).toContain("Interrupted by server restart");
-      expect(recovered.speed).toBe(BigInt(0));
-      expect(recovered.completedAt).not.toBeNull();
-
-      // Normal queued job stays queued because global queue pause is active.
-      const stillQueued = await prisma.download.findUniqueOrThrow({
-        where: { id: "r42-queued-normal" },
-      });
-      expect(stillQueued.status).toBe("queued");
-
-      // Staging directory is intentionally preserved during boot recovery.
-      expect(readFileSync(partialFile, "utf8")).toBe("partial-resume-bytes");
-
-      // SSE queue update with reason "recovered" and webhook failure notification both fired.
-      await vi.waitFor(
-        () => {
-          expect(
-            receivedEvents.some(
-              (entry) => entry.type === "queue.updated" && entry.reason === "recovered"
-            )
-          ).toBe(true);
-          expect(webhookBodies.length).toBeGreaterThanOrEqual(1);
-        },
-        { timeout: 5000, interval: 25 }
-      );
-      const webhookPayload = JSON.parse(webhookBodies[0]!);
-      expect(webhookPayload.event).toBe("download.failed");
-      expect(webhookPayload.title).toContain("Interrupted.Show.S01E01");
-    } finally {
-      unsubscribe?.();
-      webhookServer.closeAllConnections();
-      if (webhookServer.listening) {
-        await new Promise<void>((resolve) => webhookServer.close(() => resolve()));
-      }
       if (provider === "postgresql") {
         await prisma.download.deleteMany();
         await prisma.config.deleteMany();

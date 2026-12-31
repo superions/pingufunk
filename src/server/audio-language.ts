@@ -1,26 +1,15 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { normalizeLanguageIso639_2 } from "@/lib/languages";
+import { isGermanLanguageCode } from "@/lib/language-policy";
 import type { JobSpec } from "@/lib/job-spec";
 import { logger } from "@/lib/logger";
 import { readBoundedProcess } from "./bounded-process";
 import { getFfprobePath } from "./tool-paths";
 import type { WorkerLease } from "./worker-lease";
 
-const NON_CONCRETE_ISO2 = new Set(["und", "mul", "zxx"]);
-
-/** Resolve a concrete ISO-639-2/T language code from `JobSpec.audioLanguage` (never `und`/`mul`/`zxx`). */
-export function resolveTargetAudioIso2(audioLanguage: string | null | undefined): string | null {
-  if (!audioLanguage) return null;
-  const iso2 = normalizeLanguageIso639_2(audioLanguage);
-  if (!iso2 || NON_CONCRETE_ISO2.has(iso2)) return null;
-  return iso2;
-}
-
 /**
- * Losslessly tag single-track audio (`und` -> concrete ISO-639-2 such as `deu`, `eng`, `fra`)
- * using the frozen `JobSpec.audioLanguage`. Never performs a second live broadcaster API re-check
- * after download and never gates completion.
+ * Losslessly tag single-track German audio (`und` -> `deu`) using the frozen JobSpec.audioLanguage.
+ * Never performs a second live broadcaster API re-check after download and never gates completion.
  */
 export async function correctAudioLanguage(
   file: string,
@@ -30,8 +19,7 @@ export async function correctAudioLanguage(
   lease: WorkerLease,
   signal: AbortSignal = lease.signal
 ): Promise<void> {
-  const targetIso2 = resolveTargetAudioIso2(spec?.audioLanguage);
-  if (!targetIso2) return;
+  if (!spec?.audioLanguage || !isGermanLanguageCode(spec.audioLanguage)) return;
   lease.checkTransfer();
   if (signal.aborted) return;
   const probe = getFfprobePath();
@@ -73,15 +61,15 @@ export async function correctAudioLanguage(
     return;
   const language = tags?.language;
   if (language !== undefined && typeof language !== "string") return;
-  if (language && normalizeLanguageIso639_2(language) === targetIso2) return;
+  if (isGermanLanguageCode(language)) return;
 
   let temporary: string | undefined;
   try {
     lease.checkTransfer();
     temporary = await fs.mkdtemp(path.join(jobDirectory, ".audio-language-"));
     const output = path.join(temporary, "media" + path.extname(file));
-    const { correctAudioLanguageTag } = await import("@/transports/ffmpeg");
-    await correctAudioLanguageTag(file, output, targetIso2, signal);
+    const { correctGermanAudioTag } = await import("@/transports/ffmpeg");
+    await correctGermanAudioTag(file, output, signal);
     lease.checkTransfer();
     if (signal.aborted) return;
     await fs.rename(output, file);

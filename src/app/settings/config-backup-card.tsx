@@ -1,155 +1,91 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { CheckCircle2, Database, Download, Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Download, Upload, CheckCircle2, Loader2 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Select } from "@/components/ui/select";
-import { useToast } from "@/components/shared/toast-provider";
-import { useWritesEnabled } from "@/contexts/live-events-context";
-import { useSettings } from "@/contexts/settings-context";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { useSettings, type PingufunkApiKeyStatus } from "@/contexts/settings-context";
 import { apiFetch } from "@/lib/api-client";
-import type { ConfigBackupDiff, ConfigBackupImportMode } from "@/lib/config-backup";
-import { collectPendingBackupSecrets } from "@/lib/secret-catalog";
-import { ConfigBackupPreview } from "./config-backup-preview";
+import type { ConfigBackupDiff } from "@/lib/config-backup";
 
-interface ConfigBackupCardProps {
-  databaseProvider?: "sqlite" | "postgresql";
+interface SecretCheckItem {
+  label: string;
+  envVar: string;
+  state: "missing" | "invalid";
 }
 
-function extractFileNameFromDisposition(header: string | null, fallback: string): string {
-  const candidate = header?.match(/filename="([^"]+)"/i)?.[1]?.trim();
-  return candidate && /^[A-Za-z0-9._-]+$/.test(candidate) ? candidate : fallback;
+function collectPendingSecrets(params: {
+  settings: ReturnType<typeof useSettings>["settings"];
+  arrCredentials?: ReturnType<typeof useSettings>["arrCredentials"];
+  pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
+  uiAuthStatus?: PingufunkApiKeyStatus;
+  webhookStatus?: PingufunkApiKeyStatus;
+}): SecretCheckItem[] {
+  const { settings, arrCredentials, pingufunkApiKeyStatus, uiAuthStatus, webhookStatus } = params;
+  const items: SecretCheckItem[] = [];
+  const checkStatus = (label: string, envVar: string, status?: PingufunkApiKeyStatus) => {
+    if (status === "missing" || status === "invalid") {
+      items.push({ label, envVar, state: status });
+    }
+  };
+  const checkMasked = (label: string, envVar: string, present: boolean) => {
+    if (!present) items.push({ label, envVar, state: "missing" });
+  };
+
+  if (settings) {
+    checkMasked("TVDB API-Key", "PINGUFUNK_TVDB_KEY_FILE", Boolean(settings["api.tvdb.key"]));
+    checkMasked(
+      "TMDB Read Access Token",
+      "PINGUFUNK_TMDB_READ_TOKEN_FILE",
+      Boolean(settings["api.tmdb.key"])
+    );
+    checkMasked(
+      "SRG-SSR OAuth (SRF)",
+      "PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE / _SECRET_FILE",
+      Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"])
+    );
+    checkMasked(
+      "Streaming-Proxy",
+      "PINGUFUNK_STREAMING_PROXY_URL_FILE",
+      Boolean(settings["download.proxyUrl"])
+    );
+  }
+  checkStatus("Pingufunk API-Key", "PINGUFUNK_API_KEY_FILE", pingufunkApiKeyStatus);
+  checkStatus("Web-UI-Passwort", "PINGUFUNK_UI_PASSWORD_FILE", uiAuthStatus);
+  checkStatus("Sonarr API-Key", "PINGUFUNK_SONARR_API_KEY_FILE", arrCredentials?.sonarr);
+  checkStatus("Radarr API-Key", "PINGUFUNK_RADARR_API_KEY_FILE", arrCredentials?.radarr);
+  checkStatus("Webhook-URL", "PINGUFUNK_WEBHOOK_URL_FILE", webhookStatus);
+  return items;
 }
 
-function triggerBlobDownload(blob: Blob, fileName: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = fileName;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-export function ConfigBackupCard({ databaseProvider }: ConfigBackupCardProps = {}) {
-  const writesEnabled = useWritesEnabled();
-  const { pushToast } = useToast();
-  const settingsContext = useSettings();
-  const pendingSecrets = collectPendingBackupSecrets(settingsContext);
-  const { refreshSettings } = settingsContext;
+export function ConfigBackupCard() {
+  const {
+    settings,
+    arrCredentials,
+    pingufunkApiKeyStatus,
+    uiAuthStatus,
+    webhookStatus,
+    refreshSettings,
+  } = useSettings();
+  const pendingSecrets = collectPendingSecrets({
+    settings,
+    arrCredentials,
+    pingufunkApiKeyStatus,
+    uiAuthStatus,
+    webhookStatus,
+  });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [importMode, setImportMode] = useState<ConfigBackupImportMode>("merge");
   const [rawBackup, setRawBackup] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [preview, setPreview] = useState<ConfigBackupDiff | null>(null);
-  const [confirmReplaceOpen, setConfirmReplaceOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [downloadingDb, setDownloadingDb] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const isPostgres = databaseProvider === "postgresql";
   const resetFileInput = () => {
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-  const clearDraft = () => {
-    setPreview(null);
-    setRawBackup(null);
-    setFileName(null);
-    setConfirmReplaceOpen(false);
-  };
-
-  const downloadBackupEndpoint = async (params: {
-    url: string;
-    fallbackName: string;
-    mimeType?: string;
-    errorTitle: string;
-    defaultError: string;
-    successTitle: string;
-    successDescription: (name: string) => string;
-    setLoading: (value: boolean) => void;
-  }) => {
-    params.setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch(params.url, { cache: "no-store" });
-      if (!response.ok) {
-        const body = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(body?.error || `${params.defaultError} (HTTP ${response.status}).`);
-      }
-      const blob = params.mimeType
-        ? new Blob([await response.text()], { type: params.mimeType })
-        : await response.blob();
-      const targetName = extractFileNameFromDisposition(
-        response.headers.get("content-disposition"),
-        params.fallbackName
-      );
-      triggerBlobDownload(blob, targetName);
-      pushToast({
-        title: params.successTitle,
-        description: params.successDescription(targetName),
-        variant: "success",
-      });
-    } catch (err) {
-      const msg = err instanceof Error && err.message ? err.message : params.defaultError;
-      setError(msg);
-      pushToast({ title: params.errorTitle, description: msg, variant: "error" });
-    } finally {
-      params.setLoading(false);
-    }
-  };
-
-  const handleExport = () => {
-    if (exporting) return;
-    void downloadBackupEndpoint({
-      url: "/api/settings/export",
-      fallbackName: "pingufunk-config-v1.json",
-      mimeType: "application/json",
-      errorTitle: "Export fehlgeschlagen",
-      defaultError: "Konfigurations-Export fehlgeschlagen",
-      successTitle: "Konfiguration exportiert",
-      successDescription: (name) => `${name} wurde heruntergeladen.`,
-      setLoading: setExporting,
-    });
-  };
-
-  const handleSqliteBackup = () => {
-    if (downloadingDb || isPostgres) return;
-    void downloadBackupEndpoint({
-      url: "/api/system/backup",
-      fallbackName: "pingufunk-backup.sqlite",
-      errorTitle: "Datenbank-Backup fehlgeschlagen",
-      defaultError: "Datenbank-Backup fehlgeschlagen",
-      successTitle: "SQLite-Backup heruntergeladen",
-      successDescription: (name) => `${name} wurde konsistent gesichert.`,
-      setLoading: setDownloadingDb,
-    });
-  };
-
-  const runDryRunPreview = async (
-    text: string,
-    selectedFileName: string,
-    mode: ConfigBackupImportMode
-  ) => {
-    setBusy(true);
-    setError(null);
-    setSuccess(null);
-    try {
-      const data = await apiFetch<{ ok?: boolean; diff?: ConfigBackupDiff; error?: string }>(
-        `/api/settings/import?dryRun=1&mode=${mode}`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: text }
-      );
-      if (!data?.ok || !data.diff) throw new Error(data?.error || "Dry-Run fehlgeschlagen.");
-      setRawBackup(text);
-      setFileName(selectedFileName);
-      setPreview(data.diff);
-    } catch (err) {
-      clearDraft();
-      setError(err instanceof Error ? err.message : "Backup-Datei konnte nicht geprüft werden.");
-    } finally {
-      resetFileInput();
-      setBusy(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
     }
   };
 
@@ -157,43 +93,59 @@ export function ConfigBackupCard({ databaseProvider }: ConfigBackupCardProps = {
     const file = event.target.files?.[0];
     setError(null);
     setSuccess(null);
-    clearDraft();
+    setPreview(null);
+    setRawBackup(null);
+    setFileName(null);
     if (!file) return;
-    await runDryRunPreview(await file.text(), file.name, importMode);
+
+    setBusy(true);
+    try {
+      const text = await file.text();
+      const data = await apiFetch<{
+        ok?: boolean;
+        diff?: ConfigBackupDiff;
+        error?: string;
+      }>("/api/settings/import?dryRun=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: text,
+      });
+      if (!data?.ok || !data.diff) {
+        throw new Error(data?.error || "Dry-Run fehlgeschlagen.");
+      }
+      setRawBackup(text);
+      setFileName(file.name);
+      setPreview(data.diff);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Backup-Datei konnte nicht geprüft werden.");
+    } finally {
+      resetFileInput();
+      setBusy(false);
+    }
   };
 
-  const handleModeChange = (nextMode: ConfigBackupImportMode) => {
-    setImportMode(nextMode);
-    setConfirmReplaceOpen(false);
-    if (rawBackup && fileName) void runDryRunPreview(rawBackup, fileName, nextMode);
-  };
-
-  const executeImport = async () => {
-    if (!rawBackup || !writesEnabled) return;
+  const applyImport = async () => {
+    if (!rawBackup) return;
     setBusy(true);
     setError(null);
     setSuccess(null);
-    setConfirmReplaceOpen(false);
     try {
-      const data = await apiFetch<{ ok?: boolean; diff?: ConfigBackupDiff; error?: string }>(
-        `/api/settings/import?mode=${importMode}`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: rawBackup }
-      );
-      if (!data?.ok) throw new Error(data?.error || "Import fehlgeschlagen.");
-      const isReplace = importMode === "replace";
-      setSuccess(
-        isReplace
-          ? "Konfiguration im Ersetzen-Modus atomar importiert und aktiviert."
-          : "Konfiguration atomar importiert und aktiviert."
-      );
-      pushToast({
-        title: "Konfiguration importiert",
-        description: isReplace
-          ? "Alle Änderungen inkl. bereinigter Einträge wurden atomar übernommen."
-          : "Alle Änderungen wurden atomar übernommen.",
-        variant: "success",
+      const data = await apiFetch<{
+        ok?: boolean;
+        diff?: ConfigBackupDiff;
+        error?: string;
+      }>("/api/settings/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: rawBackup,
       });
-      clearDraft();
+      if (!data?.ok) {
+        throw new Error(data?.error || "Import fehlgeschlagen.");
+      }
+      setSuccess("Konfiguration atomar importiert und aktiviert.");
+      setPreview(null);
+      setRawBackup(null);
+      setFileName(null);
       resetFileInput();
       await refreshSettings();
     } catch (err) {
@@ -204,73 +156,26 @@ export function ConfigBackupCard({ databaseProvider }: ConfigBackupCardProps = {
     }
   };
 
-  const handleApplyClick = () => {
-    if (!rawBackup || !writesEnabled) return;
-    if (importMode === "replace") setConfirmReplaceOpen(true);
-    else void executeImport();
-  };
-
   return (
     <Card>
       <CardHeader>
-        <CardTitle as="h2">Konfigurations- &amp; Datenbank-Backup</CardTitle>
+        <CardTitle>Konfigurations-Backup (Export &amp; Import)</CardTitle>
         <CardDescription>
-          JSON-Export enthält ausschließlich nicht-geheime Einstellungen, benutzerdefinierte
-          Rulesets und YouTube-Zuordnungen (<code>pingufunk_config_v1</code>). API-Keys, Passwörter,
+          Exportiert ausschließlich nicht-geheime Einstellungen, benutzerdefinierte Rulesets und
+          YouTube-Zuordnungen (Schema <code>pingufunk_config_v1</code>). API-Keys, Passwörter,
           Proxy-Zugangsdaten und Datenbank-URLs werden niemals exportiert.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="outline" disabled={exporting} onClick={handleExport}>
-            {exporting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4" />
-            )}
+          <a
+            href="/api/settings/export"
+            download="pingufunk-config-v1.json"
+            className={buttonVariants({ variant: "outline" })}
+          >
+            <Download className="w-4 h-4 mr-2" />
             Konfiguration exportieren (JSON)
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={downloadingDb || isPostgres}
-            title={
-              isPostgres
-                ? "Online-SQLite-Backups sind unter PostgreSQL nicht verfügbar (pg_dump verwenden)."
-                : "Transaktionssicheres Online-Backup von rundfunkarr.db (ohne catalogue.sqlite)"
-            }
-            onClick={handleSqliteBackup}
-          >
-            {downloadingDb ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Database className="w-4 h-4" />
-            )}
-            Datenbank-Backup (.sqlite)
-          </Button>
-        </div>
-
-        {isPostgres && (
-          <p className="text-xs text-muted-foreground">
-            PostgreSQL aktiv: Online-SQLite-Downloads sind deaktiviert — bitte <code>pg_dump</code>{" "}
-            verwenden (siehe <code>docs/operations/database.md</code>).
-          </p>
-        )}
-
-        <div className="flex flex-wrap items-center gap-3 pt-1 border-t">
-          <label htmlFor="config-import-mode" className="text-xs font-medium text-muted-foreground">
-            Import-Modus:
-          </label>
-          <Select
-            id="config-import-mode"
-            value={importMode}
-            disabled={busy}
-            onChange={(event) => handleModeChange(event.target.value as ConfigBackupImportMode)}
-            className="w-auto min-w-[260px]"
-          >
-            <option value="merge">Zusammenführen (merge) — Standard</option>
-            <option value="replace">Ersetzen (replace) — Abweichendes löschen</option>
-          </Select>
+          </a>
           <label className="inline-flex items-center gap-2 text-sm">
             <span className="sr-only">Backup-JSON-Datei auswählen</span>
             <input
@@ -285,35 +190,100 @@ export function ConfigBackupCard({ databaseProvider }: ConfigBackupCardProps = {
         </div>
 
         {error && (
-          <p role="alert" className="text-sm text-status-error">
+          <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
 
         {success && (
-          <output className="flex items-center gap-2 text-sm text-status-success">
+          <output className="flex items-center gap-2 text-sm text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             {success}
           </output>
         )}
 
-        <ConfigBackupPreview
-          fileName={fileName}
-          mode={importMode}
-          preview={preview}
-          success={success}
-          pendingSecrets={pendingSecrets}
-          busy={busy}
-          writesEnabled={writesEnabled}
-          confirmReplaceOpen={confirmReplaceOpen}
-          onConfirmReplaceOpenChange={setConfirmReplaceOpen}
-          onApplyClick={handleApplyClick}
-          onConfirmReplace={() => void executeImport()}
-          onCancel={() => {
-            clearDraft();
-            resetFileInput();
-          }}
-        />
+        {preview && (
+          <div className="rounded-lg border p-4 space-y-3 bg-muted/30">
+            <div className="text-sm font-medium">
+              Dry-Run-Vorschau für <code>{fileName}</code>
+            </div>
+            <ul className="text-xs text-muted-foreground space-y-1">
+              <li>
+                Einstellungen: <strong>{preview.settingsChanged.length}</strong> geändert,{" "}
+                {preview.settingsUnchanged} unverändert
+              </li>
+              <li>
+                Rulesets: <strong>{preview.rulesetsAdded}</strong> neu,{" "}
+                <strong>{preview.rulesetsUpdated}</strong> aktualisiert, {preview.rulesetsUnchanged}{" "}
+                unverändert
+              </li>
+              <li>
+                YouTube: {preview.youtubeChannels} Kanal/Kanäle, {preview.youtubeMappings}{" "}
+                Zuordnung(en) ({preview.youtubeChanged ? "wird aktualisiert" : "unverändert"})
+              </li>
+            </ul>
+            {preview.settingsChanged.length > 0 && (
+              <div className="max-h-40 overflow-y-auto rounded border bg-background p-2 text-xs font-mono space-y-1">
+                {preview.settingsChanged.map((change) => (
+                  <div key={change.key}>
+                    {change.key}: {change.before ?? "(default)"} → {change.after}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <Button type="button" size="sm" disabled={busy} onClick={() => void applyImport()}>
+                {busy ? (
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4 mr-2" />
+                )}
+                Import atomar anwenden
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => {
+                  setPreview(null);
+                  setRawBackup(null);
+                  setFileName(null);
+                  resetFileInput();
+                }}
+              >
+                Abbrechen
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {(preview || success) && (
+          <div className="rounded-lg border p-4 space-y-2 bg-muted/20">
+            <p className="text-sm font-medium">Serverseitige Secrets (nicht im Backup enthalten)</p>
+            {pendingSecrets.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Alle abgefragten serverseitigen Secrets sind derzeit konfiguriert.
+              </p>
+            ) : (
+              <ul className="space-y-1.5 text-xs">
+                {pendingSecrets.map((item) => (
+                  <li
+                    key={item.label}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span>
+                      <strong>{item.label}</strong> (<code>{item.envVar}</code>)
+                    </span>
+                    <Badge variant={item.state === "invalid" ? "destructive" : "outline"}>
+                      {item.state === "invalid" ? "Fehlkonfiguriert" : "Nicht konfiguriert"}
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

@@ -1,9 +1,7 @@
 import { matchedEpisodeScope } from "@/lib/episode-scope";
 import { buildReleaseJobSpec } from "@/lib/job-spec";
-import type { LanguageEditionOptions } from "@/lib/language-editions";
 import { languageNewznabName } from "@/lib/languages";
 import { resolveMediaCategories } from "@/lib/newznab-taxonomy";
-import { isDocumentaryTopic } from "@/lib/ruleset-identity";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import type { MovieMatchResult } from "@/matching/pipeline";
 import {
@@ -27,9 +25,10 @@ import {
   generateTitle,
   getPaddedEpisode,
   getPaddedSeason,
-  resolveItemMediaCodecs,
+  parseEpisodeFromTitle,
+  renditionSuffix,
+  withoutSourceResolution,
 } from "@/matching/release-title";
-import type { NzbReleaseDetails } from "@/protocol/nzb-release";
 import {
   buildCommonAttributes,
   canonicalImdbId,
@@ -38,13 +37,6 @@ import {
   generateAttributes,
   numericImdbId,
 } from "./serializer";
-import {
-  generateGenericRssItems,
-  resolveDetailsCodecMetadata,
-  resolveReleasePubDate,
-} from "./item-builder-common";
-
-export { generateGenericRssItems };
 
 function createRssItem(
   info: MatchedEpisodeInfo,
@@ -54,11 +46,10 @@ function createRssItem(
   categoryValues: string[],
   url: string,
   episodeType: EpisodeType,
-  qualityIdentity: string,
-  editionOptions?: LanguageEditionOptions
+  qualityIdentity: string
 ): NewznabItem {
   const adjustedSize = estimateReleaseSizeBytes(info.item, quality, sizeMultiplier);
-  const formattedTitle = formatTitle(generateTitle(info, quality, episodeType, editionOptions));
+  const formattedTitle = formatTitle(generateTitle(info, quality, episodeType));
   const metadataDurationSeconds = info.pairedEpisodes
     ? info.pairedEpisodes.reduce((sum, ep) => sum + (ep.runtime ?? 0) * 60, 0)
     : info.episode.runtime
@@ -82,12 +73,10 @@ function createRssItem(
       .map((part) => `E${part.episodeNumber}`)
       .join("")}:${episodeType}`
   );
-  const pubDate = resolveReleasePubDate(item);
+  const pubDate = new Date(item.filmlisteTimestamp * 1000).toUTCString();
   const tvairdate = info.episode.aired
     ? new Date(info.episode.aired).toISOString().slice(0, 10)
     : null;
-  const season = getPaddedSeason(info.episode);
-  const episode = getPaddedEpisode(info.episode);
 
   const attributes: NewznabAttribute[] = [
     ...buildCommonAttributes({
@@ -98,8 +87,8 @@ function createRssItem(
       quality,
       item,
     }),
-    ...generateAttributes(season, [], info.tvdbId, {
-      episode,
+    ...generateAttributes(getPaddedSeason(info.episode), [], info.tvdbId, {
+      episode: getPaddedEpisode(info.episode),
       tvairdate,
       imdbId: info.imdbId,
       tmdbId: info.tmdbId,
@@ -107,18 +96,6 @@ function createRssItem(
       tvRageId: info.tvRageId,
     }),
   ];
-
-  const details: NzbReleaseDetails = {
-    guid,
-    pubDate,
-    ...(item.url_website ? { comments: item.url_website } : {}),
-    tvdbId: info.tvdbId,
-    ...(info.tmdbId ? { tmdbId: info.tmdbId } : {}),
-    ...(canonicalImdbId(info.imdbId) ? { imdbId: canonicalImdbId(info.imdbId)! } : {}),
-    season,
-    episode,
-    ...resolveDetailsCodecMetadata(item, quality),
-  };
 
   return {
     title: formattedTitle,
@@ -139,7 +116,6 @@ function createRssItem(
         category,
         ...(languageName ? { language: languageName } : {}),
         ...(adjustedSize > 0 ? { sizeBytes: adjustedSize } : {}),
-        details,
       },
       adjustedSize
     ),
@@ -154,8 +130,7 @@ function createRssItems(
   category: string,
   categoryValues: string[],
   url: string,
-  qualityIdentity: string,
-  editionOptions?: LanguageEditionOptions
+  qualityIdentity: string
 ): NewznabItem[] {
   const items: NewznabItem[] = [
     createRssItem(
@@ -166,18 +141,11 @@ function createRssItems(
       categoryValues,
       url,
       "standard" as EpisodeType,
-      qualityIdentity,
-      editionOptions
+      qualityIdentity
     ),
   ];
 
-  const hasValidAirDate =
-    info.episode.aired !== null && !Number.isNaN(new Date(info.episode.aired).getTime());
-  if (
-    (info.episode.seasonNumber > 1950 || info.seriesType === "daily") &&
-    !info.pairedEpisodes &&
-    hasValidAirDate
-  ) {
+  if ((info.episode.seasonNumber > 1950 || info.seriesType === "daily") && !info.pairedEpisodes) {
     items.push(
       createRssItem(
         info,
@@ -187,8 +155,7 @@ function createRssItems(
         categoryValues,
         url,
         "daily" as EpisodeType,
-        qualityIdentity,
-        editionOptions
+        qualityIdentity
       )
     );
   }
@@ -197,11 +164,9 @@ function createRssItems(
 
 export function generateRssItems(
   info: MatchedEpisodeInfo,
-  qualityPreference: QualityPreference = "all",
-  editionOptions?: LanguageEditionOptions
+  qualityPreference: QualityPreference = "all"
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
-  const isDocumentary = isDocumentaryTopic(info.item.topic) || isDocumentaryTopic(info.showName);
 
   for (const rendition of selectRenditions(info.item, qualityPreference)) {
     // TV releases strictly emit TV categories (5000-series), never Movie categories (2000-series).
@@ -209,8 +174,6 @@ export function generateRssItems(
       kind: "tv",
       quality: rendition.quality,
       isAnime: info.seriesType === "anime",
-      isDocumentary,
-      isX265: info.item.sourceMediaCodecs?.videoCodec === "hevc",
     });
     items.push(
       ...createRssItems(
@@ -220,8 +183,7 @@ export function generateRssItems(
         resolved.category,
         resolved.categoryIds,
         rendition.url,
-        rendition.identity,
-        editionOptions
+        rendition.identity
       )
     );
   }
@@ -254,17 +216,13 @@ function createMovieRssItem(
   category: string,
   categoryValues: string[],
   url: string,
-  qualityIdentity: string,
-  editionOptions?: LanguageEditionOptions
+  qualityIdentity: string
 ): NewznabItem {
   const adjustedSize = estimateReleaseSizeBytes(item, quality, sizeMultiplier);
-  const { videoCodec, audioReleaseTag } = resolveItemMediaCodecs(item);
+  const movieCodec =
+    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.vcodec : undefined;
   const formattedTitle = formatTitle(
-    applyLanguageEdition(
-      generateMovieTitle(movieData, quality, videoCodec, audioReleaseTag),
-      item,
-      editionOptions
-    )
+    applyLanguageEdition(generateMovieTitle(movieData, quality, movieCodec), item)
   );
   const expectations = buildReleaseJobSpec(item, url, {
     renditionIdentity: mediaSourceIdentity(
@@ -274,17 +232,7 @@ function createMovieRssItem(
   });
   const languageName = languageNewznabName(item.audioLanguage) ?? undefined;
   const guid = buildReleaseGuid(item, qualityIdentity, url, "candidate:movie");
-  const pubDate = resolveReleasePubDate(item);
-  const imdbFull = canonicalImdbId(movieData.imdbId);
-
-  const details: NzbReleaseDetails = {
-    guid,
-    pubDate,
-    ...(item.url_website ? { comments: item.url_website } : {}),
-    ...(movieData.tmdbId ? { tmdbId: movieData.tmdbId } : {}),
-    ...(imdbFull ? { imdbId: imdbFull } : {}),
-    ...resolveDetailsCodecMetadata(item, quality),
-  };
+  const pubDate = new Date(item.filmlisteTimestamp * 1000).toUTCString();
 
   return {
     title: formattedTitle,
@@ -305,7 +253,6 @@ function createMovieRssItem(
         category,
         ...(languageName ? { language: languageName } : {}),
         ...(adjustedSize > 0 ? { sizeBytes: adjustedSize } : {}),
-        details,
       },
       adjustedSize
     ),
@@ -326,8 +273,7 @@ function createMovieRssItem(
 export function generateMovieRssItems(
   matchResult: MovieMatchResult,
   movieData: TmdbMovieData,
-  qualityPreference: QualityPreference = "all",
-  editionOptions?: LanguageEditionOptions
+  qualityPreference: QualityPreference = "all"
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
   const item = matchResult.item;
@@ -336,7 +282,6 @@ export function generateMovieRssItems(
     const resolved = resolveMediaCategories({
       kind: "movie",
       quality: rendition.quality,
-      isX265: item.sourceMediaCodecs?.videoCodec === "hevc",
     });
     items.push(
       createMovieRssItem(
@@ -347,8 +292,7 @@ export function generateMovieRssItems(
         resolved.category,
         resolved.categoryIds,
         rendition.url,
-        rendition.identity,
-        editionOptions
+        rendition.identity
       )
     );
   }
@@ -358,15 +302,140 @@ export function generateMovieRssItems(
 export function generateMatchedMovieRssItems(
   match: MovieMatchResult,
   movie: TmdbMovieData,
-  quality: QualityPreference,
-  editionOptions?: LanguageEditionOptions
+  quality: QualityPreference
 ): NewznabItem[] {
-  if (match.identityVerified === true) {
-    return generateMovieRssItems(match, movie, quality, editionOptions);
+  return match.identityVerified === true
+    ? generateMovieRssItems(match, movie, quality)
+    : generateGenericRssItems(match.item, quality, "movie");
+}
+
+function createGenericRssItem(
+  item: ApiResultItem,
+  quality: string,
+  sizeMultiplier: number,
+  category: string,
+  categoryValues: string[],
+  url: string,
+  candidateKind: "movie" | "tv" | undefined,
+  qualityIdentity: string
+): NewznabItem {
+  const adjustedSize = estimateReleaseSizeBytes(item, quality, sizeMultiplier);
+  const parsed = parseEpisodeFromTitle(item.title);
+  const topic = withoutSourceResolution(item.topic);
+  const title = withoutSourceResolution(item.title);
+  const codec =
+    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.vcodec : undefined;
+  let rawTitle: string;
+
+  if (candidateKind) {
+    rawTitle =
+      item.topic === item.title
+        ? `${title}.${renditionSuffix(quality, codec)}`
+        : `${topic}.${title}.${renditionSuffix(quality, codec)}`;
+  } else if (parsed.episodes.length > 0) {
+    const seasonPart =
+      parsed.season === null ? "" : `S${parsed.season.toString().padStart(2, "0")}`;
+    const episodePart = parsed.episodes
+      .map((episode) => `E${episode.toString().padStart(2, "0")}`)
+      .join("");
+    rawTitle = parsed.episodeName
+      ? `${topic}.${seasonPart}${episodePart}.${withoutSourceResolution(parsed.episodeName)}.${renditionSuffix(quality, codec)}`
+      : `${topic}.${seasonPart}${episodePart}.${renditionSuffix(quality, codec)}`;
+  } else {
+    rawTitle = `${topic}.${title}.${renditionSuffix(quality, codec)}`;
   }
-  // Never pass an explicit remake year_conflict or runtime_outside_tolerance through as a generic RSS release.
-  if (match.conflictReason) {
-    return [];
+
+  const formattedTitle = formatTitle(applyLanguageEdition(rawTitle, item));
+  const expectations = buildReleaseJobSpec(item, url, {
+    renditionIdentity: mediaSourceIdentity(
+      url,
+      item.sourceRef && "selection" in item.sourceRef ? item.sourceRef : undefined
+    ),
+  });
+  const languageName = languageNewznabName(item.audioLanguage) ?? undefined;
+  const guid = buildReleaseGuid(
+    item,
+    qualityIdentity,
+    url,
+    candidateKind
+      ? `candidate:${candidateKind}`
+      : `generic:${parsed.season ?? ""}:${parsed.episodes.join("-")}`
+  );
+  const pubDate = new Date(item.filmlisteTimestamp * 1000).toUTCString();
+
+  const attributes: NewznabAttribute[] = buildCommonAttributes({
+    categoryValues,
+    sizeBytes: adjustedSize,
+    guid,
+    pubDate,
+    quality,
+    item,
+  });
+
+  if (!candidateKind && parsed.episodes.length > 0) {
+    if (parsed.season !== null) {
+      attributes.push({
+        name: "season",
+        value: parsed.season.toString().padStart(2, "0"),
+      });
+    }
+    attributes.push({
+      name: "episode",
+      value: parsed.episodes[0].toString().padStart(2, "0"),
+    });
   }
-  return generateGenericRssItems(match.item, quality, "movie", editionOptions);
+
+  return {
+    title: formattedTitle,
+    guid: {
+      isPermaLink: false,
+      value: guid,
+    },
+    link: url,
+    comments: item.url_website,
+    pubDate,
+    category,
+    description: item.description,
+    enclosure: createLazyEnclosure(
+      {
+        title: formattedTitle,
+        url,
+        mediaExpectations: expectations,
+        category,
+        ...(languageName ? { language: languageName } : {}),
+        ...(adjustedSize > 0 ? { sizeBytes: adjustedSize } : {}),
+      },
+      adjustedSize
+    ),
+    attributes,
+  };
+}
+
+export function generateGenericRssItems(
+  item: ApiResultItem,
+  qualityPreference: QualityPreference = "all",
+  candidateKind?: "movie" | "tv"
+): NewznabItem[] {
+  const items: NewznabItem[] = [];
+  const kind = candidateKind === "movie" ? "movie" : "tv";
+
+  for (const rendition of selectRenditions(item, qualityPreference)) {
+    const resolved = resolveMediaCategories({
+      kind,
+      quality: rendition.quality,
+    });
+    items.push(
+      createGenericRssItem(
+        itemForRendition(item, rendition),
+        rendition.quality,
+        rendition.multiplier,
+        resolved.category,
+        resolved.categoryIds,
+        rendition.url,
+        candidateKind,
+        rendition.identity
+      )
+    );
+  }
+  return items;
 }

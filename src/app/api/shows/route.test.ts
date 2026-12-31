@@ -43,7 +43,7 @@ describe("/api/shows route", () => {
     const res = await GET();
     expect(res.status).toBe(500);
     const body = (await res.json()) as { error: string };
-    expect(body).toEqual({ error: "Gespeicherte Serien konnten nicht geladen werden." });
+    expect(body).toEqual({ error: "Failed to fetch shows" });
     expect(body.error).not.toContain("supersecret");
   });
 });

@@ -1,9 +1,4 @@
 import { z } from "zod";
-
-// Prevent Zod v4's browser JIT probe (`new Function`) from triggering strict CSP `script-src: eval` violations.
-if (typeof window !== "undefined") {
-  z.config({ jitless: true });
-}
 import { DECISION_REASONS } from "./decision-diagnostics";
 
 const importDiagnosisSchema = z
@@ -46,15 +41,7 @@ export type ImportDiagnosis = z.infer<typeof importDiagnosisSchema>;
 export const jobDiagnosisSchema = z
   .object({
     version: z.literal(1),
-    job: z.enum([
-      "queued",
-      "paused",
-      "downloading",
-      "converting",
-      "processing",
-      "completed",
-      "failed",
-    ]),
+    job: z.enum(["queued", "downloading", "converting", "completed", "failed"]),
     file: z.enum(["unverified", "present", "missing", "unsafe", "unavailable"]),
     reason: z.enum(DECISION_REASONS).nullable(),
     import: importDiagnosisSchema,

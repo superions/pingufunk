@@ -9,9 +9,7 @@ interface ApiKeysCardsProps {
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
-  forwardAuthStatus?: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
-  secretStatuses?: Partial<Record<string, PingufunkApiKeyStatus>>;
 }
 
 const SECRET_STATUS_BADGE: Record<PingufunkApiKeyStatus, { label: string; className?: string }> = {
@@ -28,60 +26,15 @@ const WEBHOOK_STATUS_BADGE: Record<PingufunkApiKeyStatus, { label: string; class
   unknown: { label: "Unbekannt" },
 };
 
-function resolveCredentialStatus(
-  secretStatuses: Partial<Record<string, PingufunkApiKeyStatus>> | undefined,
-  envNames: readonly string[],
-  fallbackConfigured: boolean
-): PingufunkApiKeyStatus {
-  const observed = envNames
-    .map((name) => secretStatuses?.[name])
-    .filter((status): status is PingufunkApiKeyStatus => Boolean(status && status !== "unknown"));
-  if (observed.includes("invalid")) return "invalid";
-  if (observed.length === envNames.length) {
-    return observed.every((status) => status === "present") ? "present" : "missing";
-  }
-  return fallbackConfigured ? "present" : "missing";
-}
-
 export function ApiKeysCards({
   settings,
   pingufunkApiKeyStatus,
   uiAuthStatus,
-  forwardAuthStatus = "unknown",
   webhookStatus,
-  secretStatuses,
 }: ApiKeysCardsProps) {
   const apiKeyBadge = SECRET_STATUS_BADGE[pingufunkApiKeyStatus];
-  const tokenSecretStatus = secretStatuses?.PINGUFUNK_TOKEN_SECRET ?? "unknown";
-  const tokenSecretBadge = WEBHOOK_STATUS_BADGE[tokenSecretStatus];
   const uiAuthBadge = SECRET_STATUS_BADGE[uiAuthStatus];
-  const forwardAuthBadge = WEBHOOK_STATUS_BADGE[forwardAuthStatus];
   const webhookBadge = WEBHOOK_STATUS_BADGE[webhookStatus];
-
-  const tvdbStatus = resolveCredentialStatus(
-    secretStatuses,
-    ["PINGUFUNK_TVDB_KEY"],
-    Boolean(settings["api.tvdb.key"])
-  );
-  const tvdbPinInvalid = secretStatuses?.PINGUFUNK_TVDB_PIN === "invalid";
-  const effectiveTvdbStatus: PingufunkApiKeyStatus = tvdbPinInvalid ? "invalid" : tvdbStatus;
-  const tvdbBadge = WEBHOOK_STATUS_BADGE[effectiveTvdbStatus];
-
-  const tmdbStatus = resolveCredentialStatus(
-    secretStatuses,
-    ["PINGUFUNK_TMDB_READ_TOKEN"],
-    Boolean(settings["api.tmdb.key"])
-  );
-  const tmdbBadge = WEBHOOK_STATUS_BADGE[tmdbStatus];
-
-  const srgssrStatus = resolveCredentialStatus(
-    secretStatuses,
-    ["PINGUFUNK_SRGSSR_CONSUMER_KEY", "PINGUFUNK_SRGSSR_CONSUMER_SECRET"],
-    Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"])
-  );
-  const srgssrBadge = WEBHOOK_STATUS_BADGE[srgssrStatus];
-
-  const anyUiAuthActive = uiAuthStatus === "present" || forwardAuthStatus === "present";
 
   return (
     <>
@@ -98,20 +51,11 @@ export function ApiKeysCards({
             API-Key ausschließlich serverseitig über <code>PINGUFUNK_API_KEY_FILE</code> (oder{" "}
             <code>PINGUFUNK_API_KEY</code>) konfigurieren. Ohne Konfiguration bleiben Newznab und
             SABnzbd im lokalen Netz offen erreichbar; bei konfiguriertem Key muss derselbe Wert in
-            Sonarr, Radarr und Prowlarr hinterlegt werden. Optional kann ein separates HMAC-Secret
-            für signierte Release-Tokens über <code>PINGUFUNK_TOKEN_SECRET_FILE</code> gesetzt
-            werden.
+            Sonarr, Radarr und Prowlarr hinterlegt werden.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className={apiKeyBadge.className}>
-              {apiKeyBadge.label}
-            </Badge>
-            {(tokenSecretStatus === "present" || tokenSecretStatus === "invalid") && (
-              <Badge variant="outline" className={tokenSecretBadge.className}>
-                Release-Token-Secret: {tokenSecretBadge.label}
-              </Badge>
-            )}
-          </div>
+          <Badge variant="outline" className={apiKeyBadge.className}>
+            {apiKeyBadge.label}
+          </Badge>
           {pingufunkApiKeyStatus === "invalid" && (
             <p role="alert" className="text-sm text-destructive">
               <code>PINGUFUNK_API_KEY_FILE</code> oder <code>PINGUFUNK_API_KEY</code> ist nicht
@@ -119,46 +63,29 @@ export function ApiKeysCards({
               den Zugriff fail-closed ab, bis die Server-Konfiguration korrigiert wurde.
             </p>
           )}
-          {tokenSecretStatus === "invalid" && (
-            <p role="alert" className="text-sm text-destructive">
-              <code>PINGUFUNK_TOKEN_SECRET_FILE</code> oder <code>PINGUFUNK_TOKEN_SECRET</code> ist
-              nicht lesbar, leer oder widersprüchlich konfiguriert. Signierte Newznab-Release-Tokens
-              schlagen fail-closed (HTTP 503) fehl, bis die Server-Konfiguration korrigiert wurde.
-            </p>
-          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>Web-UI-Schutz &amp; Reverse-Proxy-Vertrauensanker (optional)</CardTitle>
+          <CardTitle>Web-UI-Schutz (optional)</CardTitle>
           <CardDescription>
-            Serverseitiger Passwortschutz oder verifizierte Reverse-Proxy-Forward-Auth für die
-            Pingufunk-Oberfläche und UI-APIs.
+            Optionaler serverseitiger Passwortschutz für die Pingufunk-Oberfläche und UI-APIs.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm">
-            Passwort-Login über <code>PINGUFUNK_UI_PASSWORD_FILE</code> (oder{" "}
-            <code>PINGUFUNK_UI_PASSWORD</code>) konfigurieren. Für Reverse-Proxy-Forward-Auth (
-            <code>Remote-User</code>) und vertrauenswürdige <code>X-Forwarded-*</code>-Header
-            ausschließlich das Shared-Secret <code>PINGUFUNK_FORWARD_AUTH_SECRET_FILE</code> (Header{" "}
-            <code>X-Pingufunk-Proxy-Secret</code>) setzen. Ohne dieses Secret werden
-            Forwarding-Header vollständig ignoriert. Externe Arr-Endpunkte (
-            <code>/api/newznab*</code>, <code>/api</code>, <code>/api/download</code>) und{" "}
-            <code>/api/health</code> bleiben über <code>PINGUFUNK_API_KEY_FILE</code> eigenständig
-            geschützt.
+            Serverseitig über <code>PINGUFUNK_UI_PASSWORD_FILE</code> (oder{" "}
+            <code>PINGUFUNK_UI_PASSWORD</code>) konfigurieren. Ohne Konfiguration bleibt die Web-UI
+            für interne LAN- oder Forward-Auth-Setups (Authelia, Authentik, Traefik) direkt
+            erreichbar. Externe Arr-Endpunkte (<code>/api/newznab*</code>, <code>/api</code>,{" "}
+            <code>/api/download</code>) und <code>/api/health</code> bleiben über{" "}
+            <code>PINGUFUNK_API_KEY_FILE</code> eigenständig geschützt. Außerhalb eines
+            vertrauenswürdigen LANs stets beide Secrets setzen.
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className={uiAuthBadge.className}>
-              Passwort-Login: {uiAuthBadge.label}
-            </Badge>
-            {forwardAuthStatus !== "unknown" && (
-              <Badge variant="outline" className={forwardAuthBadge.className}>
-                Forward-Auth-Proxy-Secret: {forwardAuthBadge.label}
-              </Badge>
-            )}
-          </div>
+          <Badge variant="outline" className={uiAuthBadge.className}>
+            {uiAuthBadge.label}
+          </Badge>
           {uiAuthStatus === "invalid" && (
             <p role="alert" className="text-sm text-destructive">
               <code>PINGUFUNK_UI_PASSWORD_FILE</code> oder <code>PINGUFUNK_UI_PASSWORD</code> ist
@@ -166,15 +93,7 @@ export function ApiKeysCards({
               fail-closed (HTTP 503), bis die Konfiguration korrigiert wurde.
             </p>
           )}
-          {forwardAuthStatus === "invalid" && (
-            <p role="alert" className="text-sm text-destructive">
-              <code>PINGUFUNK_FORWARD_AUTH_SECRET_FILE</code> oder{" "}
-              <code>PINGUFUNK_FORWARD_AUTH_SECRET</code> ist nicht lesbar, leer oder widersprüchlich
-              konfiguriert. Die Web-UI blockiert den Zugriff fail-closed (HTTP 503), bis die
-              Konfiguration korrigiert wurde.
-            </p>
-          )}
-          {anyUiAuthActive && pingufunkApiKeyStatus === "missing" && (
+          {uiAuthStatus === "present" && pingufunkApiKeyStatus === "missing" && (
             <p
               role="alert"
               className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300"
@@ -236,15 +155,9 @@ export function ApiKeysCards({
             Zugang serverseitig über PINGUFUNK_TVDB_KEY_FILE konfigurieren; PIN optional über
             PINGUFUNK_TVDB_PIN_FILE.
           </p>
-          <Badge variant="outline" className={tvdbBadge.className}>
-            {tvdbBadge.label}
+          <Badge variant="outline">
+            {settings["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
           </Badge>
-          {effectiveTvdbStatus === "invalid" && (
-            <p role="alert" className="text-sm text-destructive">
-              <code>PINGUFUNK_TVDB_KEY_FILE</code> oder <code>PINGUFUNK_TVDB_PIN_FILE</code> ist
-              nicht lesbar, leer oder widersprüchlich konfiguriert.
-            </p>
-          )}
           <ConnectionTestButton target="tvdb" />
         </CardContent>
       </Card>
@@ -270,17 +183,9 @@ export function ApiKeysCards({
             Ein alter v3-API-Key in der Datenbank wird nicht mehr für URL-Authentifizierung
             verwendet.
           </p>
-          <Badge variant="outline" className={tmdbBadge.className}>
-            {tmdbBadge.label}
+          <Badge variant="outline">
+            {settings["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
           </Badge>
-          {tmdbStatus === "invalid" && (
-            <p role="alert" className="text-sm text-destructive">
-              <code>PINGUFUNK_TMDB_READ_TOKEN_FILE</code> oder{" "}
-              <code>PINGUFUNK_TMDB_READ_TOKEN</code> ist ungültig, nicht lesbar oder enthält einen
-              veralteten TMDB-v3-API-Key. Bitte einen TMDB Read Access Token (Bearer-JWT, beginnt
-              mit <code>eyJ…</code>) konfigurieren.
-            </p>
-          )}
           <ConnectionTestButton target="tmdb" />
         </CardContent>
       </Card>
@@ -305,16 +210,11 @@ export function ApiKeysCards({
             Consumer Key und Secret serverseitig über PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE und
             PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE konfigurieren.
           </p>
-          <Badge variant="outline" className={srgssrBadge.className}>
-            {srgssrBadge.label}
+          <Badge variant="outline">
+            {settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"]
+              ? "Konfiguriert"
+              : "Nicht konfiguriert"}
           </Badge>
-          {srgssrStatus === "invalid" && (
-            <p role="alert" className="text-sm text-destructive">
-              <code>PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE</code> oder{" "}
-              <code>PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE</code> ist nicht lesbar, leer oder
-              widersprüchlich konfiguriert.
-            </p>
-          )}
           <ConnectionTestButton target="srgssr" />
           <p className="text-xs text-muted-foreground">
             Hinweis: Inhalte von SRF sind oft geo-blockiert. Konfiguriere einen Schweizer Proxy in

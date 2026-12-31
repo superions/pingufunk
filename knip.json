@@ -3,8 +3,6 @@
   "entry": [
     "prisma/legacy/sqlite/prisma.config.ts",
     "scripts/**/*.{mjs,ts}",
-    "tests/e2e/e2e-mock-provider.mjs",
-    "tests/e2e/**/*.spec.ts",
     "tests/fixtures/**/*.{mjs,ts}"
   ],
   "project": ["src/**/*.{ts,tsx,css}", "scripts/**/*.{mjs,ts}", "tests/**/*.{mjs,ts}"],

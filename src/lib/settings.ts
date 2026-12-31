@@ -15,8 +15,7 @@ import {
   type NumericSettingKey,
   type WritableSettingKey,
 } from "./settings-schema";
-import { isCredentialSettingKey, type CredentialSettingKey } from "./settings-redaction";
-import { registerRuntimeSecret } from "./logger";
+import type { CredentialSettingKey } from "./settings-redaction";
 import { productSettingsContext } from "./product-settings-context";
 import { getDatabaseCacheScope } from "./database-identity";
 import { createProcessSingleton } from "./process-singleton";
@@ -78,12 +77,7 @@ async function readSettingRaw(key: string): Promise<string | null> {
   const external = await credentialOverride(key);
   if (external.configured) return external.value;
   const cached = cachedSetting(key);
-  if (cached) {
-    if (cached.value && isCredentialSettingKey(key)) {
-      registerRuntimeSecret(cached.value);
-    }
-    return cached.value;
-  }
+  if (cached) return cached.value;
   const state = getSettingsState();
   const pending = state.inFlight.get(key);
   if (pending) return pending;
@@ -93,10 +87,6 @@ async function readSettingRaw(key: string): Promise<string | null> {
     try {
       const config = await prisma.config.findUnique({ where: { key } });
       const value = config?.value ?? null;
-      if (value && isCredentialSettingKey(key)) {
-        // Legacy DB credentials must receive the same automatic redaction as env/*_FILE secrets.
-        registerRuntimeSecret(value);
-      }
       if (epoch === state.cacheEpoch) putSetting(key, value);
       return value;
     } finally {

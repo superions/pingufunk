@@ -40,8 +40,7 @@ vi.mock("@/transports/ffmpeg", () => ({
   getFfmpegPath: () => "/fixture/ffmpeg",
   mergeVideoAudio,
 }));
-vi.mock("fs/promises", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("fs/promises")>()),
+vi.mock("fs/promises", () => ({
   access,
   mkdir,
   unlink,
@@ -124,54 +123,12 @@ it("never installs a missing yt-dlp binary during maintenance", async () => {
   }
 });
 
-it("passes authenticated HTTP(S) proxy credentials via child env (never --proxy CLI argv) and rejects socks5 (R1.2)", async () => {
-  try {
-    getSetting.mockImplementation(async (key: string) =>
-      key === "download.proxyUrl" ? "http://user:secretPass@proxy.invalid:8080" : "/fixture/yt-dlp"
-    );
-    const run = testProxy("https://www.srf.ch", { allowInstall: false });
-    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
-    const [, args, opts] = spawn.mock.calls[0] as [string, string[], { env?: NodeJS.ProcessEnv }];
-    expect(args).toEqual(
-      expect.arrayContaining([
-        "--ignore-config",
-        "--no-plugin-dirs",
-        "--no-remote-components",
-        "--no-update",
-        "--no-cache-dir",
-      ])
-    );
-    expect(args).not.toContain("--proxy");
-    expect(args.join(" ")).not.toContain("secretPass");
-    expect(opts.env?.HTTPS_PROXY).toBe("http://user:secretPass@proxy.invalid:8080");
-    expect(opts.env?.HTTP_PROXY).toBe("http://user:secretPass@proxy.invalid:8080");
-    child.emit("close", 0);
-    expect(await run).toEqual({ success: true });
-
-    // Scope-specific ORF proxy wins over global fallback and targets ORF test URL.
-    vi.stubEnv("PINGUFUNK_PROXY_ORF_URL", "http://at:atPass@at-proxy.invalid:3128");
-    const orfRun = testProxy(undefined, { allowInstall: false, scope: "orf" });
-    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
-    const [, orfArgs, orfOpts] = spawn.mock.calls[1] as [
-      string,
-      string[],
-      { env?: NodeJS.ProcessEnv },
-    ];
-    expect(orfArgs).not.toContain("--proxy");
-    expect(orfArgs.slice(-2)).toEqual(["--", "https://on.orf.at"]);
-    expect(orfOpts.env?.HTTPS_PROXY).toBe("http://at:atPass@at-proxy.invalid:3128");
-    child.emit("close", 0);
-    expect(await orfRun).toEqual({ success: true, scope: "orf" });
-
-    // socks5:// is rejected before spawning yt-dlp.
-    vi.stubEnv("PINGUFUNK_PROXY_ORF_URL", "socks5://127.0.0.1:1080");
-    await expect(testProxy(undefined, { allowInstall: false, scope: "orf" })).rejects.toThrow(
-      /Unsupported proxy protocol/
-    );
-    expect(spawn).toHaveBeenCalledTimes(2);
-  } finally {
-    vi.unstubAllEnvs();
-  }
+it("rejects proxy credentials before they can enter process arguments", async () => {
+  getSetting.mockImplementation(async (key: string) =>
+    key === "download.proxyUrl" ? "http://user:secret@proxy.invalid" : "/fixture/yt-dlp"
+  );
+  await expect(testProxy()).rejects.toThrow("Unsupported proxy configuration");
+  expect(spawn).not.toHaveBeenCalled();
 });
 
 it.each(["mkv", "mp4"] as const)(
@@ -191,18 +148,6 @@ it.each(["mkv", "mp4"] as const)(
     // instead of trusting a single "bestvideo+bestaudio" selector.
     await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
     let args = spawn.mock.calls[0][1];
-    expect(args).toEqual(
-      expect.arrayContaining([
-        "--ignore-config",
-        "--no-plugin-dirs",
-        "--no-remote-components",
-        "--no-update",
-        "--no-cache-dir",
-      ])
-    );
-    expect(args[args.indexOf("--downloader-args") + 1]).toBe(
-      "ffmpeg_i:-protocol_whitelist https,tls,tcp,crypto"
-    );
     expect(args[args.indexOf("-f") + 1]).toBe("bestvideo/best");
     child.emit("close", 0);
 
@@ -1046,164 +991,4 @@ it("passes --socket-timeout 30 and coalesces 500 rapid yt-dlp progress lines via
   expect(reported.length).toBeLessThanOrEqual(5);
   expect(reported[0]).toBe(0.2);
   expect(reported[reported.length - 1]).toBe(100);
-});
-
-it("runs exactly 1 yt-dlp transfer without FFmpeg merge for verified muxed HLS streams and fires onMuxStart for demuxed streams (R4.3)", async () => {
-  const muxedDone = downloadHlsStream(
-    "https://srf-vod.akamaized.net/muxed.m3u8",
-    "/tmp/srf-muxed.mkv",
-    undefined,
-    "mkv",
-    720,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    "srf",
-    { muxedSingleStream: true }
-  );
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
-  const [, muxedArgs] = spawn.mock.calls[0] as [string, string[]];
-  expect(muxedArgs[muxedArgs.indexOf("-o") + 1]).toBe("/tmp/srf-muxed.mkv");
-  expect(muxedArgs[muxedArgs.indexOf("-f") + 1]).toContain("best[height<=720]");
-  child.emit("close", 0);
-
-  expect(await muxedDone).toEqual({ success: true, outputPath: "/tmp/srf-muxed.mkv" });
-  expect(spawn).toHaveBeenCalledTimes(1);
-  expect(mergeVideoAudio).not.toHaveBeenCalled();
-
-  // Demuxed HLS stream invokes onMuxStart right before mergeVideoAudio runs.
-  spawn.mockClear();
-  const events: string[] = [];
-  mergeVideoAudio.mockImplementationOnce(async (_v, _a, outputPath) => {
-    events.push("merge");
-    return { success: true, outputPath };
-  });
-  const demuxedDone = downloadHlsStream(
-    "https://cdn.example.org/master.m3u8",
-    "/tmp/demuxed.mkv",
-    undefined,
-    "mkv",
-    undefined,
-    undefined,
-    { url: "https://cdn.example.org/de.m3u8", language: "de" },
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    {
-      onMuxStart: async () => {
-        events.push("converting");
-      },
-    }
-  );
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
-  child.emit("close", 0);
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
-  child.emit("close", 0);
-
-  expect((await demuxedDone).success).toBe(true);
-  expect(events).toEqual(["converting", "merge"]);
-});
-
-it("fails closed on symlinked PINGUFUNK_YOUTUBE_COOKIES_FILE, injects valid cookies/PO-token/pacing, and retries HTTP 429 with backoff (R5.2)", async () => {
-  const realFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
-  const os = await import("node:os");
-  const pathMod = await import("node:path");
-  const { buildYoutubeExtractorArgs, resolveYoutubeCookiesFile, YoutubeCookiesConfigurationError } =
-    await import("./youtube-auth");
-  const { readYoutubeMetadata } = await import("@/sources/youtube/metadata");
-  const { youtubeInput } = await import("./youtube-catalogue");
-
-  const tempDir = await realFs.mkdtemp(pathMod.join(os.tmpdir(), "pf-yt-cookies-"));
-  try {
-    const validCookiePath = pathMod.join(tempDir, "cookies.txt");
-    const emptyCookiePath = pathMod.join(tempDir, "empty.txt");
-    const symlinkCookiePath = pathMod.join(tempDir, "symlink.txt");
-    await realFs.writeFile(
-      validCookiePath,
-      "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsynth\n"
-    );
-    await realFs.writeFile(emptyCookiePath, "");
-    await realFs.symlink(validCookiePath, symlinkCookiePath);
-
-    // Symlink fails closed BEFORE spawning yt-dlp.
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", symlinkCookiePath);
-    await expect(resolveYoutubeCookiesFile()).rejects.toBeInstanceOf(
-      YoutubeCookiesConfigurationError
-    );
-    await expect(
-      readYoutubeMetadata(youtubeInput("abcdefghijk"), 0, new AbortController().signal, false, true)
-    ).rejects.toBeInstanceOf(YoutubeCookiesConfigurationError);
-    expect(spawn).not.toHaveBeenCalled();
-
-    // Empty file and directory also fail closed.
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", emptyCookiePath);
-    await expect(resolveYoutubeCookiesFile()).rejects.toBeInstanceOf(
-      YoutubeCookiesConfigurationError
-    );
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", tempDir);
-    await expect(resolveYoutubeCookiesFile()).rejects.toBeInstanceOf(
-      YoutubeCookiesConfigurationError
-    );
-
-    // Regular non-symlink cookies file + PO-token + 429 backoff retry -> succeeds on attempt 2.
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", validCookiePath);
-    vi.stubEnv("PINGUFUNK_YOUTUBE_PO_TOKEN", "synthetic-po-token-123");
-    expect(buildYoutubeExtractorArgs("synthetic-po-token-123")).toBe(
-      "youtube:lang=de;po_token=web.gvs+synthetic-po-token-123"
-    );
-
-    const delays: number[] = [];
-    const child1 = Object.assign(new EventEmitter(), {
-      stdout: new EventEmitter(),
-      stderr: new EventEmitter(),
-      kill: vi.fn(),
-    });
-    const child2 = Object.assign(new EventEmitter(), {
-      stdout: new EventEmitter(),
-      stderr: new EventEmitter(),
-      kill: vi.fn(),
-    });
-    spawn.mockReturnValueOnce(child1).mockReturnValueOnce(child2);
-
-    const pending = readYoutubeMetadata(
-      youtubeInput("abcdefghijk"),
-      0,
-      new AbortController().signal,
-      false,
-      true,
-      {
-        backoffBaseMs: 250,
-        sleep: async (ms) => {
-          delays.push(ms);
-        },
-      }
-    );
-
-    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
-    const [, firstArgs] = spawn.mock.calls[0] as [string, string[]];
-    expect(firstArgs[firstArgs.indexOf("--cookies") + 1]).toBe(validCookiePath);
-    expect(firstArgs[firstArgs.indexOf("--extractor-args") + 1]).toBe(
-      "youtube:lang=de;po_token=web.gvs+synthetic-po-token-123"
-    );
-    expect(firstArgs[firstArgs.indexOf("--sleep-requests") + 1]).toBe("0.75");
-
-    child1.stderr.emit(
-      "data",
-      Buffer.from("ERROR: unable to download video data: HTTP Error 429: Too Many Requests\n")
-    );
-    child1.emit("close", 1);
-
-    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
-    child2.stdout.emit("data", Buffer.from(JSON.stringify({ id: "abcdefghijk", ok: true })));
-    child2.emit("close", 0);
-
-    expect(await pending).toEqual({ id: "abcdefghijk", ok: true });
-    expect(delays).toEqual([250]);
-  } finally {
-    vi.unstubAllEnvs();
-    await realFs.rm(tempDir, { recursive: true, force: true });
-  }
 });

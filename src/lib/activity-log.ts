@@ -29,9 +29,8 @@ function stripControlChars(value: string): string {
   return out;
 }
 
-export type ActivityCategory = "search" | "download" | "sync" | "error";
-export type ActivityOutcome = "ok" | "partial" | "error";
-export type ActivityFilter = "all" | "search" | "download" | "sync" | "error";
+type ActivityCategory = "search" | "download" | "sync" | "error";
+type ActivityOutcome = "ok" | "partial" | "error";
 
 export interface ActivityEvent {
   id: string;
@@ -61,31 +60,8 @@ export interface ActivityEventInput {
   releaseSample?: readonly string[];
 }
 
-export type ActivityPersistenceSink = (event: ActivityEvent) => void;
-
 function buffer(): ActivityEvent[] {
   return createProcessSingleton<ActivityEvent[]>("activityLog", () => []);
-}
-
-function sinkHolder(): { sink: ActivityPersistenceSink | null } {
-  return createProcessSingleton<{ sink: ActivityPersistenceSink | null }>(
-    "activityLogSink",
-    () => ({
-      sink: null,
-    })
-  );
-}
-
-/**
- * Register (or clear) an optional async persistence sink (owned by `src/server/activity-store.ts`).
- * Keeps `activity-log.ts` strictly DB-free and synchronous for pure unit tests.
- */
-export function registerActivityPersistenceSink(sink: ActivityPersistenceSink | null): void {
-  sinkHolder().sink = sink;
-}
-
-export function hasActivityPersistenceSink(): boolean {
-  return sinkHolder().sink !== null;
 }
 
 function sanitizeField(value: string | undefined, maxLength = 200): string | undefined {
@@ -148,29 +124,6 @@ function cloneActivityEvent(event: ActivityEvent): ActivityEvent {
   };
 }
 
-export function matchesActivityFilter(event: ActivityEvent, filter: ActivityFilter): boolean {
-  if (filter === "all") return true;
-  if (filter === "error") return event.category === "error" || event.outcome !== "ok";
-  return event.category === filter;
-}
-
-export function matchesActivityQuery(event: ActivityEvent, rawQuery: string | undefined): boolean {
-  const q = rawQuery?.trim().toLowerCase();
-  if (!q) return true;
-  const haystack = [
-    event.type,
-    event.target,
-    event.detail,
-    event.errorCode,
-    event.enrichmentStatus,
-    ...(event.releaseSample ?? []),
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .toLowerCase();
-  return haystack.includes(q);
-}
-
 /** Append one automatically redacted operational event to the bounded in-memory ring buffer. */
 export function recordActivity(input: ActivityEventInput): ActivityEvent {
   const detail = sanitizeDetail(input.detail);
@@ -202,38 +155,26 @@ export function recordActivity(input: ActivityEventInput): ActivityEvent {
     ring.length = ACTIVITY_LOG_CAPACITY;
   }
   emitActivityRecorded(event);
-  try {
-    sinkHolder().sink?.(cloneActivityEvent(event));
-  } catch {
-    /* Persistence sink failures must never disrupt searches, syncs, or downloads. */
-  }
   return cloneActivityEvent(event);
 }
 
 export function listActivities(options?: {
-  filter?: ActivityFilter;
-  q?: string;
+  filter?: "all" | "search" | "download" | "sync" | "error";
   limit?: number;
-  offset?: number;
 }): ActivityEvent[] {
   const filter = options?.filter ?? "all";
   const limit = Math.max(
     1,
     Math.min(ACTIVITY_LOG_CAPACITY, options?.limit ?? ACTIVITY_LOG_CAPACITY)
   );
-  const offset = Math.max(0, options?.offset ?? 0);
   const ring = buffer();
-  const filtered = ring.filter(
-    (event) => matchesActivityFilter(event, filter) && matchesActivityQuery(event, options?.q)
-  );
-  return filtered.slice(offset, offset + limit).map(cloneActivityEvent);
-}
-
-export function countActivities(options?: { filter?: ActivityFilter; q?: string }): number {
-  const filter = options?.filter ?? "all";
-  return buffer().filter(
-    (event) => matchesActivityFilter(event, filter) && matchesActivityQuery(event, options?.q)
-  ).length;
+  const filtered =
+    filter === "all"
+      ? ring
+      : filter === "error"
+        ? ring.filter((event) => event.category === "error" || event.outcome !== "ok")
+        : ring.filter((event) => event.category === filter);
+  return filtered.slice(0, limit).map(cloneActivityEvent);
 }
 
 export function clearActivities(): void {

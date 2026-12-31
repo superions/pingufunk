@@ -1,8 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { ensureOwnedDirectory } from "@/lib/download-paths";
 import { emitQueueUpdated } from "@/lib/live-events";
 import type { WorkerLease } from "./worker-lease";
-import { assertSufficientDiskSpace } from "./disk-space";
 import * as fs from "fs/promises";
 import { constants } from "fs";
 import * as path from "path";
@@ -56,9 +54,7 @@ export async function moveIntoJobDir(
   tempJobDir: string,
   basePath: string,
   categoryDir: string,
-  jobDir: string,
-  reservationId?: string,
-  fsOps: Pick<typeof fs, "link" | "copyFile" | "rename"> = fs
+  jobDir: string
 ): Promise<void> {
   if (path.dirname(path.resolve(sourcePath)) !== path.resolve(tempJobDir)) {
     throw new Error("Download result is outside its temporary job directory");
@@ -75,11 +71,10 @@ export async function moveIntoJobDir(
   const move = async () => {
     try {
       // link creates the target without replacing an existing file or symlink.
-      await fsOps.link(sourcePath, targetPath);
+      await fs.link(sourcePath, targetPath);
     } catch (error) {
-      // Cross-device moves and filesystems without hard-link support copy to a private
-      // sibling `.tmp-<uid>` first and atomically rename so ENOSPC/interrupts never leave
-      // a corrupt partial file at `targetPath`.
+      // Cross-device moves and filesystems without hard-link support still
+      // create a fresh target exclusively before removing the source.
       if (
         !["EXDEV", "EPERM", "EOPNOTSUPP", "ENOTSUP"].includes(
           (error as NodeJS.ErrnoException).code ?? ""
@@ -87,18 +82,7 @@ export async function moveIntoJobDir(
       ) {
         throw error;
       }
-      await assertSufficientDiskSpace([basePath], sourceStat.size, {
-        multiplier: 2,
-        excludeReservationId: reservationId,
-      });
-      const tempTargetPath = path.join(path.dirname(targetPath), `.tmp-${randomUUID()}`);
-      try {
-        await fsOps.copyFile(sourcePath, tempTargetPath, constants.COPYFILE_EXCL);
-        await fsOps.rename(tempTargetPath, targetPath);
-      } catch (copyError) {
-        await fs.unlink(tempTargetPath).catch(() => {});
-        throw copyError;
-      }
+      await fs.copyFile(sourcePath, targetPath, constants.COPYFILE_EXCL);
     }
     await fs.unlink(sourcePath);
   };

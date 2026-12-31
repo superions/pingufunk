@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
 import { PRODUCT_NAME } from "@/lib/brand";
-import {
-  appendIndexerApiKey,
-  getIndexerBaseUrl,
-  getReleaseSigningKeyFromContext,
-  indexerDownloadUrl,
-} from "@/lib/indexer-url";
+import { appendIndexerApiKey, indexerDownloadUrl } from "@/lib/indexer-url";
 import { languageNewznabName } from "@/lib/languages";
 import {
   matchesRequestedCategories,
@@ -13,9 +8,8 @@ import {
   renderCapabilitiesXml,
 } from "@/lib/newznab-taxonomy";
 import { buildXmlDocument, escapeXml } from "@/lib/xml";
-import { resolveItemMediaCodecs } from "@/matching/release-title";
 import type { ApiResultItem, NewznabRss, NewznabItem, NewznabAttribute } from "@/types";
-import { encodeReleaseToken, ReleaseTokenError, type NzbRelease } from "@/protocol/nzb-release";
+import { encodeReleaseToken, type NzbRelease } from "@/protocol/nzb-release";
 
 export { parseNewznabCategoryIds };
 
@@ -77,25 +71,13 @@ export function estimateReleaseSizeBytes(
   return 0;
 }
 
-export function createLazyEnclosure(
-  release: NzbRelease,
-  length: number,
-  explicitSigningKey?: Buffer | string
-): NewznabItem["enclosure"] {
-  let cachedKey: Buffer | string | undefined;
+export function createLazyEnclosure(release: NzbRelease, length: number): NewznabItem["enclosure"] {
   let cachedRelativePath: string | undefined;
   return {
     get url() {
-      const signingKey = explicitSigningKey ?? getReleaseSigningKeyFromContext();
-      if (!signingKey) {
-        throw new ReleaseTokenError("Missing release signing key context");
-      }
-      // Cache only the origin- and apikey-free token path per active signing key so RSS
-      // page snapshots never freeze a stale key or leak request-specific credentials.
-      if (cachedRelativePath === undefined || cachedKey !== signingKey) {
-        cachedKey = signingKey;
-        cachedRelativePath = `/api/newznab?t=get&id=${encodeReleaseToken(release, signingKey)}`;
-      }
+      // Cache only the origin- and apikey-free token path so RSS page snapshots remain
+      // safe across changing request origins and authentication channels.
+      cachedRelativePath ??= `/api/newznab?t=get&id=${encodeReleaseToken(release)}`;
       return indexerDownloadUrl(cachedRelativePath);
     },
     length,
@@ -150,12 +132,12 @@ export function buildCommonAttributes(options: {
     attrs.push({ name: "resolution", value: options.quality });
     const isYoutube =
       options.item.sourceProviderId === "youtube" || options.item.sourceRef !== undefined;
-    const { videoCodec, audioCodec } = resolveItemMediaCodecs(options.item);
-    if (videoCodec || !isYoutube) {
-      attrs.push({ name: "video", value: videoCodec ?? "h264" });
-    }
-    if (audioCodec || !isYoutube) {
-      attrs.push({ name: "audio", value: audioCodec ?? "aac" });
+    if (options.item.sourceRef && "selection" in options.item.sourceRef) {
+      attrs.push({ name: "video", value: options.item.sourceRef.selection.vcodec ?? "h264" });
+      attrs.push({ name: "audio", value: options.item.sourceRef.selection.acodec ?? "aac" });
+    } else if (!isYoutube) {
+      attrs.push({ name: "video", value: "h264" });
+      attrs.push({ name: "audio", value: "aac" });
     }
   }
   const language = languageNewznabName(options.item.audioLanguage);
@@ -300,6 +282,5 @@ export function convertItemsToRss(
 /** Build a single-item Newznab RSS document for `t=details&id=<token>`. */
 
 export function getCapabilitiesXml(): string {
-  const baseUrl = getIndexerBaseUrl()?.replace(/\/+$/, "") ?? "";
-  return renderCapabilitiesXml(baseUrl ? { url: baseUrl } : undefined);
+  return renderCapabilitiesXml();
 }

@@ -1,6 +1,6 @@
 # Architektur-Entscheidungen (ADRs)
 
-Kompakte Dokumentation der acht tragenden Architektur-Entscheidungen von
+Kompakte Dokumentation der sieben tragenden Architektur-Entscheidungen von
 Pingufunk im Format _Kontext / Entscheidung / Konsequenzen_.
 
 ---
@@ -114,20 +114,3 @@ Pingufunk im Format _Kontext / Entscheidung / Konsequenzen_.
   strikter Opt-in mit sicherem Offline-Fallback).
 - **Konsequenzen:** Deterministische Medienverarbeitung im Container und auf
   Bare-Metal, nachvollziehbares Egress-Verhalten und robuste Offline-Fähigkeit.
-
----
-
-## ADR-08: Ablehnung DRM-/Login-gebundener Nicht-Filmlisten-Plattformen (Gate G3)
-
-- **Kontext:** Im Rahmen von `R5.3b` wurde geprüft, ob externe
-  Nicht-Filmlisten-Plattformen (`Play Suisse`, `ServusTV On`; `Joyn`/`RTL+`
-  bereits vorab wegen Widevine-DRM ausgeschlossen) als optionale
-  Sendermodule angebunden werden sollen.
-- **Entscheidung:** `Play Suisse` (Account-Login via `sso.srgssr.ch` +
-  Widevine-/FairPlay-DRM) und `ServusTV On` (hohe DRM-Quote, fehlende stabile
-  secret-freie Public-API) werden dokumentiert ausgeschlossen. Pingufunk
-  konzentriert sich auf freie, secret-frei oder über dokumentierte
-  Nutzer-Credentials ansprechbare ÖR-Mediatheken und kuratierte YouTube-Quellen
-  (9 isolierte Sendermodule inkl. `KiKA`, `Phoenix` und `SRG-SSR` `SRF`/`RTS`/`RSI`/`RTR`).
-- **Konsequenzen:** Keine fest einkodierten Plattform-Secrets, kein DRM-Bypass,
-  keine fragilen Scraper und geringe Wartungsfläche.

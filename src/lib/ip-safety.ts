@@ -91,22 +91,8 @@ export function isPrivateOrLoopbackIp(address: string): boolean {
   return true;
 }
 
-export type NetworkPolicy = "public" | "lan-no-metadata";
-
-/**
- * Thrown when an outbound HTTP target violates the active SSRF network policy
- * (either statically or after DNS resolution). Callers must treat this error
- * as non-retryable and fail closed immediately.
- */
-export class BlockedTargetError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BlockedTargetError";
-  }
-}
-
 /** Return true for IPv4/IPv6 link-local cloud-metadata ranges (`169.254.0.0/16`, `fe80::/10`). */
-export function isLinkLocalMetadataIp(address: string): boolean {
+function isLinkLocalMetadataIp(address: string): boolean {
   const kind = net.isIP(address);
   if (kind === 4) {
     const parts = address.split(".").map(Number);
@@ -157,7 +143,7 @@ export function isPrivateOrLoopbackHostname(rawHostname: string): boolean {
  * Match the exact `--network none` container media-QA harness (`scripts/media-container-provider.mjs`)
  * so disposable QA smoke containers can serve `/pingufunk-media-qa/*` without opening production.
  */
-export function isMediaQaContainerHarness(): boolean {
+function isMediaQaContainerHarness(): boolean {
   const owner = process.env.PINGUFUNK_MEDIA_QA_OWNER;
   if (!/^\d+-\d+$/.test(owner ?? "")) return false;
   const rawDb = process.env.DATABASE_URL ?? "";
@@ -221,107 +207,6 @@ export function setHostLookupImplementationForTests(fn: HostLookupFn | null): vo
   testHostLookup = isVitestRuntime() ? fn : null;
 }
 
-/** Return the active Vitest DNS lookup override, or null in non-test runtimes. */
-export function getHostLookupImplementationForTests(): HostLookupFn | null {
-  return isVitestRuntime() ? testHostLookup : null;
-}
-
-export function normalizeTargetHostname(rawHostname: string): string {
-  return rawHostname
-    .replace(/^\[|\]$/g, "")
-    .replace(/\.+$/, "")
-    .toLowerCase();
-}
-
-/**
- * Static URL & IP-literal validation before any DNS lookup or socket connection.
- * Throws `BlockedTargetError` on policy violation.
- */
-export function assertValidTargetUrlForPolicy(rawUrl: string, policy: NetworkPolicy): URL {
-  if (policy === "public") {
-    if (!isSafeDownloadUrl(rawUrl)) {
-      throw new BlockedTargetError("Blocked unsafe public target");
-    }
-    const url = new URL(rawUrl);
-    if (isLoopbackTestHttpUrl(url)) {
-      return url;
-    }
-    const hostname = normalizeTargetHostname(url.hostname);
-    if (net.isIP(hostname) !== 0 && isPrivateOrLoopbackIp(hostname)) {
-      throw new BlockedTargetError("Blocked private or loopback target IP");
-    }
-    return url;
-  }
-
-  // `lan-no-metadata`: allows RFC-1918 / Docker / loopback Homelab hosts,
-  // but strictly blocks non-HTTP(S), embedded credentials, and link-local metadata literals.
-  if (!rawUrl || /[\u0000-\u001f\u007f\s]/.test(rawUrl)) {
-    throw new BlockedTargetError("Blocked unsafe target URL");
-  }
-  let url: URL;
-  try {
-    url = new URL(rawUrl);
-  } catch {
-    throw new BlockedTargetError("Blocked invalid target URL");
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new BlockedTargetError("Blocked unsupported target protocol");
-  }
-  if (url.username !== "" || url.password !== "") {
-    throw new BlockedTargetError("Blocked target URL with embedded credentials");
-  }
-  const hostname = normalizeTargetHostname(url.hostname);
-  if (!hostname) {
-    throw new BlockedTargetError("Blocked empty target host");
-  }
-  if (net.isIP(hostname) !== 0 && isLinkLocalMetadataIp(hostname)) {
-    throw new BlockedTargetError("Blocked link-local metadata target IP");
-  }
-  return url;
-}
-
-/**
- * Verify every DNS-resolved IP record against the active `NetworkPolicy`.
- * Rejects the entire lookup if any single address violates the policy (prevents
- * mixed public+private DNS rebinding answers from slipping through).
- */
-export function validateResolvedAddresses(
-  hostname: string,
-  records: ReadonlyArray<{ address: string; family: number }>,
-  policy: NetworkPolicy,
-  options?: { allowLoopbackTest?: boolean }
-): Array<{ address: string; family: number }> {
-  if (!records.length) {
-    throw new BlockedTargetError(
-      policy === "public"
-        ? "Could not resolve public target host"
-        : `Could not resolve target host: ${hostname}`
-    );
-  }
-  const normalizedHost = normalizeTargetHostname(hostname);
-  const allowLoopback =
-    Boolean(options?.allowLoopbackTest) && isVitestRuntime() && normalizedHost === "localhost";
-
-  const validated: Array<{ address: string; family: number }> = [];
-  for (const record of records) {
-    const family =
-      record.family === 4 || record.family === 6
-        ? record.family
-        : net.isIP(record.address) === 6
-          ? 6
-          : 4;
-    if (policy === "public") {
-      if (!allowLoopback && isPrivateOrLoopbackIp(record.address)) {
-        throw new BlockedTargetError("Blocked private or loopback target");
-      }
-    } else if (isLinkLocalMetadataIp(record.address)) {
-      throw new BlockedTargetError("Blocked link-local metadata target");
-    }
-    validated.push({ address: record.address, family });
-  }
-  return validated;
-}
-
 /**
  * Shared runtime DNS-rebinding & SSRF guard for public outbound media/metadata fetches.
  * Enforces static public-hostname validation and verifies every resolved DNS IP is public
@@ -331,12 +216,21 @@ export async function assertPublicHostnameResolves(
   rawUrl: string,
   options?: { lookupHost?: HostLookupFn }
 ): Promise<URL> {
-  const url = assertValidTargetUrlForPolicy(rawUrl, "public");
+  if (!isSafeDownloadUrl(rawUrl)) {
+    throw new Error("Blocked unsafe public target");
+  }
+  const url = new URL(rawUrl);
   if (isLoopbackTestHttpUrl(url)) {
     return url;
   }
-  const hostname = normalizeTargetHostname(url.hostname);
+  const hostname = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
   if (net.isIP(hostname) !== 0) {
+    if (isPrivateOrLoopbackIp(hostname)) {
+      throw new Error("Blocked private or loopback target IP");
+    }
     return url;
   }
   if (!options?.lookupHost && isMediaQaContainerHarness()) {
@@ -344,29 +238,43 @@ export async function assertPublicHostnameResolves(
   }
   const lookup =
     options?.lookupHost ??
-    getHostLookupImplementationForTests() ??
+    (isVitestRuntime() && testHostLookup ? testHostLookup : null) ??
     ((host: string) => dns.lookup(host, { all: true }));
   const resolved = await lookup(hostname);
-  validateResolvedAddresses(hostname, resolved, "public");
+  if (!resolved.length) {
+    throw new Error("Could not resolve public target host");
+  }
+  for (const record of resolved) {
+    if (isPrivateOrLoopbackIp(record.address)) {
+      throw new Error("Blocked private or loopback target");
+    }
+  }
   return url;
 }
 
 /**
- * Guard LAN-capable Arr & webhook endpoints against link-local cloud-metadata targets
+ * Guard LAN-capable Arr endpoints (Sonarr/Radarr) against link-local cloud-metadata targets
  * (`169.254.0.0/16`, `fe80::/10`) without blocking legitimate Homelab RFC-1918 or loopback hosts.
  */
 export async function assertNotLinkLocalMetadataTarget(
   rawUrl: string,
   options?: { lookupHost?: HostLookupFn }
 ): Promise<void> {
-  const url = assertValidTargetUrlForPolicy(rawUrl, "lan-no-metadata");
-  const hostname = normalizeTargetHostname(url.hostname);
+  const url = new URL(rawUrl);
+  const hostname = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
+  if (!hostname) throw new Error("Blocked empty target host");
   if (net.isIP(hostname) !== 0) {
+    if (isLinkLocalMetadataIp(hostname)) {
+      throw new Error("Blocked link-local metadata target IP");
+    }
     return;
   }
   const lookup =
     options?.lookupHost ??
-    getHostLookupImplementationForTests() ??
+    (isVitestRuntime() && testHostLookup ? testHostLookup : null) ??
     ((host: string) => dns.lookup(host, { all: true }));
   let resolved: Array<{ address: string; family: number }>;
   try {
@@ -375,7 +283,11 @@ export async function assertNotLinkLocalMetadataTarget(
     // Allow downstream fetch (or offline test stubs) to report DNS reachability errors.
     return;
   }
-  validateResolvedAddresses(hostname, resolved, "lan-no-metadata");
+  for (const record of resolved) {
+    if (isLinkLocalMetadataIp(record.address)) {
+      throw new Error("Blocked link-local metadata target");
+    }
+  }
 }
 
 /**

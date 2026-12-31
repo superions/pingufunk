@@ -22,15 +22,6 @@ interface SystemInventorySummary {
   radarr: SystemInventoryAppSummary;
 }
 
-interface SystemEnrichmentSummary {
-  running: boolean;
-  demandQueueSize: number;
-  lastWarmRunAt: string | null;
-  lastWarmCandidateCount: number;
-  lastWarmEnrichedCount: number;
-  lastError: string | null;
-}
-
 export interface SystemInformation {
   version: {
     app?: string;
@@ -61,8 +52,6 @@ export interface SystemInformation {
   };
   catalogue?: SystemCatalogueSummary;
   inventory?: SystemInventorySummary;
-  enrichment?: SystemEnrichmentSummary;
-  publicUrl?: string | null;
   uptime: number;
 }
 
@@ -115,34 +104,6 @@ function parseOptionalInventory(raw: unknown): SystemInventorySummary | undefine
   const radarr = parseInventoryApp(rec.radarr);
   if (!sonarr || !radarr) return undefined;
   return { sonarr, radarr };
-}
-
-function parseOptionalEnrichment(raw: unknown): SystemEnrichmentSummary | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const rec = raw as Record<string, unknown>;
-  if (
-    typeof rec.running !== "boolean" ||
-    !isNonNegativeSafeInt(rec.demandQueueSize) ||
-    !isNonNegativeSafeInt(rec.lastWarmCandidateCount) ||
-    !isNonNegativeSafeInt(rec.lastWarmEnrichedCount)
-  ) {
-    return undefined;
-  }
-  return {
-    running: rec.running,
-    demandQueueSize: rec.demandQueueSize,
-    lastWarmRunAt: parseOptionalNullableString(rec.lastWarmRunAt),
-    lastWarmCandidateCount: rec.lastWarmCandidateCount,
-    lastWarmEnrichedCount: rec.lastWarmEnrichedCount,
-    lastError: parseOptionalNullableString(rec.lastError),
-  };
-}
-
-function parseOptionalPublicUrl(raw: unknown): string | null | undefined {
-  if (raw === undefined) return undefined;
-  if (raw === null) return null;
-  if (typeof raw !== "string" || !/^https?:\/\//i.test(raw)) return undefined;
-  return raw;
 }
 
 /** Confirm the closed transport shape before replacing an acknowledged desktop snapshot. */
@@ -210,8 +171,6 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
   }
   const catalogue = parseOptionalCatalogue((data as { catalogue?: unknown }).catalogue);
   const inventory = parseOptionalInventory((data as { inventory?: unknown }).inventory);
-  const enrichment = parseOptionalEnrichment((data as { enrichment?: unknown }).enrichment);
-  const publicUrl = parseOptionalPublicUrl((data as { publicUrl?: unknown }).publicUrl);
   return {
     version: {
       ...(appVersion !== undefined ? { app: appVersion } : {}),
@@ -246,8 +205,6 @@ export function parseSystemInformation(input: unknown): SystemInformation | null
     },
     ...(catalogue ? { catalogue } : {}),
     ...(inventory ? { inventory } : {}),
-    ...(enrichment ? { enrichment } : {}),
-    ...(publicUrl !== undefined ? { publicUrl } : {}),
     uptime: data.uptime,
   };
 }

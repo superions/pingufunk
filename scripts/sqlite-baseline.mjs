@@ -43,25 +43,8 @@ export function sqliteDataFingerprint(db) {
       // Present payloads are retained byte-for-byte, never normalized or discarded.
       if (model === "Download") {
         row.priority ??= 0n;
-        row.queueOrder ??= 0n;
-        row.retryCount ??= 0n;
-        row.nextRetryAt ??= null;
         row.mediaExpectations ??= null;
         row.mediaValidation ??= null;
-      }
-      if (model === "TopicCategory") {
-        row.expiresAt ??= null;
-      }
-      if (model === "TvdbEpisode") {
-        row.absoluteNumber ??= null;
-      }
-      if (model === "GeneratedRuleset") {
-        row.priority ??= 0n;
-        row.seasonOffset ??= 0n;
-        row.episodeOffset ??= 0n;
-        row.staticSeason ??= null;
-        row.seasonMapJson ??= "{}";
-        row.extractField ??= "title";
       }
       digest.update(
         JSON.stringify(

@@ -87,26 +87,11 @@ describe("/api/health route + runtime-readiness", () => {
       },
     });
 
-    // Verified schema readiness stays latched even well past the old 10s TTL (0 extra child spawns),
-    // while every probe still executes the lightweight live DB availability query.
-    vi.useFakeTimers();
-    try {
-      vi.advanceTimersByTime(60 * 60 * 1000);
-      const res3 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
-      const res4 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
-      expect(res3.status).toBe(200);
-      expect(res4.status).toBe(200);
-      expect(readBoundedProcessMock).toHaveBeenCalledTimes(1);
-      expect(configCountMock).toHaveBeenCalledTimes(4);
-
-      // Switching DB identity invalidates the latch and re-verifies schema once.
-      bumpDatabaseRuntimeGeneration();
-      const res5 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
-      expect(res5.status).toBe(200);
-      expect(readBoundedProcessMock).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
+    // Cached schema readiness survives a subsequent call within TTL, while DB liveness is still checked.
+    const res3 = await GET(new NextRequest("http://localhost:3000/api/health?mode=ready"));
+    expect(res3.status).toBe(200);
+    expect(readBoundedProcessMock).toHaveBeenCalledTimes(1);
+    expect(configCountMock).toHaveBeenCalledTimes(3);
   });
 
   it("returns 503 on schema timeout or DB failure without leaking raw errors", async () => {

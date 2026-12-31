@@ -1,22 +1,12 @@
 import { NextResponse } from "next/server";
-import { syncLocalCatalogue } from "@/catalogue/sync";
 import { withApiHandler } from "@/lib/api-handler";
 import { prisma, writeTransaction } from "@/lib/db";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
-import { getForwardAuthStatus, getUiAuthStatus, type UiAuthStatus } from "@/lib/ui-auth";
-import { getReleaseTokenSecretStatus } from "@/lib/release-signing-key";
+import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
-import { getYoutubeCookiesFileStatus, getYoutubePoTokenStatus } from "@/lib/youtube-auth";
-import { CredentialConfigurationError, externalCredential } from "@/lib/credential-settings";
-import {
-  getPerSenderProxyStatuses,
-  parseValidatedProxyUrl,
-  PROXY_SCOPE_ENV,
-  ProxyConfigurationError,
-} from "@/lib/http-transport";
-import { assertNotLinkLocalMetadataTarget } from "@/lib/ip-safety";
+import { CredentialConfigurationError } from "@/lib/credential-settings";
 import {
   DEFAULT_PRODUCT_SETTINGS,
   normalizeSetting,
@@ -74,26 +64,16 @@ function settingsHeaders(settings: Record<string, string>): Record<string, strin
   };
 }
 
-async function credentialPresence(
-  key: CredentialSettingKey
-): Promise<{ value: string; status: UiAuthStatus }> {
+async function credentialPresence(key: CredentialSettingKey) {
   try {
     const value = (await getCredentialSetting(key)) ?? "";
-    if (!value) {
-      return { value: "", status: "missing" };
-    }
-    // A legacy non-JWT TMDB v3 API key cannot be used for Bearer auth; report it explicitly as invalid.
-    if (key === "api.tmdb.key" && !value.startsWith("eyJ")) {
-      return { value: "", status: "invalid" };
-    }
-    if (key === "download.proxyUrl") {
-      parseValidatedProxyUrl(value);
-    }
-    return { value: visibleSetting(key, value), status: "present" };
+    return { value: visibleSetting(key, value), status: value ? "present" : "missing" };
   } catch (error) {
-    if (error instanceof CredentialConfigurationError || error instanceof ProxyConfigurationError) {
+    if (
+      (key === "api.sonarr.key" || key === "api.radarr.key" || key === "api.pingufunk.key") &&
+      error instanceof CredentialConfigurationError
+    )
       return { value: "", status: "invalid" };
-    }
     throw error;
   }
 }
@@ -125,16 +105,10 @@ export const GET = withApiHandler(
               : credential
                 ? credential.value
                 : visibleSetting(key, normalizeSetting(key, value) ?? value),
-          ...(credential ? { status: credential.status } : {}),
         },
         {
           headers: {
             ...settingsHeaders(value === null ? {} : { [key]: value }),
-            ...(credential
-              ? {
-                  "X-Pingufunk-Secret-Statuses": `${CREDENTIAL_ENV[key as CredentialSettingKey]}=${credential.status}`,
-                }
-              : {}),
             ...(credential && ["api.sonarr.key", "api.radarr.key"].includes(key)
               ? { "X-Pingufunk-Arr-Credentials": `${key.split(".")[1]}=${credential.status}` }
               : {}),
@@ -165,52 +139,18 @@ export const GET = withApiHandler(
       settings[config.key] = config.value;
     }
     const arrCredentials: string[] = [];
-    const secretStatuses: string[] = [];
-    let pingufunkApiKeyStatus: UiAuthStatus = "missing";
+    let pingufunkApiKeyStatus = "missing";
     for (const key of Object.keys(CREDENTIAL_ENV) as CredentialSettingKey[]) {
       const credential = await credentialPresence(key);
       settings[key] = credential.value;
-      secretStatuses.push(`${CREDENTIAL_ENV[key]}=${credential.status}`);
       if (["api.sonarr.key", "api.radarr.key"].includes(key))
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
-    const [
-      uiAuthStatus,
-      forwardAuthStatus,
-      tokenSecretStatus,
-      webhookStatus,
-      webhookTokenStatus,
-      perSenderProxies,
-      youtubeCookiesStatus,
-      youtubePoTokenStatus,
-    ] = await Promise.all([
+    const [uiAuthStatus, webhookStatus] = await Promise.all([
       getUiAuthStatus(),
-      getForwardAuthStatus(),
-      getReleaseTokenSecretStatus(),
       getWebhookStatus(),
-      externalCredential("PINGUFUNK_WEBHOOK_TOKEN")
-        .then((cred): UiAuthStatus => (cred.configured ? "present" : "missing"))
-        .catch((err): UiAuthStatus => {
-          if (err instanceof CredentialConfigurationError) return "invalid";
-          throw err;
-        }),
-      getPerSenderProxyStatuses(),
-      getYoutubeCookiesFileStatus(),
-      getYoutubePoTokenStatus(),
     ]);
-    secretStatuses.push(
-      `PINGUFUNK_UI_PASSWORD=${uiAuthStatus}`,
-      `PINGUFUNK_FORWARD_AUTH_SECRET=${forwardAuthStatus}`,
-      `PINGUFUNK_TOKEN_SECRET=${tokenSecretStatus}`,
-      `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`,
-      `PINGUFUNK_WEBHOOK_TOKEN=${webhookTokenStatus}`,
-      `${PROXY_SCOPE_ENV.orf}=${perSenderProxies.orf}`,
-      `${PROXY_SCOPE_ENV.srf}=${perSenderProxies.srf}`,
-      `${PROXY_SCOPE_ENV.youtube}=${perSenderProxies.youtube}`,
-      `PINGUFUNK_YOUTUBE_COOKIES_FILE=${youtubeCookiesStatus}`,
-      `PINGUFUNK_YOUTUBE_PO_TOKEN=${youtubePoTokenStatus}`
-    );
     return NextResponse.json(
       Object.fromEntries(
         Object.entries(settings).map(([key, value]) => [
@@ -227,7 +167,6 @@ export const GET = withApiHandler(
           "X-Pingufunk-Api-Key-Status": pingufunkApiKeyStatus,
           "X-Pingufunk-Ui-Auth-Status": uiAuthStatus,
           "X-Pingufunk-Webhook-Status": webhookStatus,
-          "X-Pingufunk-Secret-Statuses": secretStatuses.join(","),
         },
       }
     );
@@ -299,22 +238,6 @@ export const POST = withApiHandler(
           { status: 400 }
         );
       }
-      if (
-        (key === "integration.sonarr.url" || key === "integration.radarr.url") &&
-        normalized !== ""
-      ) {
-        try {
-          await assertNotLinkLocalMetadataTarget(normalized);
-        } catch {
-          return NextResponse.json(
-            {
-              error:
-                "Link-Local-/Cloud-Metadata-Zieladresse ist aus Sicherheitsgründen nicht erlaubt.",
-            },
-            { status: 400 }
-          );
-        }
-      }
       entries.push([key, normalized]);
     }
     const changedKeys = entries.map(([key]) => key);
@@ -340,15 +263,6 @@ export const POST = withApiHandler(
         : {};
       if (changedKeys.length) {
         invalidateSettingConsumers(changedKeys);
-        if (changedKeys.includes("catalogue.minDurationSeconds")) {
-          void syncLocalCatalogue({ mode: "full", forceFull: true }).catch((syncError) => {
-            logger.warn(
-              "Settings",
-              "Background catalogue resync after minDurationSeconds update failed",
-              describeError(syncError)
-            );
-          });
-        }
         for (const arrKey of ["integration.sonarr.url", "integration.radarr.url"] as const) {
           if (changedKeys.includes(arrKey)) {
             logger.info("Settings", "Updated Arr integration base URL", { key: arrKey });
@@ -424,28 +338,16 @@ export const DELETE = withApiHandler(
         { status: 400 }
       );
     }
-    const triggerMinDurationResync = () => {
-      if (key !== "catalogue.minDurationSeconds") return;
-      void syncLocalCatalogue({ mode: "full", forceFull: true }).catch((syncError) => {
-        logger.warn(
-          "Settings",
-          "Background catalogue resync after minDurationSeconds reset failed",
-          describeError(syncError)
-        );
-      });
-    };
     try {
       await prisma.config.delete({
         where: { key },
       });
       invalidateSettingConsumers([key]);
-      triggerMinDurationResync();
       return NextResponse.json({ success: true, key });
     } catch (error) {
       // Only an absent key is an idempotent success; DB failure is not a reset.
       if (isPrismaErrorCode(error, "P2025")) {
         invalidateSettingConsumers([key]);
-        triggerMinDurationResync();
         return NextResponse.json({ success: true, key });
       }
       throw error;

@@ -3,7 +3,6 @@ import { PingufunkError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { MatchingStrategy, type ApiResultItem, type Ruleset, type TvdbData } from "@/types";
-import { normalizeExtractField, parseSeasonMap } from "./ruleset-eval";
 
 const MAX_SAMPLE_TITLES = 15;
 const PATTERN_INSPECTION_LIMIT = 5;
@@ -17,13 +16,11 @@ const SEASON_EPISODE_PATTERNS = [
   /Staffel\s*(\d+).*Episode\s*(\d+)/i,
 ];
 
-const MONTH_WORD_CLASS = "[A-Za-zÄÖÜäöüß]+";
-
 const DATE_PATTERNS = [
-  /vom\s+(\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4})/,
+  /vom\s+(\d{1,2}\.\s*\w+\s*\d{4})/,
   /vom\s+(\d{1,2}\.\d{1,2}\.\d{4})/,
   /\b(\d{1,2}\.\d{1,2}\.\d{4})\b/,
-  /\b(\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4})\b/,
+  /\b(\d{1,2}\.\s*\w+\s*\d{4})\b/,
 ];
 
 const ABSOLUTE_EPISODE_PATTERNS = [/Episode\s*(\d+)/i, /(?<!\/)Folge\s*(\d+)/i, /Teil\s*(\d+)/i];
@@ -98,16 +95,10 @@ interface DbRulesetRecord {
   tvdbId: number;
   showName: string;
   germanName: string | null;
-  priority?: number;
   matchingStrategy: string;
   filters: string;
   episodeRegex: string;
   seasonRegex: string;
-  seasonOffset?: number;
-  episodeOffset?: number;
-  staticSeason?: number | null;
-  seasonMapJson?: string;
-  extractField?: string;
   titleRegexRules: string;
 }
 
@@ -212,28 +203,17 @@ export function generateRegexPatterns(
           titleRegexRules: "[]",
         };
       }
-      if (/Staffel\s*\d+.*Episode\s*\d+/i.test(result.title)) {
-        return {
-          episodeRegex: "Episode\\s*(\\d+)",
-          seasonRegex: "Staffel\\s*(\\d+)",
-          titleRegexRules: "[]",
-        };
-      }
     }
   }
 
   if (strategy === "ItemTitleEqualsAirdate") {
     for (const result of sample) {
-      if (/vom\s+\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4}/.test(result.title)) {
+      if (/vom\s+\d{1,2}\.\s*\w+\s*\d{4}/.test(result.title)) {
         return {
           episodeRegex: "",
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
-            {
-              type: "regex",
-              field: "title",
-              pattern: `vom\\s+(\\d{1,2}\\.\\s*${MONTH_WORD_CLASS}\\s*\\d{4})`,
-            },
+            { type: "regex", field: "title", pattern: "vom\\s+(\\d{1,2}\\.\\s*\\w+\\s*\\d{4})" },
           ]),
         };
       }
@@ -252,19 +232,6 @@ export function generateRegexPatterns(
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
             { type: "regex", field: "title", pattern: "(\\d{1,2}\\.\\d{1,2}\\.\\d{4})" },
-          ]),
-        };
-      }
-      if (/\b\d{1,2}\.\s*[A-Za-zÄÖÜäöüß]+\s*\d{4}\b/.test(result.title)) {
-        return {
-          episodeRegex: "",
-          seasonRegex: "",
-          titleRegexRules: JSON.stringify([
-            {
-              type: "regex",
-              field: "title",
-              pattern: `(\\d{1,2}\\.\\s*${MONTH_WORD_CLASS}\\s*\\d{4})`,
-            },
           ]),
         };
       }
@@ -292,7 +259,7 @@ export function generateRegexPatterns(
           episodeRegex: "",
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
-            { type: "regex", field: "title", pattern: `^${escapedTopic}[^:]*:\\s*(.+)` },
+            { type: "regex", field: "title", pattern: `^${escapedTopic}[^:]*:\\s*(.+)`, value: "" },
           ]),
         };
       }
@@ -301,7 +268,7 @@ export function generateRegexPatterns(
           episodeRegex: "",
           seasonRegex: "",
           titleRegexRules: JSON.stringify([
-            { type: "regex", field: "title", pattern: `^${escapedTopic}[^-]*-\\s*(.+)` },
+            { type: "regex", field: "title", pattern: `^${escapedTopic}[^-]*-\\s*(.+)`, value: "" },
           ]),
         };
       }
@@ -315,7 +282,7 @@ export function generateRegexPatterns(
         episodeRegex: "",
         seasonRegex: "",
         titleRegexRules: JSON.stringify([
-          { type: "regex", field: "title", pattern: ":\\s*([^:]+)$" },
+          { type: "regex", field: "title", pattern: ":\\s*([^:]+)$", value: "" },
         ]),
       };
     }
@@ -324,7 +291,7 @@ export function generateRegexPatterns(
         episodeRegex: "",
         seasonRegex: "",
         titleRegexRules: JSON.stringify([
-          { type: "regex", field: "title", pattern: "-\\s*([^-]+)$" },
+          { type: "regex", field: "title", pattern: "-\\s*([^-]+)$", value: "" },
         ]),
       };
     }
@@ -333,37 +300,23 @@ export function generateRegexPatterns(
   return {
     episodeRegex: "",
     seasonRegex: "",
-    titleRegexRules: JSON.stringify([{ type: "regex", field: "title", pattern: "(.+)" }]),
+    titleRegexRules: JSON.stringify([
+      { type: "regex", field: "title", pattern: "(.+)", value: "" },
+    ]),
   };
-}
-
-/** Deterministic positive 31-bit FNV-1a ID so distinct CUID/UUID rows never collide on fallback 99999. */
-function stableRulesetNumericId(rawId: string): number {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < rawId.length; i++) {
-    hash ^= rawId.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return hash & 0x7fffffff || 1;
 }
 
 /** Map a persisted GeneratedRuleset row to runtime Ruleset with strict strategy validation. */
 export function convertDbRulesetToRuleset(dbRuleset: DbRulesetRecord): Ruleset {
   return {
-    id: stableRulesetNumericId(dbRuleset.id),
-    dbId: dbRuleset.id,
+    id: parseInt(dbRuleset.id.replace(/-/g, "").slice(0, 8), 16) || 99999,
     mediaId: dbRuleset.tvdbId,
     topic: dbRuleset.topic,
-    priority: dbRuleset.priority ?? 0,
+    priority: 0,
     filters: dbRuleset.filters,
     titleRegexRules: dbRuleset.titleRegexRules,
     episodeRegex: dbRuleset.episodeRegex || null,
     seasonRegex: dbRuleset.seasonRegex || null,
-    seasonOffset: dbRuleset.seasonOffset ?? 0,
-    episodeOffset: dbRuleset.episodeOffset ?? 0,
-    staticSeason: dbRuleset.staticSeason ?? null,
-    seasonMap: parseSeasonMap(dbRuleset.seasonMapJson),
-    extractField: normalizeExtractField(dbRuleset.extractField),
     matchingStrategy: parseRulesetMatchingStrategy(dbRuleset.matchingStrategy),
     media: {
       media_id: dbRuleset.tvdbId,

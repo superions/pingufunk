@@ -13,9 +13,7 @@ import {
   classifyLanguageEdition,
   getLanguageSourceIdentity,
   stableUrlIdentity,
-  type LanguageEditionOptions,
 } from "@/lib/language-editions";
-import type { SourceMediaCodecs } from "@/types/source-media";
 
 export function formatTitle(title: string): string {
   let formatted = title
@@ -27,14 +25,9 @@ export function formatTitle(title: string): string {
     .replace(/Ö/g, "Oe")
     .replace(/Ü/g, "Ue");
 
-  // Preserve German/English "&" cleanly separated as ".&." instead of mangling into "and" or gluing words.
-  formatted = formatted.replace(/\s*&\s*/g, " & ").replace(/[–—]/g, "-");
-  // Strip ASCII and typographic quotation marks/punctuation cleanly.
-  formatted = formatted.replace(/[/:;,"'„“”‘’‚«»@#?$%^*+=!|<>,()]/g, "");
-  formatted = formatted
-    .replace(/\s+/g, ".")
-    .replace(/\.{2,}/g, ".")
-    .replace(/^\.+|\.+$/g, "");
+  formatted = formatted.replace(/&/g, "and");
+  formatted = formatted.replace(/[/:;,""''@#?$%^*+=!|<>,()]/g, "");
+  formatted = formatted.replace(/\s+/g, ".").replace(/\.\./g, ".");
   return formatted;
 }
 
@@ -57,12 +50,10 @@ export function withoutSourceResolution(value: string): string {
     .replace(/\.{2,}/g, ".");
 }
 
-export type ReleaseVideoCodec = "h264" | "hevc" | "vp9" | "av1";
+export type ReleaseVideoCodec = "h264" | "vp9" | "av1";
 
 function codecReleaseTag(codec?: ReleaseVideoCodec): string {
   switch (codec) {
-    case "hevc":
-      return "HEVC";
     case "vp9":
       return "VP9";
     case "av1":
@@ -72,66 +63,9 @@ function codecReleaseTag(codec?: ReleaseVideoCodec): string {
   }
 }
 
-/** Resolve proven video/audio codec & channel metadata from explicit hooks, tracks, or YouTube selection. */
-export function resolveItemMediaCodecs(item: ApiResultItem): {
-  videoCodec: ReleaseVideoCodec | undefined;
-  audioCodec: SourceMediaCodecs["audioCodec"];
-  audioChannels: SourceMediaCodecs["audioChannels"];
-  audioReleaseTag: string | undefined;
-} {
-  const explicit = item.sourceMediaCodecs;
-  const ytSelection =
-    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection : undefined;
-  const primaryTrack = item.sourceAudioTracks?.find(
-    (track) => track.kind === "standard" || track.kind === "original"
-  );
-  const surroundTrack = item.sourceAudioTracks?.find(
-    (track) =>
-      (track.kind === "standard" || track.kind === "original") &&
-      typeof track.channels === "number" &&
-      track.channels >= 6
-  );
-  const trackChannels: SourceMediaCodecs["audioChannels"] | undefined = surroundTrack?.channels
-    ? surroundTrack.channels >= 8
-      ? "7.1"
-      : "5.1"
-    : primaryTrack?.channels && primaryTrack.channels >= 6
-      ? primaryTrack.channels >= 8
-        ? "7.1"
-        : "5.1"
-      : undefined;
-
-  const videoCodec = explicit?.videoCodec ?? ytSelection?.vcodec;
-  const audioChannels = explicit?.audioChannels ?? trackChannels;
-  const audioCodec =
-    explicit?.audioCodec ??
-    surroundTrack?.codec ??
-    primaryTrack?.codec ??
-    ytSelection?.acodec ??
-    (audioChannels === "5.1" || audioChannels === "7.1" ? "ac3" : undefined);
-
-  let audioReleaseTag: string | undefined;
-  if (audioCodec === "eac3") {
-    audioReleaseTag =
-      audioChannels === "5.1" || audioChannels === "7.1" ? `DDP${audioChannels}` : "EAC3";
-  } else if (audioCodec === "ac3") {
-    audioReleaseTag =
-      audioChannels === "5.1" || audioChannels === "7.1" ? `DD${audioChannels}` : "DD";
-  } else if (audioCodec === "aac" && (audioChannels === "5.1" || audioChannels === "7.1")) {
-    audioReleaseTag = `AAC${audioChannels}`;
-  }
-  return { videoCodec, audioCodec, audioChannels, audioReleaseTag };
-}
-
 /** Arr assumes SD for WEB without a resolution; unknown must not publish that hint. */
-export function renditionSuffix(
-  quality: string,
-  codec?: ReleaseVideoCodec,
-  audioReleaseTag?: string
-): string {
-  const webPart = quality === "UNKNOWN" ? "" : ".WEB";
-  const audioPart = audioReleaseTag ? `.${audioReleaseTag}` : "";
-  return `${quality}${webPart}${audioPart}.${codecReleaseTag(codec)}-MEDiATHEK`;
+export function renditionSuffix(quality: string, codec?: ReleaseVideoCodec): string {
+  return `${quality}${quality === "UNKNOWN" ? "" : ".WEB"}.${codecReleaseTag(codec)}-MEDiATHEK`;
 }
 
 const SOURCE_LANGUAGE_TAG_PATTERN = new RegExp(
@@ -140,28 +74,24 @@ const SOURCE_LANGUAGE_TAG_PATTERN = new RegExp(
 );
 
 /** Add edition claims only after source evidence was classified, before RSS/NZB titles share it. */
-export function applyLanguageEdition(
-  title: string,
-  item: ApiResultItem,
-  options?: LanguageEditionOptions
-): string {
+export function applyLanguageEdition(title: string, item: ApiResultItem): string {
   const withoutSourceClaims = title
     .replace(SOURCE_LANGUAGE_TAG_PATTERN, "$1")
     .replace(/\b(?:originalversion|originalfassung|originalton|ov|omu|omdu)\b/gi, "")
     .replace(/\b(?:deutsche[nrs]?|german)\s+untertitel\b|\buntertitel\s+(?:auf\s+)?deutsch\b/gi, "")
-    .replace(/(?:österreichische|deutschschweizer)\s+gebärdensprache/gi, "")
+    .replace(/österreichische\s+gebärdensprache/gi, "")
     .replace(
-      /(?:\(\s*(?:ÖGS|OEGS|DGS|DSGS)\s*\)|\[\s*(?:ÖGS|OEGS|DGS|DSGS)\s*\]|\{\s*(?:ÖGS|OEGS|DGS|DSGS)\s*\})/gi,
+      /(?:\(\s*(?:ÖGS|OEGS|DGS)\s*\)|\[\s*(?:ÖGS|OEGS|DGS)\s*\]|\{\s*(?:ÖGS|OEGS|DGS)\s*\})/gi,
       ""
     )
-    .replace(/(^|[\s([{._-])(?:ÖGS|OEGS|DGS|DSGS)(?=$|[\s)\]},._:-])/gi, "$1")
+    .replace(/(^|[\s([{._-])(?:ÖGS|OEGS|DGS)(?=$|[\s)\]},._:-])/gi, "$1")
     .replace(
       /\b(?:audiodeskription|hörfassung|hoerfassung|gebärdensprache|klare\s+sprache)\b/gi,
       ""
     )
     .replace(/\.{2,}/g, ".")
     .replace(/(^[.\s]+|[.\s]+$)/g, "");
-  const tokens = classifyLanguageEdition(item, options).titleTokens;
+  const tokens = classifyLanguageEdition(item).titleTokens;
   if (tokens.length === 0) return withoutSourceClaims;
 
   const editionSuffix = `.${tokens.join(".")}`;
@@ -197,8 +127,7 @@ export function buildReleaseGuid(
 export function generateTitle(
   info: MatchedEpisodeInfo,
   quality: string,
-  episodeType: EpisodeType,
-  options?: LanguageEditionOptions
+  episodeType: EpisodeType
 ): string {
   const episode = info.episode;
   const showName = withoutSourceResolution(info.releaseShowName ?? info.showName);
@@ -208,45 +137,38 @@ export function generateTitle(
       ? parseEpisodeFromTitle(info.item.title).episodeName || episode.name
       : episode.name;
 
-  const { videoCodec, audioReleaseTag } = resolveItemMediaCodecs(info.item);
-  if (episodeType === "daily" && !info.pairedEpisodes && episode.aired !== null) {
-    const aired = new Date(episode.aired);
-    if (!Number.isNaN(aired.getTime())) {
-      const dateStr = aired.toISOString().split("T")[0];
-      return applyLanguageEdition(
-        `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, videoCodec, audioReleaseTag)}`,
-        info.item,
-        options
-      ).replace(/ /g, ".");
-    }
+  const codec =
+    info.item.sourceRef && "selection" in info.item.sourceRef
+      ? info.item.sourceRef.selection.vcodec
+      : undefined;
+  if (episodeType === "daily" && !info.pairedEpisodes) {
+    const aired = episode.aired ? new Date(episode.aired) : new Date();
+    const dateStr = aired.toISOString().split("T")[0];
+    return applyLanguageEdition(
+      `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec)}`,
+      info.item
+    ).replace(/ /g, ".");
   }
 
   return applyLanguageEdition(
     `${showName}.S${getPaddedSeason(episode)}${matchedEpisodeScope(info)
       .map((part) => `E${getPaddedEpisode(part)}`)
-      .join(
-        ""
-      )}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, videoCodec, audioReleaseTag)}`,
-    info.item,
-    options
+      .join("")}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec)}`,
+    info.item
   ).replace(/ /g, ".");
 }
 
 export function generateMovieTitle(
   movieData: TmdbMovieData,
   quality: string,
-  codec?: ReleaseVideoCodec,
-  audioReleaseTag?: string
+  codec?: ReleaseVideoCodec
 ): string {
   const year =
     movieData.productionYear ?? (movieData.releaseDate ? movieData.releaseDate.split("-")[0] : "");
   const title = withoutSourceResolution(movieData.germanTitle || movieData.title);
   const yearPart = year ? `.${year}` : "";
 
-  return `${title}${yearPart}.${renditionSuffix(quality, codec, audioReleaseTag)}`.replace(
-    / /g,
-    "."
-  );
+  return `${title}${yearPart}.${renditionSuffix(quality, codec)}`.replace(/ /g, ".");
 }
 
 /**
@@ -263,15 +185,13 @@ export function parseEpisodeFromTitle(title: string): {
   let episodeName = title;
   let expression: RegExpMatchArray | undefined;
 
-  const coordinates = [
-    ...title.matchAll(/\(?\bS(\d+)\s*\/?\s*E(\d+(?:(?:\s*\/?\s*E|\s*[-–]\s*\/?E?)\d+)*)\)?/gi),
-  ];
+  const coordinates = [...title.matchAll(/\(?\bS(\d+)\/?E(\d+(?:(?:\/?E|[-–]\/?E?)\d+)*)\)?/gi)];
   if (coordinates.length > 1) return { season: null, episodes: [], episodeName: title };
   const sPattern = coordinates[0];
   if (sPattern) {
     expression = sPattern;
     season = parseInt(sPattern[1], 10);
-    const parts = [...sPattern[2].matchAll(/(^|\s*\/?\s*E|\s*[-–]\s*\/?E?)(\d+)/gi)];
+    const parts = [...sPattern[2].matchAll(/(^|\/?E|[-–]\/?E?)(\d+)/gi)];
     for (const part of parts) {
       const number = Number(part[2]);
       if (!Number.isSafeInteger(number)) return { season: null, episodes: [], episodeName: title };
@@ -291,25 +211,8 @@ export function parseEpisodeFromTitle(title: string): {
   }
 
   if (episodes.length === 0) {
-    const xCoords = [...title.matchAll(/\(?\b(\d{1,2})x(\d{2,3})(?:[-–](\d{2,3}))?\b\)?/gi)];
-    if (xCoords.length > 1) return { season: null, episodes: [], episodeName: title };
-    const xPattern = xCoords[0];
-    if (xPattern) {
-      const parsedSeason = parseInt(xPattern[1], 10);
-      const startEp = parseInt(xPattern[2], 10);
-      const endEp = xPattern[3] ? parseInt(xPattern[3], 10) : startEp;
-      if (startEp >= 1 && endEp >= startEp && endEp - startEp <= 100) {
-        expression = xPattern;
-        season = parsedSeason;
-        for (let ep = startEp; ep <= endEp; ep++) episodes.push(ep);
-        episodeName = title.replace(xPattern[0], "").trim();
-      }
-    }
-  }
-
-  if (episodes.length === 0) {
     const seasonEpisodePattern = title.match(
-      /\b(?:Staffel|Season|Saison|Temporada|Stagione)\s+(\d+)(?:\s*\(\s*(\d+)\s*\/\s*\d+\s*\)|[\s,:-]+(?:Folge|Episode|E)\s*(\d+(?:E\d+)*))/i
+      /\b(?:Staffel|Season|Saison|Temporada|Stagione)\s+(\d+)(?:\s*\((\d+)\s*\/\s*\d+\)|[\s,:-]+(?:Folge|Episode|E)\s*(\d+(?:E\d+)*))/i
     );
     if (seasonEpisodePattern) {
       expression = seasonEpisodePattern;
@@ -322,7 +225,7 @@ export function parseEpisodeFromTitle(title: string): {
 
   if (episodes.length === 0) {
     const folgePattern = title.match(
-      /\b(?:Folge|Episode)\s+(\d+(?:E\d+)*)(?:\s*:\s*(.+?))?(?=\s*\(|$)/i
+      /\b(?:Folge|Episode)\s+(\d+(?:E\d+)*)(?:\s*:\s*(.+?))?(?:\s*\(|$)/i
     );
     if (folgePattern) {
       expression = folgePattern;
@@ -336,7 +239,7 @@ export function parseEpisodeFromTitle(title: string): {
   }
 
   if (episodes.length === 0) {
-    const fracPattern = title.match(/\(\s*(\d+)\s*\/\s*(\d+)\s*\)/);
+    const fracPattern = title.match(/\((\d+)\/(\d+)\)/);
     if (fracPattern) {
       expression = fracPattern;
       episodes = [parseInt(fracPattern[1], 10)];
@@ -351,7 +254,7 @@ export function parseEpisodeFromTitle(title: string): {
     const incomplete = /^[\s)]*(?:\/|[-–]|,|&|\+)\s*(?:E|Folge|Episode)?\s*\d/i.test(after);
     const extraMarkers = [...rest.matchAll(/\b(?:E|Folge|Episode)\s*(\d+)\b/gi)];
     const extraEpisode =
-      /\bS\d+\s*\/?\s*(?:E\d+)?\b/i.test(rest) ||
+      /\bS\d+(?:\/?E\d+)?\b/i.test(rest) ||
       extraMarkers.some(
         (marker) =>
           episodes.length !== 1 ||
@@ -360,12 +263,7 @@ export function parseEpisodeFromTitle(title: string): {
             rest.slice(marker.index! + marker[0].length)
           )
       );
-    // Permit conflict-free combinations like "Folge 1 (1/6)" where the fraction agrees with episode 1;
-    // reject any contradicting fraction like "Folge 1 (2/6)".
-    const extraFractions = [...rest.matchAll(/\(\s*(\d+)\s*\/\s*(\d+)\s*\)/g)];
-    const extraFraction = extraFractions.some(
-      (match) => episodes.length !== 1 || Number(match[1]) !== episodes[0]
-    );
+    const extraFraction = /\(\s*\d+\s*\/\s*\d+\s*\)/.test(rest);
     const conflictingSeason =
       season !== null &&
       [...rest.matchAll(/\b(?:Staffel|Season|Saison|Temporada|Stagione)\s+(\d+)/gi)].some(
@@ -373,13 +271,9 @@ export function parseEpisodeFromTitle(title: string): {
       );
     if (incomplete || extraEpisode || extraFraction || conflictingSeason)
       return { season: null, episodes: [], episodeName: title };
-    if (extraFractions.length > 0 && episodes.length === 1) {
-      episodeName = episodeName.replace(/\(\s*\d+\s*\/\s*\d+\s*\)/g, "").trim();
-    }
   }
 
   episodeName = episodeName
-    .replace(/\bTeil\s+\d{1,3}\s+von\s+\d{1,3}\b/gi, "")
     .replace(/\(Audiodeskription\)/gi, "")
     .replace(/\(mit Untertitel\)/gi, "")
     .replace(/\(Originalversion\)/gi, "")

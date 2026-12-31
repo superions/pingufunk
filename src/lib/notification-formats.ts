@@ -2,38 +2,13 @@ import { PingufunkError } from "./errors";
 import { redactText } from "./logger";
 import { isValidTelegramChatId, type NotificationFormat } from "./notification-format-meta";
 
-export type NotificationEvent =
-  | "download.completed"
-  | "download.failed"
-  | "inventory.expiring"
-  | "sync.failed"
-  | "worker.leaseLost"
-  | "worker.enrichmentDegraded"
-  | "youtube.refreshFailed"
-  | "disk.lowSpace"
-  | "auth.lockout"
-  | "notification.test";
-
 export interface NotificationPayload {
-  event: NotificationEvent;
+  event: "download.failed" | "inventory.expiring" | "sync.failed" | "notification.test";
   title: string;
   message: string;
   severity: "info" | "warning" | "error";
   details?: Record<string, string | number | boolean | null>;
 }
-
-const NTFY_EVENT_TAGS: Readonly<Record<NotificationEvent, string>> = {
-  "download.completed": "white_check_mark,pingufunk",
-  "download.failed": "warning,pingufunk",
-  "inventory.expiring": "hourglass,pingufunk",
-  "sync.failed": "rotating_light,pingufunk",
-  "worker.leaseLost": "rotating_light,pingufunk",
-  "worker.enrichmentDegraded": "warning,pingufunk",
-  "youtube.refreshFailed": "tv,warning,pingufunk",
-  "disk.lowSpace": "floppy_disk,warning,pingufunk",
-  "auth.lockout": "lock,rotating_light,pingufunk",
-  "notification.test": "white_check_mark,pingufunk",
-};
 
 interface WebhookFormatOptions {
   telegramChatId?: string | null;
@@ -118,7 +93,14 @@ export const NOTIFICATION_FORMAT_REGISTRY: Readonly<Record<NotificationFormat, W
     ntfy({ payload, safeTitle, safeMessage, token }) {
       const priority =
         payload.severity === "error" ? "high" : payload.severity === "warning" ? "default" : "low";
-      const tags = NTFY_EVENT_TAGS[payload.event];
+      const tags =
+        payload.event === "download.failed"
+          ? "warning,pingufunk"
+          : payload.event === "sync.failed"
+            ? "rotating_light,pingufunk"
+            : payload.event === "inventory.expiring"
+              ? "hourglass,pingufunk"
+              : "white_check_mark,pingufunk";
       return {
         headers: {
           "Content-Type": "text/plain; charset=utf-8",
@@ -154,13 +136,11 @@ export const NOTIFICATION_FORMAT_REGISTRY: Readonly<Record<NotificationFormat, W
     },
     discord({ payload, safeTitle, safeMessage, safeDetails, timestamp }) {
       const color =
-        payload.event === "download.completed"
-          ? 0x16a34a
-          : payload.severity === "error"
-            ? 0xdc2626
-            : payload.severity === "warning"
-              ? 0xd97706
-              : 0x2563eb;
+        payload.severity === "error"
+          ? 0xdc2626
+          : payload.severity === "warning"
+            ? 0xd97706
+            : 0x2563eb;
       const fields = Object.entries(safeDetails)
         .filter(([, value]) => value !== null && String(value).trim().length > 0)
         .slice(0, 10)

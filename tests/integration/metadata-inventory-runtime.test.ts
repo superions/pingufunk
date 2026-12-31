@@ -133,13 +133,6 @@ for (const provider of selectedTestBackends()) {
             original_title: "Persistent Movie",
             runtime: 102,
             release_date: "2024-05-01",
-            ...(url.searchParams.get("append_to_response") === "alternative_titles"
-              ? {
-                  alternative_titles: {
-                    titles: [{ iso_3166_1: "DE", title: "Persistenter Film Alias" }],
-                  },
-                }
-              : {}),
           });
         }
         if (url.hostname === "sonarr.invalid") {
@@ -216,46 +209,11 @@ for (const provider of selectedTestBackends()) {
       const beforeMovieCalls = tmdbCalls;
       const fetchedMovie = await resolveMovie({ tmdbId: 777 }, new HttpRequestBudget());
       expect(fetchedMovie?.germanTitle).toBe("Persistenter Film");
-      expect(fetchedMovie?.aliases).toEqual(["Persistenter Film Alias"]);
-      expect(tmdbCalls - beforeMovieCalls).toBe(2); // original+alternative_titles + de-DE
+      expect(tmdbCalls - beforeMovieCalls).toBe(2); // original + de-DE
       clearMetadataCaches();
       const fromDb = await resolveMovie({ tmdbId: 777 }, new HttpRequestBudget());
       expect(fromDb?.germanTitle).toBe("Persistenter Film");
-      expect(fromDb?.aliases).toEqual(["Persistenter Film Alias"]);
       expect(tmdbCalls - beforeMovieCalls).toBe(2);
-
-      // 3a. R2.3: TvdbEpisode.absoluteNumber round-trips cleanly across SQLite and PostgreSQL.
-      await prisma.tvdbSeries.create({
-        data: {
-          id: 99123,
-          name: "Anime Test",
-          germanName: "Anime Test DE",
-          slug: "tmdb:de",
-          aliases: "[]",
-          expiresAt: new Date(Date.now() + 86_400_000),
-          episodes: {
-            create: [
-              {
-                seasonNumber: 2,
-                episodeNumber: 3,
-                absoluteNumber: 27,
-                name: "Folge Siebenundzwanzig",
-                runtime: 24,
-              },
-            ],
-          },
-        },
-      });
-      const { readPersistentTvdbSeries } = await import("../../src/metadata/series");
-      const reloadedAnime = await readPersistentTvdbSeries(99123);
-      expect(reloadedAnime?.episodes[0]).toMatchObject({
-        seasonNumber: 2,
-        episodeNumber: 3,
-        absoluteNumber: 27,
-        name: "Folge Siebenundzwanzig",
-      });
-      await prisma.tvdbEpisode.deleteMany({ where: { seriesId: 99123 } });
-      await prisma.tvdbSeries.deleteMany({ where: { id: 99123 } });
 
       // 3b. S2.2: Persisted TvdbSeries (slug = "tmdb:de") survives cache clear and merges
       // cross-language Sonarr English episodes on exact airDay without blocking coordinates.
@@ -1330,37 +1288,7 @@ for (const provider of selectedTestBackends()) {
         earliestAvailableUntil: null,
       });
       expect(movieAvailAll.summary.availableMovieCount).toBe(1);
-      expect(movieAvailAll.summary.matchBlockedMovieCount).toBe(3);
-      expect(movieAvailAll.summary.matchBlockedCount).toBe(3);
       expect(movieAvailAll.summary.expiringSoonCount).toBe(0);
-
-      const movieBlockedOnly = await computeInventoryAvailability({
-        store: movieParityStore,
-        type: "movies",
-        availability: "match_blocked",
-        now,
-      });
-      expect(movieBlockedOnly.movies.map((m) => m.tmdbId).sort((a, b) => a - b)).toEqual([
-        7001, 7002, 7003,
-      ]);
-
-      // R2.4a: GET /api/inventory?mode=targets returns IDs & titles directly with 0 catalogue queries.
-      const targetsRes = await getInventoryRoute(
-        new NextRequest("http://localhost/api/inventory?mode=targets")
-      );
-      expect(targetsRes.status).toBe(200);
-      const targetsBody = (await targetsRes.json()) as {
-        mode: string;
-        series: Array<{ tvdbId: number; title: string }>;
-        movies: Array<{ tmdbId: number; title: string }>;
-      };
-      expect(targetsBody.mode).toBe("targets");
-      expect(targetsBody.series.map((s) => s.tvdbId)).toContain(9001);
-      expect(targetsBody.movies.map((m) => m.tmdbId)).toContain(555);
-      expect(
-        (await getInventoryRoute(new NextRequest("http://localhost/api/inventory?mode=invalid")))
-          .status
-      ).toBe(400);
 
       const movieAvailOnly = await computeInventoryAvailability({
         store: movieParityStore,
@@ -1423,427 +1351,7 @@ for (const provider of selectedTestBackends()) {
         firstSeriesRow.syncedAt.getTime()
       );
 
-      // R2.4a: Per-series delta upsert writes ONLY the changed series while leaving unchanged rows untouched.
-      const { replaceRadarrSnapshot } = await import("../../src/inventory/store");
-      await replaceSonarrSnapshot(
-        [
-          {
-            series: { sonarrId: 11, tvdbId: 9011, title: "Ändert Serie", monitored: true },
-            episodes: [
-              {
-                sonarrId: 901101,
-                seriesId: 11,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Folge Eins",
-                aired: new Date("2026-01-10T19:15:00Z"),
-                airedDay: "2026-01-10",
-                expectedRuntimeSeconds: 45 * 60,
-                monitored: true,
-                hasFile: false,
-              },
-            ],
-          },
-          {
-            series: { sonarrId: 12, tvdbId: 9012, title: "Unveränderte Serie", monitored: true },
-            episodes: [
-              {
-                sonarrId: 901201,
-                seriesId: 12,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Bleibt gleich",
-                aired: new Date("2026-01-12T19:15:00Z"),
-                airedDay: "2026-01-12",
-                expectedRuntimeSeconds: 45 * 60,
-                monitored: true,
-                hasFile: false,
-              },
-            ],
-          },
-        ],
-        new Date("2026-02-01T10:00:00Z"),
-        { retainTvdbIds: [9001] }
-      );
-      const unchangedSeriesBefore = await prisma.arrSeries.findUniqueOrThrow({
-        where: { tvdbId: 9012 },
-      });
-      const deltaSeries = await replaceSonarrSnapshot(
-        [
-          {
-            series: { sonarrId: 11, tvdbId: 9011, title: "Ändert Serie", monitored: true },
-            episodes: [
-              {
-                sonarrId: 901101,
-                seriesId: 11,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Folge Eins",
-                aired: new Date("2026-01-10T19:15:00Z"),
-                airedDay: "2026-01-10",
-                expectedRuntimeSeconds: 45 * 60,
-                monitored: true,
-                hasFile: true,
-              },
-            ],
-          },
-          {
-            series: { sonarrId: 12, tvdbId: 9012, title: "Unveränderte Serie", monitored: true },
-            episodes: [
-              {
-                sonarrId: 901201,
-                seriesId: 12,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Bleibt gleich",
-                aired: new Date("2026-01-12T19:15:00Z"),
-                airedDay: "2026-01-12",
-                expectedRuntimeSeconds: 45 * 60,
-                monitored: true,
-                hasFile: false,
-              },
-            ],
-          },
-        ],
-        new Date("2026-02-01T11:00:00Z"),
-        { retainTvdbIds: [9001] }
-      );
-      expect(deltaSeries).toEqual({ written: 1, deleted: 0, unchanged: 1 });
-      const unchangedSeriesAfter = await prisma.arrSeries.findUniqueOrThrow({
-        where: { tvdbId: 9012 },
-      });
-      expect(unchangedSeriesAfter.syncedAt.getTime()).toBe(
-        unchangedSeriesBefore.syncedAt.getTime()
-      );
-      await prisma.arrSeries.deleteMany({ where: { tvdbId: { in: [9011, 9012] } } });
-
-      // Per-movie delta upsert writes only the changed movie.
-      await replaceRadarrSnapshot(
-        [
-          {
-            radarrId: 201,
-            tmdbId: 8001,
-            imdbId: null,
-            title: "Bleibt Film",
-            originalTitle: "Bleibt Film",
-            aliases: [],
-            year: 2024,
-            runtimeMinutes: 90,
-            monitored: true,
-            hasFile: false,
-          },
-          {
-            radarrId: 202,
-            tmdbId: 8002,
-            imdbId: null,
-            title: "Ändert Film",
-            originalTitle: "Ändert Film",
-            aliases: [],
-            year: 2024,
-            runtimeMinutes: 90,
-            monitored: true,
-            hasFile: false,
-          },
-        ],
-        new Date("2026-02-01T10:00:00Z")
-      );
-      const unchangedMovieBefore = await prisma.arrMovie.findUniqueOrThrow({
-        where: { tmdbId: 8001 },
-      });
-      const deltaMovies = await replaceRadarrSnapshot(
-        [
-          {
-            radarrId: 201,
-            tmdbId: 8001,
-            imdbId: null,
-            title: "Bleibt Film",
-            originalTitle: "Bleibt Film",
-            aliases: [],
-            year: 2024,
-            runtimeMinutes: 90,
-            monitored: true,
-            hasFile: false,
-          },
-          {
-            radarrId: 202,
-            tmdbId: 8002,
-            imdbId: null,
-            title: "Ändert Film",
-            originalTitle: "Ändert Film",
-            aliases: [],
-            year: 2024,
-            runtimeMinutes: 90,
-            monitored: true,
-            hasFile: true,
-          },
-        ],
-        new Date("2026-02-01T11:00:00Z")
-      );
-      expect(deltaMovies).toEqual({ written: 1, deleted: 0, unchanged: 1 });
-      expect(
-        (await prisma.arrMovie.findUniqueOrThrow({ where: { tmdbId: 8001 } })).syncedAt.getTime()
-      ).toBe(unchangedMovieBefore.syncedAt.getTime());
-      await prisma.arrMovie.deleteMany({ where: { tmdbId: { in: [8001, 8002] } } });
-
-      // R2.4b: Persist tags, quality/language profiles, scene/absolute numbers, cutoffUnmet & !isAvailable;
-      // verify tagFilter, includeCutoffUnmet toggle (wanted snapshot, availability & Sonarr RSS) on SQLite & PG.
-      await replaceSonarrSnapshot(
-        [
-          {
-            series: {
-              sonarrId: 30,
-              tvdbId: 9030,
-              title: "Tagged Upgrade Serie",
-              monitored: true,
-              tags: ["mediathek"],
-              qualityProfileId: 5,
-              languageProfileId: 2,
-            },
-            episodes: [
-              {
-                sonarrId: 903001,
-                seriesId: 30,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                absoluteEpisodeNumber: 1,
-                sceneSeasonNumber: 1,
-                sceneEpisodeNumber: 2,
-                sceneAbsoluteEpisodeNumber: 2,
-                title: "Cutoff Folge",
-                aired: new Date("2026-02-10T19:15:00Z"),
-                airedDay: "2026-02-10",
-                expectedRuntimeSeconds: 45 * 60,
-                monitored: true,
-                hasFile: true,
-                cutoffUnmet: true,
-                currentQuality: "WEBDL-720p",
-                currentLanguages: ["English"],
-              },
-            ],
-          },
-          {
-            series: {
-              sonarrId: 31,
-              tvdbId: 9031,
-              title: "Untagged Serie",
-              monitored: true,
-              tags: ["other"],
-            },
-            episodes: [
-              {
-                sonarrId: 903101,
-                seriesId: 31,
-                seasonNumber: 1,
-                episodeNumber: 1,
-                title: "Fehlende Folge",
-                aired: new Date("2026-02-11T19:15:00Z"),
-                airedDay: "2026-02-11",
-                expectedRuntimeSeconds: 45 * 60,
-                monitored: true,
-                hasFile: false,
-              },
-            ],
-          },
-        ],
-        new Date("2026-02-15T10:00:00Z"),
-        { retainTvdbIds: [9001] }
-      );
-      await replaceRadarrSnapshot(
-        [
-          {
-            radarrId: 301,
-            tmdbId: 8301,
-            imdbId: "tt0008301",
-            title: "Upgrade Film",
-            originalTitle: "Upgrade Film",
-            aliases: [],
-            tags: ["mediathek"],
-            qualityProfileId: 4,
-            minimumAvailability: "released",
-            isAvailable: true,
-            year: 2024,
-            runtimeMinutes: 95,
-            monitored: true,
-            hasFile: true,
-            cutoffUnmet: true,
-            currentQuality: "HDTV-720p",
-            currentLanguages: ["English"],
-          },
-          {
-            radarrId: 302,
-            tmdbId: 8302,
-            imdbId: "tt0008302",
-            title: "Unveröffentlichter Film",
-            originalTitle: "Unreleased Movie",
-            aliases: [],
-            tags: ["mediathek"],
-            minimumAvailability: "released",
-            isAvailable: false,
-            year: 2028,
-            runtimeMinutes: 100,
-            monitored: true,
-            hasFile: false,
-          },
-        ],
-        new Date("2026-02-15T10:00:00Z")
-      );
-
-      // Verify scene/absolute numbering & cutoff metadata persisted verbatim on SQLite and PostgreSQL.
-      const persistedEp = await prisma.arrEpisode.findUniqueOrThrow({
-        where: { sonarrEpisodeId: 903001 },
-      });
-      expect(persistedEp).toMatchObject({
-        absoluteEpisodeNumber: 1,
-        sceneSeasonNumber: 1,
-        sceneEpisodeNumber: 2,
-        sceneAbsoluteEpisodeNumber: 2,
-        cutoffUnmet: true,
-        currentQuality: "WEBDL-720p",
-      });
-
-      // Default (includeCutoffUnmet = false): cutoffUnmet rows are excluded; tagFilter filters untagged series.
-      expect(
-        (await listWantedArrEpisodes({ includeCutoffUnmet: false, tagFilter: ["mediathek"] })).map(
-          (e) => e.episode.sonarrEpisodeId
-        )
-      ).toEqual([]);
-      expect(
-        (await listWantedArrEpisodes({ includeCutoffUnmet: true, tagFilter: ["mediathek"] })).map(
-          (e) => e.episode.sonarrEpisodeId
-        )
-      ).toEqual([903001]);
-      expect(
-        (
-          await listArrMovieSnapshots({
-            monitoredOnly: true,
-            missingOnly: true,
-            includeCutoffUnmet: false,
-            excludeUnreleased: true,
-            tagFilter: ["mediathek"],
-          })
-        ).map((m) => m.tmdbId)
-      ).toEqual([]);
-      expect(
-        (
-          await listArrMovieSnapshots({
-            monitoredOnly: true,
-            missingOnly: true,
-            includeCutoffUnmet: true,
-            excludeUnreleased: true,
-            tagFilter: ["mediathek"],
-          })
-        ).map((m) => m.tmdbId)
-      ).toEqual([8301]);
-
-      // Verify computeInventoryAvailability honors includeCutoffUnmet & tagFilter and spares unreleased movies.
-      await prisma.config.upsert({
-        where: { key: "inventory.includeCutoffUnmet" },
-        create: { key: "inventory.includeCutoffUnmet", value: "true" },
-        update: { value: "true" },
-      });
-      await prisma.config.upsert({
-        where: { key: "integration.sonarr.tagFilter" },
-        create: { key: "integration.sonarr.tagFilter", value: "mediathek" },
-        update: { value: "mediathek" },
-      });
-      await prisma.config.upsert({
-        where: { key: "integration.radarr.tagFilter" },
-        create: { key: "integration.radarr.tagFilter", value: "mediathek" },
-        update: { value: "mediathek" },
-      });
-      clearSettingsCache();
-
-      const searchedTerms: string[] = [];
-      const cutoffStore: typeof fakeStore = {
-        ...fakeStore,
-        search: async ({ queries }: { queries: Array<{ query: string }> }) => {
-          for (const q of queries) searchedTerms.push(q.query);
-          return [];
-        },
-      };
-      const cutoffAvail = await computeInventoryAvailability({ store: cutoffStore, now });
-      expect(cutoffAvail.series.map((s) => s.tvdbId)).toEqual([9030]);
-      expect(cutoffAvail.series[0]?.episodes[0]).toMatchObject({
-        seasonNumber: 1,
-        episodeNumber: 1,
-        cutoffUnmet: true,
-        currentQuality: "WEBDL-720p",
-      });
-      expect(cutoffAvail.movies.find((m) => m.tmdbId === 8301)).toMatchObject({
-        cutoffUnmet: true,
-        currentQuality: "HDTV-720p",
-      });
-      expect(cutoffAvail.movies.find((m) => m.tmdbId === 8302)).toMatchObject({
-        isAvailable: false,
-        status: "not_found",
-      });
-      // Unreleased Radarr movie never triggers catalogue lookups.
-      expect(searchedTerms).not.toContain("Unveröffentlichter Film");
-
-      // Verify Sonarr RSS snapshot matching excludes cutoffUnmet when false and includes it when true.
-      const { matchSonarrInventorySnapshot } =
-        await import("../../src/orchestration/sonarr-rss-inventory");
-      const { listArrSeriesSnapshots } = await import("../../src/inventory/store");
-      const { DEFAULT_LANGUAGE_POLICY } = await import("../../src/lib/language-policy");
-      const { LRUCache } = await import("lru-cache");
-      const rssSeries = await listArrSeriesSnapshots({
-        monitoredOnly: true,
-        includeEpisodes: true,
-        tagFilter: ["mediathek"],
-      });
-      expect(rssSeries.map((s) => s.tvdbId)).toEqual([9030]);
-      const rssWindowItem = {
-        channel: "ARD",
-        topic: "Tagged Upgrade Serie",
-        title: "Cutoff Folge (S01/E01)",
-        description: "",
-        duration: 45 * 60,
-        size: 1_000_000_000,
-        filmlisteTimestamp: Math.floor(now.getTime() / 1000),
-        url_website: "https://www.ardmediathek.de/video/upgrade/1",
-        url_video: "https://cdn.example/ard/upgrade-s01e01.mp4",
-        url_video_hd: "",
-        url_video_low: "",
-      };
-      const rssWithoutCutoff = await matchSonarrInventorySnapshot({
-        snapshotSeries: rssSeries,
-        loadBase: async () => null,
-        minimum: 300,
-        tolerance: 10,
-        languagePolicy: DEFAULT_LANGUAGE_POLICY,
-        includeCutoffUnmet: false,
-        rssWindowItems: [rssWindowItem],
-        snapshotBackfillCursors: new LRUCache<string, number>({ max: 4 }),
-      });
-      expect(rssWithoutCutoff).toHaveLength(0);
-      const rssWithCutoff = await matchSonarrInventorySnapshot({
-        snapshotSeries: rssSeries,
-        loadBase: async () => null,
-        minimum: 300,
-        tolerance: 10,
-        languagePolicy: DEFAULT_LANGUAGE_POLICY,
-        includeCutoffUnmet: true,
-        rssWindowItems: [rssWindowItem],
-        snapshotBackfillCursors: new LRUCache<string, number>({ max: 4 }),
-      });
-      expect(rssWithCutoff).toHaveLength(1);
-      expect(rssWithCutoff[0]?.tvdbId).toBe(9030);
-
-      await prisma.config.deleteMany({
-        where: {
-          key: {
-            in: [
-              "inventory.includeCutoffUnmet",
-              "integration.sonarr.tagFilter",
-              "integration.radarr.tagFilter",
-            ],
-          },
-        },
-      });
-      clearSettingsCache();
-      await prisma.arrSeries.deleteMany({ where: { tvdbId: { in: [9030, 9031] } } });
-      await prisma.arrMovie.deleteMany({ where: { tmdbId: { in: [8301, 8302] } } });
-
+      // Single episode change (hasFile: false -> true) immediately forces full snapshot replacement.
       sonarrEpisodes[0] = { ...sonarrEpisodes[0], hasFile: true };
       await syncArrInventory();
       const updatedEp = await prisma.arrEpisode.findUniqueOrThrow({
@@ -1965,14 +1473,6 @@ for (const provider of selectedTestBackends()) {
         ],
       });
 
-      await prisma.topicCategory.createMany({
-        data: [
-          { topic: "P23ExpiredTopic", category: "unknown", expiresAt: pastExpiry },
-          { topic: "P23ActiveTopic", category: "tv", expiresAt: futureExpiry },
-          { topic: "P23LegacyNullExpiryTopic", category: "movie", expiresAt: null },
-        ],
-      });
-
       // Read-only maintenance mode performs 0 deletes.
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       expect(await pruneExpiredDatabaseCaches(sweepNow)).toEqual({
@@ -1982,11 +1482,10 @@ for (const provider of selectedTestBackends()) {
         tvdbSeries: 0,
         tmdbMovies: 0,
         enqueueIntents: 0,
-        topicCategories: 0,
       });
       expect(await prisma.tvdbSeries.count()).toBe(2);
 
-      // Write mode deletes every expired row (including TopicCategory) with 0 orphaned TvdbEpisodes on SQLite.
+      // Write mode deletes every expired row with 0 orphaned TvdbEpisodes on SQLite.
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       expect(await pruneExpiredDatabaseCaches(sweepNow)).toEqual({
         skipped: false,
@@ -1995,13 +1494,7 @@ for (const provider of selectedTestBackends()) {
         tvdbSeries: 1,
         tmdbMovies: 1,
         enqueueIntents: 1,
-        topicCategories: 1,
       });
-      expect(
-        (await prisma.topicCategory.findMany({ select: { topic: true } }))
-          .map((row) => row.topic)
-          .sort()
-      ).toEqual(["P23ActiveTopic", "P23LegacyNullExpiryTopic"]);
       expect(await prisma.tvdbSeries.findMany({ select: { id: true } })).toEqual([{ id: 99002 }]);
       expect(await prisma.tvdbEpisode.findMany({ select: { seriesId: true } })).toEqual([
         { seriesId: 99002 },

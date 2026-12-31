@@ -74,7 +74,7 @@ export const GET = withApiHandler({ scope: "YouTubeCatalogue" }, async ({ reques
 
 export const POST = withApiHandler({ scope: "YouTubeCatalogue" }, async ({ request }) => {
   // Enforce CSRF + Pingufunk-origin header before write-gate so cross-origin requests always fail with 403.
-  const csrfBlocked = await checkCsrfOrigin(request);
+  const csrfBlocked = checkCsrfOrigin(request);
   if (
     csrfBlocked ||
     request.headers.get("X-Pingufunk-Catalogue") !== "1" ||

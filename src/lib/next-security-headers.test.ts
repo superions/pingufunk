@@ -14,5 +14,4 @@ it("emits baseline HTTP security headers across all routes without restricting d
   expect(headerMap.get("x-frame-options")).toBe("DENY");
   expect(headerMap.get("referrer-policy")).toBe("no-referrer");
   expect(headerMap.get("permissions-policy")).toBe("camera=(), microphone=(), geolocation=()");
-  expect(headerMap.get("cross-origin-resource-policy")).toBe("same-origin");
 });

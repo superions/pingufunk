@@ -1,8 +1,7 @@
-import { getCatalogueStore } from "@/catalogue/store";
-import { catalogueEntryToApiItem } from "@/catalogue/types";
-import { prisma, writeTransaction } from "@/lib/db";
-import { PingufunkError } from "@/lib/errors";
+import { prisma } from "@/lib/db";
+import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
+import { queryMediathekView } from "@/lib/mediathek-client";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
 import type { ApiResultItem, Ruleset, TvdbData } from "@/types";
@@ -15,62 +14,10 @@ import {
   generateRegexPatterns,
 } from "./ruleset-pattern-analyzer";
 
-const DEFAULT_MIN_DURATION_MINUTES = 15;
-
-/**
- * Default local catalogue search adapter (`matching -> catalogue` is permitted in the 4-pillar DAG,
- * avoiding any dependency on deprecated external `queryMediathekView` or upward `orchestration`).
- */
-const searchLocalCatalogue: ContentSearchFn = async (queries, size = 50, options) => {
-  try {
-    const sortBy =
-      options?.sortBy === "catalogueUpdatedAt" ||
-      options?.sortBy === "timestamp" ||
-      options?.sortBy === "filmlisteTimestamp"
-        ? options.sortBy
-        : "broadcastAt";
-    const entries = await getCatalogueStore().search({
-      queries,
-      limit: size,
-      sortBy,
-      future: options?.future ?? false,
-    });
-    return entries.map(catalogueEntryToApiItem);
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Derive a conservative minimum duration filter (minutes) from known episode runtimes
- * (50% of median episode runtime, clamped to `1..60` min) so short series are never
- * filtered out by a hardcoded 15-minute floor.
- */
-export function deriveMinimumDurationMinutes(showInfo: TvdbData): number {
-  const runtimes = showInfo.episodes
-    .map((ep) => ep.runtime)
-    .filter((rt): rt is number => typeof rt === "number" && Number.isFinite(rt) && rt > 0)
-    .sort((a, b) => a - b);
-  if (runtimes.length === 0) return DEFAULT_MIN_DURATION_MINUTES;
-  const median = runtimes[Math.floor(runtimes.length / 2)];
-  return Math.max(1, Math.min(60, Math.floor(median * 0.5)));
-}
-
-/** Derive a fallback minimum duration filter (minutes) from catalogue items when no TVDB metadata exists. */
-export function deriveMinimumDurationMinutesFromItems(items: readonly ApiResultItem[]): number {
-  const durationsMin = items
-    .map((item) => item.duration / 60)
-    .filter((mins) => Number.isFinite(mins) && mins >= 1)
-    .sort((a, b) => a - b);
-  if (durationsMin.length === 0) return DEFAULT_MIN_DURATION_MINUTES;
-  const median = durationsMin[Math.floor(durationsMin.length / 2)];
-  return Math.max(1, Math.min(30, Math.floor(median * 0.5)));
-}
-
 async function searchMediathekApi(
   query: string,
   budget?: HttpRequestBudget,
-  searchContent: ContentSearchFn = searchLocalCatalogue
+  searchContent: ContentSearchFn = queryMediathekView
 ): Promise<ApiResultItem[]> {
   const results = await searchContent([{ fields: ["topic"], query }], 50, {
     sortBy: "timestamp",
@@ -131,9 +78,9 @@ async function generateRulesetFromResults(
   const matchingTopic = findBestMatchingTopic(results, showInfo);
   if (!matchingTopic) return null;
 
-  const existingByTopic = await prisma.generatedRuleset.findFirst({
-    where: { tvdbId, topic: matchingTopic },
-    orderBy: [{ priority: "asc" }, { id: "asc" }],
+  // Shared topics belong to this series only in combination with its TVDB ID.
+  const existingByTopic = await prisma.generatedRuleset.findUnique({
+    where: { tvdbId_topic: { tvdbId, topic: matchingTopic } },
   });
   if (existingByTopic) return convertDbRulesetToRuleset(existingByTopic);
 
@@ -149,55 +96,47 @@ async function generateRulesetFromResults(
     `Creating new ruleset: topic="${matchingTopic}", strategy="${strategy}"`
   );
 
-  const minDurationMinutes = deriveMinimumDurationMinutes(showInfo);
-  const filters = JSON.stringify([
-    { attribute: "duration", type: "GreaterThan", value: String(minDurationMinutes) },
-  ]);
-
-  let newRuleset;
-  try {
-    newRuleset = await writeTransaction(async (tx) => {
-      const winner = await tx.generatedRuleset.findFirst({
-        where: { tvdbId, topic: matchingTopic },
-        orderBy: [{ priority: "asc" }, { id: "asc" }],
-      });
-      if (winner) return winner;
-      return tx.generatedRuleset.create({
-        data: {
-          topic: matchingTopic,
-          tvdbId,
-          showName: showInfo.name,
-          germanName: showInfo.germanName,
-          matchingStrategy: strategy,
-          filters,
-          episodeRegex: patterns.episodeRegex,
-          seasonRegex: patterns.seasonRegex,
-          titleRegexRules: patterns.titleRegexRules,
-        },
+  const newRuleset = await prisma.generatedRuleset
+    .create({
+      data: {
+        topic: matchingTopic,
+        tvdbId,
+        showName: showInfo.name,
+        germanName: showInfo.germanName,
+        matchingStrategy: strategy,
+        filters: '[{"attribute":"duration","type":"GreaterThan","value":"15"}]',
+        episodeRegex: patterns.episodeRegex,
+        seasonRegex: patterns.seasonRegex,
+        titleRegexRules: patterns.titleRegexRules,
+      },
+    })
+    .catch(async (error: unknown) => {
+      // Concurrent generation may win this pair, never another series in its topic.
+      if (isPrismaErrorCode(error, "P2002")) {
+        const winner = await prisma.generatedRuleset.findUnique({
+          where: { tvdbId_topic: { tvdbId, topic: matchingTopic } },
+        });
+        if (winner) return winner;
+      }
+      throw new PingufunkError("Rule generation failed", {
+        code: "RULESET_GENERATION_FAILED",
+        httpStatus: 500,
+        cause: error,
       });
     });
-  } catch (error: unknown) {
-    throw new PingufunkError("Rule generation failed", {
-      code: "RULESET_GENERATION_FAILED",
-      httpStatus: 500,
-      cause: error,
-    });
-  }
 
   return convertDbRulesetToRuleset(newRuleset);
 }
 
 export async function getGeneratedRulesets(): Promise<Ruleset[]> {
-  const dbRulesets = await prisma.generatedRuleset.findMany({
-    orderBy: [{ priority: "asc" }, { updatedAt: "desc" }, { id: "asc" }],
-  });
+  const dbRulesets = await prisma.generatedRuleset.findMany();
   return dbRulesets.map(convertDbRulesetToRuleset);
 }
 
 export async function getGeneratedRulesetByTvdbId(tvdbId: number): Promise<Ruleset | null> {
   const dbRuleset = await prisma.generatedRuleset.findFirst({
     where: { tvdbId },
-    orderBy: [{ priority: "asc" }, { topic: "asc" }, { id: "asc" }],
+    orderBy: [{ topic: "asc" }, { id: "asc" }],
   });
   return dbRuleset ? convertDbRulesetToRuleset(dbRuleset) : null;
 }

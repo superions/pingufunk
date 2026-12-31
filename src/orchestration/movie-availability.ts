@@ -23,7 +23,6 @@ export interface MovieAvailabilityEvaluation {
   blockReason?: MovieMatchBlockReason;
   sources: SourceAvailabilityBadge[];
   earliestAvailableUntil: string | null;
-  bestItem?: ApiResultItem;
 }
 
 /** Build deduplicated movie catalogue search terms (localized, original, and alias titles, capped at 4). */
@@ -84,8 +83,7 @@ export async function evaluateMovieAvailability(
   buildBadges: EpisodeBadgeBuilder,
   options: MovieAvailabilityMatchOptions
 ): Promise<MovieAvailabilityEvaluation> {
-  // Unreleased Radarr movies (`isAvailable === false`) are skipped so no misleading matches occur.
-  if (movie.isAvailable === false || candidates.length === 0) {
+  if (candidates.length === 0) {
     return { status: "not_found", sources: [], earliestAvailableUntil: null };
   }
 
@@ -103,7 +101,6 @@ export async function evaluateMovieAvailability(
         status: built.status,
         sources: built.badges,
         earliestAvailableUntil: built.earliestAvailableUntil,
-        bestItem: verifiedItems[0],
       };
     }
   }

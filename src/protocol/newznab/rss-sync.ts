@@ -3,8 +3,7 @@ import { cacheContextEpoch, registerSearchSnapshotClearHook } from "@/lib/cache"
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { onCatalogueSynced } from "@/catalogue/sync";
 import { onInventorySynced } from "@/inventory/sync";
-import { getMinDurationSeconds, getSetting } from "@/lib/settings";
-import { matchesArrTagFilter, readArrTagFilter } from "@/lib/arr-tag-filter";
+import { getMinDurationSeconds } from "@/lib/settings";
 import { queryContent, RSS_SYNC_CANDIDATE_LIMIT } from "@/orchestration/content-search";
 import { getBaseSeriesForRss } from "@/metadata";
 import { getSonarrRssMatches } from "@/orchestration/sonarr-rss";
@@ -168,25 +167,12 @@ export async function fetchSearchResultsForRssSync(
 
 async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabItem[]> {
   const epoch = cacheContextEpoch();
-  const [rawIncludeCutoff, rawRadarrTagFilter] = await Promise.all([
-    getSetting("inventory.includeCutoffUnmet").catch(() => null),
-    getSetting("integration.radarr.tagFilter").catch(() => null),
-  ]);
-  const includeCutoffUnmet = rawIncludeCutoff === "true";
-  const radarrTagFilter = readArrTagFilter(rawRadarrTagFilter);
-
   // Prefer persistent read-only ArrMovie snapshot when populated (zero live Radarr API calls).
   const allSnapshotMovies = await listArrMovieSnapshots();
   const movies =
     allSnapshotMovies.length > 0
       ? allSnapshotMovies
-          .filter(
-            (movie) =>
-              movie.monitored &&
-              movie.isAvailable !== false &&
-              (!movie.hasFile || (includeCutoffUnmet && movie.cutoffUnmet === true)) &&
-              matchesArrTagFilter(movie.tags, radarrTagFilter)
-          )
+          .filter((movie) => movie.monitored && !movie.hasFile)
           .map(arrMovieToTmdbData)
       : await getRadarrMonitoredMovies(budget);
   if (movies.length === 0) return [];
@@ -231,10 +217,7 @@ async function computeMovieRssItems(budget: HttpRequestBudget): Promise<NewznabI
   const items = await assembleRecentMovieReleases(matches, budget, quality);
   if (Date.now() >= budget.deadlineAt || epoch !== cacheContextEpoch())
     throw new Error("Search provider unavailable");
-  return dedupeNewznabItems(items).sort(
-    (a, b) =>
-      Date.parse(b.pubDate) - Date.parse(a.pubDate) || a.guid.value.localeCompare(b.guid.value)
-  );
+  return items;
 }
 
 /**
@@ -266,13 +249,10 @@ export async function fetchMixedSearchForRssSync(
 ): Promise<string> {
   const cached = getRssSnapshot("mixed", offset);
   if (cached) return convertItemsToRss(cached, limit, offset, categoryIds);
-  // Give TV and Movie RSS isolated request budgets so heavy Sonarr/ARTE activity
-  // cannot starve movie RSS attempts (or vice versa) inside a mixed-category poll.
-  const tvBudget = new HttpRequestBudget();
-  const movieBudget = new HttpRequestBudget();
+  const budget = new HttpRequestBudget();
   const [tvResult, movieResult] = await Promise.allSettled([
-    computeTvRssItems(tvBudget),
-    computeMovieRssItems(movieBudget),
+    computeTvRssItems(budget),
+    computeMovieRssItems(budget),
   ]);
   if (tvResult.status === "rejected" && movieResult.status === "rejected") {
     throw tvResult.reason;

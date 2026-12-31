@@ -1,53 +1,9 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { listActivities } from "@/lib/activity-log";
-import { createProcessSingleton } from "@/lib/process-singleton";
 import { getDownloadBasePath, InvalidDownloadInputError } from "@/lib/download-paths";
 import { getDownloadTempPath } from "@/lib/env";
 
 export const ACTIVE_QUEUE_STATUSES = ["queued", "downloading", "converting", "paused"] as const;
-
-export interface SabWarning {
-  text: string;
-  type: "WARNING" | "ERROR";
-  origin: string;
-  time: number;
-}
-
-const MAX_SAB_WARNINGS = 50;
-const sabWarningState = createProcessSingleton("downloads.sabWarnings", () => ({
-  clearedAtMs: 0,
-}));
-
-/**
- * Operational warnings exposed to SABnzbd `mode=warnings` and `fullstatus.have_warnings`.
- * Filters out client HTTP 400 SAB input rejections (`sab.*`) so malformed uploads never
- * pollute server health warnings.
- */
-export function getSabWarnings(): SabWarning[] {
-  const activities = listActivities({ limit: 100 });
-  const warnings: SabWarning[] = [];
-  for (const entry of activities) {
-    if (entry.outcome !== "error" && entry.outcome !== "partial") continue;
-    if (entry.type.startsWith("sab.")) continue;
-    const timestampMs = Date.parse(entry.timestamp);
-    if (!Number.isFinite(timestampMs) || timestampMs <= sabWarningState.clearedAtMs) continue;
-    const summaryParts = [entry.type, entry.target, entry.errorCode, entry.detail].filter(Boolean);
-    warnings.push({
-      text: summaryParts.join(" · "),
-      type: entry.outcome === "error" ? "ERROR" : "WARNING",
-      origin: entry.category,
-      time: Math.floor(timestampMs / 1000),
-    });
-    if (warnings.length >= MAX_SAB_WARNINGS) break;
-  }
-  return warnings;
-}
-
-/** Advance the SABnzbd warnings watermark (`mode=warnings&name=clear`). */
-export function clearSabWarnings(): void {
-  sabWarningState.clearedAtMs = Date.now();
-}
 
 /**
  * Normalize SABnzbd's priority scale into Pingufunk's persisted integer priority + pause state:
@@ -215,15 +171,13 @@ export async function getDiskSpaceMetrics(options?: DiskSpaceOptions): Promise<D
       return cached.metrics;
     }
 
-    // Per SABnzbd spec: diskspace1/diskspacetotal1 = temporary/incomplete folder,
-    // diskspace2/diskspacetotal2 = completed download folder.
     const metrics: DiskSpaceMetrics = {
-      diskspace1: tempStats?.freeGb ?? cached?.metrics.diskspace1 ?? ZERO_PATH_STATS.freeGb,
-      diskspace2: completeStats?.freeGb ?? cached?.metrics.diskspace2 ?? ZERO_PATH_STATS.freeGb,
+      diskspace1: completeStats?.freeGb ?? cached?.metrics.diskspace1 ?? ZERO_PATH_STATS.freeGb,
+      diskspace2: tempStats?.freeGb ?? cached?.metrics.diskspace2 ?? ZERO_PATH_STATS.freeGb,
       diskspacetotal1:
-        tempStats?.totalGb ?? cached?.metrics.diskspacetotal1 ?? ZERO_PATH_STATS.totalGb,
+        completeStats?.totalGb ?? cached?.metrics.diskspacetotal1 ?? ZERO_PATH_STATS.totalGb,
       diskspacetotal2:
-        completeStats?.totalGb ?? cached?.metrics.diskspacetotal2 ?? ZERO_PATH_STATS.totalGb,
+        tempStats?.totalGb ?? cached?.metrics.diskspacetotal2 ?? ZERO_PATH_STATS.totalGb,
     };
     if (completeStats || tempStats) {
       diskSpaceCache.set(cacheKey, { metrics, updatedAt: now() });

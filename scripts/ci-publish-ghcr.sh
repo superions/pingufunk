@@ -1,41 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Zero-rebuild GHCR publisher for verified runner (`superions/pingufunk`) and
-# migrator (`superions/pingufunk-migrator`) images on `main` and SemVer tags (`vX.Y.Z`).
-REF="${GITHUB_REF:-}"
-SEMVER_TAG=""
-MINOR_TAG=""
-if [[ "$REF" == refs/heads/main ]]; then
-  RELEASE_MODE="main"
-elif [[ "$REF" =~ ^refs/tags/(v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$ ]]; then
-  RELEASE_MODE="semver"
-  SEMVER_TAG="${BASH_REMATCH[1]}"
-  MINOR_TAG="v${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
-else
-  echo "Only refs/heads/main or SemVer tags (refs/tags/vX.Y.Z) can be published" >&2
-  exit 1
-fi
-
-PUBLISH_REPO="${PINGUFUNK_PUBLISH_REPO:-superions/pingufunk}"
-case "$PUBLISH_REPO" in
-  superions/pingufunk|superions/pingufunk-migrator) ;;
-  *) echo "Unsupported GHCR repository: ${PUBLISH_REPO}" >&2; exit 1 ;;
-esac
-
+[[ "${GITHUB_REF:-}" == refs/heads/main ]] || { echo 'Only main can be published' >&2; exit 1; }
 [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || { echo 'A full source commit is required' >&2; exit 1; }
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || { echo 'Checkout differs from the tested commit' >&2; exit 1; }
 : "${PUBLIC_GHCR_TOKEN:?A GitHub token with write:packages is required}"
-
-if [[ "$RELEASE_MODE" == "main" ]]; then
-  node scripts/ci-verify-forgejo-main.mjs
-else
-  # Never publish a SemVer tag pointing to an unmerged commit outside main.
-  git merge-base --is-ancestor "$GITHUB_SHA" origin/main 2>/dev/null || {
-    echo "SemVer tag ${SEMVER_TAG} (${GITHUB_SHA}) is not an ancestor of origin/main" >&2
-    exit 1
-  }
-fi
+node scripts/ci-verify-forgejo-main.mjs
 
 local_image="${PINGUFUNK_PUBLISH_LOCAL_IMAGE:-}"
 loaded_tag=""
@@ -73,22 +43,23 @@ fi
 umask 077
 docker_config="$(mktemp -d "${RUNNER_TEMP:?}/pingufunk-ghcr.XXXXXXXX")"
 export DOCKER_CONFIG="$docker_config"
-tagged_refs=()
+sha_ref="ghcr.io/superions/pingufunk:sha-${GITHUB_SHA}"
+main_ref="ghcr.io/superions/pingufunk:main"
+tagged_sha=0
+tagged_main=0
 cleanup() {
   rm -rf -- "$docker_config"
   local images=()
   [[ -z "$loaded_tag" ]] || images+=("$loaded_tag")
-  if [[ "${#tagged_refs[@]}" -gt 0 ]]; then
-    images+=("${tagged_refs[@]}")
-  fi
+  [[ "$tagged_sha" != 1 ]] || images+=("$sha_ref")
+  [[ "$tagged_main" != 1 ]] || images+=("$main_ref")
   for image in "${images[@]}"; do
     if [[ -n "$image" ]] && [[ "$(docker image inspect "$image" --format '{{.Id}}' 2>/dev/null || :)" == "$image_id" ]]; then
-      docker image rm "$image" >/dev/null || true
+      docker image rm "$image"
     fi
   done
 }
 trap cleanup EXIT
-
 # Bound transient registry DNS/network blips during login and layer push.
 login_with_retry() {
   local attempt=1
@@ -119,32 +90,6 @@ push_with_retry() {
   done
 }
 
-publish_immutable_tag() {
-  local tag="$1"
-  local ref="ghcr.io/${PUBLISH_REPO}:${tag}"
-  local status=0
-  local digest=""
-  digest="$(node scripts/ci-ghcr-manifest.mjs "$tag" "$image_id" "$PUBLISH_REPO")" || status=$?
-  if [[ "$status" == 3 ]]; then
-    docker tag "$image_id" "$ref"
-    tagged_refs+=("$ref")
-    push_with_retry "$ref"
-    digest="$(node scripts/ci-ghcr-manifest.mjs "$tag" "$image_id" "$PUBLISH_REPO")"
-  elif [[ "$status" != 0 ]]; then
-    exit "$status"
-  fi
-  printf '%s' "$digest"
-}
-
-publish_rolling_tag() {
-  local tag="$1"
-  local ref="ghcr.io/${PUBLISH_REPO}:${tag}"
-  docker tag "$image_id" "$ref"
-  tagged_refs+=("$ref")
-  push_with_retry "$ref"
-  node scripts/ci-ghcr-manifest.mjs "$tag" "$image_id" "$PUBLISH_REPO"
-}
-
 login_with_retry
 
 if [[ -n "$loaded_tag" ]]; then
@@ -154,27 +99,27 @@ if [[ -n "$loaded_tag" ]]; then
   }
 fi
 
-# Source-SHA tag is always immutable: reuse the same image or fail closed.
-verified_digest="$(publish_immutable_tag "sha-${GITHUB_SHA}")"
+# A source-SHA tag is immutable: reuse the same image or fail closed.
+sha_tag="sha-${GITHUB_SHA}"
+status=0
+node scripts/ci-ghcr-manifest.mjs "$sha_tag" "$image_id" || status=$?
+if [[ "$status" == 3 ]]; then
+  docker tag "$image_id" "$sha_ref"
+  tagged_sha=1
+  push_with_retry "$sha_ref"
+  node scripts/ci-ghcr-manifest.mjs "$sha_tag" "$image_id"
+elif [[ "$status" != 0 ]]; then
+  exit "$status"
+fi
 
-if [[ "$RELEASE_MODE" == "main" ]]; then
-  # Update the floating branch tag only if both source repositories still match.
-  node scripts/ci-verify-forgejo-main.mjs
-  node --input-type=module <<'NODE'
+# Update the floating branch tag only if both source repositories still match.
+node scripts/ci-verify-forgejo-main.mjs
+node --input-type=module <<'NODE'
 const response = await fetch("https://api.github.com/repos/superions/pingufunk/commits/main", { signal: AbortSignal.timeout(15000) });
 if (!response.ok || (await response.json()).sha !== process.env.GITHUB_SHA) throw Error("Public main moved since this run began");
 NODE
-  echo "Verified GHCR manifest (${PUBLISH_REPO}:main):"
-  publish_rolling_tag main
-else
-  # SemVer tags are strictly immutable: refuse to move an already published vX.Y.Z tag.
-  verified_digest="$(publish_immutable_tag "$SEMVER_TAG")"
-  echo "Verified GHCR immutable manifest (${PUBLISH_REPO}:${SEMVER_TAG}): ${verified_digest}"
-  echo "Verified GHCR rolling manifests (${PUBLISH_REPO}:${MINOR_TAG}, :latest):"
-  publish_rolling_tag "$MINOR_TAG"
-  publish_rolling_tag latest
-fi
-
-if [[ -n "${PINGUFUNK_PUBLISH_DIGEST_OUT:-}" ]]; then
-  printf '%s\n' "$verified_digest" > "$PINGUFUNK_PUBLISH_DIGEST_OUT"
-fi
+docker tag "$image_id" "$main_ref"
+tagged_main=1
+push_with_retry "$main_ref"
+echo 'Verified GHCR manifest:'
+node scripts/ci-ghcr-manifest.mjs main "$image_id"

@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyApiKey } from "@/lib/api-key-auth";
-import { CredentialConfigurationError } from "@/lib/credential-settings";
-import { getReleaseSigningKey } from "@/lib/release-signing-key";
 import {
   decodeReleaseFromSearchParams,
   generateFakeNzb,
@@ -10,8 +8,8 @@ import {
 import { newznabErrorResponse } from "@/protocol/newznab";
 
 /**
- * Backward-compatible NZB download endpoint accepting HMAC-signed `?id=` / `?token=`
- * release tokens (unsigned legacy `encodedUrl` query parameters are rejected fail-closed).
+ * Backward-compatible NZB download endpoint supporting both compact `?token=` / `?id=`
+ * and legacy `?encodedUrl=...&encodedTitle=...&encodedExpectations=...` URLs.
  */
 export async function GET(request: NextRequest) {
   const auth = await verifyApiKey(request);
@@ -21,17 +19,7 @@ export async function GET(request: NextRequest) {
       : newznabErrorResponse(100, "Incorrect user credentials", 200);
   }
 
-  let signingKey: Buffer;
-  try {
-    signingKey = await getReleaseSigningKey();
-  } catch (error) {
-    if (error instanceof CredentialConfigurationError) {
-      return newznabErrorResponse(900, "Release token configuration unavailable", 503);
-    }
-    throw error;
-  }
-
-  const decoded = decodeReleaseFromSearchParams(request.nextUrl.searchParams, signingKey);
+  const decoded = decodeReleaseFromSearchParams(request.nextUrl.searchParams);
   if (!decoded.ok) {
     return decoded.reason === "missing"
       ? newznabErrorResponse(200, "Missing parameter", 200)

@@ -1,10 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiResultItem, TvdbData } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { withReleaseSigningKey } from "@/lib/indexer-url";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
-
-const TEST_SIGNING_KEY = Buffer.alloc(32, 0x52);
 import { withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
 
 const mocks = vi.hoisted(() => ({
@@ -66,11 +63,7 @@ vi.mock("@/metadata", () => ({
   resolveSeries: vi.fn(async () => null),
 }));
 
-import {
-  clearTvSearchPageSnapshots,
-  fetchSearchResultsById,
-  fetchSearchResultsByString,
-} from "./tv-search-orchestrator";
+import { clearTvSearchPageSnapshots, fetchSearchResultsById } from "./tv-search-orchestrator";
 import {
   matchSonarrEpisodes,
   matchesNeutralCoordinatePlausibility,
@@ -425,9 +418,7 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
       ...extras,
     ]);
 
-    const xml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsById(tatortShow, ctx, 100, 0, new HttpRequestBudget(32))
-    );
+    const xml = await fetchSearchResultsById(tatortShow, ctx, 100, 0, new HttpRequestBudget(32));
     expect(xml).toContain("Tatort.S1985E04.");
     expect(xml).not.toContain("zdfinfo.mp4");
     expect(xml).not.toContain("2023.mp4");
@@ -457,14 +448,12 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
     ]);
 
     // 1. Verified exact match for S2026E28 -> neutral items skipped completely.
-    const matchedXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsById(
-        tatortShow,
-        { query: null, tvdbId: 83214, season: "2026", episode: "28" },
-        100,
-        0,
-        new HttpRequestBudget(32)
-      )
+    const matchedXml = await fetchSearchResultsById(
+      tatortShow,
+      { query: null, tvdbId: 83214, season: "2026", episode: "28" },
+      100,
+      0,
+      new HttpRequestBudget(32)
     );
     expect(matchedXml).toContain("Tatort.S2026E28.");
     expect(matchedXml).not.toContain("neutral.mp4");
@@ -479,14 +468,12 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
         url_video: "https://cdn.example.invalid/mistitled.mp4",
       }),
     ]);
-    const fallbackXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsById(
-        tatortShow,
-        { query: null, tvdbId: 83214, season: "1985", episode: "4" },
-        100,
-        0,
-        new HttpRequestBudget(32)
-      )
+    const fallbackXml = await fetchSearchResultsById(
+      tatortShow,
+      { query: null, tvdbId: 83214, season: "1985", episode: "4" },
+      100,
+      0,
+      new HttpRequestBudget(32)
     );
     expect(fallbackXml).toContain('total="1"');
     expect(fallbackXml).toContain("mistitled.mp4");
@@ -516,64 +503,16 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
     ]);
 
     const ctx = { query: null, tvdbId: 83214, season: "1985", episode: null };
-    const page0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsById(tatortShow, ctx, 2, 0, new HttpRequestBudget(32))
-    );
+    const page0 = await fetchSearchResultsById(tatortShow, ctx, 2, 0, new HttpRequestBudget(32));
     expect(page0).toContain('offset="0" total="4"');
     const callsAfterPage0 = mocks.queryContent.mock.calls.length;
 
-    const page1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsById(tatortShow, ctx, 2, 2, new HttpRequestBudget(32))
-    );
+    const page1 = await fetchSearchResultsById(tatortShow, ctx, 2, 2, new HttpRequestBudget(32));
     expect(page1).toContain('offset="2" total="4"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(callsAfterPage0);
 
     clearTvSearchPageSnapshots();
-    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsById(tatortShow, ctx, 2, 2, new HttpRequestBudget(32))
-    );
-    expect(mocks.queryContent.mock.calls.length).toBeGreaterThan(callsAfterPage0);
-  });
-
-  it("caches offset > 0 pages for fetchSearchResultsByString and invalidates on clearTvSearchPageSnapshots() (R3.3)", async () => {
-    mocks.queryContent.mockResolvedValue([
-      makeItem({
-        topic: "Kulturzeit",
-        title: "Kulturzeit Beitrag A",
-        duration: 2400,
-        url_video: "https://cdn.example.invalid/k-a.mp4",
-      }),
-      makeItem({
-        topic: "Kulturzeit",
-        title: "Kulturzeit Beitrag B",
-        duration: 2400,
-        url_video: "https://cdn.example.invalid/k-b.mp4",
-      }),
-      makeItem({
-        topic: "Kulturzeit",
-        title: "Kulturzeit Beitrag C",
-        duration: 2400,
-        url_video: "https://cdn.example.invalid/k-c.mp4",
-      }),
-    ]);
-
-    const ctx = { query: "Kulturzeit", tvdbId: null, season: null, episode: null };
-    const page0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsByString(ctx, 2, 0, new HttpRequestBudget(32))
-    );
-    expect(page0).toContain('offset="0" total="3"');
-    const callsAfterPage0 = mocks.queryContent.mock.calls.length;
-
-    const page1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsByString(ctx, 2, 2, new HttpRequestBudget(32))
-    );
-    expect(page1).toContain('offset="2" total="3"');
-    expect(mocks.queryContent).toHaveBeenCalledTimes(callsAfterPage0);
-
-    clearTvSearchPageSnapshots();
-    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsByString(ctx, 2, 2, new HttpRequestBudget(32))
-    );
+    await fetchSearchResultsById(tatortShow, ctx, 2, 2, new HttpRequestBudget(32));
     expect(mocks.queryContent.mock.calls.length).toBeGreaterThan(callsAfterPage0);
   });
 

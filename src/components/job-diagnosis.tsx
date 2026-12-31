@@ -12,12 +12,10 @@ const files = {
   unsafe: "Datei nicht sicher diesem Job zugeordnet",
   unavailable: "Dateizustand nicht verfügbar",
 };
-const states: Record<JobDiagnosis["job"], string> = {
+const states = {
   queued: "eingereiht",
-  paused: "pausiert",
   downloading: "Transfer läuft",
   converting: "Mux läuft",
-  processing: "Verarbeitung läuft",
   completed: "Download abgeschlossen",
   failed: "fehlgeschlagen",
 };
@@ -84,7 +82,7 @@ export function JobDiagnosis({ id }: { id: string }) {
         {loading ? "Prüfe…" : "Diagnose lesen"}
       </Button>
       {error && (
-        <p role="alert" className="text-xs text-status-error">
+        <p role="alert" className="text-xs text-destructive">
           Diagnose nicht bestätigt. Kein alter gesunder Status übernommen.
         </p>
       )}

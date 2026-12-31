@@ -6,7 +6,7 @@ export const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024;
 const TEN_HOURS_MS = 10 * 3600 * 1000;
 const SIX_HOURS_MS = 6 * 3600 * 1000;
 
-export interface SubtitleCue {
+interface SubtitleCue {
   startMs: number;
   endMs: number;
   text: string;
@@ -32,31 +32,17 @@ function formatSrtTimestamp(ms: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")},${String(millis).padStart(3, "0")}`;
 }
 
-/**
- * Parse TTML/WebVTT timestamps and offset expressions including `h`/`m`/`s`/`ms`,
- * frame offsets (`25f` and `HH:MM:SS:ff`), and TTML tick offsets (`10000000t` with `ttp:tickRate`).
- */
-export function parseSubtitleTimestampMs(
-  raw: string | undefined,
-  frameRate = 25,
-  tickRate = 1
-): number | null {
+function parseClockOrOffsetMs(raw: string | undefined, frameRate = 25): number | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
-  // Offset time: `12.5s`, `1500ms`, `2m`, `1h`, `25f` (frames), or `10000000t` (TTML ticks)
-  const offset = /^(\d+(?:\.\d+)?)(h|m|s|ms|f|t)$/i.exec(trimmed);
+  // Offset time: e.g. `12.5s`, `1500ms`, `2m`, `1h`
+  const offset = /^(\d+(?:\.\d+)?)(h|m|s|ms)$/i.exec(trimmed);
   if (offset) {
     const val = Number(offset[1]);
     if (!Number.isFinite(val)) return null;
     const unit = offset[2].toLowerCase();
-    if (unit === "f") {
-      return Math.round((val / Math.max(1, frameRate)) * 1000);
-    }
-    if (unit === "t") {
-      return Math.round((val / Math.max(1, tickRate)) * 1000);
-    }
     const mult = unit === "h" ? 3_600_000 : unit === "m" ? 60_000 : unit === "s" ? 1_000 : 1;
     return Math.round(val * mult);
   }
@@ -88,8 +74,7 @@ function normalizeCueText(raw: string): string {
     .trim();
 }
 
-/** Render normalized subtitle cues into UTF-8 SRT, shifting EBU-TT-D 10-hour broadcast offsets to 0. */
-export function renderSrtCues(cues: SubtitleCue[]): string {
+function renderSrt(cues: SubtitleCue[]): string {
   const valid = cues
     .map((cue) => ({ ...cue, text: normalizeCueText(cue.text) }))
     .filter((cue) => cue.text.length > 0 && cue.endMs > cue.startMs);
@@ -113,31 +98,14 @@ export function renderSrtCues(cues: SubtitleCue[]): string {
   );
 }
 
-/**
- * Strip only genuine WebVTT cue markup tags (`<c.*>`, `<v ...>`, `<b>`, `<u>`, `<ruby>`, `<rt>`,
- * `<lang ...>`, timestamp tags `<00:01:02.000>`), preserving valid SRT `<i>`/`</i>` italics and
- * never corrupting literal `< ... >` comparisons in dialogue text.
- */
-const WEBVTT_NON_ITALIC_TAG =
-  /<\/?(?:c(?:\.[^>\s]+)?|v(?:\s[^>]*)?|b|u|ruby|rt|lang(?:\s[^>]*)?|\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3})>/gi;
-
-function sanitizeWebVttCueLine(rawLine: string): string {
-  const stripped = rawLine
-    .replace(WEBVTT_NON_ITALIC_TAG, "")
-    .replace(/<i(?:\.[^>\s]+)?>/gi, "<i>")
-    .replace(/<\/i>/gi, "</i>");
-  return decodeXmlEntities(stripped);
-}
-
-/** Parse WebVTT (or SRT-compatible timing blocks) into timestamped cues. */
-export function parseWebVttCues(text: string): SubtitleCue[] {
+function parseWebVtt(text: string): SubtitleCue[] {
   const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
   const cues: SubtitleCue[] = [];
   let i = 0;
 
   while (i < lines.length) {
     const line = lines[i].trim();
-    if (!line || line.startsWith("WEBVTT") || line.startsWith("X-TIMESTAMP-MAP")) {
+    if (!line || line.startsWith("WEBVTT")) {
       i++;
       continue;
     }
@@ -160,15 +128,17 @@ export function parseWebVttCues(text: string): SubtitleCue[] {
     }
 
     const parts = timingLine.split("-->");
-    const startMs = parseSubtitleTimestampMs(parts[0]?.trim());
+    const startMs = parseClockOrOffsetMs(parts[0]?.trim());
     // Strip trailing cue settings (`align:middle line:85%`).
     const endToken = parts[1]?.trim().split(/\s+/)[0];
-    const endMs = parseSubtitleTimestampMs(endToken);
+    const endMs = parseClockOrOffsetMs(endToken);
     i++;
 
     const payloadLines: string[] = [];
     while (i < lines.length && lines[i].trim() !== "") {
-      payloadLines.push(sanitizeWebVttCueLine(lines[i]));
+      // Remove WebVTT inline cue tags (`<c.yellow>`, `<i>`, `<v Speaker>`, `<00:01:02.000>`).
+      const cleaned = decodeXmlEntities(lines[i].replace(/<[^>]+>/g, ""));
+      payloadLines.push(cleaned);
       i++;
     }
 
@@ -215,41 +185,23 @@ function parseTtmlXml(text: string): SubtitleCue[] {
   const parsed = ttmlParser.parse(text) as OrderedXmlNode[];
   const cues: SubtitleCue[] = [];
   let frameRate = 25;
-  let tickRate = 1;
 
-  const visit = (nodes: unknown, parentBeginMs: number, parentEndMs: number | null): void => {
+  const visit = (nodes: unknown): void => {
     if (!Array.isArray(nodes)) return;
     for (const node of nodes as OrderedXmlNode[]) {
       const attrs = (node[":@"] ?? {}) as Record<string, string>;
-      if ("tt" in node) {
-        if (attrs["@_frameRate"]) {
-          const parsedRate = Number(attrs["@_frameRate"]);
-          if (Number.isFinite(parsedRate) && parsedRate > 0 && parsedRate <= 120) {
-            frameRate = parsedRate;
-          }
-        }
-        if (attrs["@_tickRate"]) {
-          const parsedTick = Number(attrs["@_tickRate"]);
-          if (Number.isFinite(parsedTick) && parsedTick > 0 && parsedTick <= 1_000_000_000) {
-            tickRate = parsedTick;
-          }
+      if ("tt" in node && attrs["@_frameRate"]) {
+        const parsedRate = Number(attrs["@_frameRate"]);
+        if (Number.isFinite(parsedRate) && parsedRate > 0 && parsedRate <= 120) {
+          frameRate = parsedRate;
         }
       }
       if ("p" in node) {
-        const localBegin = parseSubtitleTimestampMs(attrs["@_begin"], frameRate, tickRate);
-        const startMs = localBegin !== null ? parentBeginMs + localBegin : null;
-        let endMs: number | null = null;
-        const localEnd = parseSubtitleTimestampMs(attrs["@_end"], frameRate, tickRate);
-        if (localEnd !== null) {
-          endMs = parentBeginMs + localEnd;
-        } else if (startMs !== null && attrs["@_dur"]) {
-          const durMs = parseSubtitleTimestampMs(attrs["@_dur"], frameRate, tickRate);
+        const startMs = parseClockOrOffsetMs(attrs["@_begin"], frameRate);
+        let endMs = parseClockOrOffsetMs(attrs["@_end"], frameRate);
+        if (endMs === null && startMs !== null && attrs["@_dur"]) {
+          const durMs = parseClockOrOffsetMs(attrs["@_dur"], frameRate);
           if (durMs !== null && durMs > 0) endMs = startMs + durMs;
-        } else if (startMs !== null && parentEndMs !== null) {
-          endMs = parentEndMs;
-        }
-        if (endMs !== null && parentEndMs !== null) {
-          endMs = Math.min(endMs, parentEndMs);
         }
         const cueText = collectInlineTtmlText(node.p);
         if (startMs !== null && endMs !== null && endMs > startMs && cueText.trim()) {
@@ -257,35 +209,14 @@ function parseTtmlXml(text: string): SubtitleCue[] {
         }
         continue;
       }
-
-      let nextBeginMs = parentBeginMs;
-      let nextEndMs = parentEndMs;
-      if ("body" in node || "div" in node) {
-        const containerBegin = parseSubtitleTimestampMs(attrs["@_begin"], frameRate, tickRate);
-        if (containerBegin !== null) {
-          nextBeginMs = parentBeginMs + containerBegin;
-        }
-        const containerEnd = parseSubtitleTimestampMs(attrs["@_end"], frameRate, tickRate);
-        if (containerEnd !== null) {
-          const absEnd = parentBeginMs + containerEnd;
-          nextEndMs = nextEndMs !== null ? Math.min(nextEndMs, absEnd) : absEnd;
-        } else if (attrs["@_dur"]) {
-          const containerDur = parseSubtitleTimestampMs(attrs["@_dur"], frameRate, tickRate);
-          if (containerDur !== null && containerDur > 0) {
-            const absEnd = nextBeginMs + containerDur;
-            nextEndMs = nextEndMs !== null ? Math.min(nextEndMs, absEnd) : absEnd;
-          }
-        }
-      }
-
       for (const [key, val] of Object.entries(node)) {
         if (key === ":@" || key === "#text") continue;
-        if (Array.isArray(val)) visit(val, nextBeginMs, nextEndMs);
+        if (Array.isArray(val)) visit(val);
       }
     }
   };
 
-  visit(parsed, 0, null);
+  visit(parsed);
   return cues;
 }
 
@@ -307,11 +238,11 @@ export function convertSubtitleToSrt(
   const trimmed = decoded.trimStart();
 
   if (formatHint === "vtt" || trimmed.startsWith("WEBVTT")) {
-    return renderSrtCues(parseWebVttCues(decoded));
+    return renderSrt(parseWebVtt(decoded));
   }
   if (formatHint === "ttml" || formatHint === "xml" || trimmed.startsWith("<")) {
-    return renderSrtCues(parseTtmlXml(decoded));
+    return renderSrt(parseTtmlXml(decoded));
   }
   // Treat plain numbered cue blocks as SRT/VTT-compatible timing blocks.
-  return renderSrtCues(parseWebVttCues(decoded));
+  return renderSrt(parseWebVtt(decoded));
 }

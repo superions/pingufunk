@@ -5,7 +5,6 @@ import { getStreamHeight } from "@/lib/stream-url";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import type { ApiResultItem } from "@/types";
 import { getStoredEnrichment } from "../enrichment-store";
-import { isUnavailableEnrichmentStatus } from "../fsk-window";
 import {
   DEFAULT_HTTP_ENRICHMENT_PROFILE,
   type ResolvedStream,
@@ -137,7 +136,6 @@ export const zdfSource: SourceModule = {
     }
 
     if (doc && (doc.geoblocked || doc.fskBlocked || doc.drmProtected || doc.expired)) {
-      const isFskOnly = doc.fskBlocked && !doc.geoblocked && !doc.drmProtected && !doc.expired;
       recordDecision("availability", "rights_expired", "unavailable");
       return {
         sourceModule: "zdf",
@@ -148,7 +146,7 @@ export const zdfSource: SourceModule = {
         clearSpeech: false,
         availableUntil: doc.availableUntil,
         sourceAvailability: doc.availability,
-        status: isFskOnly ? "fsk_time_gated" : "unavailable",
+        status: "unavailable",
       };
     }
 
@@ -178,7 +176,7 @@ export const zdfSource: SourceModule = {
 
     if (doc || hlsFacts) {
       const primaryUrl = docMatch?.matchedUrl ?? urls[0] ?? docRendition?.url ?? hlsUrl ?? "";
-      const { width, height, audioLanguage, mediaCodecs } = await reconcileZdfMp4Probe({
+      const { width, height, audioLanguage } = await reconcileZdfMp4Probe({
         url: primaryUrl,
         width: docRendition?.width ?? hlsFacts?.width ?? null,
         height: docRendition?.height ?? hlsFacts?.height ?? null,
@@ -224,9 +222,6 @@ export const zdfSource: SourceModule = {
         width,
         height,
         bandwidthBps: docRendition?.bandwidthBps ?? hlsFacts?.bandwidthBps ?? null,
-        ...((mediaCodecs ?? hlsFacts?.mediaCodecs)
-          ? { mediaCodecs: mediaCodecs ?? hlsFacts?.mediaCodecs }
-          : {}),
         subtitleTracks: mergedSubtitles,
         subtitleLanguages,
         audioTracks,
@@ -248,13 +243,7 @@ export const zdfSource: SourceModule = {
     if (!normalizedWebsite) {
       const facts = await zdfSource.enrich(item, ctx);
       if (!facts) return null;
-      if (isUnavailableEnrichmentStatus(facts.status)) {
-        ctx.onUnavailableReason?.(
-          facts.status === "fsk_time_gated" ? "fsk_time_gated" : "unavailable"
-        );
-        return [];
-      }
-      return [applyFactsToItem(item, facts)];
+      return facts.status === "unavailable" ? [] : [applyFactsToItem(item, facts)];
     }
 
     const budget =
@@ -270,9 +259,7 @@ export const zdfSource: SourceModule = {
     }
 
     if (doc && (doc.geoblocked || doc.fskBlocked || doc.drmProtected || doc.expired)) {
-      const isFskOnly = doc.fskBlocked && !doc.geoblocked && !doc.drmProtected && !doc.expired;
       recordDecision("availability", "rights_expired", "unavailable");
-      ctx.onUnavailableReason?.(isFskOnly ? "fsk_time_gated" : "unavailable");
       return [];
     }
 
@@ -286,92 +273,81 @@ export const zdfSource: SourceModule = {
     const effectiveAvailability = buildEffectiveZdfAvailability(doc, slotUrls);
     const ovAudioTrack = doc ? extractZdfOriginalAudioTrack(doc.renditions) : null;
 
-    // Resolve all active slots concurrently within the bounded 8s budget while preserving
-    // deterministic HD -> SD -> low output order.
-    const slotResults = await Promise.all(
-      activeSlots.map(async (slot) => {
-        const url = item[slot];
-        const match = doc ? matchRenditionByUrl(doc.renditions, url) : { status: "none" as const };
-        if (match.status === "conflict") return null;
-
-        const matched = match.status === "matched" ? match.rendition : null;
-        const exactUrl = match.status === "matched" && match.exactUrl;
-
-        const hasProbeTime = budget.deadlineAt - Date.now() >= ZDF_MIN_PROBE_REMAINING_MS;
-        const { width, height, audioLanguage, mediaCodecs } = hasProbeTime
-          ? await reconcileZdfMp4Probe({
-              url,
-              width: matched?.width ?? null,
-              height: matched?.height ?? null,
-              audioLanguage: matched?.audioLanguage ?? null,
-              isStemMatch: matched !== null && !exactUrl,
-              budget,
-              signal: ctx.signal,
-              minRemainingAttempts: 2,
-            })
-          : {
-              width: matched?.width ?? null,
-              height: matched?.height ?? null,
-              audioLanguage: matched?.audioLanguage ?? null,
-              mediaCodecs: undefined,
-            };
-
-        const originalVersion = matched?.originalVersion ?? item.originalVersion ?? false;
-        const audioDescription = matched?.audioDescription ?? item.audioDescription ?? false;
-        const signLanguage = matched?.signLanguage ?? item.signLanguage ?? false;
-        const clearSpeech = matched?.clearSpeech ?? item.clearSpeech ?? false;
-
-        const verified = Boolean(
-          matched || audioLanguage !== null || (width !== null && height !== null)
-        );
-        const audioEvidence = buildZdfAudioEvidence(
-          audioLanguage,
-          audioDescription,
-          signLanguage,
-          url,
-          canonicalId
-        );
-        const audioTracks = mergeZdfAudioTracks(
-          isZdfHlsUrl(url) ? doc?.audioTracks : undefined,
-          ovAudioTrack,
-          url,
-          {
-            verified: matched !== null,
-            audioLanguage,
-            originalVersion,
-            audioDescription,
-            signLanguage,
-            clearSpeech,
-          }
-        );
-        return {
-          verified,
-          slotItem: buildZdfSlotItem(item, slot, url, {
-            audioLanguage,
-            originalVersion,
-            audioDescription,
-            signLanguage,
-            clearSpeech,
-            width,
-            height,
-            bandwidthBps: matched?.bandwidthBps ?? null,
-            ...(mediaCodecs ? { mediaCodecs } : {}),
-            subtitleTracks,
-            subtitleLanguages,
-            audioTracks,
-            effectiveAvailability,
-            audioEvidence,
-          }),
-        };
-      })
-    );
-
     const output: ApiResultItem[] = [];
     let anySlotVerified = false;
-    for (const entry of slotResults) {
-      if (!entry) continue;
-      if (entry.verified) anySlotVerified = true;
-      output.push(entry.slotItem);
+    // Process in HD -> SD -> low order so the highest-quality rendition always gets probe budget first.
+    for (const slot of activeSlots) {
+      const url = item[slot];
+      const match = doc ? matchRenditionByUrl(doc.renditions, url) : { status: "none" as const };
+      if (match.status === "conflict") continue;
+
+      const matched = match.status === "matched" ? match.rendition : null;
+      const exactUrl = match.status === "matched" && match.exactUrl;
+
+      const hasProbeTime = budget.deadlineAt - Date.now() >= ZDF_MIN_PROBE_REMAINING_MS;
+      const { width, height, audioLanguage } = hasProbeTime
+        ? await reconcileZdfMp4Probe({
+            url,
+            width: matched?.width ?? null,
+            height: matched?.height ?? null,
+            audioLanguage: matched?.audioLanguage ?? null,
+            isStemMatch: matched !== null && !exactUrl,
+            budget,
+            signal: ctx.signal,
+            minRemainingAttempts: 2,
+          })
+        : {
+            width: matched?.width ?? null,
+            height: matched?.height ?? null,
+            audioLanguage: matched?.audioLanguage ?? null,
+          };
+
+      const originalVersion = matched?.originalVersion ?? item.originalVersion ?? false;
+      const audioDescription = matched?.audioDescription ?? item.audioDescription ?? false;
+      const signLanguage = matched?.signLanguage ?? item.signLanguage ?? false;
+      const clearSpeech = matched?.clearSpeech ?? item.clearSpeech ?? false;
+
+      if (matched || audioLanguage !== null || (width !== null && height !== null)) {
+        anySlotVerified = true;
+      }
+
+      const audioEvidence = buildZdfAudioEvidence(
+        audioLanguage,
+        audioDescription,
+        signLanguage,
+        url,
+        canonicalId
+      );
+      const audioTracks = mergeZdfAudioTracks(
+        isZdfHlsUrl(url) ? doc?.audioTracks : undefined,
+        ovAudioTrack,
+        url,
+        {
+          verified: matched !== null,
+          audioLanguage,
+          originalVersion,
+          audioDescription,
+          signLanguage,
+          clearSpeech,
+        }
+      );
+      output.push(
+        buildZdfSlotItem(item, slot, url, {
+          audioLanguage,
+          originalVersion,
+          audioDescription,
+          signLanguage,
+          clearSpeech,
+          width,
+          height,
+          bandwidthBps: matched?.bandwidthBps ?? null,
+          subtitleTracks,
+          subtitleLanguages,
+          audioTracks,
+          effectiveAvailability,
+          audioEvidence,
+        })
+      );
     }
 
     if (!anySlotVerified && !doc?.availableUntil) {

@@ -63,7 +63,6 @@ export const youtubeSource: SourceModule = {
               subtitleTracks: resolved.subtitleTracks,
             }
           : {}),
-        ...(resolved.audioTracks?.length ? { audioTracks: resolved.audioTracks } : {}),
         originalVersion: resolved.originalVersion,
         audioDescription: false,
         signLanguage: false,

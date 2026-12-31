@@ -1,10 +1,7 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { assertPublicHostnameResolves } from "@/lib/ip-safety";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
-import {
-  parseHlsCodecsToSourceMediaCodecs,
-  parseHlsMasterManifest,
-  type HlsMediaTrack,
-} from "@/lib/hls-manifest";
+import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { getStreamHeight } from "@/lib/stream-url";
 import {
@@ -66,7 +63,6 @@ export function inspectZdfHlsManifest(
     kind: entry.kind,
     ...(entry.track.name ? { label: entry.track.name } : {}),
     ...(entry.track.uri ? { url: entry.track.uri } : {}),
-    ...(entry.track.channels ? { channels: entry.track.channels } : {}),
   }));
 
   // Select primary audio track: German Standard > German Clear Speech; NEVER AD or DGS.
@@ -151,10 +147,6 @@ export function inspectZdfHlsManifest(
 
   const bestVariant = eligibleVariants[0] ?? manifest.variants[0];
   if (!bestVariant) return null;
-  const mediaCodecs = parseHlsCodecsToSourceMediaCodecs(
-    bestVariant.codecs,
-    chosenAudio?.track.channels
-  );
 
   return {
     videoUrl: bestVariant.uri,
@@ -178,7 +170,6 @@ export function inspectZdfHlsManifest(
       : {}),
     subtitleTracks,
     audioTracks,
-    ...(mediaCodecs ? { mediaCodecs } : {}),
   };
 }
 
@@ -192,6 +183,7 @@ export async function resolveZdfHls(
   const hashHeight = getStreamHeight(masterUrl);
   const cleanUrl = hashHeight !== undefined ? masterUrl.split("#")[0] : masterUrl;
   if (!isZdfHlsUrl(cleanUrl)) return null;
+  await assertPublicHostnameResolves(cleanUrl);
   const response = await fetchWithRetry(
     cleanUrl,
     { signal, redirect: "error" },

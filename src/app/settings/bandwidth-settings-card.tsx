@@ -4,8 +4,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Gauge, Loader2, Save } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { useWritesEnabled } from "@/contexts/live-events-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 
 interface BandwidthSettingsCardProps {
@@ -28,14 +26,12 @@ function formatRatePreview(rawKbps: string): string {
 }
 
 export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
-  const writesEnabled = useWritesEnabled();
-  const { getFieldValue, setFieldValue, handleSave, hasUnsavedChanges, isSaving } = form;
+  const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const globalLimitError = form.formError(["download.speedLimitKbps"]);
   const startTimeError = form.formError(["download.schedule.startTime"]);
   const endTimeError = form.formError(["download.schedule.endTime"]);
   const scheduleLimitError = form.formError(["download.schedule.speedLimitKbps"]);
   const hasError = globalLimitError || startTimeError || endTimeError || scheduleLimitError;
-  const dirty = hasUnsavedChanges(BANDWIDTH_KEYS);
 
   const scheduleEnabled = getFieldValue("download.schedule.enabled") === "true";
   const globalLimitVal = getFieldValue("download.speedLimitKbps");
@@ -43,28 +39,15 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
 
   return (
     <Card>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
-        <div>
-          <CardTitle as="h2" className="flex items-center gap-2">
-            <Gauge className="w-5 h-5" />
-            Bandbreiten-Steuerung
-          </CardTitle>
-          <CardDescription>
-            Globales Download-Limit über MP4, HLS und YouTube sowie optionales Zeitfenster (z. B.
-            tagsüber gedrosselt, nachts volle Geschwindigkeit).
-          </CardDescription>
-        </div>
-        <div className="flex items-center gap-1.5">
-          {!scheduleEnabled && <Badge variant="outline">Zeitplan aus</Badge>}
-          {dirty && (
-            <Badge
-              variant="outline"
-              className="border-status-warning-border bg-status-warning-surface text-status-warning"
-            >
-              Ungespeichert
-            </Badge>
-          )}
-        </div>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Gauge className="w-5 h-5" />
+          Bandbreiten-Steuerung
+        </CardTitle>
+        <CardDescription>
+          Globales Download-Limit über MP4, HLS und YouTube sowie optionales Zeitfenster (z. B.
+          tagsüber gedrosselt, nachts volle Geschwindigkeit).
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div>
@@ -123,11 +106,7 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
           />
         </label>
 
-        <div
-          className={`grid grid-cols-1 md:grid-cols-3 gap-4 transition-opacity ${
-            scheduleEnabled ? "" : "opacity-55"
-          }`}
-        >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <label htmlFor="download-schedule-start" className="text-sm font-medium block">
               Startzeit (HH:MM)
@@ -137,14 +116,13 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
               type="text"
               maxLength={5}
               placeholder="07:00"
-              disabled={!scheduleEnabled}
               value={getFieldValue("download.schedule.startTime")}
               onChange={(event) => setFieldValue("download.schedule.startTime", event.target.value)}
               aria-invalid={startTimeError}
-              className="mt-1 tabular-nums"
+              className="mt-1"
             />
             {startTimeError && (
-              <p role="alert" className="text-xs text-status-error mt-1">
+              <p role="alert" className="text-xs text-destructive mt-1">
                 Format: HH:MM (00:00–23:59)
               </p>
             )}
@@ -159,14 +137,13 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
               type="text"
               maxLength={5}
               placeholder="23:00"
-              disabled={!scheduleEnabled}
               value={getFieldValue("download.schedule.endTime")}
               onChange={(event) => setFieldValue("download.schedule.endTime", event.target.value)}
               aria-invalid={endTimeError}
-              className="mt-1 tabular-nums"
+              className="mt-1"
             />
             {endTimeError && (
-              <p role="alert" className="text-xs text-status-error mt-1">
+              <p role="alert" className="text-xs text-destructive mt-1">
                 Format: HH:MM (00:00–23:59)
               </p>
             )}
@@ -185,19 +162,18 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
               min={0}
               max={1000000}
               step={64}
-              disabled={!scheduleEnabled}
               value={scheduleLimitVal}
               onChange={(event) =>
                 setFieldValue("download.schedule.speedLimitKbps", event.target.value)
               }
               aria-invalid={scheduleLimitError}
-              className="mt-1 tabular-nums"
+              className="mt-1"
             />
             <p className="text-xs text-muted-foreground mt-1">
               {formatRatePreview(scheduleLimitVal)}
             </p>
             {scheduleLimitError && (
-              <p role="alert" className="text-xs text-status-error mt-1">
+              <p role="alert" className="text-xs text-destructive mt-1">
                 0–1.000.000 KB/s
               </p>
             )}
@@ -206,10 +182,9 @@ export function BandwidthSettingsCard({ form }: BandwidthSettingsCardProps) {
 
         <Button
           onClick={() => void handleSave([...BANDWIDTH_KEYS])}
-          disabled={hasError || !writesEnabled}
-          aria-disabled={isSaving || hasError || !writesEnabled}
+          disabled={hasError}
+          aria-disabled={isSaving || hasError}
           aria-busy={isSaving}
-          title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
         >
           {isSaving ? (
             <Loader2 className="w-4 h-4 mr-2 animate-spin" />

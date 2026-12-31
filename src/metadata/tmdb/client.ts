@@ -19,11 +19,6 @@ export function getTmdbApiUrl(endpoint: string): string {
   return `${TMDB_API_URL}${endpoint}`;
 }
 
-export interface TmdbAlternativeTitle {
-  iso_3166_1: string;
-  title: string;
-}
-
 export interface TmdbMovieDetails {
   id: number;
   imdb_id: string | null;
@@ -31,10 +26,6 @@ export interface TmdbMovieDetails {
   original_title: string;
   runtime: number | null;
   release_date: string | null;
-  alternative_titles?: {
-    titles?: TmdbAlternativeTitle[];
-    results?: TmdbAlternativeTitle[];
-  };
 }
 
 export interface TmdbMultiSearchResult {
@@ -42,16 +33,7 @@ export interface TmdbMultiSearchResult {
   tmdbId: number | null;
 }
 
-export type TmdbMultiSearchOutcome =
-  | { status: "hit"; mediaType: "movie" | "tv"; tmdbId: number }
-  | { status: "miss" | "unconfigured" | "error"; mediaType: "unknown"; tmdbId: null };
-
 export class ProgrammeIdentityConflictError extends Error {}
-
-const alternativeTitleSchema = z.object({
-  iso_3166_1: z.string().max(16),
-  title: z.string().max(500),
-});
 
 export function parseTmdbMovieDetails(payload: unknown): TmdbMovieDetails {
   const parsed = z
@@ -68,12 +50,6 @@ export function parseTmdbMovieDetails(payload: unknown): TmdbMovieDetails {
         .string()
         .regex(/^(?:\d{4}-\d{2}-\d{2})?$/)
         .nullable(),
-      alternative_titles: z
-        .object({
-          titles: z.array(alternativeTitleSchema).max(500).optional(),
-          results: z.array(alternativeTitleSchema).max(500).optional(),
-        })
-        .optional(),
     })
     .safeParse(payload);
   if (!parsed.success) throw new ProviderResponseError();

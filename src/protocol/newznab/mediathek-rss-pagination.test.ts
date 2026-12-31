@@ -4,14 +4,12 @@ import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 
 const mocks = vi.hoisted(() => ({
   queryContent: vi.fn(),
-  queryTvSearchCandidates: vi.fn(),
   getSonarrRssMatches: vi.fn(),
   applyRulesetFilters: vi.fn(),
   ensureRulesetsLoaded: vi.fn(),
   resolveArteCatalogueCandidates: vi.fn(),
   listArrMovieSnapshots: vi.fn(),
   getRadarrMonitoredMovies: vi.fn(),
-  arrMovieToTmdbData: vi.fn((movie: Record<string, unknown>) => movie),
 }));
 
 vi.mock("@/orchestration/content-search", () => ({
@@ -24,10 +22,9 @@ vi.mock("@/orchestration/sonarr-rss", () => ({
 }));
 vi.mock("@/matching/rulesets", () => ({
   ensureRulesetsLoaded: mocks.ensureRulesetsLoaded,
-  getRulesetContext: () => "rss-pagination-test",
 }));
 vi.mock("@/orchestration/tv-search-candidates", () => ({
-  queryTvSearchCandidates: mocks.queryTvSearchCandidates,
+  queryTvSearchCandidates: vi.fn(),
   resolveArteCatalogueCandidates: mocks.resolveArteCatalogueCandidates,
 }));
 vi.mock("@/matching/pipeline", async (importOriginal) => {
@@ -40,7 +37,7 @@ vi.mock("@/matching/pipeline", async (importOriginal) => {
 vi.mock("@/inventory/store", () => ({
   listArrMovieSnapshots: mocks.listArrMovieSnapshots,
   listArrSeriesSnapshots: vi.fn(async () => []),
-  arrMovieToTmdbData: mocks.arrMovieToTmdbData,
+  arrMovieToTmdbData: vi.fn(),
 }));
 vi.mock("@/inventory/radarr-provider", () => ({
   getRadarrMonitoredMovies: mocks.getRadarrMonitoredMovies,
@@ -68,17 +65,11 @@ vi.mock("./mediathek-release", async (importOriginal) => {
 });
 
 import {
-  clearMovieSearchPageSnapshots,
   clearRssPageSnapshots,
-  fetchMixedSearchByQuery,
   fetchMixedSearchForRssSync,
-  fetchMovieSearchByQuery,
-  fetchMovieSearchResults,
   fetchSearchResultsForRssSync,
 } from "./mediathek";
-import { withIndexerApiKey, withIndexerUrl, withReleaseSigningKey } from "@/lib/indexer-url";
-
-const TEST_SIGNING_KEY = Buffer.alloc(32, 0x51);
+import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 
 function makeEpisode(num: number): MatchedEpisodeInfo {
   const item: ApiResultItem = {
@@ -114,11 +105,9 @@ describe("A5.6 RSS snapshot pagination", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     clearRssPageSnapshots();
-    clearMovieSearchPageSnapshots();
     mocks.ensureRulesetsLoaded.mockResolvedValue(undefined);
     mocks.getSonarrRssMatches.mockResolvedValue([makeEpisode(1), makeEpisode(2), makeEpisode(3)]);
     mocks.queryContent.mockResolvedValue([]);
-    mocks.queryTvSearchCandidates.mockResolvedValue([]);
     mocks.resolveArteCatalogueCandidates.mockImplementation(async (rows: ApiResultItem[]) => rows);
     mocks.applyRulesetFilters.mockResolvedValue({ matchedEpisodes: [], unmatchedItems: [] });
     mocks.listArrMovieSnapshots.mockResolvedValue([]);
@@ -126,38 +115,28 @@ describe("A5.6 RSS snapshot pagination", () => {
   });
 
   it("serves offset > 0 pages from the 60s snapshot without recomputing providers and invalidates on clearRssPageSnapshots()", async () => {
-    const page1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsForRssSync(2, 0)
-    );
+    const page1 = await fetchSearchResultsForRssSync(2, 0);
     expect(page1).toContain('offset="0" total="3"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(1);
 
     // Page 2 (`offset=2`) must reuse the snapshot with ZERO additional provider queries
-    const page2 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsForRssSync(2, 2)
-    );
+    const page2 = await fetchSearchResultsForRssSync(2, 2);
     expect(page2).toContain('offset="2" total="3"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(1);
 
     // After explicit invalidation (settings/catalogue/inventory sync), next page recomputes cleanly
     clearRssPageSnapshots();
-    const page2AfterClear = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsForRssSync(2, 2)
-    );
+    const page2AfterClear = await fetchSearchResultsForRssSync(2, 2);
     expect(page2AfterClear).toContain('offset="2" total="3"');
     expect(mocks.queryContent).toHaveBeenCalledTimes(2);
   });
 
   it("caches mixed Movie+TV RSS snapshots across offset > 0 pages", async () => {
-    const first = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMixedSearchForRssSync(2, 0, ["2000", "5000"])
-    );
+    const first = await fetchMixedSearchForRssSync(2, 0, ["2000", "5000"]);
     expect(first).toContain('offset="0" total="3"');
     const callsAfterFirst = mocks.queryContent.mock.calls.length;
 
-    const second = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMixedSearchForRssSync(2, 2, ["2000", "5000"])
-    );
+    const second = await fetchMixedSearchForRssSync(2, 2, ["2000", "5000"]);
     expect(second).toContain('offset="2" total="3"');
     expect(mocks.queryContent.mock.calls.length).toBe(callsAfterFirst);
   });
@@ -168,19 +147,15 @@ describe("A5.6 RSS snapshot pagination", () => {
     process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
     try {
       // Request 1 (offset=0, query apikey) populates snapshot and emits &apikey= on subpath origin
-      const page1QueryAuth = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-        withIndexerUrl("http://localhost/api/newznab", () =>
-          withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 0))
-        )
+      const page1QueryAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
+        withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 0))
       );
       expect(page1QueryAuth).toContain("https://media.example.invalid/pingufunk/api/newznab?t=get");
       expect(page1QueryAuth).toContain(`apikey=${secret}`);
 
       // Request 2 (offset=2, X-Api-Key header -> undefined query key) hits snapshot and emits NO apikey
-      const page2HeaderAuth = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-        withIndexerUrl("http://localhost/api/newznab", () =>
-          withIndexerApiKey(undefined, () => fetchSearchResultsForRssSync(2, 2))
-        )
+      const page2HeaderAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
+        withIndexerApiKey(undefined, () => fetchSearchResultsForRssSync(2, 2))
       );
       expect(page2HeaderAuth).toContain(
         "https://media.example.invalid/pingufunk/api/newznab?t=get"
@@ -190,10 +165,8 @@ describe("A5.6 RSS snapshot pagination", () => {
       expect(mocks.queryContent).toHaveBeenCalledTimes(1);
 
       // Request 3 (offset=2, query apikey) hits same snapshot and emits &apikey= again
-      const page2QueryAuth = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-        withIndexerUrl("http://localhost/api/newznab", () =>
-          withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 2))
-        )
+      const page2QueryAuth = await withIndexerUrl("http://localhost/api/newznab", () =>
+        withIndexerApiKey(secret, () => fetchSearchResultsForRssSync(2, 2))
       );
       expect(page2QueryAuth).toContain(`apikey=${secret}`);
       expect(mocks.queryContent).toHaveBeenCalledTimes(1);
@@ -236,9 +209,7 @@ describe("A5.6 RSS snapshot pagination", () => {
       return [makeEpisode(1)];
     });
 
-    const xml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsForRssSync(10, 0)
-    );
+    const xml = await fetchSearchResultsForRssSync(10, 0);
     expect(xml).toContain('total="1"');
     expect(callOrder).toEqual(["catalogue", "sonarr"]);
     expect(observedWindowArg).toEqual([catalogueRow]);
@@ -253,9 +224,7 @@ describe("A5.6 RSS snapshot pagination", () => {
       unmatchedItems: [],
     });
     mocks.getSonarrRssMatches.mockRejectedValue(new Error("Sonarr RSS budget exhausted"));
-    const fallbackXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsForRssSync(10, 0)
-    );
+    const fallbackXml = await fetchSearchResultsForRssSync(10, 0);
     expect(fallbackXml).toContain('total="1"');
     expect(fallbackXml).toContain("Folge.2");
 
@@ -274,9 +243,7 @@ describe("A5.6 RSS snapshot pagination", () => {
         tightBudgetMs = sonarrBudget ? sonarrBudget.deadlineAt - Date.now() : -1;
         return [makeEpisode(3)];
       });
-      const tightXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-        fetchSearchResultsForRssSync(10, 0)
-      );
+      const tightXml = await fetchSearchResultsForRssSync(10, 0);
       expect(tightXml).toContain('total="1"');
       expect(tightXml).toContain("Folge.3");
       expect(tightBudgetMs).toBeGreaterThanOrEqual(0);
@@ -284,141 +251,5 @@ describe("A5.6 RSS snapshot pagination", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("sorts RSS items by contentDates.broadcastAt and gives TV and Movie RSS isolated budgets in mixed RSS (R3.3)", async () => {
-    // 1. broadcastAt controls pubDate & RSS ordering even when filmlisteTimestamp is inverted by a full sync
-    const olderBroadcast = makeEpisode(1);
-    olderBroadcast.item.filmlisteTimestamp = 1_790_000_999;
-    olderBroadcast.item.contentDates = {
-      broadcastAt: 1_710_000_000,
-      catalogueUpdatedAt: 1_790_000_999,
-    };
-    const newerBroadcast = makeEpisode(2);
-    newerBroadcast.item.filmlisteTimestamp = 1_780_000_000;
-    newerBroadcast.item.contentDates = {
-      broadcastAt: 1_720_000_000,
-      catalogueUpdatedAt: 1_780_000_000,
-    };
-    mocks.getSonarrRssMatches.mockResolvedValue([olderBroadcast, newerBroadcast]);
-
-    const sortedXml = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchSearchResultsForRssSync(10, 0)
-    );
-    expect(sortedXml.indexOf("Folge.2")).toBeLessThan(sortedXml.indexOf("Folge.1"));
-    expect(sortedXml).toContain(new Date(1_720_000_000 * 1000).toUTCString());
-
-    // 2. Mixed RSS passes distinct HttpRequestBudget instances to TV and Movie sub-tasks
-    clearRssPageSnapshots();
-    const observedBudgets: unknown[] = [];
-    mocks.getRadarrMonitoredMovies.mockResolvedValue([
-      {
-        tmdbId: 500,
-        title: "Alpenfilm",
-        germanTitle: "Alpenfilm",
-        year: 2024,
-        runtime: 90,
-        aliases: [],
-      },
-    ]);
-    mocks.queryContent.mockImplementation(async (_q, _limit, opts) => {
-      observedBudgets.push(opts?.requestBudget);
-      return [];
-    });
-
-    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMixedSearchForRssSync(10, 0, ["2000", "5000"])
-    );
-    expect(observedBudgets).toHaveLength(2);
-    expect(observedBudgets[0]).toBeDefined();
-    expect(observedBudgets[1]).toBeDefined();
-    expect(observedBudgets[0]).not.toBe(observedBudgets[1]);
-  });
-
-  it("caches offset > 0 pages for movie ID search, movie text search, and mixed text search and invalidates on clearMovieSearchPageSnapshots() (R3.3)", async () => {
-    const movieItems: ApiResultItem[] = [1, 2, 3].map((num) => ({
-      channel: "ARTE",
-      topic: "Spielfilm",
-      title: `Alpenfilm Teil ${num}`,
-      description: "",
-      filmlisteTimestamp: 1_700_000_000 + num * 60,
-      duration: 5400,
-      size: 1_200_000_000,
-      url_website: `https://example.org/movie/${num}`,
-      url_video: `https://example.org/movie/${num}.mp4?quality=720p`,
-      url_video_low: "",
-      url_video_hd: "",
-      audioLanguage: "deu",
-    }));
-
-    // 1. fetchMovieSearchByQuery pagination snapshot
-    mocks.queryContent.mockResolvedValue(movieItems);
-    const qPage0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMovieSearchByQuery("Alpenfilm 2024", 2, 0)
-    );
-    expect(qPage0).toContain('offset="0" total="3"');
-    const qCalls = mocks.queryContent.mock.calls.length;
-    const qPage1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMovieSearchByQuery("Alpenfilm 2024", 2, 2)
-    );
-    expect(qPage1).toContain('offset="2" total="3"');
-    expect(mocks.queryContent).toHaveBeenCalledTimes(qCalls);
-
-    clearMovieSearchPageSnapshots();
-    await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMovieSearchByQuery("Alpenfilm 2024", 2, 2)
-    );
-    expect(mocks.queryContent.mock.calls.length).toBeGreaterThan(qCalls);
-
-    // 2. fetchMovieSearchResults pagination snapshot
-    clearMovieSearchPageSnapshots();
-    mocks.queryContent.mockClear();
-    mocks.queryContent.mockResolvedValue([
-      {
-        ...movieItems[0],
-        title: "Alpenfilm (2024)",
-        url_video: "https://example.org/movie/a.mp4?quality=720p",
-      },
-      {
-        ...movieItems[1],
-        title: "Alpenfilm (2024)",
-        url_video: "https://example.org/movie/b.mp4?quality=720p",
-      },
-    ]);
-    const tmdbMovie = {
-      tmdbId: 900,
-      imdbId: null,
-      title: "Alpenfilm",
-      germanTitle: "Alpenfilm",
-      releaseDate: "2024-05-01",
-      runtime: 90,
-      aliases: [],
-    };
-    const idPage0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMovieSearchResults(tmdbMovie, 1, 0)
-    );
-    expect(idPage0).toContain('offset="0"');
-    const idCalls = mocks.queryContent.mock.calls.length;
-    await withReleaseSigningKey(TEST_SIGNING_KEY, () => fetchMovieSearchResults(tmdbMovie, 1, 1));
-    expect(mocks.queryContent).toHaveBeenCalledTimes(idCalls);
-
-    // 3. fetchMixedSearchByQuery pagination snapshot
-    clearMovieSearchPageSnapshots();
-    mocks.queryContent.mockClear();
-    mocks.queryTvSearchCandidates.mockClear();
-    mocks.queryTvSearchCandidates.mockResolvedValue([]);
-    mocks.queryContent.mockResolvedValue(movieItems);
-    const mixedPage0 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMixedSearchByQuery("Alpenfilm", 2, 0, ["2000", "5000"])
-    );
-    expect(mixedPage0).toContain('offset="0" total="3"');
-    const mixedQueryCalls = mocks.queryContent.mock.calls.length;
-    const mixedTvCalls = mocks.queryTvSearchCandidates.mock.calls.length;
-    const mixedPage1 = await withReleaseSigningKey(TEST_SIGNING_KEY, () =>
-      fetchMixedSearchByQuery("Alpenfilm", 2, 2, ["2000", "5000"])
-    );
-    expect(mixedPage1).toContain('offset="2" total="3"');
-    expect(mocks.queryContent).toHaveBeenCalledTimes(mixedQueryCalls);
-    expect(mocks.queryTvSearchCandidates).toHaveBeenCalledTimes(mixedTvCalls);
   });
 });

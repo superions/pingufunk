@@ -29,10 +29,8 @@ function makeDownloadsPayload(slots: Array<{ nzo_id: string; filename: string }>
       speed: "1.2 MB/s",
       mb: "100.00",
       mbleft: "50.00",
-      diskspace1: "40.00",
-      diskspacetotal1: "80.00",
-      diskspace2: "100.00",
-      diskspacetotal2: "200.00",
+      diskspace1: "100.00",
+      diskspacetotal1: "200.00",
       noofslots: slots.length,
       noofslots_total: slots.length,
       start: 0,
@@ -55,28 +53,21 @@ function makeDownloadsPayload(slots: Array<{ nzo_id: string; filename: string }>
     history: { noofslots: 0, noofslots_total: 0, start: 0, limit: 50, slots: [] },
     historyCounts: { completed: 0, failed: 0 },
     categories: ["sonarr", "radarr"],
-    lanes: {
-      mp4: { active: 2, limit: 4 },
-      hls: { active: 1, limit: 1 },
-      youtube: { active: 0, limit: 1 },
-    },
-    speedlimit: "2048",
     writesEnabled: true,
   };
 }
 
-describe("useDownloads hook (P3.5 + R6.2)", () => {
+describe("useDownloads hook", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     liveEventsState.onQueueUpdated = undefined;
-    window.history.replaceState(null, "", "/downloads");
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("aborts in-flight reads when filters change, discards stale responses, and populates lanes/speedlimit/lastRefresh", async () => {
+  it("aborts in-flight reads when filters change and discards stale out-of-order responses", async () => {
     const signals: AbortSignal[] = [];
     let resolveFirst!: (value: unknown) => void;
     const firstPromise = new Promise((resolve) => {
@@ -96,8 +87,6 @@ describe("useDownloads hook (P3.5 + R6.2)", () => {
       });
 
     const { result } = renderHook(() => useDownloads());
-    // SSR-safe null initial timestamp before first load completes
-    expect(result.current.lastRefresh).toBeNull();
     await waitFor(() => expect(apiFetchMock).toHaveBeenCalledTimes(1));
 
     act(() => {
@@ -110,13 +99,6 @@ describe("useDownloads hook (P3.5 + R6.2)", () => {
     await waitFor(() => expect(result.current.queue).toHaveLength(1));
     expect(signals[0]?.aborted).toBe(true);
     expect(result.current.queue[0]?.nzo_id).toBe("new-1");
-    expect(result.current.lanes).toEqual({
-      mp4: { active: 2, limit: 4 },
-      hls: { active: 1, limit: 1 },
-      youtube: { active: 0, limit: 1 },
-    });
-    expect(result.current.speedlimit).toBe("2048");
-    expect(result.current.lastRefresh).toBeInstanceOf(Date);
 
     // Resolving the stale first request must NOT overwrite newer filtered results
     await act(async () => {
@@ -126,8 +108,7 @@ describe("useDownloads hook (P3.5 + R6.2)", () => {
     expect(result.current.queue[0]?.nzo_id).toBe("new-1");
   });
 
-  it("refreshes on SSE queue update, syncs ?tab=history in URL, and isolates mutation errors", async () => {
-    window.history.replaceState(null, "", "/downloads?tab=history");
+  it("refreshes when SSE emits queue update and isolates mutation errors without losing queue", async () => {
     apiFetchMock
       .mockResolvedValueOnce(
         makeDownloadsPayload([{ nzo_id: "job-1", filename: "Initial.Show.mkv" }])
@@ -139,20 +120,15 @@ describe("useDownloads hook (P3.5 + R6.2)", () => {
 
     const { result } = renderHook(() => useDownloads());
     await waitFor(() => expect(result.current.queue[0]?.nzo_id).toBe("job-1"));
-    expect(result.current.activeTab).toBe("history");
     expect(result.current.sseConnected).toBe(true);
 
-    act(() => {
-      result.current.setActiveTab("queue");
-    });
-    expect(result.current.activeTab).toBe("queue");
-    expect(window.location.search).toContain("tab=queue");
-
+    // Trigger SSE refresh
     await act(async () => {
       liveEventsState.onQueueUpdated?.();
     });
     await waitFor(() => expect(result.current.queue[0]?.nzo_id).toBe("job-2"));
 
+    // Failed mutation sets actionError, clears pendingIds, and keeps queue intact
     await act(async () => {
       await result.current.runAction(
         { action: "pause", ids: ["job-2"] },

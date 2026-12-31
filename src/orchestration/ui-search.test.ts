@@ -9,7 +9,6 @@ const {
   getMinDurationSecondsMock,
   getStoredEnrichmentsMock,
   enrichSourceAudioMock,
-  getMatchingRulesetsMock,
 } = vi.hoisted(() => ({
   queryContentWindowMock: vi.fn(),
   getCategoriesForTopicsMock: vi.fn(async () => new Map()),
@@ -20,10 +19,9 @@ const {
     includeClearSpeech: true,
     includeUnverifiedLegacy: true,
   })),
-  getMinDurationSecondsMock: vi.fn(async () => 3600),
+  getMinDurationSecondsMock: vi.fn(async () => 0),
   getStoredEnrichmentsMock: vi.fn(async () => new Map<string, StoredEnrichmentRow>()),
   enrichSourceAudioMock: vi.fn(async () => new Map()),
-  getMatchingRulesetsMock: vi.fn(() => []),
 }));
 
 vi.mock("@/metadata/category", () => ({
@@ -45,10 +43,6 @@ vi.mock("@/orchestration/content-search", () => ({
 vi.mock("@/sources/registry", () => ({
   arteVideoId: () => null,
   enrichSourceAudio: enrichSourceAudioMock,
-}));
-
-vi.mock("@/matching/rulesets", () => ({
-  getRulesetsForTopic: getMatchingRulesetsMock,
 }));
 
 vi.mock("@/sources/enrichment-store", async (importOriginal) => {
@@ -76,7 +70,6 @@ function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
     url_video_low: "",
     url_website: "https://www.ardmediathek.de/video/1",
     url_subtitle: "",
-    geo: "DE-AT-CH",
     ...overrides,
   };
 }
@@ -86,163 +79,58 @@ const fakeBuildNzb = () => ({
   nzbFingerprints: { hd: "fp-hd" },
 });
 
-describe("ui-search (parseUiSearchParams & executeUiSearch, R6.3)", () => {
+describe("ui-search (parseUiSearchParams & executeUiSearch)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getStoredEnrichmentsMock.mockResolvedValue(new Map());
     getCategoriesForTopicsMock.mockResolvedValue(new Map());
-    getMinDurationSecondsMock.mockResolvedValue(3600);
-    getMatchingRulesetsMock.mockReturnValue([]);
+    getMinDurationSecondsMock.mockResolvedValue(0);
   });
 
-  it("supports 1-char queries like 'M', validates bounds/sort/offset/provider/type, and rejects malformed params", () => {
-    expect(parseUiSearchParams(new URLSearchParams("q="))).toEqual({
+  it("validates query length, control chars, duplicate params, limit bounds, type, and provider", () => {
+    expect(parseUiSearchParams(new URLSearchParams("q=a"))).toEqual({
       ok: false,
       status: 200,
-      error: "Suchbegriff erforderlich.",
-    });
-    expect(parseUiSearchParams(new URLSearchParams("q=M"))).toMatchObject({
-      ok: true,
-      params: { q: "M", limit: 50, offset: 0, sortBy: "date", sortOrder: "desc" },
+      error: "Query too short",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&limit=101"))).toEqual({
       ok: false,
       status: 400,
-      error: "Ungültige Suchparameter.",
-    });
-    expect(parseUiSearchParams(new URLSearchParams("q=tatort&offset=999"))).toEqual({
-      ok: false,
-      status: 400,
-      error: "Ungültige Suchparameter.",
-    });
-    expect(parseUiSearchParams(new URLSearchParams("q=tatort&sortBy=bogus"))).toEqual({
-      ok: false,
-      status: 400,
-      error: "Ungültige Suchparameter.",
+      error: "Invalid search parameters",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&q=second"))).toEqual({
       ok: false,
       status: 400,
-      error: "Ungültige Suchparameter.",
+      error: "Invalid search parameters",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&type=music"))).toEqual({
       ok: false,
       status: 400,
-      error: "Ungültige Suchparameter.",
+      error: "Invalid search parameters",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort&provider=netflix"))).toEqual({
       ok: false,
       status: 400,
-      error: "Ungültige Suchparameter.",
+      error: "Invalid search parameters",
     });
     expect(parseUiSearchParams(new URLSearchParams("q=tatort\x00bad"))).toEqual({
       ok: false,
       status: 400,
-      error: "Ungültige Suchparameter.",
+      error: "Invalid search parameters",
     });
 
     const parsed = parseUiSearchParams(
-      new URLSearchParams(
-        "q=Tatort&limit=25&offset=10&type=series&provider=srf&channel=SRF&sortBy=duration&sortOrder=asc"
-      )
+      new URLSearchParams("q=Tatort&limit=25&type=series&provider=srf&channel=SRF")
     );
     expect(parsed).toEqual({
       ok: true,
       params: {
         q: "Tatort",
         limit: 25,
-        offset: 10,
         type: "series",
         provider: "srf",
         providerForm: true,
         channelFilter: "SRF",
-        sortBy: "duration",
-        sortOrder: "asc",
-      },
-    });
-  });
-
-  it("filters type=series genuinely (even without TMDB), exposes renditionDetails/geo, and supports sort + offset pagination", async () => {
-    const episodic = makeItem({
-      topic: "Krimi-Reihe",
-      title: "Ermittler (S02/E03)",
-      duration: 5400,
-      url_video_hd: "https://cdn.ard.de/ep-hd.mp4",
-      url_video: "https://cdn.ard.de/ep-sd.mp4",
-      geo: "DE",
-    });
-    const featureFilm = makeItem({
-      topic: "Spielfilm im Ersten",
-      title: "Der einsame Berg",
-      duration: 6300,
-      url_video_hd: "https://cdn.ard.de/film-hd.mp4",
-      url_video: "https://cdn.ard.de/film-sd.mp4",
-      geo: "DE-AT-CH",
-    });
-    const shortDoc = makeItem({
-      topic: "Wissen",
-      title: "Kurzreportage",
-      duration: 1800,
-      url_video_hd: "https://cdn.ard.de/doc-hd.mp4",
-      url_video: "https://cdn.ard.de/doc-sd.mp4",
-    });
-
-    getStoredEnrichmentsMock.mockResolvedValueOnce(
-      new Map<string, StoredEnrichmentRow>([
-        [
-          urlIdentityHash("https://cdn.ard.de/ep-hd.mp4"),
-          {
-            urlHash: urlIdentityHash("https://cdn.ard.de/ep-hd.mp4"),
-            sourceModule: "ard",
-            audioLanguage: "de",
-            subtitleLanguagesJson: '["de"]',
-            originalVersion: false,
-            audioDescription: false,
-            signLanguage: false,
-            clearSpeech: false,
-            width: 1920,
-            height: 1080,
-            availableUntil: null,
-            extraJson: null,
-            status: "ok",
-            enrichedAt: new Date(),
-            expiresAt: new Date(Date.now() + 86_400_000),
-          },
-        ],
-      ])
-    );
-    queryContentWindowMock.mockResolvedValueOnce({
-      items: [episodic, featureFilm, shortDoc],
-      coverage: { sources: [{ providerId: "mediathek", state: "complete", count: 3 }] },
-    });
-
-    const seriesRes = await executeUiSearch(
-      {
-        q: "Test",
-        limit: 1,
-        offset: 0,
-        type: "series",
-        provider: null,
-        providerForm: true,
-        channelFilter: "",
-        sortBy: "duration",
-        sortOrder: "desc",
-      },
-      fakeBuildNzb
-    );
-
-    expect(seriesRes.status).toBe(200);
-    // Feature-length non-episodic film is excluded when type=series; 2 series candidates remain, limit=1 returns the longest first
-    expect(seriesRes.body.totalEligible).toBe(2);
-    expect(seriesRes.body.seriesFilterHint).toMatch(/Heuristik/i);
-    const rows = seriesRes.body.results as Array<Record<string, unknown>>;
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
-      title: "Ermittler (S02/E03)",
-      geo: "DE",
-      renditionDetails: {
-        hd: { label: "1080p HD (1920×1080)", width: 1920, height: 1080, resolution: "1080p" },
-        sd: { label: "SD (Standard)" },
       },
     });
   });
@@ -349,17 +237,15 @@ describe("ui-search (parseUiSearchParams & executeUiSearch, R6.3)", () => {
       {
         q: "Tatort",
         limit: 50,
-        offset: 0,
         type: "all",
         provider: null,
         providerForm: true,
         channelFilter: "ard",
-        sortBy: "date",
-        sortOrder: "desc",
       },
       fakeBuildNzb
     );
     expect(partialRes.status).toBe(200);
+    // Facet still lists both ARD and ZDF even though channelFilter narrows results to ARD; goneItem is dropped.
     expect(partialRes.body.channels).toEqual(["ARD", "ZDF"]);
     expect(partialRes.body.results).toHaveLength(1);
     expect((partialRes.body.results as Array<Record<string, unknown>>)[0]).toMatchObject({
@@ -369,28 +255,54 @@ describe("ui-search (parseUiSearchParams & executeUiSearch, R6.3)", () => {
       providerId: "mediathek",
     });
     expect(partialRes.body.errors).toEqual([
-      { providerId: "srf", error: "Anbieter-Suche fehlgeschlagen." },
+      { providerId: "srf", error: "Provider search failed" },
     ]);
 
+    // Unfiltered search returns both ARD and ZDF and omits expired availableUntil on ZDF item.
+    getStoredEnrichmentsMock.mockResolvedValueOnce(enrichedMap);
+    queryContentWindowMock.mockResolvedValueOnce({
+      items: [ardItem, zdfItem, goneItem],
+      coverage: {
+        sources: [{ providerId: "mediathek", state: "complete", count: 3 }],
+      },
+    });
+    const unfilteredRes = await executeUiSearch(
+      {
+        q: "Tatort",
+        limit: 50,
+        type: "all",
+        provider: null,
+        providerForm: true,
+        channelFilter: "",
+      },
+      fakeBuildNzb
+    );
+    expect(unfilteredRes.status).toBe(200);
+    const unfilteredResults = unfilteredRes.body.results as Array<Record<string, unknown>>;
+    expect(unfilteredResults).toHaveLength(2);
+    const zdfOut = unfilteredResults.find((row) => row.channel === "ZDF");
+    expect(zdfOut).toMatchObject({ channel: "ZDF", resolution: "720p" });
+    expect(zdfOut?.availableUntil).toBeUndefined();
+
+    // Total provider outage returns HTTP 502
     queryContentWindowMock.mockResolvedValueOnce({
       items: [],
-      coverage: { sources: [{ providerId: "mediathek", state: "failed", count: 0 }] },
+      coverage: {
+        sources: [{ providerId: "mediathek", state: "failed", count: 0 }],
+      },
     });
     const failedRes = await executeUiSearch(
       {
         q: "Tatort",
         limit: 10,
-        offset: 0,
         type: null,
         provider: null,
         providerForm: false,
         channelFilter: "",
-        sortBy: "date",
-        sortOrder: "desc",
       },
       fakeBuildNzb
     );
     expect(failedRes.status).toBe(502);
-    expect(failedRes.body.error).toBe("Anbieter-Suche fehlgeschlagen.");
+    expect(failedRes.body.error).toBe("Provider search failed");
   });
 });

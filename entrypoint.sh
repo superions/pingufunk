@@ -6,35 +6,38 @@ fail() {
     exit 1
 }
 
-# Keep runtime temp/home paths writable under read_only: true rootfs (requires tmpfs on /tmp).
-export HOME=/tmp
-export TMPDIR=/tmp
+PUID=${PUID:-1001}
+PGID=${PGID:-1001}
 
-CURRENT_UID=$(id -u)
-CURRENT_GID=$(id -g)
+case "$PUID" in ''|*[!0-9]*) fail "Invalid PUID" ;; esac
+case "$PGID" in ''|*[!0-9]*) fail "Invalid PGID" ;; esac
 
-if [ "$CURRENT_UID" = 0 ]; then
-    PUID=${PUID:-1001}
-    PGID=${PGID:-1001}
-    case "$PUID" in ''|*[!0-9]*) fail "Invalid PUID" ;; esac
-    case "$PGID" in ''|*[!0-9]*) fail "Invalid PGID" ;; esac
-    echo "Starting with numeric UID: $PUID, GID: $PGID (read-only rootfs compatible)"
+echo "Starting with UID: $PUID, GID: $PGID"
+
+# Get or create group with desired GID
+GROUP_NAME=$(getent group "$PGID" | cut -d: -f1)
+if [ -z "$GROUP_NAME" ]; then
+    echo "Creating group 'appgroup' with GID $PGID"
+    addgroup -g "$PGID" appgroup
+    GROUP_NAME="appgroup"
 else
-    PUID="$CURRENT_UID"
-    PGID="$CURRENT_GID"
-    echo "Starting directly as non-root UID: $PUID, GID: $PGID"
+    echo "Using existing group '$GROUP_NAME' for GID $PGID"
 fi
 
-run_as_target() {
-    if [ "$CURRENT_UID" = 0 ]; then
-        su-exec "$PUID:$PGID" "$@"
-    else
-        "$@"
-    fi
-}
+# Get or create user with desired UID
+USER_NAME=$(getent passwd "$PUID" | cut -d: -f1)
+if [ -z "$USER_NAME" ]; then
+    echo "Creating user 'appuser' with UID $PUID in group $GROUP_NAME"
+    adduser -u "$PUID" -G "$GROUP_NAME" -s /bin/sh -D appuser
+    USER_NAME="appuser"
+else
+    echo "Using existing user '$USER_NAME' for UID $PUID"
+fi
 
-# Resolve DATABASE_URL_FILE before dropping privileges so root-only Docker secrets
-# remain readable without making them world-readable. Never echo the resolved value.
+echo "Running as user: $USER_NAME ($(id "$USER_NAME"))"
+
+# The database URL is resolved before dropping privileges so Docker secrets
+# need not be world-readable. Never echo the resolved value.
 DATABASE_PROVIDER=$(node /app/scripts/resolve-database-url.mjs --provider) || fail "Database configuration unavailable"
 export DATABASE_PROVIDER
 DATABASE_URL=$(node /app/scripts/resolve-database-url.mjs) || fail "Database configuration unavailable"
@@ -54,23 +57,20 @@ case "${PINGUFUNK_AUTO_MIGRATE:-0}" in
         ;;
     1|true|TRUE)
         echo "Applying pending database migrations (PINGUFUNK_AUTO_MIGRATE enabled)..."
-        run_as_target node /app/scripts/database-auto-migrate.mjs || fail "Automatic database migration failed"
+        su-exec "$PUID:$PGID" node /app/scripts/database-auto-migrate.mjs || fail "Automatic database migration failed"
         ;;
     *)
         fail "Invalid PINGUFUNK_AUTO_MIGRATE configuration"
         ;;
 esac
 
-run_as_target node /app/scripts/check-database-schema.mjs || fail "Database schema check failed"
+su-exec "$PUID:$PGID" node /app/scripts/check-database-schema.mjs || fail "Database schema check failed"
 
 if [ "$PINGUFUNK_WRITES_ENABLED" = 1 ]; then
     # Only newly created required directories acquire the execution user's owner.
     # Existing media, adjacent paths and volume permissions remain untouched.
     node /app/scripts/download-directories.mjs prepare "$PUID" "$PGID" || fail "Download directory initialization failed"
-    run_as_target node /app/scripts/download-directories.mjs check || fail "Download directories are not writable by the configured execution user"
+    su-exec "$PUID:$PGID" node /app/scripts/download-directories.mjs check || fail "Download directories are not writable by the configured execution user"
 fi
 
-if [ "$CURRENT_UID" = 0 ]; then
-    exec su-exec "$PUID:$PGID" "$@"
-fi
-exec "$@"
+exec su-exec "$PUID:$PGID" "$@"

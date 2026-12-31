@@ -8,7 +8,7 @@ export interface SettingsSaveFeedback {
   message: string;
 }
 
-/** Sticky viewport-visible feedback banner for settings save outcomes using semantic status tokens. */
+/** Sticky viewport-visible feedback banner for settings save outcomes without extra toast packages. */
 export function SettingsSaveBanner({
   feedback,
   onDismiss,
@@ -23,8 +23,8 @@ export function SettingsSaveBanner({
       role={feedback.error ? "alert" : "status"}
       className={
         feedback.error
-          ? "sticky top-3 z-20 flex items-start justify-between gap-3 rounded-lg border border-status-error-border bg-status-error-surface px-4 py-3 text-sm text-status-error shadow-md backdrop-blur"
-          : "sticky top-3 z-20 flex items-start justify-between gap-3 rounded-lg border border-status-success-border bg-status-success-surface px-4 py-3 text-sm text-status-success shadow-md backdrop-blur"
+          ? "sticky top-3 z-20 flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-background/95 px-4 py-3 text-sm text-destructive shadow-md backdrop-blur"
+          : "sticky top-3 z-20 flex items-start justify-between gap-3 rounded-lg border border-emerald-500/40 bg-background/95 px-4 py-3 text-sm text-emerald-700 shadow-md backdrop-blur dark:text-emerald-300"
       }
     >
       <div className="flex items-start gap-2.5">

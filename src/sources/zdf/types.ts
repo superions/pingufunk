@@ -1,10 +1,5 @@
 import type { SourceAvailability } from "@/lib/content-dates";
-import type {
-  SourceAudioKind,
-  SourceAudioTrack,
-  SourceMediaCodecs,
-  SourceSubtitleTrack,
-} from "../types";
+import type { SourceAudioKind, SourceAudioTrack, SourceSubtitleTrack } from "../types";
 
 export type ZdfChannelBrand = "zdf" | "3sat";
 
@@ -70,5 +65,4 @@ export interface ZdfHlsResolution {
   };
   subtitleTracks: SourceSubtitleTrack[];
   audioTracks: SourceAudioTrack[];
-  mediaCodecs?: SourceMediaCodecs;
 }

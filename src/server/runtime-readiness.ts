@@ -12,10 +12,7 @@ interface SchemaReadiness {
 
 interface ReadinessState {
   databaseScope: string;
-  /** Latched once schema compatibility is proven for the current DB identity (no periodic re-spawns). */
-  verified: SchemaReadiness | null;
-  /** Short negative cache on transient failure/timeout so startup recovery retries cleanly. */
-  negativeCache: { expires: number; value: SchemaReadiness } | null;
+  cache: { expires: number; value: SchemaReadiness } | null;
   pending: Promise<SchemaReadiness> | null;
 }
 
@@ -23,30 +20,21 @@ function getReadinessState(): ReadinessState {
   const scope = getDatabaseCacheScope();
   const state = createProcessSingleton<ReadinessState>("server.runtimeReadiness", () => ({
     databaseScope: scope,
-    verified: null,
-    negativeCache: null,
+    cache: null,
     pending: null,
   }));
   if (state.databaseScope !== scope) {
     state.databaseScope = scope;
-    state.verified = null;
-    state.negativeCache = null;
+    state.cache = null;
     state.pending = null;
   }
   return state;
 }
 
-/**
- * Verify read-only schema/ledger compatibility once per boot/database identity and latch it.
- * Ongoing `/api/health?mode=ready` probes reuse the verified latch with 0 child process spawns
- * and only execute a lightweight time-bounded live DB query.
- */
+/** Full existing read-only schema/ledger checks run off the request's event loop. */
 export async function getSchemaReadiness(): Promise<SchemaReadiness> {
   const state = getReadinessState();
-  if (state.verified) return state.verified;
-  if (state.negativeCache && state.negativeCache.expires > Date.now()) {
-    return state.negativeCache.value;
-  }
+  if (state.cache && state.cache.expires > Date.now()) return state.cache.value;
   if (state.pending) return state.pending;
   const check = readBoundedProcess(
     process.execPath,
@@ -68,12 +56,7 @@ export async function getSchemaReadiness(): Promise<SchemaReadiness> {
       state: ready ? "compatible" : result.state === "timeout" ? "timeout" : "unavailable",
     };
     if (state.pending === check) {
-      if (ready) {
-        state.verified = value;
-        state.negativeCache = null;
-      } else {
-        state.negativeCache = { expires: Date.now() + 1000, value };
-      }
+      state.cache = { expires: Date.now() + (ready ? 10_000 : 1000), value };
     }
     return value;
   });

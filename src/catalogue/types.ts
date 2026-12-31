@@ -2,14 +2,6 @@ import { createHash } from "node:crypto";
 import { catalogueMetadata } from "@/lib/catalogue-metadata";
 import type { ApiResultItem } from "@/types";
 import type { ContentQueryField } from "@/types/provider";
-import {
-  escapeSqlLikeLiteral,
-  extractFoldedQueryVariants,
-  foldBasicDiacritics,
-  foldCatalogueSearchText,
-} from "./search-fold";
-
-export { escapeSqlLikeLiteral, extractFoldedQueryVariants, foldCatalogueSearchText };
 
 export interface CatalogueEntry {
   /** Deterministic SHA-256 hex digest over channel + topic + title + primary video URL. */
@@ -29,8 +21,6 @@ export interface CatalogueEntry {
   urlVideoHd: string;
   urlVideoLow: string;
   urlSubtitle: string;
-  /** Optional MediathekView Filmliste geo code (`DE`, `AT`, `CH`, `DE-AT-CH`, `EU`, or `""`). */
-  geo?: string;
   isNew: boolean;
 }
 
@@ -92,9 +82,6 @@ export interface CatalogueDownloadMetadata {
   urlSubtitle: string | null;
   channel: string;
   broadcastAt: number;
-  topic?: string;
-  title?: string;
-  description?: string;
 }
 
 export interface CatalogueStore {
@@ -121,11 +108,9 @@ export interface CatalogueStore {
 
 /** Deterministic SHA-256 identity for a Filmliste entry without autoincrement sequences. */
 export function catalogueEntryId(
-  entry: Pick<CatalogueEntry, "channel" | "topic" | "title" | "urlVideo" | "urlVideoHd"> & {
-    urlVideoLow?: string;
-  }
+  entry: Pick<CatalogueEntry, "channel" | "topic" | "title" | "urlVideo" | "urlVideoHd">
 ): string {
-  const mediaKey = entry.urlVideo || entry.urlVideoHd || entry.urlVideoLow || "";
+  const mediaKey = entry.urlVideo || entry.urlVideoHd || "";
   return createHash("sha256")
     .update(`${entry.channel}\0${entry.topic}\0${entry.title}\0${mediaKey}`)
     .digest("hex");
@@ -147,7 +132,6 @@ export function catalogueEntryToApiItem(entry: CatalogueEntry): ApiResultItem {
         broadcastAt: entry.broadcastAt || undefined,
       },
     }),
-    ...(entry.geo ? { geo: entry.geo } : {}),
     duration: entry.duration,
     size: entry.size,
     url_website: entry.urlWebsite,
@@ -167,22 +151,17 @@ export function normalizeCatalogueText(value: string): string {
     .trim();
 }
 
-/** Build the indexed title+topic+channel search text stored on PostgreSQL `CatalogueItem.searchText`. */
-export function buildCatalogueSearchText(
-  entry: Pick<CatalogueEntry, "title" | "topic" | "channel">
-): string {
-  return foldCatalogueSearchText(`${entry.title} ${entry.topic} ${entry.channel}`);
-}
-
-/** Build the indexed description search text stored on PostgreSQL `CatalogueItem.descriptionSearch`. */
-export function buildCatalogueDescriptionSearchText(
-  entry: Pick<CatalogueEntry, "description">
-): string {
-  return foldCatalogueSearchText(entry.description);
+/** Fold combining diacritics and German ß so ASCII-stripped Arr queries match umlaut catalogue entries. */
+function foldCatalogueDiacritics(value: string): string {
+  return normalizeCatalogueText(value)
+    .replaceAll("ß", "ss")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .normalize("NFC");
 }
 
 /** Extract safe Unicode alphanumeric search tokens (preserving umlauts and ß). */
-function extractSearchTokens(value: string): string[] {
+export function extractSearchTokens(value: string): string[] {
   const normalized = value.normalize("NFC").toLocaleLowerCase("de-DE");
   const matches = normalized.match(/[\p{L}\p{N}]+/gu);
   if (!matches) return [];
@@ -206,8 +185,7 @@ function fieldValue(entry: CatalogueEntry, field: string): string {
 
 /**
  * Shared exact post-filter applied on both SQLite and PostgreSQL backends so both
- * return identical domain matches for topic/title/channel/description clauses,
- * umlauts/digraphs, ß/ss, accents, hyphens/punctuation, and German compounds.
+ * return identical domain matches for topic/title/channel clauses, hyphens and umlauts.
  */
 function matchesCatalogueQueries(entry: CatalogueEntry, queries: ContentQueryField[]): boolean {
   for (const clause of queries) {
@@ -215,8 +193,8 @@ function matchesCatalogueQueries(entry: CatalogueEntry, queries: ContentQueryFie
     if (!raw) continue;
     const tokens = extractSearchTokens(raw);
     const normalizedNeedle = normalizeCatalogueText(raw);
-    const foldedNeedle = foldBasicDiacritics(normalizeCatalogueText(raw));
-    const queryVariants = extractFoldedQueryVariants(raw);
+    const foldedNeedle = foldCatalogueDiacritics(raw);
+    const foldedTokens = extractSearchTokens(foldedNeedle);
     const fields = clause.fields.length > 0 ? clause.fields : ["topic", "title"];
     const matched = fields.some((field) => {
       const rawField = fieldValue(entry, field);
@@ -224,12 +202,10 @@ function matchesCatalogueQueries(entry: CatalogueEntry, queries: ContentQueryFie
       if (!hay) return false;
       if (normalizedNeedle && hay.includes(normalizedNeedle)) return true;
       if (tokens.length > 0 && tokens.every((token) => hay.includes(token))) return true;
-      const foldedHay = foldCatalogueSearchText(rawField);
-      if (!foldedHay) return false;
+      const foldedHay = foldCatalogueDiacritics(rawField);
       if (foldedNeedle && foldedHay.includes(foldedNeedle)) return true;
-      return queryVariants.some(
-        (variant) => variant.length > 0 && variant.every((token) => foldedHay.includes(token))
-      );
+      if (foldedTokens.length === 0) return false;
+      return foldedTokens.every((token) => foldedHay.includes(token));
     });
     if (!matched) return false;
   }
@@ -297,7 +273,6 @@ export function normalizeCatalogueInputEntry(entry: CatalogueEntry): CatalogueEn
     urlVideoHd: stripCatalogueNul(entry.urlVideoHd),
     urlVideoLow: stripCatalogueNul(entry.urlVideoLow),
     urlSubtitle: stripCatalogueNul(entry.urlSubtitle),
-    geo: stripCatalogueNul(entry.geo ?? "").trim(),
     isNew: Boolean(entry.isNew),
   };
 }

@@ -21,7 +21,6 @@ import {
   previewReleaseTitle,
   summarizeEnrichment,
   type MatchExplainCandidate,
-  type MatchExplainEnqueueBuilder,
   type StoredEnrichmentLike,
 } from "./explain-common";
 import {
@@ -49,7 +48,6 @@ export interface ExplainSeriesOptions {
   languagePolicy: LanguagePolicy;
   enrichmentByItem: ReadonlyMap<ApiResultItem, StoredEnrichmentLike>;
   ruleTopics: readonly string[];
-  buildEnqueue?: MatchExplainEnqueueBuilder;
 }
 
 function formatEpisodeCode(ep: { seasonNumber: number; episodeNumber: number }): string {
@@ -104,9 +102,6 @@ export async function loadReadOnlySeries(tvdbId: number): Promise<ReadOnlyLoaded
         seriesId: arrSeries.sonarrId,
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
-        ...(ep.absoluteEpisodeNumber !== null
-          ? { absoluteEpisodeNumber: ep.absoluteEpisodeNumber }
-          : {}),
         title: ep.title,
         aired: ep.airDateUtc ?? (ep.airDate ? new Date(`${ep.airDate}T00:00:00Z`) : null),
         ...(ep.airDate ? { airedDay: ep.airDate } : {}),
@@ -314,7 +309,7 @@ export function explainSeries(
     if (
       matches.length === 0 &&
       !item.sourceRef &&
-      item.duration > 0 &&
+      item.duration >= options.minDurationSeconds &&
       !hasMediathekProgrammeBinding(item, show)
     ) {
       const stage3 = evaluateSeriesRulesetsReadOnly(
@@ -378,15 +373,10 @@ export function explainSeries(
       });
     }
 
-    const releaseTitle = previewReleaseTitle(
-      { kind: "episode", match: best },
-      { includeOriginalAudio: options.languagePolicy.includeOriginalAudio }
-    );
     return buildExplainCandidate(item, enrichmentSummary, edition, true, policyReason, {
       matching: { matched: true, detail: matchDetail, matchedEpisode: epCode },
       verdict: "matched",
-      releaseTitle,
-      ...(options.buildEnqueue ? { enqueue: options.buildEnqueue(item, releaseTitle) } : {}),
+      releaseTitle: previewReleaseTitle(show.germanName ?? show.name, epCode, item, edition),
       rejectionStage: null,
       rejectionReason: null,
     });

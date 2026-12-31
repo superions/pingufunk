@@ -33,7 +33,7 @@ flowchart TD
 
   subgraph P3["Säule 3: Katalog & Quellen"]
     catalogue["catalogue (Filmliste-Parser, Sync, SQLite/PG Stores)"]
-    sources["sources (9 Sendermodule hinter registry.ts + SourceEnrichment)"]
+    sources["sources (7 Sendermodule hinter registry.ts + SourceEnrichment)"]
   end
 
   subgraph P4["Säule 4: Matching, Protokoll, Downloads & Transport"]
@@ -51,7 +51,7 @@ flowchart TD
     components["components"]
   end
 
-  app["app (Next.js App Router: UI-Seiten & 36 API-Routen)"]
+  app["app (Next.js App Router: UI-Seiten & 32 API-Routen)"]
 
   lib --> types
   metadata --> lib
@@ -80,8 +80,8 @@ flowchart TD
 
 ### Schichten-Kapselung
 
-- Alle Unterverzeichnisse unter `src/sources/*/` (derzeit die 9 privaten
-  Sendermodul-Ordner `ard`, `zdf`, `arte`, `srf`, `orf`, `kika`, `phoenix`, `youtube`, `generic`,
+- Alle Unterverzeichnisse unter `src/sources/*/` (derzeit die 7 privaten
+  Sendermodul-Ordner `ard`, `zdf`, `arte`, `srf`, `orf`, `youtube`, `generic`,
   dynamisch erkannt durch `architecture.guard`) dürfen außerhalb von
   `src/sources/**` niemals direkt importiert werden — der einzige Einstieg
   sind `src/sources/registry.ts` und die Top-Level-Fassaden (`enrichment-store.ts`,
@@ -166,21 +166,21 @@ bereits gestartete Subsysteme deterministisch in umgekehrter Reihenfolge zurück
 
 ## 3. Domänen-Glossar & Invarianten-Katalog
 
-| Begriff / Invariante                  | Owner                                                                         | Verbindliche Garantie                                                                                                                                                                                                                               |
-| ------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **`JobSpec` (`job_spec_v1`)**         | `src/lib/job-spec.ts`                                                         | Flache, typisierte Transfer-Spezifikation (`transport`, `audioLanguage`, `youtubeRef`, `programmeBinding`). Ein Lese-Adapter erhält historische Queue-/History-Zeilen.                                                                              |
-| **`WorkerLease`**                     | `src/server/worker-lease.ts`                                                  | Exklusiver DB-Lease mit Heartbeat und Sicherheitsmarge; verhindert parallele Doppelverarbeitung durch zwei Prozesse.                                                                                                                                |
-| **`WriteGate`**                       | `src/lib/write-gate.ts`                                                       | `PINGUFUNK_WRITES_ENABLED=0` erzwingt strikten Lesemodus ohne DB-Schreibzugriffe, Hintergrund-Syncs oder Worker-Boot.                                                                                                                               |
-| **`EnqueueIntent`**                   | `src/downloads/enqueue-intent.ts`                                             | Idempotente Enqueue-Quittungen (`X-Pingufunk-Enqueue-Key`) gegen Doppel-Einreihungen bei Client-Retries.                                                                                                                                            |
-| **`SourceEnrichment`**                | `src/sources/enrichment-store.ts`                                             | Persistenter Quellen-Cache (Sprache, Auflösung, Fassungen, `availableUntil`, `resolvedUrl`-Alias, Negativ-Cooldown ≥ 60 s).                                                                                                                         |
-| **`urlIdentityHash`**                 | `src/sources/enrichment-store.ts`                                             | Stabile URL-Identität ohne kurzlebige Query-Tokens; Grundlage für Cache-Treffer und Multi-Slot-Deduplizierung.                                                                                                                                      |
-| **`HttpRequestBudget`**               | `src/lib/fetch-retry.ts` (`src/types/budget.ts`)                              | Begrenzt externe HTTP-Abrufe und Laufzeit pro Suche/RSS-Lauf, damit Teilausfälle keine HTTP-503-Kaskaden auslösen.                                                                                                                                  |
-| **`DecisionDiagnostics`**             | `src/lib/decision-diagnostics-runtime.ts`                                     | Kompakte Entscheidungs- und Ablehnungsbilanz pro Suche für Live-Aktivität (`/logs`) und Dry-Run-Match-Debugger.                                                                                                                                     |
-| **Fail-Closed-Sprachpolitik**         | `src/lib/language-policy.ts`                                                  | `GERMAN` wird ausschließlich bei belastbarem Sprachnachweis vergeben. OV, OmU, AD und Gebärdensprache sind standardmäßig aus (`false`); Klare Sprache und Altbestand sind standardmäßig aktiv (`true`). Keine versteckten Wort-Blacklists.          |
-| **Bestandsparität (`match_blocked`)** | `src/orchestration/{availability,episode-availability,movie-availability}.ts` | `/shows` nutzt dieselbe Matching-/Sequel-/Laufzeit-Logik wie Newznab. Blockierte Treffer melden den exakten Grund (`topic_mismatch`, `year_conflict`, `runtime_mismatch`, `runtime_missing`, `identity_unverified`) ohne falsches Ablaufdatum.      |
-| **Process Singleton & DB-Identität**  | `src/lib/{process-singleton,database-identity}.ts`                            | Next.js-Chunk-übergreifende Singletons liegen über `globalThis` und setzen sich bei Wechsel der DB-Identität automatisch zurück.                                                                                                                    |
-| **Einheitlicher API-Vertrag**         | `src/lib/{errors,api-handler,api-client}.ts`                                  | `PingufunkError` (mit `code`, `httpStatus`, `safeMessage`), `withApiHandler` (CSRF, Write-Gate, Fehler-Redaktion) und clientseitiges `apiFetch` / `apiFetchResponse`.                                                                               |
-| **Server-/Client-Grenze**             | `next.config.ts`, `src/proxy.ts`, `architecture.guard`                        | Secrets, DB-Zugriffe und Identitätsentscheidungen bleiben serverseitig (`"use client"`-Server-Import-Guard); 8 HTTP-Security-Header (inkl. Pro-Request-Nonce-CSP, COOP & konditionalem HSTS) + Origin/Host-CSRF-Guard schützen alle Browser-Routen. |
+| Begriff / Invariante                  | Owner                                                                         | Verbindliche Garantie                                                                                                                                                                                                                          |
+| ------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`JobSpec` (`job_spec_v1`)**         | `src/lib/job-spec.ts`                                                         | Flache, typisierte Transfer-Spezifikation (`transport`, `audioLanguage`, `youtubeRef`, `programmeBinding`). Ein Lese-Adapter erhält historische Queue-/History-Zeilen.                                                                         |
+| **`WorkerLease`**                     | `src/server/worker-lease.ts`                                                  | Exklusiver DB-Lease mit Heartbeat und Sicherheitsmarge; verhindert parallele Doppelverarbeitung durch zwei Prozesse.                                                                                                                           |
+| **`WriteGate`**                       | `src/lib/write-gate.ts`                                                       | `PINGUFUNK_WRITES_ENABLED=0` erzwingt strikten Lesemodus ohne DB-Schreibzugriffe, Hintergrund-Syncs oder Worker-Boot.                                                                                                                          |
+| **`EnqueueIntent`**                   | `src/downloads/enqueue-intent.ts`                                             | Idempotente Enqueue-Quittungen (`X-Pingufunk-Enqueue-Key`) gegen Doppel-Einreihungen bei Client-Retries.                                                                                                                                       |
+| **`SourceEnrichment`**                | `src/sources/enrichment-store.ts`                                             | Persistenter Quellen-Cache (Sprache, Auflösung, Fassungen, `availableUntil`, `resolvedUrl`-Alias, Negativ-Cooldown ≥ 60 s).                                                                                                                    |
+| **`urlIdentityHash`**                 | `src/sources/enrichment-store.ts`                                             | Stabile URL-Identität ohne kurzlebige Query-Tokens; Grundlage für Cache-Treffer und Multi-Slot-Deduplizierung.                                                                                                                                 |
+| **`HttpRequestBudget`**               | `src/lib/fetch-retry.ts` (`src/types/budget.ts`)                              | Begrenzt externe HTTP-Abrufe und Laufzeit pro Suche/RSS-Lauf, damit Teilausfälle keine HTTP-503-Kaskaden auslösen.                                                                                                                             |
+| **`DecisionDiagnostics`**             | `src/lib/decision-diagnostics-runtime.ts`                                     | Kompakte Entscheidungs- und Ablehnungsbilanz pro Suche für Live-Aktivität (`/logs`) und Dry-Run-Match-Debugger.                                                                                                                                |
+| **Fail-Closed-Sprachpolitik**         | `src/lib/language-policy.ts`                                                  | `GERMAN` wird ausschließlich bei belastbarem Sprachnachweis vergeben. OV, OmU, AD und Gebärdensprache sind standardmäßig aus (`false`); Klare Sprache und Altbestand sind standardmäßig aktiv (`true`). Keine versteckten Wort-Blacklists.     |
+| **Bestandsparität (`match_blocked`)** | `src/orchestration/{availability,episode-availability,movie-availability}.ts` | `/shows` nutzt dieselbe Matching-/Sequel-/Laufzeit-Logik wie Newznab. Blockierte Treffer melden den exakten Grund (`topic_mismatch`, `year_conflict`, `runtime_mismatch`, `runtime_missing`, `identity_unverified`) ohne falsches Ablaufdatum. |
+| **Process Singleton & DB-Identität**  | `src/lib/{process-singleton,database-identity}.ts`                            | Next.js-Chunk-übergreifende Singletons liegen über `globalThis` und setzen sich bei Wechsel der DB-Identität automatisch zurück.                                                                                                               |
+| **Einheitlicher API-Vertrag**         | `src/lib/{errors,api-handler,api-client}.ts`                                  | `PingufunkError` (mit `code`, `httpStatus`, `safeMessage`), `withApiHandler` (CSRF, Write-Gate, Fehler-Redaktion) und clientseitiges `apiFetch` / `apiFetchResponse`.                                                                          |
+| **Server-/Client-Grenze**             | `next.config.ts`, `src/proxy.ts`, `architecture.guard`                        | Secrets, DB-Zugriffe und Identitätsentscheidungen bleiben serverseitig (`"use client"`-Server-Import-Guard); 6 HTTP-Security-Header (inkl. CSP & konditionalem HSTS) + Origin/Host-CSRF-Guard schützen alle Browser-Routen.                    |
 
 ---
 
@@ -197,7 +197,5 @@ bereits gestartete Subsysteme deterministisch in umgekehrter Reihenfolge zurück
   `catalogue.sqlite` via `node:sqlite`.
 - **Qualität & Tests:** TypeScript `7` (`tsgo`), Oxlint (`--deny-warnings`) +
   `oxlint-tsgolint`, Knip `6` (`exports` & `types`), Prettier `3.10`,
-  Vitest `5` (5 Projekte inkl. `unit-ui` unter `happy-dom`, V8-Coverage über
-  ganz `src/` inkl. UI-/Proxy- und PG-Pfad-Floors), Playwright Desktop-E2E
-  (`ui.e2e` gegen das gebaute Standalone-Bundle) sowie Domänen-Test-Matrix
-  unter `test-matrix/`.
+  Vitest `5` (5 Projekte inkl. `unit-ui` unter `happy-dom` und V8-Coverage)
+  sowie Domänen-Test-Matrix unter `test-matrix/`.

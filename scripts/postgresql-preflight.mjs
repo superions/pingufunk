@@ -25,13 +25,13 @@ export const sourceFieldContract = {
     required: ["id", "name", "cachedAt", "expiresAt"],
   },
   TvdbEpisode: {
-    int: ["id", "seriesId", "seasonNumber", "episodeNumber", "absoluteNumber", "runtime"],
+    int: ["id", "seriesId", "seasonNumber", "episodeNumber", "runtime"],
     text: ["name"],
     date: ["aired"],
     required: ["id", "seriesId", "seasonNumber", "episodeNumber"],
   },
   Download: {
-    int: ["progress", "priority", "queueOrder", "retryCount"],
+    int: ["progress", "priority"],
     bigint: ["size", "totalSize", "downloadedBytes", "speed"],
     text: [
       "id",
@@ -44,7 +44,7 @@ export const sourceFieldContract = {
       "mediaExpectations",
       "mediaValidation",
     ],
-    date: ["nextRetryAt", "createdAt", "completedAt"],
+    date: ["createdAt", "completedAt"],
     required: [
       "id",
       "title",
@@ -53,8 +53,6 @@ export const sourceFieldContract = {
       "status",
       "progress",
       "priority",
-      "queueOrder",
-      "retryCount",
       "size",
       "totalSize",
       "downloadedBytes",
@@ -69,7 +67,7 @@ export const sourceFieldContract = {
   },
   Config: { text: ["key", "value"], required: ["key", "value"] },
   GeneratedRuleset: {
-    int: ["tvdbId", "priority", "seasonOffset", "episodeOffset", "staticSeason"],
+    int: ["tvdbId"],
     text: [
       "id",
       "topic",
@@ -79,8 +77,6 @@ export const sourceFieldContract = {
       "filters",
       "episodeRegex",
       "seasonRegex",
-      "seasonMapJson",
-      "extractField",
       "titleRegexRules",
     ],
     date: ["createdAt", "updatedAt"],
@@ -89,15 +85,10 @@ export const sourceFieldContract = {
       "topic",
       "tvdbId",
       "showName",
-      "priority",
       "matchingStrategy",
       "filters",
       "episodeRegex",
       "seasonRegex",
-      "seasonOffset",
-      "episodeOffset",
-      "seasonMapJson",
-      "extractField",
       "titleRegexRules",
       "createdAt",
       "updatedAt",
@@ -106,7 +97,7 @@ export const sourceFieldContract = {
   TopicCategory: {
     int: ["tmdbId"],
     text: ["id", "topic", "category"],
-    date: ["cachedAt", "expiresAt"],
+    date: ["cachedAt"],
     required: ["id", "topic", "category", "cachedAt"],
   },
 };

@@ -8,23 +8,6 @@ services:
     # image: ghcr.io/superions/pingufunk:sha-<commit>@sha256:<digest>
     image: ghcr.io/superions/pingufunk:main
     container_name: pingufunk
-    read_only: true
-    tmpfs:
-      # `exec` is required for the bundled standalone yt-dlp binary to unpack its runtime in /tmp.
-      - /tmp:exec,nosuid,nodev,size=256m
-    cap_drop:
-      - ALL
-    cap_add:
-      # Minimal capabilities for numeric PUID/PGID drop (su-exec) and initial directory creation.
-      # When running directly via `user: "1000:1000"`, `cap_add` can be removed completely.
-      - SETUID
-      - SETGID
-      - CHOWN
-      - DAC_OVERRIDE
-    security_opt:
-      - no-new-privileges:true
-    pids_limit: 256
-    mem_limit: 2g
     environment:
       - PUID=1000
       - PGID=1000
@@ -39,8 +22,6 @@ services:
       - ./downloads:/downloads # Completed and temporary downloads (matches default download.path=/downloads)
       - ./prisma/data:/app/prisma/data # SQLite persistence (main DB + catalogue.sqlite)
     ports:
-      # Behind a reverse proxy on the same host, bind loopback-only:
-      # - "127.0.0.1:6767:6767"
       - "6767:6767"
     stop_grace_period: 20s
     restart: unless-stopped

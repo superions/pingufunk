@@ -8,19 +8,13 @@
 import { CREDENTIAL_ENV } from "./settings-redaction";
 import { isDownloadPathInput } from "./download-path-input";
 
-/** All 19 server secret environment variables (each also supports a `*_FILE` sibling). */
+/** All 13 server secret environment variables (each also supports a `*_FILE` sibling). */
 export const SERVER_SECRET_ENVS = [
   ...Object.values(CREDENTIAL_ENV),
   "DATABASE_URL",
   "PINGUFUNK_UI_PASSWORD",
-  "PINGUFUNK_FORWARD_AUTH_SECRET",
-  "PINGUFUNK_TOKEN_SECRET",
   "PINGUFUNK_WEBHOOK_URL",
   "PINGUFUNK_WEBHOOK_TOKEN",
-  "PINGUFUNK_PROXY_ORF_URL",
-  "PINGUFUNK_PROXY_SRF_URL",
-  "PINGUFUNK_PROXY_YOUTUBE_URL",
-  "PINGUFUNK_YOUTUBE_PO_TOKEN",
 ] as const;
 
 interface RuntimeEnvSpecEntry {
@@ -161,13 +155,6 @@ export const RUNTIME_ENV_SPEC: readonly RuntimeEnvSpecEntry[] = [
     defaultValue: "(bundled data/shows.json)",
     description: "Optional HTTP(S) URL for refreshing curated local show metadata.",
   },
-  {
-    name: "PINGUFUNK_YOUTUBE_COOKIES_FILE",
-    category: "security",
-    defaultValue: "(unset)",
-    description:
-      "Optional path-only server setting pointing to an absolute, regular, non-symlink Netscape cookies.txt file passed to yt-dlp for YouTube.",
-  },
   ...SERVER_SECRET_ENVS.filter((name) => name !== "DATABASE_URL").map(
     (name): RuntimeEnvSpecEntry => ({
       name,
@@ -271,24 +258,6 @@ export function getYtdlpPath(): string | undefined {
     throw new Error("Invalid PINGUFUNK_YTDLP_PATH configuration");
   }
   return trimmed;
-}
-
-/**
- * Resolve optional server-only `PINGUFUNK_YOUTUBE_COOKIES_FILE` path fail-closed against
- * relative paths, URL schemes, or control characters (symlink/regular-file enforcement runs
- * server-side via `O_RDONLY | O_NOFOLLOW` in `src/lib/youtube-auth.ts`).
- */
-export function getYoutubeCookiesFilePath(): string | undefined {
-  const raw = process.env.PINGUFUNK_YOUTUBE_COOKIES_FILE;
-  if (raw === undefined || raw === "") return undefined;
-  if (
-    raw.trim() !== raw ||
-    !isDownloadPathInput(raw) ||
-    !(raw.startsWith("/") || /^[A-Za-z]:[\\/]/.test(raw))
-  ) {
-    throw new Error("Invalid PINGUFUNK_YOUTUBE_COOKIES_FILE configuration");
-  }
-  return raw;
 }
 
 export function getRulesetsUrl(): string | undefined {

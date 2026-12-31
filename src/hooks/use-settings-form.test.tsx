@@ -27,8 +27,6 @@ import { useSettingsForm } from "./use-settings-form";
 import { NotificationsSettingsCard } from "@/app/settings/notifications-settings-card";
 import { SyncStatusCard } from "@/app/settings/sync-status-card";
 import { ArrIntegrationCard } from "@/app/settings/arr-integration-card";
-import { MatchingCoreCard } from "@/app/settings/matching-core-card";
-import { CatalogueSyncCard } from "@/app/settings/matching-settings-cards";
 import { SettingsSaveBanner } from "@/app/settings/settings-save-banner";
 
 function makeBaseSettings(
@@ -187,86 +185,6 @@ describe("useSettingsForm & Settings UX (P3.2)", () => {
     });
   });
 
-  it("renders, validates, and saves integration.sonarr.inventoryMaxMiB inside ArrIntegrationCard (R2.4a)", async () => {
-    const updateSettings = vi.fn(async () => undefined);
-    function Harness() {
-      const settings = makeBaseSettings({
-        "integration.sonarr.enabled": "true",
-        "integration.sonarr.url": "http://sonarr.local:8989",
-        "integration.sonarr.inventoryMaxMiB": "16",
-      });
-      const form = useSettingsForm({ settings, updateSettings });
-      return <ArrIntegrationCard target="sonarr" form={form} credentialStatus="present" />;
-    }
-
-    render(<Harness />);
-    const maxMibInput = screen.getByLabelText(/Maximales Sonarr-Inventar/i) as HTMLInputElement;
-    expect(maxMibInput.value).toBe("16");
-
-    const saveBtn = screen.getByRole("button", {
-      name: /Sonarr-Einstellungen speichern/i,
-    }) as HTMLButtonElement;
-
-    // Out-of-bounds value (>64 MiB) disables save button and marks field invalid.
-    fireEvent.change(maxMibInput, { target: { value: "128" } });
-    expect(maxMibInput.getAttribute("aria-invalid")).toBe("true");
-    expect(saveBtn.disabled).toBe(true);
-
-    // Valid value (32 MiB) enables save and persists integration.sonarr.inventoryMaxMiB.
-    fireEvent.change(maxMibInput, { target: { value: "32" } });
-    expect(maxMibInput.getAttribute("aria-invalid")).toBe("false");
-    expect(saveBtn.disabled).toBe(false);
-
-    fireEvent.click(saveBtn);
-    await waitFor(() => {
-      expect(updateSettings).toHaveBeenCalledWith({
-        "integration.sonarr.inventoryMaxMiB": "32",
-      });
-    });
-  });
-
-  it("renders, validates, and saves tagFilter and inventory.includeCutoffUnmet in ArrIntegrationCard (R2.4b)", async () => {
-    const updateSettings = vi.fn(async () => undefined);
-    function Harness() {
-      const settings = makeBaseSettings({
-        "integration.radarr.enabled": "true",
-        "integration.radarr.url": "http://radarr.local:7878",
-        "integration.radarr.tagFilter": "",
-        "inventory.includeCutoffUnmet": "false",
-      });
-      const form = useSettingsForm({ settings, updateSettings });
-      return <ArrIntegrationCard target="radarr" form={form} credentialStatus="present" />;
-    }
-
-    render(<Harness />);
-    const tagInput = screen.getByLabelText(/Tag-Filter/i) as HTMLInputElement;
-    const cutoffCheckbox = screen.getByRole("checkbox", {
-      name: /Cutoff-Upgrades einbeziehen/i,
-    }) as HTMLInputElement;
-    const saveBtn = screen.getByRole("button", {
-      name: /Radarr-Einstellungen speichern/i,
-    }) as HTMLButtonElement;
-
-    // Invalid tag characters disable saving.
-    fireEvent.change(tagInput, { target: { value: "bad<tag>" } });
-    expect(tagInput.getAttribute("aria-invalid")).toBe("true");
-    expect(saveBtn.disabled).toBe(true);
-
-    // Valid comma-separated tags + cutoff toggle persist cleanly.
-    fireEvent.change(tagInput, { target: { value: "mediathek, deutsch" } });
-    fireEvent.click(cutoffCheckbox);
-    expect(tagInput.getAttribute("aria-invalid")).toBe("false");
-    expect(saveBtn.disabled).toBe(false);
-
-    fireEvent.click(saveBtn);
-    await waitFor(() => {
-      expect(updateSettings).toHaveBeenCalledWith({
-        "integration.radarr.tagFilter": "mediathek, deutsch",
-        "inventory.includeCutoffUnmet": "true",
-      });
-    });
-  });
-
   it("renders SettingsSaveBanner with proper ARIA role and dismiss action", () => {
     const onDismiss = vi.fn();
     render(
@@ -279,75 +197,5 @@ describe("useSettingsForm & Settings UX (P3.2)", () => {
     expect(alert.textContent).toContain("Wartungsmodus aktiv");
     fireEvent.click(screen.getByRole("button", { name: /Hinweis schließen/i }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
-  it("clears unsaved drafts via resetDraft(), validates matching.threshold with aria-invalid, and sends { mode: 'full' } on Voll-Sync erzwingen (R6.6)", async () => {
-    const updateSettings = vi.fn(async () => undefined);
-    const resetSetting = vi.fn(async () => undefined);
-    const settings = makeBaseSettings({ "matching.threshold": "0.8" });
-
-    const { result } = renderHook(() =>
-      useSettingsForm({ settings, updateSettings, resetSetting })
-    );
-    act(() => {
-      result.current.setFieldValue("matching.threshold", "0.9");
-    });
-    expect(result.current.dirtyKeys).toEqual(["matching.threshold"]);
-    act(() => {
-      result.current.resetDraft();
-    });
-    expect(result.current.dirtyKeys).toEqual([]);
-    expect(result.current.getFieldValue("matching.threshold")).toBe("0.8");
-
-    // MatchingCoreCard invalid threshold marks aria-invalid="true" & disables Save
-    function MatchingHarness() {
-      const form = useSettingsForm({ settings, updateSettings, resetSetting });
-      return <MatchingCoreCard form={form} />;
-    }
-    const { unmount } = render(<MatchingHarness />);
-    const thresholdInput = screen.getByLabelText("Schwellwert") as HTMLInputElement;
-    const saveBtn = screen.getByRole("button", { name: /^Speichern$/i }) as HTMLButtonElement;
-    fireEvent.change(thresholdInput, { target: { value: "2.5" } });
-    expect(thresholdInput.getAttribute("aria-invalid")).toBe("true");
-    expect(saveBtn.disabled).toBe(true);
-    unmount();
-
-    // CatalogueSyncCard "Voll-Sync erzwingen" posts { mode: "full" }
-    apiFetchMock
-      .mockResolvedValueOnce({
-        itemCount: 100,
-        backend: "sqlite",
-        lastFullSyncAt: null,
-        lastDiffSyncAt: null,
-        lastError: null,
-      })
-      .mockResolvedValueOnce({
-        status: {
-          itemCount: 200,
-          backend: "sqlite",
-          lastFullSyncAt: null,
-          lastDiffSyncAt: null,
-          lastError: null,
-        },
-      });
-    function CatalogueHarness() {
-      const form = useSettingsForm({ settings, updateSettings, resetSetting });
-      return (
-        <CatalogueSyncCard
-          form={form}
-          settings={settings}
-          arrCredentials={{ sonarr: "missing", radarr: "missing" }}
-        />
-      );
-    }
-    render(<CatalogueHarness />);
-    await waitFor(() => expect(apiFetchMock).toHaveBeenCalledWith("/api/catalogue/sync"));
-    fireEvent.click(screen.getByRole("button", { name: /Voll-Sync erzwingen/i }));
-    await waitFor(() =>
-      expect(apiFetchMock).toHaveBeenCalledWith("/api/catalogue/sync", {
-        method: "POST",
-        body: { mode: "full" },
-      })
-    );
   });
 });

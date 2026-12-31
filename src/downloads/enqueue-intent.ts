@@ -19,7 +19,6 @@ export interface EnqueuePayload {
   status: "queued" | "paused";
   progress: number;
   priority?: number;
-  totalSize?: bigint;
   mediaExpectations: string | null;
 }
 type IntentRow = {

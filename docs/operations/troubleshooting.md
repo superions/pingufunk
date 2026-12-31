@@ -9,49 +9,30 @@ Fehler-Playbooks für häufige Störungen zusammen.
 
 ### Betriebs-Endpunkte
 
-| Endpunkt                              | Zweck                                                                                                                                                         | Typischer Einsatz             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
-| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                                                                                                   | Liveness-Probe                |
-| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); Schema-Prüfung einmalig gecacht, laufend nur leichte DB-Abfrage                                            | Docker/Kubernetes Readiness   |
-| `GET /api/metrics`                    | Prometheus-Textformat (`text/plain; version=0.0.4`): Request-/Latenz-, Katalog-, Worker-, Cache-, Enrichment-, DB- & Disk-Metriken (`X-Api-Key` / UI-Session) | Prometheus / Grafana Scraping |
-| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit                                                                              | Betriebs-Check & `/settings`  |
-| `GET /api/diagnostics`                | Persistentes redaktiertes Audit-Log (`ActivityEvent`, bis 3.000 Einträge) + Live-Ringpuffer                                                                   | Ursachenanalyse & `/logs`     |
-| `GET /api/diagnostics/decisions/[id]` | Abruf eines gespeicherten, redaktierten `DecisionReport` per `X-Pingufunk-Diagnostic-Id`-UUID (5-Min-TTL)                                                     | Newznab-/Such-Korrelation     |
-| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                                                                                                     | Matching-Diagnose in `/logs`  |
+| Endpunkt                              | Zweck                                                                            | Typischer Einsatz            |
+| ------------------------------------- | -------------------------------------------------------------------------------- | ---------------------------- |
+| `GET /api/health?mode=live`           | Prozess lebt (`HTTP 200`, keine DB-Abfrage)                                      | Liveness-Probe               |
+| `GET /api/health?mode=ready`          | Prozess + DB erreichbar (`HTTP 200`, sonst `503`); blockiert nicht durch Syncs   | Docker/Kubernetes Readiness  |
+| `GET /api/system`                     | Backend, DB-Schema-Status, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeit | Betriebs-Check & `/settings` |
+| `GET /api/diagnostics`                | Letzte 100 redaktierte Aktivitäten aus dem Ringpuffer                            | Ursachenanalyse & `/logs`    |
+| `POST /api/diagnostics/match-explain` | Schreibfreier Dry-Run-Match-Debugger für Serien und Filme                        | Matching-Diagnose in `/logs` |
 
-### Prometheus-Scraping (`/api/metrics`)
+> **Ehrlicher Hinweis zu Metriken:** Pingufunk bietet derzeit **keinen**
+> Prometheus-`/metrics`-Endpunkt. Für Monitoring eignen sich `/api/health?mode=ready`,
+> strukturierte JSON-Logs (`LOG_FORMAT=json`) und die integrierten Webhooks.
 
-- `GET /api/metrics` liefert Standard-Prometheus-Textformat ohne Secrets oder
-  Suchbegriffe (`Cache-Control: no-store`).
-- **Auth-Vertrag:** Zulässig mit gültigem `PINGUFUNK_API_KEY` (`X-Api-Key`-Header
-  oder `?apikey=`, auch wenn `PINGUFUNK_UI_PASSWORD` aktiv ist), einer gültigen
-  Web-UI-Session (bzw. verifizierter Forward-Auth) oder im offenen Betrieb ohne
-  konfigurierte Auth; sonst `401` (`503` bei fehlkonfigurierten Secrets).
-
-### Strukturierte Logs & Request-Korrelation
+### Strukturierte Logs & Webhooks
 
 - Mit `LOG_FORMAT=json` schreibt `src/lib/logger.ts` zeilenweises NDJSON mit den
-  Feldern `ts`, `level`, `scope`, `msg`, automatischer `requestId` (über
-  `AsyncLocalStorage`, optional via `X-Request-Id`-Header) sowie `correlationId`
-  (identisch zum Antwort-Header `X-Pingufunk-Diagnostic-Id` auf `/api/newznab`)
-  und automatisch redaktierten Kontext-Metadaten (geeignet für Loki, Vector,
-  Fluent Bit oder `journald`).
-- Jede `X-Pingufunk-Diagnostic-Id`-UUID aus einem Newznab-Response lässt sich
-  innerhalb von 5 Minuten über `GET /api/diagnostics/decisions/<uuid>` oder
-  direkt unter `/logs` nachschlagen.
+  Feldern `ts`, `level`, `scope`, `msg` und automatisch redaktierten
+  Kontext-Metadaten (geeignet für Loki, Vector, Fluent Bit oder `journald`).
 - Über `LOG_LEVEL=warn` lässt sich das Grundrauschen reduzieren (`info` ist
   Standard; `LOG_LEVEL=debug` aktiviert zusätzliche Diagnosemeldungen wie
   gecachte Quellen-Fehlschläge).
 - Optionale Webhooks (`PINGUFUNK_WEBHOOK_URL_FILE`, 6 Formate: `generic`,
-  `ntfy`, `gotify`, `discord`, `telegram`, `pushover`) nutzen begrenzte
-  non-blocking Retries (`2 s`, `8 s`, `20 s`) bei transienten Zustellfehlern
-  und unterstützen 7 Opt-in-Ereignisse mit DB-Deduplizierung: abgeschlossene
-  Downloads (`notifications.onDownloadCompleted`), dauerhaft fehlgeschlagene
-  Downloads (`notifications.onDownloadFailed`), bald ablaufende überwachte
-  Titel (`notifications.onExpiringSoon`), wiederholte Sync-Fehler ≥ 3×
-  (`notifications.onSyncFailed`), Worker-/Enrichment-/YouTube-Störungen
-  (`notifications.onWorkerAlert`), geringen freien Speicherplatz
-  (`notifications.onDiskLow`) sowie Login-Lockouts (`notifications.onAuthLockout`).
+  `ntfy`, `gotify`, `discord`, `telegram`, `pushover`) alarmieren bei
+  dauerhaft fehlgeschlagenen Downloads, wiederholten Sync-Fehlern (≥ 3×) und
+  bald ablaufenden überwachten Titeln.
 
 ---
 
@@ -77,19 +58,14 @@ Fehler-Playbooks für häufige Störungen zusammen.
 - **Symptom:** Downloads oder Anreicherungen von ORF/SRF schlagen mit `HTTP 403`
   oder `unavailable` fehl.
 - **Prüfung:**
-  1. Prüfen, ob ein gültiger `http://`- oder `https://`-Proxy über
-     `PINGUFUNK_PROXY_ORF_URL_FILE`, `PINGUFUNK_PROXY_SRF_URL_FILE` (oder den
-     globalen Fallback `PINGUFUNK_STREAMING_PROXY_URL_FILE`) konfiguriert ist.
-     Authentifizierte HTTP(S)-Proxys (`http://user:pass@host:port`) werden
-     unterstützt und automatisch redaktiert; `socks5://` wird von Undici
-     `ProxyAgent` abgelehnt.
-  2. Verbindung direkt in `/settings` → _Allgemein_ mit passendem **Proxy-Scope**
-     (`ORF`, `SRF`, `YouTube` oder `Global`) über **Proxy testen** (oder per
-     `POST /api/proxy-test` mit `{ "scope": "orf" | "srf" | "youtube" | "default" }`)
-     prüfen — arbeitet rein lesend und läuft auch im Wartungsmodus
-     (`PINGUFUNK_WRITES_ENABLED=0`).
-- **Behebung:** Geeigneten geographisch passenden HTTP(S)-Proxy über das
-  sender-spezifische Secret bereitstellen (ARD/ZDF/ARTE bleiben direkt);
+  1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` gesetzt und ohne
+     eingebettete Zugangsdaten formuliert ist (Proxy-URLs mit `user:pass@`
+     werden aus Sicherheitsgründen abgelehnt).
+  2. Verbindung direkt in `/settings` → _Allgemein_ über **Proxy testen**
+     (oder per `POST /api/proxy-test`) prüfen — arbeitet rein lesend und läuft
+     auch im Wartungsmodus (`PINGUFUNK_WRITES_ENABLED=0`).
+- **Behebung:** Geeigneten geographisch passenden Proxy ohne eingebettete
+  URL-Credentials über `PINGUFUNK_STREAMING_PROXY_URL_FILE` bereitstellen;
   anschließend betroffenen Sender-Cache unter `/settings` → _Cache_ leeren.
 
 ### Playbook 3: Disk-Space-Guard blockiert Downloads / verwaiste Dateien
@@ -104,8 +80,8 @@ Fehler-Playbooks für häufige Störungen zusammen.
      (`GET /api/system/orphans`) auf abgebrochene Transfers älter als 10 Minuten
      prüfen.
 - **Behebung:** Speicherplatz freigeben und bestätigte verwaiste Dateien über
-  die UI bereinigen; optional DB-History-Retention (`download.historyRetentionDays`,
-  `download.failedRetentionDays`, `download.historyMaxEntries`) aktivieren.
+  die UI bereinigen; optional DB-History-Retention (`download.historyRetentionDays`
+  / `download.historyMaxEntries`) aktivieren.
 
 ### Playbook 4: `SQLITE_BUSY` oder Legacy-Ledger-Abbruch beim Start
 
@@ -184,6 +160,6 @@ Fehler-Playbooks für häufige Störungen zusammen.
   - `DATABASE_URL_FILE` ist ein Symlink, leer, relativ oder unlesbar.
   - `DATABASE_PROVIDER` widerspricht dem URL-Protokoll.
   - Ungültige PG-Query-Parameter (z. B. `pgbouncer=true`,
-    ungültiges `sslmode` bzw. `sslmode=prefer` beim Cutover, `connection_limit > 20`).
+    `sslmode=verify-full`, `connection_limit > 20`).
 - **Behebung:** Konfiguration gemäß [database.md](database.md) korrigieren und
   Container neu starten.

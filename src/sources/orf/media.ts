@@ -1,11 +1,7 @@
+import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { sourceInstant } from "@/lib/content-dates";
-import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
-import {
-  parseHlsCodecsToSourceMediaCodecs,
-  parseHlsMasterManifest,
-  type HlsMediaTrack,
-} from "@/lib/hls-manifest";
+import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -15,18 +11,13 @@ import {
   inferDirectSubtitleFormat,
   type SourceAudioKind,
   type SourceAudioTrack,
-  type SourceMediaCodecs,
   type SourceSubtitleTrack,
 } from "../types";
 
 export const MAX_ORF_HTML_BYTES = 2 * 1024 * 1024;
 const MAX_ORF_HLS_BYTES = 1024 * 1024;
-const MAX_WALK_NODES = 4_096;
-const MAX_WALK_DEPTH = 16;
 const JSON_LD_SCRIPT_PATTERN =
   /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
-const NEXT_DATA_SCRIPT_PATTERN =
-  /<script\b[^>]*id\s*=\s*["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i;
 
 /** Strict SSRF boundary for public ORF ON HTML/JSON-LD fetches (zero API salts/secrets). */
 export function isAllowedOrfWebsiteUrl(raw: string): boolean {
@@ -45,13 +36,6 @@ export function isAllowedOrfWebsiteUrl(raw: string): boolean {
   } catch {
     return false;
   }
-}
-
-/** Extract the numeric ORF ON video ID from `https://on.orf.at/video/<id>/...`. */
-export function extractOrfVideoId(website: string): string | null {
-  if (!isAllowedOrfWebsiteUrl(website)) return null;
-  const match = new URL(website).pathname.match(/^\/video\/(\d{4,16})(?:\/|$)/);
-  return match?.[1] ?? null;
 }
 
 /** Safe HTTPS syntax check for ORF media & subtitle URLs without CDN host allowlists. */
@@ -134,103 +118,9 @@ function isVideoObjectType(rawType: unknown): boolean {
   return false;
 }
 
-/**
- * Inspect structured JSON (`__NEXT_DATA__`) strictly for the target ORF video ID so a DRM-protected
- * teaser/recommendation card elsewhere in the page HTML never triggers a false positive.
- */
-function inspectStructuredDrmFlag(root: unknown, targetVideoId: string | null): boolean | null {
-  let visited = 0;
-  const stack: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
-  let foundTargetFlag: boolean | null = null;
-  let foundAnyIdBearingDrmObject = false;
-  let foundUnidentifiedTrue = false;
-
-  while (stack.length > 0 && visited < MAX_WALK_NODES) {
-    const current = stack.pop()!;
-    if (!current.value || typeof current.value !== "object" || current.depth > MAX_WALK_DEPTH) {
-      continue;
-    }
-    visited++;
-
-    if (Array.isArray(current.value)) {
-      for (let i = current.value.length - 1; i >= 0; i--) {
-        stack.push({ value: current.value[i], depth: current.depth + 1 });
-      }
-      continue;
-    }
-
-    const record = current.value as Record<string, unknown>;
-    const hasDrmField = typeof record.is_drm_protected === "boolean";
-    if (hasDrmField) {
-      const idVal = record.id ?? record.video_id ?? record.media_id;
-      const idStr =
-        typeof idVal === "number" || typeof idVal === "string" ? String(idVal).trim() : null;
-      if (idStr) {
-        foundAnyIdBearingDrmObject = true;
-        if (targetVideoId && idStr === targetVideoId) {
-          foundTargetFlag = Boolean(record.is_drm_protected);
-        }
-      } else if (record.is_drm_protected === true) {
-        foundUnidentifiedTrue = true;
-      }
-    }
-
-    for (const val of Object.values(record)) {
-      if (val && typeof val === "object") {
-        stack.push({ value: val, depth: current.depth + 1 });
-      }
-    }
-  }
-
-  if (foundTargetFlag !== null) return foundTargetFlag;
-  if (targetVideoId && foundAnyIdBearingDrmObject) return false;
-  return foundUnidentifiedTrue ? true : null;
-}
-
-/**
- * Scope DRM detection to the target video JSON object whenever structured payload or video IDs
- * exist in HTML, preventing false positives from DRM-protected sidebar teasers.
- */
-function detectScopedOrfDrm(html: string, targetVideoId: string | null): boolean {
-  const nextMatch = NEXT_DATA_SCRIPT_PATTERN.exec(html);
-  if (nextMatch?.[1]) {
-    try {
-      const parsed: unknown = JSON.parse(nextMatch[1].trim());
-      const structuredResult = inspectStructuredDrmFlag(parsed, targetVideoId);
-      if (structuredResult !== null) return structuredResult;
-    } catch {
-      /* Fall through to bounded object-level inspection. */
-    }
-  }
-
-  // Inspect flat JSON objects containing `is_drm_protected` without crossing `{ ... }` boundaries.
-  const objectPattern = /\{[^{}]*"is_drm_protected"\s*:\s*(true|false)[^{}]*\}/gi;
-  let sawAnyObjectWithId = false;
-  let matchedTargetDrm: boolean | null = null;
-  let sawAnonymousDrmTrue = false;
-
-  for (const match of html.matchAll(objectPattern)) {
-    const block = match[0];
-    const isTrue = match[1].toLowerCase() === "true";
-    const idMatch = /"(?:id|video_id|media_id)"\s*:\s*"?(\d{4,16})"?/i.exec(block);
-    if (idMatch) {
-      sawAnyObjectWithId = true;
-      if (targetVideoId && idMatch[1] === targetVideoId) {
-        matchedTargetDrm = isTrue;
-      }
-    } else if (isTrue) {
-      sawAnonymousDrmTrue = true;
-    }
-  }
-
-  if (matchedTargetDrm !== null) return matchedTargetDrm;
-  if (targetVideoId && sawAnyObjectWithId) return false;
-  return sawAnonymousDrmTrue;
-}
-
-/** Extract scoped DRM flag and VideoObject `expires` from public `on.orf.at` HTML. */
-export function extractOrfPageFacts(html: string, targetVideoId?: string | null): OrfPageFacts {
-  const drmProtected = detectScopedOrfDrm(html, targetVideoId ?? null);
+/** Extract fail-closed DRM flag and VideoObject `expires` from public `on.orf.at` HTML. */
+export function extractOrfPageFacts(html: string): OrfPageFacts {
+  const drmProtected = /"is_drm_protected"\s*:\s*true/i.test(html);
   let expiresEpoch: number | null = null;
 
   JSON_LD_SCRIPT_PATTERN.lastIndex = 0;
@@ -272,16 +162,9 @@ export interface OrfHlsInspection {
   audioDescription: boolean;
   signLanguage: boolean;
   clearSpeech: boolean;
-  secondaryAudio?: {
-    url: string;
-    language: string;
-    title?: string;
-  };
   audioTracks: SourceAudioTrack[];
-  subtitleTracks: SourceSubtitleTrack[];
   subtitleLanguages: string[];
   hohSubtitleLanguages: Set<string>;
-  mediaCodecs?: SourceMediaCodecs;
 }
 
 function classifyOrfAudioTrack(track: HlsMediaTrack) {
@@ -290,7 +173,7 @@ function classifyOrfAudioTrack(track: HlsMediaTrack) {
     track.describesVideo ||
     /\b(?:audiodeskription|h[öo]rfilm|h[öo]rfassung)\b|(?:^|[._-])ad(?:[._-]|$)/i.test(combined);
   const signLanguage =
-    /\b(?:geb[äa]rdensprache|gebaerdensprache)\b|(?:^|[\s([{._-])(?:ÖGS|OEGS|DGS|DSGS)(?=$|[\s)\]},._:-])/i.test(
+    /\b(?:geb[äa]rdensprache|gebaerdensprache)\b|(?:^|[\s([{._-])(?:ÖGS|OEGS|DGS)(?=$|[\s)\]},._:-])/i.test(
       combined
     );
   const clearSpeech =
@@ -318,21 +201,6 @@ function classifyOrfAudioTrack(track: HlsMediaTrack) {
   };
 }
 
-function rankOrfAudioTrack(
-  a: ReturnType<typeof classifyOrfAudioTrack>,
-  b: ReturnType<typeof classifyOrfAudioTrack>
-): number {
-  const defDiff = (a.track.isDefault ? 0 : 1) - (b.track.isDefault ? 0 : 1);
-  if (defDiff !== 0) return defDiff;
-  const autoDiff = (a.track.autoSelect ? 0 : 1) - (b.track.autoSelect ? 0 : 1);
-  if (autoDiff !== 0) return autoDiff;
-  return (a.track.uri ?? "").localeCompare(b.track.uri ?? "");
-}
-
-/**
- * Inspect an ORF HLS master manifest via the `orf` proxy scope, applying deterministic
- * `DEFAULT`/`AUTOSELECT`/`audioGroupId` ranking, secondary original audio, and HLS subtitles.
- */
 export async function inspectOrfHls(
   masterUrl: string,
   budget: HttpRequestBudget,
@@ -346,7 +214,7 @@ export async function inspectOrfHls(
   const response = await fetchWithRetry(
     cleanUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0, proxyScope: "orf" }
+    { requestBudget: budget, maxRetries: 0 }
   );
   if (response.status === 403) {
     void response.body?.cancel().catch(() => {});
@@ -363,7 +231,6 @@ export async function inspectOrfHls(
       signLanguage: false,
       clearSpeech: false,
       audioTracks: [],
-      subtitleTracks: [],
       subtitleLanguages: [],
       hohSubtitleLanguages: new Set(),
     };
@@ -394,75 +261,18 @@ export async function inspectOrfHls(
       signLanguage: false,
       clearSpeech: false,
       audioTracks: [],
-      subtitleTracks: [],
       subtitleLanguages: [],
       hohSubtitleLanguages: new Set(),
     };
   }
 
-  const classified = manifest.audioTracks.map(classifyOrfAudioTrack);
-  const audioTracks: SourceAudioTrack[] = classified.map((entry) => ({
-    language: entry.languageIso2 ?? entry.language ?? "und",
-    kind: entry.kind,
-    ...(entry.track.name ? { label: entry.track.name } : {}),
-    ...(entry.track.uri ? { url: entry.track.uri } : {}),
-    ...(entry.track.channels ? { channels: entry.track.channels } : {}),
-  }));
-
-  const germanEligible = classified.filter(
-    (entry) =>
-      isGermanLanguageCode(entry.language) && !entry.audioDescription && !entry.signLanguage
-  );
-  const germanStd = germanEligible.filter((entry) => !entry.clearSpeech);
-  const primaryPool = germanStd.length > 0 ? germanStd : germanEligible;
-  const nonAdFallback = classified.filter(
-    (entry) => !entry.audioDescription && !entry.signLanguage
-  );
-  const chosen =
-    primaryPool.length > 0
-      ? [...primaryPool].sort(rankOrfAudioTrack)[0]
-      : nonAdFallback.length > 0
-        ? [...nonAdFallback].sort(rankOrfAudioTrack)[0]
-        : classified.length > 0
-          ? [...classified].sort(rankOrfAudioTrack)[0]
-          : null;
-
-  const secondaryCandidate =
-    chosen && isGermanLanguageCode(chosen.language) && !chosen.audioDescription
-      ? classified
-          .filter(
-            (entry) =>
-              Boolean(entry.track.uri) &&
-              entry.track.uri !== chosen.track.uri &&
-              !entry.audioDescription &&
-              !entry.signLanguage &&
-              entry.language !== null &&
-              !isGermanLanguageCode(entry.language)
-          )
-          .sort(rankOrfAudioTrack)[0]
-      : undefined;
-
-  const matchingGroups = new Set<string>();
-  if (chosen?.track.groupId) matchingGroups.add(chosen.track.groupId);
-
   const eligibleVariants = manifest.variants
-    .filter((variant) => {
-      if (
-        variant.audioGroupId &&
-        matchingGroups.size > 0 &&
-        !matchingGroups.has(variant.audioGroupId)
-      ) {
-        return false;
-      }
-      if (
-        effectiveMaxHeight !== undefined &&
-        variant.height !== null &&
-        variant.height > effectiveMaxHeight
-      ) {
-        return false;
-      }
-      return true;
-    })
+    .filter(
+      (variant) =>
+        effectiveMaxHeight === undefined ||
+        variant.height === null ||
+        variant.height <= effectiveMaxHeight
+    )
     .sort((a, b) => {
       const hDiff = (b.height ?? 0) - (a.height ?? 0);
       if (hDiff !== 0) return hDiff;
@@ -476,31 +286,33 @@ export async function inspectOrfHls(
 
   const subtitleLanguages = new Set<string>();
   const hohSubtitleLanguages = new Set<string>();
-  const subtitleTracks: SourceSubtitleTrack[] = [];
-  const seenSubs = new Set<string>();
   for (const sub of manifest.subtitleTracks) {
     const iso1 = normalizeOrfIso1(sub.language) ?? "de";
     subtitleLanguages.add(iso1);
-    const hoh = sub.transcribesSpokenDialog || sub.describesMusicAndSound || isHohHint(sub.name);
-    if (hoh) hohSubtitleLanguages.add(iso1);
-    if (sub.uri && isSafeOrfMediaUrl(sub.uri) && !seenSubs.has(sub.uri)) {
-      seenSubs.add(sub.uri);
-      const iso2 = normalizeIso2(sub.language) ?? normalizeIso2(iso1) ?? "deu";
-      subtitleTracks.push({
-        url: sub.uri,
-        language: iso2,
-        format: isOrfHlsUrl(sub.uri) ? "hls" : inferDirectSubtitleFormat(sub.uri),
-        ...(hoh ? { hearingImpaired: true } : {}),
-        ...(sub.forced ? { forced: true } : {}),
-        ...(sub.name ? { label: sub.name } : {}),
-      });
+    if (sub.transcribesSpokenDialog || sub.describesMusicAndSound || isHohHint(sub.name)) {
+      hohSubtitleLanguages.add(iso1);
     }
   }
 
-  const mediaCodecs = parseHlsCodecsToSourceMediaCodecs(
-    bestVariant?.codecs,
-    chosen?.track.channels
+  const classified = manifest.audioTracks.map(classifyOrfAudioTrack);
+  const audioTracks: SourceAudioTrack[] = classified.map((entry) => ({
+    language: entry.languageIso2 ?? entry.language ?? "und",
+    kind: entry.kind,
+    ...(entry.track.name ? { label: entry.track.name } : {}),
+    ...(entry.track.uri ? { url: entry.track.uri } : {}),
+  }));
+
+  const germanEligible = classified.filter(
+    (entry) =>
+      isGermanLanguageCode(entry.language) && !entry.audioDescription && !entry.signLanguage
   );
+  const germanStd = germanEligible.filter((entry) => !entry.clearSpeech);
+  const primaryPool = germanStd.length > 0 ? germanStd : germanEligible;
+  const chosen =
+    primaryPool[0] ??
+    classified.find((entry) => !entry.audioDescription && !entry.signLanguage) ??
+    classified[0] ??
+    null;
 
   return {
     geoblocked: false,
@@ -515,20 +327,9 @@ export async function inspectOrfHls(
     audioDescription: chosen?.audioDescription ?? false,
     signLanguage: chosen?.signLanguage ?? false,
     clearSpeech: chosen?.clearSpeech ?? false,
-    ...(secondaryCandidate?.track.uri && secondaryCandidate.languageIso2
-      ? {
-          secondaryAudio: {
-            url: secondaryCandidate.track.uri,
-            language: secondaryCandidate.languageIso2,
-            ...(secondaryCandidate.track.name ? { title: secondaryCandidate.track.name } : {}),
-          },
-        }
-      : {}),
     audioTracks,
-    subtitleTracks,
     subtitleLanguages: [...subtitleLanguages],
     hohSubtitleLanguages,
-    ...(mediaCodecs ? { mediaCodecs } : {}),
   };
 }
 

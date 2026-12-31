@@ -1,7 +1,11 @@
+import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
-import { notifyWorkerAlert } from "@/lib/notifications";
 import { createProcessSingleton } from "@/lib/process-singleton";
-import { readArrTagFilter } from "@/lib/arr-tag-filter";
+import {
+  getWebhookConfig,
+  notifyExpiringSoonItems,
+  type ExpiringNotificationItem,
+} from "@/lib/notifications";
 import { getSetting } from "@/lib/settings";
 import { writesEnabled } from "@/lib/write-gate";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
@@ -9,6 +13,7 @@ import { onInventorySynced } from "@/inventory/sync";
 import { getCatalogueStore } from "@/catalogue/store";
 import type { CatalogueStore } from "@/catalogue/types";
 import { onCatalogueSynced } from "@/catalogue/sync";
+import { computeInventoryAvailability } from "@/orchestration/availability";
 import { primaryItemUrl } from "@/sources/enrichment-renditions";
 import {
   getStoredEnrichments,
@@ -16,6 +21,7 @@ import {
   urlIdentityHash,
 } from "@/sources/enrichment-store";
 import { isStoredEnrichmentSettled } from "@/sources/facts-hydration";
+import { enrichSourceAudio, resolveSourceWarmupLane } from "@/sources/registry";
 import { recordActivity } from "@/lib/activity-log";
 import {
   clearDemandEnrichmentHandler,
@@ -26,13 +32,7 @@ import {
   collectWantedYoutubeCandidates,
   MAX_WANTED_YOUTUBE_CANDIDATES_PER_RUN,
 } from "@/server/enrichment-warmup-youtube";
-import {
-  dispatchExpiringSoonNotifications,
-  enrichItemsInPartitionedChunks,
-} from "@/server/enrichment-worker-tasks";
 import type { ApiResultItem } from "@/types";
-
-export { dispatchExpiringSoonNotifications };
 
 const MAX_DEMAND_QUEUE = 256;
 const MAX_DEMAND_BATCH_SIZE = 32;
@@ -40,6 +40,22 @@ const MAX_WANTED_CANDIDATES_PER_RUN = 120;
 const DEMAND_FLUSH_DELAY_MS = 250;
 const PERIODIC_WARM_INTERVAL_MS = 30 * 60 * 1000;
 const PERIODIC_EXPIRY_CHECK_INTERVAL_MS = 60 * 60 * 1000;
+
+// Mediathek omits timeoutMs so batch-enrichment honors per-module timeouts (8s ZDF vs 4s others).
+// 3 items at concurrency 3 keeps 1 wave <= 8s inside the 15s HttpRequestBudget ceiling.
+const CHUNK_PROFILES: Record<
+  "mediathek" | "youtube",
+  {
+    chunkSize: number;
+    concurrency: number;
+    timeoutMs?: number;
+    budgetAttempts: number;
+    budgetMs: number;
+  }
+> = {
+  mediathek: { chunkSize: 3, concurrency: 3, budgetAttempts: 24, budgetMs: 15_000 },
+  youtube: { chunkSize: 2, concurrency: 2, timeoutMs: 10_000, budgetAttempts: 8, budgetMs: 15_000 },
+};
 
 export interface EnrichmentWorkerStatus {
   running: boolean;
@@ -88,6 +104,67 @@ function getWorkerState(): EnrichmentWorkerRuntimeState {
     lastWarmEnrichedCount: 0,
     lastError: null,
   }));
+}
+
+function hasEnrichedFacts(item: ApiResultItem, variants: ApiResultItem[] | undefined): boolean {
+  return Boolean(
+    variants?.some(
+      (v) =>
+        v !== item &&
+        Boolean(
+          v.audioLanguage ||
+          v.sourceVideoDimensions?.length ||
+          v.audioDescription ||
+          v.originalVersion ||
+          v.signLanguage ||
+          v.clearSpeech
+        )
+    )
+  );
+}
+
+/**
+ * Partition pending items into Mediathek HTTP and YouTube subprocess lanes and process each lane
+ * in fresh bounded chunks so slow yt-dlp subprocesses never starve Mediathek HTTP items.
+ */
+async function enrichItemsInPartitionedChunks(
+  items: ApiResultItem[],
+  signal?: AbortSignal
+): Promise<{ processed: number; enriched: number }> {
+  const mediathekItems: ApiResultItem[] = [];
+  const youtubeItems: ApiResultItem[] = [];
+  for (const item of items) {
+    if (resolveSourceWarmupLane(item) === "subprocess") youtubeItems.push(item);
+    else mediathekItems.push(item);
+  }
+
+  let processed = 0;
+  let enriched = 0;
+  const lanes = [
+    { laneItems: mediathekItems, profile: CHUNK_PROFILES.mediathek },
+    { laneItems: youtubeItems, profile: CHUNK_PROFILES.youtube },
+  ];
+
+  for (const { laneItems, profile } of lanes) {
+    for (let i = 0; i < laneItems.length; i += profile.chunkSize) {
+      if (signal?.aborted) return { processed, enriched };
+      const chunk = laneItems.slice(i, i + profile.chunkSize);
+      const resultMap = await enrichSourceAudio(
+        chunk,
+        new HttpRequestBudget(profile.budgetAttempts, profile.budgetMs),
+        {
+          concurrency: profile.concurrency,
+          ...(profile.timeoutMs !== undefined ? { timeoutMs: profile.timeoutMs } : {}),
+          signal,
+        }
+      );
+      processed += chunk.length;
+      for (const item of chunk) {
+        if (hasEnrichedFacts(item, resultMap.get(item))) enriched++;
+      }
+    }
+  }
+  return { processed, enriched };
 }
 
 function scheduleDemandDrain(): void {
@@ -168,9 +245,8 @@ export async function drainDemandQueue(signal?: AbortSignal): Promise<number> {
 }
 
 /**
- * Priority 2: Demand-driven pre-warming of ONLY wanted missing (and optional cutoff-unmet)
- * ArrInventory titles joined locally against CatalogueStore. Unmonitored/unreleased catalogue
- * items generate 0 API calls.
+ * Priority 2: Demand-driven pre-warming of ONLY wanted missing ArrInventory titles
+ * joined locally against CatalogueStore. Unmonitored catalogue items generate 0 API calls.
  */
 export async function warmWantedInventoryEnrichment(options?: {
   store?: CatalogueStore;
@@ -189,18 +265,9 @@ export async function warmWantedInventoryEnrichment(options?: {
     const started = Date.now();
     try {
       const store = options?.store ?? getCatalogueStore();
-      const [
-        status,
-        youtubeEnabledSetting,
-        rawIncludeCutoff,
-        rawSonarrTagFilter,
-        rawRadarrTagFilter,
-      ] = await Promise.all([
+      const [status, youtubeEnabledSetting] = await Promise.all([
         store.status(),
         getSetting("provider.youtube.enabled"),
-        getSetting("inventory.includeCutoffUnmet").catch(() => null),
-        getSetting("integration.sonarr.tagFilter").catch(() => null),
-        getSetting("integration.radarr.tagFilter").catch(() => null),
       ]);
       const youtubeEnabled = youtubeEnabledSetting === "true";
       if (status.itemCount === 0 && !youtubeEnabled) {
@@ -211,19 +278,9 @@ export async function warmWantedInventoryEnrichment(options?: {
         return { candidates: 0, enriched: 0 };
       }
 
-      const includeCutoffUnmet = rawIncludeCutoff === "true";
-      const sonarrTagFilter = readArrTagFilter(rawSonarrTagFilter);
-      const radarrTagFilter = readArrTagFilter(rawRadarrTagFilter);
-
       const [wantedEpisodes, wantedMovies] = await Promise.all([
-        listWantedArrEpisodes({ includeCutoffUnmet, tagFilter: sonarrTagFilter }),
-        listArrMovieSnapshots({
-          monitoredOnly: true,
-          missingOnly: true,
-          includeCutoffUnmet,
-          excludeUnreleased: true,
-          tagFilter: radarrTagFilter,
-        }),
+        listWantedArrEpisodes(),
+        listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
       ]);
 
       const cap = options?.maxCandidates ?? MAX_WANTED_CANDIDATES_PER_RUN;
@@ -274,11 +331,6 @@ export async function warmWantedInventoryEnrichment(options?: {
       const details = describeError(error);
       state.lastError = details.message ?? "Enrichment failed";
       logger.warn("EnrichmentWorker", "Wanted inventory pre-warm failed", { ...details });
-      void notifyWorkerAlert({
-        kind: "enrichment_degraded",
-        source: "enrichment-worker",
-        error: state.lastError,
-      });
       return { candidates: 0, enriched: 0 };
     } finally {
       state.isRunning = false;
@@ -288,6 +340,57 @@ export async function warmWantedInventoryEnrichment(options?: {
 
   if (!options?.store) state.warmInFlight = run;
   return run;
+}
+
+/**
+ * Check monitored missing inventory items expiring soon and dispatch deduplicated webhooks.
+ * Runs on its own periodic interval trigger decoupled from warmup side effects.
+ */
+export async function dispatchExpiringSoonNotifications(store?: CatalogueStore): Promise<void> {
+  try {
+    if (!writesEnabled()) return;
+    const enabled = (await getSetting("notifications.onExpiringSoon")) === "true";
+    if (!enabled) return;
+    const webhook = await getWebhookConfig();
+    if (webhook.state !== "enabled") return;
+
+    const effectiveStore = store ?? getCatalogueStore();
+    const rawDays = Number((await getSetting("notifications.expiringDays")) ?? "3");
+    const expiringWithinDays =
+      Number.isInteger(rawDays) && rawDays >= 1 && rawDays <= 14 ? rawDays : 3;
+    const now = new Date();
+    const nowMs = now.getTime();
+    const availability = await computeInventoryAvailability({
+      store: effectiveStore,
+      availability: "available",
+      expiringWithinDays,
+      now,
+    });
+
+    const items: ExpiringNotificationItem[] = [];
+    const pushExpiring = (
+      dedupKey: string,
+      title: string,
+      mediaType: "series" | "movie",
+      availableUntil: string | null
+    ) => {
+      if (!availableUntil) return;
+      const remainingDays = Math.max(
+        1,
+        Math.ceil((Date.parse(availableUntil) - nowMs) / 86_400_000)
+      );
+      items.push({ dedupKey, title, mediaType, availableUntil, remainingDays });
+    };
+    for (const s of availability.series)
+      pushExpiring(`series:${s.tvdbId}`, s.title, "series", s.earliestAvailableUntil);
+    for (const m of availability.movies)
+      pushExpiring(`movie:${m.tmdbId}`, m.title, "movie", m.earliestAvailableUntil);
+    if (items.length > 0) await notifyExpiringSoonItems(items, { nowMs });
+  } catch (error) {
+    logger.warn("EnrichmentWorker", "Expiry notification dispatch failed", {
+      ...describeError(error),
+    });
+  }
 }
 
 export function getEnrichmentWorkerStatus(): EnrichmentWorkerStatus {

@@ -159,9 +159,9 @@ function resolvePostgresSchemaName(databaseUrl) {
 /**
  * Build a `pg.Client` config for DDL migrations from `buildPostgresqlAdapterConfig`:
  * preserves `connectionString` (including `sslmode` + `uselibpqcompat=true`),
- * `ssl` (for `verify-ca` / `sslrootcert`), `connectionTimeoutMillis`, and optional
- * `options`, while intentionally omitting `query_timeout`, `statement_timeout`, and
- * pool-only fields so large index/table migrations are never aborted mid-statement.
+ * `connectionTimeoutMillis`, and optional `options`, while intentionally omitting
+ * `query_timeout` (default 30s) and pool-only fields so large index/table migrations
+ * are never aborted mid-statement.
  */
 export function buildPostgresqlAutoMigrateClientConfig(databaseUrl) {
   const { poolConfig } = buildPostgresqlAdapterConfig(databaseUrl);
@@ -169,7 +169,6 @@ export function buildPostgresqlAutoMigrateClientConfig(databaseUrl) {
     connectionString: poolConfig.connectionString,
     connectionTimeoutMillis: poolConfig.connectionTimeoutMillis,
     ...(poolConfig.options ? { options: poolConfig.options } : {}),
-    ...(poolConfig.ssl !== undefined ? { ssl: poolConfig.ssl } : {}),
   };
 }
 

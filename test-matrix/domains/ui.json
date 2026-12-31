@@ -33,22 +33,6 @@
       "cleanup_isolation_rule": "Builds into .next/ with NEXT_TELEMETRY_DISABLED=1."
     },
     {
-      "id": "ui.e2e",
-      "tier": "integration",
-      "tier_default": false,
-      "replacement_notes": "Selected by --changed on E2E spec/harness paths or via --suite ui.e2e; excluded from --tier integration default to keep push CI fast and browser-free.",
-      "owner_domain": "ui",
-      "command": "node scripts/test/run-playwright-e2e.mjs",
-      "cwd": ".",
-      "blocking_mode": "blocking",
-      "default_gate": false,
-      "default_inclusion_reason": "Runs deterministic desktop Chromium Playwright E2E specs against the real built Next.js standalone bundle with a disposable SQLite DB and offline mock provider.",
-      "required_services": ["browser"],
-      "timeout_seconds": 180,
-      "execution_class": "exclusive",
-      "cleanup_isolation_rule": "Creates an isolated mkdtemp SQLite DB and downloads/artifacts dir, terminates server process group and deletes all temp files unconditionally on exit."
-    },
-    {
       "id": "ui.visual-qa",
       "tier": "manual",
       "owner_domain": "ui",
@@ -69,13 +53,7 @@
       "reason": "UI page, component, hook, context or Next.js config changes require lint, typecheck and standalone build verification.",
       "paths": [
         "src/app/**/*.tsx",
-        "src/app/downloads/*.ts",
-        "src/app/logs/*.ts",
-        "src/app/rulesets/*.ts",
-        "src/app/search/*.ts",
-        "src/app/settings/*.ts",
-        "src/app/shows/*.ts",
-        "src/app/setup/*.ts",
+        "src/app/downloads/use-downloads.ts",
         "src/app/globals.css",
         "src/components/**",
         "src/hooks/**",
@@ -85,8 +63,6 @@
         "src/lib/enqueue-key.ts",
         "src/lib/expiry-format.ts",
         "src/lib/formatters.ts",
-        "src/lib/i18n/**",
-        "src/lib/secret-catalog.ts",
         "src/lib/ui-diagnostics.ts",
         "src/lib/ui-enqueue*",
         "src/lib/ui-redirect.ts",
@@ -102,19 +78,6 @@
         "typecheck",
         "ui.unit",
         "ui.build"
-      ]
-    },
-    {
-      "id": "ui.e2e-specs",
-      "reason": "Playwright desktop E2E harness, config or spec changes require lint, typecheck, dead-code check and ui.e2e execution.",
-      "paths": ["tests/e2e/**", "playwright.config.ts", "scripts/test/run-playwright-e2e.mjs"],
-      "select_suites": [
-        "lint.oxlint",
-        "lint.type-aware",
-        "lint.format",
-        "typecheck",
-        "code.dead-code",
-        "ui.e2e"
       ]
     }
   ]

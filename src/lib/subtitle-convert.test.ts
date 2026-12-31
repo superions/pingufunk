@@ -61,45 +61,7 @@ cue-1
         "",
         "2",
         "01:02:03,000 --> 01:02:06,100",
-        "<i>Ende</i>",
-        "",
-      ].join("\n")
-    );
-  });
-
-  it("preserves WebVTT <i> italics and literal < ... > text, and resolves TTML tickRate, frame offsets, and inherited <div> timing (R4.4b)", () => {
-    const vtt = `WEBVTT
-
-00:00:01.000 --> 00:00:04.000
-<i>Kursiv</i> und 5 < x > 2 bleibt erhalten
-`;
-    expect(convertSubtitleToSrt(vtt, "vtt")).toBe(
-      [
-        "1",
-        "00:00:01,000 --> 00:00:04,000",
-        "<i>Kursiv</i> und 5 < x > 2 bleibt erhalten",
-        "",
-      ].join("\n")
-    );
-
-    const ttml = `<?xml version="1.0" encoding="UTF-8"?>
-<tt:tt xmlns:tt="http://www.w3.org/ns/ttml" xmlns:ttp="http://www.w3.org/ns/ttml#parameter" ttp:frameRate="25" ttp:tickRate="10000000">
-  <tt:body>
-    <tt:div begin="00:01:00.000" end="00:01:08.000">
-      <tt:p begin="5000000t" end="25000000t"><tt:span>Tick-Offset</tt:span></tt:p>
-      <tt:p begin="75f" dur="50f"><tt:span>Frame-Offset</tt:span></tt:p>
-    </tt:div>
-  </tt:body>
-</tt:tt>`;
-    expect(convertSubtitleToSrt(ttml, "ttml")).toBe(
-      [
-        "1",
-        "00:01:00,500 --> 00:01:02,500",
-        "Tick-Offset",
-        "",
-        "2",
-        "00:01:03,000 --> 00:01:05,000",
-        "Frame-Offset",
+        "Ende",
         "",
       ].join("\n")
     );

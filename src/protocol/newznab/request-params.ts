@@ -12,12 +12,12 @@ const SUMMARY_TARGET_KEYS = [
   "imdbid",
   "tvmazeid",
   "rid",
-  "rageid",
   "q",
   "season",
   "ep",
   "episode",
   "year",
+  "genre",
   "cat",
 ] as const;
 
@@ -127,13 +127,8 @@ export function parseTvSearchContext(searchParams: URLSearchParams): {
   if (tmdb.error) return { context: null, error: tmdb.error };
   const tvmaze = parseOptionalPositiveInt(searchParams, "tvmazeid");
   if (tvmaze.error) return { context: null, error: tvmaze.error };
-  const rid = parseOptionalPositiveInt(searchParams, "rid");
-  if (rid.error) return { context: null, error: rid.error };
-  const rageid = parseOptionalPositiveInt(searchParams, "rageid");
-  if (rageid.error) return { context: null, error: rageid.error };
-  if (rid.value !== null && rageid.value !== null && rid.value !== rageid.value) {
-    return { context: null, error: "Conflicting rid and rageid parameters" };
-  }
+  const rage = parseOptionalPositiveInt(searchParams, "rid");
+  if (rage.error) return { context: null, error: rage.error };
   const imdb = parseOptionalImdbId(searchParams);
   if (imdb.error) return { context: null, error: imdb.error };
 
@@ -144,7 +139,7 @@ export function parseTvSearchContext(searchParams: URLSearchParams): {
       imdbId: imdb.value,
       tmdbId: tmdb.value,
       tvMazeId: tvmaze.value,
-      tvRageId: rid.value ?? rageid.value,
+      tvRageId: rage.value,
       season: normalizeSeasonParameter(searchParams.get("season")),
       episode: shortEpisode ?? longEpisode,
     },
@@ -293,7 +288,6 @@ export function extractRssReleaseTitles(xml: string, limit = 3): string[] {
     // Never surface synthetic validation RSS items as real delivered releases.
     if (
       itemBody.includes("pingufunk-validation-tv") ||
-      itemBody.includes("pingufunk-validation-movie") ||
       itemBody.includes("example.invalid/pingufunk-validation")
     ) {
       continue;

@@ -314,15 +314,9 @@ export function ardSubtitleLanguageCodes(
   return [...codes];
 }
 
-/** Detect explicit German Sign Language (DGS / Gebärdensprache) markers in an ARD media URL. */
-export function isArdSignLanguageUrl(raw: string): boolean {
-  return /(?:^|[/_.-])(?:dgs|gebaerdensprache)(?:[/_.-]|$)/i.test(raw);
-}
-
 /**
  * Pick deterministically the smallest progressive MP4 rendition carrying the verified
  * non-German original audio track (`audios[0].kind === "standard"`, never AD/KS/DGS).
- * Standardizes `language` to ISO-639-2 (`"eng"`, `"fra"`, ...) for consistency with HLS/ZDF/ARTE.
  */
 export function extractArdOriginalAudioTrack(media: ArdMediaLike[]): SourceAudioTrack | null {
   const ovLang = media.find((entry) => entry.originalLanguage)?.originalLanguage ?? null;
@@ -331,7 +325,7 @@ export function extractArdOriginalAudioTrack(media: ArdMediaLike[]): SourceAudio
   const candidates = media
     .filter((entry) => {
       if (entry.mimeType !== "video/mp4" || !isArdProgressiveMp4(entry.url)) return false;
-      if (isArdSignLanguageUrl(entry.url)) return false;
+      if (/(?:^|[/_.-])(?:dgs|gebaerdensprache)(?:[/_.-]|$)/i.test(entry.url)) return false;
       if (entry.audios.length !== 1) return false;
       const audio = entry.audios[0];
       if (audio.kind !== "standard") return false;
@@ -349,14 +343,13 @@ export function extractArdOriginalAudioTrack(media: ArdMediaLike[]): SourceAudio
   const smallest = candidates[0];
   if (!smallest) return null;
   const langEntry = lookupLanguage(ovLang);
-  const iso2 = normalizeTrackLang2(ovLang) ?? langEntry?.iso639_2t ?? ovLang;
   return {
-    language: iso2,
+    language: ovLang,
     kind: "original",
     url: smallest.url,
     label: langEntry
       ? `Originalton (${langEntry.germanName})`
-      : `Originalton (${iso2.toUpperCase()})`,
+      : `Originalton (${ovLang.toUpperCase()})`,
   };
 }
 

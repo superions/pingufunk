@@ -21,14 +21,14 @@ const MAINTENANCE_ERROR_MESSAGE =
  *   SourceEnrichment rows plus in-memory enrichment cooldowns.
  */
 export const DELETE = withApiHandler(
-  { scope: "Cache", csrf: true, errorMessage: "Cache konnte nicht geleert werden." },
+  { scope: "Cache", csrf: true, errorMessage: "Failed to clear cache" },
   async ({ request }) => {
     const { searchParams } = request.nextUrl;
     const scopes = searchParams.getAll("scope");
     const sourceModules = searchParams.getAll("sourceModule");
     if (scopes.length > 1 || sourceModules.length > 1) {
       return NextResponse.json(
-        { error: "Doppelte Abfrageparameter sind nicht zulässig." },
+        { error: "Duplicate query parameters are not allowed" },
         { status: 400 }
       );
     }
@@ -49,8 +49,8 @@ export const DELETE = withApiHandler(
     if (rawScope !== "enrichment") {
       const message =
         rawScope === null
-          ? "Parameter „sourceModule“ erfordert scope=enrichment."
-          : "Ungültiger Cache-Bereich (erwartet „enrichment“).";
+          ? 'Query parameter "sourceModule" requires scope=enrichment'
+          : 'Invalid cache scope (expected "enrichment")';
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
@@ -58,9 +58,7 @@ export const DELETE = withApiHandler(
     if (rawSourceModule !== null) {
       if (!isSourceModuleId(rawSourceModule)) {
         return NextResponse.json(
-          {
-            error: `Ungültiges Sendermodul (erwartet: ${SOURCE_MODULE_IDS.join(", ")}).`,
-          },
+          { error: `Invalid sourceModule (expected one of: ${SOURCE_MODULE_IDS.join(", ")})` },
           { status: 400 }
         );
       }
@@ -98,7 +96,7 @@ export const DELETE = withApiHandler(
 
 /** GET /api/cache - Return legacy TVDB table counts and active per-broadcaster enrichment health. */
 export const GET = withApiHandler(
-  { scope: "Cache", errorMessage: "Cache-Status konnte nicht geladen werden." },
+  { scope: "Cache", errorMessage: "Failed to get cache stats" },
   async () => {
     const [seriesCount, episodesCount, enrichmentHealth] = await Promise.all([
       prisma.tvdbSeries.count(),

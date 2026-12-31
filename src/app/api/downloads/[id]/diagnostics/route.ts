@@ -6,7 +6,7 @@ import { getJobDiagnosis } from "@/downloads/job-diagnostics";
 export const GET = withApiHandler<{ params: Promise<{ id: string }> }>(
   {
     scope: "JobDiagnostics",
-    errorMessage: "Diagnose derzeit nicht verfügbar.",
+    errorMessage: "Diagnosis unavailable",
     errorStatus: 503,
   },
   async ({ request, context }) => {
@@ -15,11 +15,11 @@ export const GET = withApiHandler<{ params: Promise<{ id: string }> }>(
       !/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/i.test(id) ||
       [...request.nextUrl.searchParams].length
     ) {
-      return NextResponse.json({ error: "Ungültige Diagnose-Anfrage." }, { status: 400 });
+      return NextResponse.json({ error: "Invalid diagnosis request" }, { status: 400 });
     }
     const report = await getJobDiagnosis(id);
     return report
       ? NextResponse.json(report)
-      : NextResponse.json({ error: "Auftrag nicht gefunden." }, { status: 404 });
+      : NextResponse.json({ error: "Job unavailable" }, { status: 404 });
   }
 );

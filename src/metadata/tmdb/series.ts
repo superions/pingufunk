@@ -18,10 +18,6 @@ import {
 } from "./client";
 
 const DACH_COUNTRY_CODES = new Set(["DE", "AT", "CH"]);
-/** TMDB v3 `append_to_response` allows at most 20 sub-requests per call. */
-const MAX_TMDB_APPEND_SEASONS = 20;
-const SEASON_BATCH_CONCURRENCY = 3;
-const SEASON_FALLBACK_CONCURRENCY = 4;
 
 export async function getShowInfoByTvdbId(
   tvdbId: number,
@@ -86,140 +82,7 @@ const tmdbSeriesDetailsSchema = z.object({
     .optional(),
 });
 
-const tmdbSeasonPayloadSchema = z.object({
-  episodes: z
-    .array(
-      z.object({
-        name: z.string().nullable().optional(),
-        season_number: z.number().int().nonnegative(),
-        episode_number: z.number().int().nonnegative(),
-        air_date: z.string().nullable().optional(),
-        runtime: z.number().finite().nonnegative().nullable().optional(),
-      })
-    )
-    .max(100_000),
-});
-
 type TmdbSeriesDetails = z.infer<typeof tmdbSeriesDetailsSchema>;
-
-async function mapWithConcurrency<T>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>
-): Promise<void> {
-  if (items.length === 0) return;
-  let index = 0;
-  let fatalError: unknown = null;
-  const workerCount = Math.min(Math.max(1, concurrency), items.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (fatalError === null) {
-        const current = index++;
-        if (current >= items.length) return;
-        try {
-          await worker(items[current]);
-        } catch (error) {
-          fatalError = error;
-          return;
-        }
-      }
-    })
-  );
-  if (fatalError !== null) throw fatalError;
-}
-
-function parseSeasonEpisodes(payload: unknown, expectedSeasonNumber: number): TvdbEpisode[] {
-  const seasonData = tmdbSeasonPayloadSchema.parse(payload);
-  const episodes: TvdbEpisode[] = [];
-  for (const ep of seasonData.episodes) {
-    if (ep.season_number !== expectedSeasonNumber) throw new ProviderResponseError();
-    const aired = ep.air_date ? new Date(ep.air_date) : null;
-    episodes.push({
-      name: ep.name || "",
-      nameLanguage: "de",
-      aired: aired && Number.isFinite(aired.getTime()) ? aired : null,
-      runtime: ep.runtime || null,
-      seasonNumber: ep.season_number,
-      episodeNumber: ep.episode_number,
-    });
-  }
-  return episodes;
-}
-
-async function fetchSingleSeason(
-  tmdbId: number,
-  seasonNumber: number,
-  headers: HeadersInit,
-  budget?: RequestBudgetLike
-): Promise<
-  | { status: "ok"; episodes: TvdbEpisode[] }
-  | { status: "not_found" }
-  | { status: "error"; error: unknown }
-> {
-  try {
-    const seasonUrl = getApiUrl(`/tv/${tmdbId}/season/${seasonNumber}?language=de-DE`);
-    const seasonResponse = await fetchWithRetry(seasonUrl, { headers }, { requestBudget: budget });
-    if (seasonResponse.status === 404) {
-      void seasonResponse.body?.cancel().catch(() => {});
-      return { status: "not_found" };
-    }
-    if (!seasonResponse.ok) {
-      void seasonResponse.body?.cancel().catch(() => {});
-      return { status: "error", error: new ProviderResponseError() };
-    }
-    const raw = await readBoundedProviderJson(
-      seasonResponse,
-      budget?.deadlineAt ?? Date.now() + 15_000,
-      5 * 1024 * 1024
-    );
-    return { status: "ok", episodes: parseSeasonEpisodes(raw, seasonNumber) };
-  } catch (error) {
-    if (error instanceof FetchBudgetError) throw error;
-    return { status: "error", error };
-  }
-}
-
-async function fetchBatchedSeasons(
-  tmdbId: number,
-  seasonNumbers: readonly number[],
-  headers: HeadersInit,
-  budget?: RequestBudgetLike
-): Promise<{
-  resolved: Map<number, TvdbEpisode[]>;
-  missing: number[];
-}> {
-  const append = seasonNumbers.map((n) => `season/${n}`).join(",");
-  const batchUrl = getApiUrl(`/tv/${tmdbId}?language=de-DE&append_to_response=${append}`);
-  const response = await fetchWithRetry(batchUrl, { headers }, { requestBudget: budget });
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => {});
-    throw new ProviderResponseError();
-  }
-  const raw = await readBoundedProviderJson(
-    response,
-    budget?.deadlineAt ?? Date.now() + 15_000,
-    10 * 1024 * 1024
-  );
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new ProviderResponseError();
-  }
-  const record = raw as Record<string, unknown>;
-  if ("id" in record && record.id !== tmdbId) {
-    throw new ProviderResponseError();
-  }
-
-  const resolved = new Map<number, TvdbEpisode[]>();
-  const missing: number[] = [];
-  for (const seasonNumber of seasonNumbers) {
-    const key = `season/${seasonNumber}`;
-    if (!(key in record) || record[key] == null) {
-      missing.push(seasonNumber);
-      continue;
-    }
-    resolved.set(seasonNumber, parseSeasonEpisodes(record[key], seasonNumber));
-  }
-  return { resolved, missing };
-}
 
 async function fetchTmdbSeriesDetails(
   tmdbId: number,
@@ -351,86 +214,63 @@ async function buildShowFromDetails(
     aliases.push({ name: trimmed, language: "deu" });
   }
 
-  // Include Season 0 (Specials) alongside regular seasons; downstream YouTube/runtime heuristics
-  // already guard `seasonNumber > 0` where only regular seasons apply.
-  const seasonNumbers = [...new Set(details.seasons.map((s) => s.season_number))].sort(
-    (a, b) => a - b
-  );
-  const chunks: number[][] = [];
-  for (let i = 0; i < seasonNumbers.length; i += MAX_TMDB_APPEND_SEASONS) {
-    chunks.push(seasonNumbers.slice(i, i + MAX_TMDB_APPEND_SEASONS));
-  }
+  const episodes: TvdbEpisode[] = [];
 
-  const episodesBySeason = new Map<number, TvdbEpisode[]>();
-  const fallbackSeasons: number[] = [];
-  let succeededSeasons = 0;
-  let transientFailedSeasons = 0;
-
-  await mapWithConcurrency(chunks, SEASON_BATCH_CONCURRENCY, async (chunk) => {
-    if (chunk.length === 1) {
-      const seasonNumber = chunk[0];
-      const single = await fetchSingleSeason(tmdbId, seasonNumber, headers, budget);
-      if (single.status === "ok") {
-        episodesBySeason.set(seasonNumber, single.episodes);
-        succeededSeasons++;
-      } else if (single.status === "error") {
-        transientFailedSeasons++;
-        logger.warn("TMDB", `Error fetching season ${seasonNumber}`, describeError(single.error));
-      }
-      return;
-    }
+  for (const season of details.seasons) {
+    if (season.season_number === 0) continue;
 
     try {
-      const { resolved, missing } = await fetchBatchedSeasons(tmdbId, chunk, headers, budget);
-      for (const [seasonNumber, seasonEpisodes] of resolved) {
-        episodesBySeason.set(seasonNumber, seasonEpisodes);
-        succeededSeasons++;
+      const seasonUrl = getApiUrl(`/tv/${tmdbId}/season/${season.season_number}?language=de-DE`);
+      const seasonResponse = await fetchWithRetry(
+        seasonUrl,
+        { headers },
+        { requestBudget: budget }
+      );
+
+      if (!seasonResponse.ok) {
+        void seasonResponse.body?.cancel().catch(() => {});
+        throw new ProviderResponseError();
       }
-      if (missing.length > 0) {
-        fallbackSeasons.push(...missing);
+      const seasonData = z
+        .object({
+          episodes: z
+            .array(
+              z.object({
+                name: z.string().nullable().optional(),
+                season_number: z.number().int().nonnegative(),
+                episode_number: z.number().int().nonnegative(),
+                air_date: z.string().nullable().optional(),
+                runtime: z.number().finite().nonnegative().nullable().optional(),
+              })
+            )
+            .max(100_000),
+        })
+        .parse(
+          await readBoundedProviderJson(
+            seasonResponse,
+            budget?.deadlineAt ?? Date.now() + 15_000,
+            5 * 1024 * 1024
+          )
+        );
+
+      for (const ep of seasonData.episodes) {
+        if (ep.season_number !== season.season_number) throw new ProviderResponseError();
+        episodes.push({
+          name: ep.name || "",
+          nameLanguage: "de",
+          aired: ep.air_date ? new Date(ep.air_date) : null,
+          runtime: ep.runtime || null,
+          seasonNumber: ep.season_number,
+          episodeNumber: ep.episode_number,
+        });
       }
     } catch (error) {
       if (error instanceof FetchBudgetError) throw error;
-      logger.warn(
-        "TMDB",
-        `Batched season lookup failed for ${chunk.length} seasons; isolating individually`,
-        describeError(error)
-      );
-      fallbackSeasons.push(...chunk);
-    }
-  });
-
-  if (fallbackSeasons.length > 0) {
-    await mapWithConcurrency(fallbackSeasons, SEASON_FALLBACK_CONCURRENCY, async (seasonNumber) => {
-      const single = await fetchSingleSeason(tmdbId, seasonNumber, headers, budget);
-      if (single.status === "ok") {
-        episodesBySeason.set(seasonNumber, single.episodes);
-        succeededSeasons++;
-      } else if (single.status === "error") {
-        transientFailedSeasons++;
-        logger.warn(
-          "TMDB",
-          `Isolated fallback failed for season ${seasonNumber}`,
-          describeError(single.error)
-        );
-      }
-    });
-  }
-
-  // Fail closed when every non-404 season errored so an upstream outage never caches an empty show.
-  if (seasonNumbers.length > 0 && succeededSeasons === 0 && transientFailedSeasons > 0) {
-    if (budget) throw new ProviderResponseError();
-    return null;
-  }
-
-  const episodes: TvdbEpisode[] = [];
-  for (const seasonNumber of seasonNumbers) {
-    const seasonEpisodes = episodesBySeason.get(seasonNumber);
-    if (seasonEpisodes) {
-      episodes.push(...seasonEpisodes);
+      logger.error("TMDB", `Error fetching season ${season.season_number}`, describeError(error));
+      if (budget) throw new ProviderResponseError();
+      return null;
     }
   }
-  episodes.sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber);
 
   logger.info("TMDB", `Loaded ${episodes.length} episodes for "${details.name}"`);
 
@@ -443,90 +283,7 @@ async function buildShowFromDetails(
     episodes,
   };
 
-  if (transientFailedSeasons === 0) {
-    tvdbCache.set(cacheKey, tvdbData);
-  }
+  tvdbCache.set(cacheKey, tvdbData);
 
   return tvdbData;
-}
-
-const tmdbFindTvResultsSchema = z.object({
-  tv_results: z
-    .array(z.object({ id: z.number().int().positive() }))
-    .max(50)
-    .optional(),
-});
-
-const tmdbExternalIdsSchema = z.object({
-  tvdb_id: z.number().int().positive().nullable().optional(),
-});
-
-/**
- * Resolve a TVDB series ID from external Newznab IDs (`tmdbId`, `imdbId`, `tvRageId`) via TMDB v3
- * without requiring a configured Sonarr instance.
- */
-export async function findTvdbIdByExternalId(
-  input: {
-    imdbId?: string | null;
-    tmdbId?: number | null;
-    tvRageId?: number | null;
-  },
-  budget?: RequestBudgetLike
-): Promise<number | null> {
-  const apiKey = await getApiKey();
-  if (!apiKey) return null;
-
-  const headers = getAuthHeaders(apiKey);
-  const deadline = budget?.deadlineAt ?? Date.now() + 15_000;
-  let tmdbSeriesId =
-    input.tmdbId && Number.isSafeInteger(input.tmdbId) && input.tmdbId > 0 ? input.tmdbId : null;
-
-  const lookupTmdbBySource = async (externalId: string, source: "imdb_id" | "tvrage_id") => {
-    const response = await fetchWithRetry(
-      getApiUrl(`/find/${encodeURIComponent(externalId)}?external_source=${source}`),
-      { headers },
-      { requestBudget: budget }
-    );
-    if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
-      return null;
-    }
-    const payload = tmdbFindTvResultsSchema.parse(
-      await readBoundedProviderJson(response, deadline, 512 * 1024)
-    );
-    return payload.tv_results?.[0]?.id ?? null;
-  };
-
-  try {
-    if (tmdbSeriesId === null && input.imdbId) {
-      const normalized = /^tt\d+$/i.test(input.imdbId.trim())
-        ? input.imdbId.trim().toLowerCase()
-        : /^\d+$/.test(input.imdbId.trim())
-          ? `tt${input.imdbId.trim()}`
-          : null;
-      if (normalized) tmdbSeriesId = await lookupTmdbBySource(normalized, "imdb_id");
-    }
-    if (tmdbSeriesId === null && input.tvRageId && input.tvRageId > 0) {
-      tmdbSeriesId = await lookupTmdbBySource(String(input.tvRageId), "tvrage_id");
-    }
-    if (tmdbSeriesId === null) return null;
-
-    const extResponse = await fetchWithRetry(
-      getApiUrl(`/tv/${tmdbSeriesId}/external_ids`),
-      { headers },
-      { requestBudget: budget }
-    );
-    if (!extResponse.ok) {
-      void extResponse.body?.cancel().catch(() => {});
-      return null;
-    }
-    const externalIds = tmdbExternalIdsSchema.parse(
-      await readBoundedProviderJson(extResponse, deadline, 64 * 1024)
-    );
-    return externalIds.tvdb_id ?? null;
-  } catch (error) {
-    if (error instanceof FetchBudgetError) throw error;
-    logger.warn("TMDB", "External TV ID resolution failed", describeError(error));
-    return null;
-  }
 }

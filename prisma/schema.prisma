@@ -23,20 +23,17 @@ model TvdbSeries {
   cachedAt   DateTime      @default(now()) @db.Timestamptz(3)
   expiresAt  DateTime      @db.Timestamptz(3)
   episodes   TvdbEpisode[]
-
-  @@index([expiresAt])
 }
 
 model TvdbEpisode {
-  id             Int        @id @default(autoincrement())
-  seriesId       Int
-  seasonNumber   Int
-  episodeNumber  Int
-  absoluteNumber Int?
-  name           String?
-  aired          DateTime?  @db.Timestamptz(3)
-  runtime        Int?
-  series         TvdbSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
+  id            Int        @id @default(autoincrement())
+  seriesId      Int
+  seasonNumber  Int
+  episodeNumber Int
+  name          String?
+  aired         DateTime?  @db.Timestamptz(3)
+  runtime       Int?
+  series        TvdbSeries @relation(fields: [seriesId], references: [id], onDelete: Cascade)
 
   @@index([seriesId, seasonNumber, episodeNumber])
 }
@@ -57,16 +54,10 @@ model Download {
   mediaExpectations String? // Versioned JSON; NULL denotes legacy unknown expectations.
   mediaValidation   String? // Facts from the bounded local probe, never identity proof.
   priority          Int       @default(0) // SABnzbd queue priority (-1 Low, 0 Normal, 1 High, 2 Force).
-  queueOrder        Int       @default(0) // Explicit queue ordering within the same priority.
-  retryCount        Int       @default(0) // Bounded automatic transient retry counter.
-  nextRetryAt       DateTime? @db.Timestamptz(3) // Earliest timestamp for automatic retry wakeup.
   createdAt         DateTime  @default(now()) @db.Timestamptz(3)
   completedAt       DateTime? @db.Timestamptz(3)
 
   @@index([status])
-  @@index([status, nextRetryAt])
-  @@index([status, priority, queueOrder, createdAt, id])
-  @@index([status, completedAt, createdAt])
 }
 
 // Receipt survives deliberate history removal/retry; no FK cascade to a job.
@@ -90,33 +81,26 @@ model GeneratedRuleset {
   tvdbId           Int
   showName         String
   germanName       String?
-  priority         Int      @default(0)
   matchingStrategy String   @default("SeasonAndEpisodeNumber")
   filters          String   @default("[{\"attribute\":\"duration\",\"type\":\"GreaterThan\",\"value\":\"15\"}]")
   episodeRegex     String   @default("(?<=[E/])(\\d{2})(?=\\))")
   seasonRegex      String   @default("(?<=[S(])(\\d{2})(?=[/E])")
-  seasonOffset     Int      @default(0)
-  episodeOffset    Int      @default(0)
-  staticSeason     Int?
-  seasonMapJson    String   @default("{}")
-  extractField     String   @default("title")
   titleRegexRules  String   @default("[]")
   createdAt        DateTime @default(now()) @db.Timestamptz(3)
   updatedAt        DateTime @updatedAt @db.Timestamptz(3)
 
-  @@index([tvdbId, topic])
+  @@unique([tvdbId, topic])
   @@index([tvdbId])
 }
 
 model TopicCategory {
-  id        String    @id @default(cuid())
-  topic     String    @unique
-  category  String // "movie" | "tv" | "unknown"
-  tmdbId    Int?
-  cachedAt  DateTime  @default(now()) @db.Timestamptz(3)
-  expiresAt DateTime? @db.Timestamptz(3)
+  id       String   @id @default(cuid())
+  topic    String   @unique
+  category String // "movie" | "tv" | "unknown"
+  tmdbId   Int?
+  cachedAt DateTime @default(now()) @db.Timestamptz(3)
 
-  @@index([expiresAt])
+  @@index([topic])
 }
 
 // Reconstructible movie metadata cache (TMDB); rebuilt automatically on miss.
@@ -132,26 +116,22 @@ model TmdbMovie {
   expiresAt      DateTime @db.Timestamptz(3)
 
   @@index([imdbId])
-  @@index([expiresAt])
 }
 
 // Read-only snapshots of monitored Sonarr/Radarr inventory; Arr remains sole source of truth.
 model ArrSeries {
-  tvdbId            Int          @id
-  sonarrId          Int
-  title             String
-  aliasesJson       String       @default("[]")
-  tagsJson          String       @default("[]")
-  qualityProfileId  Int?
-  languageProfileId Int?
-  seriesType        String       @default("standard")
-  imdbId            String?
-  tmdbId            Int?
-  tvMazeId          Int?
-  tvRageId          Int?
-  monitored         Boolean      @default(true)
-  syncedAt          DateTime     @default(now()) @db.Timestamptz(3)
-  episodes          ArrEpisode[]
+  tvdbId      Int          @id
+  sonarrId    Int
+  title       String
+  aliasesJson String       @default("[]")
+  seriesType  String       @default("standard")
+  imdbId      String?
+  tmdbId      Int?
+  tvMazeId    Int?
+  tvRageId    Int?
+  monitored   Boolean      @default(true)
+  syncedAt    DateTime     @default(now()) @db.Timestamptz(3)
+  episodes    ArrEpisode[]
 
   @@index([monitored])
   @@index([imdbId])
@@ -161,52 +141,36 @@ model ArrSeries {
 }
 
 model ArrEpisode {
-  sonarrEpisodeId            Int       @id
-  seriesTvdbId               Int
-  seasonNumber               Int
-  episodeNumber              Int
-  absoluteEpisodeNumber      Int?
-  sceneSeasonNumber          Int?
-  sceneEpisodeNumber         Int?
-  sceneAbsoluteEpisodeNumber Int?
-  title                      String    @default("")
-  airDate                    String?
-  airDateUtc                 DateTime? @db.Timestamptz(3)
-  runtimeMinutes             Int?
-  monitored                  Boolean   @default(false)
-  hasFile                    Boolean   @default(false)
-  cutoffUnmet                Boolean   @default(false)
-  currentQuality             String?
-  currentLanguagesJson       String    @default("[]")
-  syncedAt                   DateTime  @default(now()) @db.Timestamptz(3)
-  series                     ArrSeries @relation(fields: [seriesTvdbId], references: [tvdbId], onDelete: Cascade, onUpdate: Cascade)
+  sonarrEpisodeId Int       @id
+  seriesTvdbId    Int
+  seasonNumber    Int
+  episodeNumber   Int
+  title           String    @default("")
+  airDate         String?
+  airDateUtc      DateTime? @db.Timestamptz(3)
+  runtimeMinutes  Int?
+  monitored       Boolean   @default(false)
+  hasFile         Boolean   @default(false)
+  syncedAt        DateTime  @default(now()) @db.Timestamptz(3)
+  series          ArrSeries @relation(fields: [seriesTvdbId], references: [tvdbId], onDelete: Cascade, onUpdate: Cascade)
 
   @@index([seriesTvdbId, monitored, hasFile])
-  @@index([seriesTvdbId, monitored, cutoffUnmet])
 }
 
 model ArrMovie {
-  tmdbId               Int      @id
-  radarrId             Int
-  imdbId               String?
-  title                String
-  originalTitle        String
-  aliasesJson          String   @default("[]")
-  tagsJson             String   @default("[]")
-  qualityProfileId     Int?
-  minimumAvailability  String?
-  isAvailable          Boolean  @default(true)
-  year                 Int?
-  runtimeMinutes       Int?
-  monitored            Boolean  @default(true)
-  hasFile              Boolean  @default(false)
-  cutoffUnmet          Boolean  @default(false)
-  currentQuality       String?
-  currentLanguagesJson String   @default("[]")
-  syncedAt             DateTime @default(now()) @db.Timestamptz(3)
+  tmdbId         Int      @id
+  radarrId       Int
+  imdbId         String?
+  title          String
+  originalTitle  String
+  aliasesJson    String   @default("[]")
+  year           Int?
+  runtimeMinutes Int?
+  monitored      Boolean  @default(true)
+  hasFile        Boolean  @default(false)
+  syncedAt       DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([monitored, hasFile])
-  @@index([monitored, cutoffUnmet])
   @@index([imdbId])
 }
 
@@ -229,28 +193,6 @@ model SourceEnrichment {
   expiresAt             DateTime  @db.Timestamptz(3)
 
   @@index([sourceModule, expiresAt])
-  @@index([expiresAt])
-}
-
-// Reconstructible redacted operational audit log; capped by retention in db-maintenance.ts.
-// Uses string CUID primary key (never autoincrement) so PostgreSQL sequence ownership checks stay untouched.
-model ActivityEvent {
-  id                String   @id @default(cuid())
-  createdAt         DateTime @default(now()) @db.Timestamptz(3)
-  category          String // "search" | "download" | "sync" | "error"
-  type              String
-  target            String
-  outcome           String // "ok" | "partial" | "error"
-  durationMs        Int?
-  resultCount       Int?
-  enrichmentStatus  String?
-  errorCode         String?
-  detail            String?
-  releaseSampleJson String?
-
-  @@index([createdAt])
-  @@index([category, createdAt])
-  @@index([outcome, createdAt])
 }
 
 // PostgreSQL-only operational state; never imported from the legacy SQLite source.
@@ -261,17 +203,14 @@ model MigrationCheckpoint {
 
 // PostgreSQL-only local MediathekView catalogue (SQLite uses a separate catalogue.sqlite with FTS5).
 // Natural SHA-256 primary key avoids sequences; never imported from legacy SQLite.
-// Expression/partial indexes (CatalogueItem_fts_idx + CatalogueItem_description_fts_idx 'simple' GIN
-// + CatalogueItem_urlVideo{Hd,,Low}_md5_idx) and fillfactor = 80 are owned by append-only PostgreSQL
-// migrations and verified by check-postgresql-schema.mjs.
+// Expression/partial indexes (CatalogueItem_fts_idx GIN + CatalogueItem_urlVideo{Hd,,Low}_md5_idx)
+// and fillfactor = 80 are owned by append-only PostgreSQL migrations and verified by check-postgresql-schema.mjs.
 model CatalogueItem {
   id                 String  @id
   channel            String
   topic              String
   title              String
   description        String  @default("")
-  searchText         String  @default("")
-  descriptionSearch  String  @default("")
   duration           Int     @default(0)
   size               BigInt  @default(0)
   broadcastAt        Int     @default(0)
@@ -281,7 +220,6 @@ model CatalogueItem {
   urlVideoHd         String  @default("")
   urlVideoLow        String  @default("")
   urlSubtitle        String  @default("")
-  geo                String  @default("")
   isNew              Boolean @default(false)
   syncGeneration     Int     @default(0)
 

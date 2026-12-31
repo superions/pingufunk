@@ -8,7 +8,6 @@ import { hydrateMultiSlotItemFromStore, primaryItemUrl } from "@/sources/enrichm
 import {
   missingExplainResult,
   parseJsonStringArray,
-  type MatchExplainEnqueueBuilder,
   type MatchExplainRequest,
   type MatchExplainResult,
   type StoredEnrichmentLike,
@@ -17,13 +16,7 @@ import { explainMovie } from "./explain-movie";
 import { buildSeriesExplainSearchTerms, explainSeries, loadReadOnlySeries } from "./explain-series";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 
-export type {
-  MatchExplainCandidate,
-  MatchExplainEnqueueBuilder,
-  MatchExplainEnqueueCandidate,
-  MatchExplainRequest,
-  MatchExplainResult,
-} from "./explain-common";
+export type { MatchExplainRequest, MatchExplainResult };
 
 async function fetchHydratedCatalogueCandidates(
   store: CatalogueStore,
@@ -117,7 +110,7 @@ async function loadReadOnlyMovie(tmdbId: number): Promise<{
  */
 export async function explainMatch(
   query: MatchExplainRequest,
-  options?: { store?: CatalogueStore; buildEnqueue?: MatchExplainEnqueueBuilder }
+  options?: { store?: CatalogueStore }
 ): Promise<MatchExplainResult> {
   const store = options?.store ?? getCatalogueStore();
   const [
@@ -174,7 +167,6 @@ export async function explainMatch(
       languagePolicy,
       enrichmentByItem,
       ruleTopics,
-      buildEnqueue: options?.buildEnqueue,
     });
 
     return {
@@ -212,7 +204,6 @@ export async function explainMatch(
     movieYearTolerance,
     languagePolicy,
     enrichmentByItem,
-    buildEnqueue: options?.buildEnqueue,
   });
 
   return {

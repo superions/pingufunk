@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import { recordActivity } from "@/lib/activity-log";
 import { databaseProvider, prisma } from "@/lib/db";
 import { isTestRuntime } from "@/lib/env";
 import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
-import { notifyWorkerAlert } from "@/lib/notifications";
 import { assertWritesEnabled, MaintenanceModeError } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
@@ -56,8 +54,7 @@ const { ttlMs: TTL_MS, marginMs: MARGIN_MS, heartbeatMs: HEARTBEAT_MS } = resolv
 type Transaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type RawDatabase = Pick<Transaction, "$queryRaw" | "$executeRaw">;
 type LeaseRecord = { version: 1; owner: string; fence: string; expiresAt: number };
-
-export class WorkerOwnershipError extends PingufunkError {
+class WorkerOwnershipError extends PingufunkError {
   constructor() {
     super("Worker ownership unavailable", {
       code: "WORKER_OWNERSHIP_UNAVAILABLE",
@@ -65,10 +62,6 @@ export class WorkerOwnershipError extends PingufunkError {
       retryable: true,
     });
   }
-}
-
-export function isLeaseFatalError(error: unknown): boolean {
-  return error instanceof WorkerOwnershipError || error instanceof MaintenanceModeError;
 }
 
 function parseRecord(value: string): LeaseRecord {
@@ -163,7 +156,6 @@ export class WorkerLease {
   private tail: Promise<void> = Promise.resolve();
   private heartbeat: ReturnType<typeof setInterval>;
   private watchdog: ReturnType<typeof setTimeout> | undefined;
-  private watchdogDeadline = 0;
   private released = false;
   private lost = false;
 
@@ -175,55 +167,20 @@ export class WorkerLease {
     this.value = value;
     this.armWatchdog(elapsedMs);
     this.heartbeat = setInterval(() => {
-      void this.renewHeartbeat();
+      void this.serial(async () => {
+        this.check();
+        const started = performance.now();
+        const now = await databaseNow();
+        const next = { ...this.record, expiresAt: now + TTL_MS };
+        const value = JSON.stringify(next);
+        if ((await cas(prisma, this.value, value, this.record.expiresAt, "owned")) !== 1)
+          throw new WorkerOwnershipError();
+        this.record = next;
+        this.value = value;
+        this.armWatchdog(performance.now() - started);
+      }).catch(() => this.lose());
     }, HEARTBEAT_MS);
     this.heartbeat.unref();
-  }
-
-  private async renewOnce(): Promise<void> {
-    this.check();
-    const started = performance.now();
-    const now = await databaseNow();
-    const next = { ...this.record, expiresAt: now + TTL_MS };
-    const value = JSON.stringify(next);
-    if ((await cas(prisma, this.value, value, this.record.expiresAt, "owned")) !== 1) {
-      throw new WorkerOwnershipError();
-    }
-    this.record = next;
-    this.value = value;
-    this.armWatchdog(performance.now() - started);
-  }
-
-  private async renewHeartbeat(): Promise<void> {
-    try {
-      await this.serial(() => this.renewOnce());
-      return;
-    } catch (error) {
-      if (isLeaseFatalError(error)) {
-        this.lose();
-        return;
-      }
-      // Tolerate isolated transient DB hiccups while monotonic watchdog margin remains;
-      // attempt one short bounded retry before deferring to the next heartbeat tick.
-      const remainingMs = this.watchdogDeadline - performance.now();
-      if (this.lost || this.released || remainingMs <= 50) {
-        this.lose();
-        return;
-      }
-      const retryDelayMs = Math.min(250, Math.max(25, Math.floor(remainingMs / 4)));
-      await new Promise((resolve) => {
-        const timer = setTimeout(resolve, retryDelayMs);
-        timer.unref();
-      });
-      if (this.lost || this.released) return;
-      try {
-        await this.serial(() => this.renewOnce());
-      } catch (retryError) {
-        if (isLeaseFatalError(retryError) || performance.now() >= this.watchdogDeadline) {
-          this.lose();
-        }
-      }
-    }
   }
 
   private armWatchdog(elapsedMs: number) {
@@ -231,7 +188,6 @@ export class WorkerLease {
     // Monotonic local watchdog is conservative; SQL time remains authoritative.
     const remaining = Math.max(0, TTL_MS - MARGIN_MS - elapsedMs);
     const deadline = performance.now() + remaining;
-    this.watchdogDeadline = deadline;
     const expire = () => {
       const left = deadline - performance.now();
       if (left <= 0) this.lose();
@@ -248,32 +204,14 @@ export class WorkerLease {
     return this.lost;
   }
   private lose() {
-    if (this.lost) return;
     this.lost = true;
     this.controller.abort(new WorkerOwnershipError());
     clearInterval(this.heartbeat);
     clearTimeout(this.watchdog);
-    recordActivity({
-      category: "error",
-      type: "worker.lease_lost",
-      target: "download-worker",
-      outcome: "error",
-      errorCode: "WORKER_OWNERSHIP_UNAVAILABLE",
-      detail: "Exklusiver Worker-Lease verloren oder abgelaufen",
-    });
-    void notifyWorkerAlert({
-      kind: "lease_lost",
-      source: "download-worker",
-      error: "Exklusiver Worker-Lease verloren oder abgelaufen",
-    });
   }
   check() {
     assertWritesEnabled();
     if (this.lost || this.released) throw new WorkerOwnershipError();
-    if (this.watchdogDeadline > 0 && performance.now() >= this.watchdogDeadline) {
-      this.lose();
-      throw new WorkerOwnershipError();
-    }
   }
   checkTransfer() {
     this.check();
@@ -288,54 +226,54 @@ export class WorkerLease {
     return pending;
   }
 
-  /**
-   * Hold the lease-row lock through the job write, fencing late old owners.
-   * Failing before the CAS fence completes (DB outage, maintenance mode, or CAS=0)
-   * fails closed and revokes ownership; once CAS proves ownership, isolated per-job
-   * errors inside `operation(tx)` (e.g. Prisma P2025) never abort parallel transfers.
-   */
+  /** Hold the lease-row lock through the job write, fencing late old owners. */
   async mutate<T>(operation: (tx: Transaction) => Promise<T>): Promise<T> {
     return this.serial(async () => {
-      let casVerified = false;
+      this.check();
       try {
-        this.check();
         await prisma.$prepareMutation();
         return await prisma.$transaction(
           async (tx) => {
             this.check();
             if ((await cas(tx, this.value, this.value, this.record.expiresAt, "owned")) !== 1)
               throw new WorkerOwnershipError();
-            casVerified = true;
             return operation(tx);
           },
           { maxWait: 5000, timeout: 5000 }
         );
       } catch (error) {
-        if (!casVerified || isLeaseFatalError(error)) {
-          this.lose();
-        }
+        this.lose();
         throw error;
       }
     });
   }
 
   /**
-   * Persist a best-effort throttled progress update without contending on the global
-   * `Config` CAS row lock. Still strictly fenced by the monotonic local watchdog and
-   * write-gate checks; ownership/write-gate loss revokes immediately.
+   * Persist a best-effort progress update under the active lease fence.
+   * Ownership or write-gate loss still revokes ownership immediately (`this.lose()`),
+   * whereas transient DB/pool failures reject to the caller without killing an active transfer.
    */
-  async writeProgress<T>(operation: (db: typeof prisma) => Promise<T>): Promise<T> {
-    try {
+  async writeProgress<T>(operation: (tx: Transaction) => Promise<T>): Promise<T> {
+    return this.serial(async () => {
       this.check();
-      await prisma.$prepareMutation();
-      this.check();
-      return await operation(prisma);
-    } catch (error) {
-      if (isLeaseFatalError(error)) {
-        this.lose();
+      try {
+        await prisma.$prepareMutation();
+        return await prisma.$transaction(
+          async (tx) => {
+            this.check();
+            if ((await cas(tx, this.value, this.value, this.record.expiresAt, "owned")) !== 1)
+              throw new WorkerOwnershipError();
+            return operation(tx);
+          },
+          { maxWait: 5000, timeout: 5000 }
+        );
+      } catch (error) {
+        if (error instanceof WorkerOwnershipError || error instanceof MaintenanceModeError) {
+          this.lose();
+        }
+        throw error;
       }
-      throw error;
-    }
+    });
   }
 
   /** Abort transfers first; release only after the caller has drained children. */

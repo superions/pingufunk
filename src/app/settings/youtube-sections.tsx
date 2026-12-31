@@ -269,7 +269,6 @@ export function YoutubeInventoryCard({
   coolingDown,
   inventory,
   page,
-  maxEntriesPerSource = 1000,
   onRefresh,
   onCancel,
   onChangePage,
@@ -282,7 +281,6 @@ export function YoutubeInventoryCard({
   coolingDown: boolean;
   inventory: YoutubeInventoryPage | null;
   page: number;
-  maxEntriesPerSource?: number;
   onRefresh: () => void;
   onCancel: () => void;
   onChangePage: (nextPage: number) => void;
@@ -292,9 +290,8 @@ export function YoutubeInventoryCard({
       <CardHeader>
         <CardTitle>Metadateninventar</CardTitle>
         <CardDescription>
-          Ausdrücklicher Scan, höchstens {maxEntriesPerSource.toLocaleString("de-DE")} Videos pro
-          Playlist. Frühestens alle sechs Stunden. Der letzte vollständige Index bleibt bei Fehlern
-          erhalten.
+          Ausdrücklicher Scan, höchstens 1.000 Videos pro Playlist. Frühestens alle sechs Stunden.
+          Der letzte vollständige Index bleibt bei Fehlern erhalten.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

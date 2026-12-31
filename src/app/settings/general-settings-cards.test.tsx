@@ -29,7 +29,6 @@ vi.mock("@/contexts/settings-context", () => ({
 import { ApiClientError } from "@/lib/api-client";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { SystemInfoCard } from "./system-info-card";
-import { YoutubeOptionsCard } from "./youtube-options-card";
 
 type SettingsMap = Record<WritableSettingKey, string> & {
   "download.proxyUrl"?: string;
@@ -170,92 +169,5 @@ describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
     await waitFor(() =>
       expect(screen.getByText("Proxy-Test serverseitig fehlgeschlagen.")).toBeTruthy()
     );
-  });
-
-  it("supports per-sender proxy scope selection and badges even when global proxy is unset (R1.2)", async () => {
-    apiFetchMock.mockResolvedValueOnce({ success: true, scope: "orf" });
-
-    function Harness() {
-      const settings: SettingsMap = {
-        ...DEFAULT_PRODUCT_SETTINGS,
-        "download.proxyUrl": "",
-      };
-      const form = useSettingsForm({ settings, updateSettings: vi.fn(async () => undefined) });
-      return (
-        <GeneralSettingsCards
-          form={form}
-          settings={settings}
-          webhookStatus="missing"
-          secretStatuses={{
-            PINGUFUNK_STREAMING_PROXY_URL: "missing",
-            PINGUFUNK_PROXY_ORF_URL: "present",
-          }}
-        />
-      );
-    }
-
-    render(<Harness />);
-    expect(screen.getByText("ORF: Konfiguriert")).toBeTruthy();
-    const proxyButton = screen.getByRole("button", { name: /Proxy testen/i }) as HTMLButtonElement;
-    // Global default scope is disabled when global proxy is missing...
-    expect(proxyButton.disabled).toBe(true);
-
-    // ...switching to ORF enables the test button and sends `{ scope: "orf" }`.
-    const scopeSelect = screen.getByLabelText(/Proxy-Scope für Verbindungstest/i);
-    fireEvent.change(scopeSelect, { target: { value: "orf" } });
-    expect(proxyButton.disabled).toBe(false);
-
-    fireEvent.click(proxyButton);
-    await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenCalledWith("/api/proxy-test", {
-        method: "POST",
-        body: { scope: "orf" },
-      });
-      expect(screen.getByText(/Proxy erreichbar/i)).toBeTruthy();
-    });
-  });
-
-  it("saves opt-in YouTube options and surfaces cookies/PO-token server status badges (R5.2)", async () => {
-    const updateSettings = vi.fn(async () => undefined);
-
-    function Harness() {
-      const settings: SettingsMap = {
-        ...DEFAULT_PRODUCT_SETTINGS,
-      };
-      const form = useSettingsForm({ settings, updateSettings });
-      return (
-        <YoutubeOptionsCard
-          form={form}
-          secretStatuses={{
-            PINGUFUNK_YOUTUBE_COOKIES_FILE: "invalid",
-            PINGUFUNK_YOUTUBE_PO_TOKEN: "present",
-            PINGUFUNK_PROXY_YOUTUBE_URL: "present",
-          }}
-        />
-      );
-    }
-
-    render(<Harness />);
-    expect(screen.getByText("Cookies-Datei: Fehlkonfiguriert")).toBeTruthy();
-    expect(screen.getByText("PO-Token: Konfiguriert")).toBeTruthy();
-    expect(screen.getByText("YouTube-Proxy: Konfiguriert")).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toContain("PINGUFUNK_YOUTUBE_COOKIES_FILE");
-
-    fireEvent.click(screen.getByRole("checkbox", { name: /Altersbeschränkte YouTube-Videos/i }));
-    fireEvent.change(screen.getByLabelText(/SponsorBlock-Modus/i), {
-      target: { value: "chapters" },
-    });
-    fireEvent.change(screen.getByLabelText(/Max. Einträge pro Playlist-Quelle/i), {
-      target: { value: "2500" },
-    });
-
-    fireEvent.click(screen.getByRole("button", { name: /YouTube-Optionen speichern/i }));
-    await waitFor(() => {
-      expect(updateSettings).toHaveBeenCalledWith({
-        "youtube.allowAgeRestricted": "true",
-        "youtube.sponsorblock.mode": "chapters",
-        "youtube.maxEntriesPerSource": "2500",
-      });
-    });
   });
 });

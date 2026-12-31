@@ -1,11 +1,8 @@
-import { randomUUID } from "node:crypto";
-import { performance } from "node:perf_hooks";
 import { NextRequest, NextResponse } from "next/server";
 import type { z } from "zod";
 import { checkCsrfOrigin } from "./csrf-guard";
 import { PingufunkError } from "./errors";
-import { describeError, logger, sanitizeCorrelationToken, withLogCorrelation } from "./logger";
-import { observeHttpRequest } from "./metrics";
+import { describeError, logger } from "./logger";
 import { writesEnabled } from "./write-gate";
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
@@ -82,98 +79,74 @@ export function withApiHandler<
   const fail = (msg: string, status: number) => jsonError(msg, status, options.includeStatusFalse);
 
   return async (request?: NextRequest, context?: TContext): Promise<NextResponse> => {
-    const startedAt = performance.now();
-    const requestId =
-      sanitizeCorrelationToken(request?.headers.get("x-request-id")) ?? randomUUID();
-
-    return withLogCorrelation({ requestId }, async () => {
-      const recordAndReturn = (response: NextResponse): NextResponse => {
-        observeHttpRequest({
-          surface: "api",
-          action: options.scope,
-          status: response.status,
-          durationMs: performance.now() - startedAt,
-        });
-        return response;
-      };
-
-      if (options.csrf) {
-        if (!request) return recordAndReturn(fail("Anfragekontext fehlt.", 400));
-        const csrfBlocked = await checkCsrfOrigin(request);
-        if (csrfBlocked) {
-          csrfBlocked.headers.set("Cache-Control", "no-store");
-          return recordAndReturn(csrfBlocked);
-        }
+    if (options.csrf) {
+      if (!request) return fail("Anfragekontext fehlt.", 400);
+      const csrfBlocked = checkCsrfOrigin(request);
+      if (csrfBlocked) {
+        csrfBlocked.headers.set("Cache-Control", "no-store");
+        return csrfBlocked;
       }
-      if (options.requireWrites && !writesEnabled()) {
-        return recordAndReturn(
-          fail(options.maintenanceMessage ?? DEFAULT_MAINTENANCE_MESSAGE, 503)
+    }
+    if (options.requireWrites && !writesEnabled()) {
+      return fail(options.maintenanceMessage ?? DEFAULT_MAINTENANCE_MESSAGE, 503);
+    }
+
+    let query = undefined as InferOrUndefined<TQuery>;
+    if (options.querySchema) {
+      if (!request) return fail("Ungültige Abfrageparameter.", 400);
+      const parsed = options.querySchema.safeParse(
+        Object.fromEntries(request.nextUrl.searchParams.entries())
+      );
+      if (!parsed.success) {
+        return fail(
+          formatZodIssue(
+            parsed.error,
+            options.invalidQueryMessage ?? "Ungültige Abfrageparameter."
+          ),
+          400
         );
       }
+      query = parsed.data as InferOrUndefined<TQuery>;
+    }
 
-      let query = undefined as InferOrUndefined<TQuery>;
-      if (options.querySchema) {
-        if (!request) return recordAndReturn(fail("Ungültige Abfrageparameter.", 400));
-        const parsed = options.querySchema.safeParse(
-          Object.fromEntries(request.nextUrl.searchParams.entries())
-        );
-        if (!parsed.success) {
-          return recordAndReturn(
-            fail(
-              formatZodIssue(
-                parsed.error,
-                options.invalidQueryMessage ?? "Ungültige Abfrageparameter."
-              ),
-              400
-            )
-          );
-        }
-        query = parsed.data as InferOrUndefined<TQuery>;
-      }
-
-      let body = undefined as InferOrUndefined<TBody>;
-      if (options.bodySchema) {
-        if (!request) {
-          return recordAndReturn(fail(options.invalidBodyMessage ?? "Ungültiger JSON-Body.", 400));
-        }
-        let rawBody: unknown;
-        try {
-          rawBody = await request.json();
-        } catch {
-          return recordAndReturn(fail(options.invalidBodyMessage ?? "Ungültiger JSON-Body.", 400));
-        }
-        const parsed = options.bodySchema.safeParse(rawBody);
-        if (!parsed.success) {
-          return recordAndReturn(fail(formatZodIssue(parsed.error, "Ungültige Anfrage."), 400));
-        }
-        body = parsed.data as InferOrUndefined<TBody>;
-      }
-
+    let body = undefined as InferOrUndefined<TBody>;
+    if (options.bodySchema) {
+      if (!request) return fail(options.invalidBodyMessage ?? "Ungültiger JSON-Body.", 400);
+      let rawBody: unknown;
       try {
-        const response = await handler({
-          request: request as NextRequest,
-          query,
-          body,
-          context: context as TContext,
-        });
-        response.headers.set("Cache-Control", "no-store");
-        return recordAndReturn(response);
-      } catch (error) {
-        if (error instanceof PingufunkError) {
-          if (error.httpStatus >= 500) {
-            logger.error(options.scope, error.message, describeError(error));
-          }
-          return recordAndReturn(fail(error.safeMessage, error.httpStatus));
-        }
-        logger.error(
-          options.scope,
-          options.errorMessage ?? "API request failed",
-          describeError(error)
-        );
-        return recordAndReturn(
-          fail(options.errorMessage ?? "Anfrage fehlgeschlagen.", options.errorStatus ?? 500)
-        );
+        rawBody = await request.json();
+      } catch {
+        return fail(options.invalidBodyMessage ?? "Ungültiger JSON-Body.", 400);
       }
-    });
+      const parsed = options.bodySchema.safeParse(rawBody);
+      if (!parsed.success) {
+        return fail(formatZodIssue(parsed.error, "Ungültige Anfrage."), 400);
+      }
+      body = parsed.data as InferOrUndefined<TBody>;
+    }
+
+    try {
+      const response = await handler({
+        request: request as NextRequest,
+        query,
+        body,
+        context: context as TContext,
+      });
+      response.headers.set("Cache-Control", "no-store");
+      return response;
+    } catch (error) {
+      if (error instanceof PingufunkError) {
+        if (error.httpStatus >= 500) {
+          logger.error(options.scope, error.message, describeError(error));
+        }
+        return fail(error.safeMessage, error.httpStatus);
+      }
+      logger.error(
+        options.scope,
+        options.errorMessage ?? "API request failed",
+        describeError(error)
+      );
+      return fail(options.errorMessage ?? "Anfrage fehlgeschlagen.", options.errorStatus ?? 500);
+    }
   };
 }

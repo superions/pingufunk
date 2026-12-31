@@ -2,34 +2,179 @@ import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { logger } from "@/lib/logger";
-import type { CatalogueEntry } from "./types";
-import {
-  normalizeEpochInt32,
-  parseFilmlisteDuration,
-  parseFilmlisteHeaderDate,
-  parseFilmlisteRow,
-  resolveCompactFilmlisteUrl,
-  type FilmlisteParserOptions,
-  type FilmlisteParseStats,
-} from "./filmliste-row";
-
-export {
-  parseFilmlisteDuration,
-  parseFilmlisteHeaderDate,
-  resolveCompactFilmlisteUrl,
-  type FilmlisteParserOptions,
-  type FilmlisteParseStats,
-};
+import { catalogueEntryId, type CatalogueEntry } from "./types";
 
 const MAX_DECOMPRESSED_BYTES = 1024 * 1024 * 1024; // 1 GiB safety ceiling
-const DEFAULT_DECOMPRESS_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_DECOMPRESS_TIMEOUT_MS = 5 * 60 * 1000;
+// Signed 32-bit integer ceiling matching PostgreSQL INT4 columns (duration, broadcastAt, catalogueUpdatedAt).
+const MAX_PG_INT32 = 2_147_483_647;
+// 10 TB in MiB — comfortably below Number.MAX_SAFE_INTEGER bytes and PostgreSQL BIGINT.
+const MAX_FILMLISTE_SIZE_MB = 10_000_000;
+
+function stripNul(value: string): string {
+  return value.includes("\0") ? value.replaceAll("\0", "") : value;
+}
+
+function normalizeEpochInt32(epochSeconds: number): number {
+  if (!Number.isSafeInteger(epochSeconds) || epochSeconds <= 0 || epochSeconds > MAX_PG_INT32) {
+    return 0;
+  }
+  return epochSeconds;
+}
+
+export interface FilmlisteParserOptions {
+  /** Skip items shorter than this duration in seconds (0 disables duration filter). */
+  minDurationSeconds?: number;
+  /** Fallback timestamp (epoch seconds) if header lacks a parseable date. */
+  fallbackTimestamp?: number;
+  /** Optional counters populated as rows stream through. */
+  stats?: FilmlisteParseStats;
+}
+
+export interface FilmlisteParseStats {
+  totalRows: number;
+  acceptedRows: number;
+  skippedShortRows: number;
+  skippedMalformedRows: number;
+}
+
+/** Resolve MediathekView compact URL prefix notation like `12|path-hd.mp4` against base URL. */
+export function resolveCompactFilmlisteUrl(baseUrl: string, value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  const match = /^(\d+)\|(.*)$/.exec(trimmed);
+  if (!match) return "";
+  const prefixLength = Number(match[1]);
+  if (!Number.isSafeInteger(prefixLength) || prefixLength < 0 || prefixLength > baseUrl.length)
+    return "";
+  const resolved = `${baseUrl.slice(0, prefixLength)}${match[2]}`;
+  return /^https?:\/\//i.test(resolved) ? resolved : "";
+}
+
+/** Parse MediathekView duration string (`HH:MM:SS`, `MM:SS`, or numeric seconds) to integer seconds. */
+export function parseFilmlisteDuration(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  let seconds = 0;
+  if (/^\d+$/.test(trimmed)) {
+    seconds = Number(trimmed);
+  } else {
+    const parts = trimmed.split(":");
+    if (parts.length === 3 && parts.every((p) => /^\d+$/.test(p))) {
+      seconds = Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+    } else if (parts.length === 2 && parts.every((p) => /^\d+$/.test(p))) {
+      seconds = Number(parts[0]) * 60 + Number(parts[1]);
+    } else {
+      return 0;
+    }
+  }
+  return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= MAX_PG_INT32 ? seconds : 0;
+}
+
+/** Parse Filmliste header timestamp like `05.12.2026, 12:00` (UTC/local) to epoch seconds. */
+export function parseFilmlisteHeaderDate(raw: string): number | null {
+  const match = /^(\d{2})\.(\d{2})\.(\d{4}),\s*(\d{2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const [, day, month, year, hour, minute] = match;
+  const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
+  if (!Number.isFinite(ms)) return null;
+  const epoch = normalizeEpochInt32(Math.floor(ms / 1000));
+  return epoch > 0 ? epoch : null;
+}
+
+/** Parse German date + time fields (`DD.MM.YYYY` + `HH:MM:SS`) to INT4-safe epoch seconds. */
+function parseBroadcastDate(datumL: string, dateStr: string, timeStr: string): number {
+  if (/^\d{8,12}$/.test(datumL.trim())) {
+    const parsed = normalizeEpochInt32(Number(datumL.trim()));
+    if (parsed > 0) return parsed;
+  }
+  const dateMatch = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(dateStr.trim());
+  if (!dateMatch) return 0;
+  const [, day, month, year] = dateMatch;
+  const timeMatch = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(timeStr.trim());
+  const hour = timeMatch ? Number(timeMatch[1]) : 0;
+  const minute = timeMatch ? Number(timeMatch[2]) : 0;
+  const second = timeMatch && timeMatch[3] ? Number(timeMatch[3]) : 0;
+  const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), hour, minute, second);
+  return Number.isFinite(ms) ? normalizeEpochInt32(Math.floor(ms / 1000)) : 0;
+}
+
+function parseFilmlisteRow(
+  fields: string[],
+  state: { lastChannel: string; lastTopic: string; catalogueUpdatedAt: number },
+  minDurationSeconds: number,
+  stats: FilmlisteParseStats
+): CatalogueEntry | null {
+  stats.totalRows++;
+  if (fields.length < 10) {
+    stats.skippedMalformedRows++;
+    return null;
+  }
+  const rawChannel = stripNul(fields[0].trim());
+  const rawTopic = stripNul(fields[1].trim());
+  const channel = rawChannel || state.lastChannel;
+  const topic = rawTopic || state.lastTopic;
+  if (rawChannel) state.lastChannel = channel;
+  if (rawTopic) state.lastTopic = topic;
+
+  const title = stripNul(fields[2].trim());
+  const urlVideo = stripNul(fields[8].trim());
+  const urlVideoLow = stripNul(resolveCompactFilmlisteUrl(urlVideo, fields[12] ?? ""));
+  const urlVideoHd = stripNul(resolveCompactFilmlisteUrl(urlVideo, fields[14] ?? ""));
+  if (!channel || !title || (!urlVideo && !urlVideoHd && !urlVideoLow)) {
+    stats.skippedMalformedRows++;
+    return null;
+  }
+
+  const duration = parseFilmlisteDuration(fields[5] ?? "");
+  if (minDurationSeconds > 0 && duration < minDurationSeconds) {
+    stats.skippedShortRows++;
+    return null;
+  }
+
+  const sizeMb = /^\d+$/.test((fields[6] ?? "").trim()) ? Number(fields[6].trim()) : 0;
+  const size =
+    Number.isSafeInteger(sizeMb) && sizeMb > 0 && sizeMb <= MAX_FILMLISTE_SIZE_MB
+      ? sizeMb * 1024 * 1024
+      : 0;
+  const urlWebsite = stripNul((fields[9] ?? "").trim());
+  const urlSubtitle = stripNul((fields[10] ?? "").trim());
+  const broadcastAt = parseBroadcastDate(fields[16] ?? "", fields[3] ?? "", fields[4] ?? "");
+  const isNew = (fields[19] ?? "").trim().toLowerCase() === "true";
+
+  const entryBase = {
+    channel,
+    topic,
+    title,
+    urlVideo,
+    urlVideoHd,
+  };
+  stats.acceptedRows++;
+  return {
+    id: catalogueEntryId(entryBase),
+    channel,
+    topic,
+    title,
+    description: stripNul((fields[7] ?? "").trim()),
+    duration,
+    size,
+    broadcastAt,
+    catalogueUpdatedAt: normalizeEpochInt32(state.catalogueUpdatedAt) || broadcastAt,
+    urlWebsite,
+    urlVideo,
+    urlVideoHd,
+    urlVideoLow,
+    urlSubtitle,
+    isNew,
+  };
+}
 
 /**
  * Incremental streaming parser for MediathekView's official Filmliste JSON format.
  * Reads UTF-8 chunks with O(1) memory (never materializes the 350 MB JSON tree in heap),
- * prefers the header UTC timestamp (`Filmliste[1]`), resolves inherited channel/topic fields
- * and compact URL prefixes, captures `Geo` (col 18), isolates malformed single rows, and
- * filters entries shorter than minDurationSeconds.
+ * resolves inherited channel/topic fields and compact URL prefixes, isolates malformed
+ * single rows, and filters entries shorter than minDurationSeconds.
  */
 export async function* parseFilmlisteJsonStream(
   chunks: AsyncIterable<string | Buffer | Uint8Array>,
@@ -180,10 +325,7 @@ export async function* parseFilmlisteJsonStream(
           mode = "outside";
           expectingKey = true;
           if (currentKey === "Filmliste" && !state.headerParsed) {
-            // Filmliste[1] is the canonical UTC timestamp; Filmliste[0] is Europe/Berlin local fallback.
-            const headerTs =
-              parseFilmlisteHeaderDate(currentArray[1] ?? "", "utc") ??
-              parseFilmlisteHeaderDate(currentArray[0] ?? "", "europe-berlin");
+            const headerTs = parseFilmlisteHeaderDate(currentArray[0] ?? "");
             if (headerTs !== null) {
               state.catalogueUpdatedAt = headerTs;
               state.headerParsed = true;
@@ -337,6 +479,8 @@ export async function* parseFilmlisteXzStream(
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onParentAbort);
     if (!completed) {
+      // Runs on both internal errors and external generator.return() (consumer throw/break),
+      // ensuring xz and its pipes terminate cleanly with zero unhandledRejection or child leak.
       controller.abort();
       child.stdin.destroy();
       child.stdout.destroy();

@@ -19,19 +19,129 @@ import {
   seriesMatchMeta,
   sourceProductionYear,
 } from "./series-programme";
-import {
-  buildEpisodeTitleIndexes,
-  buildSeasonConsistentRuntimes,
-  extractConcreteCandidateTitle,
-  hasConcreteTitleConflict,
-  lookupTitleMatches,
-  matchDailyEpisodeCandidate,
-  matchMultiEpisodeCandidate,
-  normalizePositiveRuntime,
-  type Stage2EpisodeInfo,
-} from "./series-episode-helpers";
 
-export { buildSeasonConsistentRuntimes, normalizePositiveRuntime };
+/** Normalize an episode runtime to a positive finite minute count, or `null` when absent/zero. */
+export function normalizePositiveRuntime(runtime: number | null | undefined): number | null {
+  return runtime !== null && runtime !== undefined && Number.isFinite(runtime) && runtime > 0
+    ? runtime
+    : null;
+}
+
+/**
+ * Derive strictly intra-season expected runtimes (minutes) for homogeneous regular seasons
+ * (`seasonNumber > 0`, never specials or cross-season averages).
+ * A season yields its median runtime ONLY when every known positive episode runtime in that
+ * exact season lies within `tolerancePercent` of the median, keeping mixed-format seasons
+ * (e.g. 44-min two-parters vs 88-min feature cuts) fail-closed.
+ */
+export function buildSeasonConsistentRuntimes(
+  episodes: ReadonlyArray<{ seasonNumber: number; runtime: number | null }>,
+  tolerancePercent: number
+): Map<number, number> {
+  const bySeason = new Map<number, number[]>();
+  for (const episode of episodes) {
+    if (episode.seasonNumber <= 0) continue;
+    const rt = normalizePositiveRuntime(episode.runtime);
+    if (rt === null) continue;
+    let list = bySeason.get(episode.seasonNumber);
+    if (!list) {
+      list = [];
+      bySeason.set(episode.seasonNumber, list);
+    }
+    list.push(rt);
+  }
+
+  const consistent = new Map<number, number>();
+  for (const [seasonNumber, runtimes] of bySeason) {
+    const sorted = [...runtimes].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    const median =
+      sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+    const allWithinTolerance = sorted.every(
+      (rt) => verifiedDurationCheck(rt * 60, median * 60, 0, tolerancePercent).accepted
+    );
+    if (allWithinTolerance) {
+      consistent.set(seasonNumber, median);
+    }
+  }
+  return consistent;
+}
+
+function addTitleIndexKey(
+  index: Map<string, Set<TvdbData["episodes"][number]>>,
+  key: string,
+  episode: TvdbData["episodes"][number]
+): void {
+  let bucket = index.get(key);
+  if (!bucket) {
+    bucket = new Set();
+    index.set(key, bucket);
+  }
+  bucket.add(episode);
+}
+
+function buildEpisodeTitleIndexes(
+  targetEpisodes: readonly TvdbData["episodes"][number][],
+  names: readonly string[],
+  skipPlaceholders: boolean
+) {
+  const byTitle = new Map<string, Set<TvdbData["episodes"][number]>>();
+  const byTitleNum = new Map<string, Set<TvdbData["episodes"][number]>>();
+  const addTarget = (
+    index: Map<string, Set<TvdbData["episodes"][number]>>,
+    episode: TvdbData["episodes"][number],
+    target: string,
+    targetTail: string
+  ) => {
+    if ([...target].length < 3) return;
+    addTitleIndexKey(index, target, episode);
+    const hasTail = [...targetTail].length >= 3;
+    if (hasTail) addTitleIndexKey(index, targetTail, episode);
+    for (const name of names) {
+      addTitleIndexKey(index, `${name}: ${target}`, episode);
+      addTitleIndexKey(index, `${name} - ${target}`, episode);
+      if (hasTail) {
+        addTitleIndexKey(index, `${name}: ${targetTail}`, episode);
+        addTitleIndexKey(index, `${name} - ${targetTail}`, episode);
+      }
+    }
+  };
+
+  for (const episode of targetEpisodes) {
+    const candidateNames = [episode.name, ...(episode.alternateNames ?? [])];
+    for (const candidateName of candidateNames) {
+      if (!candidateName.trim()) continue;
+      if (skipPlaceholders && isPlaceholderEpisodeTitle(candidateName, episode.episodeNumber)) {
+        continue;
+      }
+      const full = normalizeEpisodeTitle(candidateName);
+      const fullNum = normalizeEpisodeTitleWithNumbers(candidateName);
+      const tail = full.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
+      const tailNum = fullNum.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
+      addTarget(byTitle, episode, full, tail);
+      addTarget(byTitleNum, episode, fullNum, tailNum);
+    }
+  }
+
+  return { byTitle, byTitleNum };
+}
+
+function lookupTitleMatches(
+  indexes: ReturnType<typeof buildEpisodeTitleIndexes>,
+  title: string,
+  titleNum: string
+): Set<TvdbData["episodes"][number]> {
+  const matched = new Set<TvdbData["episodes"][number]>();
+  const exact = indexes.byTitle.get(title);
+  if (exact) {
+    for (const episode of exact) matched.add(episode);
+  }
+  const exactNum = indexes.byTitleNum.get(titleNum);
+  if (exactNum) {
+    for (const episode of exactNum) matched.add(episode);
+  }
+  return matched;
+}
 
 export function matchSonarrEpisodes(
   show: TvdbData,
@@ -61,7 +171,7 @@ export function matchSonarrEpisodes(
   );
 
   const seasonConsistentRuntimes = buildSeasonConsistentRuntimes(episodes, tolerancePercent);
-  const episodeInfos: Stage2EpisodeInfo[] = episodes.map((episode) => {
+  const episodeInfos = episodes.map((episode) => {
     const ownRuntime = normalizePositiveRuntime(episode.runtime);
     const inferredRuntime =
       ownRuntime === null && episode.seasonNumber > 0
@@ -71,12 +181,9 @@ export function matchSonarrEpisodes(
     const hasConcreteName = allNames.some(
       (name) => name.trim() !== "" && !isPlaceholderEpisodeTitle(name, episode.episodeNumber)
     );
-    const airedDate = episode.aired ? new Date(episode.aired) : null;
-    const validAired = airedDate !== null && !Number.isNaN(airedDate.getTime());
     return {
       episode,
-      airedYear: validAired ? airedDate.getUTCFullYear() : null,
-      airedDayKey: validAired ? airedDate.toISOString().slice(0, 10) : null,
+      airedYear: episode.aired ? new Date(episode.aired).getUTCFullYear() : null,
       isPlaceholder: !hasConcreteName,
       ownRuntime,
       inferredRuntime,
@@ -190,45 +297,9 @@ export function matchSonarrEpisodes(
     const titleNum = normalizeEpisodeTitleWithNumbers(cleanedTitle);
     const titleMatches = lookupTitleMatches(activeTitleIndexes, title, titleNum);
 
-    // Stage 2a: Consecutive multi-episode broadcasts (`S01E01E02`, `S01E01-E02`)
-    if (sourceSeason !== null && sourceEpisodes.length >= 2) {
-      const candidateConcreteTitle = extractConcreteCandidateTitle(cleanedTitle, nameSet);
-      const multiMatch = matchMultiEpisodeCandidate({
-        item,
-        show,
-        episodeInfos,
-        sourceSeason,
-        sourceEpisodes,
-        sourceYears,
-        candidateConcreteTitle,
-        titleMatches,
-        minimumSeconds,
-        tolerancePercent,
-      });
-      if (multiMatch) matches.push(multiMatch);
-      continue;
-    }
-
     let possible: TvdbData["episodes"][number][];
     if (sourceSeason === null && sourceEpisodes.length === 0 && sourceYears.length === 0) {
       possible = [...titleMatches];
-      if (possible.length === 0) {
-        // Stage 2b: Native daily matching (`seriesType === "daily"` or `seasonNumber > 1950`)
-        const dailyMatch = matchDailyEpisodeCandidate({
-          item,
-          show,
-          episodeInfos,
-          cleanedTitle,
-          normalizedSeriesNames: nameSet,
-          titleMatches,
-          minimumSeconds,
-          tolerancePercent,
-        });
-        if (dailyMatch) {
-          matches.push(dailyMatch);
-          continue;
-        }
-      }
       if (placeholderCount > 0) {
         recordDecision("identity", "identity_missing", "missing", placeholderCount);
       }
@@ -253,11 +324,6 @@ export function matchSonarrEpisodes(
       let missingIdentities = 0;
       let aliasConflicts = 0;
       const singleCoordinateCandidate = sourceSeason !== null && sourceEpisodes.length === 1;
-      const candidateConcreteTitle = extractConcreteCandidateTitle(
-        cleanedTitle,
-        nameSet,
-        sourceEpisodes[0]
-      );
 
       for (const info of episodeInfos) {
         const { episode, airedYear, isPlaceholder, hasValidRuntime } = info;
@@ -283,18 +349,8 @@ export function matchSonarrEpisodes(
           yearConflicts++;
           continue;
         }
-        const matchedTitle = !isPlaceholder && titleMatches.has(episode);
-        // R3.2 Stage-2 title conflict guard: never let coordinateMatches silently override
-        // a clear contradiction between two concrete, non-placeholder episode titles.
-        if (
-          !matchedTitle &&
-          hasConcreteTitleConflict(candidateConcreteTitle, episode, titleMatches)
-        ) {
-          aliasConflicts++;
-          continue;
-        }
         const coordinateMatches = singleCoordinateCandidate && hasValidRuntime;
-        const identityMatches = matchedTitle || coordinateMatches;
+        const identityMatches = (!isPlaceholder && titleMatches.has(episode)) || coordinateMatches;
         if (!identityMatches) {
           if (isPlaceholder) missingIdentities++;
           else aliasConflicts++;
@@ -318,24 +374,6 @@ export function matchSonarrEpisodes(
     }
 
     if (possible.length !== 1) {
-      // If a dated daily title carried a 4-digit year (`sourceYears.length > 0`, e.g. "heute-show vom 7.6.2024"),
-      // fall through to native Stage-2 daily matching before giving up.
-      if (sourceSeason === null && sourceEpisodes.length === 0) {
-        const dailyMatch = matchDailyEpisodeCandidate({
-          item,
-          show,
-          episodeInfos,
-          cleanedTitle,
-          normalizedSeriesNames: nameSet,
-          titleMatches,
-          minimumSeconds,
-          tolerancePercent,
-        });
-        if (dailyMatch) {
-          matches.push(dailyMatch);
-          continue;
-        }
-      }
       recordDecision(
         "identity",
         possible.length > 1 ? "identity_ambiguous" : "identity_missing",
@@ -383,3 +421,5 @@ export function matchSonarrEpisodes(
   }
   return matches;
 }
+
+// ---------- Stage 3: Ruleset Matching (only for items not already claimed by Stage 1/2) ----------

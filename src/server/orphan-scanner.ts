@@ -26,7 +26,6 @@ interface OrphanFileEntry {
   relativePath: string;
   sizeBytes: number;
   modifiedAt: string;
-  kind?: "file" | "directory";
 }
 
 export interface OrphanScanResult {
@@ -46,27 +45,6 @@ export interface OrphanDeleteResult {
   skipped: number;
   freedBytes: number;
   errors: Array<{ scope: OrphanScope; relativePath: string; reason: string }>;
-}
-
-async function discoverCompleteCategoryDirs(
-  completeRoot: string,
-  tempRoot: string,
-  configuredCategories: readonly string[]
-): Promise<string[]> {
-  const dirNames = new Set<string>(configuredCategories);
-  try {
-    const entries = await fs.readdir(completeRoot, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.isSymbolicLink() || !entry.isDirectory() || entry.name.startsWith(".")) continue;
-      const fullPath = path.resolve(completeRoot, entry.name);
-      if (fullPath === tempRoot || isInsidePath(tempRoot, fullPath)) continue;
-      dirNames.add(entry.name);
-    }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code !== "ENOENT" && code !== "EACCES" && code !== "ENOTDIR") throw error;
-  }
-  return [...dirNames].sort((a, b) => a.localeCompare(b));
 }
 
 async function walkScope(params: {
@@ -95,9 +73,6 @@ async function walkScope(params: {
     throw error;
   }
 
-  // Deterministic alphabetical traversal BEFORE applying the MAX_SCAN_RESULTS cap.
-  entries.sort((a, b) => a.name.localeCompare(b.name));
-
   for (const entry of entries) {
     if (params.state.truncated) return;
     // Never follow or report symlinks.
@@ -112,55 +87,6 @@ async function walkScope(params: {
     }
 
     if (entry.isDirectory()) {
-      let childNames: string[] = [];
-      try {
-        childNames = await fs.readdir(fullPath);
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "EACCES" || code === "ENOTDIR") continue;
-        throw error;
-      }
-
-      if (childNames.length === 0) {
-        // Report empty job directories under `<completeRoot>/<category>/<jobDir>` (depth >= 2)
-        // or empty leftover temp job directories (`depth >= 1`) once past minAgeMs.
-        const minEmptyDirDepth = params.scope === "complete" ? 1 : 1;
-        if (params.depth >= minEmptyDirDepth) {
-          let dirStat;
-          try {
-            dirStat = await fs.lstat(fullPath);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-            throw error;
-          }
-          if (
-            dirStat.isDirectory() &&
-            !dirStat.isSymbolicLink() &&
-            params.nowMs - dirStat.mtimeMs >= params.minAgeMs &&
-            !isProtectedOrphanPath(
-              fullPath,
-              params.scope,
-              params.completeRoot,
-              params.tempRoot,
-              params.refs
-            )
-          ) {
-            if (params.results.length >= MAX_SCAN_RESULTS) {
-              params.state.truncated = true;
-              return;
-            }
-            params.results.push({
-              scope: params.scope,
-              relativePath: toPosixRelative(params.scopeRoot, fullPath),
-              sizeBytes: 0,
-              modifiedAt: dirStat.mtime.toISOString(),
-              kind: "directory",
-            });
-          }
-        }
-        continue;
-      }
-
       if (params.depth < params.maxDepth) {
         await walkScope({
           ...params,
@@ -207,38 +133,25 @@ async function walkScope(params: {
       relativePath: toPosixRelative(params.scopeRoot, fullPath),
       sizeBytes: stat.size,
       modifiedAt: stat.mtime.toISOString(),
-      kind: "file",
     });
   }
 }
 
 /**
- * Read-only scan for orphaned files and empty job directories in the download complete & temp
- * directories (including removed custom category folders). Never returns absolute host paths,
- * never follows symlinks, never mutates files or DB.
+ * Read-only scan for orphaned files in the download complete & temp directories.
+ * Never returns absolute host paths, never follows symlinks, never mutates files or DB.
  */
 export async function scanOrphanFiles(options?: OrphanScanOptions): Promise<OrphanScanResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const minAgeMs = options?.minAgeMs ?? ORPHAN_MIN_AGE_MS;
   const { completeRoot, tempRoot, mappedRoot, categories } = await resolveOrphanRoots(options);
-  const refs = await buildOrphanReferenceIndex(
-    completeRoot,
-    tempRoot,
-    mappedRoot,
-    options?.rows,
-    nowMs
-  );
+  const refs = await buildOrphanReferenceIndex(completeRoot, tempRoot, mappedRoot, options?.rows);
 
   const results: OrphanFileEntry[] = [];
   const state = { truncated: false };
 
-  // 1. Scan ALL non-hidden subdirectories beneath DOWNLOAD_FOLDER_PATH (configured + removed custom categories).
-  const discoveredCategories = await discoverCompleteCategoryDirs(
-    completeRoot,
-    tempRoot,
-    categories
-  );
-  for (const category of discoveredCategories) {
+  // 1. Scan known category directories beneath DOWNLOAD_FOLDER_PATH (excluding tempRoot).
+  for (const category of categories) {
     if (state.truncated) break;
     const catDir = path.resolve(completeRoot, category);
     if (catDir === tempRoot || isInsidePath(tempRoot, catDir)) continue;
@@ -310,36 +223,27 @@ export async function scanOrphanFiles(options?: OrphanScanOptions): Promise<Orph
   };
 }
 
-async function removeEmptyParentDirsAfterOrphanDelete(
-  absPath: string,
+async function removeEmptyJobDirAfterOrphanDelete(
+  absFilePath: string,
   scope: OrphanScope,
-  scopeRoot: string,
-  configuredCategories: Set<string>
+  scopeRoot: string
 ): Promise<void> {
-  let dir = path.dirname(absPath);
-  while (dir !== scopeRoot && isInsidePath(scopeRoot, dir)) {
-    const relative = path.relative(scopeRoot, dir);
-    const segments = relative.split(path.sep).filter(Boolean);
-    if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length === 0) break;
-    // Never remove configured top-level category folders under completeRoot;
-    // removed custom category folders (segments.length === 1 && !configured) may be pruned when empty.
-    if (scope === "complete" && segments.length === 1 && configuredCategories.has(segments[0])) {
-      break;
-    }
-    try {
-      await fs.rmdir(dir);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(code)) break;
+  const dir = path.dirname(absFilePath);
+  const relative = path.relative(scopeRoot, dir);
+  const segments = relative.split(path.sep).filter(Boolean);
+  // Complete requires `<category>/<jobDir>` (depth >= 2); temp requires `<jobDir>` (depth >= 1).
+  const minDepth = scope === "complete" ? 2 : 1;
+  if (relative.startsWith("..") || path.isAbsolute(relative) || segments.length < minDepth) return;
+  await fs.rmdir(dir).catch((error: NodeJS.ErrnoException) => {
+    if (!["ENOENT", "ENOTEMPTY", "EEXIST", "ENOTDIR"].includes(error.code ?? "")) {
       throw error;
     }
-    dir = path.dirname(dir);
-  }
+  });
 }
 
 /**
  * Re-verify every requested orphan path immediately before deletion against DB references,
- * minimum age (>= 10 min), and symlink/root-escape guards, then unlink files or rmdir empty job dirs.
+ * minimum age (>= 10 min), and symlink/root-escape guards, then unlink individually.
  */
 export async function deleteOrphanFiles(
   items: OrphanDeleteRequestItem[],
@@ -349,14 +253,8 @@ export async function deleteOrphanFiles(
   const nowMs = options?.nowMs ?? Date.now();
   const minAgeMs = options?.minAgeMs ?? ORPHAN_MIN_AGE_MS;
   const { completeRoot, tempRoot, mappedRoot, categories } = await resolveOrphanRoots(options);
-  const configuredCategories = new Set(categories);
-  const refs = await buildOrphanReferenceIndex(
-    completeRoot,
-    tempRoot,
-    mappedRoot,
-    options?.rows,
-    nowMs
-  );
+  const categorySet = new Set(categories);
+  const refs = await buildOrphanReferenceIndex(completeRoot, tempRoot, mappedRoot, options?.rows);
 
   const seen = new Set<string>();
   let deleted = 0;
@@ -378,6 +276,11 @@ export async function deleteOrphanFiles(
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
+    if (item.scope === "complete" && !categorySet.has(normalized.split("/")[0])) {
+      skip(item.scope, normalized, "Unbekannte Download-Kategorie");
+      continue;
+    }
+
     const scopeRoot = item.scope === "complete" ? completeRoot : tempRoot;
     const absPath = path.resolve(scopeRoot, normalized);
     if (
@@ -385,71 +288,6 @@ export async function deleteOrphanFiles(
       (item.scope === "complete" && (absPath === tempRoot || isInsidePath(tempRoot, absPath)))
     ) {
       skip(item.scope, normalized, "Pfad liegt außerhalb des zulässigen Bereichs");
-      continue;
-    }
-
-    let stat;
-    try {
-      stat = await fs.lstat(absPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        skip(item.scope, normalized);
-        continue;
-      }
-      throw error;
-    }
-    if (stat.isSymbolicLink()) {
-      skip(item.scope, normalized, "Symlinks werden nicht gelöscht");
-      continue;
-    }
-    if (nowMs - stat.mtimeMs < minAgeMs) {
-      skip(item.scope, normalized, "Eintrag ist jünger als 10 Minuten");
-      continue;
-    }
-    if (isProtectedOrphanPath(absPath, item.scope, completeRoot, tempRoot, refs)) {
-      skip(item.scope, normalized, "Eintrag wird von einem Datenbank-Download referenziert");
-      continue;
-    }
-
-    if (stat.isDirectory()) {
-      // Only remove genuinely empty directories (depth >= 2 in complete, depth >= 1 in temp)
-      // after resolving realpath containment to guard against symlinked ancestor directories.
-      let realRoot: string;
-      let realDir: string;
-      try {
-        [realRoot, realDir] = await Promise.all([fs.realpath(scopeRoot), fs.realpath(absPath)]);
-      } catch {
-        skip(item.scope, normalized);
-        continue;
-      }
-      if (!isInsidePath(realRoot, realDir) || realDir === realRoot) {
-        skip(item.scope, normalized, "Pfad ist kein sicherer Verzeichniseintrag");
-        continue;
-      }
-      const children = await fs.readdir(absPath).catch(() => null);
-      if (!children || children.length > 0) {
-        skip(item.scope, normalized, "Verzeichnis ist nicht leer");
-        continue;
-      }
-      try {
-        await fs.rmdir(absPath);
-        deleted++;
-        await removeEmptyParentDirsAfterOrphanDelete(
-          absPath,
-          item.scope,
-          scopeRoot,
-          configuredCategories
-        ).catch(() => {});
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "ENOTEMPTY") skip(item.scope, normalized);
-        else throw error;
-      }
-      continue;
-    }
-
-    if (!stat.isFile()) {
-      skip(item.scope, normalized, "Nur reguläre Dateien und leere Ordner werden gelöscht");
       continue;
     }
 
@@ -468,16 +306,34 @@ export async function deleteOrphanFiles(
       continue;
     }
 
+    let stat;
+    try {
+      stat = await fs.lstat(absPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        skip(item.scope, normalized);
+        continue;
+      }
+      throw error;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      skip(item.scope, normalized, "Symlinks und Verzeichnisse werden nicht gelöscht");
+      continue;
+    }
+    if (nowMs - stat.mtimeMs < minAgeMs) {
+      skip(item.scope, normalized, "Datei ist jünger als 10 Minuten");
+      continue;
+    }
+    if (isProtectedOrphanPath(absPath, item.scope, completeRoot, tempRoot, refs)) {
+      skip(item.scope, normalized, "Datei wird von einem Datenbank-Download referenziert");
+      continue;
+    }
+
     try {
       await fs.unlink(absPath);
       deleted++;
       freedBytes += stat.size;
-      await removeEmptyParentDirsAfterOrphanDelete(
-        absPath,
-        item.scope,
-        scopeRoot,
-        configuredCategories
-      ).catch(() => {});
+      await removeEmptyJobDirAfterOrphanDelete(absPath, item.scope, scopeRoot).catch(() => {});
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") skip(item.scope, normalized);
       else throw error;

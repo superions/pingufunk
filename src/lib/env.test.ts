@@ -9,7 +9,6 @@ import {
   getRulesetsUrl,
   getShowsUrl,
   getToolBinaryPath,
-  getYoutubeCookiesFilePath,
   getYtdlpPath,
   isTestRuntime,
   isVitestRuntime,
@@ -99,15 +98,6 @@ describe("central runtime env & secret registry (E3.1)", () => {
     expect(() => getYtdlpPath()).toThrow("Invalid PINGUFUNK_YTDLP_PATH configuration");
     vi.stubEnv("PINGUFUNK_YTDLP_PATH", "");
     expect(getYtdlpPath()).toBeUndefined();
-
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", "/run/secrets/youtube_cookies.txt");
-    expect(getYoutubeCookiesFilePath()).toBe("/run/secrets/youtube_cookies.txt");
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", "relative/cookies.txt");
-    expect(() => getYoutubeCookiesFilePath()).toThrow(
-      "Invalid PINGUFUNK_YOUTUBE_COOKIES_FILE configuration"
-    );
-    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", "");
-    expect(getYoutubeCookiesFilePath()).toBeUndefined();
   });
 
   it("exposes log config defaults/overrides and runtime detection helpers", () => {
@@ -123,16 +113,9 @@ describe("central runtime env & secret registry (E3.1)", () => {
     expect(isVitestRuntime()).toBe(true);
   });
 
-  it("covers all 19 server secret envs in SERVER_SECRET_ENVS, RUNTIME_ENV_SPEC, and redactText", () => {
-    expect(SERVER_SECRET_ENVS).toHaveLength(19);
-    expect(new Set(SERVER_SECRET_ENVS).size).toBe(19);
-    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_FORWARD_AUTH_SECRET");
-    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_TOKEN_SECRET");
-    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_PROXY_ORF_URL");
-    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_PROXY_SRF_URL");
-    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_PROXY_YOUTUBE_URL");
-    expect(SERVER_SECRET_ENVS).toContain("PINGUFUNK_YOUTUBE_PO_TOKEN");
-    expect(SERVER_SECRET_ENVS).not.toContain("PINGUFUNK_YOUTUBE_COOKIES_FILE");
+  it("covers all 13 server secret envs in SERVER_SECRET_ENVS, RUNTIME_ENV_SPEC, and redactText", () => {
+    expect(SERVER_SECRET_ENVS).toHaveLength(13);
+    expect(new Set(SERVER_SECRET_ENVS).size).toBe(13);
 
     for (const key of Object.keys(CREDENTIAL_ENV) as CredentialSettingKey[]) {
       expect(SERVER_SECRET_ENVS).toContain(CREDENTIAL_ENV[key]);

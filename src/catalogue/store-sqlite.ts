@@ -6,7 +6,6 @@ import { logger } from "@/lib/logger";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
   filterMatchedCatalogueEntries,
-  foldCatalogueSearchText,
   normalizeCatalogueInputEntry,
   resolveSearchWindow,
   resolveSortColumn,
@@ -23,12 +22,10 @@ import {
 import {
   buildFtsMatchExpression,
   buildSqliteFilterConditions,
-  buildSqliteRelevanceOrder,
   EMPTY_SYNC_STATE,
   initCatalogueSchema,
   mapSqliteRow,
   readSqliteSyncState,
-  rebuildFoldedSqliteFts,
   removeDbFiles,
   toSqliteItemParams,
   upsertSqliteSyncState,
@@ -142,8 +139,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
         INSERT OR REPLACE INTO items (
           id, channel, topic, title, description, duration, size,
           broadcast_at, catalogue_updated_at, url_website, url_video,
-          url_video_hd, url_video_low, url_subtitle, geo, is_new
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          url_video_hd, url_video_low, url_subtitle, is_new
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       let batch: CatalogueEntry[] = [];
@@ -168,75 +165,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
       }
       flush();
 
-      // Preserve previous catalogue_updated_at for unchanged rows (parity with PostgreSQL replaceAll).
-      if (existsSync(this.filePath)) {
-        let attached = false;
-        try {
-          tempDb.prepare("ATTACH DATABASE ? AS prev").run(this.filePath);
-          attached = true;
-          const prevCols = tempDb.prepare("PRAGMA prev.table_info(items)").all() as Array<{
-            name?: string;
-          }>;
-          if (prevCols.some((c) => c.name === "catalogue_updated_at")) {
-            const hasPrevGeo = prevCols.some((c) => c.name === "geo");
-            const geoCondition = hasPrevGeo ? "AND p.geo = items.geo" : "AND items.geo = ''";
-            tempDb.exec(`
-              UPDATE items
-              SET catalogue_updated_at = (
-                SELECT p.catalogue_updated_at
-                FROM prev.items p
-                WHERE p.id = items.id
-                  AND p.channel = items.channel
-                  AND p.topic = items.topic
-                  AND p.title = items.title
-                  AND p.description = items.description
-                  ${geoCondition}
-                  AND p.duration = items.duration
-                  AND p.size = items.size
-                  AND p.broadcast_at = items.broadcast_at
-                  AND p.url_website = items.url_website
-                  AND p.url_video = items.url_video
-                  AND p.url_video_hd = items.url_video_hd
-                  AND p.url_video_low = items.url_video_low
-                  AND p.url_subtitle = items.url_subtitle
-                  AND p.is_new = items.is_new
-              )
-              WHERE EXISTS (
-                SELECT 1
-                FROM prev.items p
-                WHERE p.id = items.id
-                  AND p.channel = items.channel
-                  AND p.topic = items.topic
-                  AND p.title = items.title
-                  AND p.description = items.description
-                  ${geoCondition}
-                  AND p.duration = items.duration
-                  AND p.size = items.size
-                  AND p.broadcast_at = items.broadcast_at
-                  AND p.url_website = items.url_website
-                  AND p.url_video = items.url_video
-                  AND p.url_video_hd = items.url_video_hd
-                  AND p.url_video_low = items.url_video_low
-                  AND p.url_subtitle = items.url_subtitle
-                  AND p.is_new = items.is_new
-              )
-            `);
-          }
-        } catch {
-          /* Corrupt or unreadable previous SQLite file is simply replaced cleanly. */
-        } finally {
-          if (attached) {
-            try {
-              tempDb.exec("DETACH DATABASE prev");
-            } catch {
-              /* Ignore detach errors on rollback. */
-            }
-          }
-        }
-      }
-
-      // Build folded 4-column FTS5 index in one fast bulk pass after all rows are loaded.
-      rebuildFoldedSqliteFts(tempDb);
+      // Build FTS5 index in one fast bulk pass after all rows are loaded.
+      tempDb.exec("INSERT INTO items_fts(items_fts) VALUES('rebuild')");
 
       const itemCount = this.countItems(tempDb);
       const nowIso = (meta?.syncedAt ?? new Date()).toISOString();
@@ -291,17 +221,19 @@ export class SqliteCatalogueStore implements CatalogueStore {
     const db = this.ensureOpen();
     const prev = this.readCurrentSyncState();
 
-    const findRowidStmt = db.prepare("SELECT rowid FROM items WHERE id = ?");
-    const deleteFtsStmt = db.prepare("DELETE FROM items_fts WHERE rowid = ?");
+    const findRowidStmt = db.prepare("SELECT rowid, title, topic, channel FROM items WHERE id = ?");
+    const deleteFtsStmt = db.prepare(
+      "INSERT INTO items_fts(items_fts, rowid, title, topic, channel) VALUES('delete', ?, ?, ?, ?)"
+    );
     const insertFtsStmt = db.prepare(
-      "INSERT INTO items_fts(rowid, title, topic, channel, description) VALUES(?, ?, ?, ?, ?)"
+      "INSERT INTO items_fts(rowid, title, topic, channel) VALUES(?, ?, ?, ?)"
     );
     const upsertStmt = db.prepare(`
       INSERT INTO items (
         id, channel, topic, title, description, duration, size,
         broadcast_at, catalogue_updated_at, url_website, url_video,
-        url_video_hd, url_video_low, url_subtitle, geo, is_new
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        url_video_hd, url_video_low, url_subtitle, is_new
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         channel = excluded.channel,
         topic = excluded.topic,
@@ -316,7 +248,6 @@ export class SqliteCatalogueStore implements CatalogueStore {
         url_video_hd = excluded.url_video_hd,
         url_video_low = excluded.url_video_low,
         url_subtitle = excluded.url_subtitle,
-        geo = excluded.geo,
         is_new = excluded.is_new
     `);
 
@@ -328,19 +259,14 @@ export class SqliteCatalogueStore implements CatalogueStore {
       try {
         for (const rawEntry of batch) {
           const entry = normalizeCatalogueInputEntry(rawEntry);
-          const existing = findRowidStmt.get(entry.id) as { rowid: number } | undefined;
+          const existing = findRowidStmt.get(entry.id) as
+            { rowid: number; title: string; topic: string; channel: string } | undefined;
           if (existing) {
-            deleteFtsStmt.run(existing.rowid);
+            deleteFtsStmt.run(existing.rowid, existing.title, existing.topic, existing.channel);
           }
           upsertStmt.run(...toSqliteItemParams(entry));
           const updated = findRowidStmt.get(entry.id) as { rowid: number };
-          insertFtsStmt.run(
-            updated.rowid,
-            foldCatalogueSearchText(entry.title),
-            foldCatalogueSearchText(entry.topic),
-            foldCatalogueSearchText(entry.channel),
-            foldCatalogueSearchText(entry.description)
-          );
+          insertFtsStmt.run(updated.rowid, entry.title, entry.topic, entry.channel);
           upsertedCount++;
         }
         db.exec("COMMIT");
@@ -413,11 +339,6 @@ export class SqliteCatalogueStore implements CatalogueStore {
 
     const { conditions, params } = buildSqliteFilterConditions(query, "i.");
     const ftsExpr = buildFtsMatchExpression(query.queries);
-    const relevanceOrder = ftsExpr ? buildSqliteRelevanceOrder(query.queries) : null;
-    const fullOrderBy = relevanceOrder
-      ? `${relevanceOrder.sql} ASC, ${orderByClause}`
-      : orderByClause;
-    const orderParams = relevanceOrder ? relevanceOrder.params : [];
     let rows: Record<string, unknown>[];
     if (ftsExpr) {
       conditions.push("items_fts MATCH ?");
@@ -427,13 +348,10 @@ export class SqliteCatalogueStore implements CatalogueStore {
         FROM items_fts
         JOIN items i ON i.rowid = items_fts.rowid
         WHERE ${conditions.join(" AND ")}
-        ORDER BY ${fullOrderBy}
+        ORDER BY ${orderByClause}
         LIMIT ?
       `;
-      rows = db.prepare(sql).all(...params, ...orderParams, fetchLimit) as Record<
-        string,
-        unknown
-      >[];
+      rows = db.prepare(sql).all(...params, fetchLimit) as Record<string, unknown>[];
     } else {
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
       const sql = `
@@ -478,18 +396,10 @@ export class SqliteCatalogueStore implements CatalogueStore {
     if (!db) return null;
     const row = db
       .prepare(
-        "SELECT url_subtitle, channel, broadcast_at, topic, title, description FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END, broadcast_at DESC, id ASC LIMIT 1"
+        "SELECT url_subtitle, channel, broadcast_at FROM items WHERE url_video_hd = ? OR url_video = ? OR url_video_low = ? ORDER BY CASE WHEN url_subtitle <> '' THEN 0 ELSE 1 END, broadcast_at DESC, id ASC LIMIT 1"
       )
       .get(bare, bare, bare) as
-      | {
-          url_subtitle?: string;
-          channel?: string;
-          broadcast_at?: number;
-          topic?: string;
-          title?: string;
-          description?: string;
-        }
-      | undefined;
+      { url_subtitle?: string; channel?: string; broadcast_at?: number } | undefined;
     if (!row) return null;
     return {
       urlSubtitle:
@@ -498,11 +408,6 @@ export class SqliteCatalogueStore implements CatalogueStore {
           : null,
       channel: typeof row.channel === "string" ? row.channel.trim() : "",
       broadcastAt: Number.isFinite(Number(row.broadcast_at)) ? Number(row.broadcast_at) : 0,
-      ...(typeof row.topic === "string" && row.topic.trim() ? { topic: row.topic.trim() } : {}),
-      ...(typeof row.title === "string" && row.title.trim() ? { title: row.title.trim() } : {}),
-      ...(typeof row.description === "string" && row.description.trim()
-        ? { description: row.description.trim() }
-        : {}),
     };
   }
 

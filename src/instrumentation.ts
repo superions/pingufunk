@@ -7,33 +7,25 @@ export async function register() {
   // Only run on server
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { initCacheTTL } = await import("@/lib/cache");
-    const { registerActivityPersistence, flushActivityPersistence } =
-      await import("@/server/activity-store");
-    registerActivityPersistence();
     await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
     logger.info("Startup", "Cache TTL initialized from database");
 
-    // Warm schema readiness once at boot so ongoing /api/health?mode=ready probes avoid spawning child processes.
-    void import("@/server/runtime-readiness")
-      .then(({ getSchemaReadiness }) => getSchemaReadiness())
-      .catch(() => {});
-
-    // Warn once per boot when Web-UI auth or Forward-Auth is enabled without an Arr API key:
-    // `/api`, `/api/download`, and `/api/newznab*` stay accessible without UI cookies/Forward-Auth.
+    // Warn once per boot when Web-UI auth is enabled without an Arr API key:
+    // `/api`, `/api/download`, and `/api/newznab*` stay accessible without UI cookies.
     try {
-      const [{ getForwardAuthStatus, getUiAuthStatus }, { externalCredential }] = await Promise.all(
-        [import("@/lib/ui-auth"), import("@/lib/credential-settings")]
-      );
-      const [uiStatus, forwardAuthStatus, apiKey] = await Promise.all([
+      const [{ getUiAuthStatus }, { externalCredential }] = await Promise.all([
+        import("@/lib/ui-auth"),
+        import("@/lib/credential-settings"),
+      ]);
+      const [uiStatus, apiKey] = await Promise.all([
         getUiAuthStatus(),
-        getForwardAuthStatus(),
         externalCredential("PINGUFUNK_API_KEY").catch(() => ({ configured: true, value: null })),
       ]);
-      if ((uiStatus === "present" || forwardAuthStatus === "present") && !apiKey.configured) {
+      if (uiStatus === "present" && !apiKey.configured) {
         logger.warn(
           "Security",
-          "Web UI authentication is active without PINGUFUNK_API_KEY; external Arr endpoints (/api, /api/download, /api/newznab*) remain accessible without API key"
+          "PINGUFUNK_UI_PASSWORD is active without PINGUFUNK_API_KEY; external Arr endpoints (/api, /api/download, /api/newznab*) remain accessible without API key"
         );
       }
     } catch {
@@ -64,15 +56,11 @@ export async function register() {
         const { startCatalogueSync, stopCatalogueSync } = await import("@/catalogue/sync");
         const { startEnrichmentWorker, stopEnrichmentWorker } =
           await import("@/server/enrichment-worker");
-        const { startDbMaintenanceScheduler, stopDbMaintenanceScheduler } =
-          await import("@/server/db-maintenance");
         startWithRollback(startHistoryRetentionScheduler, stopHistoryRetentionScheduler);
-        startWithRollback(startDbMaintenanceScheduler, stopDbMaintenanceScheduler);
         startWithRollback(startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh);
         startWithRollback(startInventorySync, stopInventorySync);
         startWithRollback(startCatalogueSync, stopCatalogueSync);
         startWithRollback(startEnrichmentWorker, stopEnrichmentWorker);
-        startedStops.push(flushActivityPersistence);
         await hydrateQueuePausedFromDb();
         installWorkerShutdownHandlers(async () => {
           for (let i = startedStops.length - 1; i >= 0; i--) {

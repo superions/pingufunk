@@ -8,7 +8,6 @@ import {
   generateRegexPatterns,
   parseRulesetMatchingStrategy,
 } from "./ruleset-pattern-analyzer";
-import { rulesetSaveSchema } from "./ruleset-eval";
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
   return {
@@ -70,75 +69,6 @@ describe("ruleset-pattern-analyzer & edition-safe RSS deduplication (E4.4)", () 
       makeItem({ title: "Tagesschau vom 17.01.2026" }),
     ];
     expect(detectMatchingStrategy(dateItems, "Tagesschau")).toBe("ItemTitleEqualsAirdate");
-
-    // R3.1a: "Staffel X ... Episode Y" and bare German month-name date patterns
-    const staffelEpisode = [
-      makeItem({ title: "Krimi - Staffel 2 Episode 4" }),
-      makeItem({ title: "Krimi - Staffel 2 Episode 5" }),
-      makeItem({ title: "Krimi - Staffel 2 Episode 6" }),
-    ];
-    expect(
-      generateRegexPatterns(staffelEpisode, MatchingStrategy.SeasonAndEpisodeNumber, "Krimi")
-    ).toEqual({
-      episodeRegex: "Episode\\s*(\\d+)",
-      seasonRegex: "Staffel\\s*(\\d+)",
-      titleRegexRules: "[]",
-    });
-
-    const monthNameDate = [makeItem({ title: "Extra 3 - 5. März 2026" })];
-    expect(
-      generateRegexPatterns(monthNameDate, MatchingStrategy.ItemTitleEqualsAirdate, "Extra 3")
-    ).toEqual({
-      episodeRegex: "",
-      seasonRegex: "",
-      titleRegexRules: JSON.stringify([
-        {
-          type: "regex",
-          field: "title",
-          pattern: "(\\d{1,2}\\.\\s*[A-Za-zÄÖÜäöüß]+\\s*\\d{4})",
-        },
-      ]),
-    });
-
-    // R3.1a: Every generated strategy output (incl. ItemTitleExact & ItemTitleIncludes) must pass strict rulesetSaveSchema
-    const strategyCases: Array<[MatchingStrategy, ApiResultItem[], string]> = [
-      [MatchingStrategy.SeasonAndEpisodeNumber, seItems, "Borgen"],
-      [MatchingStrategy.ItemTitleEqualsAirdate, dateItems, "Tagesschau"],
-      [MatchingStrategy.ByAbsoluteEpisodeNumber, [makeItem({ title: "Serie Folge 12" })], "Serie"],
-      [
-        MatchingStrategy.ItemTitleExact,
-        [makeItem({ title: "Tatort: Grauroter Morgen" })],
-        "Tatort",
-      ],
-      [
-        MatchingStrategy.ItemTitleExact,
-        [makeItem({ title: "Tatort - Grauroter Morgen" })],
-        "Tatort",
-      ],
-      [
-        MatchingStrategy.ItemTitleIncludes,
-        [makeItem({ title: "Spezial: Grauroter Morgen" })],
-        "Tatort",
-      ],
-      [
-        MatchingStrategy.ItemTitleIncludes,
-        [makeItem({ title: "Spezial - Grauroter Morgen" })],
-        "Tatort",
-      ],
-      [MatchingStrategy.ItemTitleIncludes, [makeItem({ title: "Ohne Trennzeichen" })], "Tatort"],
-    ];
-    for (const [strategy, items, topic] of strategyCases) {
-      const patterns = generateRegexPatterns(items, strategy, topic);
-      const parsed = rulesetSaveSchema.parse({
-        topic,
-        tvdbId: 83214,
-        showName: topic,
-        matchingStrategy: strategy,
-        filters: '[{"attribute":"duration","type":"GreaterThan","value":"15"}]',
-        ...patterns,
-      });
-      expect(parsed.matchingStrategy).toBe(strategy);
-    }
   });
 
   it("preserves distinct editions sharing the same url_website while collapsing exact duplicates", () => {

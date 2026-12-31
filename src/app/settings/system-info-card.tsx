@@ -1,8 +1,8 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { RefreshCw } from "lucide-react";
 import { formatSize } from "@/lib/formatters";
 import type { SystemInformation } from "@/lib/system-information";
 import { ConfigBackupCard } from "./config-backup-card";
@@ -34,7 +34,7 @@ export function SystemInfoCard({
     <div className="space-y-6">
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle as="h2">System-Informationen</CardTitle>
+          <CardTitle>System-Informationen</CardTitle>
           <Button
             variant="ghost"
             size="sm"
@@ -42,12 +42,12 @@ export function SystemInfoCard({
             disabled={isReadingSystem}
             aria-label="Systeminformationen aktualisieren"
           >
-            <RefreshCw className={`w-4 h-4 ${isReadingSystem ? "animate-spin" : ""}`} />
+            <RefreshCw className="w-4 h-4" />
           </Button>
         </CardHeader>
         <CardContent className="space-y-6">
           {systemError && (
-            <p role="alert" className="text-sm text-status-error">
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">
               {systemError}
             </p>
           )}
@@ -85,8 +85,8 @@ export function SystemInfoCard({
           )}
 
           <div>
-            <h3 className="text-sm font-medium mb-3">Versionen</h3>
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-4 tabular-nums">
+            <h4 className="text-sm font-medium mb-3">Versionen</h4>
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Pingufunk</p>
                 <p className="font-medium">{systemInfo?.version.app ?? "..."}</p>
@@ -99,9 +99,9 @@ export function SystemInfoCard({
                 <p className="text-xs text-muted-foreground">FFmpeg</p>
                 <p className="font-medium">
                   {systemInfo?.version.ffmpeg ? (
-                    <span className="text-status-success">{systemInfo.version.ffmpeg}</span>
+                    <span className="text-green-500">{systemInfo.version.ffmpeg}</span>
                   ) : systemInfo ? (
-                    <span className="text-status-error">
+                    <span className="text-red-500">
                       {systemInfo.capabilities.ffmpeg.state === "missing"
                         ? "Nicht gefunden"
                         : systemInfo.capabilities.ffmpeg.state === "timeout"
@@ -130,9 +130,9 @@ export function SystemInfoCard({
                 <p className="text-xs text-muted-foreground">yt-dlp</p>
                 <p className="font-medium">
                   {systemInfo?.version.ytdlp ? (
-                    <span className="text-status-success">{systemInfo.version.ytdlp}</span>
+                    <span className="text-green-500">{systemInfo.version.ytdlp}</span>
                   ) : systemInfo ? (
-                    <span className="text-status-error">
+                    <span className="text-red-500">
                       {systemInfo.capabilities.ytdlp.state === "missing"
                         ? "Nicht gefunden"
                         : systemInfo.capabilities.ytdlp.state === "timeout"
@@ -154,11 +154,11 @@ export function SystemInfoCard({
           </div>
 
           <div>
-            <h3 className="text-sm font-medium mb-3">Datenbank</h3>
+            <h4 className="text-sm font-medium mb-3">Datenbank</h4>
             <p className="text-xs text-muted-foreground mb-3">
               Historische TVDB-Zeilen sind kein aktiver Metadaten-Cache.
             </p>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4 tabular-nums">
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Provider</p>
                 <p className="font-medium">
@@ -191,31 +191,29 @@ export function SystemInfoCard({
           </div>
 
           <div>
-            <h3 className="text-sm font-medium mb-3">Downloads</h3>
-            <div className="grid grid-cols-3 gap-4 tabular-nums">
+            <h4 className="text-sm font-medium mb-3">Downloads</h4>
+            <div className="grid grid-cols-3 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Abgeschlossen</p>
-                <p className="font-medium text-status-success">
+                <p className="font-medium text-green-500">
                   {systemInfo?.downloads.completed ?? "..."}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">In Warteschlange</p>
-                <p className="font-medium text-status-info">
+                <p className="font-medium text-blue-500">
                   {systemInfo?.downloads.inQueue ?? "..."}
                 </p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Fehlgeschlagen</p>
-                <p className="font-medium text-status-error">
-                  {systemInfo?.downloads.failed ?? "..."}
-                </p>
+                <p className="font-medium text-red-500">{systemInfo?.downloads.failed ?? "..."}</p>
               </div>
             </div>
           </div>
         </CardContent>
       </Card>
-      <ConfigBackupCard databaseProvider={systemInfo?.database.provider} />
+      <ConfigBackupCard />
     </div>
   );
 }

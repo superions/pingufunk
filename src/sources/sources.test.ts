@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
 import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
-import { mp4RangeResponse, syntheticMp4 } from "../../tests/fixtures/mp4";
 import { logger } from "@/lib/logger";
 import type { ApiResultItem } from "@/types";
 import { ardSource, ardEdition, getArdSource } from "./ard";
@@ -348,21 +347,11 @@ https://media.arte-edge.example/video-1080.m3u8
     subtitleLanguages: ["de", "fr"],
     sourceSubtitleTracks: [
       { url: directVtt, language: "deu", format: "vtt", hearingImpaired: true },
-      expect.objectContaining({
-        url: "https://media.arte-edge.example/sub-de.m3u8",
-        language: "deu",
-        format: "hls",
-        hearingImpaired: true,
-      }),
-      expect.objectContaining({
-        url: "https://media.arte-edge.example/sub-fr.m3u8",
-        language: "fra",
-        format: "hls",
-      }),
     ],
   });
+  expect(hlsRenditions![0].sourceSubtitleTracks?.some((t) => t.url.endsWith(".m3u8"))).toBe(false);
 
-  // 4. Player v2 fallback HTTP 404 reports explicit `status: "unavailable"` (R5.1b)
+  // 4. 404 returns null cleanly
   vi.stubGlobal(
     "fetch",
     vi.fn<typeof globalThis.fetch>(async () => new Response("Not Found", { status: 404 }))
@@ -375,7 +364,7 @@ https://media.arte-edge.example/video-1080.m3u8
       }),
       { budget: new HttpRequestBudget() }
     )
-  ).toMatchObject({ sourceModule: "arte", status: "unavailable" });
+  ).toBeNull();
 });
 
 it("serves the preserved /api/providers contract directly from src/sources/registry", async () => {
@@ -1118,8 +1107,8 @@ it("shares enrichment negative cooldown state across module reloads via globalTh
   expect(storeA.isInNegativeCooldown("cross-bundle-cooldown-key")).toBe(false);
 });
 
-it("keeps client-safe SOURCE_MODULE_DISPLAY_NAMES in 1:1 parity with built-in SourceModules and runs an injected custom SourceModule declaratively (E3.3)", async () => {
-  expect(sourceModules).toHaveLength(9);
+it("keeps client-safe SOURCE_MODULE_DISPLAY_NAMES in 1:1 parity with built-in SourceModules and runs an injected 8th SourceModule declaratively (E3.3)", async () => {
+  expect(sourceModules).toHaveLength(7);
   for (const mod of sourceModules) {
     expect(SOURCE_MODULE_DISPLAY_NAMES[mod.id]).toBe(mod.displayName);
     expect(mod.enrichmentProfile.timeoutMs).toBeGreaterThan(0);
@@ -1368,139 +1357,4 @@ it("logs warn on getStoredEnrichment DB failure while propagating errors in getS
   } finally {
     warnSpy.mockRestore();
   }
-});
-
-it("expands public-broadcaster CDN allowlist safely while upgrading genericSource with url_subtitle, title editions, HLS, and multi-slot probing (R5.1a-1)", async () => {
-  // 1. Curated public-broadcaster CDN allowlist accepts regional ARD, KiKA, Phoenix, Funk, DW, ORF
-  //    while rejecting private, loopback, spoofed suffixes, credentials, ports, and fragments.
-  for (const allowed of [
-    "https://rbb-progressive.ard-mcdn.de/film.mp4",
-    "https://cdn-storage.br.de/film.mp4",
-    "https://mediandr-a.akamaihd.net/film.mp4",
-    "https://wdrmedien-a.akamaihd.net/film.mp4",
-    "https://kikapdl-a.akamaihd.net/film.mp4",
-    "https://phoenix-a.akamaihd.net/film.mp4",
-    "https://funk-a.akamaihd.net/film.mp4",
-    "https://tvdownloaddw-a.akamaihd.net/film.mp4",
-    "https://apasfpd.sf.apa.at/film.mp4",
-  ]) {
-    expect(isProbeableMp4(allowed)).toBe(true);
-  }
-  for (const rejected of [
-    "https://rbb-progressive.ard-mcdn.de.evil.invalid/film.mp4",
-    "https://evil-apasf.apa.at.example/film.mp4",
-    "https://127.0.0.1/film.mp4",
-    "https://cdn-storage.br.de:8443/film.mp4",
-    "https://user:pass@cdn-storage.br.de/film.mp4",
-    "https://cdn-storage.br.de/film.mp4#frag",
-    "http://cdn-storage.br.de/film.mp4",
-    "https://random-untrusted-host.example/film.mp4",
-  ]) {
-    expect(isProbeableMp4(rejected)).toBe(false);
-  }
-
-  // 2. genericSource preserves Filmliste url_subtitle and detects (Audiodeskription) & (DGS) from title
-  const subUrl = "https://cdn.kika.de/subs/episode-1.vtt";
-  const adItem = makeItem({
-    channel: "KiKA",
-    title: "Die Sendung mit der Maus (Audiodeskription)",
-    url_video: "https://cdn.unprobeable.example/maus.mp4",
-    url_subtitle: subUrl,
-  });
-  const adFacts = await genericSource.enrich(adItem, { budget: new HttpRequestBudget() });
-  expect(adFacts).toMatchObject({
-    sourceModule: "generic",
-    audioDescription: true,
-    signLanguage: false,
-    subtitleLanguage: "de",
-    subtitleLanguages: ["de"],
-    subtitleTracks: [{ url: subUrl, language: "deu", format: "vtt" }],
-  });
-
-  const dgsItem = makeItem({
-    channel: "Phoenix",
-    title: "Dokumentation (DGS)",
-    url_video: "https://cdn.unprobeable.example/doku.mp4",
-    url_subtitle: "https://127.0.0.1/unsafe.vtt", // private subtitle URL must be rejected
-  });
-  const dgsFacts = await genericSource.enrich(dgsItem, { budget: new HttpRequestBudget() });
-  expect(dgsFacts).toMatchObject({
-    sourceModule: "generic",
-    signLanguage: true,
-    audioDescription: false,
-  });
-  expect(dgsFacts?.subtitleTracks).toBeUndefined();
-
-  // 3. genericSource multi-slot MP4 probing & optional HLS enrichment
-  const hdUrl = "https://kikapdl-a.akamaihd.net/show-1080p.mp4";
-  const sdUrl = "https://kikapdl-a.akamaihd.net/show-720p.mp4";
-  const hlsUrl = "https://hlsvod.dw.com/doku/master.m3u8";
-  const mp4Hd = syntheticMp4(1920, 1080, ["deu"]);
-  const mp4Sd = syntheticMp4(1280, 720, ["deu"]);
-  const hlsManifest = `#EXTM3U
-#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://hlsvod.dw.com/doku/audio-de.m3u8"
-#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="sub",LANGUAGE="en",NAME="English",URI="https://hlsvod.dw.com/doku/sub-en.vtt"
-#EXT-X-STREAM-INF:BANDWIDTH=4500000,CODECS="avc1.640028,mp4a.40.2",RESOLUTION=1920x1080,AUDIO="aud",SUBTITLES="sub"
-https://hlsvod.dw.com/doku/video-1080.m3u8
-`;
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input, init) => {
-      const target = String(input);
-      if (target === hdUrl) return mp4RangeResponse(mp4Hd, init!);
-      if (target === sdUrl) return mp4RangeResponse(mp4Sd, init!);
-      if (target === hlsUrl) return new Response(hlsManifest, { status: 200 });
-      return new Response("Not Found", { status: 404 });
-    })
-  );
-
-  const multiItem = makeItem({
-    channel: "KiKA",
-    url_video_hd: hdUrl,
-    url_video: sdUrl,
-    url_video_low: "",
-    url_subtitle: subUrl,
-  });
-  const expanded = await genericSource.enrichRenditions!(multiItem, {
-    budget: new HttpRequestBudget(8, 5_000),
-  });
-  expect(expanded).toHaveLength(2);
-  expect(expanded![0]).toMatchObject({
-    url_video_hd: hdUrl,
-    url_video: "",
-    audioLanguage: "de",
-    sourceVideoDimensions: [{ url: hdUrl, width: 1920, height: 1080 }],
-    sourceSubtitleTracks: [{ url: subUrl, language: "deu", format: "vtt" }],
-  });
-  expect(expanded![1]).toMatchObject({
-    url_video_hd: "",
-    url_video: sdUrl,
-    audioLanguage: "de",
-    sourceVideoDimensions: [{ url: sdUrl, width: 1280, height: 720 }],
-  });
-
-  const dwHlsItem = makeItem({
-    channel: "DW",
-    url_video_hd: hlsUrl,
-    url_video: "",
-    url_video_low: "",
-  });
-  const dwFacts = await genericSource.enrich(dwHlsItem, {
-    budget: new HttpRequestBudget(6, 5_000),
-  });
-  expect(dwFacts).toMatchObject({
-    sourceModule: "generic",
-    audioLanguage: "de",
-    width: 1920,
-    height: 1080,
-    subtitleLanguages: ["en"],
-    subtitleTracks: [
-      expect.objectContaining({
-        url: "https://hlsvod.dw.com/doku/sub-en.vtt",
-        language: "eng",
-        format: "vtt",
-      }),
-    ],
-  });
 });

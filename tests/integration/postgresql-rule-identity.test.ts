@@ -27,34 +27,21 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
         .filter((sql) => sql.trim()))
         await pg.$executeRawUnsafe(statement);
     }
-    const historicalRulesetSelect = {
-      id: true,
-      topic: true,
-      tvdbId: true,
-      showName: true,
-      germanName: true,
-      matchingStrategy: true,
-      filters: true,
-      episodeRegex: true,
-      seasonRegex: true,
-      titleRegexRules: true,
-      createdAt: true,
-      updatedAt: true,
-    } as const;
-    const createdAt = new Date("2026-09-30T12:00:00.123Z");
-    await pg.$executeRaw`
-      INSERT INTO "GeneratedRuleset" ("id", "topic", "tvdbId", "showName", "filters", "episodeRegex", "createdAt", "updatedAt")
-      VALUES ('original-p07-rule', 'Shared catalogue', 7, 'Series one', '[{"regex":"\\\\d+"}]', 'original-regex', ${createdAt}, ${createdAt})
-    `;
-    const original = await pg.generatedRuleset.findUniqueOrThrow({
-      where: { id: "original-p07-rule" },
-      select: historicalRulesetSelect,
+    const original = await pg.generatedRuleset.create({
+      data: {
+        id: "original-p07-rule",
+        topic: "Shared catalogue",
+        tvdbId: 7,
+        showName: "Series one",
+        filters: '[{"regex":"\\\\d+"}]',
+        episodeRegex: "original-regex",
+        createdAt: new Date("2026-09-30T12:00:00.123Z"),
+      },
     });
     await expect(
-      pg.$executeRaw`
-        INSERT INTO "GeneratedRuleset" ("id", "topic", "tvdbId", "showName", "createdAt", "updatedAt")
-        VALUES ('blocked-p07-topic', ${original.topic}, 8, 'Series two', ${createdAt}, ${createdAt})
-      `
+      pg.generatedRuleset.create({
+        data: { topic: original.topic, tvdbId: 8, showName: "Series two" },
+      })
     ).rejects.toThrow();
     for (const statement of readFileSync(
       "prisma/migrations/20260930002000_series_topic_identity/migration.sql",
@@ -64,52 +51,32 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
       .split(";")
       .filter((sql) => sql.trim()))
       await pg.$executeRawUnsafe(statement);
-    expect(
-      await pg.generatedRuleset.findUnique({
-        where: { id: original.id },
-        select: historicalRulesetSelect,
-      })
-    ).toEqual(original);
-    await pg.$executeRaw`
-      INSERT INTO "GeneratedRuleset" ("id", "topic", "tvdbId", "showName", "createdAt", "updatedAt")
-      VALUES ('second-p07-rule', ${original.topic}, 8, 'Series two', ${createdAt}, ${createdAt})
-    `;
-    const second = await pg.generatedRuleset.findUniqueOrThrow({
-      where: { id: "second-p07-rule" },
-      select: historicalRulesetSelect,
+    expect(await pg.generatedRuleset.findUnique({ where: { id: original.id } })).toEqual(original);
+    const second = await pg.generatedRuleset.create({
+      data: { topic: original.topic, tvdbId: 8, showName: "Series two" },
     });
     expect(
       (
-        await pg.generatedRuleset.findFirst({
-          where: { tvdbId: 7, topic: original.topic },
-          select: { id: true },
+        await pg.generatedRuleset.findUnique({
+          where: { tvdbId_topic: { tvdbId: 7, topic: original.topic } },
         })
       )?.id
     ).toBe(original.id);
     expect(
       (
-        await pg.generatedRuleset.findFirst({
-          where: { tvdbId: 8, topic: original.topic },
-          select: { id: true },
+        await pg.generatedRuleset.findUnique({
+          where: { tvdbId_topic: { tvdbId: 8, topic: original.topic } },
         })
       )?.id
     ).toBe(second.id);
-    // Historical uniqueness held immediately after 20260930002000_series_topic_identity.
     await expect(
-      pg.$executeRaw`
-        INSERT INTO "GeneratedRuleset" ("id", "topic", "tvdbId", "showName", "createdAt", "updatedAt")
-        VALUES ('dup-p07-rule', ${original.topic}, 7, 'Duplicate', ${createdAt}, ${createdAt})
-      `
-    ).rejects.toThrow();
-    await pg.topicCategory.create({
-      data: { topic: original.topic, category: "tv" },
-      select: { id: true, topic: true, category: true },
-    });
-    await expect(
-      pg.topicCategory.create({
-        data: { topic: original.topic, category: "movie" },
-        select: { id: true },
+      pg.generatedRuleset.create({
+        data: { topic: original.topic, tvdbId: 7, showName: "Duplicate" },
       })
+    ).rejects.toThrow();
+    await pg.topicCategory.create({ data: { topic: original.topic, category: "tv" } });
+    await expect(
+      pg.topicCategory.create({ data: { topic: original.topic, category: "movie" } })
     ).rejects.toThrow();
     // Preserve the historical identity transition, then apply all actual
     // later additive migrations before checking the current generated client.
@@ -122,34 +89,6 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
         .split(";")
         .filter((sql) => sql.trim()))
         await pg.$executeRawUnsafe(statement);
-    // R3.1b: Original rule preserves ID & payload with new schema defaults, and a sibling ruleset
-    // on the exact same (tvdbId, topic) now coexists cleanly with distinct priority/seasonMap.
-    expect(await pg.generatedRuleset.findUnique({ where: { id: original.id } })).toMatchObject({
-      ...original,
-      priority: 0,
-      seasonOffset: 0,
-      episodeOffset: 0,
-      staticSeason: null,
-      seasonMapJson: "{}",
-      extractField: "title",
-    });
-    const sibling = await pg.generatedRuleset.create({
-      data: {
-        topic: original.topic,
-        tvdbId: 7,
-        showName: "Series one fallback",
-        priority: 10,
-        seasonMapJson: '{"2024":8}',
-        extractField: "description",
-      },
-    });
-    expect(sibling.tvdbId).toBe(7);
-    expect(await pg.generatedRuleset.count({ where: { tvdbId: 7, topic: original.topic } })).toBe(
-      2
-    );
-    expect(
-      (await pg.topicCategory.findUnique({ where: { topic: original.topic } }))?.expiresAt
-    ).toBeNull();
     const [{ version }] = await pg.$queryRaw<{ version: number }[]>`
         SELECT current_setting('server_version_num')::integer AS version
       `;

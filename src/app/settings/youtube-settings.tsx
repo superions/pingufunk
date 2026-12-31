@@ -2,26 +2,16 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
-import { apiFetch } from "@/lib/api-client";
-import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
-import type { useSettingsForm } from "@/hooks/use-settings-form";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { YoutubeMappingList } from "./youtube-mapping-list";
-import { YoutubeOptionsCard } from "./youtube-options-card";
-import {
-  applyYoutubeMappingUpdate,
-  CatalogueRequestError,
-  ensureChannelInRegistry,
-  parseMaxEntriesPerSource,
-  requestYoutubeCatalogue,
-  resolvePendingYoutubeMapping,
-  upsertYoutubeMappingInRegistry,
-} from "./youtube-settings-api";
 import {
   confirmedYoutubeSave,
   youtubeSnapshotSchema,
   youtubeInspectionSchema,
   youtubePageSchema,
   youtubeRegistrySchema,
+  youtubeMappingKey,
+  changeYoutubeTarget,
   type YoutubeSnapshot,
   type YoutubeRegistry,
   type YoutubeMapping,
@@ -29,15 +19,56 @@ import {
   type YoutubeIdentity,
 } from "@/lib/youtube-catalogue";
 
-export function YoutubeSettings({
-  form,
-  secretStatuses,
-  onDirtyChange,
-}: {
-  form?: ReturnType<typeof useSettingsForm>;
-  secretStatuses?: Partial<Record<string, PingufunkApiKeyStatus>>;
-  onDirtyChange?: (dirty: boolean) => void;
-} = {}) {
+class CatalogueRequestError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function requestCatalogue<T = Record<string, unknown>>(body?: unknown): Promise<T> {
+  try {
+    return await apiFetch<T>(
+      "/api/youtube/catalogue",
+      body === undefined
+        ? { timeoutMs: 10_000 }
+        : { method: "POST", headers: { "X-Pingufunk-Catalogue": "1" }, body, timeoutMs: 35_000 }
+    );
+  } catch (err) {
+    if (err instanceof ApiClientError) {
+      const payload = err.payload as { error?: unknown } | null;
+      throw new CatalogueRequestError(
+        err.status,
+        typeof payload?.error === "string" ? payload.error : "Katalogantwort unbestätigt."
+      );
+    }
+    throw err;
+  }
+}
+
+function ensureChannelInRegistry(
+  registry: YoutubeRegistry,
+  channelId: string,
+  channelName: string
+): { registry: YoutubeRegistry; existed: boolean } {
+  const existed = registry.channels.some((channel) => channel.id === channelId);
+  if (!existed && registry.channels.length >= 64) {
+    throw new Error("Das Register ist auf 64 Kanäle begrenzt.");
+  }
+  return {
+    existed,
+    registry: existed
+      ? registry
+      : {
+          ...registry,
+          channels: [...registry.channels, { id: channelId, name: channelName, enabled: false }],
+        },
+  };
+}
+
+export function YoutubeSettings() {
   const order = useRef(new SettingsResponseOrder());
   const busyRef = useRef(false);
   const draftRevision = useRef<string | null>(null);
@@ -63,7 +94,7 @@ export function YoutubeSettings({
   const load = useCallback(async (reset: boolean) => {
     const token = order.current.beginRead();
     try {
-      const value = youtubeSnapshotSchema.parse(await requestYoutubeCatalogue());
+      const value = youtubeSnapshotSchema.parse(await requestCatalogue());
       if (!order.current.isCurrent(token)) return;
       if (lastIndex.current !== value.lastCompleteAt) {
         setPage(0);
@@ -135,9 +166,6 @@ export function YoutubeSettings({
     !!registry &&
     (enabled !== snapshot.enabled ||
       JSON.stringify(registry) !== JSON.stringify(snapshot.registry));
-  useEffect(() => {
-    onDirtyChange?.(dirty);
-  }, [dirty, onDirtyChange]);
   const valid = !!registry && youtubeRegistrySchema.safeParse(registry).success;
   const nextRefreshAt = snapshot?.nextRefreshAt;
   useEffect(() => {
@@ -176,10 +204,7 @@ export function YoutubeSettings({
       };
       try {
         await order.current.enqueueWrite(async () => {
-          const confirmed = confirmedYoutubeSave(
-            await requestYoutubeCatalogue(submitted),
-            submitted
-          );
+          const confirmed = confirmedYoutubeSave(await requestCatalogue(submitted), submitted);
           draftRevision.current = confirmed.revision;
           setSnapshot(confirmed);
           setRegistry(structuredClone(confirmed.registry));
@@ -199,7 +224,7 @@ export function YoutubeSettings({
   const inspect = () =>
     run(async () => {
       const source = youtubeInspectionSchema.parse(
-        await requestYoutubeCatalogue({ action: "inspect", url: url.trim() })
+        await requestCatalogue({ action: "inspect", url: url.trim() })
       );
       if (!registry) return;
       const { registry: withChannel, existed } = ensureChannelInRegistry(
@@ -214,18 +239,50 @@ export function YoutubeSettings({
         setUrl("");
         return;
       }
+      const existing = withChannel.programMappings.find(
+        (m) =>
+          m.sourceId === source.sourceId &&
+          m.kind === source.kind &&
+          m.channelId === source.channelId
+      );
       setIdentity(source.identity ?? null);
-      setPending(resolvePendingYoutubeMapping(withChannel, { ...source, kind: source.kind }));
+      setPending(
+        existing ?? {
+          kind: source.kind,
+          sourceId: source.sourceId,
+          channelId: source.channelId,
+          name:
+            source.identity?.state === "bound"
+              ? (source.identity.candidates[0]?.name ?? source.name)
+              : source.name,
+          targetId: source.identity?.targetId ?? 0,
+          enabled: false,
+        }
+      );
     });
 
   const addMapping = () => {
     if (!registry || !pending) return;
-    const result = upsertYoutubeMappingInRegistry(registry, pending);
-    if (!result.ok) {
-      setFeedback({ error: true, message: result.error });
+    const key = youtubeMappingKey(pending);
+    const programMappings = registry.programMappings.some((m) => youtubeMappingKey(m) === key)
+      ? registry.programMappings.map((m) => (youtubeMappingKey(m) === key ? pending : m))
+      : [...registry.programMappings, pending];
+    if (programMappings.length > 256) {
+      setFeedback({
+        error: true,
+        message: "Das Register ist auf 256 Programmzuordnungen begrenzt.",
+      });
       return;
     }
-    setRegistry(result.registry);
+    const parsed = youtubeRegistrySchema.safeParse({ ...registry, programMappings });
+    if (!parsed.success) {
+      setFeedback({
+        error: true,
+        message: "Eine gültige positive TVDB-/TMDB-ID und einen Programmnamen eingeben.",
+      });
+      return;
+    }
+    setRegistry(parsed.data);
     setPending(null);
     setIdentity(null);
     setUrl("");
@@ -235,74 +292,75 @@ export function YoutubeSettings({
 
   const updateMapping = (index: number, change: Partial<YoutubeMapping>) => {
     if (!registry) return;
-    setRegistry(applyYoutubeMappingUpdate(registry, index, change));
+    setRegistry({
+      ...registry,
+      programMappings: registry.programMappings.map((mapping, i) =>
+        i === index
+          ? ({
+              ...(change.targetId === undefined
+                ? mapping
+                : changeYoutubeTarget(mapping, change.targetId)),
+              ...change,
+            } as YoutubeMapping)
+          : mapping
+      ),
+    });
   };
 
   const refresh = () =>
     run(async () => {
       if (!snapshot || dirty || locked) return;
-      const result = await requestYoutubeCatalogue({
-        action: "refresh",
-        revision: snapshot.revision,
-      });
+      const result = await requestCatalogue({ action: "refresh", revision: snapshot.revision });
       if (result.success !== true) throw new Error("Scanstart nicht bestätigt. Stand neu laden.");
       await load(false);
     });
 
-  const maxEntriesPerSource = parseMaxEntriesPerSource(
-    form?.getFieldValue("youtube.maxEntriesPerSource")
-  );
-
   return (
-    <div className="space-y-4">
-      {form && <YoutubeOptionsCard form={form} secretStatuses={secretStatuses} />}
-      <YoutubeMappingList
-        state={{
-          sourceInput,
-          snapshot,
-          registry,
-          enabled,
-          busy,
-          locked,
-          dirty,
-          valid,
-          coolingDown,
-          feedback,
-          url,
-          pending,
-          identity,
-          reportKey,
-          inventory,
-          page,
-          maxEntriesPerSource,
-        }}
-        actions={{
-          onReload: () => void load(true),
-          onSave: () => void save(),
-          onToggleEnabled: setEnabled,
-          onUrlChange: setUrl,
-          onInspect: () => void inspect(),
-          onChangePending: setPending,
-          onAddMapping: addMapping,
-          onChangeRegistry: setRegistry,
-          onUpdateMapping: updateMapping,
-          onRemoveMapping: (index) =>
-            registry &&
-            setRegistry({
-              ...registry,
-              programMappings: registry.programMappings.filter((_, i) => i !== index),
-            }),
-          onOpenReport: setReportKey,
-          onError: (message) => setFeedback({ error: true, message }),
-          onRefresh: () => void refresh(),
-          onCancelScan: () =>
-            void run(async () => {
-              await requestYoutubeCatalogue({ action: "cancel" });
-              await load(false);
-            }),
-          onChangePage: setPage,
-        }}
-      />
-    </div>
+    <YoutubeMappingList
+      state={{
+        sourceInput,
+        snapshot,
+        registry,
+        enabled,
+        busy,
+        locked,
+        dirty,
+        valid,
+        coolingDown,
+        feedback,
+        url,
+        pending,
+        identity,
+        reportKey,
+        inventory,
+        page,
+      }}
+      actions={{
+        onReload: () => void load(true),
+        onSave: () => void save(),
+        onToggleEnabled: setEnabled,
+        onUrlChange: setUrl,
+        onInspect: () => void inspect(),
+        onChangePending: setPending,
+        onAddMapping: addMapping,
+        onChangeRegistry: setRegistry,
+        onUpdateMapping: updateMapping,
+        onRemoveMapping: (index) =>
+          registry &&
+          setRegistry({
+            ...registry,
+            programMappings: registry.programMappings.filter((_, i) => i !== index),
+          }),
+        onOpenReport: setReportKey,
+        onError: (message) => setFeedback({ error: true, message }),
+        onRefresh: () => void refresh(),
+        onCancelScan: () =>
+          void run(async () => {
+            await requestCatalogue({ action: "cancel" });
+            await load(false);
+          }),
+        onChangePage: setPage,
+      }}
+    />
   );
 }

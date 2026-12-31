@@ -2,7 +2,6 @@ import { LRUCache } from "lru-cache";
 import { prisma } from "@/lib/db";
 import { createHash } from "node:crypto";
 import { getDatabaseCacheScope } from "./database-identity";
-import { recordCacheEvent } from "./metrics";
 import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
@@ -38,18 +37,13 @@ class DynamicTTLCache<T> {
 
   get(key: string): T | undefined {
     const entry = this.cache.get(key);
-    if (!entry) {
-      recordCacheEvent("tvdb", "miss");
-      return undefined;
-    }
+    if (!entry) return undefined;
 
     if (Date.now() >= entry.expiresAt) {
       this.cache.delete(key);
-      recordCacheEvent("tvdb", "miss");
       return undefined;
     }
 
-    recordCacheEvent("tvdb", "hit");
     return entry.value;
   }
 
@@ -182,16 +176,9 @@ const metadataMissCache = cacheState.metadataMissCache;
 
 export function hasMetadataMiss(key: string): boolean {
   const entry = metadataMissCache.get(key);
-  if (!entry) {
-    recordCacheEvent("miss", "miss");
-    return false;
-  }
-  if (Date.now() < entry.expiresAt) {
-    recordCacheEvent("miss", "hit");
-    return true;
-  }
+  if (!entry) return false;
+  if (Date.now() < entry.expiresAt) return true;
   metadataMissCache.delete(key);
-  recordCacheEvent("miss", "miss");
   return false;
 }
 
@@ -250,13 +237,12 @@ export interface DatabaseCachePruneResult {
   tvdbSeries: number;
   tmdbMovies: number;
   enqueueIntents: number;
-  topicCategories: number;
 }
 
 /**
  * Prune expired reconstructible database cache rows across SQLite and PostgreSQL.
  * Deletes expired `TvdbEpisode` children explicitly before `TvdbSeries` parents so SQLite
- * never retains orphans even on older connections without `PRAGMA foreign_keys = ON`.
+ * (`@prisma/adapter-better-sqlite3` without `PRAGMA foreign_keys = ON`) never retains orphans.
  * Strict no-op when `PINGUFUNK_WRITES_ENABLED=0`.
  */
 export async function pruneExpiredDatabaseCaches(
@@ -270,18 +256,15 @@ export async function pruneExpiredDatabaseCaches(
       tvdbSeries: 0,
       tmdbMovies: 0,
       enqueueIntents: 0,
-      topicCategories: 0,
     };
   }
   const expiredFilter = { expiresAt: { lte: now } };
-  const [sourceEnrichments, tvdbEpisodes, tmdbMovies, enqueueIntents, topicCategories] =
-    await Promise.all([
-      prisma.sourceEnrichment.deleteMany({ where: expiredFilter }),
-      prisma.tvdbEpisode.deleteMany({ where: { series: expiredFilter } }),
-      prisma.tmdbMovie.deleteMany({ where: expiredFilter }),
-      prisma.enqueueIntent.deleteMany({ where: expiredFilter }),
-      prisma.topicCategory.deleteMany({ where: expiredFilter }),
-    ]);
+  const [sourceEnrichments, tvdbEpisodes, tmdbMovies, enqueueIntents] = await Promise.all([
+    prisma.sourceEnrichment.deleteMany({ where: expiredFilter }),
+    prisma.tvdbEpisode.deleteMany({ where: { series: expiredFilter } }),
+    prisma.tmdbMovie.deleteMany({ where: expiredFilter }),
+    prisma.enqueueIntent.deleteMany({ where: expiredFilter }),
+  ]);
   // Delete TvdbSeries only after child TvdbEpisode rows are gone to prevent SQLite orphans.
   const tvdbSeries = await prisma.tvdbSeries.deleteMany({ where: expiredFilter });
   return {
@@ -291,6 +274,5 @@ export async function pruneExpiredDatabaseCaches(
     tvdbSeries: tvdbSeries.count,
     tmdbMovies: tmdbMovies.count,
     enqueueIntents: enqueueIntents.count,
-    topicCategories: topicCategories.count,
   };
 }

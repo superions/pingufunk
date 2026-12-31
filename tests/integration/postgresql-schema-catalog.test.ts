@@ -44,7 +44,6 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
         "ArrEpisode",
         "ArrMovie",
         "SourceEnrichment",
-        "ActivityEvent",
         "CatalogueItem",
         "CatalogueSyncState",
         "_prisma_migrations",
@@ -59,48 +58,10 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
       SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
     `;
     const indexNames = indexes.map((item) => item.indexname);
-    expect(indexNames).not.toContain("GeneratedRuleset_tvdbId_topic_key");
-    expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_idx");
+    expect(indexNames).toContain("GeneratedRuleset_tvdbId_topic_key");
     expect(indexNames).not.toContain("GeneratedRuleset_topic_key");
-    expect(column("GeneratedRuleset", "priority")?.data_type).toBe("integer");
-    expect(column("GeneratedRuleset", "seasonOffset")?.data_type).toBe("integer");
-    expect(column("GeneratedRuleset", "episodeOffset")?.data_type).toBe("integer");
-    expect(column("GeneratedRuleset", "staticSeason")?.data_type).toBe("integer");
-    expect(column("GeneratedRuleset", "seasonMapJson")?.data_type).toBe("text");
-    expect(column("GeneratedRuleset", "extractField")?.data_type).toBe("text");
     expect(indexNames).toContain("TopicCategory_topic_key");
-    // R2.1a + R2.3 + R2.4b: Dual-backend cache expiry, Download queue/history composite indexes,
-    // TopicCategory cleanup, TvdbEpisode.absoluteNumber, and Arr cutoff/tags/scene columns.
-    expect(column("Download", "queueOrder")?.data_type).toBe("integer");
-    expect(column("TopicCategory", "expiresAt")?.data_type).toBe("timestamp with time zone");
-    expect(column("TvdbEpisode", "absoluteNumber")?.data_type).toBe("integer");
-    expect(column("ArrSeries", "tagsJson")?.data_type).toBe("text");
-    expect(column("ArrSeries", "qualityProfileId")?.data_type).toBe("integer");
-    expect(column("ArrEpisode", "absoluteEpisodeNumber")?.data_type).toBe("integer");
-    expect(column("ArrEpisode", "sceneSeasonNumber")?.data_type).toBe("integer");
-    expect(column("ArrEpisode", "cutoffUnmet")?.data_type).toBe("boolean");
-    expect(column("ArrMovie", "isAvailable")?.data_type).toBe("boolean");
-    expect(column("ArrMovie", "cutoffUnmet")?.data_type).toBe("boolean");
-    expect(indexNames).toContain("ArrEpisode_seriesTvdbId_monitored_cutoffUnmet_idx");
-    expect(indexNames).toContain("ArrMovie_monitored_cutoffUnmet_idx");
-    expect(indexNames).not.toContain("TopicCategory_topic_idx");
-    expect(indexNames).toContain("TvdbSeries_expiresAt_idx");
-    expect(indexNames).toContain("TmdbMovie_expiresAt_idx");
-    expect(indexNames).toContain("SourceEnrichment_expiresAt_idx");
-    expect(indexNames).toContain("Download_status_priority_queueOrder_createdAt_id_idx");
-    expect(indexNames).toContain("Download_status_completedAt_createdAt_idx");
-    expect(indexNames).toContain("TopicCategory_expiresAt_idx");
-    expect(column("ActivityEvent", "createdAt")?.data_type).toBe("timestamp with time zone");
-    expect(column("ActivityEvent", "createdAt")?.datetime_precision).toBe(3);
-    expect(indexNames).toContain("ActivityEvent_createdAt_idx");
-    expect(indexNames).toContain("ActivityEvent_category_createdAt_idx");
-    expect(indexNames).toContain("ActivityEvent_outcome_createdAt_idx");
-    // P2.1 + R2.2a: Compact partial md5() URL expression B-trees and stopword-free 'simple' GIN search indexes.
-    expect(column("CatalogueItem", "searchText")?.data_type).toBe("text");
-    expect(column("CatalogueItem", "descriptionSearch")?.data_type).toBe("text");
-    expect(column("CatalogueItem", "geo")?.data_type).toBe("text");
-    expect(indexNames).toContain("CatalogueItem_fts_idx");
-    expect(indexNames).toContain("CatalogueItem_description_fts_idx");
+    // P2.1: Compact partial md5() URL expression B-trees replace raw URL & unused (channel, topic) indexes.
     expect(indexNames).toContain("CatalogueItem_urlVideoHd_md5_idx");
     expect(indexNames).toContain("CatalogueItem_urlVideo_md5_idx");
     expect(indexNames).toContain("CatalogueItem_urlVideoLow_md5_idx");

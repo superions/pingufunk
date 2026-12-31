@@ -38,20 +38,6 @@ const enrichment = vi.hoisted(() => ({
   stopEnrichmentWorker: vi.fn(),
 }));
 vi.mock("@/server/enrichment-worker", () => enrichment);
-const dbMaintenance = vi.hoisted(() => ({
-  startDbMaintenanceScheduler: vi.fn(),
-  stopDbMaintenanceScheduler: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/server/db-maintenance", () => dbMaintenance);
-const activityStore = vi.hoisted(() => ({
-  registerActivityPersistence: vi.fn(),
-  flushActivityPersistence: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock("@/server/activity-store", () => activityStore);
-const readiness = vi.hoisted(() => ({
-  getSchemaReadiness: vi.fn().mockResolvedValue({ ready: true, state: "compatible" }),
-}));
-vi.mock("@/server/runtime-readiness", () => readiness);
 vi.mock("@/server/download-manager", () => ({
   hydrateQueuePausedFromDb,
   recoverInterruptedDownloads,
@@ -94,7 +80,6 @@ it("rolls back already-started schedulers in reverse order when hydrateQueuePaus
   await expect(register()).rejects.toThrow("Download worker failed during server startup");
 
   expect(startHistoryRetentionScheduler).toHaveBeenCalledOnce();
-  expect(dbMaintenance.startDbMaintenanceScheduler).toHaveBeenCalledOnce();
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
   expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
@@ -104,9 +89,6 @@ it("rolls back already-started schedulers in reverse order when hydrateQueuePaus
   expect(localCatalogue.stopCatalogueSync).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
-  expect(dbMaintenance.stopDbMaintenanceScheduler).toHaveBeenCalledOnce();
-  expect(activityStore.registerActivityPersistence).toHaveBeenCalled();
-  expect(activityStore.flushActivityPersistence).toHaveBeenCalledOnce();
   expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker.mock.invocationCallOrder[0]).toBeLessThan(
     stopHistoryRetentionScheduler.mock.invocationCallOrder[0]
@@ -128,7 +110,6 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
     startDownloadProcessing.mock.invocationCallOrder[0]
   );
   expect(startHistoryRetentionScheduler).toHaveBeenCalledOnce();
-  expect(dbMaintenance.startDbMaintenanceScheduler).toHaveBeenCalledOnce();
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
   expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
@@ -138,9 +119,6 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   expect(typeof shutdownHook).toBe("function");
   await shutdownHook();
   expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
-  expect(dbMaintenance.stopDbMaintenanceScheduler).toHaveBeenCalledOnce();
-  expect(activityStore.registerActivityPersistence).toHaveBeenCalled();
-  expect(activityStore.flushActivityPersistence).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();

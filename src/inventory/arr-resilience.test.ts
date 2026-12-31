@@ -1,20 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 
-const settingValues: Record<string, string> = {
-  "integration.sonarr.enabled": "true",
-  "integration.sonarr.url": "http://sonarr:8989",
-  "integration.sonarr.inventoryMaxMiB": "16",
-  "integration.sonarr.tagFilter": "",
-  "integration.radarr.enabled": "true",
-  "integration.radarr.url": "http://radarr:7878",
-  "integration.radarr.inventoryMaxMiB": "8",
-  "integration.radarr.tagFilter": "",
-  "inventory.includeCutoffUnmet": "false",
-};
-
 vi.mock("@/lib/settings", () => ({
-  getSetting: async (key: string) => settingValues[key] ?? null,
+  getSetting: async (key: string) =>
+    (
+      ({
+        "integration.sonarr.enabled": "true",
+        "integration.sonarr.url": "http://sonarr:8989",
+        "integration.radarr.enabled": "true",
+        "integration.radarr.url": "http://radarr:7878",
+        "integration.radarr.inventoryMaxMiB": "8",
+      }) as Record<string, string>
+    )[key] ?? null,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -49,8 +46,6 @@ vi.mock("@/inventory/store", () => ({
 }));
 
 import { clearMetadataCaches } from "@/lib/cache";
-import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
-import { ArrRequestError, createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { parseSonarrEpisodes, parseSonarrSeries } from "@/metadata/sonarr-metadata";
 import { openSonarrSession } from "@/inventory/sonarr-provider";
 import { getRadarrMonitoredMovies, parseRadarrMovie } from "@/inventory/radarr-provider";
@@ -58,17 +53,12 @@ import { diagnoseArrImport } from "@/inventory/arr-import-diagnostics";
 import { stopInventorySync, syncArrInventory } from "@/inventory/sync";
 
 beforeEach(() => {
-  settingValues["integration.sonarr.inventoryMaxMiB"] = "16";
-  settingValues["integration.sonarr.tagFilter"] = "";
-  settingValues["integration.radarr.tagFilter"] = "";
-  settingValues["inventory.includeCutoffUnmet"] = "false";
   clearMetadataCaches();
   vi.stubEnv("PINGUFUNK_SONARR_API_KEY", "synthetic-sonarr-key");
   vi.stubEnv("PINGUFUNK_RADARR_API_KEY", "synthetic-radarr-key");
 });
 
 afterEach(() => {
-  setHostLookupImplementationForTests(null);
   clearMetadataCaches();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -348,223 +338,4 @@ it("drains an in-flight syncArrInventory run in stopInventorySync and bounds hun
   } finally {
     vi.useRealTimers();
   }
-});
-
-it("blocks cloud-metadata Arr targets (literal and DNS-rebinding) before fetch while permitting LAN Arr hosts (R1.1)", async () => {
-  const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => Response.json([]));
-  vi.stubGlobal("fetch", fetchSpy);
-
-  expect(() => createReadOnlyArrJsonClient("http://169.254.169.254", "synthetic-key")).toThrow(
-    ArrRequestError
-  );
-
-  setHostLookupImplementationForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
-  const rebindClient = createReadOnlyArrJsonClient(
-    "http://sonarr-rebind.example:8989",
-    "synthetic-key"
-  );
-  await expect(rebindClient("api/v3/series")).rejects.toThrow(ArrRequestError);
-  expect(fetchSpy).not.toHaveBeenCalled();
-
-  setHostLookupImplementationForTests(async () => [{ address: "192.168.1.50", family: 4 }]);
-  const lanClient = createReadOnlyArrJsonClient("http://sonarr-lan.example:8989", "synthetic-key");
-  expect(await lanClient("api/v3/series")).toEqual([]);
-  expect(fetchSpy).toHaveBeenCalledTimes(1);
-});
-
-it("accepts >5 MiB Sonarr series responses with raised inventoryMaxMiB and rejects above the configured cap (R2.4a)", async () => {
-  // Build a >5.2 MiB Sonarr /api/v3/series payload (mimicking >1000 series with overviews/images).
-  const filler = "x".repeat(4500);
-  const largePayload = Array.from({ length: 1200 }, (_, idx) => ({
-    id: idx + 1,
-    tvdbId: 100_000 + idx,
-    title: `Large Series ${idx + 1}`,
-    monitored: idx < 2,
-    overview: filler,
-  }));
-  const serialized = JSON.stringify(largePayload);
-  expect(Buffer.byteLength(serialized, "utf8")).toBeGreaterThan(5 * 1024 * 1024);
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(
-      async () =>
-        new Response(serialized, {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        })
-    )
-  );
-
-  // With integration.sonarr.inventoryMaxMiB = 16 (default), >5 MiB succeeds cleanly.
-  settingValues["integration.sonarr.inventoryMaxMiB"] = "16";
-  const sessionOk = await openSonarrSession();
-  const series = await sessionOk!.inventory(new HttpRequestBudget(4, 15_000), true);
-  expect(series).toHaveLength(1200);
-
-  // With integration.sonarr.inventoryMaxMiB = 4, >5 MiB fails closed.
-  clearMetadataCaches();
-  settingValues["integration.sonarr.inventoryMaxMiB"] = "4";
-  const sessionTight = await openSonarrSession();
-  await expect(sessionTight!.inventory(new HttpRequestBudget(4, 15_000), true)).rejects.toThrow(
-    "Optional episode metadata unavailable"
-  );
-});
-
-it("skips episode fetches for unmonitored Sonarr series and fetches monitored series with bounded concurrency (R2.4a)", async () => {
-  vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-  const requestedEpisodeSeriesIds: number[] = [];
-  let inFlight = 0;
-  let maxInFlight = 0;
-
-  const seriesPayload = [
-    ...Array.from({ length: 8 }, (_, idx) => ({
-      id: idx + 1,
-      tvdbId: 20_000 + idx,
-      title: `Monitored ${idx + 1}`,
-      monitored: true,
-    })),
-    { id: 99, tvdbId: 29_999, title: "Unmonitored Show A", monitored: false },
-    { id: 100, tvdbId: 30_000, title: "Unmonitored Show B", monitored: false },
-  ];
-
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input) => {
-      const url = new URL(String(input));
-      if (url.hostname === "radarr") return Response.json([]);
-      if (url.pathname === "/api/v3/tag") return Response.json([]);
-      if (url.pathname === "/api/v3/wanted/cutoff") {
-        return Response.json({ page: 1, pageSize: 250, totalRecords: 0, records: [] });
-      }
-      if (url.pathname === "/api/v3/series") return Response.json(seriesPayload);
-      if (url.pathname === "/api/v3/episode") {
-        const seriesId = Number(url.searchParams.get("seriesId"));
-        requestedEpisodeSeriesIds.push(seriesId);
-        inFlight++;
-        maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        inFlight--;
-        return Response.json([
-          {
-            id: seriesId * 100 + 1,
-            seriesId,
-            seasonNumber: 1,
-            episodeNumber: 1,
-            title: "Folge 1",
-            monitored: true,
-            hasFile: false,
-          },
-        ]);
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    })
-  );
-
-  await syncArrInventory();
-
-  // Zero episode calls for unmonitored series 99 & 100.
-  expect(requestedEpisodeSeriesIds.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
-  expect(requestedEpisodeSeriesIds).not.toContain(99);
-  expect(requestedEpisodeSeriesIds).not.toContain(100);
-  // Bounded concurrency: parallel (>1) and capped at <= 5.
-  expect(maxInFlight).toBeGreaterThan(1);
-  expect(maxInFlight).toBeLessThanOrEqual(5);
-});
-
-it("parses Sonarr tags, profiles, seasons[].monitored, absolute/scene numbers and filters unreleased/untagged Radarr movies (R2.4b)", async () => {
-  const series = parseSonarrSeries([
-    {
-      id: 7,
-      tvdbId: 77777,
-      title: "Anime Serie",
-      monitored: true,
-      seriesType: "anime",
-      qualityProfileId: 4,
-      languageProfileId: 2,
-      tags: [1, 3],
-      seasons: [
-        { seasonNumber: 1, monitored: true },
-        { seasonNumber: 2, monitored: false },
-      ],
-    },
-  ]);
-  expect(series[0]).toMatchObject({
-    qualityProfileId: 4,
-    languageProfileId: 2,
-    tagIds: [1, 3],
-    unmonitoredSeasons: [2],
-  });
-
-  const episodes = parseSonarrEpisodes(
-    [
-      {
-        id: 701,
-        seriesId: 7,
-        seasonNumber: 2,
-        episodeNumber: 3,
-        absoluteEpisodeNumber: 27,
-        sceneSeasonNumber: 2,
-        sceneEpisodeNumber: 4,
-        sceneAbsoluteEpisodeNumber: 28,
-        title: "Folge 27",
-        monitored: true,
-        hasFile: false,
-      },
-    ],
-    7
-  );
-  expect(episodes[0]).toMatchObject({
-    absoluteEpisodeNumber: 27,
-    sceneSeasonNumber: 2,
-    sceneEpisodeNumber: 4,
-    sceneAbsoluteEpisodeNumber: 28,
-  });
-
-  // Radarr live monitored lookup skips unreleased movies (!isAvailable) and applies tagFilter.
-  settingValues["integration.radarr.tagFilter"] = "mediathek";
-  vi.stubGlobal(
-    "fetch",
-    vi.fn<typeof globalThis.fetch>(async (input) => {
-      const url = new URL(String(input));
-      if (url.pathname === "/api/v3/tag") {
-        return Response.json([
-          { id: 1, label: "mediathek" },
-          { id: 2, label: "other" },
-        ]);
-      }
-      if (url.pathname === "/api/v3/movie") {
-        return Response.json([
-          {
-            id: 1,
-            tmdbId: 101,
-            title: "Tagged Released",
-            monitored: true,
-            isAvailable: true,
-            tags: [1],
-          },
-          {
-            id: 2,
-            tmdbId: 102,
-            title: "Tagged Unreleased",
-            monitored: true,
-            isAvailable: false,
-            tags: [1],
-          },
-          {
-            id: 3,
-            tmdbId: 103,
-            title: "Untagged Released",
-            monitored: true,
-            isAvailable: true,
-            tags: [2],
-          },
-        ]);
-      }
-      throw new Error(`Unexpected request: ${url}`);
-    })
-  );
-
-  const filtered = await getRadarrMonitoredMovies(new HttpRequestBudget());
-  expect(filtered.map((m) => m.tmdbId)).toEqual([101]);
 });

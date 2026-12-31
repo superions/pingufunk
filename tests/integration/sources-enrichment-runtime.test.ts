@@ -867,7 +867,7 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
       expect(storedOrfGeo?.sourceModule).toBe("orf");
       expect(storedOrfGeo?.status).toBe("unavailable");
 
-      // 7. E1.2/F1.3/R5.3a: GET /api/providers reports all 9 source modules including kika & phoenix
+      // 7. E1.2/F1.3: GET /api/providers reports all 7 source modules including native orf
       const { GET: getProviders } = await import("../../src/app/api/providers/route");
       const providersRes = await getProviders();
       expect(providersRes.status).toBe(200);
@@ -881,8 +881,6 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         "arte",
         "srf",
         "orf",
-        "kika",
-        "phoenix",
         "youtube",
         "generic",
       ]);
@@ -1074,8 +1072,6 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         "arte",
         "srf",
         "orf",
-        "kika",
-        "phoenix",
         "youtube",
         "generic",
       ]);
@@ -1341,15 +1337,8 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
         expect(releases).toHaveLength(2);
         expect(new Set(releases.map((r) => r.guid.value)).size).toBe(2);
         expect(releases.every((r) => r.title.includes(".GERMAN."))).toBe(true);
-        const { withReleaseSigningKey } = await import("../../src/lib/indexer-url");
-        const { getReleaseSigningKey } = await import("../../src/lib/release-signing-key");
-        const signingKey = await getReleaseSigningKey();
         const decodedMovie = decodeReleaseFromSearchParams(
-          withReleaseSigningKey(
-            signingKey,
-            () => new URL(releases[0].enclosure.url, "http://fixture.invalid").searchParams
-          ),
-          signingKey
+          new URL(releases[0].enclosure.url, "http://fixture.invalid").searchParams
         );
         expect(decodedMovie.ok).toBe(true);
         if (decodedMovie.ok) {
@@ -1738,55 +1727,6 @@ https://cdn-edge.zdf-fixture.invalid/zdf/v1080.m3u8
           okIncomplete: 4,
           unavailable: 1,
         });
-
-        // 13. R5.1a-2: FSK time-gated items persist `status: "fsk_time_gated"` with bounded evening cooldown
-        //     (>= 60s, <= 14h+60s) and stay settled on warm DB lookup without repeat broadcaster fetches.
-        setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
-        const fskId = Buffer.from("crid://ard.de/synthetic/r51a2-fsk-item").toString("base64url");
-        const fskUrl = "https://cdn-storage.br.de/synthetic/r51a2-fsk-1080.mp4";
-        let fskFetches = 0;
-        vi.stubGlobal(
-          "fetch",
-          vi.fn<typeof globalThis.fetch>(async () => {
-            fskFetches++;
-            return Response.json({
-              widgets: [
-                {
-                  id: fskId,
-                  type: "player_ondemand",
-                  blockedByLoginOnly: false,
-                  blockedByFsk: true,
-                  geoblocked: false,
-                  availableTo: "2099-01-01T00:00:00Z",
-                  mediaCollection: null,
-                },
-              ],
-            });
-          })
-        );
-        const fskItem: ApiResultItem = {
-          ...item,
-          url_website: `https://www.ardmediathek.de/video/${fskId}`,
-          url_video_hd: fskUrl,
-          url_video: "",
-          url_video_low: "",
-        };
-        const fskFirst = (await enrichSourceAudio([fskItem])).get(fskItem);
-        expect(fskFirst).toEqual([]);
-        expect(fskFetches).toBe(1);
-
-        const storedFsk = await getStoredEnrichment(fskUrl);
-        expect(storedFsk).not.toBeNull();
-        expect(storedFsk!.status).toBe("fsk_time_gated");
-        const fskTtlMs = storedFsk!.expiresAt.getTime() - storedFsk!.enrichedAt.getTime();
-        expect(fskTtlMs).toBeGreaterThanOrEqual(59_000);
-        expect(fskTtlMs).toBeLessThanOrEqual(14 * 3600 * 1000 + 61_000);
-
-        // Warm DB hit settles without repeating broadcaster fetch.
-        clearEnrichmentMemoryState();
-        const fskSecond = (await enrichSourceAudio([fskItem])).get(fskItem);
-        expect(fskSecond).toEqual([]);
-        expect(fskFetches).toBe(1);
       }
     } finally {
       setHostLookupImplementationForTests(null);

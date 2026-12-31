@@ -21,12 +21,9 @@ const QA_OWNER_PATTERN = /^\d+-\d+$/;
 /**
  * Build an explicit allowlisted environment for media/decompression subprocesses
  * so `DATABASE_URL` and all server secrets never leak into `yt-dlp`, `ffmpeg`, `ffprobe`, or `xz`.
- * When `options.proxyUrl` is provided, injects `HTTP_PROXY`/`HTTPS_PROXY` into the child
- * environment instead of exposing proxy credentials in `/proc/<pid>/cmdline` CLI arguments.
  */
 export function buildSafeChildEnv(
-  baseEnv: Record<string, string | undefined> = process.env,
-  options?: { proxyUrl?: string | null }
+  baseEnv: Record<string, string | undefined> = process.env
 ): NodeJS.ProcessEnv {
   const safe: Record<string, string | undefined> = {};
   for (const key of SAFE_CHILD_ENV_KEYS) {
@@ -44,13 +41,6 @@ export function buildSafeChildEnv(
   ) {
     safe.PINGUFUNK_ARR_QA_YOUTUBE = "1";
     safe.PINGUFUNK_MEDIA_QA_OWNER = baseEnv.PINGUFUNK_MEDIA_QA_OWNER;
-  }
-  const proxyUrl = options?.proxyUrl?.trim();
-  if (proxyUrl) {
-    safe.HTTP_PROXY = proxyUrl;
-    safe.HTTPS_PROXY = proxyUrl;
-    safe.http_proxy = proxyUrl;
-    safe.https_proxy = proxyUrl;
   }
   return safe as NodeJS.ProcessEnv;
 }

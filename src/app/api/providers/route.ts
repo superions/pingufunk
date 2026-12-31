@@ -6,7 +6,7 @@ import { getProvidersOverview, getSourceModulesOverview } from "@/sources/regist
  * GET /api/providers - List all search providers and isolated source modules with their status.
  */
 export const GET = withApiHandler(
-  { scope: "Providers", errorMessage: "Anbieter-Übersicht konnte nicht geladen werden." },
+  { scope: "Providers", errorMessage: "Failed to get providers" },
   async () => {
     const [providers, sourceModules] = await Promise.all([
       getProvidersOverview(),

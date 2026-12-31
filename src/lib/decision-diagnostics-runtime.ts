@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { withLogCorrelation } from "./logger";
 import { createProcessSingleton } from "./process-singleton";
 import {
   parseDecisionEvent,
@@ -95,9 +94,7 @@ export async function withDecisionDiagnostics<T>(operation: () => Promise<T>): P
   let report!: DecisionReport;
   let result!: T;
   try {
-    result = await withLogCorrelation({ correlationId: id }, () =>
-      state.scope.run(enrolled ? context : { ...context, closed: true }, operation)
-    );
+    result = await state.scope.run(enrolled ? context : { ...context, closed: true }, operation);
   } catch (error) {
     stateLabel = "failed";
     throw error;

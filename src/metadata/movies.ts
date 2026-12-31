@@ -4,45 +4,10 @@ import { getMetadataTTL } from "@/lib/cache";
 import { describeError, logger } from "@/lib/logger";
 import { parseAliases } from "@/lib/title-search-terms";
 import type { RequestBudgetLike } from "@/types/budget";
-import { getMovieInfoByImdbId, getMovieInfoByTmdbId, getTmdbApiKey } from "@/metadata/tmdb";
+import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "@/metadata/tmdb";
 import { getLiveArrMetadataFallback, readArrMovieSnapshotForMetadata } from "./arr-bridge";
 import type { TmdbMovieData } from "@/types";
 import type { ArrMetadataSource, MovieLookupInput } from "./types";
-
-function normalizeComparisonTitle(value: string | null | undefined): string {
-  return (value ?? "").normalize("NFC").trim().toLocaleLowerCase("de-DE");
-}
-
-function mergeMovieWithTmdbGerman(arrMovie: TmdbMovieData, tmdb: TmdbMovieData): TmdbMovieData {
-  const nextGermanTitle = tmdb.germanTitle.trim() || arrMovie.germanTitle;
-  const seenAliases = new Set(
-    [arrMovie.title, nextGermanTitle]
-      .filter((title): title is string => Boolean(title?.trim()))
-      .map(normalizeComparisonTitle)
-  );
-  const aliases: string[] = [];
-  const candidateAliases = [
-    ...(arrMovie.aliases ?? []),
-    ...(tmdb.aliases ?? []),
-    ...(arrMovie.germanTitle.trim() ? [arrMovie.germanTitle] : []),
-  ];
-  for (const candidate of candidateAliases) {
-    const trimmed = candidate.trim();
-    const key = normalizeComparisonTitle(trimmed);
-    if (!trimmed || seenAliases.has(key)) continue;
-    seenAliases.add(key);
-    aliases.push(trimmed);
-  }
-  return {
-    ...arrMovie,
-    imdbId: arrMovie.imdbId ?? tmdb.imdbId,
-    germanTitle: nextGermanTitle,
-    aliases,
-    runtime: arrMovie.runtime ?? tmdb.runtime,
-    productionYear: arrMovie.productionYear ?? tmdb.productionYear,
-    releaseDate: arrMovie.releaseDate ?? tmdb.releaseDate,
-  };
-}
 
 async function readPersistentTmdbMovie(
   tmdbId: number | null,
@@ -112,50 +77,13 @@ async function persistTmdbMovie(movie: TmdbMovieData): Promise<void> {
   }
 }
 
-async function supplementArrMovieGermanTitle(
-  arrMovie: TmdbMovieData,
-  budget?: RequestBudgetLike
-): Promise<TmdbMovieData> {
-  const germanNorm = normalizeComparisonTitle(arrMovie.germanTitle);
-  const titleNorm = normalizeComparisonTitle(arrMovie.title);
-  const needsGermanSupplement = !germanNorm || germanNorm === titleNorm;
-  if (!needsGermanSupplement) return arrMovie;
-
-  const cached = await readPersistentTmdbMovie(arrMovie.tmdbId, arrMovie.imdbId);
-  if (cached) return mergeMovieWithTmdbGerman(arrMovie, cached);
-
-  const apiKey = await getTmdbApiKey();
-  if (!apiKey) return arrMovie;
-
-  try {
-    let fetched: TmdbMovieData | null = null;
-    if (Number.isSafeInteger(arrMovie.tmdbId) && arrMovie.tmdbId > 0) {
-      fetched = await getMovieInfoByTmdbId(arrMovie.tmdbId, budget);
-    }
-    if (!fetched && arrMovie.imdbId) {
-      fetched = await getMovieInfoByImdbId(arrMovie.imdbId, budget);
-    }
-    if (!fetched) return arrMovie;
-    await persistTmdbMovie(fetched);
-    return mergeMovieWithTmdbGerman(arrMovie, fetched);
-  } catch (error) {
-    logger.warn(
-      "Metadata",
-      "TMDB German supplement for ArrMovie failed; keeping Arr metadata",
-      describeError(error)
-    );
-    return arrMovie;
-  }
-}
-
 async function hasArrMovieSnapshot(): Promise<boolean> {
   return (await prisma.arrMovie.count()) > 0;
 }
 
 /**
  * Source-agnostic movie resolution shared by ARD, ARTE, ZDF, SRF and YouTube.
- * Precedence: ArrInventory snapshot (supplemented with TMDB de-DE when English-only) ->
- * persistent TmdbMovie DB cache -> live Radarr fallback -> TMDB API.
+ * Precedence: ArrInventory snapshot -> persistent TmdbMovie DB cache -> live Radarr fallback -> TMDB API.
  */
 export async function resolveMovie(
   input: MovieLookupInput,
@@ -168,11 +96,11 @@ export async function resolveMovie(
 
   if (arrSource) {
     const fromArr = await arrSource.getMovie(tmdbId, imdbId, budget);
-    if (fromArr) return supplementArrMovieGermanTitle(fromArr, budget);
+    if (fromArr) return fromArr;
   } else {
     // Prefer persistent read-only ArrInventory snapshot before live Radarr API calls.
     const snapshot = await readArrMovieSnapshotForMetadata(tmdbId, imdbId);
-    if (snapshot) return supplementArrMovieGermanTitle(snapshot, budget);
+    if (snapshot) return snapshot;
   }
 
   const persisted = await readPersistentTmdbMovie(tmdbId, imdbId);
@@ -186,9 +114,8 @@ export async function resolveMovie(
       try {
         const fromLiveArr = await live.getLiveMovie(tmdbId, imdbId, budget);
         if (fromLiveArr) {
-          const localized = await supplementArrMovieGermanTitle(fromLiveArr, budget);
-          await persistTmdbMovie(localized);
-          return localized;
+          await persistTmdbMovie(fromLiveArr);
+          return fromLiveArr;
         }
       } catch (error) {
         // On cold start (no persistent ArrMovie snapshot yet), fail closed immediately so

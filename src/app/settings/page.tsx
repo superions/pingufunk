@@ -1,42 +1,42 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent } from "@/components/ui/tabs";
-import { PageHeader } from "@/components/shared/page-header";
-import { CardSkeleton } from "@/components/shared/skeletons";
-import { StickySaveBar } from "@/components/shared/sticky-save-bar";
-import { useWritesEnabled } from "@/contexts/live-events-context";
-import { useLocale } from "@/contexts/locale-context";
+import { useRef, useState } from "react";
 import { useSettings } from "@/contexts/settings-context";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Settings, Key, Sliders, Database, Info, Loader2, Save, Trash2 } from "lucide-react";
 import { useSettingsForm } from "@/hooks/use-settings-form";
-import { apiFetch } from "@/lib/api-client";
-import { parseSystemInformation, type SystemInformation } from "@/lib/system-information";
-import { tabForSettingKey, VALID_SETTINGS_TABS, type SettingsTab } from "./settings-search-index";
-import { SettingsSearchBar, SettingsTabsBar } from "./settings-navigation";
-import { ApiKeysCards } from "./api-keys-card";
-import { EnrichmentCacheCard } from "./enrichment-cache-card";
+import { YoutubeSettings } from "./youtube-settings";
 import { GeneralSettingsCards } from "./general-settings-cards";
-import { MatchingCoreCard } from "./matching-core-card";
+import { ApiKeysCards } from "./api-keys-card";
+import { SystemInfoCard } from "./system-info-card";
+import { SettingsSaveBanner } from "./settings-save-banner";
+import { OrphanFilesCard } from "./orphan-files-card";
+import { EnrichmentCacheCard } from "./enrichment-cache-card";
 import {
   CatalogueSyncCard,
+  ToleranceSettingsCard,
+  SonarrMetadataCard,
+  RadarrMetadataCard,
   InventorySyncCard,
   LanguageSettingsCard,
-  RadarrMetadataCard,
-  SonarrMetadataCard,
-  ToleranceSettingsCard,
 } from "./matching-settings-cards";
-import { MetadataCacheCard } from "./metadata-cache-card";
-import { OrphanFilesCard } from "./orphan-files-card";
-import { SecretsOverviewCard } from "./secrets-overview-card";
-import { SettingsSaveBanner } from "./settings-save-banner";
-import { SystemInfoCard } from "./system-info-card";
-import { YoutubeSettings } from "./youtube-settings";
+import { parseSystemInformation, type SystemInformation } from "@/lib/system-information";
+import { apiFetch } from "@/lib/api-client";
 
 export default function SettingsPage() {
-  const { t } = useLocale();
-  const writesEnabled = useWritesEnabled();
   const {
     settings,
     isLoading,
@@ -45,28 +45,33 @@ export default function SettingsPage() {
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
-    forwardAuthStatus,
     webhookStatus,
-    secretStatuses,
     updateSettings,
-    resetSetting,
     refreshSettings,
   } = useSettings();
-  const form = useSettingsForm({ settings, updateSettings, resetSetting });
-  const { dirtyKeys, resetDraft, handleSaveAll, isSaving, saveFeedback, dismissSaveFeedback } =
+  const form = useSettingsForm({ settings, updateSettings });
+  const { getFieldValue, setFieldValue, handleSave, isSaving, saveFeedback, dismissSaveFeedback } =
     form;
-
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [youtubeDirty, setYoutubeDirty] = useState(false);
-  const [tabSwitchNotice, setTabSwitchNotice] = useState<string | null>(null);
+  const refreshing = useRef(false);
+  const handleRefresh = async () => {
+    if (refreshing.current || isSaving) return;
+    refreshing.current = true;
+    try {
+      await refreshSettings();
+    } finally {
+      refreshing.current = false;
+    }
+  };
+  const [isClearing, setIsClearing] = useState(false);
+  const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [clearResult, setClearResult] = useState({ show: false, success: false, message: "" });
   const [systemInfo, setSystemInfo] = useState<SystemInformation | null>(null);
   const [systemError, setSystemError] = useState<string | null>(null);
   const [isReadingSystem, setIsReadingSystem] = useState(false);
-  const refreshing = useRef(false);
   const systemGeneration = useRef(0);
 
-  const fetchSystemInfo = useCallback(async () => {
+  // Fetch system info when System tab is viewed
+  const fetchSystemInfo = async () => {
     const generation = ++systemGeneration.current;
     setIsReadingSystem(true);
     setSystemError(null);
@@ -85,221 +90,350 @@ export default function SettingsPage() {
     } finally {
       if (generation === systemGeneration.current) setIsReadingSystem(false);
     }
-  }, []);
-
-  // Read optional ?tab=... deep-link client-side (e.g. /settings?tab=matching from /shows).
-  useEffect(() => {
-    const param = new URLSearchParams(window.location.search).get("tab") as SettingsTab | null;
-    if (param && VALID_SETTINGS_TABS.has(param)) {
-      setActiveTab(param);
-      if (param === "system") void fetchSystemInfo();
-    }
-  }, [fetchSystemInfo]);
-
-  // Warn on page unload when form or YouTube register has unsaved drafts.
-  const hasAnyUnsaved = dirtyKeys.length > 0 || youtubeDirty;
-  useEffect(() => {
-    if (!hasAnyUnsaved) return;
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", onBeforeUnload);
-    return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [hasAnyUnsaved]);
-
-  const handleTabChange = (nextRaw: string) => {
-    const next = VALID_SETTINGS_TABS.has(nextRaw as SettingsTab)
-      ? (nextRaw as SettingsTab)
-      : "general";
-    if (next !== activeTab && (dirtyKeys.length > 0 || (activeTab === "youtube" && youtubeDirty))) {
-      setTabSwitchNotice(
-        "Ungespeicherte Entwürfe bleiben erhalten — bitte vor dem Verlassen speichern oder verwerfen."
-      );
-    } else {
-      setTabSwitchNotice(null);
-    }
-    setActiveTab(next);
-    const params = new URLSearchParams(window.location.search);
-    if (next === "general") params.delete("tab");
-    else params.set("tab", next);
-    const qs = params.toString();
-    window.history.replaceState(
-      window.history.state,
-      "",
-      qs ? `${window.location.pathname}?${qs}` : window.location.pathname
-    );
-    if (next === "system") void fetchSystemInfo();
   };
 
-  const handleRefresh = async () => {
-    if (refreshing.current || isSaving) return;
-    refreshing.current = true;
+  const handleClearCache = async () => {
+    setShowClearConfirm(false);
+    setIsClearing(true);
     try {
-      resetDraft();
-      setTabSwitchNotice(null);
-      await refreshSettings();
+      const data = await apiFetch<{ success?: boolean }>("/api/cache", { method: "DELETE" });
+
+      if (data?.success) {
+        setClearResult({
+          show: true,
+          success: true,
+          message:
+            "Temporäre Such- und Metadaten-Caches geleert; historische Datenbankzeilen bleiben erhalten.",
+        });
+      } else {
+        setClearResult({
+          show: true,
+          success: false,
+          message: "Fehler beim Leeren des Caches.",
+        });
+      }
+    } catch {
+      setClearResult({
+        show: true,
+        success: false,
+        message: "Fehler beim Leeren des Caches.",
+      });
     } finally {
-      refreshing.current = false;
+      setIsClearing(false);
     }
   };
-
-  const dirtyTabs = useMemo(() => {
-    const counts: Partial<Record<SettingsTab, number>> = {};
-    for (const key of dirtyKeys) {
-      const tab = tabForSettingKey(key);
-      counts[tab] = (counts[tab] ?? 0) + 1;
-    }
-    if (youtubeDirty) counts.youtube = (counts.youtube ?? 0) + 1;
-    return counts;
-  }, [dirtyKeys, youtubeDirty]);
 
   if (isLoading && !settings) {
     return (
-      <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-        <CardSkeleton count={4} columns={2} />
+      <div className="p-4 md:p-6 lg:p-8 flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin" />
       </div>
     );
   }
 
   if (!settings) {
     return (
-      <div className="p-8 max-w-6xl mx-auto space-y-4">
-        <p role="alert" className="text-sm text-status-error">
-          {t("settings.loadError")}
+      <div className="p-8 space-y-4">
+        <p role="alert">
+          Einstellungen konnten nicht geladen werden. Es werden keine Ersatzwerte gespeichert.
         </p>
-        <Button onClick={() => void refreshSettings()}>{t("common.reload")}</Button>
+        <Button onClick={() => void refreshSettings()}>Erneut laden</Button>
       </div>
     );
   }
 
   return (
-    <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6 pb-24">
-      <PageHeader
-        title={t("settings.title")}
-        description={t("settings.description")}
-        actions={
-          <Button
-            variant="outline"
-            onClick={() => void handleRefresh()}
-            disabled={isSaving || isLoading}
-            aria-busy={isLoading}
-          >
-            <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
-            {t("settings.reloadSaved")}
-          </Button>
-        }
-      />
+    <div className="p-4 md:p-6 lg:p-8 max-w-4xl mx-auto space-y-6">
+      {/* Header */}
+      <div>
+        <h1 className="text-2xl font-bold">Einstellungen</h1>
+        <p className="text-muted-foreground text-sm">Konfiguriere Pingufunk</p>
+      </div>
 
       {invalidKeys.length > 0 && (
-        <p
-          role="alert"
-          className="rounded-md border border-status-error-border bg-status-error-surface px-4 py-3 text-sm text-status-error"
-        >
+        <p role="alert" className="text-sm text-destructive">
           Ungültiger gespeicherter Stand: {invalidKeys.join(", ")}. Die Daten bleiben erhalten.
           Betroffene Werte ausdrücklich korrigieren; Matching verwendet keine stillen Ersatzregeln.
         </p>
       )}
       {error && !saveFeedback?.error && (
-        <p role="alert" className="text-sm text-status-error">
+        <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      {tabSwitchNotice && hasAnyUnsaved && (
-        <output className="block rounded-md border border-status-warning-border bg-status-warning-surface px-4 py-2 text-xs text-status-warning">
-          {tabSwitchNotice}
-        </output>
-      )}
+      <Button
+        variant="outline"
+        onClick={() => void handleRefresh()}
+        aria-disabled={isSaving || isLoading}
+        aria-busy={isLoading}
+      >
+        Gespeicherten Stand neu laden
+      </Button>
       <SettingsSaveBanner feedback={saveFeedback} onDismiss={dismissSaveFeedback} />
 
-      <SettingsSearchBar
-        searchQuery={searchQuery}
-        activeTab={activeTab}
-        onSearchChange={setSearchQuery}
-        onSelectTab={handleTabChange}
-      />
+      {/* Tabs */}
+      <Card>
+        <CardContent className="p-6">
+          <Tabs
+            defaultValue="general"
+            onValueChange={(value) => {
+              if (value === "system") void fetchSystemInfo();
+            }}
+          >
+            <TabsList className="grid w-full grid-cols-6 mb-6">
+              <TabsTrigger value="general" className="flex items-center gap-2">
+                <Settings className="w-4 h-4" />
+                <span className="hidden sm:inline">Allgemein</span>
+              </TabsTrigger>
+              <TabsTrigger value="api" className="flex items-center gap-2">
+                <Key className="w-4 h-4" />
+                <span className="hidden sm:inline">API-Keys</span>
+              </TabsTrigger>
+              <TabsTrigger value="matching" className="flex items-center gap-2">
+                <Sliders className="w-4 h-4" />
+                <span className="hidden sm:inline">Matching</span>
+              </TabsTrigger>
+              <TabsTrigger value="youtube">YouTube</TabsTrigger>
+              <TabsTrigger value="cache" className="flex items-center gap-2">
+                <Database className="w-4 h-4" />
+                <span className="hidden sm:inline">Cache</span>
+              </TabsTrigger>
+              <TabsTrigger value="system" className="flex items-center gap-2">
+                <Info className="w-4 h-4" />
+                <span className="hidden sm:inline">System</span>
+              </TabsTrigger>
+            </TabsList>
 
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-6">
-        <SettingsTabsBar dirtyTabs={dirtyTabs} />
+            <TabsContent value="youtube">
+              <YoutubeSettings />
+            </TabsContent>
 
-        <TabsContent value="general" className="space-y-4">
-          <GeneralSettingsCards
-            form={form}
-            settings={settings}
-            webhookStatus={webhookStatus}
-            secretStatuses={secretStatuses}
-          />
-        </TabsContent>
+            {/* General Tab */}
+            <TabsContent value="general" className="space-y-4">
+              <GeneralSettingsCards form={form} settings={settings} webhookStatus={webhookStatus} />
+            </TabsContent>
 
-        <TabsContent value="api" className="space-y-4">
-          <SecretsOverviewCard
-            settings={settings}
-            arrCredentials={arrCredentials}
-            pingufunkApiKeyStatus={pingufunkApiKeyStatus}
-            uiAuthStatus={uiAuthStatus}
-            forwardAuthStatus={forwardAuthStatus}
-            webhookStatus={webhookStatus}
-            secretStatuses={secretStatuses}
-          />
-          <ApiKeysCards
-            settings={settings}
-            pingufunkApiKeyStatus={pingufunkApiKeyStatus}
-            uiAuthStatus={uiAuthStatus}
-            forwardAuthStatus={forwardAuthStatus}
-            webhookStatus={webhookStatus}
-            secretStatuses={secretStatuses}
-          />
-        </TabsContent>
+            {/* API Keys Tab */}
+            <TabsContent value="api" className="space-y-4">
+              <ApiKeysCards
+                settings={settings}
+                pingufunkApiKeyStatus={pingufunkApiKeyStatus}
+                uiAuthStatus={uiAuthStatus}
+                webhookStatus={webhookStatus}
+              />
+            </TabsContent>
 
-        <TabsContent value="matching" className="space-y-4">
-          <MatchingCoreCard form={form} />
-          <ToleranceSettingsCard form={form} settings={settings} arrCredentials={arrCredentials} />
-          <SonarrMetadataCard form={form} settings={settings} arrCredentials={arrCredentials} />
-          <RadarrMetadataCard form={form} settings={settings} arrCredentials={arrCredentials} />
-          <InventorySyncCard form={form} settings={settings} arrCredentials={arrCredentials} />
-          <LanguageSettingsCard form={form} settings={settings} arrCredentials={arrCredentials} />
-        </TabsContent>
+            {/* Matching Tab */}
+            <TabsContent value="matching" className="space-y-4">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Matching-Einstellungen</CardTitle>
+                  <CardDescription>Konfiguriere wie Shows abgeglichen werden</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div>
+                    <label htmlFor="matching-strategy" className="text-sm font-medium">
+                      Matching-Strategie
+                    </label>
+                    <select
+                      id="matching-strategy"
+                      value={getFieldValue("matching.strategy")}
+                      onChange={(e) => setFieldValue("matching.strategy", e.target.value)}
+                      className="mt-1 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                    >
+                      <option value="fuzzy">Fuzzy (flexibel)</option>
+                      <option value="strict">Strict (exakt)</option>
+                    </select>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Fuzzy: Erlaubt ähnliche Titel-Matches. Strict: Nur exakte Übereinstimmungen.
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="matching-threshold" className="text-sm font-medium">
+                      Schwellwert
+                    </label>
+                    <Input
+                      id="matching-threshold"
+                      type="number"
+                      min="0"
+                      max="1"
+                      step="0.1"
+                      value={getFieldValue("matching.threshold")}
+                      onChange={(e) => setFieldValue("matching.threshold", e.target.value)}
+                      className="mt-1"
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">
+                      0.0 = sehr locker, 1.0 = exakte Übereinstimmung
+                    </p>
+                  </div>
+                  <div>
+                    <label htmlFor="matching-min-duration" className="text-sm font-medium">
+                      Mindestdauer (Sekunden)
+                    </label>
+                    <Input
+                      id="matching-min-duration"
+                      type="number"
+                      value={getFieldValue("matching.minDuration")}
+                      onChange={(e) => setFieldValue("matching.minDuration", e.target.value)}
+                      className="mt-1"
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Ignoriere Videos kürzer als diese Dauer
+                    </p>
+                  </div>
+                  <Button
+                    onClick={() =>
+                      void handleSave([
+                        "matching.strategy",
+                        "matching.threshold",
+                        "matching.minDuration",
+                      ])
+                    }
+                    aria-disabled={isSaving}
+                    aria-busy={isSaving}
+                  >
+                    {isSaving ? (
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4 mr-2" />
+                    )}
+                    Speichern
+                  </Button>
+                </CardContent>
+              </Card>
 
-        {/* Keep YoutubeSettings mounted across tab switches so unsaved channel/mapping drafts are never lost. */}
-        <TabsContent
-          value="youtube"
-          forceMount
-          className={activeTab === "youtube" ? "space-y-4" : "hidden"}
-        >
-          <YoutubeSettings
-            form={form}
-            secretStatuses={secretStatuses}
-            onDirtyChange={setYoutubeDirty}
-          />
-        </TabsContent>
+              <ToleranceSettingsCard
+                form={form}
+                settings={settings}
+                arrCredentials={arrCredentials}
+              />
 
-        <TabsContent value="cache" className="space-y-4">
-          <CatalogueSyncCard form={form} settings={settings} arrCredentials={arrCredentials} />
-          <MetadataCacheCard form={form} />
-          <EnrichmentCacheCard />
-        </TabsContent>
+              <SonarrMetadataCard form={form} settings={settings} arrCredentials={arrCredentials} />
 
-        <TabsContent value="system" className="space-y-4">
-          <SystemInfoCard
-            systemInfo={systemInfo}
-            systemError={systemError}
-            isReadingSystem={isReadingSystem}
-            onRefresh={() => void fetchSystemInfo()}
-          />
-          <OrphanFilesCard form={form} />
-        </TabsContent>
-      </Tabs>
+              <RadarrMetadataCard form={form} settings={settings} arrCredentials={arrCredentials} />
 
-      <StickySaveBar
-        dirtyCount={dirtyKeys.length}
-        isSaving={isSaving}
-        disabled={!writesEnabled || form.formError(dirtyKeys)}
-        onSave={() => void handleSaveAll()}
-        onDiscard={() => {
-          resetDraft();
-          setTabSwitchNotice(null);
-        }}
-      />
+              <InventorySyncCard form={form} settings={settings} arrCredentials={arrCredentials} />
+
+              <LanguageSettingsCard
+                form={form}
+                settings={settings}
+                arrCredentials={arrCredentials}
+              />
+            </TabsContent>
+
+            {/* Cache & Catalogue Tab */}
+            <TabsContent value="cache" className="space-y-4">
+              <CatalogueSyncCard form={form} settings={settings} arrCredentials={arrCredentials} />
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Metadaten-Cache</CardTitle>
+                  <CardDescription>
+                    Bestimmt, wie lange geladene Serien- und Film-Metadaten (TVDB/TMDB) im lokalen
+                    Cache zwischengespeichert werden.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div>
+                    <label htmlFor="cache-ttl-metadata" className="text-sm font-medium">
+                      Metadaten-Cache (Sekunden)
+                    </label>
+                    <Input
+                      id="cache-ttl-metadata"
+                      type="number"
+                      value={getFieldValue("cache.ttl.metadata")}
+                      onChange={(e) => setFieldValue("cache.ttl.metadata", e.target.value)}
+                      className="mt-1"
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Wie lange Show-Informationen (Episodenlisten, Titel) gespeichert werden.
+                      Standard: 86400 (24 Stunden). Diese Daten ändern sich selten.
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() => void handleSave(["cache.ttl.metadata"])}
+                      aria-disabled={isSaving}
+                      aria-busy={isSaving}
+                    >
+                      {isSaving ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Save className="w-4 h-4 mr-2" />
+                      )}
+                      Speichern
+                    </Button>
+                    <Button
+                      variant="outline"
+                      onClick={() => setShowClearConfirm(true)}
+                      disabled={isClearing}
+                    >
+                      {isClearing ? (
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4 mr-2" />
+                      )}
+                      {isClearing ? "Wird geleert..." : "Cache leeren"}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Tipp: &quot;Cache leeren&quot; erneuert die temporären Caches bei der nächsten
+                    Anfrage.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <EnrichmentCacheCard />
+            </TabsContent>
+
+            {/* System Tab */}
+            <TabsContent value="system" className="space-y-4">
+              <SystemInfoCard
+                systemInfo={systemInfo}
+                systemError={systemError}
+                isReadingSystem={isReadingSystem}
+                onRefresh={() => void fetchSystemInfo()}
+              />
+              <OrphanFilesCard />
+            </TabsContent>
+          </Tabs>
+        </CardContent>
+      </Card>
+
+      {/* Clear Cache Confirmation Dialog */}
+      <AlertDialog open={showClearConfirm} onOpenChange={setShowClearConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cache leeren?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Nur temporäre Such- und Metadaten-Caches werden geleert. Historische
+              Serien-/Episodenzeilen in der Datenbank bleiben erhalten.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleClearCache()}>
+              Cache leeren
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Clear Cache Result Dialog */}
+      <AlertDialog
+        open={clearResult.show}
+        onOpenChange={(open) => setClearResult({ ...clearResult, show: open })}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{clearResult.success ? "Cache geleert" : "Fehler"}</AlertDialogTitle>
+            <AlertDialogDescription>{clearResult.message}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction>OK</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

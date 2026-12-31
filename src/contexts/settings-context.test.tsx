@@ -47,8 +47,6 @@ function makeSettingsResponse(overrides: Record<string, string> = {}) {
       "X-Pingufunk-Api-Key-Status": "present",
       "X-Pingufunk-Ui-Auth-Status": "missing",
       "X-Pingufunk-Webhook-Status": "invalid",
-      "X-Pingufunk-Secret-Statuses":
-        "PINGUFUNK_TMDB_READ_TOKEN=invalid,PINGUFUNK_FORWARD_AUTH_SECRET=present",
     }),
   };
 }
@@ -75,9 +73,7 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.arrCredentials).toEqual({ sonarr: "present", radarr: "missing" });
     expect(result.current.pingufunkApiKeyStatus).toBe("present");
     expect(result.current.uiAuthStatus).toBe("missing");
-    expect(result.current.forwardAuthStatus).toBe("present");
     expect(result.current.webhookStatus).toBe("invalid");
-    expect(result.current.secretStatuses.PINGUFUNK_TMDB_READ_TOKEN).toBe("invalid");
   });
 
   it("skips fetching /api/settings on /login and settles isLoading=false", async () => {
@@ -208,51 +204,5 @@ describe("SettingsProvider / useSettings", () => {
     });
     expect(result.current.error).toBeNull();
     expect(result.current.settings?.["download.path"]).toBe("/recovered");
-  });
-
-  it("serializes resetSetting(key) via DELETE /api/settings?key=… through SettingsResponseOrder and restores product default (R6.6)", async () => {
-    apiFetchResponseMock.mockResolvedValueOnce(
-      makeSettingsResponse({ "cache.ttl.metadata": "1200" })
-    );
-    const { result } = renderHook(() => useSettings(), { wrapper });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    const order: string[] = [];
-    let releasePost!: () => void;
-    const postGate = new Promise<void>((resolve) => {
-      releasePost = resolve;
-    });
-
-    apiFetchMock
-      .mockImplementationOnce(async () => {
-        order.push("post:start");
-        await postGate;
-        order.push("post:end");
-        return { success: true, updated: 1, settings: { "cache.ttl.metadata": "3600" } };
-      })
-      .mockImplementationOnce(async (url: string, opts: { method?: string }) => {
-        order.push(`${opts.method}:${url}`);
-        return { success: true, key: "cache.ttl.metadata" };
-      });
-
-    let pPost!: Promise<void>;
-    let pReset!: Promise<void>;
-    act(() => {
-      pPost = result.current.updateSetting("cache.ttl.metadata", "3600");
-      pReset = result.current.resetSetting("cache.ttl.metadata");
-    });
-
-    await waitFor(() => expect(order).toEqual(["post:start"]));
-    releasePost();
-    await act(async () => {
-      await Promise.all([pPost, pReset]);
-    });
-
-    expect(order).toEqual([
-      "post:start",
-      "post:end",
-      "DELETE:/api/settings?key=cache.ttl.metadata",
-    ]);
-    expect(result.current.settings?.["cache.ttl.metadata"]).toBe("86400");
   });
 });

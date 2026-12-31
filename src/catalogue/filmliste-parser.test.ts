@@ -65,11 +65,9 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
       topic: "Tatort",
       title: "Grauroter Morgen",
       duration: 5310,
-      catalogueUpdatedAt: Math.floor(Date.UTC(2026, 11, 5, 10, 0, 0) / 1000),
       urlVideoHd: "https://cdn.ard.example/tatort/morgen-1080.mp4",
       urlVideoLow: "https://cdn.ard.example/tatort/morgen-480.mp4",
       urlSubtitle: "https://cdn.ard.example/sub.ttml",
-      geo: "DE",
       isNew: true,
     });
     // Row 2 inherited channel="ARD" and topic="Tatort" from Row 1.
@@ -223,13 +221,12 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
 
     // Overflowing duration parses to 0 and is filtered out by minDurationSeconds=120.
     expect(entries).toHaveLength(2);
-    // Out-of-INT4 datumL (7414292700) falls back to DD.MM.YYYY dateStr in Europe/Berlin (CET = UTC+1 in Dec).
+    // Out-of-INT4 datumL (7414292700) falls back to valid DD.MM.YYYY dateStr.
     expect(entries[0]).toMatchObject({
       title: "Year 2204 Fallback",
       description: "TextClean",
-      broadcastAt: Math.floor(Date.UTC(2026, 11, 1, 19, 15, 0) / 1000),
+      broadcastAt: Math.floor(Date.UTC(2026, 11, 1, 20, 15, 0) / 1000),
       size: 900 * 1024 * 1024,
-      geo: "DE",
     });
     // Year 2204 in both datumL and dateStr sanitizes to 0 (never overflows INT4 or clamps to 2038).
     expect(entries[1]).toMatchObject({
@@ -239,39 +236,6 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     });
     expect(parseFilmlisteDuration("9999999999")).toBe(0);
     expect(parseFilmlisteHeaderDate("13.12.2204, 18:45")).toBeNull();
-  });
-
-  it("handles Europe/Berlin CET & CEST fallback dates, UTC header Filmliste[1], Geo col 18, and distinct urlVideoLow-only IDs (R2.2b)", async () => {
-    const json = [
-      "{",
-      '  "Filmliste": ["15.07.2026, 22:00", "15.07.2026, 20:00", "3", "MSearch", "id"],',
-      '  "X": ["ORF","Krimi","Sommerfolge","15.07.2026","20:15:00","00:45:00","800","CEST-Test","https://cdn.orf.example/sommer.mp4","https://on.orf.at/1","","","","","","","invalid-datumL","","AT","true"],',
-      '  "X": ["SRF","Doku","Nur Low A","01.12.2026","20:15:00","00:30:00","300","Low A","","https://www.srf.ch/1","","","https://cdn.srf.example/low-a.mp4","","","","1796152500","","CH","false"],',
-      '  "X": ["SRF","Doku","Nur Low A","01.12.2026","20:15:00","00:30:00","300","Low B","","https://www.srf.ch/2","","","https://cdn.srf.example/low-b.mp4","","","","1796152500","","DE-AT-CH","false"]',
-      "}",
-    ].join("\n");
-
-    const entries = [];
-    for await (const entry of parseFilmlisteJsonStream(
-      (async function* () {
-        yield json;
-      })(),
-      { minDurationSeconds: 120 }
-    )) {
-      entries.push(entry);
-    }
-
-    expect(entries).toHaveLength(3);
-    // Header UTC Filmliste[1] = 20:00Z (not 22:00 CEST local Filmliste[0]).
-    expect(entries[0].catalogueUpdatedAt).toBe(Math.floor(Date.UTC(2026, 6, 15, 20, 0, 0) / 1000));
-    // Fallback broadcastAt in July (CEST = UTC+2): 20:15 Europe/Berlin -> 18:15 UTC.
-    expect(entries[0].broadcastAt).toBe(Math.floor(Date.UTC(2026, 6, 15, 18, 15, 0) / 1000));
-    expect(entries[0].geo).toBe("AT");
-
-    // Two rows with identical channel/topic/title but distinct urlVideoLow-only URLs get distinct IDs & Geo codes.
-    expect(entries[1].geo).toBe("CH");
-    expect(entries[2].geo).toBe("DE-AT-CH");
-    expect(entries[1].id).not.toBe(entries[2].id);
   });
 
   it("terminates xz cleanly without unhandledRejection when the consumer aborts mid-stream", async () => {

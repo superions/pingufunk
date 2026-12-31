@@ -24,7 +24,7 @@ function walkTests(dir, out = []) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       walkTests(full, out);
-    } else if (/\.(?:test|spec)\.tsx?$/.test(entry.name)) {
+    } else if (/\.test\.tsx?$/.test(entry.name)) {
       out.push(full);
     }
   }
@@ -99,7 +99,6 @@ function classifyDomain(relPath) {
     return "downloads-transports";
   }
   if (
-    relPath.startsWith("tests/e2e/") ||
     (relPath.startsWith("src/app/") && relPath.endsWith(".test.tsx")) ||
     (relPath.startsWith("src/components/") && relPath.endsWith(".test.tsx")) ||
     relPath.startsWith("src/hooks/") ||

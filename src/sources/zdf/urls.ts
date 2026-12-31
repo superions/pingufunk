@@ -44,49 +44,35 @@ export function isAllowedZdfMetadataUrl(raw: string): boolean {
   }
 }
 
-/** Non-video website root segments excluded from ZDF/3sat content page resolution. */
-const NON_VIDEO_ZDF_ROOTS = new Set([
-  "impressum",
-  "datenschutz",
-  "kontakt",
-  "hilfe",
-  "faq",
-  "suche",
-  "search",
-  "login",
-  "mein-zdf",
-  "newsletter",
-  "barrierefreiheit",
-  "nutzungsbedingungen",
-  "agb",
-  "presse",
-  "karriere",
-  "unternehmen",
-  "ueber-uns",
-  "service",
-  "programm",
-  "live-tv",
-  "tv-programm",
-  "teletext",
-  "apps",
-  "sitemap",
-  "robots.txt",
-  "favicon.ico",
-  "api",
-  "_next",
-  "static",
-  "assets",
-  "images",
+/** Top-level ZDF App Router content sections accepted in addition to legacy `*.html` and 3sat paths. */
+const RECOGNIZED_ZDF_SECTIONS = new Set([
+  "video",
+  "play",
+  "filme",
+  "serien",
+  "dokus",
+  "reportagen",
+  "shows",
+  "magazine",
+  "nachrichten",
+  "kinder",
+  "sport",
+  "comedy",
+  "kultur",
+  "gesellschaft",
+  "wissen",
+  "politik",
+  "wirtschaft",
+  "verbraucher",
+  "geschichte",
+  "dokumentation",
+  "spielfilm",
 ]);
-
-const NON_VIDEO_ASSET_EXT_RE =
-  /\.(?:css|js|mjs|map|json|xml|png|jpe?g|gif|webp|svg|ico|pdf|txt|woff2?|ttf|eot)$/i;
-const VALID_ZDF_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
 
 const ZDF_AKAMAI_MIRRORS = new Set(["rodlzdf-a.akamaihd.net", "nrodlzdf-a.akamaihd.net"]);
 
 /**
- * Normalize modern ZDF App Router paths (any non-excluded 2+ segment content route),
+ * Normalize modern ZDF (`/video/...`, `/play/...`, `/filme/...`, `/serien/...`, etc.),
  * historical ZDF (`...-100.html`), and 3sat website URLs into a canonical HTTPS metadata URL.
  */
 export function normalizeZdfWebsiteUrl(raw: string): ZdfNormalizedWebsite | null {
@@ -107,26 +93,18 @@ export function normalizeZdfWebsiteUrl(raw: string): ZdfNormalizedWebsite | null
   if (!cleanPath || cleanPath === "/") return null;
   const segments = cleanPath.split("/").filter(Boolean);
   if (segments.length === 0) return null;
-  if (
-    segments.some(
-      (segment) => segment === "." || segment === ".." || !VALID_ZDF_SEGMENT_RE.test(segment)
-    )
-  ) {
-    return null;
-  }
-
-  const rootSegment = segments[0].toLowerCase().replace(/\.html$/i, "");
-  if (NON_VIDEO_ZDF_ROOTS.has(rootSegment)) return null;
-  if (NON_VIDEO_ASSET_EXT_RE.test(cleanPath)) return null;
 
   const isLegacyHtml = /\.html$/i.test(cleanPath);
   const lastSegment = segments[segments.length - 1];
   const slug = isLegacyHtml ? lastSegment.replace(/\.html$/i, "") : lastSegment;
-  if (!slug || !VALID_ZDF_SEGMENT_RE.test(slug)) return null;
+  if (!slug || !/^[A-Za-z0-9._-]+$/.test(slug)) return null;
 
-  // Accept any 2+ segment ZDF App Router content route (excluding static/service roots),
-  // legacy `*.html` content pages, and 3sat content paths.
-  const isRecognizedZdfPath = mapped.brand === "3sat" || isLegacyHtml || segments.length >= 2;
+  // Accept modern ZDF App Router section paths (`/video/...`, `/filme/...`, `/serien/...`, etc.),
+  // legacy `-100.html` / `*.html`, and 3sat paths.
+  const isRecognizedZdfPath =
+    mapped.brand === "3sat" ||
+    isLegacyHtml ||
+    (segments.length >= 2 && RECOGNIZED_ZDF_SECTIONS.has(segments[0].toLowerCase()));
   if (!isRecognizedZdfPath) return null;
 
   // Canonical document ID is preserved for legacy `-100.html` URLs and ZDF slug identifiers.

@@ -81,7 +81,7 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
     );
     expect(res.status).toBe(404);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ error: "Auftrag nicht gefunden." });
+    expect(await res.json()).toEqual({ error: "Job unavailable" });
   });
 
   it("verifies real on-disk completed files against jobDiagnosisSchema and detects size tamper, symlinks, traversal, and missing files", async () => {
@@ -255,7 +255,7 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
     expect(errRes.status).toBe(503);
     expect(errRes.headers.get("cache-control")).toBe("no-store");
     const errBody = (await errRes.json()) as { error: string };
-    expect(errBody).toEqual({ error: "Diagnose derzeit nicht verfügbar." });
+    expect(errBody).toEqual({ error: "Diagnosis unavailable" });
     expect(errBody.error).not.toContain("xyz");
 
     // 3. Coalescing cap: 8 concurrent distinct jobs saturate capacity; 9th returns 503
@@ -281,28 +281,5 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
     for (const release of resolvers) release();
     const settled = await Promise.all(inFlight);
     expect(settled.every((res) => res.status === 404)).toBe(true);
-  });
-
-  it("returns HTTP 200 without crashing for paused and legacy processing jobs (R3.4)", async () => {
-    for (const status of ["paused", "processing"] as const) {
-      findUniqueMock.mockResolvedValueOnce({
-        id: VALID_UUID,
-        title: `Job.${status}`,
-        category: "sonarr",
-        status,
-        size: BigInt(0),
-        filePath: null,
-        mediaExpectations: null,
-        error: null,
-      });
-      const res = await GET(
-        new NextRequest(`http://localhost:3000/api/downloads/${VALID_UUID}/diagnostics`),
-        { params: Promise.resolve({ id: VALID_UUID }) }
-      );
-      expect(res.status).toBe(200);
-      const body = jobDiagnosisSchema.parse(await res.json());
-      expect(body.job).toBe(status);
-      expect(body.file).toBe("unverified");
-    }
   });
 });

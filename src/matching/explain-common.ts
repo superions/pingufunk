@@ -1,13 +1,5 @@
-import type { LanguageEdition, LanguageEditionOptions } from "@/lib/language-editions";
-import { selectRenditions } from "@/lib/rendition-quality";
-import type { ApiResultItem, EpisodeType, MatchedEpisodeInfo, TmdbMovieData } from "@/types";
-import {
-  applyLanguageEdition,
-  formatTitle,
-  generateMovieTitle,
-  generateTitle,
-  resolveItemMediaCodecs,
-} from "./release-title";
+import type { LanguageEdition } from "@/lib/language-editions";
+import type { ApiResultItem } from "@/types";
 
 export type MatchExplainRequest =
   | { kind: "series"; tvdbId: number; season?: number; episode?: number }
@@ -24,19 +16,6 @@ export interface MatchExplainEnrichmentSummary {
   clearSpeech: boolean;
   availableUntil: string | null;
 }
-
-export interface MatchExplainEnqueueCandidate {
-  nzb: string;
-  fingerprint: string;
-  quality: string;
-  title: string;
-  category: string;
-}
-
-export type MatchExplainEnqueueBuilder = (
-  item: ApiResultItem,
-  releaseTitle: string
-) => MatchExplainEnqueueCandidate | null;
 
 export interface MatchExplainCandidate {
   channel: string;
@@ -57,7 +36,6 @@ export interface MatchExplainCandidate {
   };
   verdict: "matched" | "rejected";
   releaseTitle: string | null;
-  enqueue?: MatchExplainEnqueueCandidate | null;
   rejectionStage: "stream" | "matching" | "language_policy" | null;
   rejectionReason: string | null;
 }
@@ -138,42 +116,30 @@ export function explainLanguageRejection(edition: LanguageEdition, allowed: bool
   return "Ausgeschlossen durch LanguagePolicy: Ungeprüfte Fassung ohne Sprachnachweis";
 }
 
-function bestPreviewQuality(item: ApiResultItem): string {
-  const renditions = selectRenditions(item, "best");
-  return renditions[0]?.quality ?? (item.url_video_hd ? "1080p" : "UNKNOWN");
+function sanitizeReleaseSegment(text: string): string {
+  return text
+    .replace(/ä/g, "ae")
+    .replace(/ö/g, "oe")
+    .replace(/ü/g, "ue")
+    .replace(/Ä/g, "Ae")
+    .replace(/Ö/g, "Oe")
+    .replace(/Ü/g, "Ue")
+    .replace(/ß/g, "ss")
+    .replace(/[^A-Za-z0-9]+/g, ".")
+    .replace(/^\.+|\.+$/g, "");
 }
 
-/**
- * Derive a Match-Debugger release-title preview directly from the real Newznab release-title
- * builders (`formatTitle` + `generateTitle` / `generateMovieTitle`) so debugger previews and
- * delivered Newznab release titles stay 1:1 aligned with zero drift.
- */
 export function previewReleaseTitle(
-  target:
-    | { kind: "episode"; match: MatchedEpisodeInfo; episodeType?: EpisodeType }
-    | { kind: "movie"; movie: TmdbMovieData; item: ApiResultItem },
-  options?: LanguageEditionOptions
+  baseTitle: string,
+  suffix: string,
+  item: ApiResultItem,
+  edition: LanguageEdition
 ): string {
-  if (target.kind === "episode") {
-    const quality = bestPreviewQuality(target.match.item);
-    return formatTitle(
-      generateTitle(
-        target.match,
-        quality,
-        target.episodeType ?? ("standard" as EpisodeType),
-        options
-      )
-    );
-  }
-  const quality = bestPreviewQuality(target.item);
-  const { videoCodec, audioReleaseTag } = resolveItemMediaCodecs(target.item);
-  return formatTitle(
-    applyLanguageEdition(
-      generateMovieTitle(target.movie, quality, videoCodec, audioReleaseTag),
-      target.item,
-      options
-    )
-  );
+  const tokens = [sanitizeReleaseSegment(baseTitle), suffix];
+  // `edition.titleTokens` already prepends `GERMAN` when `audioEvidence === "german"`.
+  if (edition.titleTokens.length > 0) tokens.push(...edition.titleTokens);
+  tokens.push(item.url_video_hd ? "1080p" : "720p", "WEB", "H264-Pingufunk");
+  return tokens.filter(Boolean).join(".");
 }
 
 export function buildExplainCandidate(
@@ -184,7 +150,7 @@ export function buildExplainCandidate(
   policyReason: string,
   outcome: Pick<
     MatchExplainCandidate,
-    "matching" | "verdict" | "releaseTitle" | "enqueue" | "rejectionStage" | "rejectionReason"
+    "matching" | "verdict" | "releaseTitle" | "rejectionStage" | "rejectionReason"
   >
 ): MatchExplainCandidate {
   return {

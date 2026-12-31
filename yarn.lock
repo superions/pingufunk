@@ -1256,17 +1256,6 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@playwright/test@npm:^1.66.1":
-  version: 1.66.1
-  resolution: "@playwright/test@npm:1.66.1"
-  dependencies:
-    playwright: "npm:1.66.1"
-  bin:
-    playwright: cli.js
-  checksum: 10/bf28868422d0af59e5ce08abc157026846b29a40f7a5a0478a1d30a1fd3d245e3c71f392c9006ad40e7d681a3640a03b6ccca75dd562375ddae92ff4e4566a5b
-  languageName: node
-  linkType: hard
-
 "@prisma/adapter-better-sqlite3@npm:7.10.1":
   version: 7.10.1
   resolution: "@prisma/adapter-better-sqlite3@npm:7.10.1"
@@ -4650,7 +4639,6 @@ __metadata:
   resolution: "pingufunk@workspace:."
   dependencies:
     "@next/env": "npm:16.5.3"
-    "@playwright/test": "npm:^1.66.1"
     "@prisma/adapter-better-sqlite3": "npm:7.10.1"
     "@prisma/adapter-pg": "npm:7.10.1"
     "@prisma/client": "npm:7.10.1"
@@ -4691,7 +4679,6 @@ __metadata:
     tailwindcss: "npm:4.3.5"
     tw-animate-css: "npm:^1.5.0"
     typescript: "npm:7.0.2"
-    undici: "npm:^8.14.0"
     vite: "npm:8.4.4"
     vitest: "npm:5.1.2"
     zod: "npm:4.6.7"
@@ -4706,26 +4693,6 @@ __metadata:
     exsolve: "npm:^1.1.3"
     pathe: "npm:^2.0.3"
   checksum: 10/8c787859bd4496ac7152e73e43e9e5cebb01555be084b7118ba784495f3464fb0f6ac1b632d52a239b3001d74be4664f6bdeb88349a450aef52c7ada5ea8f6f2
-  languageName: node
-  linkType: hard
-
-"playwright-core@npm:1.66.1":
-  version: 1.66.1
-  resolution: "playwright-core@npm:1.66.1"
-  bin:
-    playwright-core: cli.js
-  checksum: 10/0211da43a7dcc60b3b4d15cd730ca9d550f2be1fff593a2c29a7db1f7900056d56afd14cc9a201c6e0f3545144f9d2799bca79adf660f3aeb7dbda26a41c685a
-  languageName: node
-  linkType: hard
-
-"playwright@npm:1.66.1":
-  version: 1.66.1
-  resolution: "playwright@npm:1.66.1"
-  dependencies:
-    playwright-core: "npm:1.66.1"
-  bin:
-    playwright: cli.js
-  checksum: 10/d4c0668f9482bb1454f709560c89b8d0eddb862b3c3db84e11e16a8cd0515c0f774363e2200d9ae216fccd6d9e9127dbd9562a4779ec6b0488af8c821ce0773d
   languageName: node
   linkType: hard
 
@@ -5541,13 +5508,6 @@ __metadata:
   version: 8.9.0
   resolution: "undici-types@npm:8.9.0"
   checksum: 10/8785591929de2b71d281c684e915c4a8c41becc225adbf42a3e89148f8b384724a21533494c30a1cbb85b4cbccd088d020788ff4f2d605013eb2863cd47a1639
-  languageName: node
-  linkType: hard
-
-"undici@npm:^8.14.0":
-  version: 8.14.1
-  resolution: "undici@npm:8.14.1"
-  checksum: 10/1a45107ebb486f4ed6061952b16416c5c5a2f18f117a866af7e00fc1e4b6c2a18f20f1f19785c45bd6160ffa2ac63b52495eceb64f64528e1cb70982e704f513
   languageName: node
   linkType: hard
 

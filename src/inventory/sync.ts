@@ -9,8 +9,7 @@ import { createProcessSingleton } from "@/lib/process-singleton";
 import { recordActivity } from "@/lib/activity-log";
 import { notifySyncFailure, SYNC_FAILURE_ALERT_THRESHOLD } from "@/lib/notifications";
 import { openSonarrSession, type SonarrShow } from "@/inventory/sonarr-provider";
-import { getRadarrLibrarySnapshot } from "@/inventory/radarr-provider";
-import { resolveArrTagLabels } from "./arr-tags-cutoff";
+import { getRadarrLibrarySnapshot, type RadarrLibraryMovie } from "@/inventory/radarr-provider";
 import "./arr-metadata-bridge";
 import {
   clearRadarrSnapshot,
@@ -23,13 +22,10 @@ import {
   SONARR_LAST_SYNCED_AT_KEY,
   SONARR_PAYLOAD_HASH_KEY,
 } from "./store";
-import { hashRadarrPayloadStream, hashSonarrPayloadStream } from "./store-mappers";
 import type { InventorySyncStatus } from "./types";
 
 const SONARR_URL_HASH_KEY = "internal.inventory.sonarrUrlHash";
 const RADARR_URL_HASH_KEY = "internal.inventory.radarrUrlHash";
-/** Bounded concurrency for per-series Sonarr episode fetches (avoids serial N+1 stalls). */
-const SONARR_EPISODE_SYNC_CONCURRENCY = 5;
 
 type SyncHook = () => void | Promise<void>;
 
@@ -63,23 +59,55 @@ function hashUrl(url: string): string {
   return createHash("sha256").update(url.trim()).digest("hex");
 }
 
-async function runWithConcurrency<T>(
-  items: readonly T[],
-  concurrency: number,
-  worker: (item: T) => Promise<void>
-): Promise<void> {
-  if (items.length === 0) return;
-  let cursor = 0;
-  const count = Math.min(Math.max(1, concurrency), items.length);
-  await Promise.all(
-    Array.from({ length: count }, async () => {
-      while (true) {
-        const index = cursor++;
-        if (index >= items.length) return;
-        await worker(items[index]);
-      }
-    })
-  );
+function hashSonarrPayload(items: SonarrShow[]): string {
+  const canonical = [...items]
+    .sort((a, b) => a.series.tvdbId - b.series.tvdbId)
+    .map(({ series, episodes }) => ({
+      s: [
+        series.tvdbId,
+        series.sonarrId,
+        series.title,
+        series.aliases ?? [],
+        series.seriesType ?? "standard",
+        series.imdbId ?? null,
+        series.tmdbId ?? null,
+        series.tvMazeId ?? null,
+        series.tvRageId ?? null,
+        series.monitored,
+      ],
+      e: [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()]
+        .sort((a, b) => a.sonarrId - b.sonarrId)
+        .map((ep) => [
+          ep.sonarrId,
+          ep.seasonNumber,
+          ep.episodeNumber,
+          ep.title,
+          ep.airedDay ?? null,
+          ep.aired ? ep.aired.toISOString() : null,
+          ep.expectedRuntimeSeconds !== null ? Math.round(ep.expectedRuntimeSeconds / 60) : null,
+          ep.monitored,
+          ep.hasFile,
+        ]),
+    }));
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
+}
+
+function hashRadarrPayload(movies: RadarrLibraryMovie[]): string {
+  const canonical = [...new Map(movies.map((m) => [m.tmdbId, m])).values()]
+    .sort((a, b) => a.tmdbId - b.tmdbId)
+    .map((m) => [
+      m.tmdbId,
+      m.radarrId,
+      m.imdbId,
+      m.title,
+      m.originalTitle,
+      m.aliases,
+      m.year,
+      m.runtimeMinutes,
+      m.monitored,
+      m.hasFile,
+    ]);
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
 async function upsertConfigValue(key: string, value: string): Promise<void> {
@@ -142,45 +170,12 @@ async function runSonarrSync(): Promise<boolean> {
     const session = await openSonarrSession();
     if (!session) return false;
     const seriesList = await session.inventory(new HttpRequestBudget(8, 15_000), true);
-    const [tagMap, cutoffMap] = await Promise.all([
-      session.tags(new HttpRequestBudget(2, 10_000)),
-      session.cutoffUnmet(new HttpRequestBudget(12, 15_000)),
-    ]);
-    const enrichedSeriesList = seriesList.map((series) => ({
-      ...series,
-      tags: resolveArrTagLabels(series.tagIds, tagMap),
-    }));
-    const items: SonarrShow[] = [];
+    const items = [];
     const failedTvdbIds: number[] = [];
-
-    const monitoredSeries = enrichedSeriesList.filter((series) => series.monitored);
-    // Unmonitored series never produce wanted episodes -> skip per-series episode HTTP calls.
-    for (const series of enrichedSeriesList) {
-      if (!series.monitored) {
-        items.push({ series, episodes: [] });
-      }
-    }
-
-    let monitoredSucceeded = 0;
-    await runWithConcurrency(monitoredSeries, SONARR_EPISODE_SYNC_CONCURRENCY, async (series) => {
+    for (const series of seriesList) {
       try {
         const show = await session.episodes(series, new HttpRequestBudget(4, 15_000), true);
-        const unmonitoredSeasons = new Set(series.unmonitoredSeasons ?? []);
-        items.push({
-          series,
-          episodes: show.episodes.map((ep) => {
-            const cutoffInfo = cutoffMap.get(ep.sonarrId);
-            const seasonUnmonitored = unmonitoredSeasons.has(ep.seasonNumber);
-            return {
-              ...ep,
-              monitored: ep.monitored && !seasonUnmonitored,
-              cutoffUnmet: Boolean(cutoffInfo),
-              currentQuality: cutoffInfo?.currentQuality ?? ep.currentQuality ?? null,
-              currentLanguages: cutoffInfo?.currentLanguages ?? ep.currentLanguages ?? [],
-            };
-          }),
-        });
-        monitoredSucceeded++;
+        items.push(show);
       } catch (error) {
         failedTvdbIds.push(series.tvdbId);
         logger.warn("Inventory", "Skipping Sonarr series episodes during sync", {
@@ -189,9 +184,8 @@ async function runSonarrSync(): Promise<boolean> {
           ...describeError(error),
         });
       }
-    });
-
-    if (monitoredSeries.length > 0 && monitoredSucceeded === 0) {
+    }
+    if (seriesList.length > 0 && items.length === 0) {
       throw new Error("All Sonarr episode fetches failed; retaining previous snapshot");
     }
     const syncedAt = new Date();
@@ -201,12 +195,12 @@ async function runSonarrSync(): Promise<boolean> {
       await prisma.config.deleteMany({ where: { key: SONARR_PAYLOAD_HASH_KEY } });
       await upsertConfigValue(SONARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
     } else {
-      const payloadHash = hashSonarrPayloadStream(items);
+      const payloadHash = hashSonarrPayload(items);
       const previousHash = await prisma.config.findUnique({
         where: { key: SONARR_PAYLOAD_HASH_KEY },
       });
       if (previousHash?.value === payloadHash) {
-        // Identical snapshot payload: skip DB delta writes and only refresh LastSyncedAt.
+        // Identical snapshot payload: skip deleteMany + createMany and only refresh LastSyncedAt.
         await upsertConfigValue(SONARR_LAST_SYNCED_AT_KEY, syncedAt.toISOString());
       } else {
         await replaceSonarrSnapshot(items, syncedAt);
@@ -268,7 +262,7 @@ async function runRadarrSync(): Promise<boolean> {
     const budget = new HttpRequestBudget(4, 15_000);
     const movies = await getRadarrLibrarySnapshot(budget);
     const syncedAt = new Date();
-    const payloadHash = hashRadarrPayloadStream(movies);
+    const payloadHash = hashRadarrPayload(movies);
     const previousHash = await prisma.config.findUnique({
       where: { key: RADARR_PAYLOAD_HASH_KEY },
     });

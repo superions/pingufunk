@@ -13,21 +13,69 @@ export interface NewznabCategoryGroup {
 }
 
 /**
- * Honest advertised Newznab / Torznab / Prowlarr category hierarchy.
- * Only lists domains & subcategories Pingufunk actually produces (`2000` Movies, `5000` TV)
- * — never advertises unpopulated Console (`1000`), XXX (`6000`), or Books (`7000`) categories.
+ * Complete standardized Newznab / Torznab / Prowlarr category hierarchy.
+ * Single Source of Truth for `<caps>`, category filtering, and release mapping.
  */
 export const NEWZNAB_CATEGORIES: readonly NewznabCategoryGroup[] = [
+  {
+    id: "1000",
+    name: "Console",
+    subcats: [
+      { id: "1010", name: "NDS" },
+      { id: "1020", name: "PSP" },
+      { id: "1030", name: "Wii" },
+      { id: "1040", name: "Xbox" },
+      { id: "1050", name: "Xbox 360" },
+      { id: "1060", name: "Wiiware" },
+      { id: "1070", name: "Xbox 360 DLC" },
+      { id: "1080", name: "PS3" },
+      { id: "1090", name: "Other" },
+      { id: "1110", name: "3DS" },
+      { id: "1120", name: "PS Vita" },
+      { id: "1130", name: "WiiU" },
+      { id: "1140", name: "Xbox One" },
+      { id: "1180", name: "PS4" },
+    ],
+  },
   {
     id: "2000",
     name: "Movies",
     subcats: [
       { id: "2010", name: "Foreign" },
+      { id: "2020", name: "Other" },
       { id: "2030", name: "SD" },
       { id: "2040", name: "HD" },
       { id: "2045", name: "UHD" },
+      { id: "2050", name: "BluRay" },
+      { id: "2060", name: "3D" },
+      { id: "2070", name: "DVD" },
       { id: "2080", name: "WEB-DL" },
       { id: "2090", name: "x265" },
+    ],
+  },
+  {
+    id: "3000",
+    name: "Audio",
+    subcats: [
+      { id: "3010", name: "MP3" },
+      { id: "3020", name: "Video" },
+      { id: "3030", name: "Audiobook" },
+      { id: "3040", name: "Lossless" },
+      { id: "3050", name: "Other" },
+      { id: "3060", name: "Foreign" },
+    ],
+  },
+  {
+    id: "4000",
+    name: "PC",
+    subcats: [
+      { id: "4010", name: "0day" },
+      { id: "4020", name: "ISO" },
+      { id: "4030", name: "Mac" },
+      { id: "4040", name: "Mobile-Other" },
+      { id: "4050", name: "Games" },
+      { id: "4060", name: "Mobile-iOS" },
+      { id: "4070", name: "Mobile-Android" },
     ],
   },
   {
@@ -39,9 +87,47 @@ export const NEWZNAB_CATEGORIES: readonly NewznabCategoryGroup[] = [
       { id: "5030", name: "SD" },
       { id: "5040", name: "HD" },
       { id: "5045", name: "UHD" },
+      { id: "5050", name: "Other" },
+      { id: "5060", name: "Sport" },
       { id: "5070", name: "Anime" },
       { id: "5080", name: "Documentary" },
       { id: "5090", name: "x265" },
+    ],
+  },
+  {
+    id: "6000",
+    name: "XXX",
+    subcats: [
+      { id: "6010", name: "DVD" },
+      { id: "6020", name: "WMV" },
+      { id: "6030", name: "XviD" },
+      { id: "6040", name: "x264" },
+      { id: "6045", name: "UHD" },
+      { id: "6050", name: "Pack" },
+      { id: "6060", name: "ImgSet" },
+      { id: "6070", name: "Other" },
+      { id: "6080", name: "SD" },
+      { id: "6090", name: "WEB-DL" },
+    ],
+  },
+  {
+    id: "7000",
+    name: "Books",
+    subcats: [
+      { id: "7010", name: "Mags" },
+      { id: "7020", name: "EBook" },
+      { id: "7030", name: "Comics" },
+      { id: "7040", name: "Technical" },
+      { id: "7050", name: "Other" },
+      { id: "7060", name: "Foreign" },
+    ],
+  },
+  {
+    id: "8000",
+    name: "Other",
+    subcats: [
+      { id: "8010", name: "Misc" },
+      { id: "8020", name: "Hashed" },
     ],
   },
 ] as const;
@@ -84,14 +170,9 @@ export function parseNewznabCategoryIds(categoryParam: string | null): string[] 
   ];
 }
 
-/** Return the top-level Newznab parent ID (`2040` -> `2000`, `7020` -> `7000`) or null if unknown. */
+/** Return the top-level Newznab parent ID (`2040` -> `2000`, `5000` -> `5000`) or null if unknown. */
 export function getParentCategoryId(categoryId: string): string | null {
-  const known = PARENT_BY_ID.get(categoryId);
-  if (known) return known;
-  if (/^[1-8]\d{3}$/.test(categoryId)) {
-    return `${categoryId[0]}000`;
-  }
-  return null;
+  return PARENT_BY_ID.get(categoryId) ?? null;
 }
 
 /** Expand parent category IDs into parent + all child subcategory IDs; keep leaf IDs exact. */
@@ -266,7 +347,7 @@ export function renderCapabilitiesXml(options?: {
         },
         "movie-search": {
           "@_available": "yes",
-          "@_supportedParams": "q,imdbid,tmdbid,year",
+          "@_supportedParams": "q,imdbid,tmdbid,year,genre",
         },
         "audio-search": { "@_available": "no", "@_supportedParams": "" },
         "book-search": { "@_available": "no", "@_supportedParams": "" },

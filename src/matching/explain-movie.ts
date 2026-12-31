@@ -10,11 +10,9 @@ import {
   previewReleaseTitle,
   summarizeEnrichment,
   type MatchExplainCandidate,
-  type MatchExplainEnqueueBuilder,
   type StoredEnrichmentLike,
 } from "./explain-common";
 import { matchMovieItems } from "./movies";
-import { sourceProductionYear } from "./series-programme";
 import { normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
 
 export interface ExplainMovieOptions {
@@ -28,7 +26,6 @@ export interface ExplainMovieOptions {
   languagePolicy?: LanguagePolicy;
   /** Optional cached enrichment facts keyed by hydrated candidate object identity. */
   enrichmentByItem?: ReadonlyMap<ApiResultItem, StoredEnrichmentLike>;
-  buildEnqueue?: MatchExplainEnqueueBuilder;
 }
 
 /**
@@ -104,14 +101,13 @@ export async function explainMovie(
         movieTolerance
       );
       let reason = "Titel stimmt nicht ausreichend mit Film-Metadaten überein";
-      const effectiveSourceYear = titleMatch.source.year ?? sourceProductionYear(item);
       if (titleMatch.exact) {
         if (
           movieYear !== null &&
-          effectiveSourceYear !== null &&
-          Math.abs(effectiveSourceYear - movieYear) > movieYearTolerance
+          titleMatch.source.year !== null &&
+          Math.abs(titleMatch.source.year - movieYear) > movieYearTolerance
         ) {
-          reason = `Erscheinungsjahr weicht ab (Quelle ${effectiveSourceYear} vs. Soll ${movieYear}, Toleranz ±${movieYearTolerance})`;
+          reason = `Erscheinungsjahr weicht ab (Quelle ${titleMatch.source.year} vs. Soll ${movieYear}, Toleranz ±${movieYearTolerance})`;
         } else if (!durationCheck.expectedVerified) {
           reason = `Laufzeit außerhalb der Toleranz (Quelle ${Math.round(item.duration / 60)} min vs. Soll ${movie.runtime ?? "unbekannt"} min, Toleranz ${movieTolerance} %)`;
         } else if (item.duration < options.minDurationSeconds) {
@@ -145,16 +141,16 @@ export async function explainMovie(
       continue;
     }
 
-    const releaseTitle = previewReleaseTitle(
-      { kind: "movie", movie, item },
-      { includeOriginalAudio: languagePolicy.includeOriginalAudio }
-    );
     candidates.push(
       buildExplainCandidate(item, enrichmentSummary, edition, true, policyReason, {
         matching: { matched: true, detail: `Film-Match (${matched[0].titleMatch})` },
         verdict: "matched",
-        releaseTitle,
-        ...(options.buildEnqueue ? { enqueue: options.buildEnqueue(item, releaseTitle) } : {}),
+        releaseTitle: previewReleaseTitle(
+          movie.germanTitle || movie.title,
+          movieYear ? String(movieYear) : "",
+          item,
+          edition
+        ),
         rejectionStage: null,
         rejectionReason: null,
       })

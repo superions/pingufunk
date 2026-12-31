@@ -7,8 +7,7 @@ const DEFAULT_MAX_MANIFEST_BYTES = 1024 * 1024;
 const DEFAULT_MAX_MANIFEST_LINES = 8_192;
 const MAX_DIMENSION_PX = 65_536;
 
-import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "./ip-safety";
-import type { SourceMediaCodecs } from "@/types/source-media";
+import { isPrivateOrLoopbackHostname } from "./ip-safety";
 
 export interface HlsMediaTrack {
   type: "AUDIO" | "SUBTITLES";
@@ -16,8 +15,6 @@ export interface HlsMediaTrack {
   name: string;
   language: string | null;
   uri: string | null;
-  /** RFC-8216 `CHANNELS` count (e.g. `2`, `6` for 5.1 / `6/JOC`, `8` for 7.1), or `null` when absent. */
-  channels?: number | null;
   isDefault: boolean;
   autoSelect: boolean;
   forced: boolean;
@@ -114,67 +111,6 @@ function parsePositiveInt(value: string | undefined): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-/**
- * Parse RFC-8216 `#EXT-X-MEDIA` `CHANNELS` attribute (e.g. `"2"`, `"6"`, `"6/JOC"`, `"8"`).
- * Returns the leading channel count (`1..16`), or `null` when missing or malformed.
- */
-export function parseHlsChannels(value: string | undefined): number | null {
-  if (!value) return null;
-  const match = /^(\d{1,2})(?:\/[A-Za-z0-9._-]+)?$/.exec(value.trim());
-  if (!match) return null;
-  const count = Number(match[1]);
-  return Number.isSafeInteger(count) && count >= 1 && count <= 16 ? count : null;
-}
-
-/** Map a channel count to canonical `SourceMediaCodecs["audioChannels"]`. */
-export function normalizeAudioChannelsTag(
-  channels: number | null | undefined
-): SourceMediaCodecs["audioChannels"] | undefined {
-  if (!channels || !Number.isFinite(channels)) return undefined;
-  if (channels >= 8) return "7.1";
-  if (channels >= 6) return "5.1";
-  if (channels >= 1) return "2.0";
-  return undefined;
-}
-
-/** Parse RFC-8216 `CODECS` string + optional `CHANNELS` count into `SourceMediaCodecs`. */
-export function parseHlsCodecsToSourceMediaCodecs(
-  codecsRaw: string | null | undefined,
-  audioChannelsCount?: number | null
-): SourceMediaCodecs | undefined {
-  let videoCodec: SourceMediaCodecs["videoCodec"];
-  let audioCodec: SourceMediaCodecs["audioCodec"];
-
-  if (codecsRaw) {
-    const tokens = codecsRaw
-      .split(",")
-      .map((token) => token.trim().toLowerCase())
-      .filter(Boolean);
-    for (const token of tokens) {
-      if (!videoCodec) {
-        if (token.startsWith("hvc1") || token.startsWith("hev1")) videoCodec = "hevc";
-        else if (token.startsWith("av01")) videoCodec = "av1";
-        else if (token.startsWith("vp09") || token.startsWith("vp9")) videoCodec = "vp9";
-        else if (token.startsWith("avc1") || token.startsWith("avc3")) videoCodec = "h264";
-      }
-      if (!audioCodec) {
-        if (token.startsWith("ec-3")) audioCodec = "eac3";
-        else if (token.startsWith("ac-3")) audioCodec = "ac3";
-        else if (token === "opus" || token.startsWith("opus.")) audioCodec = "opus";
-        else if (token.startsWith("mp4a")) audioCodec = "aac";
-      }
-    }
-  }
-
-  const audioChannels = normalizeAudioChannelsTag(audioChannelsCount);
-  if (!videoCodec && !audioCodec && !audioChannels) return undefined;
-  return {
-    ...(videoCodec ? { videoCodec } : {}),
-    ...(audioCodec ? { audioCodec } : {}),
-    ...(audioChannels ? { audioChannels } : {}),
-  };
-}
-
 function parseResolution(value: string | undefined): { width: number; height: number } | null {
   if (!value) return null;
   const match = /^(\d+)x(\d+)$/i.exec(value.trim());
@@ -195,12 +131,7 @@ function parseResolution(value: string | undefined): { width: number; height: nu
 }
 
 /** Resolve a rendition URI against the master playlist URL while enforcing HTTPS-only safety. */
-export function resolveSafeHlsUrl(
-  rawUri: string,
-  masterUrl: string,
-  requireM3u8 = false,
-  allowLoopbackTest = false
-): string {
+export function resolveSafeHlsUrl(rawUri: string, masterUrl: string, requireM3u8 = false): string {
   const trimmed = rawUri.trim();
   if (!trimmed) throw new Error("Empty HLS rendition URI");
   let resolved: URL;
@@ -209,14 +140,13 @@ export function resolveSafeHlsUrl(
   } catch {
     throw new Error("Invalid HLS rendition URI");
   }
-  const loopbackTest = allowLoopbackTest && isLoopbackTestHttpUrl(resolved);
   if (
-    (resolved.protocol !== "https:" && !loopbackTest) ||
+    resolved.protocol !== "https:" ||
     resolved.username ||
     resolved.password ||
-    (!loopbackTest && resolved.port) ||
+    resolved.port ||
     resolved.hash ||
-    (!loopbackTest && isPrivateOrLoopbackHostname(resolved.hostname))
+    isPrivateOrLoopbackHostname(resolved.hostname)
   ) {
     throw new Error("Unsafe HLS rendition URI");
   }
@@ -224,100 +154,6 @@ export function resolveSafeHlsUrl(
     throw new Error("HLS rendition URI must point to an .m3u8 playlist");
   }
   return resolved.toString();
-}
-
-export interface ExtractedHlsPlaylistUris {
-  readonly isMaster: boolean;
-  /** All safe resolved URIs referenced anywhere in the playlist (variants, media tracks, keys, maps, segments). */
-  readonly uris: string[];
-  /** Child playlist URIs (variants + media tracks) that should also be inspected recursively before yt-dlp runs. */
-  readonly childPlaylistUris: string[];
-}
-
-const HLS_TAG_WITH_URI =
-  /^#EXT-X-(?:MEDIA|I-FRAME-STREAM-INF|KEY|SESSION-KEY|MAP|SESSION-DATA):(.*)$/;
-
-/**
- * Inspect an HLS master or media playlist and extract every external URI (variants, media tracks,
- * `#EXT-X-KEY` encryption keys, `#EXT-X-MAP` init segments, and media segment URLs).
- * Fails closed on any `file://`, non-HTTPS, credentialed, private, loopback, or cloud-metadata URI
- * before `yt-dlp` / FFmpeg is allowed to fetch the playlist.
- */
-export function extractHlsPlaylistUris(
-  text: string,
-  playlistUrl: string,
-  options: { maxBytes?: number; maxLines?: number; allowLoopbackTest?: boolean } = {}
-): ExtractedHlsPlaylistUris {
-  const maxBytes = options.maxBytes ?? DEFAULT_MAX_MANIFEST_BYTES;
-  const maxLines = options.maxLines ?? DEFAULT_MAX_MANIFEST_LINES;
-  const allowLoopbackTest = Boolean(options.allowLoopbackTest);
-  const safeBaseUrl = resolveSafeHlsUrl(
-    playlistUrl.split("#")[0],
-    playlistUrl.split("#")[0],
-    false,
-    allowLoopbackTest
-  );
-
-  if (Buffer.byteLength(text, "utf8") > maxBytes) {
-    throw new Error("HLS manifest exceeds maximum byte budget");
-  }
-  const normalizedText = text.startsWith("\uFEFF") ? text.slice(1) : text;
-  if (!normalizedText.startsWith("#EXTM3U")) {
-    throw new Error("Invalid HLS manifest: missing #EXTM3U header");
-  }
-
-  const lines = normalizedText.split(/\r?\n/);
-  if (lines.length > maxLines) {
-    throw new Error("HLS manifest exceeds maximum line budget");
-  }
-
-  const uris = new Set<string>();
-  const childPlaylistUris = new Set<string>();
-  let isMaster = false;
-  let expectingVariantUri = false;
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line) continue;
-
-    if (line.startsWith("#EXT-X-STREAM-INF:")) {
-      isMaster = true;
-      expectingVariantUri = true;
-      continue;
-    }
-
-    const tagMatch = HLS_TAG_WITH_URI.exec(line);
-    if (tagMatch) {
-      const attrs = parseHlsAttributes(tagMatch[1]);
-      if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) {
-        isMaster = true;
-      }
-      if (attrs.URI !== undefined) {
-        // Explicit empty or unsafe URI attribute on KEY/MAP/MEDIA fails closed.
-        const resolved = resolveSafeHlsUrl(attrs.URI, safeBaseUrl, false, allowLoopbackTest);
-        uris.add(resolved);
-        if (line.startsWith("#EXT-X-MEDIA:") || line.startsWith("#EXT-X-I-FRAME-STREAM-INF:")) {
-          childPlaylistUris.add(resolved);
-        }
-      }
-      continue;
-    }
-
-    if (line.startsWith("#")) continue;
-
-    const resolved = resolveSafeHlsUrl(line, safeBaseUrl, false, allowLoopbackTest);
-    uris.add(resolved);
-    if (expectingVariantUri) {
-      childPlaylistUris.add(resolved);
-      expectingVariantUri = false;
-    }
-  }
-
-  return {
-    isMaster,
-    uris: [...uris],
-    childPlaylistUris: [...childPlaylistUris],
-  };
 }
 
 function parseMediaTrack(
@@ -348,7 +184,6 @@ function parseMediaTrack(
     name,
     language,
     uri,
-    channels: type === "AUDIO" ? parseHlsChannels(attrs.CHANNELS) : null,
     isDefault: attrs.DEFAULT === "YES",
     autoSelect: attrs.AUTOSELECT === "YES",
     forced: attrs.FORCED === "YES",

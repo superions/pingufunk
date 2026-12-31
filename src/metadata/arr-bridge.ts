@@ -72,9 +72,6 @@ export async function readArrSeriesSnapshotForMetadata(tvdbId: number): Promise<
         seriesId: row.sonarrId,
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
-        ...(ep.absoluteEpisodeNumber !== null
-          ? { absoluteEpisodeNumber: ep.absoluteEpisodeNumber }
-          : {}),
         title: ep.title,
         aired: ep.airDateUtc,
         ...(ep.airDate ? { airedDay: ep.airDate } : {}),

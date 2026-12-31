@@ -1,15 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { rmSync } from "node:fs";
-import {
-  escapeSqlLikeLiteral,
-  extractFoldedQueryVariants,
-  foldCatalogueSearchText,
-  type CatalogueEntry,
-  type CatalogueSearchQuery,
-} from "./types";
+import { extractSearchTokens, type CatalogueEntry, type CatalogueSearchQuery } from "./types";
 
 const SYNC_KEY = "filmliste";
-const FTS_SCHEMA_MARKER = "description";
 
 export interface SqliteSyncStateRow {
   lastFullSyncAt: string | null;
@@ -35,8 +28,7 @@ export const EMPTY_SYNC_STATE: SqliteSyncStateRow = {
 
 /**
  * Initialize or idempotently upgrade the local SQLite catalogue schema, including
- * video URL B-tree indexes and a 4-column pre-folded FTS5 index (`title`, `topic`,
- * `channel`, `description`) with full SQLite/PostgreSQL search parity.
+ * video URL B-tree indexes and diacritic-folding FTS5 tokenization.
  */
 export function initCatalogueSchema(db: DatabaseSync): void {
   db.exec(`
@@ -60,7 +52,6 @@ export function initCatalogueSchema(db: DatabaseSync): void {
       url_video_hd TEXT NOT NULL DEFAULT '',
       url_video_low TEXT NOT NULL DEFAULT '',
       url_subtitle TEXT NOT NULL DEFAULT '',
-      geo TEXT NOT NULL DEFAULT '',
       is_new INTEGER NOT NULL DEFAULT 0
     );
 
@@ -75,7 +66,8 @@ export function initCatalogueSchema(db: DatabaseSync): void {
       title,
       topic,
       channel,
-      description,
+      content='items',
+      content_rowid='rowid',
       tokenize='unicode61 remove_diacritics 2'
     );
 
@@ -93,65 +85,24 @@ export function initCatalogueSchema(db: DatabaseSync): void {
     );
   `);
 
-  // Upgrade existing SQLite catalogue files created before the `geo` column existed.
-  const itemCols = db.prepare("PRAGMA table_info(items)").all() as Array<{ name?: string }>;
-  if (itemCols.length > 0 && !itemCols.some((col) => col.name === "geo")) {
-    db.exec("ALTER TABLE items ADD COLUMN geo TEXT NOT NULL DEFAULT ''");
-  }
-
-  // Upgrade existing SQLite catalogue files created with legacy external-content FTS5
-  // (`content='items'` / missing `description` / `remove_diacritics 0`) to pre-folded FTS5.
+  // Upgrade existing SQLite catalogue files created with `remove_diacritics 0` so
+  // ASCII-stripped German umlaut queries match with SQLite/PostgreSQL parity.
   const ftsMeta = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items_fts'")
     .get() as { sql?: string } | undefined;
-  const needsUpgrade =
-    Boolean(ftsMeta?.sql) &&
-    (ftsMeta!.sql!.includes("content='items'") ||
-      !ftsMeta!.sql!.includes("remove_diacritics 2") ||
-      !ftsMeta!.sql!.includes(FTS_SCHEMA_MARKER));
-  if (needsUpgrade) {
+  if (ftsMeta?.sql && !ftsMeta.sql.includes("remove_diacritics 2")) {
     db.exec(`
       DROP TABLE items_fts;
       CREATE VIRTUAL TABLE items_fts USING fts5(
         title,
         topic,
         channel,
-        description,
+        content='items',
+        content_rowid='rowid',
         tokenize='unicode61 remove_diacritics 2'
       );
+      INSERT INTO items_fts(items_fts) VALUES('rebuild');
     `);
-    rebuildFoldedSqliteFts(db);
-  }
-}
-
-/** Populate the standalone 4-column FTS5 table from `items` using `foldCatalogueSearchText`. */
-export function rebuildFoldedSqliteFts(db: DatabaseSync): void {
-  const selectStmt = db.prepare("SELECT rowid, title, topic, channel, description FROM items");
-  const insertFtsStmt = db.prepare(
-    "INSERT INTO items_fts(rowid, title, topic, channel, description) VALUES (?, ?, ?, ?, ?)"
-  );
-  db.exec("BEGIN");
-  try {
-    db.exec("DELETE FROM items_fts");
-    for (const row of selectStmt.iterate() as Iterable<{
-      rowid: number;
-      title: string;
-      topic: string;
-      channel: string;
-      description: string;
-    }>) {
-      insertFtsStmt.run(
-        row.rowid,
-        foldCatalogueSearchText(row.title),
-        foldCatalogueSearchText(row.topic),
-        foldCatalogueSearchText(row.channel),
-        foldCatalogueSearchText(row.description)
-      );
-    }
-    db.exec("COMMIT");
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
   }
 }
 
@@ -235,7 +186,6 @@ export function toSqliteItemParams(
   string,
   string,
   string,
-  string,
   number,
 ] {
   return [
@@ -253,7 +203,6 @@ export function toSqliteItemParams(
     entry.urlVideoHd,
     entry.urlVideoLow,
     entry.urlSubtitle,
-    entry.geo ?? "",
     entry.isNew ? 1 : 0,
   ];
 }
@@ -274,88 +223,31 @@ export function mapSqliteRow(row: Record<string, unknown>): CatalogueEntry {
     urlVideoHd: String(row.url_video_hd ?? ""),
     urlVideoLow: String(row.url_video_low ?? ""),
     urlSubtitle: String(row.url_subtitle ?? ""),
-    geo: String(row.geo ?? ""),
     isNew: Boolean(row.is_new),
   };
 }
 
-function formatFtsVariantForField(variant: readonly string[], field?: string): string {
-  const terms = variant.map((token) => {
-    const quoted = `"${token.replaceAll('"', '""')}"*`;
-    return field ? `${field}:${quoted}` : quoted;
-  });
-  return `(${terms.join(" AND ")})`;
-}
-
-/**
- * Build a column-accurate FTS5 MATCH expression over the pre-folded `(title, topic, channel, description)`
- * table. Clauses targeting `["description"]` match strictly the `description` column and are never
- * pushed into `title`/`topic`/`channel`.
- */
 export function buildFtsMatchExpression(queries: CatalogueSearchQuery["queries"]): string | null {
-  const clauseGroups: string[] = [];
+  const tokenGroups: string[] = [];
   for (const clause of queries) {
     const raw = clause.query.trim();
     if (!raw) continue;
-    const variants = extractFoldedQueryVariants(raw);
-    if (variants.length === 0) continue;
-    const requestedFields = clause.fields.length > 0 ? clause.fields : ["topic", "title"];
-    const validFields = [
-      ...new Set(
-        requestedFields.filter((f) => ["title", "topic", "channel", "description"].includes(f))
-      ),
-    ];
-    if (validFields.length === 0) continue;
-
-    const perField = validFields.map((field) => {
-      const variantExprs = variants.map((variant) => formatFtsVariantForField(variant, field));
-      return variantExprs.length === 1 ? variantExprs[0] : `(${variantExprs.join(" OR ")})`;
-    });
-    clauseGroups.push(perField.length === 1 ? perField[0] : `(${perField.join(" OR ")})`);
-  }
-  return clauseGroups.length > 0 ? clauseGroups.join(" AND ") : null;
-}
-
-/**
- * Build a relevance-ranking `CASE` expression (0 = exact title/topic match, 1 = boundary prefix match,
- * 2 = other FTS match) so short titles (`"M"`, `"24"`) are never truncated behind newer prefix hits.
- */
-export function buildSqliteRelevanceOrder(
-  queries: CatalogueSearchQuery["queries"]
-): { sql: string; params: string[] } | null {
-  for (const clause of queries) {
-    const raw = clause.query.trim();
-    if (!raw) continue;
-    const fields = clause.fields.length > 0 ? clause.fields : ["topic", "title"];
-    const cols: string[] = [];
-    if (fields.includes("title")) cols.push("i.title");
-    if (fields.includes("topic")) cols.push("i.topic");
-    if (cols.length === 0) continue;
-
-    const lowerNeedle = raw.toLocaleLowerCase("de-DE");
-    const escaped = escapeSqlLikeLiteral(lowerNeedle);
-    const exactConds: string[] = [];
-    const exactParams: string[] = [];
-    const prefixConds: string[] = [];
-    const prefixParams: string[] = [];
-
-    for (const col of cols) {
-      exactConds.push(`LOWER(${col}) = ?`);
-      exactParams.push(lowerNeedle);
-      prefixConds.push(
-        `LOWER(${col}) LIKE ? ESCAPE '\\'`,
-        `LOWER(${col}) LIKE ? ESCAPE '\\'`,
-        `LOWER(${col}) LIKE ? ESCAPE '\\'`
+    const tokens = extractSearchTokens(raw);
+    if (tokens.length === 0) continue;
+    const fields = clause.fields.filter((f) => ["title", "topic", "channel"].includes(f));
+    const quoted = tokens.map((token) => `"${token.replaceAll('"', '""')}"*`);
+    if (fields.length === 1) {
+      tokenGroups.push(`(${quoted.map((q) => `${fields[0]}:${q}`).join(" AND ")})`);
+    } else if (fields.length > 1 && fields.length < 3) {
+      const perField = fields.map(
+        (field) => `(${quoted.map((q) => `${field}:${q}`).join(" AND ")})`
       );
-      prefixParams.push(`${escaped} %`, `${escaped}-%`, `${escaped}:%`);
+      tokenGroups.push(`(${perField.join(" OR ")})`);
+    } else {
+      tokenGroups.push(`(${quoted.join(" AND ")})`);
     }
-
-    return {
-      sql: `CASE WHEN ${exactConds.join(" OR ")} THEN 0 WHEN ${prefixConds.join(" OR ")} THEN 1 ELSE 2 END`,
-      params: [...exactParams, ...prefixParams],
-    };
   }
-  return null;
+  return tokenGroups.length > 0 ? tokenGroups.join(" AND ") : null;
 }
 
 export function buildSqliteFilterConditions(

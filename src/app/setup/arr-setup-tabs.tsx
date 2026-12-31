@@ -1,7 +1,8 @@
 "use client";
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CopyButton } from "@/components/shared/copy-button";
+import { Button } from "@/components/ui/button";
+import { Copy } from "lucide-react";
 import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
 
 interface ArrTabConfig {
@@ -43,7 +44,7 @@ const ARR_TABS: ArrTabConfig[] = [
     categoryLabel: "Default Category:",
     categoryValue: "sonarr",
     footnote:
-      "Prowlarr synchronisiert den Indexer automatisch zu deinen anderen *arr Apps. Den Download-Client synchronisiert Prowlarr nicht. Richte Pingufunk dafür zusätzlich direkt in Sonarr und Radarr ein.",
+      "Prowlarr synchronisiert den Indexer automatisch zu deinen anderen *arr Apps. Den Download-Client synchronisiert Prowlarr nicht. Richte Pingufunk dafür zusätzlich direkt in Sonarr und Radarr ein. Der Download-Client hier ist nur für manuelle Downloads aus Prowlarr gedacht.",
   },
 ];
 
@@ -52,11 +53,13 @@ export function ArrSetupTabs({
   hostname,
   port,
   pingufunkApiKeyStatus = "missing",
+  onCopy,
 }: {
   baseUrl: string;
   hostname: string;
   port: string;
   pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
+  onCopy: (text: string) => void;
 }) {
   const newznabUrl = `${baseUrl}/api/newznab`;
   const apiKeyDisplay =
@@ -65,7 +68,6 @@ export function ArrSetupTabs({
       : pingufunkApiKeyStatus === "invalid"
         ? "PINGUFUNK_API_KEY fehlkonfiguriert (Server-Umgebung prüfen)"
         : "pingufunk";
-  const apiKeyCopyValue = pingufunkApiKeyStatus === "missing" ? "pingufunk" : "PINGUFUNK_API_KEY";
 
   return (
     <Tabs defaultValue="sonarr">
@@ -80,123 +82,78 @@ export function ArrSetupTabs({
       {ARR_TABS.map((tab) => (
         <TabsContent key={tab.id} value={tab.id} className="space-y-4 mt-4">
           <div className="space-y-3">
-            <h3 className="font-semibold text-xs text-muted-foreground uppercase tracking-wide">
+            <h3 className="font-semibold text-sm text-muted-foreground uppercase tracking-wide">
               Indexer
             </h3>
-            <p className="text-sm font-medium">{tab.indexerNav}</p>
-            <p className="text-sm font-medium">{tab.indexerChoice}</p>
-            <p className="text-sm font-medium">3. Trage folgende Werte ein:</p>
+            <p className="font-medium">{tab.indexerNav}</p>
+            <p className="font-medium">{tab.indexerChoice}</p>
+            <p className="font-medium">3. Trage folgende Werte ein:</p>
 
-            <div className="bg-muted p-3 rounded-lg space-y-2 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span>Name:</span>
-                <code className="bg-background px-2 py-1 rounded">Pingufunk</code>
+            <div className="bg-muted p-3 rounded-lg space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Name:</span>
+                <code className="bg-background px-2 py-1 rounded text-sm">Pingufunk</code>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>URL:</span>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <code className="bg-background px-2 py-1 rounded truncate">{newznabUrl}</code>
-                  <CopyButton value={newznabUrl} label="URL kopieren" size="icon" variant="ghost" />
+              <div className="flex items-center justify-between">
+                <span className="text-sm">URL:</span>
+                <div className="flex items-center gap-2">
+                  <code className="bg-background px-2 py-1 rounded text-sm">{newznabUrl}</code>
+                  <Button variant="ghost" size="sm" onClick={() => onCopy(newznabUrl)}>
+                    <Copy className="w-4 h-4" />
+                  </Button>
                 </div>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span>API Key:</span>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <code className="bg-background px-2 py-1 rounded truncate">{apiKeyDisplay}</code>
-                  <CopyButton
-                    value={apiKeyCopyValue}
-                    label="API-Key-Hinweis kopieren"
-                    size="icon"
-                    variant="ghost"
-                  />
-                </div>
+                <span className="text-sm">API Key:</span>
+                <code className="bg-background px-2 py-1 rounded text-sm">{apiKeyDisplay}</code>
               </div>
             </div>
 
-            <p className="text-sm font-medium">
-              4. Klicke &quot;Test&quot; und dann &quot;Save&quot;
-            </p>
+            <p className="font-medium">4. Klicke &quot;Test&quot; und dann &quot;Save&quot;</p>
 
             <hr className="my-4" />
 
-            <h3 className="font-semibold text-xs text-muted-foreground uppercase tracking-wide">
+            <h3 className="font-semibold text-sm text-muted-foreground uppercase tracking-wide">
               Download Client
             </h3>
-            <p className="text-sm font-medium">{tab.clientNav}</p>
-            <p className="text-sm font-medium">
-              2. Klicke auf &quot;+&quot; und wähle &quot;SABnzbd&quot;
-            </p>
-            <p className="text-sm font-medium">3. Trage folgende Werte ein:</p>
+            <p className="font-medium">{tab.clientNav}</p>
+            <p className="font-medium">2. Klicke auf &quot;+&quot; und wähle &quot;SABnzbd&quot;</p>
+            <p className="font-medium">3. Trage folgende Werte ein:</p>
 
-            <div className="bg-muted p-3 rounded-lg space-y-2 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span>Name:</span>
-                <code className="bg-background px-2 py-1 rounded">Pingufunk</code>
+            <div className="bg-muted p-3 rounded-lg space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Name:</span>
+                <code className="bg-background px-2 py-1 rounded text-sm">Pingufunk</code>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>Host:</span>
-                <div className="flex items-center gap-1.5">
-                  <code className="bg-background px-2 py-1 rounded">{hostname}</code>
-                  <CopyButton value={hostname} label="Host kopieren" size="icon" variant="ghost" />
+              <div className="flex items-center justify-between flex-wrap gap-1">
+                <span className="text-sm">Host:</span>
+                <div className="flex items-center gap-2">
+                  <code className="bg-background px-2 py-1 rounded text-sm">{hostname}</code>
+                  <Button variant="ghost" size="sm" onClick={() => onCopy(hostname)}>
+                    <Copy className="w-4 h-4" />
+                  </Button>
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>Port:</span>
-                <div className="flex items-center gap-1.5">
-                  <code className="bg-background px-2 py-1 rounded tabular-nums">{port}</code>
-                  <CopyButton value={port} label="Port kopieren" size="icon" variant="ghost" />
-                </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm">Port:</span>
+                <code className="bg-background px-2 py-1 rounded text-sm">{port}</code>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span>API Key:</span>
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <code className="bg-background px-2 py-1 rounded truncate">{apiKeyDisplay}</code>
-                  <CopyButton
-                    value={apiKeyCopyValue}
-                    label="API-Key-Hinweis kopieren"
-                    size="icon"
-                    variant="ghost"
-                  />
-                </div>
+                <span className="text-sm">API Key:</span>
+                <code className="bg-background px-2 py-1 rounded text-sm">{apiKeyDisplay}</code>
               </div>
-              <div className="flex items-center justify-between gap-2">
-                <span>{tab.categoryLabel}</span>
-                <div className="flex items-center gap-1.5">
-                  <code className="bg-background px-2 py-1 rounded">{tab.categoryValue}</code>
-                  <CopyButton
-                    value={tab.categoryValue}
-                    label="Kategorie kopieren"
-                    size="icon"
-                    variant="ghost"
-                  />
-                </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm">{tab.categoryLabel}</span>
+                <code className="bg-background px-2 py-1 rounded text-sm">{tab.categoryValue}</code>
               </div>
             </div>
-
-            <div className="rounded-md border bg-muted/40 p-3 text-xs text-muted-foreground space-y-1.5">
-              <p>
-                <strong>Docker / Port:</strong> Im Container lauscht Pingufunk standardmäßig auf
-                Port <code>6767</code> (Host z. B. Containername <code>pingufunk</code> statt{" "}
-                <code>localhost</code>; lokale Entwicklung nutzt Port <code>3000</code>).
-              </p>
-              <p>
-                <strong>Reverse-Proxy:</strong> Hinter einem Reverse-Proxy{" "}
-                <code>PINGUFUNK_PUBLIC_URL</code> setzen (optional inkl. Unterpfad) und bei
-                Forward-Auth zusätzlich <code>PINGUFUNK_FORWARD_AUTH_SECRET_FILE</code>{" "}
-                konfigurieren.
-              </p>
-              <p>
-                <strong>Optionaler Rückkanal (Arr-Bestand):</strong> Unter{" "}
-                <em>Einstellungen → Matching</em> lassen sich Sonarr und Radarr lesend anbinden, um
-                fehlende Episoden/Filme, Ablauf-Radar und Cutoff-Upgrades direkt in <em>Bestand</em>{" "}
-                anzuzeigen.
-              </p>
-            </div>
-
-            <p className="text-sm font-medium">
-              4. Klicke &quot;Test&quot; und dann &quot;Save&quot;
+            <p className="text-xs text-muted-foreground">
+              Docker: Verwende den Container-Namen (z.B.{" "}
+              <code className="bg-muted px-1 rounded">pingufunk</code>) statt localhost.
             </p>
-            {tab.footnote && <p className="text-xs text-muted-foreground">{tab.footnote}</p>}
+
+            <p className="font-medium">4. Klicke &quot;Test&quot; und dann &quot;Save&quot;</p>
+            {tab.footnote && <p className="text-sm text-muted-foreground">{tab.footnote}</p>}
           </div>
         </TabsContent>
       ))}

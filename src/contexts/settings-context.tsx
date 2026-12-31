@@ -13,7 +13,6 @@ import { usePathname } from "next/navigation";
 import { ApiClientError, apiFetch, apiFetchResponse } from "@/lib/api-client";
 import { confirmedSettings } from "@/lib/settings-confirmation";
 import {
-  DEFAULT_PRODUCT_SETTINGS,
   invalidSettingKeys,
   isWritableSettingKey,
   type WritableSettingKey,
@@ -33,12 +32,9 @@ interface SettingsContextType {
   arrCredentials: Record<"sonarr" | "radarr", "present" | "missing" | "invalid" | "unknown">;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
-  forwardAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
-  secretStatuses: Partial<Record<string, PingufunkApiKeyStatus>>;
   updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
-  resetSetting: (key: WritableSettingKey) => Promise<void>;
   refreshSettings: () => Promise<void>;
 }
 
@@ -57,11 +53,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [pingufunkApiKeyStatus, setPingufunkApiKeyStatus] =
     useState<PingufunkApiKeyStatus>("unknown");
   const [uiAuthStatus, setUiAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
-  const [forwardAuthStatus, setForwardAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const [webhookStatus, setWebhookStatus] = useState<PingufunkApiKeyStatus>("unknown");
-  const [secretStatuses, setSecretStatuses] = useState<
-    Partial<Record<string, PingufunkApiKeyStatus>>
-  >({});
   const responseOrder = useRef(new SettingsResponseOrder());
   const hasFetchedForSession = useRef(false);
 
@@ -93,15 +85,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setPingufunkApiKeyStatus(parseSecretStatus(headers.get("X-Pingufunk-Api-Key-Status")));
         setUiAuthStatus(parseSecretStatus(headers.get("X-Pingufunk-Ui-Auth-Status")));
         setWebhookStatus(parseSecretStatus(headers.get("X-Pingufunk-Webhook-Status")));
-        const parsedSecrets: Partial<Record<string, PingufunkApiKeyStatus>> = {};
-        for (const pair of (headers.get("X-Pingufunk-Secret-Statuses") ?? "").split(",")) {
-          const [name, statusRaw] = pair.split("=");
-          if (!name) continue;
-          const status = parseSecretStatus(statusRaw ?? null);
-          if (status !== "unknown") parsedSecrets[name] = status;
-        }
-        setSecretStatuses(parsedSecrets);
-        setForwardAuthStatus(parsedSecrets.PINGUFUNK_FORWARD_AUTH_SECRET ?? "unknown");
       }
     } catch (err) {
       if (responseOrder.current.isCurrent(epoch))
@@ -167,36 +150,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [updateSettings]
   );
 
-  const resetSetting = useCallback((key: WritableSettingKey): Promise<void> => {
-    // Serialize DELETE resets through the same response-order queue as POST updates.
-    return responseOrder.current.enqueueWrite(async () => {
-      setIsLoading(false);
-      try {
-        try {
-          await apiFetch(`/api/settings?key=${encodeURIComponent(key)}`, {
-            method: "DELETE",
-          });
-        } catch (err) {
-          const detail =
-            err instanceof ApiClientError && err.message.trim().length > 0
-              ? `: ${err.message.trim()}`
-              : "";
-          throw new Error(
-            `Zurücksetzen nicht bestätigt${detail}; Einstellungen neu laden, bevor du erneut speicherst`
-          );
-        }
-        setError(null);
-        setSettings((prev) => (prev ? { ...prev, [key]: DEFAULT_PRODUCT_SETTINGS[key] } : null));
-        setStoredInvalidKeys((previous) => previous.filter((item) => item !== key));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Unknown error");
-        throw err;
-      } finally {
-        setIsLoading(false);
-      }
-    });
-  }, []);
-
   return (
     <SettingsContext.Provider
       value={{
@@ -206,15 +159,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         arrCredentials,
         pingufunkApiKeyStatus,
         uiAuthStatus,
-        forwardAuthStatus,
         webhookStatus,
-        secretStatuses,
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),
         ],
         updateSetting,
         updateSettings,
-        resetSetting,
         refreshSettings: fetchSettings,
       }}
     >
@@ -229,9 +179,4 @@ export function useSettings() {
     throw new Error("useSettings must be used within a SettingsProvider");
   }
   return context;
-}
-
-/** Optional settings reader for layout/dashboard widgets that may render outside SettingsProvider in tests. */
-export function useOptionalSettings() {
-  return useContext(SettingsContext) ?? null;
 }

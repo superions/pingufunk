@@ -337,32 +337,20 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(await gzBombResp.json()).toMatchObject({ status: false, error: expect.any(String) });
 
       // --- A5.8: SSRF-safe zero-network mode=addurl (form-urlencoded + GET) ---
-      const { clearReleaseSigningKeyCache, getReleaseSigningKey } =
-        await import("@/lib/release-signing-key");
-      clearReleaseSigningKeyCache();
-      const signingKey = await getReleaseSigningKey();
-      const persistedKeyRow = await prisma.config.findUnique({
-        where: { key: "internal.tokenSigningKey.v1" },
-      });
-      expect(persistedKeyRow?.value).toMatch(/^[a-f0-9]{64}$/);
-
       const fetchSpy = vi.spyOn(globalThis, "fetch");
-      const ownGetPath = createFakeNzbDownloadUrl(
-        {
-          title: "Force.Item.1080p.WEB.h264-ZDF",
+      const ownGetPath = createFakeNzbDownloadUrl({
+        title: "Force.Item.1080p.WEB.h264-ZDF",
+        url: "https://example.invalid/video-force.mp4",
+        mediaExpectations: createJobSpec({
           url: "https://example.invalid/video-force.mp4",
-          mediaExpectations: createJobSpec({
-            url: "https://example.invalid/video-force.mp4",
-            audioLanguage: "deu",
-          }),
-        },
-        signingKey
-      );
+          audioLanguage: "deu",
+        }),
+      });
       const addUrlForm = new URLSearchParams({
         mode: "addurl",
         name: `http://localhost${ownGetPath}`,
         cat: "custom_active",
-        priority: "1", // High (Force bypasses global pause per R3.4 and is verified in its own test)
+        priority: "2", // Force
       }).toString();
       const addUrlOk = await sabPost(
         new NextRequest("http://localhost/api", {
@@ -372,7 +360,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         })
       );
       expect(addUrlOk.status).toBe(200);
-      const highId = (await addUrlOk.json()).nzo_ids[0] as string;
+      const forceId = (await addUrlOk.json()).nzo_ids[0] as string;
       expect(fetchSpy).not.toHaveBeenCalled();
 
       // SSRF attacks against addurl must ALL be rejected with 0 outbound fetch calls
@@ -394,7 +382,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(fetchSpy).not.toHaveBeenCalled();
       fetchSpy.mockRestore();
 
-      // --- A5.7: Queue ordering (High > Normal > Low), per-job pause/resume/priority/change_cat ---
+      // --- A5.7: Queue ordering (Force > Normal > Low), per-job pause/resume/priority/change_cat ---
       const queueResp1 = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
       expect(queueResp1.status).toBe(200);
       const queue1 = (await queueResp1.json()).queue;
@@ -403,7 +391,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(Number(queue1.diskspacetotal1)).toBeGreaterThan(0);
       expect(Number(queue1.diskspace1)).toBeGreaterThanOrEqual(0);
       expect(queue1.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
-        highId,
+        forceId,
         normalId,
         lowId,
       ]);
@@ -435,10 +423,9 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
 
       const queueResp2 = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
       const queue2 = (await queueResp2.json()).queue;
-      // Both lowId and highId now have High priority (1); lowId was enqueued earlier so FIFO puts lowId first.
       expect(queue2.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
+        forceId,
         lowId,
-        highId,
         normalId,
       ]);
       expect(queue2.slots.find((s: { nzo_id: string }) => s.nzo_id === normalId)?.status).toBe(
@@ -491,25 +478,15 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         expect(Number(st.diskspacetotal2)).toBeGreaterThan(0);
       }
 
-      // --- F4.1 + R3.4: SABnzbd mode=config&name=set_speedlimit incl. percentages + maintenance/validation ---
-      const zeroPercentSpeed = await sabGet(
-        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=0%25")
+      // --- F4.1: SABnzbd mode=config&name=set_speedlimit + honest queue/fullstatus + maintenance/validation ---
+      const badSpeed = await sabGet(
+        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=50%25")
       );
-      expect(zeroPercentSpeed.status).toBe(400);
+      expect(badSpeed.status).toBe(400);
       const negSpeed = await sabGet(
         new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=-500")
       );
       expect(negSpeed.status).toBe(400);
-
-      const halfSpeed = await sabGet(
-        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=50%25")
-      );
-      expect(halfSpeed.status).toBe(200);
-      expect(await halfSpeed.json()).toEqual({
-        status: true,
-        speedlimit: "5120",
-        speedlimit_abs: String(5120 * 1024),
-      });
 
       const setSpeedGet = await sabGet(
         new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=2M")
@@ -582,35 +559,9 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       );
       expect(headerAllowed.status).toBe(200);
 
-      // Token signed before PINGUFUNK_API_KEY was set fails closed (key changed).
-      const staleFormAuthResp = await sabPost(
-        new NextRequest("http://localhost/api", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            mode: "addurl",
-            name: `http://localhost${ownGetPath}`,
-            cat: "sonarr",
-            apikey: secret,
-          }).toString(),
-        })
-      );
-      expect(staleFormAuthResp.status).toBe(400);
-
-      const authedGetPath = createFakeNzbDownloadUrl(
-        {
-          title: "Authed.Item.1080p.WEB.h264-ZDF",
-          url: "https://example.invalid/video-authed.mp4",
-          mediaExpectations: createJobSpec({
-            url: "https://example.invalid/video-authed.mp4",
-            audioLanguage: "deu",
-          }),
-        },
-        await getReleaseSigningKey()
-      );
       const formAuthBody = new URLSearchParams({
         mode: "addurl",
-        name: `http://localhost${authedGetPath}`,
+        name: `http://localhost${ownGetPath}`,
         cat: "sonarr",
         apikey: secret,
       }).toString();
@@ -635,7 +586,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       // Bulk delete those synthetic queued items via comma-separated list
       const bulkDel = await sabGet(
         new NextRequest(
-          `http://localhost/api?mode=queue&name=delete&value=${[highId, normalId, lowId, formAuthId].join(",")}`
+          `http://localhost/api?mode=queue&name=delete&value=${[forceId, normalId, lowId, formAuthId].join(",")}`
         )
       );
       expect(bulkDel.status).toBe(200);
@@ -881,22 +832,15 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       const secret = "r11-super-secret-token-9911";
       process.env.PINGUFUNK_API_KEY = secret;
       process.env.PINGUFUNK_PUBLIC_URL = "https://media.example.invalid/pingufunk";
-      const { clearReleaseSigningKeyCache, getReleaseSigningKey } =
-        await import("@/lib/release-signing-key");
-      clearReleaseSigningKeyCache();
-      const apiDerivedSigningKey = await getReleaseSigningKey();
       const fetchSpy = vi.spyOn(globalThis, "fetch");
-      const ownGetPath = createFakeNzbDownloadUrl(
-        {
-          title: "Subpath.Release.S01E01.1080p.WEB.h264-ARD",
+      const ownGetPath = createFakeNzbDownloadUrl({
+        title: "Subpath.Release.S01E01.1080p.WEB.h264-ARD",
+        url: "https://example.invalid/subpath.mp4",
+        mediaExpectations: createJobSpec({
           url: "https://example.invalid/subpath.mp4",
-          mediaExpectations: createJobSpec({
-            url: "https://example.invalid/subpath.mp4",
-            audioLanguage: "deu",
-          }),
-        },
-        apiDerivedSigningKey
-      );
+          audioLanguage: "deu",
+        }),
+      });
       const subpathEnclosureUrl = `https://media.example.invalid/pingufunk${ownGetPath}&apikey=${encodeURIComponent(secret)}`;
       const addUrlSubpathResp = await sabPost(
         // Use the SAME origin as PINGUFUNK_PUBLIC_URL to verify root-path "/" does not shadow "/pingufunk/"
@@ -1304,294 +1248,6 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
 
       fetchSpy.mockRestore();
       await resetCatalogueStore();
-    }, 30_000);
-
-    it(`enforces R3.4 SAB parity: sizeBytes->totalSize, cat=*, duplicate guard, mode=switch, Force during pause, active-job pause, paused diagnostics & /api/system on ${provider}`, async () => {
-      const { prisma } = await setupRuntime(provider);
-      vi.stubEnv("DOWNLOAD_FOLDER_PATH_MAPPING", "/remote/arr-downloads");
-      const { GET: sabGet, POST: sabPost } = await import("@/protocol/sab-api");
-      const { GET: uiDownloadsGet, POST: uiDownloadsPost } =
-        await import("@/app/api/downloads/route");
-      const { GET: diagGet } = await import("@/app/api/downloads/[id]/diagnostics/route");
-      const { GET: systemGet } = await import("@/app/api/system/route");
-      const { clearQueueAutoResume } = await import("@/server/download-worker-state");
-
-      try {
-        // Pause global queue while verifying queue persistence, filtering, dedupe & reorder.
-        expect((await sabGet(new NextRequest("http://localhost/api?mode=pause"))).status).toBe(200);
-
-        // 1. get_config respects DOWNLOAD_FOLDER_PATH_MAPPING, sets category dir, and preserves history_retention="-1".
-        const cfgJson = (await (
-          await sabGet(new NextRequest("http://localhost/api?mode=get_config"))
-        ).json()) as {
-          config: {
-            misc: { complete_dir: string; history_retention: string };
-            categories: Array<{ name: string; dir: string }>;
-          };
-        };
-        expect(cfgJson.config.misc.complete_dir).toBe("/remote/arr-downloads");
-        expect(cfgJson.config.misc.history_retention).toBe("-1");
-        expect(cfgJson.config.categories.find((c) => c.name === "sonarr")?.dir).toBe("sonarr");
-        expect(cfgJson.config.categories.find((c) => c.name === "radarr")?.dir).toBe("radarr");
-
-        // 2. sizeBytes flows from addfile + UI enqueue into Download.totalSize and queue mb/mbleft,
-        //    and duplicate addfile returns the existing job ID without creating a 2nd DB row.
-        const sizedNzbSonarr = generateFakeNzb({
-          title: "Tatort.S2026E01.1080p.WEB.h264-ARD",
-          url: "https://example.invalid/tatort-1.mp4",
-          sizeBytes: 1_572_864_000, // 1500.0 MB
-        });
-        const sizedNzbRadarr = generateFakeNzb({
-          title: "Alpenfilm.2026.1080p.WEB.h264-ARTE",
-          url: "https://example.invalid/alpenfilm.mp4",
-          sizeBytes: 2_097_152_000, // 2000.0 MB
-        });
-
-        const add1 = await sabPost(
-          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
-            method: "POST",
-            body: sizedNzbSonarr,
-          })
-        );
-        expect(add1.status).toBe(200);
-        const sonarrJobId = (await add1.json()).nzo_ids[0] as string;
-
-        // Duplicate addfile for identical active release reuses sonarrJobId (0 extra rows).
-        const dupAdd = await sabPost(
-          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
-            method: "POST",
-            body: sizedNzbSonarr,
-          })
-        );
-        expect(dupAdd.status).toBe(200);
-        expect((await dupAdd.json()).nzo_ids).toEqual([sonarrJobId]);
-        expect(await prisma.download.count()).toBe(1);
-
-        // UI enqueue persists totalSize too.
-        const uiAdd = await uiDownloadsPost(
-          new NextRequest("http://localhost/api/downloads", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "enqueue", category: "radarr", nzb: sizedNzbRadarr }),
-          })
-        );
-        expect(uiAdd.status).toBe(200);
-        const radarrJobId = (await uiAdd.json()).nzo_ids[0] as string;
-
-        const storedSonarr = await prisma.download.findUnique({ where: { id: sonarrJobId } });
-        const storedRadarr = await prisma.download.findUnique({ where: { id: radarrJobId } });
-        expect(storedSonarr?.totalSize).toBe(BigInt(1_572_864_000));
-        expect(storedRadarr?.totalSize).toBe(BigInt(2_097_152_000));
-
-        // 3. cat=* returns BOTH sonarr + radarr; empty filter params do not throw HTTP 400.
-        const starQueue = await sabGet(
-          new NextRequest("http://localhost/api?mode=queue&cat=*&status=&nzo_ids=")
-        );
-        expect(starQueue.status).toBe(200);
-        const starJson = (await starQueue.json()).queue;
-        expect(starJson.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
-          sonarrJobId,
-          radarrJobId,
-        ]);
-        expect(starJson.slots[0].mb).toBe("1500.0");
-        expect(starJson.slots[0].mbleft).toBe("1500.0");
-
-        // 4. mode=switch reorders equal-priority queue items deterministically via queueOrder.
-        const switchResp = await sabPost(
-          new NextRequest("http://localhost/api", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({
-              mode: "switch",
-              value: radarrJobId,
-              value2: "0",
-            }).toString(),
-          })
-        );
-        expect(switchResp.status).toBe(200);
-        const afterSwitch = (
-          await (await sabGet(new NextRequest("http://localhost/api?mode=queue"))).json()
-        ).queue;
-        expect(afterSwitch.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
-          radarrJobId,
-          sonarrJobId,
-        ]);
-
-        // 5. UI /api/downloads GET exposes lanes & speedlimit, and POST reorder + speedlimit work end-to-end.
-        expect(
-          (
-            await uiDownloadsPost(
-              new NextRequest("http://localhost/api/downloads", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "speedlimit", value: "2M" }),
-              })
-            )
-          ).status
-        ).toBe(200);
-        const uiSnap = await (
-          await uiDownloadsGet(new NextRequest("http://localhost/api/downloads"))
-        ).json();
-        expect(uiSnap.speedlimit).toBe("2048");
-        expect(uiSnap.lanes).toEqual({
-          mp4: { active: 0, limit: 4 },
-          hls: { active: 0, limit: 1 },
-          youtube: { active: 0, limit: 1 },
-        });
-        expect(
-          (
-            await uiDownloadsPost(
-              new NextRequest("http://localhost/api/downloads", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ action: "speedlimit", value: "0" }),
-              })
-            )
-          ).status
-        ).toBe(200);
-
-        // 6. Pause a queued job -> /api/downloads/[id]/diagnostics returns HTTP 200 (not 500)
-        //    and /api/system includes paused jobs in downloads.inQueue.
-        expect(
-          (
-            await sabGet(
-              new NextRequest(`http://localhost/api?mode=queue&name=pause&value=${sonarrJobId}`)
-            )
-          ).status
-        ).toBe(200);
-        const diagRes = await diagGet(
-          new NextRequest(`http://localhost/api/downloads/${sonarrJobId}/diagnostics`),
-          { params: Promise.resolve({ id: sonarrJobId }) }
-        );
-        expect(diagRes.status).toBe(200);
-        expect(await diagRes.json()).toMatchObject({ version: 1, job: "paused" });
-
-        const sysRes = await systemGet(new NextRequest("http://localhost/api/system"));
-        expect(sysRes.status).toBe(200);
-        expect((await sysRes.json()).downloads.inQueue).toBe(2);
-
-        // Clean those synthetic non-downloadable queue rows before testing real live worker flows.
-        expect(
-          (
-            await sabGet(
-              new NextRequest(
-                `http://localhost/api?mode=queue&name=delete&value=${sonarrJobId},${radarrJobId}`
-              )
-            )
-          ).status
-        ).toBe(200);
-
-        // 7. Live worker verification:
-        //    (a) Force priority wakes supervisor and completes a real download EVEN WHILE globally paused,
-        //    (b) duplicate addfile against the freshly completed history item returns the same ID,
-        //    (c) per-job pause on an actively streaming job aborts transfer cleanly into "paused".
-        const validMp4Bytes = Buffer.concat([
-          Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]),
-          Buffer.alloc(16_384, 0x11),
-        ]);
-        let stalledStreamRelease!: () => void;
-        let stalledHitResolve!: () => void;
-        const stalledHit = new Promise<void>((resolve) => {
-          stalledHitResolve = resolve;
-        });
-        httpServer = createServer((req, res) => {
-          if (req.url === "/force-fast.mp4") {
-            res.writeHead(200, {
-              "Content-Type": "video/mp4",
-              "Content-Length": String(validMp4Bytes.length),
-            });
-            res.end(validMp4Bytes);
-            return;
-          }
-          if (req.url === "/pause-slow.mp4") {
-            res.writeHead(200, {
-              "Content-Type": "video/mp4",
-              "Content-Length": String(10 * 1024 * 1024),
-            });
-            res.write(Buffer.alloc(32_768, 0x22));
-            stalledHitResolve();
-            const hold = setTimeout(() => res.end(), 20_000);
-            stalledStreamRelease = () => {
-              clearTimeout(hold);
-              res.destroy();
-            };
-            req.on("close", () => clearTimeout(hold));
-            return;
-          }
-          res.writeHead(404);
-          res.end();
-        });
-        await new Promise<void>((resolve) => httpServer!.listen(0, "127.0.0.1", resolve));
-        const port = (httpServer.address() as { port: number }).port;
-
-        // (a) Global queue is STILL paused -> enqueue normal job, then promote to Force (priority=2).
-        const forceNzb = generateFakeNzb({
-          title: "Force.Bypass.S01E01.720p.WEB.h264-ARD",
-          url: `http://127.0.0.1:${port}/force-fast.mp4`,
-          sizeBytes: validMp4Bytes.length,
-        });
-        const forceAdd = await sabPost(
-          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
-            method: "POST",
-            body: forceNzb,
-          })
-        );
-        const forceJobId = (await forceAdd.json()).nzo_ids[0] as string;
-        expect(
-          (
-            await sabGet(
-              new NextRequest(
-                `http://localhost/api?mode=queue&name=priority&value=${forceJobId}&value2=2`
-              )
-            )
-          ).status
-        ).toBe(200);
-
-        const deadlineForce = Date.now() + 10_000;
-        let forceStatus = "queued";
-        while (Date.now() < deadlineForce) {
-          const row = await prisma.download.findUnique({ where: { id: forceJobId } });
-          forceStatus = row?.status ?? "missing";
-          if (forceStatus === "completed" || forceStatus === "failed") break;
-          await new Promise((r) => setTimeout(r, 50));
-        }
-        expect(forceStatus).toBe("completed");
-
-        // (b) Duplicate addfile for freshly completed release reuses forceJobId.
-        const dupCompleted = await sabPost(
-          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
-            method: "POST",
-            body: forceNzb,
-          })
-        );
-        expect(dupCompleted.status).toBe(200);
-        expect((await dupCompleted.json()).nzo_ids).toEqual([forceJobId]);
-
-        // (c) Start a streaming Force transfer and pause it individually mid-stream -> transitions to "paused".
-        const slowNzb = generateFakeNzb({
-          title: "Pause.Active.S01E02.720p.WEB.h264-ARD",
-          url: `http://127.0.0.1:${port}/pause-slow.mp4`,
-          sizeBytes: 10 * 1024 * 1024,
-        });
-        const slowAdd = await sabPost(
-          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr&priority=2", {
-            method: "POST",
-            body: slowNzb,
-          })
-        );
-        const slowJobId = (await slowAdd.json()).nzo_ids[0] as string;
-        await stalledHit;
-        const pauseActiveResp = await sabGet(
-          new NextRequest(`http://localhost/api?mode=queue&name=pause&value=${slowJobId}`)
-        );
-        expect(pauseActiveResp.status).toBe(200);
-        stalledStreamRelease?.();
-        const pausedRow = await prisma.download.findUnique({ where: { id: slowJobId } });
-        expect(pausedRow?.status).toBe("paused");
-        expect(pausedRow?.speed).toBe(BigInt(0));
-      } finally {
-        clearQueueAutoResume();
-      }
     }, 30_000);
   }
 });

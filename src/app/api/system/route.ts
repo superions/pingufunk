@@ -15,7 +15,7 @@ function sanitizedPublicUrl(): string | null {
 
 // GET /api/system - Get system information
 export const GET = withApiHandler(
-  { scope: "System", errorMessage: "Systeminformationen derzeit nicht verfügbar." },
+  { scope: "System", errorMessage: "System information temporarily unavailable" },
   async () => {
     const toolsPromise = boundedRuntimeRead(getToolCapabilities()).catch(
       unavailableToolCapabilities
@@ -38,11 +38,9 @@ export const GET = withApiHandler(
         prisma.tvdbSeries.count(),
         prisma.tvdbEpisode.count(),
         prisma.download.count({ where: { status: "completed" } }),
-        // Include paused jobs, active mux state and retained legacy processing state.
+        // Include the current mux state and the retained legacy processing state.
         prisma.download.count({
-          where: {
-            status: { in: ["queued", "paused", "downloading", "converting", "processing"] },
-          },
+          where: { status: { in: ["queued", "downloading", "converting", "processing"] } },
         }),
         prisma.download.count({ where: { status: "failed" } }),
         prisma.config.count(),

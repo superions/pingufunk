@@ -19,7 +19,6 @@ import {
   formatSabPriorityLabel,
   formatSabSpeed,
   getDiskSpaceMetrics,
-  getSabWarnings,
   type HistoryItem,
   type QueueItem,
   type SabnzbdFullStatus,
@@ -104,10 +103,10 @@ async function readDownloads(kind: "queue" | "history", options: DownloadRead) {
     where,
     skip: options.start,
     ...(options.limit > 0 ? { take: options.limit } : {}),
-    // Priority-first, explicit queueOrder, then FIFO; unique tie-breaker makes ordering stable on both backends.
+    // Priority-first FIFO for active queue; unique tie-breaker makes ordering stable on both backends.
     orderBy:
       kind === "queue"
-        ? [{ priority: "desc" }, { queueOrder: "asc" }, { createdAt: "asc" }, { id: "asc" }]
+        ? [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }]
         : [{ completedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
     omit: {
       url: true,
@@ -286,7 +285,7 @@ export async function getFullStatus(): Promise<SabnzbdFullStatus> {
       mb: queue.mb,
       noofslots: queue.noofslots_total,
       state: queue.status,
-      have_warnings: String(getSabWarnings().length),
+      have_warnings: "0",
       diskspace1: queue.diskspace1,
       diskspace2: queue.diskspace2,
       diskspacetotal1: queue.diskspacetotal1,

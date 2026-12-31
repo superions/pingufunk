@@ -10,29 +10,6 @@ const ARD_URI_ITEM_ID_RE = /^(?:crid|brid):\/\/\S+$/;
 const ARD_UUID_ITEM_ID_RE = new RegExp(`^${ARD_UUID_PATTERN}(?:\\/[a-z][a-z0-9_-]{0,63})?$`, "i");
 const ARD_RBB_ITEM_ID_RE = new RegExp(`^rbb_${ARD_UUID_PATTERN}(?:_[a-z0-9]{1,32})?$`, "i");
 
-const ARD_MEDIATHEK_HOSTS = new Set([
-  "www.ardmediathek.de",
-  "ardmediathek.de",
-  "classic.ardmediathek.de",
-]);
-
-const ARD_REGIONAL_DOMAINS = [
-  "br.de",
-  "ndr.de",
-  "wdr.de",
-  "swr.de",
-  "swrfernsehen.de",
-  "mdr.de",
-  "rbb-online.de",
-  "hr-fernsehen.de",
-  "hr.de",
-  "sr.de",
-  "sr-mediathek.de",
-  "daserste.de",
-  "tagesschau.de",
-  "sportschau.de",
-] as const;
-
 function isSupportedDecodedArdItemId(decoded: string): boolean {
   if (/[\u0000-\u001f\u007f]/.test(decoded)) return false;
   return (
@@ -42,51 +19,34 @@ function isSupportedDecodedArdItemId(decoded: string): boolean {
   );
 }
 
-function validateCanonicalArdItemId(candidate: string | undefined): string | null {
-  if (!candidate || !/^[A-Za-z0-9_-]{16,2048}$/.test(candidate)) return null;
-  const decoded = Buffer.from(candidate, "base64url").toString("utf8");
-  return isSupportedDecodedArdItemId(decoded) &&
-    Buffer.from(decoded, "utf8").toString("base64url") === candidate
-    ? candidate
-    : null;
-}
-
-function isArdRegionalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return ARD_REGIONAL_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
-}
-
 /**
  * Extract and validate the canonical ARD Mediathek item ID from a website URL.
  *
- * Strips query parameters (e.g. `?utm_*`) while rejecting fragments, ports, credentials,
- * and non-HTTPS URLs. Supports `ardmediathek.de/video/.../<id>` and canonical regional
- * ARD broadcaster URLs (`br.de`, `ndr.de`, `wdr.de`, `swr.de`, `mdr.de`, `rbb-online.de`,
- * `hr-fernsehen.de`, `sr.de`, `daserste.de`, `tagesschau.de`, `sportschau.de`) carrying
- * an unpadded base64url ARD item ID (`crid://`, `brid://`, UUID, or `rbb_<uuid>`).
+ * Accepts canonical unpadded base64url IDs encoding `crid://` or `brid://` URIs,
+ * RFC 4122 UUIDs (with optional single edition suffix such as `/audiodeskription`,
+ * `/gebaerdensprache`, or `/originalversion`), or `rbb_<uuid>` publication IDs.
  */
 export function ardVideoId(website: string): string | null {
   try {
     const url = new URL(website);
-    if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash) {
+    if (
+      url.protocol !== "https:" ||
+      url.hostname !== "www.ardmediathek.de" ||
+      url.port ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
       return null;
-    }
-    const host = url.hostname.toLowerCase();
-    const segments = url.pathname.split("/").filter(Boolean);
-    const lastSegment = segments.at(-1);
-    if (!lastSegment) return null;
-
-    if (ARD_MEDIATHEK_HOSTS.has(host)) {
-      if (!url.pathname.startsWith("/video/")) return null;
-      return validateCanonicalArdItemId(lastSegment);
-    }
-
-    if (isArdRegionalHost(host)) {
-      const stripped = lastSegment.replace(/\.html?$/i, "");
-      return validateCanonicalArdItemId(stripped);
-    }
-
-    return null;
+    if (!url.pathname.startsWith("/video/")) return null;
+    const id = url.pathname.split("/").filter(Boolean).at(-1);
+    if (!id || !/^[A-Za-z0-9_-]{16,2048}$/.test(id)) return null;
+    const decoded = Buffer.from(id, "base64url").toString("utf8");
+    return isSupportedDecodedArdItemId(decoded) &&
+      Buffer.from(decoded, "utf8").toString("base64url") === id
+      ? id
+      : null;
   } catch {
     return null;
   }
@@ -147,17 +107,13 @@ const widgetSchema = z.object({
 
 export interface ArdSourceData {
   media: ArdMedia[];
-  signLanguageMedia: ArdMedia[];
   subtitleTracks: SourceSubtitleTrack[];
   availability: SourceAvailability;
   availableUntil: Date | null;
 }
 
 export type ArdSourceResult =
-  | { status: "ok"; data: ArdSourceData }
-  | { status: "unavailable" }
-  | { status: "fsk_time_gated" }
-  | { status: "invalid" };
+  { status: "ok"; data: ArdSourceData } | { status: "unavailable" } | { status: "invalid" };
 
 /**
  * Query ARD Page-Gateway tolerantly, distinguishing active players (`ok`), explicit HTTP 404/410
@@ -199,11 +155,8 @@ export async function fetchArdSourceResult(
   if (!parsed.success) return { status: "invalid" };
   const player = parsed.data;
   if (player.id !== id) return { status: "invalid" };
-  if (player.blockedByLoginOnly || player.geoblocked) {
+  if (player.blockedByLoginOnly || player.blockedByFsk || player.geoblocked) {
     return { status: "unavailable" };
-  }
-  if (player.blockedByFsk) {
-    return { status: "fsk_time_gated" };
   }
   if (!player.mediaCollection?.embedded) return { status: "invalid" };
 
@@ -215,22 +168,16 @@ export async function fetchArdSourceResult(
     .filter((stream) => stream.kind === "main")
     .flatMap((stream) => stream.media)
     .map((entry) => ({ ...entry, originalLanguage }));
-  const signLanguageMedia = player.mediaCollection.embedded.streams
-    .filter((stream) => stream.kind === "sign-language")
-    .flatMap((stream) => stream.media)
-    .map((entry) => ({ ...entry, originalLanguage }));
   const subtitleTracks = extractArdSubtitles(player.mediaCollection.embedded.subtitles);
-  const allAvailabilityUrls = [...new Set([...media, ...signLanguageMedia].map((e) => e.url))];
 
   return {
     status: "ok",
     data: {
       media,
-      signLanguageMedia,
       subtitleTracks,
       availableUntil: until !== null ? new Date(until * 1000) : null,
       availability:
-        until === null || !allAvailabilityUrls.length
+        until === null || !media.length
           ? { state: "unknown" }
           : {
               state: "declared_rights",
@@ -238,7 +185,7 @@ export async function fetchArdSourceResult(
               checkedAt: Date.now() / 1000,
               beginsAt: null,
               endsAt: until,
-              urls: allAvailabilityUrls,
+              urls: [...new Set(media.map((entry) => entry.url))],
             },
     },
   };

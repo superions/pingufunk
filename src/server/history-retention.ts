@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { describeError, logger } from "@/lib/logger";
 import { productSettingsContext } from "@/lib/product-settings-context";
@@ -20,48 +21,11 @@ interface HistoryPruneResult {
 let schedulerTimer: ReturnType<typeof setInterval> | undefined;
 let inflightPrune: Promise<void> | null = null;
 
-async function pruneExpiredByStatus(
-  lease: WorkerLease,
-  statuses: readonly ("completed" | "failed")[],
-  retentionDays: number
-): Promise<number> {
-  const cutoff = new Date(Date.now() - retentionDays * DAY_MS);
-  const statusList = [...statuses];
-  let deleted = 0;
-  // Delete in bounded lease-fenced batches so large prunes never breach the 5s tx limit.
-  while (true) {
-    const batchDeleted = await lease.mutate(async (tx) => {
-      const expired = await tx.download.findMany({
-        where: {
-          status: { in: statusList },
-          OR: [{ completedAt: { lt: cutoff } }, { completedAt: null, createdAt: { lt: cutoff } }],
-        },
-        select: { id: true },
-        take: DELETE_BATCH_SIZE,
-      });
-      if (expired.length === 0) return 0;
-      const ageResult = await tx.download.deleteMany({
-        where: {
-          id: { in: expired.map((row) => row.id) },
-          status: { in: statusList },
-        },
-      });
-      return ageResult.count;
-    });
-    deleted += batchDeleted;
-    if (batchDeleted < DELETE_BATCH_SIZE) break;
-  }
-  return deleted;
-}
-
 /**
  * Prune terminal (`completed` / `failed`) database history rows according to
- * `download.historyRetentionDays`, `download.failedRetentionDays`, and
- * `download.historyMaxEntries`.
+ * `download.historyRetentionDays` and `download.historyMaxEntries`.
  *
- * Uses bounded SQL `LIMIT`/`OFFSET` batch deletion (zero full-table RAM load) and
- * works identically on SQLite and PostgreSQL. Strictly DB-only: never deletes files
- * on disk and never touches active queue rows.
+ * Strictly DB-only: never deletes files on disk and never touches active queue rows.
  */
 export async function pruneDownloadHistory(
   existingLease?: WorkerLease
@@ -75,25 +39,19 @@ export async function pruneDownloadHistory(
     };
   }
 
-  const [retentionDays, failedRetentionDays, maxEntries] = await productSettingsContext.exit(
-    async () => {
-      const rawDays = configuredSetting(
-        "download.historyRetentionDays",
-        await getSetting("download.historyRetentionDays")
-      );
-      const rawFailedDays = configuredSetting(
-        "download.failedRetentionDays",
-        await getSetting("download.failedRetentionDays")
-      );
-      const rawMax = configuredSetting(
-        "download.historyMaxEntries",
-        await getSetting("download.historyMaxEntries")
-      );
-      return [Number(rawDays), Number(rawFailedDays), Number(rawMax)] as const;
-    }
-  );
+  const [retentionDays, maxEntries] = await productSettingsContext.exit(async () => {
+    const rawDays = configuredSetting(
+      "download.historyRetentionDays",
+      await getSetting("download.historyRetentionDays")
+    );
+    const rawMax = configuredSetting(
+      "download.historyMaxEntries",
+      await getSetting("download.historyMaxEntries")
+    );
+    return [Number(rawDays), Number(rawMax)] as const;
+  });
 
-  if (retentionDays <= 0 && failedRetentionDays <= 0 && maxEntries <= 0) {
+  if (retentionDays <= 0 && maxEntries <= 0) {
     return {
       deletedByAge: 0,
       deletedByCap: 0,
@@ -116,45 +74,65 @@ export async function pruneDownloadHistory(
     let deletedByAge = 0;
     let deletedByCap = 0;
 
-    // Separate failed-job retention overrides only failed rows; 0 inherits general historyRetentionDays.
-    const completedDays = retentionDays > 0 ? retentionDays : 0;
-    const failedDays =
-      failedRetentionDays > 0 ? failedRetentionDays : retentionDays > 0 ? retentionDays : 0;
-
-    if (completedDays > 0 && completedDays === failedDays) {
-      deletedByAge += await pruneExpiredByStatus(lease, ["completed", "failed"], completedDays);
-    } else {
-      if (completedDays > 0) {
-        deletedByAge += await pruneExpiredByStatus(lease, ["completed"], completedDays);
-      }
-      if (failedDays > 0) {
-        deletedByAge += await pruneExpiredByStatus(lease, ["failed"], failedDays);
+    if (retentionDays > 0) {
+      const cutoff = new Date(Date.now() - retentionDays * DAY_MS);
+      // Delete in bounded lease-fenced batches so large prunes never breach the 5s tx limit.
+      while (true) {
+        const batchDeleted = await lease.mutate(async (tx) => {
+          const expired = await tx.download.findMany({
+            where: {
+              status: { in: ["completed", "failed"] },
+              OR: [
+                { completedAt: { lt: cutoff } },
+                { completedAt: null, createdAt: { lt: cutoff } },
+              ],
+            },
+            select: { id: true },
+            take: DELETE_BATCH_SIZE,
+          });
+          if (expired.length === 0) return 0;
+          const ageResult = await tx.download.deleteMany({
+            where: {
+              id: { in: expired.map((row) => row.id) },
+              status: { in: ["completed", "failed"] },
+            },
+          });
+          return ageResult.count;
+        });
+        deletedByAge += batchDeleted;
+        if (batchDeleted < DELETE_BATCH_SIZE) break;
       }
     }
 
     if (maxEntries > 0) {
-      // Delete overflow rows strictly in bounded SQL OFFSET batches (O(DELETE_BATCH_SIZE) RAM)
-      // with identical COALESCE(completedAt, createdAt) DESC, id DESC ordering on SQLite & PG.
-      while (true) {
-        const batchDeleted = await lease.mutate(async (tx) => {
-          const overflow = await tx.$queryRaw<Array<{ id: string }>>`
-            SELECT "id"
-            FROM "Download"
-            WHERE "status" IN ('completed', 'failed')
-            ORDER BY COALESCE("completedAt", "createdAt") DESC, "id" DESC
-            LIMIT ${DELETE_BATCH_SIZE} OFFSET ${maxEntries}
-          `;
-          if (overflow.length === 0) return 0;
-          const capResult = await tx.download.deleteMany({
-            where: {
-              id: { in: overflow.map((row) => row.id) },
-              status: { in: ["completed", "failed"] },
-            },
-          });
-          return capResult.count;
+      lease.check();
+      const remainingCount = await prisma.download.count({
+        where: { status: { in: ["completed", "failed"] } },
+      });
+      if (remainingCount > maxEntries) {
+        const rows = await prisma.download.findMany({
+          where: { status: { in: ["completed", "failed"] } },
+          select: { id: true, completedAt: true, createdAt: true },
         });
-        deletedByCap += batchDeleted;
-        if (batchDeleted < DELETE_BATCH_SIZE) break;
+        // Sort identically on SQLite and PostgreSQL (NULL completedAt falls back to createdAt).
+        rows.sort((a, b) => {
+          const timeDiff =
+            (b.completedAt ?? b.createdAt).getTime() - (a.completedAt ?? a.createdAt).getTime();
+          return timeDiff !== 0 ? timeDiff : b.id.localeCompare(a.id);
+        });
+        const overflowIds = rows.slice(maxEntries).map((row) => row.id);
+        for (let i = 0; i < overflowIds.length; i += DELETE_BATCH_SIZE) {
+          const chunk = overflowIds.slice(i, i + DELETE_BATCH_SIZE);
+          const capResult = await lease.mutate((tx) =>
+            tx.download.deleteMany({
+              where: {
+                id: { in: chunk },
+                status: { in: ["completed", "failed"] },
+              },
+            })
+          );
+          deletedByCap += capResult.count;
+        }
       }
     }
 

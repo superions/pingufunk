@@ -1,10 +1,6 @@
 import type { RequestBudgetLike } from "./budget";
 import type { ApiResultItem, TvdbData } from "./index";
-import type {
-  MediathekProgrammeMatch,
-  SourceSubtitleTrack,
-  YoutubeSourceReference,
-} from "./source-media";
+import type { MediathekProgrammeMatch, YoutubeSourceReference } from "./source-media";
 
 export interface ContentQueryField {
   fields: string[];
@@ -102,33 +98,12 @@ export interface StagedSubtitleTrack {
   label?: string;
 }
 
-export interface MediaChapterMarker {
-  startMs: number;
-  endMs: number;
-  title: string;
-}
-
-/** Lossless container tags written in the same `-c copy` FFmpeg pass (MKV and MP4). */
+/** Lossless container tags written in the same `-c copy` FFmpeg pass. */
 export interface MkvContainerMetadata {
   title?: string;
-  show?: string;
-  season?: number;
-  episode?: number;
-  episodeTitle?: string;
   /** ISO date (`YYYY-MM-DD`). */
   date?: string;
   broadcaster?: string;
-  description?: string;
-  /** Optional HTTPS artwork URL resolved by source metadata (downloaded only when opt-in). */
-  thumbnailUrl?: string;
-  /** Optional chapter markers resolved by source metadata. */
-  chapters?: MediaChapterMarker[];
-  /** Locally staged verified cover image file path (populated by server worker only). */
-  coverArtPath?: string;
-  /** Verified cover image MIME type (`image/jpeg` | `image/png` | `image/webp`). */
-  coverArtMimeType?: "image/jpeg" | "image/png" | "image/webp";
-  /** Locally staged FFMETADATA1 chapters file path (populated by server worker only). */
-  chaptersFilePath?: string;
 }
 
 /** The worker owns directories, policy and persistence; source modules only transfer bytes. */
@@ -139,12 +114,6 @@ export interface SourceDownloadContext {
   getContainer: () => Promise<"mkv" | "mp4">;
   expectations: JobSpec | null;
   mkvMetadata?: MkvContainerMetadata;
-  /** Worker-injected disk-space reservation callback (keeps transports decoupled from server). */
-  reserveDiskSpace?: (expectedBytes: number, multiplier?: number) => Promise<void>;
-  /** Keep & validate partial staging bytes + `.resume.json` across retries/restarts. */
-  resumeAcrossRestarts?: boolean;
-  /** Optional phase transition hook so HLS/YouTube muxing transitions DB status to `converting`. */
-  onPhaseChange?: (phase: "downloading" | "converting") => Promise<void> | void;
   signal: AbortSignal;
   onProgress: (
     percent: number,
@@ -158,10 +127,6 @@ export interface SourceDownloadArtifact {
   path: string;
   /** Selected output suffix, not a replacement for the common physical media probe. */
   extension: string;
-  /** Freshly resolved subtitle tracks returned from transports (keeps `transports -> server` at 0). */
-  subtitleTracks?: SourceSubtitleTrack[];
-  /** Optional container metadata hints resolved during transfer (e.g. YouTube description/date/chapters). */
-  metadataPatch?: Partial<MkvContainerMetadata>;
 }
 
 export interface SourceDownloadAdapter {

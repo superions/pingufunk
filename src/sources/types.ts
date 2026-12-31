@@ -6,7 +6,6 @@ import type {
   SourceAudioEvidence,
   SourceAudioKind,
   SourceAudioTrack,
-  SourceMediaCodecs,
   SourceSubtitleFormat,
   SourceSubtitleTrack,
 } from "@/types/source-media";
@@ -15,7 +14,6 @@ export type {
   SourceAudioEvidence,
   SourceAudioKind,
   SourceAudioTrack,
-  SourceMediaCodecs,
   SourceSubtitleFormat,
   SourceSubtitleTrack,
 };
@@ -26,8 +24,6 @@ export const SOURCE_MODULE_IDS = [
   "arte",
   "srf",
   "orf",
-  "kika",
-  "phoenix",
   "youtube",
   "generic",
 ] as const;
@@ -41,8 +37,6 @@ export const SOURCE_MODULE_DISPLAY_NAMES: Readonly<Record<SourceModuleId, string
   arte: "ARTE",
   srf: "SRF",
   orf: "ORF",
-  kika: "KiKA",
-  phoenix: "Phoenix",
   youtube: "YouTube",
   generic: "Generic",
 };
@@ -112,8 +106,6 @@ interface SourceDimension {
   height: number;
 }
 
-export type SourceEnrichmentStatus = "ok" | "unavailable" | "fsk_time_gated" | "error";
-
 export interface SourceFacts {
   sourceModule: SourceModuleId;
   audioLanguage: string | null;
@@ -121,7 +113,6 @@ export interface SourceFacts {
   subtitleLanguages?: string[];
   subtitleTracks?: SourceSubtitleTrack[];
   audioTracks?: SourceAudioTrack[];
-  mediaCodecs?: SourceMediaCodecs;
   originalVersion: boolean;
   audioDescription: boolean;
   signLanguage: boolean;
@@ -138,15 +129,13 @@ export interface SourceFacts {
   /** Primary broadcaster module that fell back to generic probing (bounds self-healing retries). */
   fallbackFrom?: SourceModuleId;
   extraJson?: string | null;
-  status: SourceEnrichmentStatus;
+  status: "ok" | "unavailable" | "error";
 }
 
 export interface SourceEnrichmentContext {
   budget?: HttpRequestBudget;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** Optional sink allowing multi-slot `enrichRenditions()` to distinguish `fsk_time_gated` from permanent `unavailable`. */
-  onUnavailableReason?: (status: "unavailable" | "fsk_time_gated") => void;
 }
 
 export interface ResolvedStream {
@@ -161,14 +150,7 @@ export interface ResolvedStream {
     url: string;
     language: string;
     title?: string;
-    kind?: SourceAudioKind;
   };
-  additionalAudioTracks?: Array<{
-    url: string;
-    language: string;
-    title?: string;
-    kind?: SourceAudioKind;
-  }>;
   subtitleTracks?: SourceSubtitleTrack[];
 }
 

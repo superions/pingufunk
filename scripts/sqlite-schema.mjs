@@ -19,7 +19,6 @@ export const modelNames = [
 
 /** Reconstructible caches/snapshots; optional in historical SQLite snapshots and not imported into PG. */
 export const reconstructibleModelNames = [
-  "ActivityEvent",
   "ArrEpisode",
   "ArrMovie",
   "ArrSeries",
@@ -62,11 +61,6 @@ export function validateSourceLedger(db, variant) {
     seriesTopic: 4,
     mediaValidation: 5,
     enqueueIntent: 6,
-    downloadPriority: 10,
-    runtimeIndexes: 11,
-    tvdbEpisodeAbsoluteNumber: 12,
-    arrCutoffTags: 13,
-    rulesetPowerFeatures: 14,
     current: known.length,
   }[variant];
   const expected = known.slice(0, prefixLength);
@@ -161,11 +155,6 @@ export function knownShapes() {
       seriesTopic: applyPrefix(4),
       mediaValidation: applyPrefix(5),
       enqueueIntent: applyPrefix(6),
-      downloadPriority: applyPrefix(10),
-      runtimeIndexes: applyPrefix(11),
-      tvdbEpisodeAbsoluteNumber: applyPrefix(12),
-      arrCutoffTags: applyPrefix(13),
-      rulesetPowerFeatures: applyPrefix(14),
       current: applyPrefix(known.length),
     };
   } finally {

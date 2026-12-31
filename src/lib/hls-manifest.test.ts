@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  parseHlsAttributes,
-  parseHlsChannels,
-  parseHlsCodecsToSourceMediaCodecs,
-  parseHlsMasterManifest,
-  resolveSafeHlsUrl,
-} from "./hls-manifest";
+import { parseHlsAttributes, parseHlsMasterManifest, resolveSafeHlsUrl } from "./hls-manifest";
 
 describe("RFC-8216 HLS master manifest parser", () => {
   it("parses quoted attributes containing commas without splitting values", () => {
@@ -127,32 +121,5 @@ video/720p.m3u8
     expect(() =>
       parseHlsMasterManifest("#EXTM3U\n" + "#c\n".repeat(20), master, { maxLines: 10 })
     ).toThrow(/line budget/);
-  });
-
-  it("parses RFC-8216 CHANNELS (2, 6, 6/JOC, 8) and CODECS into SourceMediaCodecs (R4.4a)", () => {
-    expect(parseHlsChannels("2")).toBe(2);
-    expect(parseHlsChannels("6")).toBe(6);
-    expect(parseHlsChannels("6/JOC")).toBe(6);
-    expect(parseHlsChannels("8")).toBe(8);
-    expect(parseHlsChannels("invalid")).toBeNull();
-
-    const master = "https://cdn.example.invalid/hls/master.m3u8";
-    const manifest = [
-      "#EXTM3U",
-      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a51",NAME="Deutsch 5.1",LANGUAGE="de",CHANNELS="6",DEFAULT=YES,URI="de-51.m3u8"',
-      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a20",NAME="Deutsch Stereo",LANGUAGE="de",CHANNELS="2",URI="de-20.m3u8"',
-      '#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS="hvc1.1.6.L120.90,ec-3",AUDIO="a51"',
-      "video-hevc.m3u8",
-    ].join("\n");
-    const parsed = parseHlsMasterManifest(manifest, master);
-    expect(parsed.audioTracks[0]?.channels).toBe(6);
-    expect(parsed.audioTracks[1]?.channels).toBe(2);
-    expect(
-      parseHlsCodecsToSourceMediaCodecs(parsed.variants[0]?.codecs, parsed.audioTracks[0]?.channels)
-    ).toEqual({
-      videoCodec: "hevc",
-      audioCodec: "eac3",
-      audioChannels: "5.1",
-    });
   });
 });

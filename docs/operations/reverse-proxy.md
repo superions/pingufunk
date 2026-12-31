@@ -15,16 +15,10 @@ Forward-Auth und HTTP-Security-Headern.
   Ein Unterpfad in `PINGUFUNK_PUBLIC_URL` (z. B. `/pingufunk`) wird für
   Newznab-Download-Links, CSRF-Prüfungen und In-Process-`addurl` unterstützt,
   **nicht** für die vollständige Web-UI-Navigation.
-- **Weiterleitungs-Header & Vertrauensgrenze:** Da direkte HTTP-Clients
-  `X-Forwarded-*`-, `X-Real-IP`- und `Remote-User`-Header frei fälschen können,
-  **ignoriert** Pingufunk sämtliche Forwarding-Header standardmäßig vollständig.
-  Setze `PINGUFUNK_PUBLIC_URL` im Reverse-Proxy-Betrieb immer explizit für
-  Redirects, `Secure`-Cookies, HSTS und CSRF-Origin-Prüfungen. Nur wenn
-  zusätzlich das Shared-Secret `PINGUFUNK_FORWARD_AUTH_SECRET_FILE` gesetzt ist
-  **und** der Reverse-Proxy den Header `X-Pingufunk-Proxy-Secret` exakt sendet
-  (empfohlen in Kombination mit Loopback-Bind `127.0.0.1:6767`), wertet
-  Pingufunk `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
-  `X-Real-IP` und `Remote-User` aus.
+- **Weiterleitungs-Header:** Ohne `PINGUFUNK_PUBLIC_URL` nutzt Pingufunk den
+  Request-Origin; unsignierte Forwarding-Header werden für öffentliche
+  NZB-Links nicht blind vertraut. Setze `PINGUFUNK_PUBLIC_URL` im
+  Reverse-Proxy-Betrieb immer explizit.
 
 ---
 
@@ -36,31 +30,15 @@ Forward-Auth und HTTP-Security-Headern.
 | `/api/newznab`, `/api/newznab/api`, `/api/newznab/fake_nzb_download` | Optional `PINGUFUNK_API_KEY_FILE` (`apikey` / `X-Api-Key`) | **Bypass** (damit Prowlarr/Sonarr/Radarr zugreifen können)   |
 | `/api`, `/api/download` (SABnzbd-kompatibel)                         | Optional `PINGUFUNK_API_KEY_FILE`                          | **Bypass** (damit Sonarr/Radarr einreihen & abfragen können) |
 | `/api/health` (`?mode=live` / `?mode=ready`)                         | Öffentlich (Health-Probes)                                 | **Bypass** (für Monitoring/Orchestrator)                     |
-| `/api/metrics` (Prometheus-Textformat)                               | Dual-Auth (`PINGUFUNK_API_KEY` oder UI-Session / offen)    | **Bypass optional** (für Prometheus-Scraper mit `X-Api-Key`) |
 
 > **Wichtige Sicherheitsregel:** Wenn Pingufunk außerhalb eines vertrauenswürdigen
 > LANs ohne Forward-Auth erreichbar ist, müssen **beide** Secrets gesetzt sein:
 > `PINGUFUNK_UI_PASSWORD_FILE` (Web-UI & interne APIs) **und**
-> `PINGUFUNK_API_KEY_FILE` (Newznab & SABnzbd). Ist Web-UI-Schutz ohne
+> `PINGUFUNK_API_KEY_FILE` (Newznab & SABnzbd). Ist `PINGUFUNK_UI_PASSWORD` ohne
 > `PINGUFUNK_API_KEY` aktiv, warnt Pingufunk sowohl beim Start im Log als auch
-> in `/settings` (Tab API-Keys).
->
-> **Verifizierte Forward-Auth (`PINGUFUNK_FORWARD_AUTH_SECRET_FILE`):**
->
-> - Für Forward-Auth ohne doppeltes Login bleibt `PINGUFUNK_UI_PASSWORD_FILE`
->   ungesetzt und `PINGUFUNK_FORWARD_AUTH_SECRET_FILE` wird gesetzt; Pingufunk
->   lässt dann ausschließlich Anfragen durch, die sowohl den passenden Header
->   `X-Pingufunk-Proxy-Secret` als auch ein nicht-leeres `Remote-User` tragen
->   (direkte Zugriffe ohne Secret scheitern fail-closed mit `HTTP 401`). Der
->   Reverse-Proxy muss eingehende Client-Header `X-Pingufunk-Proxy-Secret` und
->   `Remote-User` zuvor entfernen/überschreiben und Pingufunk idealerweise nur
->   an `127.0.0.1:6767` binden.
-> - Werden **beide** Secrets (`PINGUFUNK_UI_PASSWORD_FILE` +
->   `PINGUFUNK_FORWARD_AUTH_SECRET_FILE`) gesetzt, dient das Proxy-Secret
->   ausschließlich als Vertrauensanker für `X-Forwarded-For` (Per-IP-Login-Rate-Limit)
->   und `X-Forwarded-Host`/`Proto`; `Remote-User` umgeht niemals das Passwort-Login.
-> - `PINGUFUNK_API_KEY_FILE` sollte für die vom Forward-Auth ausgenommenen
->   Arr-Pfade stets zusätzlich gesetzt sein.
+> in `/settings` (Tab API-Keys). Bei aktiviertem Forward-Auth
+> bleibt `PINGUFUNK_UI_PASSWORD_FILE` ungesetzt, aber `PINGUFUNK_API_KEY_FILE`
+> sollte für die vom Forward-Auth ausgenommenen API-Pfade dennoch gesetzt sein.
 
 ---
 
@@ -202,20 +180,17 @@ server {
 
 Pingufunk setzt für alle Antworten standardmäßig folgende Security-Header:
 
-| Header                         | Wert / Herkunft                                                                                           | Schutzwirkung                                                                        |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `X-Content-Type-Options`       | `nosniff` (`next.config.ts`)                                                                              | Verhindert MIME-Type-Sniffing                                                        |
-| `X-Frame-Options`              | `DENY` (`next.config.ts`)                                                                                 | Blockiert Clickjacking per `<iframe>`                                                |
-| `Referrer-Policy`              | `no-referrer` (`next.config.ts`)                                                                          | Unterbindet Referrer-Weitergabe vollständig                                          |
-| `Permissions-Policy`           | `camera=(), microphone=(), geolocation=()` (`next.config.ts`)                                             | Deaktiviert ungenutzte Browser-Sensor-APIs                                           |
-| `Cross-Origin-Resource-Policy` | `same-origin` (`next.config.ts`)                                                                          | Schützt Assets & API-Antworten vor Cross-Origin-Lesezugriffen                        |
-| `Cross-Origin-Opener-Policy`   | `same-origin` (`src/proxy.ts`, nur auf HTTPS / `localhost` / Loopback)                                    | Isoliert den Browser-Kontext ohne Console-Warnungen auf reinem LAN-HTTP              |
-| `Content-Security-Policy`      | `default-src 'self'; script-src 'self' 'nonce-<…>'; style-src 'self' 'unsafe-inline'; …` (`src/proxy.ts`) | Pro-Request-Nonce ohne `script-src 'unsafe-inline'` (`style-src` für Tailwind/Radix) |
-| `Strict-Transport-Security`    | `max-age=31536000; includeSubDomains` (`src/proxy.ts`, automatisch auf HTTPS-Anfragen gesendet)           | Erzwingt HTTPS-Transport bei aktivem TLS / HTTPS-Proxy                               |
+| Header                      | Wert / Herkunft                                                                                 | Schutzwirkung                                            |
+| --------------------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `X-Content-Type-Options`    | `nosniff` (`next.config.ts`)                                                                    | Verhindert MIME-Type-Sniffing                            |
+| `X-Frame-Options`           | `DENY` (`next.config.ts`)                                                                       | Blockiert Clickjacking per `<iframe>`                    |
+| `Referrer-Policy`           | `no-referrer` (`next.config.ts`)                                                                | Unterbindet Referrer-Weitergabe vollständig              |
+| `Permissions-Policy`        | `camera=(), microphone=(), geolocation=()` (`next.config.ts`)                                   | Deaktiviert ungenutzte Browser-Sensor-APIs               |
+| `Content-Security-Policy`   | `default-src 'self'; frame-ancestors 'none'; object-src 'none'; …` (`src/proxy.ts`)             | Begrenzt Skript-, Style-, Medien- und Verbindungsquellen |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` (`src/proxy.ts`, automatisch auf HTTPS-Anfragen gesendet) | Erzwingt HTTPS-Transport bei aktivem TLS / HTTPS-Proxy   |
 
 Zusätzlich erzwingt `src/lib/csrf-guard.ts` für alle mutierenden Web-UI- und
 SAB-Routen eine Origin-/Host-Prüfung (Cross-Site → `HTTP 403`). Bei
-Reverse-Proxy-Betrieb `PINGUFUNK_PUBLIC_URL=https://…` setzen (und optional
-`PINGUFUNK_FORWARD_AUTH_SECRET_FILE` + `X-Pingufunk-Proxy-Secret` für
-vertrauenswürdige `X-Forwarded-*`-Header), damit `Secure`-Cookies, CSRF-Prüfung
-und HSTS zuverlässig greifen.
+Reverse-Proxy-Betrieb `X-Forwarded-Proto: https` (oder eine `https://`-
+`PINGUFUNK_PUBLIC_URL`) setzen, damit `Secure`-Cookies und HSTS zuverlässig
+greifen.

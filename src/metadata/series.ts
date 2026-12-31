@@ -6,14 +6,8 @@ import { getCredentialSetting } from "@/lib/settings";
 import { ProviderResponseError } from "@/lib/bounded-provider-json";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
-import {
-  findTvdbIdByRemoteId as findTvdbIdViaTvdbRemoteId,
-  getShowInfoByTvdbId as getTvdbShow,
-} from "@/metadata/tvdb";
-import {
-  findTvdbIdByExternalId as findTvdbIdViaTmdb,
-  getShowInfoByTvdbId as getTmdbShow,
-} from "@/metadata/tmdb";
+import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
+import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
 import { mergeSonarrShow, SonarrUnavailableError, type SonarrShow } from "./sonarr-metadata";
 import {
   findArrSeriesTvdbIdByExternalId,
@@ -55,7 +49,7 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
         aliases = [];
       }
     }
-    const isLocalizedGerman = row.slug === "tmdb:de" || row.slug === "tvdb:de";
+    const isLocalizedGerman = row.slug === "tmdb:de";
     return {
       id: row.id,
       name: row.name,
@@ -64,10 +58,9 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
       ...(isLocalizedGerman ? { episodeNameLanguage: "de" as const } : {}),
       episodes: row.episodes.map((ep) => ({
         name: ep.name ?? "",
-        ...(isLocalizedGerman && ep.name ? { nameLanguage: "de" as const } : {}),
+        ...(isLocalizedGerman ? { nameLanguage: "de" as const } : {}),
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
-        ...(ep.absoluteNumber !== null ? { absoluteNumber: ep.absoluteNumber } : {}),
         aired: ep.aired,
         runtime: ep.runtime,
       })),
@@ -116,7 +109,6 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
               seriesId: data.id,
               seasonNumber: ep.seasonNumber,
               episodeNumber: ep.episodeNumber,
-              absoluteNumber: ep.absoluteNumber ?? null,
               name: ep.name || null,
               aired: ep.aired,
               runtime: ep.runtime,
@@ -129,90 +121,6 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   } catch {
     logger.warn("Metadata", "Failed to persist TvdbSeries cache row", { tvdbId: data.id });
   }
-}
-
-function normalizeComparisonTitle(value: string | null | undefined): string {
-  return (value ?? "").normalize("NFC").trim().toLocaleLowerCase("de-DE");
-}
-
-/**
- * Supplement an English-only or partially localized TVDB series with German titles, DACH aliases,
- * and German episode titles from TMDB `de-DE` while preserving TVDB coordinates & `absoluteNumber`.
- */
-function mergeTmdbGermanSupplement(tvdb: TvdbData, tmdb: TvdbData): TvdbData {
-  const tvdbNameNorm = normalizeComparisonTitle(tvdb.name);
-  const tvdbGermanNorm = normalizeComparisonTitle(tvdb.germanName);
-  const tmdbGermanNorm = normalizeComparisonTitle(tmdb.germanName);
-  const germanName =
-    !tvdbGermanNorm ||
-    (tvdbGermanNorm === tvdbNameNorm && Boolean(tmdbGermanNorm) && tmdbGermanNorm !== tvdbNameNorm)
-      ? (tmdb.germanName ?? tvdb.germanName)
-      : tvdb.germanName;
-
-  const seenAliases = new Set(
-    [tvdb.name, germanName].filter((v): v is string => Boolean(v)).map(normalizeComparisonTitle)
-  );
-  const aliases: TvdbAlias[] = [];
-  for (const entry of [...tvdb.aliases, ...tmdb.aliases]) {
-    const trimmed = entry.name.trim();
-    const key = normalizeComparisonTitle(trimmed);
-    if (!trimmed || seenAliases.has(key)) continue;
-    seenAliases.add(key);
-    aliases.push({ language: entry.language || "deu", name: trimmed });
-  }
-
-  if (tvdb.episodes.length === 0 && tmdb.episodes.length > 0) {
-    return {
-      ...tvdb,
-      germanName,
-      aliases,
-      ...(tmdb.episodeNameLanguage ? { episodeNameLanguage: tmdb.episodeNameLanguage } : {}),
-      episodes: tmdb.episodes,
-    };
-  }
-
-  const tmdbEpisodeByCoord = new Map(
-    tmdb.episodes.map((ep) => [`${ep.seasonNumber}:${ep.episodeNumber}`, ep])
-  );
-  let hasGermanEpisodeNames = tvdb.episodeNameLanguage === "de";
-  const episodes = tvdb.episodes.map((ep) => {
-    const tmdbEp = tmdbEpisodeByCoord.get(`${ep.seasonNumber}:${ep.episodeNumber}`);
-    if (!tmdbEp) return ep;
-    const tmdbName = tmdbEp.name.trim();
-    const shouldUseTmdbName = ep.nameLanguage !== "de" && Boolean(tmdbName);
-    if (shouldUseTmdbName) {
-      hasGermanEpisodeNames = true;
-      const alternateNames = [...(ep.alternateNames ?? [])];
-      if (
-        ep.name.trim() &&
-        normalizeComparisonTitle(ep.name) !== normalizeComparisonTitle(tmdbName) &&
-        !alternateNames.includes(ep.name)
-      ) {
-        alternateNames.push(ep.name);
-      }
-      return {
-        ...ep,
-        name: tmdbName,
-        nameLanguage: "de" as const,
-        ...(alternateNames.length > 0 ? { alternateNames } : {}),
-        aired: ep.aired ?? tmdbEp.aired,
-        runtime: ep.runtime ?? tmdbEp.runtime,
-      };
-    }
-    return {
-      ...ep,
-      aired: ep.aired ?? tmdbEp.aired,
-      runtime: ep.runtime ?? tmdbEp.runtime,
-    };
-  });
-
-  return {
-    ...tvdb,
-    germanName,
-    aliases,
-    ...(hasGermanEpisodeNames ? { episodeNameLanguage: "de" as const } : {}),
-    episodes,
-  };
 }
 
 export async function getBaseSeriesMetadata(
@@ -231,30 +139,12 @@ export async function getBaseSeriesMetadata(
 
   let providerUnavailable = false;
   const tvdbApiKey = await getCredentialSetting("api.tvdb.key");
-  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
   if (tvdbApiKey) {
     try {
       const tvdbResult = await getTvdbShow(tvdbId, budget);
       if (tvdbResult) {
-        let resolvedTvdb = tvdbResult;
-        const needsGermanSupplement =
-          !tvdbResult.germanName?.trim() || tvdbResult.episodeNameLanguage !== "de";
-        if (needsGermanSupplement && tmdbApiKey?.startsWith("eyJ")) {
-          try {
-            const tmdbSupplement = await getTmdbShow(tvdbId, budget, knownTmdbId);
-            if (tmdbSupplement) {
-              resolvedTvdb = mergeTmdbGermanSupplement(tvdbResult, tmdbSupplement);
-            }
-          } catch (error) {
-            logger.warn(
-              "Metadata",
-              "TMDB German supplement failed; preserving TVDB base metadata",
-              describeError(error)
-            );
-          }
-        }
-        await persistTvdbSeries(resolvedTvdb);
-        return supplementLocalShow(localShow, resolvedTvdb);
+        await persistTvdbSeries(tvdbResult);
+        return supplementLocalShow(localShow, tvdbResult);
       }
     } catch {
       budget?.assertAvailable();
@@ -262,6 +152,7 @@ export async function getBaseSeriesMetadata(
     }
   }
 
+  const tmdbApiKey = await getCredentialSetting("api.tmdb.key");
   if (tmdbApiKey?.startsWith("eyJ")) {
     try {
       const tmdbResult = await getTmdbShow(tvdbId, budget, knownTmdbId);
@@ -321,49 +212,16 @@ async function resolveTvdbIdFromExternalIds(
   if (snapshotTvdbId !== null) return snapshotTvdbId;
 
   const live = getLiveArrMetadataFallback();
-  if (live) {
-    try {
-      const liveTvdbId = await live.findLiveSeriesTvdbId(input, budget);
-      if (liveTvdbId !== null) return liveTvdbId;
-    } catch (error) {
-      if (await hasArrSeriesSnapshot()) {
-        logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
-      } else {
-        // Still attempt TMDB/TVDB lookup before failing when metadata keys exist.
-        const hasMetadataKeys = Boolean(
-          (await getCredentialSetting("api.tmdb.key"))?.startsWith("eyJ") ||
-          (await getCredentialSetting("api.tvdb.key"))
-        );
-        if (!hasMetadataKeys) throw error;
-      }
+  if (!live) return null;
+  try {
+    return await live.findLiveSeriesTvdbId(input, budget);
+  } catch (error) {
+    if (await hasArrSeriesSnapshot()) {
+      logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
+      return null;
     }
+    throw error;
   }
-
-  // Resolve external IDs via TMDB v3 and TVDB v4 even when Sonarr is unconfigured or absent.
-  const tmdbKey = await getCredentialSetting("api.tmdb.key");
-  if (tmdbKey?.startsWith("eyJ") && (input.tmdbId || input.imdbId || input.tvRageId)) {
-    const tmdbResolved = await findTvdbIdViaTmdb(
-      { imdbId: input.imdbId, tmdbId: input.tmdbId, tvRageId: input.tvRageId },
-      budget
-    );
-    if (tmdbResolved !== null) return tmdbResolved;
-  }
-
-  const tvdbKey = await getCredentialSetting("api.tvdb.key");
-  if (tvdbKey) {
-    const candidates = [
-      input.imdbId?.trim(),
-      input.tmdbId ? String(input.tmdbId) : null,
-      input.tvMazeId ? String(input.tvMazeId) : null,
-      input.tvRageId ? String(input.tvRageId) : null,
-    ].filter((val): val is string => Boolean(val));
-    for (const remoteId of candidates) {
-      const tvdbResolved = await findTvdbIdViaTvdbRemoteId(remoteId, budget);
-      if (tvdbResolved !== null) return tvdbResolved;
-    }
-  }
-
-  return null;
 }
 
 /**

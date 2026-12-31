@@ -8,26 +8,198 @@
  * Product: SRG SSR PUBLIC API V2
  */
 
-import type { RetryOptions } from "@/lib/fetch-retry";
-import {
-  getCachedSrfStatus,
-  getSrfAccessToken,
-  getSrfApiCredentials,
-  setCachedSrfStatus,
-  SRF_VIDEO_API_BASE_URL,
-  srfApiRequest,
-  type SrfRequestOptions,
-} from "./auth";
+import { getCredentialSetting } from "@/lib/settings";
+import { registerCacheClearHook } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
+import { createHash } from "node:crypto";
+import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
+import { describeError, logger } from "@/lib/logger";
+import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 
 export { fetchPublicSrfComposition, isAllowedPublicSrfUrl } from "./public-il";
-export type { SrfRequestOptions } from "./auth";
 
+const API_BASE_URL = "https://api.srgssr.ch";
+const VIDEO_API_BASE_URL = `${API_BASE_URL}/videometadata/v2`;
+const TOKEN_EXPIRY_BUFFER_MS = 60000;
+
+// Business Units
 export type SrgssrBusinessUnit = "SRF" | "RTS" | "RSI" | "RTR" | "SWI";
+
+// Token cache shared across Next.js server chunks.
+const srfTokenState = createProcessSingleton<{
+  cachedToken: { token: string; expiresAt: number; credentialHash: string } | null;
+}>("sources.srfToken", () => ({ cachedToken: null }));
+
+/**
+ * Get API credentials from settings
+ */
+async function getApiCredentials(): Promise<{
+  consumerKey: string;
+  consumerSecret: string;
+} | null> {
+  const consumerKey = (await getCredentialSetting("api.srgssr.consumerKey"))?.trim();
+  const consumerSecret = (await getCredentialSetting("api.srgssr.consumerSecret"))?.trim();
+
+  if (!consumerKey || !consumerSecret) {
+    return null;
+  }
+
+  return { consumerKey, consumerSecret };
+}
+
+export type SrfRequestOptions = RetryOptions & { signal?: AbortSignal };
+
+function buildSrfSignal(signal?: AbortSignal): AbortSignal {
+  return signal
+    ? AbortSignal.any([AbortSignal.timeout(15000), signal])
+    : AbortSignal.timeout(15000);
+}
+
+/**
+ * Get OAuth2 access token
+ * Uses client credentials grant type
+ */
+async function getAccessToken(options: SrfRequestOptions = {}): Promise<string | null> {
+  if (options.signal?.aborted) return null;
+  const credentials = await getApiCredentials();
+  if (!credentials) {
+    logger.error("SRG-SSR", "No API credentials configured");
+    return null;
+  }
+  const credentialHash = createHash("sha256")
+    .update(JSON.stringify([credentials.consumerKey, credentials.consumerSecret]))
+    .digest("hex");
+  if (srfTokenState.cachedToken?.credentialHash !== credentialHash) {
+    srfTokenState.cachedToken = null;
+  }
+  if (
+    srfTokenState.cachedToken &&
+    Date.now() < srfTokenState.cachedToken.expiresAt - TOKEN_EXPIRY_BUFFER_MS
+  ) {
+    return srfTokenState.cachedToken.token;
+  }
+
+  try {
+    const authHeader = Buffer.from(
+      `${credentials.consumerKey}:${credentials.consumerSecret}`
+    ).toString("base64");
+
+    const deadlineAt = requestDeadline(options);
+    const combinedSignal = buildSrfSignal(options.signal);
+    const response = await fetchWithRetry(
+      `${API_BASE_URL}/oauth/v1/accesstoken?grant_type=client_credentials`,
+      {
+        method: "POST",
+        redirect: "error",
+        signal: combinedSignal,
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+      },
+      { ...options, deadlineAt, maxRetries: options.requestBudget ? 2 : 0 }
+    );
+
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      logger.error("SRG-SSR", `Token request failed: ${response.status}`);
+      return null;
+    }
+
+    const data = (await readBoundedProviderJson(
+      response,
+      deadlineAt,
+      1024 * 1024,
+      combinedSignal
+    )) as {
+      access_token?: unknown;
+      expires_in?: unknown;
+    };
+
+    // Validate token response
+    if (!data || typeof data.access_token !== "string") {
+      logger.error("SRG-SSR", "Token response missing access_token");
+      return null;
+    }
+
+    const token = data.access_token;
+    const expiresIn =
+      typeof data.expires_in === "number" && Number.isFinite(data.expires_in) && data.expires_in > 0
+        ? Math.min(data.expires_in, 86_400)
+        : 3600;
+
+    // Cache token
+    srfTokenState.cachedToken = {
+      token,
+      expiresAt: Date.now() + expiresIn * 1000,
+      credentialHash,
+    };
+
+    logger.info("SRG-SSR", `Obtained access token, expires in ${expiresIn}s`);
+    return token;
+  } catch (error) {
+    logger.error("SRG-SSR", "Token request failed", describeError(error));
+    return null;
+  }
+}
+
+/**
+ * Make an authenticated API request
+ */
+async function apiRequest<T>(
+  endpoint: string,
+  baseUrl: string = VIDEO_API_BASE_URL,
+  options: SrfRequestOptions = {}
+): Promise<T | null> {
+  if (options.signal?.aborted) return null;
+  const deadlineAt = requestDeadline(options);
+  const token = await getAccessToken({ ...options, deadlineAt });
+  if (!token) {
+    return null;
+  }
+
+  try {
+    const url = `${baseUrl}${endpoint}`;
+    logger.info("SRG-SSR", "API request started");
+
+    const combinedSignal = buildSrfSignal(options.signal);
+    const response = await fetchWithRetry(
+      url,
+      {
+        redirect: "error",
+        signal: combinedSignal,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      },
+      { ...options, deadlineAt, maxRetries: options.requestBudget ? 2 : 0 }
+    );
+
+    if (!response.ok) {
+      logger.error("SRG-SSR", `API request failed: ${response.status}`);
+      return null;
+    }
+
+    return (await readBoundedProviderJson(
+      response,
+      deadlineAt,
+      8 * 1024 * 1024,
+      combinedSignal
+    )) as T;
+  } catch (error) {
+    logger.error("SRG-SSR", "API request failed", describeError(error));
+    return null;
+  }
+}
+
+// ============================================================================
+// API Response Types
+// ============================================================================
 
 interface SrgssrSearchResponse {
   searchResultListMedia?: SrgssrMediaItem[];
   SearchResultListMedia?: SrgssrMediaItem[];
-  next?: string;
 }
 
 export interface SrgssrMediaItem {
@@ -105,8 +277,11 @@ interface SrgssrSubtitle {
   url: string;
 }
 
+// ============================================================================
+// API Methods
+// ============================================================================
+
 const VIDEO_URN = /^urn:(srf|rts|rsi|rtr|swi):video:([a-zA-Z0-9-]+)$/;
-const MAX_SEARCH_PAGES = 3;
 
 function validateMediaItems(items: unknown, source: string): SrgssrMediaItem[] {
   if (
@@ -124,85 +299,62 @@ function validateMediaItems(items: unknown, source: string): SrgssrMediaItem[] {
             typeof item.duration === "number" &&
             Number.isFinite(item.duration)))
     )
-  ) {
+  )
     throw new Error(`Invalid SRF ${source} response`);
-  }
   return items;
 }
 
-/** Search for videos with optional bounded cursor pagination (`next`) up to `pageSize` results. */
+/**
+ * Search for videos
+ */
 export async function searchVideos(
   query: string,
   businessUnit: SrgssrBusinessUnit = "SRF",
-  pageSize = 50,
-  options: RetryOptions & { maxPages?: number } = {}
+  pageSize: number = 50,
+  options: RetryOptions = {}
 ): Promise<SrgssrMediaItem[]> {
-  const targetTotal = Math.max(1, Math.min(pageSize, 300));
-  const perPage = Math.max(1, Math.min(targetTotal, 100));
-  const maxPages = Math.max(1, Math.min(options.maxPages ?? MAX_SEARCH_PAGES, MAX_SEARCH_PAGES));
   const encodedQuery = encodeURIComponent(query);
+  const response = await apiRequest<SrgssrSearchResponse>(
+    `/search?bu=${businessUnit.toLowerCase()}&q=${encodedQuery}&pageSize=${Math.max(1, Math.min(pageSize, 100))}`,
+    VIDEO_API_BASE_URL,
+    options
+  );
 
-  let nextEndpoint: string | null =
-    `/search?bu=${businessUnit.toLowerCase()}&q=${encodedQuery}&pageSize=${perPage}`;
-  const collected: SrgssrMediaItem[] = [];
-  const seenUrns = new Set<string>();
-
-  for (let page = 0; page < maxPages && nextEndpoint && collected.length < targetTotal; page++) {
-    const response: SrgssrSearchResponse | null = await srfApiRequest<SrgssrSearchResponse>(
-      nextEndpoint,
-      SRF_VIDEO_API_BASE_URL,
-      options
-    );
-    if (!response) {
-      if (page === 0) throw new Error("SRF search failed");
-      break;
-    }
-    const items = validateMediaItems(
-      response.searchResultListMedia ?? response.SearchResultListMedia,
-      "search"
-    );
-    for (const item of items) {
-      if (seenUrns.has(item.urn)) continue;
-      seenUrns.add(item.urn);
-      collected.push(item);
-      if (collected.length >= targetTotal) break;
-    }
-    if (typeof response.next === "string" && response.next.startsWith("https://api.srgssr.ch/")) {
-      nextEndpoint = response.next;
-    } else {
-      nextEndpoint = null;
-    }
-  }
-
-  return collected;
+  if (!response) throw new Error("SRF search failed");
+  const items = response.searchResultListMedia ?? response.SearchResultListMedia;
+  return validateMediaItems(items, "search");
 }
 
-/** Get video details including stream URLs. */
+/**
+ * Get video details including stream URLs
+ */
 export async function getMediaComposition(
   urn: string,
   options: SrfRequestOptions = {}
 ): Promise<SrgssrMediaComposition | null> {
   const match = urn.match(VIDEO_URN);
   if (!match) return null;
-  return srfApiRequest<SrgssrMediaComposition>(
+  return apiRequest<SrgssrMediaComposition>(
     `/${encodeURIComponent(match[2])}/mediaComposition?bu=${match[1]}`,
-    SRF_VIDEO_API_BASE_URL,
+    VIDEO_API_BASE_URL,
     options
   );
 }
 
-/** Get latest videos for a business unit. */
+/**
+ * Get latest videos for a business unit
+ */
 export async function getLatestVideos(
   businessUnit: SrgssrBusinessUnit = "SRF",
-  pageSize = 50,
+  pageSize: number = 50,
   options: RetryOptions = {}
 ): Promise<SrgssrMediaItem[]> {
-  const response = await srfApiRequest<{
+  const response = await apiRequest<{
     mediaList?: SrgssrMediaItem[];
     MediaList?: SrgssrMediaItem[];
   }>(
     `/latest_episodes?bu=${businessUnit.toLowerCase()}&pageSize=${Math.max(1, Math.min(pageSize, 100))}`,
-    SRF_VIDEO_API_BASE_URL,
+    VIDEO_API_BASE_URL,
     options
   );
 
@@ -211,19 +363,30 @@ export async function getLatestVideos(
   return validateMediaItems(items, "latest episodes");
 }
 
-/** Select the best HLS streaming URL for a media composition. */
+/**
+ * Get the best streaming URL for a video
+ * Returns the HLS URL for the highest available quality
+ */
 export function getBestStreamUrl(
   composition: SrgssrMediaComposition,
   preferredQuality: "low" | "standard" | "high" = "high"
 ): string | null {
-  if (!composition.chapterList || composition.chapterList.length === 0) return null;
+  if (!composition.chapterList || composition.chapterList.length === 0) {
+    return null;
+  }
+
   const chapter =
     composition.chapterList.find((item) => item.urn === composition.chapterUrn) ||
     composition.chapterList[0];
-  if (!chapter.resourceList || chapter.resourceList.length === 0) return null;
+  if (!chapter.resourceList || chapter.resourceList.length === 0) {
+    return null;
+  }
 
+  // Prefer HLS and choose the closest advertised quality. The downloader also
+  // limits manifest rendition height to the requested resolution.
   const hlsResources = chapter.resourceList.filter((r) => r.protocol === "HLS");
   if (hlsResources.length === 0) return null;
+  const resources = hlsResources;
   const qualities =
     preferredQuality === "low"
       ? ["SD", "HQ", "HD"]
@@ -231,44 +394,48 @@ export function getBestStreamUrl(
         ? ["HQ", "HD", "SD"]
         : ["HD", "HQ", "SD"];
   for (const quality of qualities) {
-    const resource = hlsResources.find((item) => item.quality === quality);
+    const resource = resources.find((item) => item.quality === quality);
     if (resource) return resource.url;
   }
-  return hlsResources[0].url;
+  return resources[0].url;
 }
 
 /**
- * Check if SRG-SSR OAuth API is configured and working, caching the probe briefly (5 min for
- * healthy, 60 s for failed, keyed by credential hash) so `/api/providers` and Dashboard polling
- * never issue live OAuth token requests on every status read.
+ * Check if SRG-SSR API is configured and working
  */
 export async function checkApiStatus(): Promise<{
   configured: boolean;
   working: boolean;
   error?: string;
 }> {
-  const credentials = await getSrfApiCredentials();
+  const credentials = await getApiCredentials();
   if (!credentials) {
     return { configured: false, working: false, error: "API credentials not configured" };
   }
-  const cached = getCachedSrfStatus(credentials.credentialHash);
-  if (cached) return cached;
 
-  const token = await getSrfAccessToken();
+  const token = await getAccessToken();
   if (!token) {
-    const result = { configured: true, working: false, error: "Failed to obtain access token" };
-    setCachedSrfStatus(credentials.credentialHash, result, 60_000);
-    return result;
+    return { configured: true, working: false, error: "Failed to obtain access token" };
   }
 
+  // Try a simple API call
   try {
     const videos = await getLatestVideos("SRF", 1);
-    const result = { configured: true, working: videos.length > 0 };
-    setCachedSrfStatus(credentials.credentialHash, result, 300_000);
-    return result;
+    return { configured: true, working: videos.length > 0 };
   } catch {
-    const result = { configured: true, working: false, error: "SRG-SSR request failed" };
-    setCachedSrfStatus(credentials.credentialHash, result, 60_000);
-    return result;
+    return {
+      configured: true,
+      working: false,
+      error: "SRG-SSR request failed",
+    };
   }
 }
+
+/**
+ * Clear the token cache (useful for testing or after credential changes)
+ */
+function clearTokenCache(): void {
+  srfTokenState.cachedToken = null;
+}
+
+registerCacheClearHook(clearTokenCache);

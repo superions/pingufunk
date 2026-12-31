@@ -134,16 +134,15 @@ for (const provider of backends)
       expect(startDownloadProcessing).toHaveBeenCalledTimes(1);
       expect((await post(key(), nzb, "tv", restartedPost)).status).toBe(200);
       expect(await restartedDb.download.count()).toBe(2);
-      // Distinct JobSpecs remain separate jobs, while byte-equivalent active SAB repeats
-      // are deduplicated to prevent double downloads on Arr retries (R3.4).
+      // Native clients opt out of the receipt contract. All shipped protocols
+      // remain separate deliberate jobs, including byte-equivalent repeats.
       const versions = [
         undefined,
         createJobSpec({ url: release.url, audioLanguage: null }),
         createJobSpec({ url: release.url, audioLanguage: "de" }),
         createJobSpec({ url: "https://example.invalid/stream.m3u8", audioLanguage: "de" }),
       ];
-      for (const mediaExpectations of versions) {
-        const seenIds: string[] = [];
+      for (const mediaExpectations of versions)
         for (let i = 0; i < 2; i++) {
           const response = await restartedPost(
             new NextRequest("http://localhost/api/download?mode=addfile&cat=sonarr", {
@@ -152,15 +151,12 @@ for (const provider of backends)
             })
           );
           expect(response.status).toBe(200);
-          const id = (await response.json()).nzo_ids[0] as string;
-          seenIds.push(id);
+          const id = (await response.json()).nzo_ids[0];
           expect(
             (await restartedDb.download.findUnique({ where: { id } }))?.mediaExpectations
           ).toBe(mediaExpectations === undefined ? null : JSON.stringify(mediaExpectations));
         }
-        expect(seenIds[1]).toBe(seenIds[0]);
-      }
-      expect(await restartedDb.download.count()).toBe(6);
+      expect(await restartedDb.download.count()).toBe(10);
       expect(await restartedDb.enqueueIntent.count()).toBe(2);
       const { createEnqueueIntent } = await import("@/downloads/enqueue-intent");
       // Receipt must roll back with a failed job insert; no orphan can claim
@@ -180,14 +176,14 @@ for (const provider of backends)
         )
       ).rejects.toThrow();
       expect(await restartedDb.enqueueIntent.count()).toBe(2);
-      expect(await restartedDb.download.count()).toBe(6);
+      expect(await restartedDb.download.count()).toBe(10);
       for (const body of ["malformed NZB", "x".repeat(256 * 1024 + 1)]) {
         const response = await restartedPost(
           new NextRequest("http://localhost/api/download?mode=addfile", { method: "POST", body })
         );
         expect(response.status).toBeGreaterThanOrEqual(400);
       }
-      expect(await restartedDb.download.count()).toBe(6);
+      expect(await restartedDb.download.count()).toBe(10);
       // A deliberate retry/removal changes history but not the prior receipt.
       await restartedDb.download.update({ where: { id: ids[0] }, data: { status: "failed" } });
       const restartedDownload = await import("@/downloads/download");
@@ -196,7 +192,7 @@ for (const provider of backends)
       expect((await (await post(intent, nzb, "tv", restartedPost)).json()).nzo_ids).toEqual([
         ids[0],
       ]);
-      expect(await restartedDb.download.count()).toBe(6);
+      expect(await restartedDb.download.count()).toBe(10);
       const removalKey = key();
       const removalId = (await (await post(removalKey, nzb, "tv", restartedPost)).json())
         .nzo_ids[0];
@@ -208,7 +204,7 @@ for (const provider of backends)
       expect((await (await post(removalKey, nzb, "tv", restartedPost)).json()).nzo_ids).toEqual([
         removalId,
       ]);
-      expect(await restartedDb.download.count()).toBe(6);
+      expect(await restartedDb.download.count()).toBe(10);
       // Cleanup is receipt-only, bounded, and cannot make an expired key valid.
       await restartedDb.enqueueIntent.createMany({
         data: Array.from({ length: 101 }, (_, i) => ({
@@ -222,7 +218,7 @@ for (const provider of backends)
       expect(
         await restartedDb.enqueueIntent.count({ where: { id: { startsWith: "expired-" } } })
       ).toBe(1);
-      expect(await restartedDb.download.count()).toBe(7);
+      expect(await restartedDb.download.count()).toBe(11);
       const expired = `${randomUUID()}:${Date.now() - ENQUEUE_KEY_RETENTION_MS}`;
       expect((await post(expired, nzb, "tv", restartedPost)).status).toBe(400);
       await expect(
@@ -233,7 +229,7 @@ for (const provider of backends)
       await expect(
         addToQueue(release.url, release.title, "tv", release.mediaExpectations, key())
       ).rejects.toThrow("writes");
-      expect(await restartedDb.download.count()).toBe(7);
+      expect(await restartedDb.download.count()).toBe(11);
       expect(fetchSpy).not.toHaveBeenCalled();
       // Keep imports live: no accidental test-only replacement for real history owners.
       expect(typeof retryDownload).toBe("function");

@@ -24,34 +24,8 @@ export function convertRow(model, row) {
     // Malformed existing text remains intact for the runtime to reject, not rewrite.
     row = {
       priority: 0n,
-      queueOrder: 0n,
-      retryCount: 0n,
-      nextRetryAt: null,
       mediaExpectations: null,
       mediaValidation: null,
-      ...row,
-    };
-  }
-  if (model === "TopicCategory") {
-    row = {
-      expiresAt: null,
-      ...row,
-    };
-  }
-  if (model === "TvdbEpisode") {
-    row = {
-      absoluteNumber: null,
-      ...row,
-    };
-  }
-  if (model === "GeneratedRuleset") {
-    row = {
-      priority: 0n,
-      seasonOffset: 0n,
-      episodeOffset: 0n,
-      staticSeason: null,
-      seasonMapJson: "{}",
-      extractField: "title",
       ...row,
     };
   }

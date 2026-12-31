@@ -23,47 +23,17 @@ vi.mock("@/lib/settings", () => ({
   getConfiguredLanguagePolicy: async () => DEFAULT_LANGUAGE_POLICY,
   withSettingsSnapshot: async <T>(operation: () => Promise<T>) => operation(),
 }));
-vi.mock("@/lib/db", () => {
-  const configRows = new Map<string, string>();
-  const prisma = {
-    config: {
-      findUnique: vi.fn(async ({ where }: { where: { key: string } }) =>
-        configRows.has(where.key) ? { key: where.key, value: configRows.get(where.key)! } : null
-      ),
-      create: vi.fn(async ({ data }: { data: { key: string; value: string } }) => {
-        configRows.set(data.key, data.value);
-        return data;
-      }),
-      upsert: vi.fn(
-        async ({
-          where,
-          create,
-          update,
-        }: {
-          where: { key: string };
-          create: { key: string; value: string };
-          update: { value?: string };
-        }) => {
-          const next = configRows.has(where.key)
-            ? (update.value ?? configRows.get(where.key)!)
-            : create.value;
-          configRows.set(where.key, next);
-          return { key: where.key, value: next };
-        }
-      ),
-    },
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    config: {},
     arrMovie: { findMany: vi.fn(async () => []), count: vi.fn(async () => 0) },
     sourceEnrichment: {
       findUnique: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
       upsert: vi.fn(async () => ({})),
     },
-  };
-  return {
-    prisma,
-    writeTransaction: async <T>(fn: (tx: typeof prisma) => Promise<T>) => fn(prisma),
-  };
-});
+  },
+}));
 import { getRadarrMovie } from "@/inventory/radarr-provider";
 import { fetchMovieSearchForRssSync } from "@/protocol/newznab/mediathek";
 import { clearMetadataCaches } from "@/lib/cache";

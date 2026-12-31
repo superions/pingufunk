@@ -5,7 +5,6 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
-import { assertValidTargetUrlForPolicy } from "@/lib/ip-safety";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getDatabaseCacheScope } from "@/lib/database-identity";
 import { getRulesetsUrl } from "@/lib/env";
@@ -19,7 +18,6 @@ import {
   generateRulesetForShow,
   getGeneratedRulesetByTvdbId,
 } from "@/matching/ruleset-generator";
-import { normalizeMatchText } from "./title-normalize";
 
 interface RulesetsGlobalState {
   loadedDatabaseIdentity: string | null;
@@ -94,46 +92,6 @@ const rulesetSchema = z.object({
 });
 const catalogueSchema = z.array(rulesetSchema).max(10_000);
 
-function normalizeLegacyRulesetFilters(rawFilters: string): string {
-  try {
-    const parsed: unknown = JSON.parse(rawFilters);
-    if (!Array.isArray(parsed)) return rawFilters;
-    let changed = false;
-    const normalized = parsed.map((entry: unknown) => {
-      if (
-        entry &&
-        typeof entry === "object" &&
-        (entry as { type?: unknown }).type === "LowerThan"
-      ) {
-        changed = true;
-        return { ...(entry as Record<string, unknown>), type: "LessThan" };
-      }
-      return entry;
-    });
-    return changed ? JSON.stringify(normalized) : rawFilters;
-  } catch {
-    return rawFilters;
-  }
-}
-
-/**
- * Normalize bundled/remote ruleset entries so `mediaId` carries the canonical TVDB ID
- * (`media.media_tvdbId` rather than the internal seed table row ID) and legacy filter
- * aliases such as `"LowerThan"` map cleanly to `"LessThan"`.
- */
-function normalizeLoadedRuleset(ruleset: Ruleset): Ruleset {
-  const canonicalTvdbId = ruleset.media?.media_tvdbId ?? ruleset.mediaId;
-  const normalizedFilters = normalizeLegacyRulesetFilters(ruleset.filters);
-  if (canonicalTvdbId === ruleset.mediaId && normalizedFilters === ruleset.filters) {
-    return ruleset;
-  }
-  return {
-    ...ruleset,
-    mediaId: canonicalTvdbId,
-    filters: normalizedFilters,
-  };
-}
-
 /** Bind response caches to external and generated rules, including refreshes. */
 export function getRulesetContext(): string {
   const state = getRulesetsState();
@@ -152,15 +110,16 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
   try {
     const configured = getRulesetsUrl();
     if (!configured) return null;
-    const url = assertValidTargetUrlForPolicy(configured, "public");
-    if (url.hash) throw new Error("Invalid ruleset source");
+    const url = new URL(configured);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash)
+      throw new Error("Invalid ruleset source");
     const deadlineAt = budget?.deadlineAt ?? Date.now() + 15_000;
     const response = await fetchWithRetry(
       url.href,
       {
         headers: { "User-Agent": PRODUCT_NAME },
       },
-      { deadlineAt, requestBudget: budget, networkPolicy: "public" }
+      { deadlineAt, requestBudget: budget }
     );
 
     if (!response.ok) {
@@ -169,9 +128,9 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
       return null;
     }
 
-    const rulesets = catalogueSchema
-      .parse(await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024))
-      .map(normalizeLoadedRuleset);
+    const rulesets = catalogueSchema.parse(
+      await readBoundedProviderJson(response, deadlineAt, 8 * 1024 * 1024)
+    );
     getRulesetsState().activeSource = {
       kind: "configured",
       sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
@@ -190,7 +149,7 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
 async function loadFromLocalFile(): Promise<Ruleset[]> {
   const rulesetsPath = path.join(process.cwd(), "data", "rulesets.json");
   const fileContent = await fs.readFile(rulesetsPath, "utf-8");
-  const rulesets = catalogueSchema.parse(JSON.parse(fileContent)).map(normalizeLoadedRuleset);
+  const rulesets = catalogueSchema.parse(JSON.parse(fileContent));
   getRulesetsState().activeSource = {
     kind: "bundled",
     sha256: createHash("sha256").update(JSON.stringify(rulesets)).digest("hex"),
@@ -201,22 +160,20 @@ async function loadFromLocalFile(): Promise<Ruleset[]> {
 
 function indexRulesets(allRulesets: Ruleset[]): void {
   const state = getRulesetsState();
-  // Clear and rebuild the normalized topic map
+  // Clear and rebuild the topic map
   state.rulesetsByTopic = new Map();
 
-  // Group rulesets by normalized topic key so case/umlaut/whitespace differences still resolve
+  // Group rulesets by topic and sort by priority
   for (const ruleset of allRulesets) {
-    const key = normalizeMatchText(ruleset.topic);
-    if (!key) continue;
-    const existing = state.rulesetsByTopic.get(key) || [];
+    const existing = state.rulesetsByTopic.get(ruleset.topic) || [];
     existing.push(ruleset);
-    state.rulesetsByTopic.set(key, existing);
+    state.rulesetsByTopic.set(ruleset.topic, existing);
   }
 
   // Sort each topic's rulesets by priority
-  for (const [key, rulesets] of state.rulesetsByTopic) {
+  for (const [topic, rulesets] of state.rulesetsByTopic) {
     state.rulesetsByTopic.set(
-      key,
+      topic,
       rulesets.sort((a, b) => a.priority - b.priority)
     );
   }
@@ -263,13 +220,6 @@ async function loadRulesetSnapshot(budget?: HttpRequestBudget): Promise<void> {
   }
 }
 
-function compareRulesetPriority(a: Ruleset, b: Ruleset): number {
-  if (a.priority !== b.priority) return a.priority - b.priority;
-  const aKey = a.dbId ?? String(a.id);
-  const bKey = b.dbId ?? String(b.id);
-  return aKey.localeCompare(bKey);
-}
-
 export async function loadGeneratedRulesets(): Promise<void> {
   const state = getRulesetsState();
   try {
@@ -277,16 +227,9 @@ export async function loadGeneratedRulesets(): Promise<void> {
     state.generatedRulesetsByTopic = new Map();
 
     for (const ruleset of generated) {
-      const normalized = normalizeLoadedRuleset(ruleset);
-      const key = normalizeMatchText(normalized.topic);
-      if (!key) continue;
-      const existing = state.generatedRulesetsByTopic.get(key) || [];
-      existing.push(normalized);
-      state.generatedRulesetsByTopic.set(key, existing);
-    }
-
-    for (const [key, rulesets] of state.generatedRulesetsByTopic) {
-      state.generatedRulesetsByTopic.set(key, rulesets.sort(compareRulesetPriority));
+      const existing = state.generatedRulesetsByTopic.get(ruleset.topic) || [];
+      existing.push(ruleset);
+      state.generatedRulesetsByTopic.set(ruleset.topic, existing);
     }
 
     if (generated.length > 0) {
@@ -327,11 +270,9 @@ async function refreshRulesetsIfNeeded(): Promise<void> {
 
 export function getRulesetsForTopic(topic: string): Ruleset[] {
   const state = getRulesetsState();
-  const key = normalizeMatchText(topic);
-  if (!key) return [];
   // Check generated rulesets first (higher priority for user-specific matches)
-  const generated = state.generatedRulesetsByTopic.get(key) || [];
-  const external = state.rulesetsByTopic.get(key) || [];
+  const generated = state.generatedRulesetsByTopic.get(topic) || [];
+  const external = state.rulesetsByTopic.get(topic) || [];
 
   // Generated rulesets take priority, then external
   return [...generated, ...external];
@@ -339,31 +280,16 @@ export function getRulesetsForTopic(topic: string): Ruleset[] {
 
 export function getRulesetsForTopicAndTvdbId(topic: string, tvdbId: number): Ruleset[] {
   const topicRulesets = getRulesetsForTopic(topic);
-  const filtered = topicRulesets.filter((r) => (r.media?.media_tvdbId ?? r.mediaId) === tvdbId);
+  const filtered = topicRulesets.filter((r) => r.media?.media_tvdbId === tvdbId);
   return filtered;
 }
 
 export function getAllTopics(): string[] {
   const state = getRulesetsState();
-  // Return original display topics (preserving casing/umlauts) from both sources
-  const topics = new Set<string>();
-  for (const rulesets of state.rulesetsByTopic.values()) {
-    for (const ruleset of rulesets) topics.add(ruleset.topic);
-  }
-  for (const rulesets of state.generatedRulesetsByTopic.values()) {
-    for (const ruleset of rulesets) topics.add(ruleset.topic);
-  }
-  return [...topics];
-}
-
-/** Return a read-only snapshot of all loaded bundled/configured rulesets sorted by topic & priority. */
-export function getBundledRulesets(): Ruleset[] {
-  const state = getRulesetsState();
-  const list: Ruleset[] = [];
-  for (const rulesets of state.rulesetsByTopic.values()) {
-    list.push(...rulesets);
-  }
-  return list.sort((a, b) => a.topic.localeCompare(b.topic) || compareRulesetPriority(a, b));
+  // Combine topics from both sources
+  const externalTopics = Array.from(state.rulesetsByTopic.keys());
+  const generatedTopics = Array.from(state.generatedRulesetsByTopic.keys());
+  return [...new Set([...externalTopics, ...generatedTopics])];
 }
 
 /**
@@ -389,21 +315,16 @@ function hasRulesetForTvdbId(tvdbId: number): boolean {
 }
 
 /**
- * Add a generated ruleset to the in-memory cache, deduplicating strictly by ruleset identity
- * so sibling rulesets on the same `(tvdbId, topic)` remain intact and ordered by priority.
+ * Add a generated ruleset to the in-memory cache
  */
 function addGeneratedRuleset(ruleset: Ruleset): void {
   const state = getRulesetsState();
-  const normalized = normalizeLoadedRuleset(ruleset);
-  const key = normalizeMatchText(normalized.topic);
-  if (!key) return;
-  const existing = (state.generatedRulesetsByTopic.get(key) || []).filter((entry) =>
-    entry.dbId && normalized.dbId ? entry.dbId !== normalized.dbId : entry.id !== normalized.id
+  const existing = (state.generatedRulesetsByTopic.get(ruleset.topic) || []).filter(
+    (entry) => entry.id !== ruleset.id && entry.media.media_tvdbId !== ruleset.media.media_tvdbId
   );
-  existing.push(normalized);
-  existing.sort(compareRulesetPriority);
-  state.generatedRulesetsByTopic.set(key, existing);
-  logger.info("Rulesets", `Added generated ruleset for topic "${normalized.topic}"`);
+  existing.push(ruleset);
+  state.generatedRulesetsByTopic.set(ruleset.topic, existing);
+  logger.info("Rulesets", `Added generated ruleset for topic "${ruleset.topic}"`);
 }
 
 /**

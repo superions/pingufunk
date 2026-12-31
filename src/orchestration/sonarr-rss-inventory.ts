@@ -214,7 +214,6 @@ export async function matchSonarrInventorySnapshot(params: {
   minimum: number;
   tolerance: number;
   languagePolicy: Awaited<ReturnType<typeof getConfiguredLanguagePolicy>>;
-  includeCutoffUnmet?: boolean;
   callerBudget?: HttpRequestBudget;
   rssWindowItems?: readonly ApiResultItem[];
   snapshotBackfillCursors: LRUCache<string, number>;
@@ -225,7 +224,6 @@ export async function matchSonarrInventorySnapshot(params: {
     minimum,
     tolerance,
     languagePolicy,
-    includeCutoffUnmet = false,
     callerBudget,
     rssWindowItems,
     snapshotBackfillCursors,
@@ -236,9 +234,7 @@ export async function matchSonarrInventorySnapshot(params: {
       seriesRow,
       missingCoordinates: new Set(
         seriesRow.episodes
-          .filter(
-            (ep) => ep.monitored && (!ep.hasFile || (includeCutoffUnmet && ep.cutoffUnmet === true))
-          )
+          .filter((ep) => ep.monitored && !ep.hasFile)
           .map((ep) => `${ep.seasonNumber}:${ep.episodeNumber}`)
       ),
     }))

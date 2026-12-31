@@ -17,38 +17,6 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 10_000;
 
-const READ_SAFE_SQLITE_PRAGMAS = [
-  "PRAGMA foreign_keys = ON;",
-  "PRAGMA temp_store = MEMORY;",
-  "PRAGMA cache_size = -16384;",
-].join("\n");
-
-const WRITE_SQLITE_PRAGMAS = ["PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;"].join(
-  "\n"
-);
-
-function isSqliteReadOnlyError(error) {
-  let current = error;
-  for (let depth = 0; depth < 5 && current; depth++) {
-    const code = typeof current === "object" && current !== null ? current.code : undefined;
-    const message =
-      typeof current === "object" && current !== null
-        ? String(current.message ?? "")
-        : String(current);
-    if (
-      code === "SQLITE_READONLY" ||
-      code === "SQLITE_READONLY_DBMOVED" ||
-      code === "SQLITE_READONLY_RECOVERY" ||
-      /SQLITE_READONLY|attempt to write a readonly database/i.test(message)
-    ) {
-      return true;
-    }
-    current =
-      typeof current === "object" && current !== null && "cause" in current ? current.cause : null;
-  }
-  return false;
-}
-
 export { buildPostgresqlAdapterConfig };
 
 /**
@@ -80,33 +48,10 @@ export function createSqliteAdapter(url, options = {}) {
     typeof options.timeout === "number" && Number.isFinite(options.timeout) && options.timeout > 0
       ? options.timeout
       : DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
-  const adapter = new PrismaBetterSqlite3({
+  return new PrismaBetterSqlite3({
     url: normalizedUrl,
     timeout,
   });
-  // `PrismaBetterSqlite3` has no native onConnect hook. Wrap `connect()` so every
-  // connection enforces read-safe PRAGMAs, while WAL/synchronous writes run only
-  // when writes are enabled and degrade cleanly on read-only mounts.
-  const baseConnect = adapter.connect.bind(adapter);
-  adapter.connect = async () => {
-    const connection = await baseConnect();
-    await connection.executeScript(READ_SAFE_SQLITE_PRAGMAS);
-    const writesAllowed =
-      options.writesEnabled !== undefined
-        ? Boolean(options.writesEnabled)
-        : process.env.PINGUFUNK_WRITES_ENABLED !== "0";
-    if (writesAllowed) {
-      try {
-        await connection.executeScript(WRITE_SQLITE_PRAGMAS);
-      } catch (error) {
-        if (!isSqliteReadOnlyError(error)) {
-          throw error;
-        }
-      }
-    }
-    return connection;
-  };
-  return adapter;
 }
 
 /**
@@ -136,7 +81,7 @@ export function createPostgresqlClient(options = {}) {
 /**
  * Create a Prisma 7 SQLite client backed by `@prisma/adapter-better-sqlite3`.
  *
- * @param {{ url?: string; timeout?: number; writesEnabled?: boolean }} [options]
+ * @param {{ url?: string; timeout?: number }} [options]
  * @returns {SqliteClient}
  */
 export function createSqliteClient(options = {}) {
@@ -153,10 +98,7 @@ export function createSqliteClient(options = {}) {
     }
     url = config.url;
   }
-  const adapter = createSqliteAdapter(url, {
-    timeout: options.timeout,
-    writesEnabled: options.writesEnabled,
-  });
+  const adapter = createSqliteAdapter(url, { timeout: options.timeout });
   return new SqliteClient({ adapter, log: [] });
 }
 
@@ -172,15 +114,10 @@ export function createDatabaseClient(options = {}) {
   } catch {
     throw new Error("Invalid database configuration");
   }
-  const env = options.env ?? process.env;
   const client =
     config.provider === "postgresql"
       ? createPostgresqlClient({ url: config.url })
-      : createSqliteClient({
-          url: config.url,
-          timeout: options.timeout,
-          writesEnabled: env.PINGUFUNK_WRITES_ENABLED !== "0",
-        });
+      : createSqliteClient({ url: config.url, timeout: options.timeout });
   return { provider: config.provider, config, client };
 }
 

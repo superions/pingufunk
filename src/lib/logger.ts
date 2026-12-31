@@ -1,41 +1,6 @@
-import { AsyncLocalStorage } from "node:async_hooks";
 import { ZodError } from "zod";
 import { getLogConfig, SERVER_SECRET_ENVS, type LogLevel } from "./env";
 import { createProcessSingleton } from "./process-singleton";
-
-export interface LogCorrelationContext {
-  readonly requestId?: string;
-  readonly correlationId?: string;
-}
-
-const CORRELATION_TOKEN_RE = /^[A-Za-z0-9._-]{1,64}$/;
-
-const correlationStorage = createProcessSingleton(
-  "logger.correlationStorage",
-  () => new AsyncLocalStorage<LogCorrelationContext>()
-);
-
-/** Sanitize an inbound correlation / request ID header so logs never ingest untrusted payloads. */
-export function sanitizeCorrelationToken(raw: string | null | undefined): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed || !CORRELATION_TOKEN_RE.test(trimmed)) return undefined;
-  return trimmed;
-}
-
-/**
- * Attach optional `requestId` / `correlationId` fields to all structured JSON logs emitted within `fn`.
- * Nested calls merge with the outer context so `withDecisionDiagnostics` preserves an outer `requestId`.
- */
-export function withLogCorrelation<T>(ctx: LogCorrelationContext, fn: () => T): T {
-  const parent = correlationStorage.getStore();
-  const merged: LogCorrelationContext = {
-    ...(parent?.requestId ? { requestId: parent.requestId } : {}),
-    ...(parent?.correlationId ? { correlationId: parent.correlationId } : {}),
-    ...(ctx.requestId ? { requestId: ctx.requestId } : {}),
-    ...(ctx.correlationId ? { correlationId: ctx.correlationId } : {}),
-  };
-  return correlationStorage.run(merged, fn);
-}
 
 const REDACTED = "[REDACTED]";
 
@@ -46,7 +11,7 @@ const QUERY_SECRET_PATTERN =
   /((?:[?&]|\b)(?:apikey|api_key|token|access_token|sig|signature|auth|key|secret|password|passwd)=)[^&\s"'<>]+/gi;
 
 const HEADER_SECRET_PATTERN =
-  /\b((?:authorization|proxy-authorization|x-api-key|x-pingufunk-proxy-secret)\s*[:=]\s*(?:(?:bearer|basic)\s+)?)[^\s,"';}]+/gi;
+  /\b((?:authorization|x-api-key)\s*[:=]\s*(?:bearer\s+)?)[^\s,"';}]+/gi;
 
 const BEARER_PATTERN = /\b(bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi;
 
@@ -57,53 +22,30 @@ const TELEGRAM_BOT_PATH_PATTERN = /(\/bot)\d+:[A-Za-z0-9_-]{12,}/gi;
 
 const DISCORD_WEBHOOK_PATH_PATTERN = /(\/api(?:\/v\d+)?\/webhooks\/\d+\/)[A-Za-z0-9._-]+/gi;
 
-const MAX_REGISTERED_SECRETS = 192;
+const MAX_REGISTERED_SECRETS = 64;
 const registeredSecrets = createProcessSingleton(
   "logger.registeredSecrets",
   () => new Set<string>()
 );
 
-function addSecretToken(token: string): void {
-  if (token.length < 4) return;
-  if (registeredSecrets.size >= MAX_REGISTERED_SECRETS && !registeredSecrets.has(token)) {
-    const oldest = registeredSecrets.values().next().value;
-    if (oldest) registeredSecrets.delete(oldest);
-  }
-  registeredSecrets.add(token);
-}
-
-/**
- * Register a resolved server-side or legacy-DB secret (plus URL-encoded and Base64 variants)
- * for automatic log redaction.
- */
+/** Register a resolved server-side secret (e.g. loaded from *_FILE) for automatic log redaction. */
 export function registerRuntimeSecret(value: string): void {
   const trimmed = value.trim();
   if (trimmed.length < 4) return;
-  addSecretToken(trimmed);
-  const urlEncoded = encodeURIComponent(trimmed);
-  if (urlEncoded !== trimmed) {
-    addSecretToken(urlEncoded);
+  if (registeredSecrets.size >= MAX_REGISTERED_SECRETS && !registeredSecrets.has(trimmed)) {
+    const oldest = registeredSecrets.values().next().value;
+    if (oldest) registeredSecrets.delete(oldest);
   }
-  const base64Encoded = Buffer.from(trimmed, "utf8").toString("base64");
-  if (base64Encoded !== trimmed) {
-    addSecretToken(base64Encoded);
-  }
+  registeredSecrets.add(trimmed);
 }
 
 function collectRuntimeSecrets(): string[] {
   const secrets = new Set<string>(registeredSecrets);
   for (const name of SERVER_SECRET_ENVS) {
     const value = process.env[name]?.trim();
-    if (value && value.length >= 4) {
-      secrets.add(value);
-      const urlEncoded = encodeURIComponent(value);
-      if (urlEncoded !== value) secrets.add(urlEncoded);
-      const base64Encoded = Buffer.from(value, "utf8").toString("base64");
-      if (base64Encoded !== value) secrets.add(base64Encoded);
-    }
+    if (value && value.length >= 4) secrets.add(value);
   }
-  // Redact longer derived forms (e.g. URL-encoded) before shorter raw substrings.
-  return [...secrets].sort((a, b) => b.length - a.length);
+  return [...secrets];
 }
 
 /** Redact configured env secrets, DB/proxy credentials, auth headers and sensitive query params. */
@@ -201,10 +143,7 @@ function emit(level: LogLevel, scope: string, message: string, context?: LogCont
       : undefined;
 
   if (logConfig.format === "json") {
-    const correlation = correlationStorage.getStore();
     const entry: Record<string, unknown> = {
-      ...(correlation?.requestId ? { requestId: correlation.requestId } : {}),
-      ...(correlation?.correlationId ? { correlationId: correlation.correlationId } : {}),
       ...redactedContext,
       ts: new Date().toISOString(),
       level,

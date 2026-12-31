@@ -260,32 +260,11 @@ for (const provider of backends) {
         tvdbId: 424242,
         showName: "Backup Show",
         germanName: "Backup Show DE",
-        priority: 0,
         matchingStrategy: "SeasonAndEpisodeNumber",
-        filters: JSON.stringify([{ attribute: "title", type: "NotContains", value: "Making of" }]),
+        filters: "[]",
         episodeRegex: "(\\d+)",
         seasonRegex: "(\\d+)",
-        seasonMapJson: JSON.stringify({ "2024": 8 }),
-        extractField: "description",
         titleRegexRules: "[]",
-      },
-    });
-    // R3.1b: Second coexisting ruleset on the exact same (tvdbId, topic) with higher priority value
-    await prisma.generatedRuleset.create({
-      data: {
-        topic: "Backup Topic",
-        tvdbId: 424242,
-        showName: "Backup Show",
-        germanName: "Backup Show DE",
-        priority: 10,
-        matchingStrategy: "ItemTitleExact",
-        filters: "[]",
-        episodeRegex: "",
-        seasonRegex: "",
-        staticSeason: 8,
-        titleRegexRules: JSON.stringify([
-          { type: "replace", field: "title", pattern: "^Backup:\\s*", replacement: "" },
-        ]),
       },
     });
 
@@ -301,7 +280,7 @@ for (const provider of backends) {
     const exportedJson = JSON.parse(exportedText);
     expect(exportedJson.schema).toBe("pingufunk_config_v1");
     expect(exportedJson.settings["download.categories"]).toBe("tv-mediathek,dokus");
-    expect(exportedJson.rulesets).toHaveLength(2);
+    expect(exportedJson.rulesets).toHaveLength(1);
     expect(
       exportedJson.youtube?.channels.some(
         (c: { id: string }) => c.id === "UC1234567890123456789012"
@@ -323,7 +302,7 @@ for (const provider of backends) {
     expect(dryRunRes.status).toBe(200);
     const dryRunData = await dryRunRes.json();
     expect(dryRunData.dryRun).toBe(true);
-    expect(dryRunData.diff.rulesetsAdded).toBe(2);
+    expect(dryRunData.diff.rulesetsAdded).toBe(1);
     expect(dryRunData.diff.youtubeChanged).toBe(true);
     expect(await prisma.config.count()).toBe(0);
     expect(await prisma.generatedRuleset.count()).toBe(0);
@@ -379,20 +358,7 @@ for (const provider of backends) {
     expect((await prisma.config.findUnique({ where: { key: "download.categories" } }))?.value).toBe(
       "tv-mediathek,dokus"
     );
-    expect(await prisma.generatedRuleset.count({ where: { tvdbId: 424242 } })).toBe(2);
-    const restoredRulesets = await prisma.generatedRuleset.findMany({
-      where: { tvdbId: 424242 },
-      orderBy: { priority: "asc" },
-    });
-    expect(restoredRulesets[0]).toMatchObject({
-      priority: 0,
-      seasonMapJson: '{"2024":8}',
-      extractField: "description",
-    });
-    expect(restoredRulesets[1]).toMatchObject({
-      priority: 10,
-      staticSeason: 8,
-    });
+    expect(await prisma.generatedRuleset.count({ where: { tvdbId: 424242 } })).toBe(1);
 
     // Restored YouTube registry must be readable by loadRegistry() AND GET /api/youtube/catalogue (no 503 corruption).
     const restoredYt = await loadRegistry();
@@ -414,11 +380,7 @@ for (const provider of backends) {
       })
     );
     expect(idempotentDryRun.status).toBe(200);
-    const idempotentDiff = (await idempotentDryRun.json()).diff;
-    expect(idempotentDiff.youtubeChanged).toBe(false);
-    expect(idempotentDiff.rulesetsAdded).toBe(0);
-    expect(idempotentDiff.rulesetsUpdated).toBe(0);
-    expect(idempotentDiff.rulesetsUnchanged).toBe(2);
+    expect((await idempotentDryRun.json()).diff.youtubeChanged).toBe(false);
 
     // Now that a valid wrapped registry is persisted in DB, provider.youtube.enabled="true" + youtube:null succeeds.
     const ytReusePersisted = await importConfig(
@@ -759,67 +721,14 @@ for (const provider of backends) {
         status: "present",
       });
 
-      const { proxy: authProxy } = await import("../../src/proxy");
-      const { clearUiSessionEpochCache } = await import("../../src/lib/ui-session-revocation");
-      const { redactText } = await import("../../src/lib/logger");
-      const { getCredentialSetting } = await import("../../src/lib/settings");
-
-      // Legacy DB credential read automatically registers raw, URL-encoded, and Base64 redaction.
-      const legacyDbSecret = "legacy:db/tvdb+secret-9988";
-      await prisma.config.upsert({
-        where: { key: "api.tvdb.key" },
-        create: { key: "api.tvdb.key", value: legacyDbSecret },
-        update: { value: legacyDbSecret },
-      });
-      clearCache2();
-      expect(await getCredentialSetting("api.tvdb.key")).toBe(legacyDbSecret);
-      const redactedLegacy = redactText(
-        `${legacyDbSecret} ${encodeURIComponent(legacyDbSecret)} ${Buffer.from(legacyDbSecret).toString("base64")}`
-      );
-      expect(redactedLegacy).toBe("[REDACTED] [REDACTED] [REDACTED]");
-      await prisma.config.delete({ where: { key: "api.tvdb.key" } });
-      clearCache2();
-
-      // Broken PINGUFUNK_TMDB_READ_TOKEN_FILE returns HTTP 200 status=invalid instead of 500.
-      process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE = "/nonexistent/tmdb-r14a.secret";
-      const brokenTmdbRes = await GET(new NextRequest("http://localhost:3000/api/settings"));
-      expect(brokenTmdbRes.status).toBe(200);
-      expect(brokenTmdbRes.headers.get("X-Pingufunk-Secret-Statuses")).toContain(
-        "PINGUFUNK_TMDB_READ_TOKEN=invalid"
-      );
-      delete process.env.PINGUFUNK_TMDB_READ_TOKEN_FILE;
-
       const logoutRes = await authLogout(
         new NextRequest("http://localhost:3000/api/auth/logout", {
           method: "POST",
-          headers: {
-            Host: "localhost:3000",
-            Origin: "http://localhost:3000",
-            Cookie: cookiePair,
-          },
+          headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
         })
       );
       expect(logoutRes.status).toBe(200);
       expect(logoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
-      expect(await logoutRes.json()).toMatchObject({ success: true, serverRevoked: true });
-
-      // Clear process cache to prove the bumped revocation epoch is persisted in SQLite/PostgreSQL.
-      clearUiSessionEpochCache();
-      const revokedSession = await authSession(
-        new NextRequest("http://localhost:3000/api/auth/session", {
-          headers: { Cookie: cookiePair },
-        })
-      );
-      expect(await revokedSession.json()).toMatchObject({
-        enabled: true,
-        authenticated: false,
-      });
-      const revokedProxy = await authProxy(
-        new NextRequest("http://localhost:3000/api/settings", {
-          headers: { Cookie: cookiePair },
-        })
-      );
-      expect(revokedProxy.status).toBe(401);
     } finally {
       delete process.env.PINGUFUNK_UI_PASSWORD_FILE;
       delete process.env.PINGUFUNK_UI_PASSWORD;
@@ -1036,14 +945,13 @@ for (const provider of backends) {
       ).status
     ).toBe(403);
 
-    // Create -> 201, sibling (tvdbId, topic) with different priority -> 201 (R3.1b), unknown id -> 404
+    // Create -> 201, duplicate (tvdbId, topic) -> 409, unknown id -> 404
     const createRes = await postRulesetsRoute(
       makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
         topic: "Krimi Test",
         tvdbId: 777111,
         showName: "Krimi Test",
         germanName: "Krimi Test DE",
-        priority: 0,
         matchingStrategy: "SeasonAndEpisodeNumber",
         seasonRegex: "S(\\d+)",
         episodeRegex: "E(\\d+)",
@@ -1054,20 +962,15 @@ for (const provider of backends) {
     expect(createRes.status).toBe(201);
     const createdRuleset = (await createRes.json()) as { id: string; matchingStrategy: string };
 
-    const siblingRes = await postRulesetsRoute(
+    const dupRes = await postRulesetsRoute(
       makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
         topic: "Krimi Test",
         tvdbId: 777111,
-        showName: "Krimi Test Fallback",
-        priority: 10,
-        matchingStrategy: "ItemTitleIncludes",
-        filters: [{ attribute: "title", type: "NotContains", value: "Making of" }],
+        showName: "Krimi Test",
+        matchingStrategy: "SeasonAndEpisodeNumber",
       })
     );
-    expect(siblingRes.status).toBe(201);
-    const siblingRuleset = (await siblingRes.json()) as { id: string; priority: number };
-    expect(siblingRuleset.id).not.toBe(createdRuleset.id);
-    expect(siblingRuleset.priority).toBe(10);
+    expect(dupRes.status).toBe(409);
 
     const missingUpdateRes = await postRulesetsRoute(
       makeRulesetReq("http://localhost:3000/api/rulesets", "POST", {
@@ -1097,14 +1000,12 @@ for (const provider of backends) {
     const listed = (await (await getRulesetsRoute()).json()) as Array<{
       id: string;
       matchingStrategy: string;
-      source?: string;
     }>;
     expect(listed.find((r) => r.id === createdRuleset.id)?.matchingStrategy).toBe(
       "ByAbsoluteEpisodeNumber"
     );
-    expect(listed.some((r) => r.id === siblingRuleset.id)).toBe(true);
 
-    // Maintenance mode: POST/DELETE rulesets -> 503, while POST /api/rulesets/{test,suggest} STILL run (0 writes!)
+    // Maintenance mode: POST/DELETE rulesets -> 503, while POST /api/rulesets/test STILL runs (0 writes!)
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
     expect(
       (
@@ -1154,36 +1055,8 @@ for (const provider of backends) {
       episode: 5,
     });
 
-    const { POST: suggestRulesetRoute } = await import("../../src/app/api/rulesets/suggest/route");
-    const suggestCountBefore = await prisma.generatedRuleset.count();
-    const suggestRes = await suggestRulesetRoute(
-      makeRulesetReq("http://localhost:3000/api/rulesets/suggest", "POST", {
-        topic: "Krimi Test",
-      })
-    );
-    expect(suggestRes.status).toBe(200);
-    const suggestBody = (await suggestRes.json()) as {
-      found: boolean;
-      suggestion: { topic: string; matchingStrategy: string } | null;
-      preview: { totalEvaluated: number } | null;
-    };
-    expect(suggestBody.found).toBe(true);
-    expect(suggestBody.suggestion?.topic).toBe("Krimi Test");
-    expect(suggestBody.preview?.totalEvaluated).toBe(2);
-    expect(await prisma.generatedRuleset.count()).toBe(suggestCountBefore);
-
-    // Re-enable writes -> delete created & sibling rulesets -> 200, second delete -> 404
+    // Re-enable writes -> delete created ruleset -> 200, second delete -> 404
     vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-    expect(
-      (
-        await deleteRulesetsRoute(
-          makeRulesetReq(
-            `http://localhost:3000/api/rulesets?id=${encodeURIComponent(siblingRuleset.id)}`,
-            "DELETE"
-          )
-        )
-      ).status
-    ).toBe(200);
     expect(
       (
         await deleteRulesetsRoute(
@@ -1741,8 +1614,6 @@ for (const provider of backends) {
         "arte",
         "srf",
         "orf",
-        "kika",
-        "phoenix",
         "youtube",
         "generic",
       ]);

@@ -22,30 +22,20 @@ Verbindungsfehler führen **niemals** zu einem stillen Backend-Wechsel.
 
 ### Validierte PostgreSQL-URL-Parameter (`scripts/database-config.mjs`)
 
-| Parameter          | Default  | Erlaubter Bereich / Regel                                                                                  |
-| ------------------ | -------- | ---------------------------------------------------------------------------------------------------------- |
-| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                                                |
-| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                                                  |
-| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                                                  |
-| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden (setzt clientseitiges `query_timeout` und serverseitiges `statement_timeout`)   |
-| `sslmode`          | (leer)   | `disable`, `prefer`, `require`, `verify-ca` oder `verify-full` (Migration-Cutover ohne `prefer`)           |
-| `sslrootcert`      | (leer)   | Optionaler absoluter Pfad zu einer regulären Nicht-Symlink-CA-PEM-Datei (unzulässig mit `sslmode=disable`) |
-| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`)                     |
-| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                                                |
+| Parameter          | Default  | Erlaubter Bereich / Regel                                                              |
+| ------------------ | -------- | -------------------------------------------------------------------------------------- |
+| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                            |
+| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                              |
+| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                              |
+| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden                                                             |
+| `sslmode`          | (leer)   | Nur `disable`, `prefer` oder `require`; `verify-ca`/`verify-full` werden abgelehnt     |
+| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`) |
+| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                            |
 
-> **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=verify-full`,
-> `sslmode=verify-ca`, `sslmode=require` (TLS) oder `sslmode=disable`
-> (expliziter Klartext im isolierten Netz) setzen. `sslmode=prefer` ist für
-> Cutovers unzulässig, da der Client still auf Klartext zurückfallen kann.
-
-### SQLite-Laufzeit-PRAGMAs (`scripts/create-prisma-client.mjs`)
-
-Jede Prisma-SQLite-Verbindung aktiviert lesesicher `PRAGMA foreign_keys = ON`,
-`PRAGMA temp_store = MEMORY` und `PRAGMA cache_size = -16384`. Im Schreibmodus
-(`PINGUFUNK_WRITES_ENABLED !== "0"`) werden zusätzlich `PRAGMA journal_mode = WAL`
-und `PRAGMA synchronous = NORMAL` gesetzt; auf Read-Only-Mounts oder im
-Wartungsmodus (`PINGUFUNK_WRITES_ENABLED=0`) werden keine schreibenden PRAGMAs
-ausgeführt.
+> **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=require` (TLS) oder
+> `sslmode=disable` (expliziter Klartext im isolierten Netz) setzen.
+> `sslmode=prefer` ist für Cutovers unzulässig, da der Client still auf Klartext
+> zurückfallen kann.
 
 ### PostgreSQL-Rolle & Zieldatenbank vorbereiten (Least Privilege)
 
@@ -76,9 +66,8 @@ Anwendungs-Schreibzugriffs.
 
 ### Rekonstruierbare Caches & Snapshots (bauen sich selbstständig neu auf)
 
-- `TmdbMovie`, `ArrSeries`, `ArrEpisode`, `ArrMovie`, `SourceEnrichment`,
-  `ActivityEvent` (persistentes redaktiertes Audit-Log mit Retention-Cap bis
-  3.000 Zeilen; natürliche/CUID-Primärschlüssel, keine Autoincrement-Sequenzen).
+- `TmdbMovie`, `ArrSeries`, `ArrEpisode`, `ArrMovie`, `SourceEnrichment`
+  (natürliche Primärschlüssel, keine Autoincrement-Sequenzen).
 - **Lokaler Mediathek-Katalog (paritätisch auf beiden Backends):**
   - **SQLite:** Separate Datei `catalogue.sqlite` neben der Haupt-DB
     (`node:sqlite` + WAL + `FTS5` + B-Tree-Indizes auf
@@ -232,18 +221,6 @@ DATABASE_URL_FILE=/srv/secrets/pingufunk_database_url \
 Niemals eine aktiv beschriebene SQLite-Datei einfach mit `cp` kopieren, ohne
 WAL zu berücksichtigen:
 
-- **1-Klick Online-Backup per Web-UI / HTTP (`GET /api/system/backup`):**
-  Über `/settings` → Tab _System_ → _Datenbank-Backup (.sqlite)_ oder direkt
-  über den UI-Auth-geschützten Endpunkt `GET /api/system/backup` erstellt
-  Pingufunk mittels `node:sqlite` `backup()` auf einer lesenden Verbindung eine
-  transaktionskonsistente, WAL-bereinigte Einzeldatei-Kopie von
-  `rundfunkarr.db` in einem privaten Temp-Verzeichnis (`0700`, kompatibel mit
-  `read_only: true`), prüft `PRAGMA quick_check` und streamt die Datei mit
-  `Cache-Control: no-store`. Temporäre Dateien werden sauber nach Stream-Ende
-  oder Abbruch entfernt. Auf PostgreSQL liefert der Endpunkt ehrlich HTTP `400`
-  mit Verweis auf `pg_dump`.
-- **CLI-Snapshot (offline / automatisiert):**
-
 ```bash
 # Konsistente Online-Kopie über SQLite-Backup-API (Snapshot-Tool oder sqlite3 .backup)
 node scripts/postgresql-snapshot.mjs \
@@ -254,17 +231,11 @@ node scripts/postgresql-snapshot.mjs \
 - **`catalogue.sqlite` bewusst aussparen:** Der lokale Mediathek-Katalog wird
   beim nächsten Start automatisch neu geladen und spart hunderte Megabyte im
   Backup.
-- **Konfigurations-Export & Import (`merge` | `replace`):** Über
-  `GET /api/settings/export` (oder `/settings` → Tab _System_) lässt sich ein
+- **Konfigurations-Export:** Über `GET /api/settings/export` (oder `/settings`
+  → Tab _System_ → _Konfiguration sichern / wiederherstellen_) lässt sich ein
   geheimnisfreies JSON-Backup (`pingufunk_config_v1`: Settings, Rulesets,
-  YouTube-Register) sichern und per `POST /api/settings/import` wiederherstellen:
-  - `?mode=merge` (Standard): aktualisiert/ergänzt Einträge aus dem Backup und
-    behält bestehende Einträge außerhalb des Backups.
-  - `?mode=replace`: entfernt zusätzlich atomar alle exportierbaren Settings
-    und benutzerdefinierten Rulesets, die nicht im Backup enthalten sind
-    (`internal.*`-Laufzeitdaten und Server-Secrets bleiben immer unberührt;
-    `?dryRun=1&mode=replace` weist alle Löschungen vorab aus).
-- **Secrets getrennt sichern:** Die bis zu 19 Secret-Dateien (`*_FILE`) gehören
+  YouTube-Register) sichern.
+- **Secrets getrennt sichern:** Die bis zu 13 Secret-Dateien (`*_FILE`) gehören
   ausschließlich in das verschlüsselte Offline-/Host-Backup, niemals in die
   Datenbank oder das JSON-Config-Backup.
 

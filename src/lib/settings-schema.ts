@@ -1,5 +1,4 @@
 import { parseArrBaseUrl } from "./arr-base-url";
-import { parseArrTagFilterSetting } from "./arr-tag-filter";
 import { isDownloadPathInput, parseCategoryListSetting } from "./download-path-input";
 import { PingufunkError } from "./errors";
 import { MAX_PROVIDER_RESPONSE_BYTES } from "./bounded-provider-json";
@@ -21,7 +20,6 @@ type Definition = {
     | "arr-url"
     | "language-policy"
     | "category-list"
-    | "tag-list"
     | "time-hhmm"
     | "telegram-chat-id";
   unit?: "percent" | "years" | "days" | "seconds" | "minutes" | "MiB" | "KB/s";
@@ -72,20 +70,12 @@ export const SETTING_DEFINITIONS = {
   "download.convertToMkv": bool(true),
   "download.includeSubtitles": bool(true),
   "download.includeOriginalAudio": bool(false),
-  "download.preferSurroundAudio": bool(false),
-  "download.includeAdditionalAudioTracks": bool(false),
-  "download.embedCoverArt": bool(false),
-  "download.writeNfo": bool(false),
   "download.parallel.mp4": integer(4, 1, 16, undefined),
   "download.parallel.hls": integer(1, 1, 16, undefined),
   "download.parallel.youtube": integer(1, 1, 16, undefined),
   "download.categories": { kind: "category-list", defaultValue: "" },
   "download.historyRetentionDays": integer(0, 0, 365, "days"),
-  "download.failedRetentionDays": integer(0, 0, 365, "days"),
   "download.historyMaxEntries": integer(0, 0, 10000, undefined),
-  "download.autoCleanOrphans": bool(false),
-  "download.autoRetryMaxAttempts": integer(2, 0, 5, undefined),
-  "download.resumeAcrossRestarts": bool(true),
   "download.speedLimitKbps": integer(0, 0, 1_000_000, "KB/s"),
   "download.schedule.enabled": bool(false),
   "download.schedule.startTime": { kind: "time-hhmm", defaultValue: "07:00" },
@@ -96,13 +86,6 @@ export const SETTING_DEFINITIONS = {
   // SRF still requires its configured provider credentials.
   "provider.srf.enabled": bool(true, METADATA_AND_SEARCH),
   "provider.youtube.enabled": bool(false, METADATA_AND_SEARCH),
-  "youtube.allowAgeRestricted": bool(false, METADATA_AND_SEARCH),
-  "youtube.sponsorblock.mode": {
-    kind: "enum",
-    defaultValue: "off",
-    choices: ["off", "chapters", "remove"],
-  },
-  "youtube.maxEntriesPerSource": integer(1000, 100, 5000, undefined),
   "matching.strategy": {
     kind: "enum",
     defaultValue: "fuzzy",
@@ -128,14 +111,6 @@ export const SETTING_DEFINITIONS = {
   "integration.sonarr.enabled": bool(false, METADATA_AND_SEARCH),
   "integration.sonarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.sonarr.windowDays": integer(14, 1, 90, "days", METADATA_AND_SEARCH),
-  "integration.sonarr.inventoryMaxMiB": integer(
-    16,
-    1,
-    MAX_PROVIDER_RESPONSE_BYTES / (1024 * 1024),
-    "MiB",
-    METADATA_AND_SEARCH
-  ),
-  "integration.sonarr.tagFilter": { kind: "tag-list", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.radarr.enabled": bool(false, METADATA_AND_SEARCH),
   "integration.radarr.url": { kind: "arr-url", defaultValue: "", ...METADATA_AND_SEARCH },
   "integration.radarr.inventoryMaxMiB": integer(
@@ -145,9 +120,7 @@ export const SETTING_DEFINITIONS = {
     "MiB",
     METADATA_AND_SEARCH
   ),
-  "integration.radarr.tagFilter": { kind: "tag-list", defaultValue: "", ...METADATA_AND_SEARCH },
   "inventory.syncIntervalMinutes": integer(15, 1, 1440, "minutes"),
-  "inventory.includeCutoffUnmet": bool(false, METADATA_AND_SEARCH),
   "catalogue.minDurationSeconds": integer(120, 0, 7200, "seconds", {
     invalidatesSearchSnapshots: true,
   }),
@@ -161,15 +134,10 @@ export const SETTING_DEFINITIONS = {
     choices: NOTIFICATION_FORMATS,
   },
   "notifications.telegramChatId": { kind: "telegram-chat-id", defaultValue: "" },
-  "notifications.onDownloadCompleted": bool(false),
   "notifications.onDownloadFailed": bool(false),
   "notifications.onExpiringSoon": bool(false),
   "notifications.onSyncFailed": bool(false),
-  "notifications.onWorkerAlert": bool(false),
-  "notifications.onDiskLow": bool(false),
-  "notifications.onAuthLockout": bool(false),
   "notifications.expiringDays": integer(3, 1, 14, "days"),
-  "notifications.diskLowThresholdMiB": integer(2048, 256, 1_048_576, "MiB"),
   "system.setupComplete": bool(false),
 } as const satisfies Record<string, Definition>;
 export type WritableSettingKey = keyof typeof SETTING_DEFINITIONS;
@@ -289,10 +257,6 @@ export function normalizeSetting(key: string, value: unknown): string | null | u
     }
     case "category-list": {
       const parsed = parseCategoryListSetting(value);
-      return parsed ? parsed.join(",") : null;
-    }
-    case "tag-list": {
-      const parsed = parseArrTagFilterSetting(value);
       return parsed ? parsed.join(",") : null;
     }
     case "time-hhmm":

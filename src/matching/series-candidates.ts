@@ -49,11 +49,7 @@ function getAiredDateKey(aired: Date | null): string | null {
   return date.toISOString().slice(0, 10);
 }
 
-function matchesTvdbEpisode(
-  episode: TvdbEpisode,
-  context: TvSearchContext,
-  hasExplicitAbsoluteNumbers = false
-): boolean {
+function matchesTvdbEpisode(episode: TvdbEpisode, context: TvSearchContext): boolean {
   const dailyDate = getDailyDateKey(context);
   if (dailyDate !== undefined) {
     return dailyDate !== null && getAiredDateKey(episode.aired) === dailyDate;
@@ -64,11 +60,6 @@ function matchesTvdbEpisode(
   const episodeNumber = parseNumericCoordinate(episodeText);
   if (seasonText && season === null) return false;
   if (episodeText && episodeNumber === null) return false;
-  // Episode-only queries (`ep=42` without `season`, standard for Sonarr anime absolute search)
-  // prefer persisted `absoluteNumber` metadata when present.
-  if (season === null && episodeNumber !== null && hasExplicitAbsoluteNumbers) {
-    return episode.absoluteNumber === episodeNumber;
-  }
   if (season !== null) {
     const isAiredYear =
       episodeText === null &&
@@ -213,26 +204,7 @@ export function getDesiredEpisodes(
   context: TvSearchContext
 ): TvdbEpisode[] | null {
   if (!hasEpisodeCoordinates(context)) return null;
-  const hasExplicitAbsoluteNumbers = tvdbData.episodes.some(
-    (ep) => typeof ep.absoluteNumber === "number" && ep.absoluteNumber > 0
-  );
-  const direct = tvdbData.episodes.filter((episode) =>
-    matchesTvdbEpisode(episode, context, hasExplicitAbsoluteNumbers)
-  );
-  if (direct.length > 0) return direct;
-
-  // Anime fallback: when Sonarr searches `season=1&ep=<abs>` or `ep=<abs>` on an anime series
-  // with persisted absolute numbers across seasons, resolve via `absoluteNumber`.
-  const seasonNum = parseNumericCoordinate(context.season?.trim() || null);
-  const episodeNum = parseNumericCoordinate(context.episode?.trim() || null);
-  if (
-    episodeNum !== null &&
-    hasExplicitAbsoluteNumbers &&
-    (seasonNum === null || (tvdbData.seriesType === "anime" && seasonNum === 1))
-  ) {
-    return tvdbData.episodes.filter((ep) => ep.absoluteNumber === episodeNum);
-  }
-  return direct;
+  return tvdbData.episodes.filter((episode) => matchesTvdbEpisode(episode, context));
 }
 
 export function applyDesiredEpisodeFilter(

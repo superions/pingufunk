@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/settings",
-  useRouter: () => ({ push: vi.fn() }),
 }));
 
 vi.mock("next/link", () => ({
@@ -43,11 +42,10 @@ describe("getStatusBadge, German Sidebar & semantic link/button structure (P3.3)
     cleanup();
   });
 
-  it("renders consistent German semantic badges for all SAB download statuses including converting and paused", () => {
+  it("renders consistent German badges for all SAB download statuses including paused", () => {
     const cases: Array<[string, string]> = [
       ["Downloading", "Lädt"],
       ["extracting", "Konvertiert"],
-      ["converting", "Konvertiert"],
       ["Queued", "Warteschlange"],
       ["Completed", "Abgeschlossen"],
       ["Failed", "Fehlgeschlagen"],
@@ -58,19 +56,14 @@ describe("getStatusBadge, German Sidebar & semantic link/button structure (P3.3)
     for (const [status, expectedLabel] of cases) {
       const { container, unmount } = render(getStatusBadge(status));
       expect(container.textContent).toBe(expectedLabel);
-      expect(container.firstElementChild?.tagName).toBe("SPAN");
       unmount();
     }
   });
 
-  it("uses German label Einstellungen with aria-current and explicit collapse toggle in Sidebar", () => {
+  it("uses German label Einstellungen in Sidebar", () => {
     render(<Sidebar />);
-    const settingsLink = screen.getByRole("link", { name: "Einstellungen" });
-    expect(settingsLink).toBeTruthy();
-    expect(settingsLink.getAttribute("aria-current")).toBe("page");
-    expect(screen.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("link", { name: "Einstellungen" })).toBeTruthy();
     expect(screen.queryByText("Settings")).toBeNull();
-    expect(screen.getByRole("button", { name: /Seitenleiste einklappen/i })).toBeTruthy();
   });
 
   it("never nests <button> inside <a> in WantedSeriesTable or ConfigBackupCard", () => {
@@ -114,6 +107,6 @@ describe("getStatusBadge, German Sidebar & semantic link/button structure (P3.3)
     expect(container.querySelectorAll("button a").length).toBe(0);
     expect(screen.getByRole("link", { name: /Match prüfen/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: /Suchen/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Konfiguration exportieren/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Konfiguration exportieren/i })).toBeTruthy();
   });
 });

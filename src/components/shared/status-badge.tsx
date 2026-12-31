@@ -1,22 +1,19 @@
 import { Badge } from "@/components/ui/badge";
-import { DEFAULT_LOCALE, translate, type Locale } from "@/lib/i18n";
 
-/** Render a WCAG-AA semantic status pill for SABnzbd / Pingufunk queue and history states. */
-export function getStatusBadge(status: string, locale: Locale = DEFAULT_LOCALE) {
+export function getStatusBadge(status: string) {
   switch (status.toLowerCase()) {
     case "downloading":
-      return <Badge variant="info">{translate(locale, "status.downloading")}</Badge>;
+      return <Badge className="bg-blue-500">Lädt</Badge>;
     case "extracting":
-    case "converting":
-      return <Badge variant="warning">{translate(locale, "status.converting")}</Badge>;
+      return <Badge className="bg-yellow-500">Konvertiert</Badge>;
     case "queued":
-      return <Badge variant="secondary">{translate(locale, "status.queued")}</Badge>;
+      return <Badge variant="secondary">Warteschlange</Badge>;
     case "completed":
-      return <Badge variant="success">{translate(locale, "status.completed")}</Badge>;
+      return <Badge className="bg-green-500">Abgeschlossen</Badge>;
     case "failed":
-      return <Badge variant="error">{translate(locale, "status.failed")}</Badge>;
+      return <Badge variant="destructive">Fehlgeschlagen</Badge>;
     case "paused":
-      return <Badge variant="outline">{translate(locale, "status.paused")}</Badge>;
+      return <Badge variant="outline">Pausiert</Badge>;
     default:
       return <Badge variant="outline">{status}</Badge>;
   }

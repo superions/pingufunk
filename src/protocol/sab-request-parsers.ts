@@ -31,8 +31,6 @@ export function isMutatingSabGet(mode: string | null, name: string | null): bool
     mode === "resume" ||
     mode === "addurl" ||
     mode === "config" ||
-    mode === "switch" ||
-    (mode === "warnings" && name === "clear") ||
     (mode === "queue" && Boolean(name)) ||
     (mode === "history" && Boolean(name))
   );
@@ -54,64 +52,12 @@ export function parseSabIdList(value: string | null): string[] | "all" | null {
   return [...new Set(parts)];
 }
 
-export function parseSabHistoryIdList(
-  value: string | null
-): string[] | "all" | "completed" | "failed" | null {
-  if (!value) return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  if (trimmed === "all" || trimmed === "completed" || trimmed === "failed") {
-    return trimmed;
-  }
-  return parseSabIdList(trimmed);
-}
-
-function effectiveUrlPort(url: URL): string {
-  return url.port || (url.protocol === "https:" ? "443" : "80");
-}
-
-function isInternalContainerHostname(hostname: string): boolean {
-  const normalized = hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, "");
-  if (!normalized) return false;
-  if (normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1") {
-    return true;
-  }
-  // Single-label Docker/Podman/Kubernetes service hostname (e.g. `pingufunk`, `pingufunk-app`)
-  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(normalized)) {
-    return true;
-  }
-  // Local/internal cluster DNS suffixes
-  if (
-    normalized.endsWith(".local") ||
-    normalized.endsWith(".internal") ||
-    normalized.endsWith(".lan") ||
-    normalized.endsWith(".svc.cluster.local")
-  ) {
-    return true;
-  }
-  // RFC1918 private container bridge IPv4 ranges (explicitly excludes 169.254.x.x cloud metadata)
-  const octets = normalized.split(".").map(Number);
-  if (octets.length === 4 && octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)) {
-    if (octets[0] === 10) return true;
-    if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true;
-    if (octets[0] === 192 && octets[1] === 168) return true;
-  }
-  return false;
-}
-
 /**
  * Resolve an `addurl` target strictly in-process (zero outbound `fetch()` calls, eliminating SSRF
- * and reverse-proxy self-deadlocks). Accepts only Pingufunk's own NZB URLs matching the active
- * request origin, `Host` header, `PINGUFUNK_PUBLIC_URL`, or a same-port internal container origin.
+ * and reverse-proxy self-deadlocks). Accepts only Pingufunk's own NZB URLs matching either the
+ * active request origin or `PINGUFUNK_PUBLIC_URL`.
  */
-export function resolveInternalAddUrl(
-  rawUrl: string,
-  request: NextRequest,
-  signingKey: Buffer | string
-) {
+export function resolveInternalAddUrl(rawUrl: string, request: NextRequest) {
   let target: URL;
   try {
     target = new URL(rawUrl.trim());
@@ -127,48 +73,21 @@ export function resolveInternalAddUrl(
     throw new InvalidDownloadInputError("Unsupported addurl target");
   }
 
-  const requestUrl = new URL(request.url);
   const allowedBases: Array<{ origin: string; basePath: string }> = [
-    { origin: requestUrl.origin, basePath: "/" },
+    { origin: new URL(request.url).origin, basePath: "/" },
   ];
-  const hostHeader = request.headers.get("host")?.trim();
-  if (hostHeader && /^[a-zA-Z0-9.:[\]-]+$/.test(hostHeader)) {
-    try {
-      const hostOrigin = new URL(`${requestUrl.protocol}//${hostHeader}`).origin;
-      if (!allowedBases.some((entry) => entry.origin === hostOrigin)) {
-        allowedBases.push({ origin: hostOrigin, basePath: "/" });
-      }
-    } catch {
-      /* Ignore malformed Host header */
-    }
-  }
   const publicUrl = getPublicUrl();
   if (publicUrl) {
     allowedBases.push({ origin: publicUrl.origin, basePath: publicUrl.basePath });
   }
 
-  const configuredListenPort = process.env.PORT?.trim() || "6767";
-  const allowedInternalPorts = new Set([effectiveUrlPort(requestUrl), configuredListenPort]);
-  const isAllowedOrigin = allowedBases.some((allowed) => target.origin === allowed.origin);
-  const isAllowedInternalContainerOrigin =
-    !isAllowedOrigin &&
-    isInternalContainerHostname(target.hostname) &&
-    allowedInternalPorts.has(effectiveUrlPort(target));
-
-  if (!isAllowedOrigin && !isAllowedInternalContainerOrigin) {
+  if (!allowedBases.some((allowed) => target.origin === allowed.origin)) {
     throw new InvalidDownloadInputError("Only Pingufunk NZB URLs are permitted for addurl");
   }
 
-  const candidateBases = isAllowedOrigin
-    ? allowedBases.filter((allowed) => target.origin === allowed.origin)
-    : [
-        { origin: target.origin, basePath: "/" },
-        ...(publicUrl ? [{ origin: target.origin, basePath: publicUrl.basePath }] : []),
-      ];
-
   let matchedRelativePath: string | null = null;
-  for (const allowed of candidateBases) {
-    if (!target.pathname.startsWith(allowed.basePath)) {
+  for (const allowed of allowedBases) {
+    if (target.origin !== allowed.origin || !target.pathname.startsWith(allowed.basePath)) {
       continue;
     }
     const candidate = target.pathname.slice(allowed.basePath.length).replace(/\/+$/, "");
@@ -191,8 +110,8 @@ export function resolveInternalAddUrl(
     throw new InvalidDownloadInputError("Unsupported Pingufunk NZB path for addurl");
   }
 
-  // Decode in-process with HMAC verification; extra query params such as `&apikey=...` are ignored and never logged.
-  const decoded = decodeReleaseFromSearchParams(target.searchParams, signingKey);
+  // Decode in-process; extra query params such as `&apikey=...` are ignored and never logged.
+  const decoded = decodeReleaseFromSearchParams(target.searchParams);
   if (!decoded.ok) {
     throw new InvalidDownloadInputError("Invalid or malformed Pingufunk NZB URL");
   }

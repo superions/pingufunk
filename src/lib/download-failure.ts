@@ -11,7 +11,6 @@ export interface TransferFailure {
     | "inactivity_timeout"
     | "transfer_timeout"
     | "blocked_target"
-    | "insufficient_disk_space"
     | "size_limit_exceeded"
     | "http_status"
     | "missing_body"

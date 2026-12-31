@@ -150,14 +150,6 @@
       "decision": "cpu-bounded production build (6.2s cold / 2.3s warm)"
     },
     {
-      "suite_id": "ui.e2e",
-      "baseline_ms": 8000,
-      "warn_budget_ms": 45000,
-      "strict_budget_ms": 120000,
-      "cost_center": "playwright-desktop-chromium-standalone",
-      "decision": "exclusive desktop Chromium E2E suite against disposable SQLite standalone server"
-    },
-    {
       "suite_id": "quality.coverage",
       "baseline_ms": 25000,
       "warn_budget_ms": 90000,

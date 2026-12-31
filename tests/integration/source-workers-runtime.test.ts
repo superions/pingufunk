@@ -651,17 +651,7 @@ for (const provider of backends) {
         urlSubtitle: `${baseUrl}/catalogue-sub.xml`,
         channel: "ARD",
         broadcastAt: entry.broadcastAt,
-        topic: "Tatort",
-        title: "Tatort Folge 1",
       });
-
-      await prisma.config.upsert({
-        where: { key: "download.writeNfo" },
-        create: { key: "download.writeNfo", value: "true" },
-        update: { value: "true" },
-      });
-      const { clearSettingsCache: clearMetaSettingsCache } = await import("../../src/lib/settings");
-      clearMetaSettingsCache();
 
       const germanSpec = createJobSpec({
         url: cataloguedUrl,
@@ -702,9 +692,6 @@ for (const provider of backends) {
       expect(catProbe.tags.comment).toBe("Sender: ARD");
       expect(catProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
       expect(catProbe.streams.find((s) => s.codec_type === "audio")?.tags?.language).toBe("deu");
-      const nfoXml = await readFile(catRow.filePath!.replace(/\.mkv$/, ".nfo"), "utf8");
-      expect(nfoXml).toContain("<title>Tatort Folge 1</title>");
-      expect(nfoXml).toContain("<studio>ARD</studio>");
 
       // (c) Missing catalogue entry never fails/delays download; falls back to Download.title only.
       const uncatRow = await prisma.download.findUniqueOrThrow({
@@ -742,25 +729,6 @@ for (const provider of backends) {
       expect(hlsProbe.tags.date).toBe("2024-02-20");
       expect(hlsProbe.tags.comment).toBe("Sender: ZDF");
       expect(hlsProbe.streams.some((s) => s.codec_type === "subtitle")).toBe(true);
-
-      // R4.4b: Appending a 2nd subtitle stream with existingSubtitleCount=1 preserves track 0 (deu) and tags track 1 (eng).
-      const srtEnFile = path.join(root, "sub-en.srt");
-      await writeFile(srtEnFile, "1\n00:00:00,100 --> 00:00:00,800\nHello HLS\n", "utf8");
-      const hlsWithTwoSubs = path.join(root, "hls-with-two-subs.mkv");
-      const muxSecondSub = await muxSubtitlesIntoMkv(
-        hlsWithSub,
-        hlsWithTwoSubs,
-        [{ path: srtEnFile, language: "eng", hearingImpaired: false, forced: false }],
-        undefined,
-        undefined,
-        1
-      );
-      expect(muxSecondSub.success).toBe(true);
-      const twoSubsProbe = probeMkv(hlsWithTwoSubs);
-      const subStreams = twoSubsProbe.streams.filter((s) => s.codec_type === "subtitle");
-      expect(subStreams).toHaveLength(2);
-      expect(subStreams[0]?.tags?.language).toBe("deu");
-      expect(subStreams[1]?.tags?.language).toBe("eng");
 
       const ytOut = path.join(root, "yt-merged.mkv");
       const ytRes = await mergeVideoAudio(
@@ -2427,225 +2395,6 @@ fs.copyFileSync(${JSON.stringify(fixtureMp4)}, output);
     } finally {
       setHostLookupImplementationForTests(null);
       vi.unstubAllGlobals();
-      await manager.shutdownDownloadProcessing();
-      getDownloadWorkerState().shuttingDown = false;
-      getDownloadWorkerState().drainRequested = false;
-      if (pg) {
-        await prisma.download.deleteMany();
-        await prisma.config.deleteMany();
-      }
-      await prisma.$disconnect();
-      delete (globalThis as { prisma?: unknown }).prisma;
-      vi.unstubAllEnvs();
-      vi.resetModules();
-      await rm(root, { recursive: true, force: true });
-    }
-  }, 45000);
-
-  it(`executes bounded job auto-retry + Range resume on transient 503, 0 retries on permanent 404, and cross-restart manual retry handoff on ${provider} (R4.3)`, async () => {
-    const http = await import("node:http");
-    const { createHash } = await import("node:crypto");
-    const root = await mkdtemp(path.join(tmpdir(), "pingufunk-r43-retry-"));
-    const pg = provider === "postgresql" ? new URL(pgUrl!) : null;
-    pg?.searchParams.set("schema", "p17_source_workers");
-    vi.stubEnv("DATABASE_URL", pg?.href ?? `file:${path.join(root, "jobs.sqlite")}`);
-    vi.stubEnv("DATABASE_URL_FILE", undefined);
-    vi.stubEnv("DATABASE_PROVIDER", provider);
-    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
-    vi.stubEnv("DOWNLOAD_TEMP_PATH", path.join(root, "incomplete"));
-    vi.stubEnv("PINGUFUNK_JOB_RETRY_BASE_MS", "25");
-    vi.resetModules();
-    expect(
-      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
-        env: process.env,
-        encoding: "utf8",
-        timeout: 30000,
-      }).status
-    ).toBe(0);
-
-    const { prisma } = await import("../../src/lib/db");
-    const { clearSettingsCache } = await import("../../src/lib/settings");
-    const { jobDirectoryName } = await import("../../src/lib/download-paths");
-    const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
-    const manager = await import("../../src/server/download-manager");
-    const { retryDownload } = await import("../../src/downloads/history");
-
-    // Valid minimal MP4 ftyp header + deterministic payload bytes (>16 KiB so partial flush is guaranteed).
-    const payload = Buffer.alloc(32 * 1024, 0x22);
-    Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d]).copy(
-      payload,
-      0
-    );
-    for (let i = 12; i < payload.length; i++) payload[i] = (i * 7) % 251;
-    const expectedSha = createHash("sha256").update(payload).digest("hex");
-
-    let transient503Calls = 0;
-    let perm404Calls = 0;
-    const restartRanges: Array<string | undefined> = [];
-
-    const server = http.createServer((req, res) => {
-      if (req.url === "/transient-503.mp4") {
-        transient503Calls++;
-        if (transient503Calls <= 4) {
-          // Exhaust all in-transfer retries on Attempt 1 (1 initial + 3 CDN retries = 4 hits) so job-level auto-retry runs!
-          res.writeHead(503);
-          res.end("Transient upstream failure");
-          return;
-        }
-        res.writeHead(200, {
-          "Content-Length": String(payload.length),
-          ETag: '"r43-503-v1"',
-        });
-        res.end(payload);
-        return;
-      }
-      if (req.url === "/missing-404.mp4") {
-        perm404Calls++;
-        res.writeHead(404);
-        res.end("Not Found");
-        return;
-      }
-      if (req.url === "/restart-resume.mp4") {
-        restartRanges.push(req.headers.range);
-        const match = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
-        if (match && req.headers["if-range"] === '"r43-restart-v1"') {
-          const start = Number(match[1]);
-          const tail = payload.subarray(start);
-          res.writeHead(206, {
-            "Content-Length": String(tail.length),
-            "Content-Range": `bytes ${start}-${payload.length - 1}/${payload.length}`,
-            ETag: '"r43-restart-v1"',
-          });
-          res.end(tail);
-          return;
-        }
-        res.writeHead(200, {
-          "Content-Length": String(payload.length),
-          ETag: '"r43-restart-v1"',
-        });
-        res.end(payload);
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as { port: number };
-    const baseUrl = `http://127.0.0.1:${port}`;
-
-    try {
-      await prisma.download.deleteMany();
-      await prisma.config.deleteMany();
-      clearSettingsCache();
-      const state = getDownloadWorkerState();
-      state.shuttingDown = false;
-      state.drainRequested = false;
-      state.queuePaused = false;
-      state.queuePausedHydrated = true;
-
-      await prisma.config.createMany({
-        data: [
-          { key: "download.path", value: root },
-          { key: "download.convertToMkv", value: "false" },
-          { key: "download.includeSubtitles", value: "false" },
-          { key: "download.autoRetryMaxAttempts", value: "2" },
-          { key: "download.resumeAcrossRestarts", value: "true" },
-        ],
-      });
-
-      await prisma.download.createMany({
-        data: [
-          {
-            id: "r43-auto-retry-503",
-            title: "Transient.Retry.S01E01",
-            category: "sonarr",
-            url: `${baseUrl}/transient-503.mp4`,
-          },
-          {
-            id: "r43-permanent-404",
-            title: "Missing.Permanent.S01E02",
-            category: "sonarr",
-            url: `${baseUrl}/missing-404.mp4`,
-          },
-        ],
-      });
-
-      await manager.startDownloadProcessing();
-
-      // Wait for the scheduled backoff retry timer (25ms) to wake up and complete the transient 503 job.
-      await vi.waitFor(
-        async () => {
-          const retryRow = await prisma.download.findUniqueOrThrow({
-            where: { id: "r43-auto-retry-503" },
-          });
-          expect(retryRow.status).toBe("completed");
-        },
-        { timeout: 25_000, interval: 100 }
-      );
-
-      const retriedRow = await prisma.download.findUniqueOrThrow({
-        where: { id: "r43-auto-retry-503" },
-      });
-      expect(retriedRow.retryCount).toBe(1);
-      expect(retriedRow.nextRetryAt).toBeNull();
-      const retriedBytes = await readFile(retriedRow.filePath!);
-      expect(createHash("sha256").update(retriedBytes).digest("hex")).toBe(expectedSha);
-
-      // Permanent 404 performs 0 auto-retries and only hits the server once.
-      const permRow = await prisma.download.findUniqueOrThrow({
-        where: { id: "r43-permanent-404" },
-      });
-      expect(permRow.status).toBe("failed");
-      expect(permRow.retryCount).toBe(0);
-      expect(perm404Calls).toBe(1);
-
-      // Cross-restart manual retry handoff: simulate a job interrupted mid-transfer with partial + .resume.json.
-      await prisma.download.create({
-        data: {
-          id: "r43-restart-old",
-          title: "Restart.Resume.S01E03",
-          category: "sonarr",
-          status: "failed",
-          error: "Interrupted by server restart; retry this job",
-          url: `${baseUrl}/restart-resume.mp4`,
-        },
-      });
-      const oldTempDir = path.join(
-        root,
-        "incomplete",
-        jobDirectoryName("Restart.Resume.S01E03", "r43-restart-old")
-      );
-      await mkdir(oldTempDir, { recursive: true });
-      const partialPath = path.join(oldTempDir, "Restart.Resume.S01E03.mp4");
-      await writeFile(partialPath, payload.subarray(0, 12_000));
-      await writeFile(
-        `${partialPath}.resume.json`,
-        JSON.stringify({
-          etag: '"r43-restart-v1"',
-          lastModified: null,
-          totalLength: payload.length,
-        })
-      );
-
-      const retried = await retryDownload("r43-restart-old");
-      expect(retried).not.toBeNull();
-      await vi.waitFor(
-        async () => {
-          const done = await prisma.download.findUniqueOrThrow({ where: { id: retried!.id } });
-          expect(done.status).toBe("completed");
-        },
-        { timeout: 15_000, interval: 50 }
-      );
-      const resumedRow = await prisma.download.findUniqueOrThrow({ where: { id: retried!.id } });
-      expect(restartRanges).toEqual(["bytes=12000-"]);
-      const resumedBytes = await readFile(resumedRow.filePath!);
-      expect(createHash("sha256").update(resumedBytes).digest("hex")).toBe(expectedSha);
-    } finally {
-      server.closeAllConnections();
-      if (server.listening) {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-      }
       await manager.shutdownDownloadProcessing();
       getDownloadWorkerState().shuttingDown = false;
       getDownloadWorkerState().drainRequested = false;

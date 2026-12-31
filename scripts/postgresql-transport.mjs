@@ -7,7 +7,7 @@ export function postgresqlRequiresTls(value = process.env.DATABASE_URL) {
     if (
       !["postgres:", "postgresql:"].includes(url.protocol) ||
       modes.length > 1 ||
-      (modes.length === 1 && !["require", "verify-ca", "verify-full", "disable"].includes(modes[0]))
+      (modes.length === 1 && !["require", "disable"].includes(modes[0]))
     )
       throw new Error();
     // `prefer` would permit a silent TLS downgrade and is not a cutover policy.

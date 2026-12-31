@@ -11,7 +11,6 @@ vi.mock("@/lib/ytdlp-binary", () => ({
   testProxy: testProxyMock,
 }));
 
-import { ProxyConfigurationError } from "@/lib/http-transport";
 import { GET, POST } from "./route";
 
 describe("/api/proxy-test route", () => {
@@ -35,7 +34,7 @@ describe("/api/proxy-test route", () => {
     const errRes = await GET(new NextRequest("http://localhost:3000/api/proxy-test"));
     expect(errRes.status).toBe(500);
     const errBody = (await errRes.json()) as { success: boolean; error: string };
-    expect(errBody).toEqual({ success: false, error: "yt-dlp-Prüfung fehlgeschlagen." });
+    expect(errBody).toEqual({ success: false, error: "yt-dlp test failed" });
     expect(errBody.error).not.toContain("leak123");
   });
 
@@ -76,7 +75,7 @@ describe("/api/proxy-test route", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       success: false,
-      error: "yt-dlp nicht verfügbar: binary missing",
+      error: "yt-dlp not available: binary missing",
     });
     expect(testProxyMock).not.toHaveBeenCalled();
   });
@@ -90,52 +89,7 @@ describe("/api/proxy-test route", () => {
     );
     expect(res.status).toBe(500);
     const body = (await res.json()) as { success: boolean; error: string };
-    expect(body).toEqual({ success: false, error: "Proxy-Test fehlgeschlagen." });
+    expect(body).toEqual({ success: false, error: "Proxy test failed" });
     expect(body.error).not.toContain("pass");
-  });
-
-  it("POST forwards optional scope (orf/srf/youtube/default), rejects invalid scope with 400, and surfaces ProxyConfigurationError safely (R1.2)", async () => {
-    const invalidScope = await POST(
-      new NextRequest("http://localhost:3000/api/proxy-test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "ard" }),
-      })
-    );
-    expect(invalidScope.status).toBe(400);
-    expect(testYtdlpMock).not.toHaveBeenCalled();
-
-    testYtdlpMock.mockResolvedValueOnce({ success: true, version: "2026.01.01" });
-    testProxyMock.mockResolvedValueOnce({ success: true, scope: "orf" });
-    const orfRes = await POST(
-      new NextRequest("http://localhost:3000/api/proxy-test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "orf" }),
-      })
-    );
-    expect(orfRes.status).toBe(200);
-    expect(await orfRes.json()).toEqual({ success: true, scope: "orf" });
-    expect(testProxyMock).toHaveBeenCalledWith(undefined, { allowInstall: false, scope: "orf" });
-
-    testYtdlpMock.mockResolvedValueOnce({ success: true });
-    testProxyMock.mockRejectedValueOnce(
-      new ProxyConfigurationError(
-        "Unsupported proxy protocol: only http:// and https:// proxies are supported"
-      )
-    );
-    const socksRes = await POST(
-      new NextRequest("http://localhost:3000/api/proxy-test", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "youtube" }),
-      })
-    );
-    expect(socksRes.status).toBe(200);
-    expect(await socksRes.json()).toEqual({
-      success: false,
-      scope: "youtube",
-      error: "Unsupported proxy protocol: only http:// and https:// proxies are supported",
-    });
   });
 });

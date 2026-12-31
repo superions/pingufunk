@@ -1,8 +1,7 @@
 "use client";
 
-import { Fragment, useState } from "react";
-import { ChevronDown, ChevronRight, Folder, History, RotateCcw, Trash2, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useState } from "react";
+import { RotateCcw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -12,13 +11,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { EmptyState } from "@/components/shared/empty-state";
-import { TableSkeleton } from "@/components/shared/skeletons";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { formatSize } from "@/lib/formatters";
 import { getStatusBadge } from "@/components/shared/status-badge";
 import { JobDiagnosis } from "@/components/job-diagnosis";
-import { formatSize } from "@/lib/formatters";
-import { HistoryBulkActionBar } from "./bulk-action-bar";
-import { HistoryDeleteDialogs, type HistoryBulkClearMode } from "./history-dialogs";
 
 export interface HistorySlot {
   nzo_id: string;
@@ -31,22 +36,6 @@ export interface HistorySlot {
   fail_message: string;
 }
 
-function formatCompletedAt(epochSeconds: number): string {
-  if (!Number.isFinite(epochSeconds) || epochSeconds <= 0) return "—";
-  return new Date(epochSeconds * 1000).toLocaleDateString("de-DE", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function shortFailPreview(raw: string): string {
-  const clean = raw.replace(/\s+/g, " ").trim();
-  return !clean ? "" : clean.length > 90 ? `${clean.slice(0, 87)}…` : clean;
-}
-
 export function HistorySection({
   history,
   completedCount,
@@ -57,17 +46,10 @@ export function HistorySection({
   isLoading,
   isFresh,
   hasReadError,
-  selectedIds = new Set<string>(),
-  onToggleSelect,
-  onToggleSelectAll,
-  onClearSelection,
   onRetryItem,
   onDeleteItem,
-  onDeleteSelected,
   onRetryFailed,
   onClearCompleted,
-  onClearFailed,
-  onClearAll,
 }: {
   history: HistorySlot[];
   completedCount: number;
@@ -78,40 +60,23 @@ export function HistorySection({
   isLoading: boolean;
   isFresh: boolean;
   hasReadError: boolean;
-  selectedIds?: Set<string>;
-  onToggleSelect?: (id: string) => void;
-  onToggleSelectAll?: () => void;
-  onClearSelection?: () => void;
   onRetryItem: (id: string) => void;
   onDeleteItem: (id: string, delFiles: boolean) => void;
-  onDeleteSelected?: (ids: string[], delFiles: boolean) => void;
   onRetryFailed: () => void;
   onClearCompleted: (delFiles: boolean) => void;
-  onClearFailed?: (delFiles: boolean) => void;
-  onClearAll?: (delFiles: boolean) => void;
 }) {
-  const [bulkMode, setBulkMode] = useState<HistoryBulkClearMode | null>(null);
+  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [deleteFilesOnClear, setDeleteFilesOnClear] = useState(false);
   const [pendingDeleteItem, setPendingDeleteItem] = useState<HistorySlot | null>(null);
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
-  const totalCount = completedCount + failedCount;
-  const selectable = Boolean(onToggleSelect && onToggleSelectAll);
-  const allSelected = history.length > 0 && history.every((slot) => selectedIds.has(slot.nzo_id));
-
-  const toggleExpanded = (id: string) =>
-    setExpandedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const [deleteFilesOnItem, setDeleteFilesOnItem] = useState(false);
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-        <p className="text-xs text-muted-foreground tabular-nums">
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 my-3">
+        <p className="text-xs text-muted-foreground">
           Bestand gesamt: {completedCount} abgeschlossen · {failedCount} fehlgeschlagen
         </p>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {failedCount > 0 && (
             <Button
               type="button"
@@ -120,20 +85,8 @@ export function HistorySection({
               disabled={!writesEnabled || busyGlobal}
               onClick={onRetryFailed}
             >
-              <RotateCcw className="w-3.5 h-3.5" />
+              <RotateCcw className="w-4 h-4 mr-1.5" />
               Alle fehlgeschlagenen wiederholen
-            </Button>
-          )}
-          {onClearFailed && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!writesEnabled || busyGlobal || failedCount === 0}
-              onClick={() => setBulkMode("failed")}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Fehlgeschlagene leeren
             </Button>
           )}
           <Button
@@ -141,194 +94,195 @@ export function HistorySection({
             variant="outline"
             size="sm"
             disabled={!writesEnabled || busyGlobal || completedCount === 0}
-            onClick={() => setBulkMode("completed")}
+            onClick={() => {
+              setDeleteFilesOnClear(false);
+              setClearDialogOpen(true);
+            }}
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-4 h-4 mr-1.5" />
             Abgeschlossene leeren
           </Button>
-          {onClearAll && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={!writesEnabled || busyGlobal || totalCount === 0}
-              onClick={() => setBulkMode("all")}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Gesamte History leeren
-            </Button>
-          )}
         </div>
       </div>
 
-      {selectable && onDeleteSelected && onClearSelection && (
-        <HistoryBulkActionBar
-          selectedCount={selectedIds.size}
-          disabled={!writesEnabled || busyGlobal}
-          onDeleteSelected={() => setBulkMode("selected")}
-          onClearSelection={onClearSelection}
-        />
-      )}
-
       {isLoading && !isFresh ? (
-        <TableSkeleton rows={4} columns={6} />
+        <p className="text-muted-foreground text-center py-8">Laden...</p>
       ) : !hasReadError && history.length === 0 ? (
-        <EmptyState
-          icon={<History className="h-5 w-5" />}
-          title="Keine Downloads in der History"
-          description="Abgeschlossene und fehlgeschlagene Downloads erscheinen hier mit Kategorie, Zielpfad und Diagnose."
-        />
+        <p className="text-muted-foreground text-center py-8">Keine Downloads in der History</p>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {selectable && (
-                <TableHead className="w-10">
-                  <input
-                    type="checkbox"
-                    aria-label="Alle angezeigten History-Einträge auswählen"
-                    className="h-4 w-4 rounded border cursor-pointer"
-                    checked={allSelected}
-                    onChange={onToggleSelectAll}
-                  />
-                </TableHead>
-              )}
-              <TableHead>Name</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Kategorie</TableHead>
-              <TableHead>Zielpfad</TableHead>
-              <TableHead>Abgeschlossen</TableHead>
-              <TableHead>Größe</TableHead>
-              <TableHead className="w-28">Aktionen</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {history.map((item) => {
-              const isExpanded = expandedIds.has(item.nzo_id);
-              const failPreview = shortFailPreview(item.fail_message);
-              return (
-                <Fragment key={item.nzo_id}>
-                  <TableRow data-state={selectedIds.has(item.nzo_id) ? "selected" : undefined}>
-                    {selectable && (
-                      <TableCell>
-                        <input
-                          type="checkbox"
-                          aria-label={`Auswählen: ${item.name}`}
-                          className="h-4 w-4 rounded border cursor-pointer"
-                          checked={selectedIds.has(item.nzo_id)}
-                          onChange={() => onToggleSelect?.(item.nzo_id)}
-                        />
-                      </TableCell>
-                    )}
-                    <TableCell className="font-medium max-w-xs">
-                      <span className="truncate block" title={item.name}>
-                        {item.name}
+        <div className="overflow-x-auto">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Name</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Abgeschlossen</TableHead>
+                <TableHead>Größe</TableHead>
+                <TableHead className="w-24">Aktionen</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {history.map((item) => (
+                <TableRow key={item.nzo_id}>
+                  <TableCell className="font-medium max-w-xs">
+                    <span className="truncate block">{item.name}</span>
+                    {item.fail_message && (
+                      <span className="text-xs text-destructive">
+                        Fehler gemeldet – geschlossene Diagnose lesen.
                       </span>
-                      {failPreview && (
-                        <span
-                          className="block truncate text-xs text-status-error mt-0.5"
-                          title={item.fail_message}
-                        >
-                          {failPreview}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>{getStatusBadge(item.status)}</TableCell>
-                    <TableCell>
-                      <Badge variant="outline" className="text-xs font-normal">
-                        {item.category || "default"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="max-w-[200px] text-xs text-muted-foreground">
-                      {item.storage ? (
-                        <span
-                          className="inline-flex items-center gap-1 max-w-full"
-                          title={item.storage}
-                        >
-                          <Folder className="h-3 w-3 shrink-0" />
-                          <span className="truncate font-mono">{item.storage}</span>
-                        </span>
-                      ) : (
-                        "—"
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                      {formatCompletedAt(item.completed)}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs tabular-nums">
-                      {item.bytes > 0 ? formatSize(item.bytes) : "—"}
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-0.5">
-                        {item.status.toLowerCase() === "failed" && (
-                          <Button
-                            variant="ghost"
-                            size="icon-xs"
-                            aria-label={`Erneut versuchen: ${item.name}`}
-                            onClick={() => onRetryItem(item.nzo_id)}
-                            title="Erneut versuchen"
-                            disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
-                          >
-                            <RotateCcw className="w-3.5 h-3.5" />
-                          </Button>
-                        )}
+                    )}
+                    <JobDiagnosis id={item.nzo_id} />
+                  </TableCell>
+                  <TableCell>{getStatusBadge(item.status)}</TableCell>
+                  <TableCell>
+                    {new Date(item.completed * 1000).toLocaleDateString("de-DE", {
+                      day: "2-digit",
+                      month: "2-digit",
+                      year: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </TableCell>
+                  <TableCell>{formatSize(item.bytes)}</TableCell>
+                  <TableCell>
+                    <div className="flex gap-1">
+                      {item.status.toLowerCase() === "failed" && (
                         <Button
                           variant="ghost"
-                          size="icon-xs"
-                          aria-expanded={isExpanded}
-                          aria-label={`Diagnose für ${item.name}`}
-                          title="Diagnose ein-/ausblenden"
-                          onClick={() => toggleExpanded(item.nzo_id)}
-                        >
-                          {isExpanded ? (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={`Eintrag ${item.name} löschen`}
-                          onClick={() => setPendingDeleteItem(item)}
-                          title="Löschen"
+                          size="icon"
+                          onClick={() => onRetryItem(item.nzo_id)}
+                          title="Erneut versuchen"
                           disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <RotateCcw className="w-4 h-4" />
                         </Button>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                  {isExpanded && (
-                    <TableRow className="bg-muted/30 hover:bg-muted/30">
-                      <TableCell colSpan={selectable ? 8 : 7} className="py-3 px-4">
-                        <JobDiagnosis id={item.nzo_id} />
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </Fragment>
-              );
-            })}
-          </TableBody>
-        </Table>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Eintrag ${item.name} löschen`}
+                        onClick={() => {
+                          setDeleteFilesOnItem(false);
+                          setPendingDeleteItem(item);
+                        }}
+                        title="Löschen"
+                        disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
+                      >
+                        <X className="w-4 h-4" />
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
 
-      <HistoryDeleteDialogs
-        bulkMode={bulkMode}
-        onCloseBulk={() => setBulkMode(null)}
-        completedCount={completedCount}
-        failedCount={failedCount}
-        selectedCount={selectedIds.size}
-        pendingDeleteItem={pendingDeleteItem}
-        onCloseSingle={() => setPendingDeleteItem(null)}
-        onConfirmBulk={(mode, delFiles) => {
-          if (mode === "completed") onClearCompleted(delFiles);
-          else if (mode === "failed") onClearFailed?.(delFiles);
-          else if (mode === "all") onClearAll?.(delFiles);
-          else if (mode === "selected") onDeleteSelected?.([...selectedIds], delFiles);
+      <AlertDialog
+        open={clearDialogOpen}
+        onOpenChange={(open) => {
+          setClearDialogOpen(open);
+          if (!open) setDeleteFilesOnClear(false);
         }}
-        onConfirmSingle={onDeleteItem}
-      />
-    </div>
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Abgeschlossene Downloads leeren?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Es werden alle abgeschlossenen Einträge ({completedCount}) aus der Download-History
+              entfernt. Fehlgeschlagene Einträge und aktive Queue-Aufträge bleiben unberührt.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-md border p-3 space-y-1.5">
+            <label
+              htmlFor="clear-completed-del-files"
+              className="flex items-center gap-2 text-sm font-medium cursor-pointer"
+            >
+              <input
+                id="clear-completed-del-files"
+                type="checkbox"
+                className="h-4 w-4 rounded border"
+                checked={deleteFilesOnClear}
+                onChange={(event) => setDeleteFilesOnClear(event.target.checked)}
+              />
+              Dateien auf Datenträger mitlöschen
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {deleteFilesOnClear
+                ? "Achtung: Zugehörige fertige Dateien im Download-Ordner werden mitentfernt (von anderen Jobs geteilte Dateien bleiben geschützt)."
+                : "Standardmäßig bleiben heruntergeladene Dateien auf dem Datenträger erhalten."}
+            </p>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const delFiles = deleteFilesOnClear;
+                setClearDialogOpen(false);
+                setDeleteFilesOnClear(false);
+                onClearCompleted(delFiles);
+              }}
+            >
+              Abgeschlossene leeren
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={pendingDeleteItem !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingDeleteItem(null);
+            setDeleteFilesOnItem(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Eintrag aus History löschen?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Der History-Eintrag „{pendingDeleteItem?.name}“ wird aus der Datenbank entfernt.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-md border p-3 space-y-1.5">
+            <label
+              htmlFor="delete-history-item-files"
+              className="flex items-center gap-2 text-sm font-medium cursor-pointer"
+            >
+              <input
+                id="delete-history-item-files"
+                type="checkbox"
+                className="h-4 w-4 rounded border"
+                checked={deleteFilesOnItem}
+                onChange={(event) => setDeleteFilesOnItem(event.target.checked)}
+              />
+              Dateien auf Datenträger mitlöschen
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {deleteFilesOnItem
+                ? "Achtung: Die zugehörige Datei im Download-Ordner wird unwiderruflich mitentfernt (von anderen Jobs geteilte Dateien bleiben geschützt)."
+                : "Standardmäßig bleiben heruntergeladene Dateien auf dem Datenträger erhalten."}
+            </p>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!pendingDeleteItem) return;
+                const targetId = pendingDeleteItem.nzo_id;
+                const delFiles = deleteFilesOnItem;
+                setPendingDeleteItem(null);
+                setDeleteFilesOnItem(false);
+                onDeleteItem(targetId, delFiles);
+              }}
+            >
+              Eintrag löschen
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 }

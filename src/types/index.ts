@@ -6,7 +6,6 @@ import type {
   SourceAudioEvidence,
   SourceAudioTrack,
   SourceAvailability,
-  SourceMediaCodecs,
   SourceSubtitleTrack,
   YoutubeSourceIdentity,
   YoutubeSourceReference,
@@ -63,8 +62,6 @@ export interface ApiResultItem {
   url_website: string;
   /** Optional provider subtitle URL; not audio-language evidence or a download instruction. */
   url_subtitle?: string;
-  /** Optional MediathekView Filmliste geographic availability code (`DE`, `AT`, `CH`, `DE-AT-CH`, `EU`). */
-  geo?: string;
   /** Explicit production-year metadata only, never derived from catalogue timestamps. */
   productionYear?: number;
   url_video: string;
@@ -91,8 +88,6 @@ export interface ApiResultItem {
   releaseVariantKey?: string;
   /** Server-authored dimensions bound to the exact rendition, never catalogue slot names. */
   sourceVideoDimensions?: Array<{ url: string; width: number; height: number }>;
-  /** Optional codec/channel hints proven by source adapters or MP4/HLS inspection. */
-  sourceMediaCodecs?: SourceMediaCodecs;
   /** Internal source owner only, never accepted from raw catalogue properties. */
   sourceProviderId?: "mediathekview" | "orf" | "srf" | "youtube";
   /** Internal stale Filmliste slot URL rewritten to a canonical live URL during enrichment. */
@@ -160,8 +155,6 @@ export interface TvdbEpisode {
   runtime: number | null;
   seasonNumber: number;
   episodeNumber: number;
-  /** Optional TVDB v4 absolute episode number for anime / long-running numbering. */
-  absoluteNumber?: number | null;
   metadataSource?: "sonarr";
 }
 
@@ -178,12 +171,8 @@ export interface TvSearchContext {
 }
 
 // Ruleset Types
-export type RulesetExtractField = "title" | "description" | "topic" | "url_website";
-
 export interface Ruleset {
   id: number;
-  /** Stable database ID when loaded from `GeneratedRuleset`; preserves sibling rulesets per (tvdbId, topic). */
-  dbId?: string;
   mediaId: number;
   topic: string;
   priority: number;
@@ -191,11 +180,6 @@ export interface Ruleset {
   titleRegexRules: string; // JSON string
   episodeRegex: string | null;
   seasonRegex: string | null;
-  seasonOffset?: number;
-  episodeOffset?: number;
-  staticSeason?: number | null;
-  seasonMap?: Record<string, number>;
-  extractField?: RulesetExtractField;
   matchingStrategy: MatchingStrategy;
   media: Media;
 }
@@ -221,16 +205,12 @@ export interface Filter {
   attribute: string;
   type: MatchType;
   value: string | number;
-  caseInsensitive?: boolean;
 }
 
 export enum MatchType {
   ExactMatch = "ExactMatch",
   Contains = "Contains",
   Regex = "Regex",
-  NotExactMatch = "NotExactMatch",
-  NotContains = "NotContains",
-  NotRegex = "NotRegex",
   GreaterThan = "GreaterThan",
   LessThan = "LessThan",
 }
@@ -240,20 +220,18 @@ export interface TitleRegexRule {
   value?: string;
   field?: string;
   pattern?: string;
-  replacement?: string;
 }
 
 export enum TitleRegexRuleType {
   Static = "static",
   Regex = "regex",
-  Replace = "replace",
 }
 
 // Matched Episode Info
 export interface MatchedEpisodeInfo {
   episode: TvdbEpisode;
-  /** Complete scope of an explicitly verified whole programme or consecutive multi-episode; episode is its first member. */
-  pairedEpisodes?: TvdbEpisode[];
+  /** Complete scope of an explicitly verified whole programme; episode is its first member. */
+  pairedEpisodes?: [TvdbEpisode, TvdbEpisode];
   item: ApiResultItem;
   showName: string;
   releaseShowName?: string;
@@ -324,18 +302,13 @@ export enum EpisodeType {
 
 // Helper functions for TvdbData
 export function findEpisodeByAirDate(data: TvdbData, airDate: Date): TvdbEpisode | undefined {
-  if (Number.isNaN(airDate.getTime())) return undefined;
-  const targetYear = airDate.getUTCFullYear();
-  const targetMonth = airDate.getUTCMonth();
-  const targetDay = airDate.getUTCDate();
   return data.episodes.find((ep) => {
     if (!ep.aired) return false;
     const epDate = new Date(ep.aired);
-    if (Number.isNaN(epDate.getTime())) return false;
     return (
-      epDate.getUTCFullYear() === targetYear &&
-      epDate.getUTCMonth() === targetMonth &&
-      epDate.getUTCDate() === targetDay
+      epDate.getFullYear() === airDate.getFullYear() &&
+      epDate.getMonth() === airDate.getMonth() &&
+      epDate.getDate() === airDate.getDate()
     );
   });
 }

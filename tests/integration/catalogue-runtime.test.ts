@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { catalogueEntryId, catalogueEntryToApiItem, type CatalogueEntry } from "@/catalogue/types";
+import { catalogueEntryId, type CatalogueEntry } from "@/catalogue/types";
 import { selectedTestBackends } from "./backend-selection";
 
 const backends = selectedTestBackends();
@@ -129,179 +129,16 @@ function makeSynthetic25kCatalogue(): CatalogueEntry[] {
       urlSubtitle: "",
       isNew: true,
     },
-    // R2.2a parity fixtures intentionally placed at OLD timestamps (beyond the newest 600 rows)
-    // to prove stopword-only queries, ß/accents/digraphs, compounds, short titles, and description queries never drop.
-    {
-      channel: "BR",
-      topic: "Spielfilm",
-      title: "Die Straße nach München",
-      description: "Drama über einen Weg durch Bayern",
-      duration: 5400,
-      size: 1200 * 1024 * 1024,
-      broadcastAt: baseTs - 10_001,
-      catalogueUpdatedAt: baseTs - 10_001,
-      urlWebsite: "https://www.ardmediathek.de/video/strasse-muenchen",
-      urlVideo: "https://cdn.br.example/strasse-muenchen.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ARTE.DE",
-      topic: "Kino",
-      title: "Café Amélie",
-      description: "Sonderbericht aus Paris über Göttingen",
-      duration: 5100,
-      size: 1100 * 1024 * 1024,
-      broadcastAt: baseTs - 10_002,
-      catalogueUpdatedAt: baseTs - 10_002,
-      urlWebsite: "https://www.arte.tv/de/videos/cafe-amelie",
-      urlVideo: "https://cdn.arte.example/cafe-amelie.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ZDF",
-      topic: "Unter uns",
-      title: "Folge 42",
-      description: "Stopwort-Titel jenseits der neuesten 600 Zeilen",
-      duration: 1800,
-      size: 400 * 1024 * 1024,
-      broadcastAt: baseTs - 10_003,
-      catalogueUpdatedAt: baseTs - 10_003,
-      urlWebsite: "https://www.zdf.de/video/unter-uns-42",
-      urlVideo: "https://cdn.zdf.example/unter-uns-42.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ARD",
-      topic: "Spielfilm",
-      title: "Es",
-      description: "Klassiker",
-      duration: 6000,
-      size: 1500 * 1024 * 1024,
-      broadcastAt: baseTs - 10_004,
-      catalogueUpdatedAt: baseTs - 10_004,
-      urlWebsite: "https://www.ardmediathek.de/video/es",
-      urlVideo: "https://cdn.ard.example/es.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ZDF",
-      topic: "Wir",
-      title: "Staffel 1 Folge 1",
-      description: "Stopwort-Serie",
-      duration: 2700,
-      size: 700 * 1024 * 1024,
-      broadcastAt: baseTs - 10_005,
-      catalogueUpdatedAt: baseTs - 10_005,
-      urlWebsite: "https://www.zdf.de/video/wir-s01e01",
-      urlVideo: "https://cdn.zdf.example/wir-s01e01.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ZDF",
-      topic: "heute-show",
-      title: "Spezial vom Freitag",
-      description: "Satire mit M.A.S.H. Referenz",
-      duration: 1800,
-      size: 450 * 1024 * 1024,
-      broadcastAt: baseTs - 10_006,
-      catalogueUpdatedAt: baseTs - 10_006,
-      urlWebsite: "https://www.zdf.de/video/heute-show",
-      urlVideo: "https://cdn.zdf.example/heute-show.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "NDR",
-      topic: "Der Tatortreiniger",
-      title: "Ganz normale Jobs",
-      description: "Schotty im Einsatz",
-      duration: 1800,
-      size: 420 * 1024 * 1024,
-      broadcastAt: baseTs - 10_007,
-      catalogueUpdatedAt: baseTs - 10_007,
-      urlWebsite: "https://www.ardmediathek.de/video/tatortreiniger",
-      urlVideo: "https://cdn.ndr.example/tatortreiniger.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ARTE.DE",
-      topic: "Filmklassiker",
-      title: "M",
-      description: "Fritz Lang Klassiker",
-      duration: 6600,
-      size: 1600 * 1024 * 1024,
-      broadcastAt: baseTs - 10_008,
-      catalogueUpdatedAt: baseTs - 10_008,
-      urlWebsite: "https://www.arte.tv/de/videos/m-klassiker",
-      urlVideo: "https://cdn.arte.example/m-klassiker.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "ZDF",
-      topic: "24",
-      title: "Tag 1 Stunde 1",
-      description: "Echtzeit-Serie",
-      duration: 2700,
-      size: 800 * 1024 * 1024,
-      broadcastAt: baseTs - 10_009,
-      catalogueUpdatedAt: baseTs - 10_009,
-      urlWebsite: "https://www.zdf.de/video/24-s01e01",
-      urlVideo: "https://cdn.zdf.example/24-s01e01.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
-    {
-      channel: "3sat",
-      topic: "M.A.S.H.",
-      title: "Feldlazarett Folge 1",
-      description: "Klassiker",
-      duration: 1500,
-      size: 350 * 1024 * 1024,
-      broadcastAt: baseTs - 10_010,
-      catalogueUpdatedAt: baseTs - 10_010,
-      urlWebsite: "https://www.3sat.de/video/mash-1",
-      urlVideo: "https://cdn.3sat.example/mash-1.mp4",
-      urlVideoHd: "",
-      urlVideoLow: "",
-      urlSubtitle: "",
-      isNew: false,
-    },
   ];
   for (const t of targets) {
     entries.push({ ...t, id: catalogueEntryId(t) });
   }
   const channels = ["ARD", "ZDF", "BR", "NDR", "WDR", "SWR", "ARTE.DE", "3sat", "KiKA"];
-  const fillerCount = 25_000 - targets.length;
-  for (let i = 0; i < fillerCount; i++) {
+  for (let i = 0; i < 24_994; i++) {
     const channel = channels[i % channels.length];
     const base = {
       channel,
-      topic: i % 20 === 0 ? `240 Minuten Spezial ${i}` : `Magazin ${i % 400}`,
+      topic: `Magazin ${i % 400}`,
       title: `Beitrag Nummer ${i} vom Tag`,
       description: `Synthetischer Katalogeintrag ${i}`,
       duration: 600 + (i % 3600),
@@ -477,7 +314,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       expect(hyphenMs).toBeLessThan(100);
       expect(hyphenHits.map((e) => e.title)).toEqual(["Schmale-Schultern"]);
 
-      // Topic-only query sorted by exact-topic relevance first, then broadcastAt desc
+      // Topic-only query sorted by broadcastAt desc
       const topicHits = await store.search({
         queries: [{ fields: ["topic"], query: "Tatort" }],
         sortBy: "broadcastAt",
@@ -488,7 +325,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         "Münster-Nacht",
         "Grauroter Morgen",
         "Schmale-Schultern",
-        "Ganz normale Jobs",
       ]);
 
       // Cycle 2 regression: German stopword-containing titles must match on BOTH SQLite and PG 18
@@ -503,142 +339,12 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         limit: 10,
       });
       expect(stopwordHit2.map((e) => e.title)).toEqual(["Lach- und Sachgeschichten"]);
-      // R2.2a: Full SQLite <-> PostgreSQL 18 search parity (0 extensions, stopword-free, ß/accents/digraphs,
-      // punctuation-free tokens, German compound suffixes, short-title relevance, and description search).
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "strasse" }],
-            limit: 10,
-          })
-        ).map((e) => e.title)
-      ).toEqual(["Die Straße nach München"]);
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Muenchen" }],
-            limit: 10,
-          })
-        ).map((e) => e.title)
-      ).toEqual(["Die Straße nach München"]);
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Cafe" }],
-            limit: 10,
-          })
-        ).map((e) => e.title)
-      ).toEqual(["Café Amélie"]);
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Amelie" }],
-            limit: 10,
-          })
-        ).map((e) => e.title)
-      ).toEqual(["Café Amélie"]);
-      // Stopword-only titles placed beyond newest 600 rows MUST match via stopword-free index.
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Unter uns" }],
-            limit: 10,
-          })
-        ).map((e) => e.topic)
-      ).toEqual(["Unter uns"]);
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Es" }],
-            limit: 10,
-          })
-        )[0]?.title
-      ).toBe("Es");
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Wir" }],
-            limit: 10,
-          })
-        )[0]?.topic
-      ).toBe("Wir");
-      // Punctuation-free joined tokens ("heuteshow" -> "heute-show", "mash" -> "M.A.S.H.")
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "heuteshow" }],
-            limit: 10,
-          })
-        ).map((e) => e.topic)
-      ).toEqual(["heute-show"]);
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "mash" }],
-            limit: 10,
-          })
-        ).map((e) => e.topic)
-      ).toEqual(["M.A.S.H."]);
-      // German compound suffix subtoken ("Reiniger" -> "Der Tatortreiniger")
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "Reiniger" }],
-            limit: 10,
-          })
-        ).map((e) => e.topic)
-      ).toEqual(["Der Tatortreiniger"]);
-      // Short titles ("M", "24") ranked ahead of 24k newer "Magazin ..." / "240 Minuten ..." prefix hits!
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "M" }],
-            sortBy: "broadcastAt",
-            sortOrder: "desc",
-            limit: 10,
-          })
-        )[0]?.title
-      ).toBe("M");
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["topic", "title"], query: "24" }],
-            sortBy: "broadcastAt",
-            sortOrder: "desc",
-            limit: 10,
-          })
-        )[0]?.topic
-      ).toBe("24");
-      // Description-only field search hits dedicated description index and supports umlaut/digraph folding.
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["description"], query: "Christian Berkel" }],
-            limit: 10,
-          })
-        ).map((e) => e.title)
-      ).toEqual(["Schottys Kampf"]);
-      expect(
-        (
-          await store.search({
-            queries: [{ fields: ["description"], query: "Goettingen" }],
-            limit: 10,
-          })
-        ).map((e) => e.title)
-      ).toEqual(["Café Amélie"]);
-
       if (backend === "postgresql") {
         const planRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
-          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('simple', "searchText") @@ to_tsquery('simple', 'unter:* & uns:*')`
+          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', 'der:* & kriminalist:*')`
         );
         const planText = planRows.map((row) => row["QUERY PLAN"]).join("\n");
         expect(planText).toContain("CatalogueItem_fts_idx");
-
-        const descPlanRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
-          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('simple', "descriptionSearch") @@ to_tsquery('simple', 'christian:* & berkel:*')`
-        );
-        const descPlanText = descPlanRows.map((row) => row["QUERY PLAN"]).join("\n");
-        expect(descPlanText).toContain("CatalogueItem_description_fts_idx");
 
         // P2.1: Exact lookup for HD/SD/Low URLs + empty/fragment short-circuit + EXPLAIN index scan on 25k rows.
         expect(await store.findDownloadMetadataByVideoUrl("")).toBeNull();
@@ -813,46 +519,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       expect(fullSync.mode).toBe("full");
       expect(fullSync.itemCount).toBe(2);
 
-      // R2.2b: Geo column (col 18) persisted on SQLite & PG and projected to ApiResultItem.geo.
-      const syncedRows = await store.search({
-        queries: [{ fields: ["topic"], query: "Nordkrimi" }],
-        limit: 5,
-      });
-      expect(syncedRows[0]?.geo).toBe("DE");
-      expect(catalogueEntryToApiItem(syncedRows[0]!).geo).toBe("DE");
-
-      // R2.2b: Scheduled daily full sync keeps If-None-Match; only forceFull: true bypasses it.
-      const observedIfNoneMatch: Array<string | null> = [];
-      const conditionalFullFetch = vi.fn<typeof globalThis.fetch>(async (_input, init) => {
-        const reqHeaders = new Headers(init?.headers);
-        observedIfNoneMatch.push(reqHeaders.get("if-none-match"));
-        if (reqHeaders.get("if-none-match") === '"full-etag-1"') {
-          return new Response(null, { status: 304 });
-        }
-        return new Response(new Uint8Array(fullXz), {
-          status: 200,
-          headers: { etag: '"full-etag-1"' },
-        });
-      });
-      const scheduledFullNotModified = await syncLocalCatalogue({
-        mode: "full",
-        store,
-        fetchImpl: conditionalFullFetch,
-        lookupHost: publicLookup,
-        minDurationSeconds: 120,
-      });
-      expect(scheduledFullNotModified.mode).toBe("not_modified");
-      const forcedFull = await syncLocalCatalogue({
-        mode: "full",
-        forceFull: true,
-        store,
-        fetchImpl: conditionalFullFetch,
-        lookupHost: publicLookup,
-        minDurationSeconds: 120,
-      });
-      expect(forcedFull.mode).toBe("full");
-      expect(observedIfNoneMatch).toEqual(['"full-etag-1"', null]);
-
       const diffSync = await syncLocalCatalogue({
         mode: "diff",
         store,
@@ -881,7 +547,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       await expect(
         syncLocalCatalogue({
           mode: "full",
-          forceFull: true,
           store,
           fetchImpl: vi.fn<typeof globalThis.fetch>(
             async () => new Response(new Uint8Array(emptyXz), { status: 200 })
@@ -1221,6 +886,7 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         },
       ];
       await replaceSonarrSnapshot(manySeries);
+      const { catalogueEntryToApiItem } = await import("@/catalogue/types");
       const windowItems = tieEntries.map(catalogueEntryToApiItem);
       const { HttpRequestBudget } = await import("@/lib/fetch-retry");
       const windowMatches = await getSonarrRssMatches(
@@ -1414,8 +1080,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         urlSubtitle: "https://cdn.example.invalid/sub-newer.vtt",
         channel: "BR",
         broadcastAt: 1_760_300_400,
-        topic: "LookupTest",
-        title: "Mit Untertitel Neuer",
       });
 
       if (backend === "postgresql") {
@@ -1429,6 +1093,93 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         expect(names.has("CatalogueItem_urlVideoLow_md5_idx")).toBe(true);
         expect(names.has("CatalogueItem_urlVideoHd_idx")).toBe(false);
         expect(names.has("CatalogueItem_channel_topic_idx")).toBe(false);
+
+        // P2.2: Unchanged rows keep original catalogueUpdatedAt and execute as HOT updates,
+        // changed rows update both content and catalogueUpdatedAt, missing rows are purged.
+        const readHotUpdates = async (): Promise<number> => {
+          await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()::text");
+          await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()::text");
+          const [stat] = await prisma.$queryRaw<Array<{ hot: bigint }>>`
+            SELECT COALESCE(n_tup_hot_upd, 0)::bigint AS hot
+            FROM pg_stat_user_tables
+            WHERE schemaname = current_schema() AND relname = 'CatalogueItem'
+          `;
+          return Number(stat?.hot ?? 0);
+        };
+
+        const unchangedBase = {
+          channel: "ARD",
+          topic: "HOT-Test",
+          title: "Unveraenderter Beitrag",
+          description: "Beschreibung v1",
+          duration: 1800,
+          size: 500 * 1024 * 1024,
+          broadcastAt: 1_760_400_000,
+          catalogueUpdatedAt: 1_760_400_100,
+          urlWebsite: "https://www.ardmediathek.de/video/hot-unchanged",
+          urlVideo: "https://cdn.example.invalid/hot-unchanged.mp4",
+          urlVideoHd: "https://cdn.example.invalid/hot-unchanged-hd.mp4",
+          urlVideoLow: "",
+          urlSubtitle: "",
+          isNew: false,
+        };
+        const changedBase = {
+          ...unchangedBase,
+          title: "Geaenderter Beitrag",
+          urlWebsite: "https://www.ardmediathek.de/video/hot-changed",
+          urlVideo: "https://cdn.example.invalid/hot-changed.mp4",
+          urlVideoHd: "https://cdn.example.invalid/hot-changed-hd.mp4",
+        };
+        const removedBase = {
+          ...unchangedBase,
+          title: "Entfernter Beitrag",
+          urlWebsite: "https://www.ardmediathek.de/video/hot-removed",
+          urlVideo: "https://cdn.example.invalid/hot-removed.mp4",
+          urlVideoHd: "",
+        };
+        const unchangedRow: CatalogueEntry = {
+          ...unchangedBase,
+          id: catalogueEntryId(unchangedBase),
+        };
+        const changedRow: CatalogueEntry = { ...changedBase, id: catalogueEntryId(changedBase) };
+        const removedRow: CatalogueEntry = { ...removedBase, id: catalogueEntryId(removedBase) };
+
+        await store.replaceAll([unchangedRow, changedRow, removedRow]);
+        const hotBefore = await readHotUpdates();
+
+        const nextHeaderTs = 1_760_500_999;
+        await store.replaceAll([
+          { ...unchangedRow, catalogueUpdatedAt: nextHeaderTs },
+          {
+            ...changedRow,
+            description: "Beschreibung v2 geaendert",
+            catalogueUpdatedAt: nextHeaderTs,
+          },
+        ]);
+
+        let hotAfter = await readHotUpdates();
+        for (let attempt = 0; attempt < 25 && hotAfter <= hotBefore; attempt++) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          hotAfter = await readHotUpdates();
+        }
+        expect(hotAfter).toBeGreaterThan(hotBefore);
+
+        const persistedRows = await prisma.$queryRaw<
+          Array<{ id: string; description: string; catalogueUpdatedAt: number }>
+        >`
+          SELECT "id", "description", "catalogueUpdatedAt"
+          FROM "CatalogueItem"
+        `;
+        expect(persistedRows).toHaveLength(2);
+        const persistedUnchanged = persistedRows.find((r) => r.id === unchangedRow.id);
+        const persistedChanged = persistedRows.find((r) => r.id === changedRow.id);
+        const persistedRemoved = persistedRows.find((r) => r.id === removedRow.id);
+        expect(persistedUnchanged?.catalogueUpdatedAt).toBe(1_760_400_100);
+        expect(persistedChanged).toMatchObject({
+          description: "Beschreibung v2 geaendert",
+          catalogueUpdatedAt: nextHeaderTs,
+        });
+        expect(persistedRemoved).toBeUndefined();
       } else {
         const { DatabaseSync } = await import("node:sqlite");
         const checkDb = new DatabaseSync(sqliteCataloguePath, { readOnly: true });
@@ -1443,93 +1194,6 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         } finally {
           checkDb.close();
         }
-      }
-
-      // P2.2 + R2.2b: Unchanged rows keep original catalogueUpdatedAt on BOTH SQLite and PG
-      // (identical recent({ sortBy: "catalogueUpdatedAt" }) order); PG also verifies HOT updates.
-      const readHotUpdates = async (): Promise<number> => {
-        await prisma.$queryRawUnsafe("SELECT pg_stat_force_next_flush()::text");
-        await prisma.$queryRawUnsafe("SELECT pg_stat_clear_snapshot()::text");
-        const [stat] = await prisma.$queryRaw<Array<{ hot: bigint }>>`
-          SELECT COALESCE(n_tup_hot_upd, 0)::bigint AS hot
-          FROM pg_stat_user_tables
-          WHERE schemaname = current_schema() AND relname = 'CatalogueItem'
-        `;
-        return Number(stat?.hot ?? 0);
-      };
-
-      const unchangedBase = {
-        channel: "ARD",
-        topic: "HOT-Test",
-        title: "Unveraenderter Beitrag",
-        description: "Beschreibung v1",
-        duration: 1800,
-        size: 500 * 1024 * 1024,
-        broadcastAt: 1_760_400_000,
-        catalogueUpdatedAt: 1_760_400_100,
-        urlWebsite: "https://www.ardmediathek.de/video/hot-unchanged",
-        urlVideo: "https://cdn.example.invalid/hot-unchanged.mp4",
-        urlVideoHd: "https://cdn.example.invalid/hot-unchanged-hd.mp4",
-        urlVideoLow: "",
-        urlSubtitle: "",
-        geo: "DE-AT-CH",
-        isNew: false,
-      };
-      const changedBase = {
-        ...unchangedBase,
-        title: "Geaenderter Beitrag",
-        urlWebsite: "https://www.ardmediathek.de/video/hot-changed",
-        urlVideo: "https://cdn.example.invalid/hot-changed.mp4",
-        urlVideoHd: "https://cdn.example.invalid/hot-changed-hd.mp4",
-      };
-      const removedBase = {
-        ...unchangedBase,
-        title: "Entfernter Beitrag",
-        urlWebsite: "https://www.ardmediathek.de/video/hot-removed",
-        urlVideo: "https://cdn.example.invalid/hot-removed.mp4",
-        urlVideoHd: "",
-      };
-      const unchangedRow: CatalogueEntry = {
-        ...unchangedBase,
-        id: catalogueEntryId(unchangedBase),
-      };
-      const changedRow: CatalogueEntry = { ...changedBase, id: catalogueEntryId(changedBase) };
-      const removedRow: CatalogueEntry = { ...removedBase, id: catalogueEntryId(removedBase) };
-
-      await store.replaceAll([unchangedRow, changedRow, removedRow]);
-      const hotBefore = backend === "postgresql" ? await readHotUpdates() : 0;
-
-      const nextHeaderTs = 1_760_500_999;
-      await store.replaceAll([
-        { ...unchangedRow, catalogueUpdatedAt: nextHeaderTs },
-        {
-          ...changedRow,
-          description: "Beschreibung v2 geaendert",
-          catalogueUpdatedAt: nextHeaderTs,
-        },
-      ]);
-
-      const recentByUpdated = await store.recent({ sortBy: "catalogueUpdatedAt", limit: 10 });
-      expect(recentByUpdated).toHaveLength(2);
-      expect(recentByUpdated[0]).toMatchObject({
-        id: changedRow.id,
-        description: "Beschreibung v2 geaendert",
-        catalogueUpdatedAt: nextHeaderTs,
-        geo: "DE-AT-CH",
-      });
-      expect(recentByUpdated[1]).toMatchObject({
-        id: unchangedRow.id,
-        catalogueUpdatedAt: 1_760_400_100,
-        geo: "DE-AT-CH",
-      });
-
-      if (backend === "postgresql") {
-        let hotAfter = await readHotUpdates();
-        for (let attempt = 0; attempt < 25 && hotAfter <= hotBefore; attempt++) {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          hotAfter = await readHotUpdates();
-        }
-        expect(hotAfter).toBeGreaterThan(hotBefore);
       }
 
       // Read-only mode guard: PINGUFUNK_WRITES_ENABLED=0 performs zero writes and creates no missing SQLite file

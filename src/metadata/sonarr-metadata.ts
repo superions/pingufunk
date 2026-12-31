@@ -11,7 +11,6 @@ class SonarrMetadataError extends Error {
 
 const positiveId = z.number().int().positive().max(2_147_483_647);
 const optionalPositiveId = z.number().int().nonnegative().max(2_147_483_647).nullish();
-const optionalNonNegativeInt = z.number().int().nonnegative().max(2_147_483_647).nullish();
 const seriesSchema = z.object({
   id: positiveId,
   tvdbId: positiveId,
@@ -22,18 +21,6 @@ const seriesSchema = z.object({
   tmdbId: optionalPositiveId,
   tvMazeId: optionalPositiveId,
   tvRageId: optionalPositiveId,
-  qualityProfileId: optionalPositiveId,
-  languageProfileId: optionalPositiveId,
-  tags: z.array(z.number().int().nonnegative().max(2_147_483_647)).max(256).nullish(),
-  seasons: z
-    .array(
-      z.object({
-        seasonNumber: z.number().int().nonnegative().max(2_147_483_647),
-        monitored: z.boolean().optional(),
-      })
-    )
-    .max(1000)
-    .nullish(),
   alternateTitles: z
     .array(
       z.object({
@@ -51,10 +38,6 @@ const episodeSchema = z.object({
   seriesId: positiveId,
   seasonNumber: z.number().int().nonnegative().max(2_147_483_647),
   episodeNumber: z.number().int().nonnegative().max(2_147_483_647),
-  absoluteEpisodeNumber: optionalNonNegativeInt,
-  sceneSeasonNumber: optionalNonNegativeInt,
-  sceneEpisodeNumber: optionalNonNegativeInt,
-  sceneAbsoluteEpisodeNumber: optionalNonNegativeInt,
   title: z.string().trim().nullish(),
   airDateUtc: z.string().nullish(),
   airDate: z.string().nullish(),
@@ -75,11 +58,6 @@ export interface SonarrSeriesMetadata {
   tmdbId?: number | null;
   tvMazeId?: number | null;
   tvRageId?: number | null;
-  qualityProfileId?: number | null;
-  languageProfileId?: number | null;
-  tagIds?: number[];
-  tags?: string[];
-  unmonitoredSeasons?: number[];
   /** Only unrestricted series-wide aliases, never season mappings or conditional matches. */
   aliases?: string[];
 }
@@ -106,10 +84,6 @@ export interface SonarrEpisodeMetadata {
   seriesId: number;
   seasonNumber: number;
   episodeNumber: number;
-  absoluteEpisodeNumber?: number | null;
-  sceneSeasonNumber?: number | null;
-  sceneEpisodeNumber?: number | null;
-  sceneAbsoluteEpisodeNumber?: number | null;
   title: string;
   aired: Date | null;
   /** Explicit broadcast calendar day for identity checks; never an RSS instant. */
@@ -118,9 +92,6 @@ export interface SonarrEpisodeMetadata {
   expectedRuntimeSeconds: number | null;
   monitored: boolean;
   hasFile: boolean;
-  cutoffUnmet?: boolean;
-  currentQuality?: string | null;
-  currentLanguages?: string[];
 }
 
 /** Local IDs belong to this instance only; TVDB identifies the requested series. Skip malformed rows individually. */
@@ -146,16 +117,6 @@ export function parseSonarrSeries(payload: unknown): SonarrSeriesMetadata[] {
       tmdbId: normalizeOptionalId(series.tmdbId),
       tvMazeId: normalizeOptionalId(series.tvMazeId),
       tvRageId: normalizeOptionalId(series.tvRageId),
-      qualityProfileId: normalizeOptionalId(series.qualityProfileId),
-      languageProfileId: normalizeOptionalId(series.languageProfileId),
-      ...(series.tags ? { tagIds: [...new Set(series.tags)] } : {}),
-      ...(series.seasons
-        ? {
-            unmonitoredSeasons: series.seasons
-              .filter((season) => season.monitored === false)
-              .map((season) => season.seasonNumber),
-          }
-        : {}),
       ...(series.alternateTitles
         ? {
             aliases: [
@@ -226,18 +187,6 @@ export function parseSonarrEpisodes(payload: unknown, seriesId: number): SonarrE
       seriesId: episode.seriesId,
       seasonNumber: episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
-      ...(normalizeOptionalId(episode.absoluteEpisodeNumber) !== null
-        ? { absoluteEpisodeNumber: normalizeOptionalId(episode.absoluteEpisodeNumber) }
-        : {}),
-      ...(typeof episode.sceneSeasonNumber === "number"
-        ? { sceneSeasonNumber: episode.sceneSeasonNumber }
-        : {}),
-      ...(typeof episode.sceneEpisodeNumber === "number"
-        ? { sceneEpisodeNumber: episode.sceneEpisodeNumber }
-        : {}),
-      ...(normalizeOptionalId(episode.sceneAbsoluteEpisodeNumber) !== null
-        ? { sceneAbsoluteEpisodeNumber: normalizeOptionalId(episode.sceneAbsoluteEpisodeNumber) }
-        : {}),
       title: episode.title ?? "",
       aired: parseAired(episode.airDateUtc),
       ...(sourceDay(episode.airDate) ? { airedDay: sourceDay(episode.airDate) } : {}),
@@ -319,16 +268,13 @@ export function mergeSonarrShow(
           ? episode.expectedRuntimeSeconds / 60
           : null;
       const nextRuntime = sonarrRuntime ?? original.runtime;
-      const nextAbsolute = original.absoluteNumber ?? episode.absoluteEpisodeNumber ?? null;
       if (
         nextAltNames.length !== (original.alternateNames?.length ?? 0) ||
-        nextRuntime !== original.runtime ||
-        (nextAbsolute !== null && nextAbsolute !== (original.absoluteNumber ?? null))
+        nextRuntime !== original.runtime
       ) {
         episodes[originalIdx] = {
           ...original,
           ...(nextAltNames.length > 0 ? { alternateNames: nextAltNames } : {}),
-          ...(nextAbsolute !== null ? { absoluteNumber: nextAbsolute } : {}),
           runtime: nextRuntime,
         };
       }
@@ -340,7 +286,6 @@ export function mergeSonarrShow(
       runtime: episode.expectedRuntimeSeconds === null ? null : episode.expectedRuntimeSeconds / 60,
       seasonNumber: episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
-      ...(episode.absoluteEpisodeNumber ? { absoluteNumber: episode.absoluteEpisodeNumber } : {}),
       metadataSource: "sonarr",
     });
   }

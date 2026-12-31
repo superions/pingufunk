@@ -150,18 +150,12 @@ async function searchWindow(
           })()
         : Promise.resolve({ items: [], limited: false });
 
-    const srfQueryClauses = queries
-      .filter((q) => q.fields.includes("topic") || q.fields.includes("title"))
-      .map((q) => q.query.trim())
-      .filter(Boolean);
     const [indexedResult, swissResult] = await Promise.allSettled([
       indexedPromise,
       srfEnabled && size > 0
         ? searchSrfItems({
-            query: srfQueryClauses[0] ?? "",
-            ...(srfQueryClauses.length > 1 ? { queries: srfQueryClauses } : {}),
+            query: queries.find((q) => q.fields.includes("topic"))?.query || "",
             limit: Math.min(size, 100),
-            offset: options.offset,
             requestBudget: options.requestBudget,
             deadlineAt,
           })

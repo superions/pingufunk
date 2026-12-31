@@ -12,12 +12,6 @@ import {
   isDbPath,
   isNonRuntimePath,
 } from "../ci-detect-scope.mjs";
-import { validateGhcrManifestArgs } from "../ci-ghcr-manifest.mjs";
-import {
-  buildReleaseNotes,
-  extractChangelogSection,
-  parseSemverTag,
-} from "../ci-release-notes.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "../..");
 const workflowsDir = path.join(repoRoot, ".forgejo/workflows");
@@ -110,27 +104,6 @@ if (
   );
 }
 
-if (
-  !ciContent.includes('tags: ["v*.*.*"]') ||
-  !ciContent.includes("tested_migrator_image_id") ||
-  !ciContent.includes("superions/pingufunk-migrator") ||
-  !ciContent.includes("bash scripts/ci-scan-container.sh") ||
-  !ciContent.includes("node scripts/ci-release-notes.mjs")
-) {
-  errors.push(
-    ".forgejo/workflows/ci.yml: must wire SemVer tag trigger (v*.*.*), migrator GHCR publish (tested_migrator_image_id -> superions/pingufunk-migrator), Trivy/SBOM scan (ci-scan-container.sh) and CHANGELOG release notes (ci-release-notes.mjs)"
-  );
-}
-
-if (!ciContent.includes("pull_request:") || !ciContent.includes("github.event_name == 'push'")) {
-  errors.push(
-    ".forgejo/workflows/ci.yml: must enable pull_request trigger and strictly gate release on github.event_name == 'push'"
-  );
-}
-if (/^\s*schedule:/m.test(ciContent)) {
-  errors.push(".forgejo/workflows/ci.yml: must not activate an unauthorized schedule cron trigger");
-}
-
 if (ciContent.includes("canary-sources")) {
   errors.push(".forgejo/workflows/ci.yml: must never run manual canary-sources in standard CI");
 }
@@ -146,16 +119,9 @@ if (!/options:\s*\n(?:\s+-\s+\S+\n)*\s+-\s+canary\b/.test(integContent)) {
     ".forgejo/workflows/integration.yml: workflow_dispatch suite options must include canary"
   );
 }
-if (!/options:\s*\n(?:\s+-\s+\S+\n)*\s+-\s+e2e\b/.test(integContent)) {
+if (!/container:\s*\n\s+if:\s+inputs\.suite != 'canary'/.test(integContent)) {
   errors.push(
-    ".forgejo/workflows/integration.yml: workflow_dispatch suite options must include e2e"
-  );
-}
-if (
-  !/container:\s*\n\s+if:\s+inputs\.suite != 'canary' && inputs\.suite != 'e2e'/.test(integContent)
-) {
-  errors.push(
-    ".forgejo/workflows/integration.yml: container job must guard against canary and e2e with if: inputs.suite != 'canary' && inputs.suite != 'e2e'"
+    ".forgejo/workflows/integration.yml: container job must guard against canary with if: inputs.suite != 'canary'"
   );
 }
 if (
@@ -164,14 +130,6 @@ if (
 ) {
   errors.push(
     ".forgejo/workflows/integration.yml: must define lightweight canary job gated on inputs.suite == 'canary' running ./scripts/pf canary-sources"
-  );
-}
-if (
-  !/e2e:\s*\n\s+if:\s+inputs\.suite == 'e2e'/.test(integContent) ||
-  !integContent.includes("scripts/test/run.sh --suite ui.e2e --strict")
-) {
-  errors.push(
-    ".forgejo/workflows/integration.yml: must define lightweight e2e job gated on inputs.suite == 'e2e' running scripts/test/run.sh --suite ui.e2e --strict"
   );
 }
 if (/^\s*schedule:/m.test(integContent)) {
@@ -244,8 +202,6 @@ for (const dbPath of [
   "src/lib/cache.ts",
   "src/lib/settings.ts",
   "src/lib/notification-dedup.ts",
-  "src/lib/ui-session-revocation.ts",
-  "src/lib/release-signing-key.ts",
   "src/lib/write-gate.ts",
   "src/lib/download-paths.ts",
   "src/catalogue/store.ts",
@@ -452,61 +408,6 @@ const apiCancelled = await hasPassingParentCiRun({
   }),
 });
 assert.equal(apiCancelled.ok, false);
-
-// Causal contract checks for GHCR manifest validation & SemVer release notes (R8.2a)
-const validDigest = `sha256:${"a".repeat(64)}`;
-for (const tag of ["main", "latest", `sha-${baseSha}`, "v1.4.0", "v1.4"]) {
-  assert.deepEqual(validateGhcrManifestArgs(tag, validDigest, "superions/pingufunk"), {
-    tag,
-    expected: validDigest,
-    repo: "superions/pingufunk",
-  });
-  assert.deepEqual(validateGhcrManifestArgs(tag, validDigest, "superions/pingufunk-migrator"), {
-    tag,
-    expected: validDigest,
-    repo: "superions/pingufunk-migrator",
-  });
-}
-assert.throws(() => validateGhcrManifestArgs("v01.2.3", validDigest), /Invalid image tag/);
-assert.throws(() => validateGhcrManifestArgs("v1.2.3-rc1", validDigest), /Invalid image tag/);
-assert.throws(() => validateGhcrManifestArgs("main", "md5:bad"), /Invalid image identity/);
-assert.throws(
-  () => validateGhcrManifestArgs("main", validDigest, "evil/pingufunk"),
-  /Unsupported GHCR repository/
-);
-
-assert.deepEqual(parseSemverTag("refs/tags/v1.4.2"), {
-  tag: "v1.4.2",
-  version: "1.4.2",
-  minorTag: "v1.4",
-});
-assert.throws(() => parseSemverTag("v1.4"), /Invalid SemVer release tag/);
-assert.throws(() => parseSemverTag("v01.4.0"), /Invalid SemVer release tag/);
-
-const realChangelog = readFileSync(path.join(repoRoot, "CHANGELOG.md"), "utf8");
-const notes130 = buildReleaseNotes({
-  tag: "refs/tags/v1.3.0",
-  sha: baseSha,
-  changelogMarkdown: realChangelog,
-  packageVersion: "1.3.0",
-  runnerDigest: validDigest,
-  migratorDigest: validDigest,
-});
-assert.equal(notes130.includes("# Pingufunk v1.3.0"), true);
-assert.equal(notes130.includes(`ghcr.io/superions/pingufunk:v1.3.0@${validDigest}`), true);
-assert.equal(notes130.includes(`ghcr.io/superions/pingufunk-migrator:v1.3.0@${validDigest}`), true);
-assert.equal(notes130.includes(":v1.3`, `:latest`"), true);
-assert.throws(() => extractChangelogSection(realChangelog, "9.9.9"), /missing a release heading/);
-assert.throws(
-  () =>
-    buildReleaseNotes({
-      tag: "v1.3.0",
-      sha: baseSha,
-      changelogMarkdown: realChangelog,
-      packageVersion: "1.4.0",
-    }),
-  /does not match package\.json version/
-);
 
 if (errors.length > 0) {
   console.error("CI workflow verification failed:");

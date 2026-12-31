@@ -7,7 +7,6 @@ type AudioEvidence = "german" | "other" | "unknown";
 export interface LanguageEdition {
   audioEvidence: AudioEvidence;
   audioLanguage: string | null;
-  dualAudio: boolean;
   originalVersion: boolean;
   germanSubtitles: boolean;
   audioDescription: boolean;
@@ -15,11 +14,6 @@ export interface LanguageEdition {
   clearSpeech: boolean;
   variantKey: string;
   titleTokens: string[];
-}
-
-export interface LanguageEditionOptions {
-  /** Emit `.GERMAN.DL.` when German audio + a proven non-German original track are present (`download.includeOriginalAudio`). */
-  includeOriginalAudio?: boolean;
 }
 
 function normalizedLanguageCode(value: unknown): string | null {
@@ -98,8 +92,8 @@ function hasSignLanguageEvidence(item: ApiResultItem): boolean {
   return (
     item.signLanguage === true ||
     /\bgebärdensprache\b/i.test(item.title) ||
-    /(?:österreichische|deutschschweizer)\s+gebärdensprache/i.test(item.title) ||
-    /(?:^|[\s([{._-])(?:ÖGS|OEGS|DGS|DSGS)(?=$|[\s)\]},._:-])/i.test(item.title)
+    /österreichische\s+gebärdensprache/i.test(item.title) ||
+    /(?:^|[\s([{._-])(?:ÖGS|OEGS|DGS)(?=$|[\s)\]},._:-])/i.test(item.title)
   );
 }
 
@@ -107,24 +101,11 @@ function hasClearSpeechEvidence(item: ApiResultItem): boolean {
   return item.clearSpeech === true || /\bklare\s+sprache\b/i.test(item.title);
 }
 
-function hasProvenNonGermanOriginalTrack(item: ApiResultItem): boolean {
-  return (
-    item.sourceAudioTracks?.some((track) => {
-      const lang = normalizedLanguageCode(track.language);
-      if (!lang || isGermanLanguageCode(lang)) return false;
-      return track.kind === "original" || track.kind === "standard";
-    }) ?? false
-  );
-}
-
 /**
  * Derive edition evidence before title cleanup. Channel names, broadcaster domains,
  * and locale path segments are intentionally excluded as audio-language evidence.
  */
-export function classifyLanguageEdition(
-  item: ApiResultItem,
-  options?: LanguageEditionOptions
-): LanguageEdition {
+export function classifyLanguageEdition(item: ApiResultItem): LanguageEdition {
   const audioLanguage = normalizedLanguageCode(item.audioLanguage);
   const audioEvidence: AudioEvidence =
     audioLanguage === null ? "unknown" : isGermanLanguageCode(audioLanguage) ? "german" : "other";
@@ -133,10 +114,6 @@ export function classifyLanguageEdition(
   const audioDescription = item.audioDescription ?? hasAudioDescriptionEvidence(item);
   const signLanguage = item.signLanguage ?? hasSignLanguageEvidence(item);
   const clearSpeech = item.clearSpeech ?? hasClearSpeechEvidence(item);
-  const dualAudio =
-    audioEvidence === "german" &&
-    options?.includeOriginalAudio === true &&
-    hasProvenNonGermanOriginalTrack(item);
 
   const featureTokens = [
     ...(audioDescription ? ["AD"] : []),
@@ -146,11 +123,10 @@ export function classifyLanguageEdition(
   // Preserve original-version identity below without triggering OV exclusions
   // for a release whose actual audio is already proved German. Subtitle-language
   // metadata does not prove burned-in captions; SUBBED triggers Arr hardcoded-sub exclusions.
-  // Keep concrete non-German language tags alongside OV (e.g. `.ENGLISH.OV.`, `.FRENCH.OV.`).
-  const otherLanguageTag = audioEvidence === "other" ? languageReleaseTag(audioLanguage) : null;
+  const otherLanguageTag =
+    audioEvidence === "other" && !originalVersion ? languageReleaseTag(audioLanguage) : null;
   const titleTokens = [
     ...(audioEvidence === "german" ? ["GERMAN"] : []),
-    ...(dualAudio ? ["DL"] : []),
     ...(otherLanguageTag ? [otherLanguageTag] : []),
     ...(originalVersion && audioEvidence !== "german" ? ["OV"] : []),
     ...(audioEvidence === "german" ? featureTokens : []),
@@ -165,7 +141,6 @@ export function classifyLanguageEdition(
   return {
     audioEvidence,
     audioLanguage,
-    dualAudio,
     originalVersion,
     germanSubtitles,
     audioDescription,

@@ -219,8 +219,6 @@ export function CatalogueSyncCard({ form }: MatchingCardProps) {
       description="Speichert die offizielle MediathekView-Filmliste lokal (täglicher Voll-Sync + stündliches Diff) für schnelle lokale Suchen ohne externe API-Abhängigkeit."
       endpoint="/api/catalogue/sync"
       postBody={{ mode: "auto" }}
-      secondarySyncLabel="Voll-Sync erzwingen"
-      secondaryPostBody={{ mode: "full" }}
       extractPostStatus={(p) =>
         p && typeof p === "object"
           ? ((p as { status?: CatalogueStatusPayload | null }).status ?? null)

@@ -1,24 +1,46 @@
-import { createHash } from "node:crypto";
-import { LRUCache } from "lru-cache";
-import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { readBoundedProviderBytes } from "./bounded-provider-json";
+import { createHash } from "node:crypto";
 import { FetchBudgetError, fetchWithRetry, type HttpRequestBudget } from "./fetch-retry";
-import type { ProxyScope } from "./http-transport";
-import {
-  parseMp4MoovFacts,
-  UnsupportedMetadata,
-  type Mp4MediaFacts,
-} from "./mp4-audio-language-parser";
-import { isProbeableMp4 } from "./mp4-audio-language-policy";
-
-export type { Mp4MediaFacts } from "./mp4-audio-language-parser";
-export { isProbeableBroadcasterHls, isProbeableMp4 } from "./mp4-audio-language-policy";
+import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "./ip-safety";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { LRUCache } from "lru-cache";
 
 const MAX_BYTES = 1024 * 1024;
-const PARSER_VERSION = "mp4-tracks-v4";
+const hosts = new Set([
+  "rodlzdf-a.akamaihd.net",
+  "nrodlzdf-a.akamaihd.net",
+  "ctv-videos.daserste.de",
+]);
 
+function isArteProgressiveMp4Path(url: URL): boolean {
+  return !url.hash && /\/\d{6}-\d{3}-[A-Z]_/.test(url.pathname);
+}
+
+/** Only known public progressive CDNs; no arbitrary URL, private host, redirect or credentials. */
+export function isProbeableMp4(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return (
+      url.protocol === "https:" &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !isPrivateOrLoopbackHostname(url.hostname) &&
+      (hosts.has(url.hostname) || isArteProgressiveMp4Path(url)) &&
+      /\.mp4$/i.test(url.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+class UnsupportedMetadata extends Error {}
 class AssetVersionChanged extends Error {}
 
+export interface Mp4MediaFacts {
+  audioLanguage: string | null;
+  videoDimensions: { width: number; height: number } | null;
+}
 const unknownFacts = (): Mp4MediaFacts => {
   recordDecision("language", "language_unknown", "missing");
   recordDecision("rendition", "rendition_unverified", "missing");
@@ -30,7 +52,6 @@ export interface Mp4ProofContext {
   fingerprint: string;
   isCurrent: () => boolean;
 }
-
 interface AssetProof {
   facts: Mp4MediaFacts;
   fingerprint: string;
@@ -38,7 +59,6 @@ interface AssetProof {
   total: number;
   expiresAt: number;
 }
-
 interface ProbeFlight {
   promise: Promise<Mp4MediaFacts>;
   fingerprint?: string;
@@ -46,9 +66,9 @@ interface ProbeFlight {
   budget: HttpRequestBudget;
   charged: WeakSet<HttpRequestBudget>;
 }
-
 const proofs = new LRUCache<string, AssetProof>({ max: 256 });
 const flights = new Map<string, ProbeFlight>();
+const PARSER_VERSION = "mp4-tracks-v3";
 
 function strongEtag(value: string | null): string | null {
   // Last-Modified alone is not a strong validator: shared CDN clock provenance
@@ -90,14 +110,13 @@ export async function probeMp4MediaFacts(
   includeDimensions = true,
   contextOrAsset?: Mp4ProofContext | ((fingerprint: string) => void),
   signal?: AbortSignal,
-  searchContext?: Mp4ProofContext,
-  proxyScope?: ProxyScope
+  searchContext?: Mp4ProofContext
 ): Promise<Mp4MediaFacts> {
   const context = typeof contextOrAsset === "function" ? searchContext : contextOrAsset;
   const onVerifiedAsset = typeof contextOrAsset === "function" ? contextOrAsset : undefined;
   signal?.throwIfAborted();
   if (!isProbeableMp4(url) || context?.isCurrent() === false) return unknownFacts();
-  if (!context) {
+  if (!context)
     return readMp4MediaFacts(
       url,
       budget,
@@ -106,20 +125,10 @@ export async function probeMp4MediaFacts(
       undefined,
       undefined,
       onVerifiedAsset,
-      signal,
-      proxyScope
+      signal
     );
-  }
   const key = createHash("sha256")
-    .update(
-      JSON.stringify([
-        PARSER_VERSION,
-        context.fingerprint,
-        url,
-        includeDimensions,
-        proxyScope ?? "",
-      ])
-    )
+    .update(JSON.stringify([PARSER_VERSION, context.fingerprint, url, includeDimensions]))
     .digest("hex");
   const pending = flights.get(key);
   if (pending) {
@@ -146,8 +155,7 @@ export async function probeMp4MediaFacts(
     (fingerprint) => {
       flight.fingerprint = fingerprint;
     },
-    signal,
-    proxyScope
+    signal
   ).finally(() => {
     if (flights.get(key) === flight) flights.delete(key);
   });
@@ -159,6 +167,10 @@ export async function probeMp4MediaFacts(
 
 /**
  * Up to six 1-MiB windows, seeking only by bounded, declared ISO-BMFF box sizes.
+ * Sample tables (`stts`/`ctts`/`stsz`/`stco`) can make moov/trak many MiB long:
+ * they are not language/dimension evidence and must not trigger extra seeks once
+ * `stsd` is inspected. Every track header still has to be inspected, so an
+ * incomplete/conflicting track or exceeding the bounded window cap stays unknown.
  */
 async function readMp4MediaFacts(
   url: string,
@@ -168,26 +180,23 @@ async function readMp4MediaFacts(
   context?: Mp4ProofContext,
   onAttempt?: () => void,
   onVerifiedAsset?: (fingerprint: string) => void,
-  signal?: AbortSignal,
-  proxyScope?: ProxyScope
+  signal?: AbortSignal
 ): Promise<Mp4MediaFacts> {
   if (!isProbeableMp4(url)) return unknownFacts();
   let total: number | undefined;
   let validator: string | null = null;
   const windows: Array<{ start: number; data: Buffer }> = [];
   let requests = 0;
-
+  let boxes = 0;
   function hasCachedRange(start: number, size: number): boolean {
     return windows.some(
       (window) => start >= window.start && start + size <= window.start + window.data.length
     );
   }
-
   async function read(start: number, size: number): Promise<Buffer> {
     if (Date.now() >= budget.deadlineAt) throw new FetchBudgetError();
-    if (!Number.isSafeInteger(start) || start < 0 || size < 1 || size > MAX_BYTES) {
+    if (!Number.isSafeInteger(start) || start < 0 || size < 1 || size > MAX_BYTES)
       throw new UnsupportedMetadata();
-    }
     const cached = windows.find(
       (window) => start >= window.start && start + size <= window.start + window.data.length
     );
@@ -196,13 +205,17 @@ async function readMp4MediaFacts(
       requests >= 6 ||
       budget.remainingAttempts === 0 ||
       (total !== undefined && start + size > total)
-    ) {
+    )
       throw new UnsupportedMetadata();
-    }
     if (requests > 0 && !validator) throw new AssetVersionChanged();
     requests++;
     onAttempt?.();
+    // Parent metadata may precede a trailer seek by a few bytes. Include that
+    // small look-behind instead of spending a second overlapping 1-MiB window.
     const rangeStart = Math.max(0, start - Math.min(256, MAX_BYTES - size));
+    if (requests === 1) {
+      await assertPublicHostnameResolves(url);
+    }
     const response = await fetchWithRetry(
       url,
       {
@@ -214,7 +227,7 @@ async function readMp4MediaFacts(
           ...(requests > 1 && validator ? { "If-Range": validator } : {}),
         },
       },
-      { requestBudget: budget, maxRetries: 0, ...(proxyScope ? { proxyScope } : {}) }
+      { requestBudget: budget, maxRetries: 0 }
     );
     if (response.status === 429 || response.status >= 500) {
       void response.body?.cancel().catch(() => {});
@@ -247,17 +260,84 @@ async function readMp4MediaFacts(
     total = length;
     if (requests === 1) validator = currentValidator;
     const data = await readBoundedProviderBytes(response, budget.deadlineAt, MAX_BYTES);
-    if (data.length !== end - from + 1 || data.length < start - from + size) {
+    if (data.length !== end - from + 1 || data.length < start - from + size)
       throw new UnsupportedMetadata();
-    }
     windows.push({ start: from, data });
     return data.subarray(start - from, start - from + size);
+  }
+
+  async function headerAt(start: number, parentEnd: number) {
+    if (++boxes > 4096 || parentEnd - start < 8) throw new UnsupportedMetadata();
+    const data = await read(start, 8);
+    let size = data.readUInt32BE(0);
+    let header = 8;
+    if (size === 1) {
+      if (parentEnd - start < 16) throw new UnsupportedMetadata();
+      const extended = (await read(start + 8, 8)).readBigUInt64BE(0);
+      if (extended > BigInt(Number.MAX_SAFE_INTEGER)) throw new UnsupportedMetadata();
+      size = Number(extended);
+      header = 16;
+    }
+    if (size < header || size > parentEnd - start) throw new UnsupportedMetadata();
+    return { type: data.toString("ascii", 4, 8), start: start + header, end: start + size };
+  }
+
+  async function fields(start: number, end: number) {
+    const result = [];
+    while (start < end) {
+      const current = await headerAt(start, end);
+      result.push(current);
+      start = current.end;
+    }
+    return result;
+  }
+
+  async function videoDimensions(metadata: Awaited<ReturnType<typeof fields>>) {
+    try {
+      const minf = metadata.filter((b) => b.type === "minf");
+      if (minf.length !== 1) return null;
+      const stbl = (await fields(minf[0].start, minf[0].end)).filter((b) => b.type === "stbl");
+      if (stbl.length !== 1) return null;
+      let stsdBox: Awaited<ReturnType<typeof headerAt>> | null = null;
+      for (let cursor = stbl[0].start; cursor < stbl[0].end;) {
+        // Sample tables (stts/ctts/stsz/stco) can span many MiB in feature-length MP4s.
+        // Once stsd is found, stop scanning further stbl siblings once they leave
+        // cached windows so subsequent audio trak headers are reached within budget.
+        if (stsdBox && !hasCachedRange(cursor, 8)) break;
+        const current = await headerAt(cursor, stbl[0].end);
+        cursor = current.end;
+        if (current.type === "stsd") {
+          if (stsdBox) return null;
+          stsdBox = current;
+        }
+      }
+      if (!stsdBox || stsdBox.end - stsdBox.start < 8) return null;
+      const description = await read(stsdBox.start, 8);
+      // FullBox v0, one VisualSampleEntry. Multiple/changing descriptions are unknown.
+      if (description.readUInt32BE(0) !== 0 || description.readUInt32BE(4) !== 1) return null;
+      const entry = await headerAt(stsdBox.start + 8, stsdBox.end);
+      if (
+        entry.end !== stsdBox.end ||
+        !["avc1", "avc3", "hvc1", "hev1", "vp09", "av01", "mp4v"].includes(entry.type) ||
+        entry.end - entry.start < 78
+      )
+        return null;
+      const dimensions = await read(entry.start + 24, 4);
+      const width = dimensions.readUInt16BE(0),
+        height = dimensions.readUInt16BE(2);
+      return width > 0 && height > 0 ? { width, height } : null;
+    } catch (error) {
+      if (!(error instanceof UnsupportedMetadata)) throw error;
+      return null;
+    }
   }
 
   try {
     await read(0, 8);
     if (key) {
       const cached = proofs.get(key);
+      // Every temporal hit still validates a fresh bounded first range. A
+      // rotated signed URL, missing/changed validator or expired context is a miss.
       if (
         cached &&
         validator &&
@@ -272,49 +352,84 @@ async function readMp4MediaFacts(
       }
       proofs.delete(key);
     }
-
-    const facts = await parseMp4MoovFacts(
-      total!,
-      {
-        read,
-        hasCachedRange,
-        assertWithinBudget: () => {
-          if (Date.now() >= budget.deadlineAt) throw new FetchBudgetError();
-        },
-      },
-      includeDimensions
-    );
-    if (!facts) return unknownFacts();
-    if (context?.isCurrent() === false) return unknownFacts();
-
-    const fingerprint = createHash("sha256")
-      .update(
-        JSON.stringify([
+    for (let offset = 0; offset < total!;) {
+      const current = await headerAt(offset, total!);
+      offset = current.end;
+      if (current.type !== "moov") continue;
+      const languages: Array<string | null> = [];
+      const videos: Array<{ width: number; height: number } | null> = [];
+      for (const track of (await fields(current.start, current.end)).filter(
+        (b) => b.type === "trak"
+      )) {
+        const media = (await fields(track.start, track.end)).filter((b) => b.type === "mdia");
+        if (media.length !== 1) return unknownFacts();
+        const metadata = await fields(media[0].start, media[0].end);
+        const handlers = metadata.filter((b) => b.type === "hdlr");
+        if (handlers.length !== 1 || handlers[0].end - handlers[0].start < 12)
+          return unknownFacts();
+        const handler = (await read(handlers[0].start + 8, 4)).toString("ascii");
+        if (handler === "vide") {
+          if (includeDimensions) videos.push(await videoDimensions(metadata));
+          continue;
+        }
+        if (handler !== "soun") continue;
+        const headers = metadata.filter((b) => b.type === "mdhd");
+        if (headers.length !== 1 || headers[0].end === headers[0].start) return unknownFacts();
+        const version = (await read(headers[0].start, 1))[0];
+        const languageOffset = version === 0 ? 20 : version === 1 ? 32 : -1;
+        if (languageOffset < 0 || headers[0].end - headers[0].start < languageOffset + 4)
+          return unknownFacts();
+        const packed = (await read(headers[0].start + languageOffset, 2)).readUInt16BE(0);
+        const letters = [10, 5, 0].map((shift) => (packed >> shift) & 31);
+        if (packed & 0x8000 || letters.some((letter) => letter < 1 || letter > 26))
+          return unknownFacts();
+        const code = String.fromCharCode(...letters.map((letter) => letter + 96));
+        let language: string | null = null;
+        if (!["und", "mul", "zxx"].includes(code)) {
+          try {
+            language = new Intl.Locale(code).language;
+          } catch {
+            return unknownFacts();
+          }
+        }
+        languages.push(language);
+      }
+      if (Date.now() >= budget.deadlineAt) throw new FetchBudgetError();
+      const facts: Mp4MediaFacts = {
+        audioLanguage:
+          languages.length && languages.every((language) => language && language === languages[0])
+            ? languages[0]
+            : null,
+        videoDimensions: videos.length === 1 ? videos[0] : null,
+      };
+      if (context?.isCurrent() === false) return unknownFacts();
+      const fingerprint = createHash("sha256")
+        .update(
+          JSON.stringify([
+            validator,
+            total,
+            windows.map((window) => [
+              window.start,
+              createHash("sha256").update(window.data).digest("hex"),
+            ]),
+          ])
+        )
+        .digest("hex");
+      onVerifiedAsset?.(fingerprint);
+      const ttl = key ? 300_000 : 0;
+      if (key && validator && total && ttl > 0 && (facts.audioLanguage || facts.videoDimensions))
+        proofs.set(key, {
+          facts: structuredClone(facts),
+          fingerprint,
           validator,
           total,
-          windows.map((window) => [
-            window.start,
-            createHash("sha256").update(window.data).digest("hex"),
-          ]),
-        ])
-      )
-      .digest("hex");
-    onVerifiedAsset?.(fingerprint);
-    const ttl = key ? 300_000 : 0;
-    if (key && validator && total && ttl > 0 && (facts.audioLanguage || facts.videoDimensions)) {
-      proofs.set(key, {
-        facts: structuredClone(facts),
-        fingerprint,
-        validator,
-        total,
-        expiresAt: Date.now() + ttl,
-      });
+          expiresAt: Date.now() + ttl,
+        });
+      return facts;
     }
-    return facts;
   } catch (error) {
-    if (!(error instanceof UnsupportedMetadata) && !(error instanceof AssetVersionChanged)) {
+    if (!(error instanceof UnsupportedMetadata) && !(error instanceof AssetVersionChanged))
       throw error;
-    }
     if (key) proofs.delete(key);
     recordDecision("rendition", "rendition_unverified", "missing");
   }

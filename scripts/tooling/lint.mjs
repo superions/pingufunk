@@ -134,7 +134,6 @@ if (!oxlintOnly && !typeAwareOnly) {
             "prisma.config.ts",
             "prisma/legacy/sqlite/prisma.config.ts",
             "next.config.ts",
-            "playwright.config.ts",
             "vitest.config.mts",
           ];
 
