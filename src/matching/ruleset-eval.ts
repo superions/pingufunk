@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { parseGermanDate, resolveFallbackAirDate } from "@/lib/german-date";
 import { MAX_REGEX_LENGTH, validateSafeRegex } from "@/lib/safe-regex";
+
+// Prevent Zod v4's browser JIT probe (`new Function`) from triggering strict CSP `script-src: eval` violations.
+if (typeof window !== "undefined") {
+  z.config({ jitless: true });
+}
 import type {
   ApiResultItem,
   Filter,

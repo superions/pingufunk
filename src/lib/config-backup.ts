@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { MAX_REGEX_LENGTH, validateSafeRegex } from "./safe-regex";
+
+// Prevent Zod v4's browser JIT probe (`new Function`) from triggering strict CSP `script-src: eval` violations.
+if (typeof window !== "undefined") {
+  z.config({ jitless: true });
+}
 import {
   DEFAULT_PRODUCT_SETTINGS,
   isWritableSettingKey,

@@ -1,4 +1,9 @@
 import { z } from "zod";
+
+// Prevent Zod v4's browser JIT probe (`new Function`) from triggering strict CSP `script-src: eval` violations.
+if (typeof window !== "undefined") {
+  z.config({ jitless: true });
+}
 import { sourceDay } from "./content-dates.ts";
 
 export const YOUTUBE_REGISTRY_KEY = "internal.youtube.registry.v1";

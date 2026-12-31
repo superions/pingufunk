@@ -233,7 +233,12 @@
     {
       "id": "quality.test-files",
       "reason": "Test file changes must satisfy the non-increase test quality ratchet.",
-      "paths": ["src/**/*.test.ts", "src/**/*.test.tsx", "tests/**/*.test.ts"],
+      "paths": [
+        "src/**/*.test.ts",
+        "src/**/*.test.tsx",
+        "tests/**/*.test.ts",
+        "tests/**/*.spec.ts"
+      ],
       "select_suites": ["test.quality-ratchet"]
     },
     {
@@ -259,6 +264,7 @@
         ".oxlintrc.json",
         "scripts/tooling/oxlint-type-aware.json",
         "tsconfig.json",
+        "playwright.config.ts",
         "vitest.config.mts",
         "next.config.ts",
         "knip.json"

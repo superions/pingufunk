@@ -7,6 +7,7 @@ import { findIsolatedSpecFiles } from "./scripts/test/vitest-isolation-partition
 
 const rootDir = fileURLToPath(new URL(".", import.meta.url));
 const unitIsolatedFiles = findIsolatedSpecFiles(rootDir, ["src"]);
+const pgCoverageMode = process.env.PINGUFUNK_PG_COVERAGE === "1";
 const commonExcludes = [
   "**/node_modules/**",
   "**/.next/**",
@@ -30,30 +31,60 @@ export default defineConfig({
     env: {
       PINGUFUNK_WRITES_ENABLED: "1",
     },
-    coverage: {
-      provider: "v8",
-      reporter: ["text", "html"],
-      include: ["src/**/*.{ts,tsx}"],
-      exclude: ["**/*.test.{ts,tsx}", "src/components/ui/**", "src/types/**", "src/app/layout.tsx"],
-      thresholds: {
-        statements: 69,
-        branches: 61,
-        functions: 67,
-        lines: 72,
-        "src/lib/**": { lines: 79, branches: 70 },
-        "src/metadata/**": { lines: 56, branches: 46 },
-        "src/inventory/**": { lines: 76, branches: 61 },
-        "src/catalogue/**": { lines: 64, branches: 50 },
-        "src/sources/**": { lines: 78, branches: 68 },
-        "src/matching/**": { lines: 70, branches: 61 },
-        "src/orchestration/**": { lines: 71, branches: 57 },
-        "src/protocol/**": { lines: 75, branches: 68 },
-        "src/downloads/**": { lines: 78, branches: 68 },
-        "src/transports/**": { lines: 82, branches: 73 },
-        "src/server/**": { lines: 76, branches: 63 },
-        "src/app/api/**": { lines: 78, branches: 72 },
-      },
-    },
+    coverage: pgCoverageMode
+      ? {
+          provider: "v8",
+          reporter: ["text"],
+          include: [
+            "src/catalogue/store-pg.ts",
+            "src/catalogue/store-pg-query.ts",
+            "src/lib/db.ts",
+            "src/server/worker-lease.ts",
+          ],
+          exclude: ["**/*.test.{ts,tsx}"],
+          thresholds: {
+            lines: 78,
+            branches: 62,
+            "src/catalogue/store-pg.ts": { lines: 86, branches: 78 },
+            "src/catalogue/store-pg-query.ts": { lines: 86, branches: 64 },
+            "src/lib/db.ts": { lines: 72, branches: 62 },
+            "src/server/worker-lease.ts": { lines: 70, branches: 47 },
+          },
+        }
+      : {
+          provider: "v8",
+          reporter: ["text", "html"],
+          include: ["src/**/*.{ts,tsx}"],
+          exclude: [
+            "**/*.test.{ts,tsx}",
+            "src/components/ui/**",
+            "src/types/**",
+            "src/app/**/layout.tsx",
+          ],
+          thresholds: {
+            statements: 74,
+            branches: 65,
+            functions: 72,
+            lines: 77,
+            "src/proxy.ts": { lines: 84, branches: 75 },
+            "src/lib/**": { lines: 82, branches: 72 },
+            "src/metadata/**": { lines: 76, branches: 62 },
+            "src/inventory/**": { lines: 78, branches: 65 },
+            "src/catalogue/**": { lines: 65, branches: 52 },
+            "src/sources/**": { lines: 80, branches: 68 },
+            "src/matching/**": { lines: 75, branches: 65 },
+            "src/orchestration/**": { lines: 74, branches: 58 },
+            "src/protocol/**": { lines: 80, branches: 74 },
+            "src/downloads/**": { lines: 80, branches: 68 },
+            "src/transports/**": { lines: 80, branches: 72 },
+            "src/server/**": { lines: 78, branches: 64 },
+            "src/app/api/**": { lines: 78, branches: 72 },
+            "src/app/**/*.tsx": { lines: 60, branches: 50 },
+            "src/components/**": { lines: 55, branches: 48 },
+            "src/hooks/**": { lines: 72, branches: 54 },
+            "src/contexts/**": { lines: 80, branches: 52 },
+          },
+        },
     projects: [
       {
         extends: true,

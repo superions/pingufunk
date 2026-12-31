@@ -1,4 +1,9 @@
 import { z } from "zod";
+
+// Prevent Zod v4's browser JIT probe (`new Function`) from triggering strict CSP `script-src: eval` violations.
+if (typeof window !== "undefined") {
+  z.config({ jitless: true });
+}
 import { DECISION_REASONS } from "./decision-diagnostics";
 
 const importDiagnosisSchema = z

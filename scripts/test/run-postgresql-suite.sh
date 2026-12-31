@@ -20,6 +20,7 @@ CI_PG_STARTED=0
 CI_PG_NETWORK_CREATED=0
 
 cleanup() {
+  rm -rf coverage 2>/dev/null || true
   if [[ "$CI_PG_STARTED" == "1" ]]; then
     if [[ "$(docker inspect --format '{{.State.Paused}}' "$CI_PG_CONTAINER" 2>/dev/null || true)" == "true" ]]; then
       docker unpause "$CI_PG_CONTAINER" >/dev/null || true
@@ -137,10 +138,16 @@ for test_file in tests/integration/*.test.ts; do
   esac
 done
 
+pg_coverage_args=()
+if [[ "${PINGUFUNK_PG_COVERAGE:-1}" == "1" ]]; then
+  export PINGUFUNK_PG_COVERAGE=1
+  pg_coverage_args=(--coverage)
+fi
+
 PINGUFUNK_REQUIRE_PG_TESTS=1 \
   PINGUFUNK_TEST_DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
   DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa" \
-  node scripts/test/run-vitest.mjs -- --run --project integration-postgresql "${standard_pg_tests[@]}"
+  node scripts/test/run-vitest.mjs -- --run --project integration-postgresql "${pg_coverage_args[@]}" "${standard_pg_tests[@]}"
 
 # Pause only this harness-owned container, after the parallel CRUD suites finish.
 DATABASE_URL="postgresql://pingufunk_qa_runtime:${CI_PG_PASSWORD}@127.0.0.1:${port}/pingufunk_qa?schema=p15_reconnect" \

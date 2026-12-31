@@ -76,6 +76,7 @@ jobs:
       - name: Test PostgreSQL migration and runtime against disposable PostgreSQL
         env:
           PINGUFUNK_CI_POSTGRES_IMAGE: postgres:18-alpine
+          PINGUFUNK_PG_COVERAGE: "1"
         run: bash scripts/test/run.sh --suite database.postgresql --strict
 
   # Build, smoke-test, and Trivy/SBOM-scan both runner and migrator containers in parallel

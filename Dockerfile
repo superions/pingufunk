@@ -44,7 +44,7 @@ RUN apk upgrade --no-cache && apk add --no-cache su-exec && chmod +x ./scripts/m
               /app/node_modules/@typescript /app/node_modules/typescript /app/node_modules/node-gyp /app/node_modules/tar /app/node_modules/prebuild-install \
               /app/node_modules/vitest /app/node_modules/@vitest /app/node_modules/vite /app/node_modules/happy-dom /app/node_modules/knip \
               /app/node_modules/prettier /app/node_modules/@tailwindcss /app/node_modules/tailwindcss /app/node_modules/next \
-              /app/node_modules/husky /app/node_modules/lint-staged /app/node_modules/@testing-library \
+              /app/node_modules/husky /app/node_modules/lint-staged /app/node_modules/@testing-library /app/node_modules/@playwright /app/node_modules/playwright-core /app/node_modules/playwright \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack
 # The one-shot migrator invokes the locked Prisma CLI through node, not global npm/yarn.
 ENTRYPOINT ["/app/scripts/migrate-entrypoint.sh"]

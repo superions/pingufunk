@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
 import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
+import { describeError, logger } from "@/lib/logger";
 import { writesEnabled } from "@/lib/write-gate";
 import { executeUiSearch, parseUiSearchParams } from "@/orchestration/ui-search";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
@@ -23,7 +24,8 @@ export const GET = withApiHandler({ scope: "Search" }, async ({ request }) => {
     }
     try {
       return await executeUiSearch(parsed.params, buildUiNzbPayload);
-    } catch {
+    } catch (error) {
+      logger.warn("Search", "UI search failed", describeError(error));
       recordDecision("request", "request_failed", "unavailable");
       return {
         status: 503,

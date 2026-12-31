@@ -17,6 +17,8 @@
 /coverage
 /.vitest/
 /output/test-runs/
+/playwright-report/
+/test-results/
 
 # Next.js
 /.next/

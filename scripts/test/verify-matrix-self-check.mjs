@@ -141,6 +141,7 @@ for (const rootFile of [
     "database.schema",
     "database.postgresql",
     "ui.unit",
+    "ui.e2e",
     "unit.all",
     "sqlite.all",
     "inventory.sqlite",
@@ -212,10 +213,24 @@ assert.ok(ciIds.has("sqlite.all"), "contract tier must include sqlite.all");
 assert.ok(!ciIds.has("protocol.unit"), "unit.all must subsume protocol.unit in tier runs");
 assert.ok(!ciIds.has("protocol.sqlite"), "sqlite.all must subsume protocol.sqlite in tier runs");
 assert.ok(!ciIds.has("ui.visual-qa"), "manual-only suite must stay out of default tier runs");
+assert.ok(!ciIds.has("ui.e2e"), "browser E2E suite must stay out of default fast/contract runs");
 assert.ok(
   !ciIds.has("container.smoke"),
   "manual-only container suite must stay out of default tier runs"
 );
+
+{
+  const e2eSelection = selectSuites(matrix, {
+    files: ["tests/e2e/auth-login-revocation.spec.ts"],
+  });
+  const e2eIds = new Set(e2eSelection.selected.map((s) => s.id));
+  assert.ok(e2eIds.has("ui.e2e"), "Playwright spec change must select ui.e2e");
+  assert.ok(
+    e2eIds.has("test.quality-ratchet"),
+    "Playwright spec change must select test.quality-ratchet"
+  );
+  assert.ok(e2eIds.has("code.dead-code"), "Playwright spec change must select code.dead-code");
+}
 
 // Mixed selection: vitest.config.mts triggers unit.all + sqlite.all and subsumes pillar suites
 const mixedSelection = selectSuites(matrix, {

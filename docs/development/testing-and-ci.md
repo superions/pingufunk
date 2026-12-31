@@ -26,13 +26,29 @@ unter `scripts/`.
   Alle 6 Domänen (`metadata-inventory`, `catalogue-sources`,
   `matching-protocol`, `downloads-transports`, `database`, `ui`) stehen in
   `test-matrix/test-quality-budgets.json` auf **`0`** für `skipped_or_focused`,
-  `empty_catch`, `source_string_assertion` und `long_unit_sleep`.
-- **V8-Coverage (`quality.coverage`):**
+  `empty_catch`, `source_string_assertion` und `long_unit_sleep` — inklusive
+  aller Playwright-Desktop-Specs (`tests/e2e/*.spec.ts`).
+- **V8-Coverage (`quality.coverage` & PostgreSQL-Pfad-Coverage):**
   `./scripts/pf test --suite quality.coverage --strict` (bzw.
   `yarn test:coverage`) misst V8-Coverage über ganz `src/**/*.{ts,tsx}`
-  (Unit + UI + SQLite-Integration) gegen globale und pro-Säule kalibrierte
-  Non-Regression-Thresholds in `vitest.config.mts` und läuft als festes
-  CI-Gate im `checks`-Job von `.forgejo/workflows/ci.yml`.
+  (Unit + UI + SQLite-Integration) gegen globale, pro-Säule sowie explizite
+  UI-/Proxy-Non-Regression-Thresholds (`src/proxy.ts`, `src/app/**/*.tsx`,
+  `src/components/**`, `src/hooks/**`, `src/contexts/**`) in
+  `vitest.config.mts` und läuft als festes CI-Gate im `checks`-Job von
+  `.forgejo/workflows/ci.yml`. Zusätzlich aktiviert `database.postgresql`
+  (`scripts/test/run-postgresql-suite.sh`) `PINGUFUNK_PG_COVERAGE=1` zur
+  V8-Prüfung der PostgreSQL-spezifischen Pfade (`src/catalogue/store-pg*.ts`,
+  `src/lib/db.ts`, `src/server/worker-lease.ts`).
+- **Desktop-Browser-E2E (`ui.e2e`, Playwright Chromium):**
+  `./scripts/pf test --suite ui.e2e --strict` startet das real gebaute
+  Next.js-Standalone-Bundle gegen eine wegwerfbare SQLite-DB + lokalen
+  Mock-Provider (`tests/e2e/e2e-mock-provider.mjs`, 0 externe Live-Calls,
+  0 Docker) und prüft Desktop-Kernreisen (`1440×900`, kein Mobile): Login &
+  Session-Widerruf, Setup-Assistent, `/search` → Enqueue → `/downloads`
+  (Live-SSE + Bulk + History-Löschung), `/shows` → Match-Debugger → `/rulesets`
+  (visueller Builder + Dry-Run + Speichern) sowie `/settings` (Dirty-State +
+  Reload + Theme-Toggle + 0 CSP-/Console-Fehler). Temporäre DBs und
+  Playwright-Verzeichnisse werden nach dem Lauf automatisch gelöscht.
 
 ### Typische lokale Prüfbefehle
 
@@ -40,8 +56,9 @@ unter `scripts/`.
 ./scripts/pf check                                       # Preflight, Guards, Knip, Oxlint, Prettier, Typecheck, Validate
 ./scripts/pf test --tier fast --tier contract --strict   # Vollständige lokale Fast- & Contract-Matrix (inkl. unit-ui & SQLite)
 ./scripts/pf test --suite ui.unit --strict               # Nur UI-/Hook-Tests unter happy-dom
-./scripts/pf test --suite quality.coverage --strict      # V8-Coverage über ganz src/
-./scripts/pf test --suite database.postgresql --strict   # PostgreSQL-18-Suite (auf Dev-Host/CI)
+./scripts/pf test --suite ui.e2e --strict                # Desktop-Playwright-E2E gegen das gebaute Standalone-Bundle
+./scripts/pf test --suite quality.coverage --strict      # V8-Coverage über ganz src/ (inkl. UI & Proxy)
+./scripts/pf test --suite database.postgresql --strict   # PostgreSQL-18-Suite inkl. PG-Pfad-Coverage (auf Dev-Host/CI)
 ./scripts/pf vitest run --project unit-shared src/...    # Gezielte Einzelspec für Diagnose
 ./scripts/pf build                                       # Standalone Next.js-16.5-Production-Build
 ```
@@ -126,7 +143,7 @@ Eine CI-Veröffentlichung löst niemals automatisch einen Produktionsrollout aus
 ### Erweiterte Integration & manueller Canary (`.forgejo/workflows/integration.yml`)
 
 Der manuell startbare Workflow `Pingufunk extended integration` unterstützt den
-`suite`-Filter (`all`, `arr`, `media`, `database`, `canary`) über den
+`suite`-Filter (`all`, `arr`, `media`, `database`, `canary`, `e2e`) über den
 4-Slot-Parallel-Runner `scripts/run-integration-suites.sh`:
 
 - `arr` / `media` / `database`: native Arr-Smokes (`rendition-quality`,
@@ -138,6 +155,8 @@ Der manuell startbare Workflow `Pingufunk extended integration` unterstützt den
   `./scripts/pf canary-sources` (optional `--ytdlp` / `--ytdlp-url` für
   gebundene `yt-dlp`-Binary- und YouTube-Extractor-Prüfung; blockiert niemals
   `ci.yml` oder Releases; kein automatischer Cron-Trigger).
+- `e2e`: leichtgewichtiger Desktop-Playwright-Lauf ohne Docker-Build
+  (`./scripts/pf build` + `bash scripts/test/run.sh --suite ui.e2e --strict`).
 
 ---
 

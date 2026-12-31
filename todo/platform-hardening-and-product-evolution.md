@@ -1008,7 +1008,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - `verify-ci-workflows.mjs` grün; verifizierter Lauf der freigegebenen Teil-Gates in Forgejo CI.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ci.workflows --suite matrix.self-check --strict`.
 
-- [ ] **R8.3 — Echte Desktop-Browser-E2E-Tests (Playwright) & geschärfte Coverage-Floors**
+- [x] **R8.3 — Echte Desktop-Browser-E2E-Tests (Playwright) & geschärfte Coverage-Floors**
   - **Abhängigkeit:** `R6.1a`–`R6.6`.
   - **Zielowner & Dateien/Symbole:**
     - `package.json`, `yarn.lock`, `knip.json` (Playwright-Config & E2E-Specs eintragen, sonst scheitert `code.dead-code`!),

@@ -146,9 +146,16 @@ if (!/options:\s*\n(?:\s+-\s+\S+\n)*\s+-\s+canary\b/.test(integContent)) {
     ".forgejo/workflows/integration.yml: workflow_dispatch suite options must include canary"
   );
 }
-if (!/container:\s*\n\s+if:\s+inputs\.suite != 'canary'/.test(integContent)) {
+if (!/options:\s*\n(?:\s+-\s+\S+\n)*\s+-\s+e2e\b/.test(integContent)) {
   errors.push(
-    ".forgejo/workflows/integration.yml: container job must guard against canary with if: inputs.suite != 'canary'"
+    ".forgejo/workflows/integration.yml: workflow_dispatch suite options must include e2e"
+  );
+}
+if (
+  !/container:\s*\n\s+if:\s+inputs\.suite != 'canary' && inputs\.suite != 'e2e'/.test(integContent)
+) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: container job must guard against canary and e2e with if: inputs.suite != 'canary' && inputs.suite != 'e2e'"
   );
 }
 if (
@@ -157,6 +164,14 @@ if (
 ) {
   errors.push(
     ".forgejo/workflows/integration.yml: must define lightweight canary job gated on inputs.suite == 'canary' running ./scripts/pf canary-sources"
+  );
+}
+if (
+  !/e2e:\s*\n\s+if:\s+inputs\.suite == 'e2e'/.test(integContent) ||
+  !integContent.includes("scripts/test/run.sh --suite ui.e2e --strict")
+) {
+  errors.push(
+    ".forgejo/workflows/integration.yml: must define lightweight e2e job gated on inputs.suite == 'e2e' running scripts/test/run.sh --suite ui.e2e --strict"
   );
 }
 if (/^\s*schedule:/m.test(integContent)) {
