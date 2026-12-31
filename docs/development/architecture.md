@@ -33,7 +33,7 @@ flowchart TD
 
   subgraph P3["Säule 3: Katalog & Quellen"]
     catalogue["catalogue (Filmliste-Parser, Sync, SQLite/PG Stores)"]
-    sources["sources (7 Sendermodule hinter registry.ts + SourceEnrichment)"]
+    sources["sources (9 Sendermodule hinter registry.ts + SourceEnrichment)"]
   end
 
   subgraph P4["Säule 4: Matching, Protokoll, Downloads & Transport"]
@@ -80,8 +80,8 @@ flowchart TD
 
 ### Schichten-Kapselung
 
-- Alle Unterverzeichnisse unter `src/sources/*/` (derzeit die 7 privaten
-  Sendermodul-Ordner `ard`, `zdf`, `arte`, `srf`, `orf`, `youtube`, `generic`,
+- Alle Unterverzeichnisse unter `src/sources/*/` (derzeit die 9 privaten
+  Sendermodul-Ordner `ard`, `zdf`, `arte`, `srf`, `orf`, `kika`, `phoenix`, `youtube`, `generic`,
   dynamisch erkannt durch `architecture.guard`) dürfen außerhalb von
   `src/sources/**` niemals direkt importiert werden — der einzige Einstieg
   sind `src/sources/registry.ts` und die Top-Level-Fassaden (`enrichment-store.ts`,

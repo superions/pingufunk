@@ -15,7 +15,14 @@ export type SourceAvailability =
   | { state: "unknown" }
   | {
       state: "declared_rights";
-      provenance: "arte_player" | "ard_player" | "zdf_player" | "srf_il" | "orf_on";
+      provenance:
+        | "arte_player"
+        | "ard_player"
+        | "zdf_player"
+        | "srf_il"
+        | "orf_on"
+        | "kika_api"
+        | "phoenix_api";
       checkedAt: number;
       beginsAt: number | null;
       endsAt: number | null;

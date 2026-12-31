@@ -540,4 +540,75 @@ https://cdn-srf.example.invalid/srf/v1080.m3u8
       srfSource.resolveStream!(`srgssr:${VALID_URN}`, { budget: new HttpRequestBudget(4, 5_000) })
     ).rejects.toThrow(/proxy/i);
   });
+
+  it("covers SRG-SSR RTS/RSI/RTR business units with honest originalVersion and unit-language subtitles (R5.3a)", async () => {
+    const rtsUrn = "urn:rts:video:14281234";
+    const rtsHls = "https://cdn-rts.example.invalid/rts/master.m3u8";
+    const rtsSub = "https://sub.rts.example.invalid/14281234.vtt";
+    const muxedHls = `#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=4800000,RESOLUTION=1920x1080
+https://cdn-rts.example.invalid/rts/v1080.m3u8`;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes("/rts/mediaComposition/video/14281234.json")) {
+          return new Response(
+            JSON.stringify({
+              chapterUrn: rtsUrn,
+              chapterList: [
+                {
+                  urn: rtsUrn,
+                  validTo: "2099-05-01T00:00:00Z",
+                  subtitleList: [{ url: rtsSub, format: "VTT" }],
+                  resourceList: [{ url: rtsHls, quality: "HD", protocol: "HLS" }],
+                },
+              ],
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(muxedHls, { status: 200 });
+      })
+    );
+
+    const rtsItem = makeSrfItem({
+      channel: "RTS",
+      title: "Temps Présent",
+      url_website: `https://www.rts.ch/play/tv/temps-present/video/test?urn=${rtsUrn}`,
+      url_video_hd: rtsHls,
+    });
+    expect(srfSource.matches(rtsItem)).toBe(true);
+    const facts = await srfSource.enrich(rtsItem, { budget: new HttpRequestBudget(6, 5_000) });
+    expect(facts).toMatchObject({
+      sourceModule: "srf",
+      audioLanguage: "fr",
+      originalVersion: true,
+      width: 1920,
+      height: 1080,
+      subtitleLanguage: "fr",
+      subtitleLanguages: ["fr"],
+      subtitleTracks: [{ url: rtsSub, language: "fra", format: "vtt" }],
+      status: "ok",
+    });
+
+    // RSI & RTR URLs also match cleanly via srfUrnFromWebsite.
+    expect(
+      srfSource.matches(
+        makeSrfItem({
+          channel: "RSI",
+          url_website: "https://www.rsi.ch/play/tv/falo/video/test?urn=urn:rsi:video:998877",
+        })
+      )
+    ).toBe(true);
+    expect(
+      srfSource.matches(
+        makeSrfItem({
+          channel: "RTR",
+          url_website: "https://www.rtr.ch/play/tv/telesguard/video/test?urn=urn:rtr:video:554433",
+        })
+      )
+    ).toBe(true);
+  });
 });

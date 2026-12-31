@@ -283,8 +283,10 @@ function isHohHint(value: string | null | undefined): boolean {
 /** Extract direct downloadable VTT/TTML/XML subtitles (never `.m3u8`) + Filmliste fallback. */
 export function extractDirectSubtitles(
   chapter: PublicSrfChapter,
-  item?: ApiResultItem
+  item?: ApiResultItem,
+  defaultLanguage = "de"
 ): SourceSubtitleTrack[] {
+  const defaultIso2 = normalizeSrfIso2(defaultLanguage) ?? "deu";
   const tracks: SourceSubtitleTrack[] = [];
   const seen = new Set<string>();
 
@@ -293,7 +295,8 @@ export function extractDirectSubtitles(
     const key = stableUrlIdentity(entry.url);
     if (seen.has(key)) continue;
     seen.add(key);
-    const language = normalizeSrfIso2(entry.locale) ?? normalizeSrfIso2(entry.language) ?? "deu";
+    const language =
+      normalizeSrfIso2(entry.locale) ?? normalizeSrfIso2(entry.language) ?? defaultIso2;
     const hearingImpaired = isHohHint(entry.type) || isHohHint(entry.language);
     tracks.push({
       url: entry.url,
@@ -309,7 +312,7 @@ export function extractDirectSubtitles(
     if (!seen.has(key)) {
       tracks.push({
         url: fallbackUrl,
-        language: "deu",
+        language: defaultIso2,
         format: inferDirectSubtitleFormat(fallbackUrl),
       });
     }
@@ -387,7 +390,8 @@ export async function inspectSrfHls(
   masterUrl: string,
   budget: HttpRequestBudget,
   signal?: AbortSignal,
-  maximumHeight?: number
+  maximumHeight?: number,
+  defaultLanguage = "de"
 ): Promise<SrfHlsInspection | null> {
   if (!isHlsPlaylistUrl(masterUrl)) return null;
   const response = await fetchWithRetry(
@@ -486,14 +490,16 @@ export async function inspectSrfHls(
   const hohSubtitleLanguages = new Set<string>();
   const subtitleTracks: SourceSubtitleTrack[] = [];
   const seenSubUris = new Set<string>();
+  const fallbackSubIso1 = normalizeSrfIso1(defaultLanguage) ?? "de";
+  const fallbackSubIso2 = normalizeSrfIso2(fallbackSubIso1) ?? "deu";
   for (const sub of manifest.subtitleTracks) {
-    const iso1 = normalizeSrfIso1(sub.language) ?? "de";
+    const iso1 = normalizeSrfIso1(sub.language) ?? fallbackSubIso1;
     subtitleLanguages.add(iso1);
     const hoh = sub.transcribesSpokenDialog || sub.describesMusicAndSound || isHohHint(sub.name);
     if (hoh) hohSubtitleLanguages.add(iso1);
     if (sub.uri && isSafeSrfHttpsUrl(sub.uri) && !seenSubUris.has(sub.uri)) {
       seenSubUris.add(sub.uri);
-      const iso2 = normalizeSrfIso2(sub.language) ?? normalizeSrfIso2(iso1) ?? "deu";
+      const iso2 = normalizeSrfIso2(sub.language) ?? normalizeSrfIso2(iso1) ?? fallbackSubIso2;
       subtitleTracks.push({
         url: sub.uri,
         language: iso2,

@@ -24,7 +24,10 @@ const CHANNELS = {
   "3sat": "3Sat",
   arte: "ARTE.DE",
   srf: "SRF",
+  rts: "RTS",
   orf: "ORF",
+  kika: "KiKA",
+  phoenix: "PHOENIX",
 };
 const EDITION_RE =
   /\b(?:audiodeskription|gebärdensprache|gebaerdensprache|klare sprache|originalversion|ögs|oegs|dgs|ov|ad)\b/i;
@@ -103,6 +106,8 @@ function loadOfflineFixture(filePath) {
 
 function installOfflineFetch(responses) {
   const prev = globalThis.fetch;
+  const prevVitest = process.env.VITEST;
+  process.env.VITEST = "true";
   setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
   globalThis.fetch = async (input, init) => {
     if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
@@ -124,6 +129,8 @@ function installOfflineFetch(responses) {
   return () => {
     globalThis.fetch = prev;
     setHostLookupImplementationForTests(null);
+    if (prevVitest === undefined) delete process.env.VITEST;
+    else process.env.VITEST = prevVitest;
   };
 }
 
@@ -139,8 +146,11 @@ function hostOk(b, item, validators) {
   if (b === "3sat") return site.startsWith("https://www.3sat.de/");
   if (b === "arte")
     return /^arte\.de$/i.test(item.channel || "") && site.startsWith("https://www.arte.tv/");
-  if (b === "srf") return validators.srfUrnFromWebsite(item.url_website || "") !== null;
+  if (b === "srf" || b === "rts")
+    return validators.srfUrnFromWebsite(item.url_website || "") !== null;
   if (b === "orf") return validators.isAllowedOrfWebsiteUrl(item.url_website || "");
+  if (b === "kika") return site.startsWith("https://www.kika.de/");
+  if (b === "phoenix") return site.startsWith("https://www.phoenix.de/");
   return true;
 }
 
@@ -193,7 +203,7 @@ function formatSummary(report) {
   const rows = report.results.map((r) => {
     const res = r.width && r.height ? `${r.width}x${r.height}` : "-";
     const detail = r.error ?? r.note ?? "";
-    return `  ${r.broadcaster.padEnd(5)} ${r.status.toUpperCase().padEnd(8)} module=${r.sourceModule.padEnd(4)} lang=${(r.audioLanguage ?? "-").padEnd(4)} res=${res.padEnd(9)} subs=${r.subtitleCount} expiry=${r.availableUntil ?? "-"} ${r.durationMs}ms${detail ? `  ${detail}` : ""}`;
+    return `  ${r.broadcaster.padEnd(7)} ${r.status.toUpperCase().padEnd(8)} module=${r.sourceModule.padEnd(7)} lang=${(r.audioLanguage ?? "-").padEnd(4)} res=${res.padEnd(9)} subs=${r.subtitleCount} expiry=${r.availableUntil ?? "-"} ${r.durationMs}ms${detail ? `  ${detail}` : ""}`;
   });
   const lines = [
     `Broadcaster Contract Canary (${total} checked: ${pass} pass, ${degraded} degraded, ${fail} fail)`,

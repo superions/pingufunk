@@ -2,6 +2,7 @@ import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/conte
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { classifyLanguageEdition, stableUrlIdentity } from "@/lib/language-editions";
+import { isGermanLanguageCode } from "@/lib/language-policy";
 import { describeError, logger } from "@/lib/logger";
 import { getCredentialSetting, getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { getStreamHeight, srfUrnFromUrl, withStreamQuality } from "@/lib/stream-url";
@@ -193,7 +194,7 @@ export const srfSource: SourceModule = {
       hasOfficialApi: true,
     },
   },
-  canaryChannels: ["srf"],
+  canaryChannels: ["srf", "rts"],
   matches(item: ApiResultItem): boolean {
     if (item.sourceProviderId === "srf" || /^(?:SRF|RTS|RSI|RTR)\b/i.test(item.channel)) {
       return true;
@@ -265,11 +266,12 @@ export const srfSource: SourceModule = {
       };
     }
 
+    const unitDefaultLang = defaultLanguageForUrn(urn) ?? "de";
     const hlsUrl = pickBestPublicHlsUrl(chapter) ?? itemUrls.find(isHlsPlaylistUrl) ?? null;
     let hlsFacts: SrfHlsInspection | null = null;
     if (hlsUrl) {
       try {
-        hlsFacts = await inspectSrfHls(hlsUrl, budget, ctx.signal);
+        hlsFacts = await inspectSrfHls(hlsUrl, budget, ctx.signal, undefined, unitDefaultLang);
       } catch (error) {
         logger.warn("SRF", "HLS master manifest inspection failed; keeping composition facts", {
           ...describeError(error),
@@ -277,7 +279,7 @@ export const srfSource: SourceModule = {
       }
     }
 
-    const subtitleTracks = extractDirectSubtitles(chapter, item).map((track) => {
+    const subtitleTracks = extractDirectSubtitles(chapter, item, unitDefaultLang).map((track) => {
       const iso1 = normalizeSrfIso1(track.language);
       if (iso1 && hlsFacts?.hohSubtitleLanguages.has(iso1)) {
         return { ...track, hearingImpaired: true };
@@ -298,12 +300,16 @@ export const srfSource: SourceModule = {
     const signLanguage = Boolean(hlsFacts?.signLanguage || titleEdition.signLanguage);
     const audioDescription = Boolean(hlsFacts?.audioDescription || titleEdition.audioDescription);
     const clearSpeech = Boolean(hlsFacts?.clearSpeech || titleEdition.clearSpeech);
-    const originalVersion = hlsFacts?.hasExplicitAudio
-      ? hlsFacts.originalVersion
-      : titleEdition.originalVersion;
+    const inferredLang = defaultLanguageForUrn(urn);
     const audioLanguage = hlsFacts?.hasExplicitAudio
       ? hlsFacts.audioLanguage
-      : (item.audioLanguage ?? (originalVersion ? null : defaultLanguageForUrn(urn)));
+      : (item.audioLanguage ?? (titleEdition.originalVersion ? null : inferredLang));
+    const originalVersion = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.originalVersion
+      : Boolean(
+          titleEdition.originalVersion ||
+          (audioLanguage !== null && !isGermanLanguageCode(audioLanguage))
+        );
 
     const primaryUrl = itemUrls[0] ?? hlsUrl ?? "";
     const videoDimensions =
@@ -365,10 +371,17 @@ export const srfSource: SourceModule = {
       const masterUrl = pickBestPublicHlsUrl(chapter);
       if (!masterUrl) return null;
 
-      const directSubtitles = extractDirectSubtitles(chapter);
+      const unitDefaultLang = defaultLanguageForUrn(urn) ?? "de";
+      const directSubtitles = extractDirectSubtitles(chapter, undefined, unitDefaultLang);
       let inspected: SrfHlsInspection | null = null;
       try {
-        inspected = await inspectSrfHls(masterUrl, budget, ctx.signal, effectiveMaxHeight);
+        inspected = await inspectSrfHls(
+          masterUrl,
+          budget,
+          ctx.signal,
+          effectiveMaxHeight,
+          unitDefaultLang
+        );
       } catch {
         inspected = null;
       }

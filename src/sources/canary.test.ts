@@ -36,8 +36,19 @@ const SRF_URN = "urn:srf:video:11111111-2222-3333-4444-555555555555";
 const SRF_IL =
   "https://il.srgssr.ch/integrationlayer/2.0/srf/mediaComposition/video/11111111-2222-3333-4444-555555555555.json?onlyChapters=true";
 const SRF_HLS = "https://cdn-srf.example.invalid/srf/master.m3u8";
+const RTS_URN = "urn:rts:video:14281234";
+const RTS_IL =
+  "https://il.srgssr.ch/integrationlayer/2.0/rts/mediaComposition/video/14281234.json?onlyChapters=true";
+const RTS_HLS = "https://cdn-rts.example.invalid/rts/master.m3u8";
 const ORF_PAGE = "https://on.orf.at/video/14289999/canary-universum";
 const ORF_HLS = "https://cdn-orf.example.invalid/orf/master.m3u8";
+const KIKA_PAGE = "https://www.kika.de/sesamstrasse/videos/video123456";
+const KIKA_API = "https://www.kika.de/_next-api/proxy/v1/videos/video123456";
+const KIKA_MP4 = "https://pmdonlinekika-a.akamaihd.net/mp4dyn/canary-1080.mp4";
+const PHOENIX_PAGE = "https://www.phoenix.de/sendungen/doku/canary-a-4829103.html";
+const PHOENIX_API = "https://www.phoenix.de/response/id/4829103";
+const PHOENIX_PTMD = "https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/phoenix/canary_phx";
+const PHOENIX_MP4 = "https://rodlzdf-a.akamaihd.net/none/phoenix/canary-1080.mp4";
 
 const ARTE_MANIFEST = `#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.va-deu",URI="https://media-arte.example.invalid/de.m3u8"
@@ -110,11 +121,21 @@ const makeAllPassSamples = (): Record<CanaryBroadcaster, ApiResultItem> => ({
   "3sat": makeItem("3Sat", THREESAT_PAGE, THREESAT_MP4),
   arte: makeItem("ARTE.DE", "https://www.arte.tv/de/videos/123456-001-A/canary/", ARTE_HLS),
   srf: makeItem("SRF", `https://www.srf.ch/play/tv/dok/video/canary?urn=${SRF_URN}`, SRF_HLS),
+  rts: makeItem(
+    "RTS",
+    `https://www.rts.ch/play/tv/temps-present/video/canary?urn=${RTS_URN}`,
+    RTS_HLS
+  ),
   orf: makeItem("ORF", ORF_PAGE, ORF_HLS),
+  kika: makeItem("KiKA", KIKA_PAGE, KIKA_MP4),
+  phoenix: makeItem("PHOENIX", PHOENIX_PAGE, PHOENIX_MP4),
 });
 
 const ARD_PAGE_JSON = `{"widgets":[{"id":"${ARD_ID}","type":"player_ondemand","availableTo":"2099-01-01T00:00:00Z","mediaCollection":{"embedded":{"meta":{"ovLanguageCode":"deu"},"subtitles":[{"languageCode":"deu","sources":[{"kind":"webvtt","url":"https://cdn-ard.example.invalid/sub.vtt"}]}],"streams":[{"kind":"main","media":[{"url":"${ARD_MP4}","mimeType":"video/mp4","audios":[{"kind":"standard","languageCode":"deu"}],"maxHResolutionPx":1920,"maxVResolutionPx":1080}]}]}}}]}`;
 const SRF_IL_JSON = `{"chapterUrn":"${SRF_URN}","chapterList":[{"urn":"${SRF_URN}","validTo":"2099-04-01T00:00:00Z","resourceList":[{"url":"${SRF_HLS}","quality":"HD","protocol":"HLS"}]}]}`;
+const RTS_IL_JSON = `{"chapterUrn":"${RTS_URN}","chapterList":[{"urn":"${RTS_URN}","validTo":"2099-04-15T00:00:00Z","resourceList":[{"url":"${RTS_HLS}","quality":"HD","protocol":"HLS"}]}]}`;
+const KIKA_API_JSON = `{"id":"video123456","expirationDate":"2099-06-01T00:00:00Z","webvttUrl":"https://www.kika.de/subtitles/canary.vtt","assets":[{"url":"${KIKA_MP4}","frameWidth":1920,"frameHeight":1080}]}`;
+const PHOENIX_API_JSON = `{"id":"4829103","absatz":[{"basemedia":"canary_phx"}]}`;
 
 const makeAllPassResponses = (): Record<string, MockResponse> => ({
   [ARD_API]: { body: ARD_PAGE_JSON },
@@ -125,11 +146,16 @@ const makeAllPassResponses = (): Record<string, MockResponse> => ({
   [ARTE_HLS]: { body: ARTE_MANIFEST },
   [SRF_IL]: { body: SRF_IL_JSON },
   [SRF_HLS]: { body: GENERIC_HLS },
+  [RTS_IL]: { body: RTS_IL_JSON },
+  [RTS_HLS]: { body: GENERIC_HLS },
   [ORF_PAGE]: {
     headers: { "content-type": "text/html" },
     body: `<html><head><script type="application/ld+json">{"@type":"VideoObject","expires":"2099-05-01T00:00:00Z"}</script></head></html>`,
   },
   [ORF_HLS]: { body: GENERIC_HLS },
+  [KIKA_API]: { body: KIKA_API_JSON },
+  [PHOENIX_API]: { body: PHOENIX_API_JSON },
+  [PHOENIX_PTMD]: ptmdJson("canary_phx", "2099-07-01T00:00:00Z", PHOENIX_MP4, 1920, 1080),
 });
 
 const stubMod = (id: SourceModuleId, enrich: SourceModule["enrich"]): SourceModule => ({
@@ -203,18 +229,21 @@ afterEach(() => {
 });
 
 describe("Broadcaster contract canary evaluator (O4.4)", () => {
-  it("evaluates all 6 real broadcasters (ard, zdf, 3sat, arte, srf, orf) as pass via synthetic HTTP without DB access", async () => {
+  it("evaluates all 9 real broadcasters (ard, zdf, 3sat, arte, srf, rts, orf, kika, phoenix) as pass via synthetic HTTP without DB access", async () => {
     stubResponses(makeAllPassResponses());
 
     const report = await runSourceCanary(makeAllPassSamples());
-    expect(report.summary).toEqual({ total: 6, pass: 6, degraded: 0, fail: 0 });
+    expect(report.summary).toEqual({ total: 9, pass: 9, degraded: 0, fail: 0 });
     expect(report.results.map((r) => [r.broadcaster, r.sourceModule, r.status])).toEqual([
       ["ard", "ard", "pass"],
       ["zdf", "zdf", "pass"],
       ["3sat", "zdf", "pass"],
       ["arte", "arte", "pass"],
       ["srf", "srf", "pass"],
+      ["rts", "srf", "pass"],
       ["orf", "orf", "pass"],
+      ["kika", "kika", "pass"],
+      ["phoenix", "phoenix", "pass"],
     ]);
     expect(report.results[0]).toMatchObject({
       audioLanguage: "de",
@@ -222,6 +251,12 @@ describe("Broadcaster contract canary evaluator (O4.4)", () => {
       height: 1080,
       availableUntil: "2099-01-01T00:00:00.000Z",
       subtitleCount: 1,
+    });
+    expect(report.results[5]).toMatchObject({
+      broadcaster: "rts",
+      sourceModule: "srf",
+      audioLanguage: "fr",
+      status: "pass",
     });
     expect(canaryExitCode(report, false)).toBe(0);
     expect(canaryExitCode(report, true)).toBe(0);
@@ -264,7 +299,7 @@ describe("Broadcaster contract canary evaluator (O4.4)", () => {
     expect(byName.srf.status).toBe("fail");
     expect(byName.orf).toMatchObject({ status: "fail" });
     expect(byName.orf.note).toMatch(/unavailable/i);
-    expect(report.summary).toEqual({ total: 6, pass: 0, degraded: 2, fail: 4 });
+    expect(report.summary).toEqual({ total: 9, pass: 0, degraded: 2, fail: 7 });
     expect(canaryExitCode(report, false)).toBe(1);
     expect(canaryExitCode(report, true)).toBe(1);
 

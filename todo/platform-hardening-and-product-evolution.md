@@ -728,7 +728,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/sources/youtube/{resolve,catalogue}.test.ts`, `src/lib/ytdlp.test.ts`): Symlink auf `PINGUFUNK_YOUTUBE_COOKIES_FILE` schlägt fail-closed fehl; `age_limit: 16` wird bei `false` verworfen und bei `true` zugelassen; >10 private Videos brechen Scan nicht ab; redaktionelle TTML-Subs werden übernommen, `automatic_captions` verworfen; 429 triggert Backoff.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite sources.unit --suite transports.unit --suite ui.unit --suite docs.guard --strict`.
 
-- [ ] **R5.3a — DACH-Filmlisten-Sendermodule (KiKA, Phoenix, SRG-SSR RTS/RSI/RTR, optional Funk/DW) & Canary-Modularisierung**
+- [x] **R5.3a — DACH-Filmlisten-Sendermodule (KiKA, Phoenix, SRG-SSR RTS/RSI/RTR, optional Funk/DW) & Canary-Modularisierung**
   - **Abhängigkeit:** `R5.1a-1`, `R5.1a-2`, `R5.1b`.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/types.ts` (`SOURCE_MODULE_IDS`, `SOURCE_MODULE_DISPLAY_NAMES`, strikt Node-frei!), `src/sources/modules.ts`,

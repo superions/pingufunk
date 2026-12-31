@@ -184,7 +184,7 @@ export const genericSource: SourceModule = {
   id: "generic",
   displayName: "Generic",
   name: "Mediathek Generic",
-  description: "KiKA, Phoenix, Funk, DW und weitere generische Mediathek-Sender (MP4-/HLS-Probing)",
+  description: "Funk, DW und weitere generische Mediathek-Sender (MP4-/HLS-Probing)",
   supportsStreaming: false,
   enrichmentProfile: {
     ...DEFAULT_HTTP_ENRICHMENT_PROFILE,

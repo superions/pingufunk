@@ -1118,8 +1118,8 @@ it("shares enrichment negative cooldown state across module reloads via globalTh
   expect(storeA.isInNegativeCooldown("cross-bundle-cooldown-key")).toBe(false);
 });
 
-it("keeps client-safe SOURCE_MODULE_DISPLAY_NAMES in 1:1 parity with built-in SourceModules and runs an injected 8th SourceModule declaratively (E3.3)", async () => {
-  expect(sourceModules).toHaveLength(7);
+it("keeps client-safe SOURCE_MODULE_DISPLAY_NAMES in 1:1 parity with built-in SourceModules and runs an injected custom SourceModule declaratively (E3.3)", async () => {
+  expect(sourceModules).toHaveLength(9);
   for (const mod of sourceModules) {
     expect(SOURCE_MODULE_DISPLAY_NAMES[mod.id]).toBe(mod.displayName);
     expect(mod.enrichmentProfile.timeoutMs).toBeGreaterThan(0);

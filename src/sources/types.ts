@@ -26,6 +26,8 @@ export const SOURCE_MODULE_IDS = [
   "arte",
   "srf",
   "orf",
+  "kika",
+  "phoenix",
   "youtube",
   "generic",
 ] as const;
@@ -39,6 +41,8 @@ export const SOURCE_MODULE_DISPLAY_NAMES: Readonly<Record<SourceModuleId, string
   arte: "ARTE",
   srf: "SRF",
   orf: "ORF",
+  kika: "KiKA",
+  phoenix: "Phoenix",
   youtube: "YouTube",
   generic: "Generic",
 };
