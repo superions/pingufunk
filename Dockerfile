@@ -38,8 +38,13 @@ RUN abuild-keygen -a -n \
 FROM deps AS migrator
 COPY scripts/postgresql-transport.mjs scripts/create-prisma-client.mjs ./scripts/
 COPY scripts/resolve-database-url.mjs scripts/database-config.mjs scripts/database-migrate.mjs scripts/load-database-environment.mjs scripts/sqlite-schema.mjs scripts/check-sqlite-schema.mjs scripts/check-postgresql-schema.mjs scripts/sqlite-baseline.mjs scripts/migrate-entrypoint.sh scripts/postgresql-preflight.mjs scripts/postgresql-snapshot.mjs scripts/postgresql-row-transform.mjs scripts/postgresql-import.mjs scripts/postgresql-prepare.mjs scripts/postgresql-verify.mjs scripts/postgresql-run-manifest.mjs scripts/postgresql-migration-cli.mjs ./scripts/
-RUN apk add --no-cache su-exec && chmod +x ./scripts/migrate-entrypoint.sh \
+RUN apk upgrade --no-cache && apk add --no-cache su-exec && chmod +x ./scripts/migrate-entrypoint.sh \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn* /app/.yarn \
+    && rm -rf /app/node_modules/@oxlint-tsgolint /app/node_modules/@oxlint /app/node_modules/oxlint /app/node_modules/oxlint-tsgolint \
+              /app/node_modules/@typescript /app/node_modules/typescript /app/node_modules/node-gyp /app/node_modules/tar /app/node_modules/prebuild-install \
+              /app/node_modules/vitest /app/node_modules/@vitest /app/node_modules/vite /app/node_modules/happy-dom /app/node_modules/knip \
+              /app/node_modules/prettier /app/node_modules/@tailwindcss /app/node_modules/tailwindcss /app/node_modules/next \
+              /app/node_modules/husky /app/node_modules/lint-staged /app/node_modules/@testing-library \
     && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack
 # The one-shot migrator invokes the locked Prisma CLI through node, not global npm/yarn.
 ENTRYPOINT ["/app/scripts/migrate-entrypoint.sh"]
@@ -84,6 +89,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
 COPY --from=media-tools /ffmpeg.apk /tmp/ffmpeg.apk
 COPY --from=media-tools /media-package-keys /tmp/media-package-keys
 RUN cp /etc/apk/keys/* /tmp/media-package-keys/ \
+    && apk upgrade --no-cache \
     && apk add --no-cache --keys-dir /tmp/media-package-keys \
     xz \
     curl \

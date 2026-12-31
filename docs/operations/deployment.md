@@ -5,13 +5,17 @@ Diese Anleitung beschreibt den produktiven Betrieb von Pingufunk über Docker Co
 
 ## 1. Image-Versionierung & Tag-Strategie
 
-Pingufunk veröffentlicht mehrstufig gebaute OCI-Images unter `ghcr.io/superions/pingufunk`:
+Pingufunk veröffentlicht mehrstufig gebaute, Trivy-/SBOM-geprüfte OCI-Images
+unter `ghcr.io/superions/pingufunk` (`runner`) sowie
+`ghcr.io/superions/pingufunk-migrator` (One-Shot-`migrator`):
 
-| Referenz                                            | Eigenschaft             | Empfohlener Einsatz                                         |
-| --------------------------------------------------- | ----------------------- | ----------------------------------------------------------- |
-| `ghcr.io/superions/pingufunk:main`                  | Beweglicher Branch-Tag  | Testinstanzen oder bewusste Rolling-Updates                 |
-| `ghcr.io/superions/pingufunk:sha-<commit>`          | Eindeutiger Commit-Tag  | Reproduzierbare Rollouts                                    |
-| `ghcr.io/superions/pingufunk:sha-<commit>@sha256:…` | Unveränderlicher Digest | Produktionsbetrieb mit nachvollziehbarem Rollback-Zeitpunkt |
+| Referenz                                            | Eigenschaft             | Empfohlener Einsatz                                        |
+| --------------------------------------------------- | ----------------------- | ---------------------------------------------------------- |
+| `ghcr.io/superions/pingufunk:vX.Y.Z@sha256:…`       | Unveränderlicher Digest | Produktionsbetrieb auf geprüften SemVer-Releases           |
+| `ghcr.io/superions/pingufunk:vX.Y` / `:latest`      | Rollender Release-Tag   | Automatisierte Minor-/Patch-Updates auf geprüften Releases |
+| `ghcr.io/superions/pingufunk:sha-<commit>@sha256:…` | Unveränderlicher Digest | Reproduzierbare Rollouts direkt von `main`                 |
+| `ghcr.io/superions/pingufunk:main`                  | Beweglicher Branch-Tag  | Testinstanzen oder bewusste `main`-Rolling-Updates         |
+| `ghcr.io/superions/pingufunk-migrator:vX.Y.Z`       | One-Shot-Migrator       | PostgreSQL-/SQLite-Migrationen ohne lokalen Repo-Checkout  |
 
 - Das Produktions-Image (`runner`) baut auf Multi-Arch-OCI-Index-Digests
   (`node:26-alpine3.25@sha256:…` / `alpine:3.25@sha256:…`) auf und enthält
@@ -19,8 +23,10 @@ Pingufunk veröffentlicht mehrstufig gebaute OCI-Images unter `ghcr.io/superions
   Prisma-7-Clients, FFmpeg/FFprobe, ein SHA-256-verifiziertes `yt-dlp`-Binary
   (`/app/ytdlp/yt-dlp`) und die geprüften Container-Skripte — weder `npm`,
   `yarn`, `corepack`, `tar`, `shadow` noch setuid/setgid-Binaries.
-  GHCR veröffentlicht ausschließlich das `runner`-Image; das One-Shot-Target
-  `migrator` wird bei Bedarf lokal aus dem Dockerfile gebaut (siehe Abschnitt 4).
+- Das One-Shot-Image `ghcr.io/superions/pingufunk-migrator` wird aus derselben
+  geprüften Revision ohne Rebuild parallel auf GHCR veröffentlicht, sodass
+  PostgreSQL-Betreiber Migrationen und Cutover-Skripte direkt ohne lokalen
+  Repository-Checkout ausführen können.
 - **Einzel-Instanz-Vertrag:** Pingufunk ist auf **genau eine schreibende Instanz**
   pro Datenbank ausgelegt. Ein exklusiver DB-Lease (`Config["internal.workerLease.v1"]`)
   schützt bei Neustarts vor paralleler Doppelverarbeitung; mehrere Repliken
@@ -97,20 +103,20 @@ Beide Wege brechen **fail-closed** ab, wenn eine bestehende Datenbank ohne
 `_prisma_migrations`-Ledger, mit fehlgeschlagener Migration oder mit veränderter
 Prüfsumme vorgefunden wird.
 
-### Beispiel: One-Shot-Target `migrator` lokal bauen & ausführen
+### Beispiel: One-Shot-Image `migrator` direkt von GHCR ausführen
 
-Da GHCR bewusst nur das minimale `runner`-Image veröffentlicht, wird das
-`migrator`-Target bei Bedarf direkt aus dem Repository-Checkout gebaut:
+PostgreSQL-Betreiber können das zur selben Revision veröffentlichte
+One-Shot-Image direkt von GHCR ziehen (kein lokaler Repo-Checkout nötig; für
+lokale Entwicklung bleibt `docker build --target migrator -t pingufunk-migrator .`
+weiterhin möglich):
 
 ```bash
-docker build --target migrator -t pingufunk-migrator .
-
-# PostgreSQL (Secret-Datei read-only mounten):
+# PostgreSQL (Secret-Datei read-only mounten; passendes Tag/Digest wählen):
 docker run --rm \
   -e DATABASE_PROVIDER=postgresql \
   -e DATABASE_URL_FILE=/run/secrets/pingufunk_database_url \
   -v /srv/secrets/pingufunk_database_url:/run/secrets/pingufunk_database_url:ro \
-  pingufunk-migrator
+  ghcr.io/superions/pingufunk-migrator:vX.Y.Z
 ```
 
 ## 5. Container-Härtung (`read_only: true`), `PUID`/`PGID` & Volume-Berechtigungen

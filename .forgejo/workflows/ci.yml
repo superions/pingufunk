@@ -3,6 +3,7 @@ name: Pingufunk CI
 on:
   push:
     branches: ["**"]
+    tags: ["v*.*.*"]
 
 # Cancel superseded runs immediately on the same branch (including main: older main commits
 # are rejected by export-public-source anyway and must never stall newer commits in the queue).
@@ -75,8 +76,8 @@ jobs:
           PINGUFUNK_CI_POSTGRES_IMAGE: postgres:18-alpine
         run: bash scripts/test/run.sh --suite database.postgresql --strict
 
-  # Build and smoke-test the application container in parallel with checks and
-  # postgresql-integration. Publishing stays strictly gated in the release job.
+  # Build, smoke-test, and Trivy/SBOM-scan both runner and migrator containers in parallel
+  # with checks and postgresql-integration. Publishing stays strictly gated in the release job.
   container-build:
     needs: [scope]
     if: needs.scope.outputs.runtime_changed == 'true'
@@ -84,8 +85,10 @@ jobs:
     timeout-minutes: 15
     outputs:
       tested_image_id: ${{ steps.build_runner.outputs.tested_image_id }}
+      tested_migrator_image_id: ${{ steps.build_migrator.outputs.tested_migrator_image_id }}
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
+      PINGUFUNK_SMOKE_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -107,43 +110,67 @@ jobs:
             -t "$PINGUFUNK_SMOKE_RUNNER_IMAGE" .
           echo "tested_image_id=$(docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
 
+      - name: Build one-shot migrator image without publishing
+        id: build_migrator
+        run: |
+          docker buildx build --builder default --load --platform linux/amd64 --target migrator \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.source=https://github.com/superions/pingufunk" \
+            -t "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" .
+          echo "tested_migrator_image_id=$(docker image inspect "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" --format '{{.Id}}')" >> "$GITHUB_OUTPUT"
+
       - name: Verify packaged tooling without forbidden package managers
         run: |
           set -e
-          docker run --rm --entrypoint sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" -ec '
-            for forbidden in /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack; do
-              if [ -e "$forbidden" ]; then
-                echo "Forbidden package manager present in runner: $forbidden" >&2
+          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
+            docker run --rm --entrypoint sh "$image" -ec '
+              for forbidden in /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/corepack /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack; do
+                if [ -e "$forbidden" ]; then
+                  echo "Forbidden package manager present in image: $forbidden" >&2
+                  exit 1
+                fi
+              done
+              if find /app -name "libquery_engine*" | grep -q .; then
+                echo "Forbidden Prisma Rust query engine binary found in image" >&2
                 exit 1
               fi
-            done
-            if find /app -name "libquery_engine*" | grep -q .; then
-              echo "Forbidden Prisma Rust query engine binary found in runner" >&2
-              exit 1
-            fi
+            '
+          done
+          docker run --rm --entrypoint sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" -ec '
             ffmpeg -version
             ffprobe -version
             yt-dlp --version
           '
+          docker run --rm --entrypoint sh "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE" -ec '
+            sh -n /app/scripts/migrate-entrypoint.sh
+            node --check /app/scripts/database-migrate.mjs
+            node --check /app/scripts/postgresql-migration-cli.mjs
+            node /app/node_modules/prisma/build/index.js --version
+          '
 
-      - name: Run fast container boot (auto-migrate), download, restart and SIGTERM smoke
+      - name: Run fast container boot (auto-migrate), read-only, download, restart and SIGTERM smoke
         run: bash scripts/ci-fast-container-smoke.sh
 
-      # On non-main branches or failed/cancelled builds, clean up immediately;
-      # on passing main builds, release retains the verified local image for zero-tar GHCR push.
-      - name: Remove run image tag when not handed off to release
-        if: always() && (github.ref != 'refs/heads/main' || failure() || cancelled())
+      - name: Run Trivy CVE scan and CycloneDX/SPDX SBOM verification
+        run: bash scripts/ci-scan-container.sh "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"
+
+      # On non-release branches or failed/cancelled builds, clean up immediately;
+      # on passing main/SemVer builds, release retains the verified local images for zero-rebuild GHCR push.
+      - name: Remove run image tags when not handed off to release
+        if: always() && ((github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v')) || failure() || cancelled())
         run: |
           set -e
-          if docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" >/dev/null 2>&1; then
-            docker image rm "$PINGUFUNK_SMOKE_RUNNER_IMAGE"
-          fi
+          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done
 
   release:
     needs: [scope, checks, postgresql-integration, container-build]
     if: >-
       always() &&
-      github.ref == 'refs/heads/main' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
       (
         (!cancelled() &&
           needs.scope.result == 'success' &&
@@ -156,6 +183,7 @@ jobs:
     timeout-minutes: 10
     env:
       PINGUFUNK_SMOKE_RUNNER_IMAGE: pingufunk-ci-runtime:${{ github.run_id }}
+      PINGUFUNK_SMOKE_MIGRATOR_IMAGE: pingufunk-ci-migrator:${{ github.run_id }}
     steps:
       - name: Checkout repository
         if: >-
@@ -169,7 +197,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Export the tested main commit without rewriting public history
+      - name: Export the tested main commit or SemVer tag without rewriting public history
         if: >-
           !cancelled() &&
           needs.scope.result == 'success' &&
@@ -181,7 +209,7 @@ jobs:
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/ci-export-github.sh
 
-      - name: Publish the exact tested local image to GHCR
+      - name: Publish the exact tested runner image to GHCR
         if: >-
           !cancelled() &&
           needs.scope.result == 'success' &&
@@ -192,14 +220,49 @@ jobs:
         env:
           PUBLIC_GHCR_TOKEN: ${{ secrets.PUBLIC_GHCR_TOKEN }}
           FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PINGUFUNK_PUBLISH_REPO: superions/pingufunk
           PINGUFUNK_PUBLISH_LOCAL_IMAGE: ${{ env.PINGUFUNK_SMOKE_RUNNER_IMAGE }}
           PINGUFUNK_PUBLISH_IMAGE_ID: ${{ needs.container-build.outputs.tested_image_id }}
+          PINGUFUNK_PUBLISH_DIGEST_OUT: ${{ runner.temp }}/runner-digest.txt
         run: bash scripts/ci-publish-ghcr.sh
 
-      - name: Remove only this run image tag
+      - name: Publish the exact tested migrator image to GHCR
+        if: >-
+          !cancelled() &&
+          needs.scope.result == 'success' &&
+          needs.checks.result == 'success' &&
+          (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') &&
+          needs.container-build.result == 'success' &&
+          needs.scope.outputs.runtime_changed == 'true'
+        env:
+          PUBLIC_GHCR_TOKEN: ${{ secrets.PUBLIC_GHCR_TOKEN }}
+          FORGEJO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PINGUFUNK_PUBLISH_REPO: superions/pingufunk-migrator
+          PINGUFUNK_PUBLISH_LOCAL_IMAGE: ${{ env.PINGUFUNK_SMOKE_MIGRATOR_IMAGE }}
+          PINGUFUNK_PUBLISH_IMAGE_ID: ${{ needs.container-build.outputs.tested_migrator_image_id }}
+          PINGUFUNK_PUBLISH_DIGEST_OUT: ${{ runner.temp }}/migrator-digest.txt
+        run: bash scripts/ci-publish-ghcr.sh
+
+      - name: Derive SemVer release notes from CHANGELOG.md
+        if: >-
+          !cancelled() &&
+          startsWith(github.ref, 'refs/tags/v') &&
+          needs.scope.result == 'success' &&
+          needs.checks.result == 'success' &&
+          (needs.postgresql-integration.result == 'success' || needs.postgresql-integration.result == 'skipped') &&
+          needs.container-build.result == 'success'
+        run: |
+          set -euo pipefail
+          PINGUFUNK_RUNNER_DIGEST="$(cat "${RUNNER_TEMP}/runner-digest.txt" 2>/dev/null || true)" \
+          PINGUFUNK_MIGRATOR_DIGEST="$(cat "${RUNNER_TEMP}/migrator-digest.txt" 2>/dev/null || true)" \
+            node scripts/ci-release-notes.mjs --output "${RUNNER_TEMP}/release-notes.md"
+
+      - name: Remove only these run image tags
         if: always() && needs.container-build.result == 'success'
         run: |
           set -e
-          if docker image inspect "$PINGUFUNK_SMOKE_RUNNER_IMAGE" >/dev/null 2>&1; then
-            docker image rm "$PINGUFUNK_SMOKE_RUNNER_IMAGE"
-          fi
+          for image in "$PINGUFUNK_SMOKE_RUNNER_IMAGE" "$PINGUFUNK_SMOKE_MIGRATOR_IMAGE"; do
+            if docker image inspect "$image" >/dev/null 2>&1; then
+              docker image rm "$image"
+            fi
+          done

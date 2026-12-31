@@ -68,30 +68,40 @@ jede `@/lib/db`-importierende Produktdatei in `DB_PATTERNS` erfasst ist:
    Läuft nur `checks` (Fast-/Contract-Matrix + `quality.coverage`) und auf
    `main` den GitHub-Export.
 2. **Normale Runtime-/UI-/Container-Änderungen (`runtime_changed=true`, `db_changed=false`):**
-   `checks` und `container-build` (Multi-Stage-Build des `runner`-Images
-   `deps` → `media-tools` → `builder` → `runner` + 6-s-Auto-Migrate-/Download-/
-   Restart-/`SIGTERM`-Smoke via `scripts/ci-fast-container-smoke.sh`) laufen
-   **parallel**; auf `main` folgt danach `release` (GitHub-Export +
-   GHCR-Publish der exakt getesteten `tested_image_id`). Das `migrator`-Target
-   wird separat in `integration.yml` gebaut und verifiziert.
-3. **Datenbank-/Prisma-/Store-/Lockfile-Änderungen (`db_changed=true`):**
+   `checks` und `container-build` (Multi-Stage-Build von `runner` **und**
+   `migrator` + Read-Only-/Image-Hygiene-/Auto-Migrate-/Download-/Restart-/
+   `SIGTERM`-Smoke via `scripts/ci-fast-container-smoke.sh` + Trivy-CVE-Scan
+   und CycloneDX-/SPDX-SBOM-Prüfung via `scripts/ci-scan-container.sh`) laufen
+   **parallel**; auf `main` oder einem SemVer-Tag (`v*.*.*`) folgt danach
+   `release` (GitHub-Export + Zero-Rebuild-GHCR-Publish der exakt getesteten
+   `tested_image_id` und `tested_migrator_image_id`).
+3. **Datenbank-/Prisma-/Store-/Lockfile-Änderungen (`db_changed=true`) sowie alle SemVer-Tags (`v*.*.*`):**
    Zusätzlich läuft `postgresql-integration` (`database.postgresql --strict`
    gegen einen disposable `postgres:18-alpine`-Container) **parallel** zu
    `checks` und `container-build`.
 
-### Veröffentlichte Artefakte auf `main`
+### Veröffentlichte Artefakte auf `main` und SemVer-Tags (`v*.*.*`)
 
-Nach erfolgreichem Lauf eines aktuellen `main`-Commits führt `release` genau
-zwei Schritte aus:
+Nach erfolgreichem Lauf eines aktuellen `main`-Commits oder SemVer-Tags
+`vX.Y.Z` (Vorfahr von `origin/main`) führt `release` folgende Schritte ohne
+Rebuild aus:
 
 1. **GitHub Fast-Forward-Export (`scripts/ci-export-github.sh`):** Überträgt
-   exakt diesen Commit per Fast-Forward auf `superions/pingufunk` (kein
-   Force-Push, keine Push-Spiegelung).
-2. **GHCR-Publish (`scripts/ci-publish-ghcr.sh`):** Prüft Prüfsumme, Plattform,
-   Quellrevision und Image-ID des im selben Lauf getesteten Images und
-   veröffentlicht `ghcr.io/superions/pingufunk:sha-<voller-commit>` sowie
-   `:main`. Vor dem Push wird geprüft, dass das SHA-Tag nicht bereits auf ein
-   anderes Image zeigt.
+   den geprüften `main`-Commit per Fast-Forward (bzw. das geprüfte SemVer-Tag
+   `vX.Y.Z` unveränderlich ohne Force-Push) auf `superions/pingufunk`.
+2. **GHCR-Publish für `runner` & `migrator` (`scripts/ci-publish-ghcr.sh`):**
+   Prüft Prüfsumme, Plattform, Quellrevision und Image-ID der im selben Lauf
+   getesteten Images und veröffentlicht ohne Rebuild:
+   - **`ghcr.io/superions/pingufunk`** (Produktions-`runner`) und
+     **`ghcr.io/superions/pingufunk-migrator`** (One-Shot-`migrator`):
+   - Auf `main`: `:sha-<voller-commit>` (unveränderlich) und `:main`.
+   - Auf SemVer-Tag `vX.Y.Z`: `:sha-<voller-commit>`, `:vX.Y.Z` (beide
+     unveränderlich — bestehende SemVer-Tags werden niemals auf andere Commits
+     verschoben), `:vX.Y` und `:latest`.
+3. **Release-Notes (`scripts/ci-release-notes.mjs`):** Bei `vX.Y.Z`-Tags werden
+   `package.json`-Version und der passende Abschnitt `## [X.Y.Z]` aus
+   `CHANGELOG.md` fail-closed geprüft und mit den verifizierten unveränderlichen
+   GHCR-Digests für Runner und Migrator ausgegeben.
 
 Eine CI-Veröffentlichung löst niemals automatisch einen Produktionsrollout aus.
 

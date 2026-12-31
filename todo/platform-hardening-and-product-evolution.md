@@ -981,7 +981,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - `bash -n entrypoint.sh scripts/ci-fast-container-smoke.sh`, erfolgreicher Container-Smoke (inkl. `--read-only`) in Forgejo CI / freigegebenem Linux-Dev-Host.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ci.workflows --suite docs.guard --strict`.
 
-- [ ] **R8.2a — `migrator`-GHCR-Publish, SemVer-Releases & Trivy-/SBOM-Pipeline (ungated)**
+- [x] **R8.2a — `migrator`-GHCR-Publish, SemVer-Releases & Trivy-/SBOM-Pipeline (ungated)**
   - **Abhängigkeit:** `R8.1`.
   - **Zielowner & Dateien/Symbole:**
     - `.forgejo/workflows/ci.yml`, `scripts/ci-publish-ghcr.sh`, `scripts/ci-ghcr-manifest.mjs`, `scripts/test/verify-ci-workflows.mjs`,
