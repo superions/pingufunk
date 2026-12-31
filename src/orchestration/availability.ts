@@ -24,6 +24,8 @@ import {
   buildMatchExplainHref,
   computeSeriesEpisodeAvailability,
   deriveSeriesAvailabilitySummary,
+  type AvailabilityEnqueueCandidate,
+  type BuildAvailabilityEnqueueFn,
   type MatchBlockReason,
   type SeriesAvailabilityStatus,
   type WantedEpisodeAvailability,
@@ -35,7 +37,7 @@ import {
   type MovieMatchBlockReason,
 } from "./movie-availability";
 
-export type { MatchBlockReason, MovieMatchBlockReason };
+export type { AvailabilityEnqueueCandidate, MatchBlockReason, MovieMatchBlockReason };
 
 /** Bounded parallelism for deduplicated catalogue lookups (avoids serial query storms & PG pool saturation). */
 const CATALOGUE_AVAILABILITY_CONCURRENCY = 6;
@@ -54,6 +56,9 @@ export interface WantedSeriesAvailability {
   episodes: WantedEpisodeAvailability[];
   status: SeriesAvailabilityStatus;
   blockReason?: MatchBlockReason;
+  cutoffUnmetCount?: number;
+  suggestedTopic?: string;
+  suggestedChannel?: string;
   earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
   searchHref: string;
@@ -76,12 +81,14 @@ export interface WantedMovieAvailability {
   sources: SourceAvailabilityBadge[];
   searchHref: string;
   matchExplainHref: string;
+  enqueue?: AvailabilityEnqueueCandidate;
   syncedAt: string;
 }
 
 export interface InventoryAvailabilityResponse {
   series: WantedSeriesAvailability[];
   movies: WantedMovieAvailability[];
+  writesEnabled?: boolean;
   summary: {
     wantedSeriesCount: number;
     wantedEpisodeCount: number;
@@ -92,6 +99,7 @@ export interface InventoryAvailabilityResponse {
     matchBlockedSeriesCount: number;
     matchBlockedMovieCount: number;
     matchBlockedCount: number;
+    cutoffUnmetCount?: number;
     expiringSoonCount: number;
     catalogueItemCount: number;
   };
@@ -138,12 +146,16 @@ export async function computeInventoryAvailability(options?: {
   store?: CatalogueStore;
   type?: "all" | "series" | "movies";
   availability?: "all" | "available" | "match_blocked" | "not_found";
+  cutoffUnmet?: boolean;
   expiringWithinDays?: number;
+  buildEnqueue?: BuildAvailabilityEnqueueFn;
   now?: Date;
 }): Promise<InventoryAvailabilityResponse> {
   const store = options?.store ?? getCatalogueStore();
   const typeFilter = options?.type ?? "all";
   const availFilter = options?.availability ?? "all";
+  const onlyCutoffUnmet = options?.cutoffUnmet === true;
+  const buildEnqueue = options?.buildEnqueue;
   const expiringWithinDays =
     typeof options?.expiringWithinDays === "number" &&
     Number.isInteger(options.expiringWithinDays) &&
@@ -361,9 +373,12 @@ export async function computeInventoryAvailability(options?: {
       group.episodes,
       candidates,
       buildBadges,
-      matchContext
+      matchContext,
+      buildEnqueue
     );
     const seriesSummary = deriveSeriesAvailabilitySummary(episodes, candidates, buildBadges);
+    const firstSuggestion = candidates.find((c) => c.topic.trim().length > 0);
+    const seriesCutoffCount = episodes.filter((ep) => ep.cutoffUnmet === true).length;
     allSeriesResults.push({
       kind: "series",
       tvdbId,
@@ -373,9 +388,12 @@ export async function computeInventoryAvailability(options?: {
       episodes,
       status: seriesSummary.status,
       ...(seriesSummary.blockReason ? { blockReason: seriesSummary.blockReason } : {}),
+      ...(seriesCutoffCount > 0 ? { cutoffUnmetCount: seriesCutoffCount } : {}),
+      ...(firstSuggestion?.topic ? { suggestedTopic: firstSuggestion.topic } : {}),
+      ...(firstSuggestion?.channel ? { suggestedChannel: firstSuggestion.channel } : {}),
       earliestAvailableUntil: seriesSummary.earliestAvailableUntil,
       sources: seriesSummary.sources,
-      searchHref: `/search?q=${encodeURIComponent(group.title)}`,
+      searchHref: `/search?type=series&q=${encodeURIComponent(group.title)}`,
       matchExplainHref: buildMatchExplainHref({ kind: "series", tvdbId }),
       syncedAt: group.syncedAt.toISOString(),
     });
@@ -393,6 +411,10 @@ export async function computeInventoryAvailability(options?: {
         yearTolerance: movieYearTolerance,
       }
     );
+    const enqueue =
+      evaluated.bestItem && buildEnqueue
+        ? (buildEnqueue(evaluated.bestItem) ?? undefined)
+        : undefined;
     allMovieResults.push({
       kind: "movie",
       tmdbId: movie.tmdbId,
@@ -408,11 +430,17 @@ export async function computeInventoryAvailability(options?: {
       sources: evaluated.sources,
       searchHref: `/search?type=movies&q=${encodeURIComponent(movie.title)}`,
       matchExplainHref: buildMatchExplainHref({ kind: "movie", tmdbId: movie.tmdbId }),
+      ...(enqueue ? { enqueue } : {}),
       syncedAt: movie.syncedAt.toISOString(),
     });
   }
 
-  const matchesFilter = (status: SeriesAvailabilityStatus, earliest: string | null) => {
+  const matchesFilter = (
+    status: SeriesAvailabilityStatus,
+    earliest: string | null,
+    hasCutoffUnmet: boolean
+  ) => {
+    if (onlyCutoffUnmet && !hasCutoffUnmet) return false;
     if (expiringWithinDays !== undefined && !isWithinDays(earliest, nowMs, expiringWithinDays)) {
       return false;
     }
@@ -458,13 +486,20 @@ export async function computeInventoryAvailability(options?: {
     (s) => s.status === "match_blocked"
   ).length;
   const matchBlockedMovieCount = allMovieResults.filter((m) => m.status === "match_blocked").length;
+  const cutoffUnmetCount =
+    allSeriesResults.filter((s) => (s.cutoffUnmetCount ?? 0) > 0).length +
+    allMovieResults.filter((m) => m.cutoffUnmet === true).length;
 
   return {
     series: sortByExpiryAsc(
-      allSeriesResults.filter((item) => matchesFilter(item.status, item.earliestAvailableUntil))
+      allSeriesResults.filter((item) =>
+        matchesFilter(item.status, item.earliestAvailableUntil, (item.cutoffUnmetCount ?? 0) > 0)
+      )
     ),
     movies: sortByExpiryAsc(
-      allMovieResults.filter((item) => matchesFilter(item.status, item.earliestAvailableUntil))
+      allMovieResults.filter((item) =>
+        matchesFilter(item.status, item.earliestAvailableUntil, item.cutoffUnmet === true)
+      )
     ),
     summary: {
       wantedSeriesCount: allSeriesResults.length,
@@ -476,6 +511,7 @@ export async function computeInventoryAvailability(options?: {
       matchBlockedSeriesCount,
       matchBlockedMovieCount,
       matchBlockedCount: matchBlockedSeriesCount + matchBlockedMovieCount,
+      cutoffUnmetCount,
       expiringSoonCount,
       catalogueItemCount: catalogueStatus.itemCount,
     },

@@ -17,6 +17,18 @@ const MAX_WANTED_EPISODES_PER_SERIES = 50;
 export type SeriesAvailabilityStatus =
   "available" | "ad_or_ov_only" | "match_blocked" | "not_found";
 
+export interface AvailabilityEnqueueCandidate {
+  nzb: string;
+  fingerprint: string;
+  quality: string;
+  title: string;
+  channel: string;
+}
+
+export type BuildAvailabilityEnqueueFn = (
+  item: ApiResultItem
+) => AvailabilityEnqueueCandidate | null;
+
 export interface WantedEpisodeAvailability {
   seasonNumber: number;
   episodeNumber: number;
@@ -28,7 +40,9 @@ export interface WantedEpisodeAvailability {
   blockReason?: MatchBlockReason;
   earliestAvailableUntil: string | null;
   sources: SourceAvailabilityBadge[];
+  searchHref?: string;
   matchExplainHref: string;
+  enqueue?: AvailabilityEnqueueCandidate;
 }
 
 export interface SeriesAvailabilityMatchContext {
@@ -87,7 +101,8 @@ export function computeSeriesEpisodeAvailability(
   episodes: WantedEpisodeInput[],
   candidates: ApiResultItem[],
   buildBadges: EpisodeBadgeBuilder,
-  matchContext?: SeriesAvailabilityMatchContext
+  matchContext?: SeriesAvailabilityMatchContext,
+  buildEnqueue?: BuildAvailabilityEnqueueFn
 ): WantedEpisodeAvailability[] {
   const sortedEpisodes = [...episodes]
     .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber)
@@ -118,16 +133,29 @@ export function computeSeriesEpisodeAvailability(
       season: ep.seasonNumber,
       episode: ep.episodeNumber,
     });
+    const episodeQuery = matchContext?.title
+      ? `${matchContext.title} ${ep.title}`.trim()
+      : ep.title;
+    const searchHref = `/search?type=series&q=${encodeURIComponent(episodeQuery)}`;
 
     const upgradeMeta = {
       ...(ep.cutoffUnmet ? { cutoffUnmet: true } : {}),
       ...(ep.currentQuality ? { currentQuality: ep.currentQuality } : {}),
     };
 
+    const pickEnqueue = (items: ApiResultItem[]): AvailabilityEnqueueCandidate | undefined => {
+      if (!buildEnqueue) return undefined;
+      for (const candidateItem of items) {
+        const built = buildEnqueue(candidateItem);
+        if (built) return built;
+      }
+      return undefined;
+    };
+
     if (!matchContext || !stubShow) {
-      const { status, badges, earliestAvailableUntil } = buildBadges(
-        matchedParsed.map((c) => c.item)
-      );
+      const matchedItems = matchedParsed.map((c) => c.item);
+      const { status, badges, earliestAvailableUntil } = buildBadges(matchedItems);
+      const enqueue = status !== "not_found" ? pickEnqueue(matchedItems) : undefined;
       return {
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
@@ -137,7 +165,9 @@ export function computeSeriesEpisodeAvailability(
         status,
         earliestAvailableUntil,
         sources: badges,
+        searchHref,
         matchExplainHref: explainHref,
+        ...(enqueue ? { enqueue } : {}),
       };
     }
 
@@ -160,6 +190,7 @@ export function computeSeriesEpisodeAvailability(
 
     if (matchableItems.length > 0) {
       const { status, badges, earliestAvailableUntil } = buildBadges(matchableItems);
+      const enqueue = status !== "not_found" ? pickEnqueue(matchableItems) : undefined;
       return {
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
@@ -169,7 +200,9 @@ export function computeSeriesEpisodeAvailability(
         status,
         earliestAvailableUntil,
         sources: badges,
+        searchHref,
         matchExplainHref: explainHref,
+        ...(enqueue ? { enqueue } : {}),
       };
     }
 
@@ -184,6 +217,7 @@ export function computeSeriesEpisodeAvailability(
         blockReason: pickPrimaryBlockReason(blockReasons),
         earliestAvailableUntil: null,
         sources: [],
+        searchHref,
         matchExplainHref: explainHref,
       };
     }
@@ -197,6 +231,7 @@ export function computeSeriesEpisodeAvailability(
       status: "not_found",
       earliestAvailableUntil: null,
       sources: [],
+      searchHref,
       matchExplainHref: explainHref,
     };
   });

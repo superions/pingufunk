@@ -23,6 +23,7 @@ export interface MovieAvailabilityEvaluation {
   blockReason?: MovieMatchBlockReason;
   sources: SourceAvailabilityBadge[];
   earliestAvailableUntil: string | null;
+  bestItem?: ApiResultItem;
 }
 
 /** Build deduplicated movie catalogue search terms (localized, original, and alias titles, capped at 4). */
@@ -102,6 +103,7 @@ export async function evaluateMovieAvailability(
         status: built.status,
         sources: built.badges,
         earliestAvailableUntil: built.earliestAvailableUntil,
+        bestItem: verifiedItems[0],
       };
     }
   }

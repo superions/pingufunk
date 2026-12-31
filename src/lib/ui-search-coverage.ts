@@ -1,11 +1,26 @@
 import type { UiSearchCoverage } from "@/types";
 
+export type UiSearchSortBy = "date" | "duration" | "title" | "size";
+export type UiSearchSortOrder = "asc" | "desc";
+
+export interface UiRenditionDetail {
+  label: string;
+  width?: number;
+  height?: number;
+  resolution?: string;
+}
+
 /** Only closed coverage fields enter UI state, never provider exception text. */
-export function parseUiSearchCoverage(value: unknown, returned: number): UiSearchCoverage | null {
+export function parseUiSearchCoverage(
+  value: unknown,
+  returned: number,
+  offset = 0
+): UiSearchCoverage | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const coverage = value as Record<string, unknown>;
   const count = (input: unknown, max: number) =>
     typeof input === "number" && Number.isSafeInteger(input) && input >= 0 && input <= max;
+  const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
   if (
     typeof coverage.complete !== "boolean" ||
     (coverage.baseComplete !== undefined && typeof coverage.baseComplete !== "boolean") ||
@@ -14,8 +29,8 @@ export function parseUiSearchCoverage(value: unknown, returned: number): UiSearc
     !count(coverage.eligibleCount, 6100) ||
     !count(coverage.returnedCount, 100) ||
     coverage.returnedCount !== returned ||
-    (coverage.eligibleCount as number) < returned ||
-    coverage.resultLimitReached !== (coverage.eligibleCount as number) > returned ||
+    (coverage.eligibleCount as number) < safeOffset + returned ||
+    coverage.resultLimitReached !== (coverage.eligibleCount as number) > safeOffset + returned ||
     !Array.isArray(coverage.sources) ||
     coverage.sources.length < 1 ||
     coverage.sources.length > 4

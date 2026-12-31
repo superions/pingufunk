@@ -822,7 +822,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale UI-Tests (`src/app/page.test.tsx`, `src/app/downloads/{use-downloads,history-controls}.test.tsx`, neue Queue-Bulk-Specs) + Desktop-Visual-QA (`/`, `/downloads` in Light & Dark Mode).
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ui.unit --strict`, `./scripts/pf build`.
 
-- [ ] **R6.3 — Bestand (`/shows`) & Suche (`/search`) voll aktionsfähig, schnell & präzise machen**
+- [x] **R6.3 — Bestand (`/shows`) & Suche (`/search`) voll aktionsfähig, schnell & präzise machen**
   - **Abhängigkeit:** `R2.2b`, `R2.4b`, `R6.1a`, `R6.1b`.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/api/inventory/route.ts`, `src/orchestration/{availability,episode-availability,movie-availability}.ts` (erlauben `availability=match_blocked` + `cutoffUnmet`, liefern optionales Best-Candidate-`enqueue`-Payload via `createUiNzbDownloads` sowie `suggestedTopic`/`suggestedChannel` für Ruleset-Sprung),

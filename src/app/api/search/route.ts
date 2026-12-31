@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
 import { recordDecision, withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
+import { writesEnabled } from "@/lib/write-gate";
 import { executeUiSearch, parseUiSearchParams } from "@/orchestration/ui-search";
 import { createUiNzbDownloads, uiNzbFingerprints } from "@/protocol/ui-nzb";
 import type { ApiResultItem } from "@/types";
@@ -33,7 +34,7 @@ export const GET = withApiHandler({ scope: "Search" }, async ({ request }) => {
 
   // Same operation/read boundary, never a lookup of another caller's report.
   return NextResponse.json(
-    { ...result.body, diagnostics: report },
+    { ...result.body, writesEnabled: writesEnabled(), diagnostics: report },
     {
       status: result.status,
       headers: { "X-Pingufunk-Diagnostic-Id": report.correlationId },
