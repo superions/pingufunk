@@ -10,6 +10,7 @@ const DEFAULT_DISK_MULTIPLIER = 1.2;
 interface DiskSpaceStats {
   bavail: number | bigint;
   bsize: number | bigint;
+  blocks?: number | bigint;
 }
 
 type StatfsFn = (targetPath: string) => Promise<DiskSpaceStats>;
@@ -116,6 +117,28 @@ export async function assertSufficientDiskSpace(
   options?: DiskSpaceCheckOptions
 ): Promise<void> {
   await checkDirectories(directories, expectedSizeBytes, options);
+}
+
+/**
+ * Best-effort free/total disk space probe used by periodic low-disk-space alerting.
+ * Returns `null` if `statfs` fails or the target path does not exist.
+ */
+export async function probeFreeDiskSpace(
+  directory: string
+): Promise<{ freeBytes: number; totalBytes: number } | null> {
+  try {
+    const stats = await activeStatfs(path.resolve(directory));
+    const bsize = Number(stats.bsize);
+    const freeBytes = Number(stats.bavail) * bsize;
+    const totalBytes = stats.blocks !== undefined ? Number(stats.blocks) * bsize : freeBytes;
+    if (!Number.isFinite(freeBytes) || freeBytes < 0) return null;
+    return {
+      freeBytes,
+      totalBytes: Number.isFinite(totalBytes) && totalBytes >= freeBytes ? totalBytes : freeBytes,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

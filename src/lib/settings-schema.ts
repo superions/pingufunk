@@ -161,10 +161,15 @@ export const SETTING_DEFINITIONS = {
     choices: NOTIFICATION_FORMATS,
   },
   "notifications.telegramChatId": { kind: "telegram-chat-id", defaultValue: "" },
+  "notifications.onDownloadCompleted": bool(false),
   "notifications.onDownloadFailed": bool(false),
   "notifications.onExpiringSoon": bool(false),
   "notifications.onSyncFailed": bool(false),
+  "notifications.onWorkerAlert": bool(false),
+  "notifications.onDiskLow": bool(false),
+  "notifications.onAuthLockout": bool(false),
   "notifications.expiringDays": integer(3, 1, 14, "days"),
+  "notifications.diskLowThresholdMiB": integer(2048, 256, 1_048_576, "MiB"),
   "system.setupComplete": bool(false),
 } as const satisfies Record<string, Definition>;
 export type WritableSettingKey = keyof typeof SETTING_DEFINITIONS;

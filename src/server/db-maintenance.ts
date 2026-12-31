@@ -1,9 +1,14 @@
+import path from "node:path";
 import { pruneExpiredDatabaseCaches, type DatabaseCachePruneResult } from "@/lib/cache";
 import { databaseProvider, prisma } from "@/lib/db";
+import { getDownloadBasePath } from "@/lib/download-paths";
+import { getDownloadTempPath } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
-import { getSetting } from "@/lib/settings";
+import { notifyDiskLowSpace } from "@/lib/notifications";
+import { getBooleanSetting, getNumberSetting, getSetting } from "@/lib/settings";
 import { writesEnabled } from "@/lib/write-gate";
 import { pruneActivityEvents } from "./activity-store";
+import { probeFreeDiskSpace } from "./disk-space";
 import { deleteOrphanFiles, scanOrphanFiles } from "./orphan-scanner";
 
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -119,6 +124,38 @@ export async function runDatabaseMaintenance(
       ...pruned,
       sqliteOptimized,
       sqliteWalCheckpointed,
+    });
+  }
+
+  // Proactive opt-in low-disk-space alert check against configured threshold MiB.
+  try {
+    const diskAlertEnabled = await getBooleanSetting("notifications.onDiskLow");
+    if (diskAlertEnabled) {
+      const thresholdMiB = await getNumberSetting("notifications.diskLowThresholdMiB");
+      const thresholdBytes = thresholdMiB * 1024 * 1024;
+      const downloadDir = path.resolve(await getDownloadBasePath());
+      const tempDir = path.resolve(getDownloadTempPath(downloadDir));
+
+      const downloadSpace = await probeFreeDiskSpace(downloadDir);
+      if (downloadSpace && downloadSpace.freeBytes < thresholdBytes) {
+        await notifyDiskLowSpace(
+          { mount: "download", ...downloadSpace, thresholdMiB },
+          { nowMs: now.getTime() }
+        );
+      }
+      if (tempDir !== downloadDir) {
+        const tempSpace = await probeFreeDiskSpace(tempDir);
+        if (tempSpace && tempSpace.freeBytes < thresholdBytes) {
+          await notifyDiskLowSpace(
+            { mount: "temp", ...tempSpace, thresholdMiB },
+            { nowMs: now.getTime() }
+          );
+        }
+      }
+    }
+  } catch (error) {
+    logger.warn("DatabaseMaintenance", "Proactive low-disk-space check failed", {
+      ...describeError(error),
     });
   }
 

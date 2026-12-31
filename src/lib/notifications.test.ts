@@ -1,12 +1,14 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { clearActivities, listActivities } from "./activity-log";
 import {
   NOTIFICATION_FORMAT_META,
   NOTIFICATION_FORMATS,
   isValidTelegramChatId,
 } from "./notification-format-meta";
-import { NOTIFICATION_FORMAT_REGISTRY } from "./notification-formats";
+import { NOTIFICATION_FORMAT_REGISTRY, type NotificationEvent } from "./notification-formats";
+import { WEBHOOK_RETRY_BACKOFFS_MS } from "./notification-transport";
 import {
   formatWebhookRequest,
   getWebhookConfig,
@@ -428,5 +430,112 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     expect(isValidTelegramChatId("-1001234567890")).toBe(true);
     expect(isValidTelegramChatId("@pingufunk_news")).toBe(true);
     expect(isValidTelegramChatId("bad chat id")).toBe(false);
+  });
+
+  it("retries transient 503/429 webhook failures up to 3 attempts, never retries 400, and logs redacted activity on permanent failure (R7.2)", async () => {
+    clearActivities();
+    expect(WEBHOOK_RETRY_BACKOFFS_MS).toEqual([2_000, 8_000, 20_000]);
+
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://192.168.1.50:8080/hook";
+    process.env.PINGUFUNK_WEBHOOK_TOKEN = "super-secret-webhook-tok";
+
+    // 1. 503 -> 429 -> 200 succeeds on attempt 3
+    let transientCalls = 0;
+    const flakyFetch = vi.fn<typeof fetch>(async () => {
+      transientCalls += 1;
+      if (transientCalls === 1) return new Response("unavailable", { status: 503 });
+      if (transientCalls === 2) return new Response("rate limit", { status: 429 });
+      return new Response("ok", { status: 200 });
+    });
+    const okRes = await sendWebhookNotification(
+      {
+        event: "download.completed",
+        title: "Download abgeschlossen: Tatort",
+        message: "Größe: 1200 MB",
+        severity: "info",
+      },
+      { format: "generic", fetchImpl: flakyFetch, retry: true, retryDelaysMs: [0, 0, 0] }
+    );
+    expect(okRes.ok).toBe(true);
+    expect(okRes.attempts).toBe(3);
+    expect(flakyFetch).toHaveBeenCalledTimes(3);
+
+    // 2. Permanent 400 is NOT retried and records a redacted activity event without secrets
+    const badReqFetch = vi.fn<typeof fetch>(
+      async () => new Response("bad payload", { status: 400 })
+    );
+    const errRes = await sendWebhookNotification(
+      {
+        event: "disk.lowSpace",
+        title: "Wenig Speicherplatz",
+        message: "Nur noch 512 MiB frei",
+        severity: "warning",
+      },
+      {
+        format: "generic",
+        fetchImpl: badReqFetch,
+        retry: true,
+        retryDelaysMs: [0, 0, 0],
+        logFailureActivity: true,
+      }
+    );
+    expect(errRes.ok).toBe(false);
+    expect(errRes.status).toBe(400);
+    expect(errRes.attempts).toBe(1);
+    expect(badReqFetch).toHaveBeenCalledTimes(1);
+
+    const failureLogs = listActivities({ filter: "error" }).filter(
+      (e) => e.type === "webhook.delivery_failed"
+    );
+    expect(failureLogs).toHaveLength(1);
+    expect(failureLogs[0].target).toBe("disk.lowSpace");
+    expect(failureLogs[0].errorCode).toBe("HTTP_400");
+    expect(JSON.stringify(failureLogs[0])).not.toContain("super-secret-webhook-tok");
+    expect(JSON.stringify(failureLogs[0])).not.toContain("192.168.1.50");
+  });
+
+  it("formats all operational alert events consistently across all 6 webhook formats with zero secret leaks (R7.2)", () => {
+    const newEvents: Array<{
+      event: NotificationEvent;
+      severity: NotificationPayload["severity"];
+    }> = [
+      { event: "download.completed", severity: "info" },
+      { event: "worker.leaseLost", severity: "error" },
+      { event: "worker.enrichmentDegraded", severity: "warning" },
+      { event: "youtube.refreshFailed", severity: "warning" },
+      { event: "disk.lowSpace", severity: "warning" },
+      { event: "auth.lockout", severity: "warning" },
+    ];
+
+    for (const { event, severity } of newEvents) {
+      const payload: NotificationPayload = {
+        event,
+        title: `Alert ${event}`,
+        message: "Details with https://user:secretpass@internal.local/path",
+        severity,
+        details: { event, token: "should-not-leak" },
+      };
+
+      for (const format of NOTIFICATION_FORMATS) {
+        const req = formatWebhookRequest(
+          format,
+          payload,
+          format === "pushover" ? "appToken123456:userKey123456" : "bearer-token-xyz",
+          "2026-12-31T12:00:00.000Z",
+          format === "telegram" ? { telegramChatId: "-1001234567890" } : undefined
+        );
+        expect(req.body.length).toBeGreaterThan(0);
+        expect(req.body).not.toContain("secretpass");
+        if (format === "ntfy") {
+          expect(req.headers.Tags).toContain("pingufunk");
+        }
+        if (format === "discord") {
+          const parsed = JSON.parse(req.body) as { embeds: Array<{ color: number }> };
+          if (event === "download.completed") {
+            expect(parsed.embeds[0].color).toBe(0x16a34a);
+          }
+        }
+      }
+    }
   });
 });

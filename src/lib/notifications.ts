@@ -1,23 +1,32 @@
-import { isLinkLocalMetadataLiteral } from "./arr-base-url";
-import { CredentialConfigurationError, externalCredential } from "./credential-settings";
-import { safeFetch } from "./http-transport";
-import { BlockedTargetError, type HostLookupFn } from "./ip-safety";
-import { describeError, logger, redactText, registerRuntimeSecret } from "./logger";
+import { describeError, logger, redactText } from "./logger";
 import { loadSentNotificationMap, mergeSentNotificationKeys } from "./notification-dedup";
-import { NOTIFICATION_FORMAT_META, type NotificationFormat } from "./notification-format-meta";
+import type { NotificationFormat } from "./notification-format-meta";
 import {
   formatWebhookRequest,
-  NotificationFormatError,
-  parsePushoverCredentials,
+  type NotificationEvent,
   type NotificationPayload,
 } from "./notification-formats";
-import { getBooleanSetting, getEnumSetting, getSetting } from "./settings";
+import {
+  getWebhookConfig,
+  getWebhookStatus,
+  sendWebhookNotification,
+  type WebhookSendOptions,
+} from "./notification-transport";
 import { createProcessSingleton } from "./process-singleton";
+import { getBooleanSetting } from "./settings";
 import { writesEnabled } from "./write-gate";
 
-export { formatWebhookRequest, type NotificationFormat, type NotificationPayload };
-export type WebhookStatus = "present" | "missing" | "invalid";
+export {
+  formatWebhookRequest,
+  getWebhookConfig,
+  getWebhookStatus,
+  sendWebhookNotification,
+  type NotificationFormat,
+  type NotificationPayload,
+};
+
 export type SyncFailureSource = "catalogue" | "sonarr" | "radarr";
+type WorkerAlertKind = "lease_lost" | "enrichment_degraded" | "youtube_refresh_failed";
 export const SYNC_FAILURE_ALERT_THRESHOLD = 3;
 
 export interface ExpiringNotificationItem {
@@ -29,175 +38,28 @@ export interface ExpiringNotificationItem {
   remainingDays: number;
 }
 
-export type WebhookConfig =
-  | { state: "disabled" }
-  | { state: "misconfigured" }
-  | { state: "enabled"; url: string; token: string | null };
+type DeliveryTestOptions = Pick<WebhookSendOptions, "fetchImpl" | "retryDelaysMs"> & {
+  nowMs?: number;
+};
 
-const WEBHOOK_TIMEOUT_MS = 5_000;
+const inFlightDedupKeys = createProcessSingleton(
+  "notifications.inFlightDedupKeys",
+  () => new Set<string>()
+);
+const inMemoryAuthLockoutDedup = createProcessSingleton(
+  "notifications.inMemoryAuthLockoutDedup",
+  () => new Map<string, number>()
+);
 
-function parseWebhookUrl(raw: string): string | null {
-  if (!raw || raw.length > 2048 || /[\r\n\0\s]/.test(raw)) return null;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (!parsed.hostname) return null;
-    // Reject embedded credentials; supply secrets via PINGUFUNK_WEBHOOK_TOKEN_FILE instead.
-    if (parsed.username || parsed.password) return null;
-    // Block cloud-metadata link-local literals while permitting LAN/Homelab webhook hosts.
-    if (isLinkLocalMetadataLiteral(parsed.hostname)) return null;
-    return parsed.toString();
-  } catch {
-    return null;
-  }
+function redactOperationalError(raw: string): string {
+  return redactText(raw)
+    .replace(/\bhttps?:\/\/\S+/gi, "[url-redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
 }
 
-/**
- * Resolve server-side webhook configuration from PINGUFUNK_WEBHOOK_URL[_FILE]
- * and optional PINGUFUNK_WEBHOOK_TOKEN[_FILE]. Invalid or conflicting secrets fail closed.
- */
-export async function getWebhookConfig(): Promise<WebhookConfig> {
-  try {
-    const urlCred = await externalCredential("PINGUFUNK_WEBHOOK_URL");
-    const tokenCred = await externalCredential("PINGUFUNK_WEBHOOK_TOKEN");
-    if (!urlCred.configured || !urlCred.value) {
-      // A dangling token without URL is treated as disabled (not broken) unless token itself failed to load.
-      return { state: "disabled" };
-    }
-    const validatedUrl = parseWebhookUrl(urlCred.value);
-    if (!validatedUrl) {
-      return { state: "misconfigured" };
-    }
-    return {
-      state: "enabled",
-      url: validatedUrl,
-      token: tokenCred.configured ? tokenCred.value : null,
-    };
-  } catch (error) {
-    if (error instanceof CredentialConfigurationError) {
-      return { state: "misconfigured" };
-    }
-    throw error;
-  }
-}
-
-export async function getWebhookStatus(): Promise<WebhookStatus> {
-  const config = await getWebhookConfig();
-  if (config.state === "enabled") return "present";
-  if (config.state === "misconfigured") return "invalid";
-  return "missing";
-}
-
-async function resolveNotificationFormat(): Promise<NotificationFormat> {
-  try {
-    return await getEnumSetting("notifications.format");
-  } catch {
-    return "generic";
-  }
-}
-
-/**
- * Deliver one webhook notification with strict SSRF boundaries:
- * - `redirect: "error"` refuses all 3xx redirects fail-closed.
- * - Strict 5 s timeout via AbortSignal.timeout.
- * - Never logs the target URL or bearer/Gotify/Telegram/Discord/Pushover secrets.
- */
-export async function sendWebhookNotification(
-  payload: NotificationPayload,
-  options?: {
-    format?: NotificationFormat;
-    telegramChatId?: string;
-    fetchImpl?: typeof fetch;
-    lookupHost?: HostLookupFn;
-  }
-): Promise<{ ok: boolean; status?: number; format: NotificationFormat; error?: string }> {
-  const format = options?.format ?? (await resolveNotificationFormat());
-  const config = await getWebhookConfig();
-  if (config.state === "disabled") {
-    return { ok: false, format, error: "Webhook is not configured" };
-  }
-  if (config.state === "misconfigured") {
-    return { ok: false, format, error: "Webhook configuration is invalid" };
-  }
-
-  const formatMeta = NOTIFICATION_FORMAT_META[format];
-  const telegramChatId = formatMeta.requiresTelegramChatId
-    ? (options?.telegramChatId ?? (await getSetting("notifications.telegramChatId")) ?? "")
-    : undefined;
-
-  let request: { headers: Record<string, string>; body: string };
-  try {
-    if (formatMeta.requiresTokenPair && config.token) {
-      const creds = parsePushoverCredentials(config.token);
-      if (creds) {
-        registerRuntimeSecret(creds.token);
-        registerRuntimeSecret(creds.user);
-      }
-    }
-    request = formatWebhookRequest(format, payload, config.token, undefined, { telegramChatId });
-  } catch (error) {
-    if (error instanceof NotificationFormatError) {
-      return { ok: false, format, error: error.message };
-    }
-    throw error;
-  }
-  try {
-    const response = await safeFetch(
-      config.url,
-      {
-        method: "POST",
-        headers: request.headers,
-        body: request.body,
-        redirect: "error",
-        signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
-      },
-      {
-        networkPolicy: "lan-no-metadata",
-        fetchImpl: options?.fetchImpl,
-        lookupHost: options?.lookupHost,
-      }
-    );
-    // Drain/cancel unused response stream so Undici sockets are released immediately.
-    await response.body?.cancel().catch(() => {});
-
-    if (response.status >= 300 && response.status < 400) {
-      return { ok: false, status: response.status, format, error: "Webhook redirect blocked" };
-    }
-    if (!response.ok) {
-      return {
-        ok: false,
-        status: response.status,
-        format,
-        error: `Webhook returned HTTP ${response.status}`,
-      };
-    }
-    return { ok: true, status: response.status, format };
-  } catch (error) {
-    if (error instanceof BlockedTargetError) {
-      return {
-        ok: false,
-        format,
-        error: "Webhook target blocked (link-local metadata address)",
-      };
-    }
-    const details = describeError(error);
-    const isRedirectError =
-      details.message?.toLowerCase().includes("redirect") ||
-      (error instanceof TypeError &&
-        String((error as { cause?: unknown }).cause ?? "")
-          .toLowerCase()
-          .includes("redirect"));
-    return {
-      ok: false,
-      format,
-      error: isRedirectError
-        ? "Webhook redirect blocked"
-        : redactText(details.message || "Webhook request failed"),
-    };
-  }
-}
-
-/** Send a test notification initiated manually from /settings. */
+/** Send a test notification initiated manually from /settings (interactive, no retry wait). */
 export async function sendTestNotification(
   fetchImpl?: typeof fetch
 ): Promise<{ ok: boolean; status?: number; format: NotificationFormat; message: string }> {
@@ -210,57 +72,40 @@ export async function sendTestNotification(
       severity: "info",
       details: { test: true },
     },
-    { fetchImpl }
+    { fetchImpl, retry: false }
   );
-
-  if (result.ok) {
-    return {
-      ok: true,
-      status: result.status,
-      format: result.format,
-      message: `Test-Benachrichtigung erfolgreich gesendet (${result.format}, HTTP ${result.status ?? 200}).`,
-    };
-  }
-
-  return {
-    ok: false,
-    status: result.status,
-    format: result.format,
-    message: result.error ?? "Webhook-Versand fehlgeschlagen",
-  };
+  return result.ok
+    ? {
+        ok: true,
+        status: result.status,
+        format: result.format,
+        message: `Test-Benachrichtigung erfolgreich gesendet (${result.format}, HTTP ${result.status ?? 200}).`,
+      }
+    : {
+        ok: false,
+        status: result.status,
+        format: result.format,
+        message: result.error ?? "Webhook-Versand fehlgeschlagen",
+      };
 }
 
-/**
- * Fire-and-forget notification for a permanently failed download job.
- * Never throws and never affects download worker persistence.
- */
-export async function notifyDownloadFailed(
-  input: { title: string; category: string; error: string },
-  fetchImpl?: typeof fetch
+async function sendOptInAlert(
+  settingKey: "notifications.onDownloadCompleted" | "notifications.onDownloadFailed",
+  payload: NotificationPayload,
+  options?: DeliveryTestOptions
 ): Promise<boolean> {
   try {
-    const enabled = await getBooleanSetting("notifications.onDownloadFailed");
-    if (!enabled) return false;
-    const config = await getWebhookConfig();
-    if (config.state !== "enabled") return false;
-
-    const redactedError = redactText(input.error).slice(0, 300);
-    const result = await sendWebhookNotification(
-      {
-        event: "download.failed",
-        title: `Download fehlgeschlagen: ${input.title}`,
-        message: `Kategorie: ${input.category}\nUrsache: ${redactedError}`,
-        severity: "error",
-        details: {
-          title: input.title,
-          category: input.category,
-          error: redactedError,
-        },
-      },
-      { fetchImpl }
-    );
+    if (!(await getBooleanSetting(settingKey))) return false;
+    if ((await getWebhookConfig()).state !== "enabled") return false;
+    const result = await sendWebhookNotification(payload, {
+      fetchImpl: options?.fetchImpl,
+      retry: true,
+      retryDelaysMs: options?.retryDelaysMs,
+      logFailureActivity: true,
+    });
     if (!result.ok) {
-      logger.warn("Notifications", "Download-failed webhook delivery failed", {
+      logger.warn("Notifications", "Webhook delivery failed", {
+        event: payload.event,
         format: result.format,
         status: result.status ?? null,
         reason: result.error ?? "unknown",
@@ -268,50 +113,78 @@ export async function notifyDownloadFailed(
     }
     return result.ok;
   } catch (error) {
-    logger.warn("Notifications", "Unexpected error while sending download-failed webhook", {
+    logger.warn("Notifications", "Unexpected webhook delivery error", {
+      event: payload.event,
       ...describeError(error),
     });
     return false;
   }
 }
 
-/**
- * Send deduplicated expiry warnings for monitored missing inventory items expiring soon.
- * Persists sent keys in Config["internal.notifications.sent"] (hidden from /api/settings & backup).
- * Strictly no-ops when PINGUFUNK_WRITES_ENABLED=0 or setting is disabled.
- */
+/** Fire-and-forget opt-in notification for a completed download job. */
+export function notifyDownloadCompleted(
+  input: { title: string; category: string; sizeMb: number; durationSec: number },
+  options?: DeliveryTestOptions
+): Promise<boolean> {
+  return sendOptInAlert(
+    "notifications.onDownloadCompleted",
+    {
+      event: "download.completed",
+      title: `Download abgeschlossen: ${input.title}`,
+      message: `Kategorie: ${input.category}\nGröße: ${input.sizeMb} MB · Dauer: ${input.durationSec}s`,
+      severity: "info",
+      details: { ...input },
+    },
+    options
+  );
+}
+
+/** Fire-and-forget opt-in notification for a permanently failed download job. */
+export function notifyDownloadFailed(
+  input: { title: string; category: string; error: string },
+  fetchImpl?: typeof fetch,
+  retryDelaysMs?: readonly number[]
+): Promise<boolean> {
+  const redactedError = redactText(input.error).slice(0, 300);
+  return sendOptInAlert(
+    "notifications.onDownloadFailed",
+    {
+      event: "download.failed",
+      title: `Download fehlgeschlagen: ${input.title}`,
+      message: `Kategorie: ${input.category}\nUrsache: ${redactedError}`,
+      severity: "error",
+      details: { title: input.title, category: input.category, error: redactedError },
+    },
+    { fetchImpl, retryDelaysMs }
+  );
+}
+
+/** Send deduplicated expiry warnings for monitored missing inventory items expiring soon. */
 export async function notifyExpiringSoonItems(
   items: ExpiringNotificationItem[],
-  options?: { nowMs?: number; fetchImpl?: typeof fetch }
+  options?: DeliveryTestOptions
 ): Promise<{ sentCount: number; skippedDuplicates: number }> {
   try {
-    if (!writesEnabled() || items.length === 0) {
+    if (!writesEnabled() || items.length === 0) return { sentCount: 0, skippedDuplicates: 0 };
+    if (!(await getBooleanSetting("notifications.onExpiringSoon"))) {
       return { sentCount: 0, skippedDuplicates: 0 };
     }
-    const enabled = await getBooleanSetting("notifications.onExpiringSoon");
-    if (!enabled) return { sentCount: 0, skippedDuplicates: 0 };
-    const config = await getWebhookConfig();
-    if (config.state !== "enabled") return { sentCount: 0, skippedDuplicates: 0 };
+    if ((await getWebhookConfig()).state !== "enabled") {
+      return { sentCount: 0, skippedDuplicates: 0 };
+    }
 
     const nowMs = options?.nowMs ?? Date.now();
     const sentMap = await loadSentNotificationMap(nowMs);
     const newlySent: Record<string, number> = {};
-
     const unsent: Array<{ item: ExpiringNotificationItem; compositeKey: string }> = [];
     let skippedDuplicates = 0;
-    for (const item of items) {
-      const expiryDay = item.availableUntil.slice(0, 10);
-      const compositeKey = `${item.dedupKey}@${expiryDay}`;
-      if (Object.hasOwn(sentMap, compositeKey)) {
-        skippedDuplicates += 1;
-        continue;
-      }
-      unsent.push({ item, compositeKey });
-    }
 
-    if (unsent.length === 0) {
-      return { sentCount: 0, skippedDuplicates };
+    for (const item of items) {
+      const compositeKey = `${item.dedupKey}@${item.availableUntil.slice(0, 10)}`;
+      if (Object.hasOwn(sentMap, compositeKey)) skippedDuplicates += 1;
+      else unsent.push({ item, compositeKey });
     }
+    if (unsent.length === 0) return { sentCount: 0, skippedDuplicates };
 
     let sentCount = 0;
     for (const { item, compositeKey } of unsent) {
@@ -331,24 +204,19 @@ export async function notifyExpiringSoonItems(
             remainingDays: item.remainingDays,
           },
         },
-        { fetchImpl: options?.fetchImpl }
+        {
+          fetchImpl: options?.fetchImpl,
+          retry: true,
+          retryDelaysMs: options?.retryDelaysMs,
+          logFailureActivity: true,
+        }
       );
       if (result.ok) {
         newlySent[compositeKey] = nowMs;
         sentCount += 1;
-      } else {
-        logger.warn("Notifications", "Expiring-soon webhook delivery failed", {
-          format: result.format,
-          status: result.status ?? null,
-          reason: result.error ?? "unknown",
-        });
       }
     }
-
-    if (sentCount > 0) {
-      await mergeSentNotificationKeys(newlySent, nowMs);
-    }
-
+    if (sentCount > 0) await mergeSentNotificationKeys(newlySent, nowMs);
     return { sentCount, skippedDuplicates };
   } catch (error) {
     logger.warn("Notifications", "Unexpected error while sending expiry notifications", {
@@ -358,92 +226,188 @@ export async function notifyExpiringSoonItems(
   }
 }
 
+async function sendDeduplicatedAlert(input: {
+  settingKey:
+    | "notifications.onSyncFailed"
+    | "notifications.onWorkerAlert"
+    | "notifications.onDiskLow"
+    | "notifications.onAuthLockout";
+  dedupKey: string;
+  payload: NotificationPayload;
+  allowReadOnlyMemoryDedup?: boolean;
+  options?: DeliveryTestOptions;
+}): Promise<boolean> {
+  const canWrite = writesEnabled();
+  if (!canWrite && !input.allowReadOnlyMemoryDedup) return false;
+  if (inFlightDedupKeys.has(input.dedupKey)) return false;
+  if (input.allowReadOnlyMemoryDedup && inMemoryAuthLockoutDedup.has(input.dedupKey)) return false;
+  inFlightDedupKeys.add(input.dedupKey);
+  const nowMs = input.options?.nowMs ?? Date.now();
+
+  try {
+    if (!(await getBooleanSetting(input.settingKey))) return false;
+    if ((await getWebhookConfig()).state !== "enabled") return false;
+    if (canWrite) {
+      const sentMap = await loadSentNotificationMap(nowMs);
+      if (Object.hasOwn(sentMap, input.dedupKey)) {
+        if (input.allowReadOnlyMemoryDedup) inMemoryAuthLockoutDedup.set(input.dedupKey, nowMs);
+        return false;
+      }
+    }
+
+    const result = await sendWebhookNotification(input.payload, {
+      fetchImpl: input.options?.fetchImpl,
+      retry: true,
+      retryDelaysMs: input.options?.retryDelaysMs,
+      logFailureActivity: true,
+    });
+    if (result.ok) {
+      if (input.allowReadOnlyMemoryDedup) {
+        inMemoryAuthLockoutDedup.set(input.dedupKey, nowMs);
+        if (inMemoryAuthLockoutDedup.size > 256) {
+          const oldest = inMemoryAuthLockoutDedup.keys().next().value;
+          if (oldest) inMemoryAuthLockoutDedup.delete(oldest);
+        }
+      }
+      if (canWrite) {
+        await mergeSentNotificationKeys({ [input.dedupKey]: nowMs }, nowMs).catch(() => {});
+      }
+      return true;
+    }
+    return false;
+  } catch (error) {
+    logger.warn("Notifications", "Unexpected operational alert error", {
+      event: input.payload.event,
+      ...describeError(error),
+    });
+    return false;
+  } finally {
+    inFlightDedupKeys.delete(input.dedupKey);
+  }
+}
+
 const SYNC_SOURCE_LABELS: Record<SyncFailureSource, string> = {
   catalogue: "Mediathek-Katalog",
   sonarr: "Sonarr",
   radarr: "Radarr",
 };
 
-const inFlightSyncFailureKeys = createProcessSingleton(
-  "notifications.inFlightSyncFailureKeys",
-  () => new Set<string>()
-);
-
-function redactSyncError(raw: string): string {
-  return redactText(raw)
-    .replace(/\bhttps?:\/\/\S+/gi, "[url-redacted]")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
+/** Fire-and-forget alert for repeated background sync failures (>= 3 consecutive failures). */
+export function notifySyncFailure(
+  input: { source: SyncFailureSource; consecutiveFailures: number; error: string },
+  options?: DeliveryTestOptions
+): Promise<boolean> {
+  if (input.consecutiveFailures < SYNC_FAILURE_ALERT_THRESHOLD) return Promise.resolve(false);
+  const dayKey = new Date(options?.nowMs ?? Date.now()).toISOString().slice(0, 10);
+  const label = SYNC_SOURCE_LABELS[input.source];
+  const safeError = redactOperationalError(input.error) || "Unbekannter Fehler";
+  return sendDeduplicatedAlert({
+    settingKey: "notifications.onSyncFailed",
+    dedupKey: `sync.failed:${input.source}@${dayKey}`,
+    payload: {
+      event: "sync.failed",
+      title: `Sync-Störung: ${label}`,
+      message: `${label}-Synchronisation ist ${input.consecutiveFailures}× in Folge fehlgeschlagen.\nUrsache: ${safeError}`,
+      severity: "error",
+      details: {
+        source: input.source,
+        consecutiveFailures: input.consecutiveFailures,
+        error: safeError,
+      },
+    },
+    options,
+  });
 }
 
-/**
- * Fire-and-forget alert for repeated background sync failures (>= 3 consecutive failures).
- * Deduplicated per source and UTC calendar day in Config["internal.notifications.sent"].
- * Never throws and never includes raw URLs or API keys in the webhook payload.
- */
-export async function notifySyncFailure(
-  input: { source: SyncFailureSource; consecutiveFailures: number; error: string },
-  options?: { nowMs?: number; fetchImpl?: typeof fetch }
+const WORKER_ALERT_META: Record<
+  WorkerAlertKind,
+  { event: NotificationEvent; titlePrefix: string; severity: "warning" | "error" }
+> = {
+  lease_lost: {
+    event: "worker.leaseLost",
+    titlePrefix: "Worker-Lease verloren",
+    severity: "error",
+  },
+  enrichment_degraded: {
+    event: "worker.enrichmentDegraded",
+    titlePrefix: "Enrichment-Störung",
+    severity: "warning",
+  },
+  youtube_refresh_failed: {
+    event: "youtube.refreshFailed",
+    titlePrefix: "YouTube-Katalog-Refresh fehlgeschlagen",
+    severity: "warning",
+  },
+};
+
+/** Opt-in deduplicated alert for worker lease loss, enrichment degradation or YouTube scan errors. */
+export function notifyWorkerAlert(
+  input: { kind: WorkerAlertKind; source: string; error: string },
+  options?: DeliveryTestOptions
 ): Promise<boolean> {
-  if (!writesEnabled()) return false;
-  if (input.consecutiveFailures < SYNC_FAILURE_ALERT_THRESHOLD) return false;
+  const dayKey = new Date(options?.nowMs ?? Date.now()).toISOString().slice(0, 10);
+  const meta = WORKER_ALERT_META[input.kind];
+  const safeError = redactOperationalError(input.error) || "Unbekannter Betriebsfehler";
+  return sendDeduplicatedAlert({
+    settingKey: "notifications.onWorkerAlert",
+    dedupKey: `${meta.event}:${input.source}@${dayKey}`,
+    payload: {
+      event: meta.event,
+      title: `${meta.titlePrefix}: ${input.source}`,
+      message: `Komponente: ${input.source}\nUrsache: ${safeError}`,
+      severity: meta.severity,
+      details: { kind: input.kind, source: input.source, error: safeError },
+    },
+    options,
+  });
+}
 
-  const nowMs = options?.nowMs ?? Date.now();
-  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
-  const dedupKey = `sync.failed:${input.source}@${dayKey}`;
-  // Claim synchronously before the first await so rapid consecutive fire-and-forget
-  // sync failures cannot race past the persisted Config dedup check.
-  if (inFlightSyncFailureKeys.has(dedupKey)) return false;
-  inFlightSyncFailureKeys.add(dedupKey);
+/** Opt-in deduplicated proactive low-disk-space alert triggered by the maintenance scheduler. */
+export function notifyDiskLowSpace(
+  input: {
+    mount: "download" | "temp";
+    freeBytes: number;
+    totalBytes: number;
+    thresholdMiB: number;
+  },
+  options?: DeliveryTestOptions
+): Promise<boolean> {
+  const dayKey = new Date(options?.nowMs ?? Date.now()).toISOString().slice(0, 10);
+  const freeMiB = Math.max(0, Math.round(input.freeBytes / (1024 * 1024)));
+  const totalGiB = Number((input.totalBytes / (1024 * 1024 * 1024)).toFixed(1));
+  const mountLabel = input.mount === "temp" ? "Temp-Verzeichnis" : "Download-Verzeichnis";
+  return sendDeduplicatedAlert({
+    settingKey: "notifications.onDiskLow",
+    dedupKey: `disk.lowSpace:${input.mount}@${dayKey}`,
+    payload: {
+      event: "disk.lowSpace",
+      title: `Wenig Speicherplatz (${mountLabel})`,
+      message: `Nur noch ${freeMiB} MiB frei (Schwellwert: ${input.thresholdMiB} MiB, Gesamt: ${totalGiB} GiB).`,
+      severity: "warning",
+      details: { mount: input.mount, freeMiB, thresholdMiB: input.thresholdMiB, totalGiB },
+    },
+    options,
+  });
+}
 
-  try {
-    const enabled = await getBooleanSetting("notifications.onSyncFailed");
-    if (!enabled) return false;
-    const config = await getWebhookConfig();
-    if (config.state !== "enabled") return false;
-
-    const sentMap = await loadSentNotificationMap(nowMs);
-    if (Object.hasOwn(sentMap, dedupKey)) {
-      return false;
-    }
-
-    const label = SYNC_SOURCE_LABELS[input.source];
-    const safeError = redactSyncError(input.error) || "Unbekannter Fehler";
-    const result = await sendWebhookNotification(
-      {
-        event: "sync.failed",
-        title: `Sync-Störung: ${label}`,
-        message: `${label}-Synchronisation ist ${input.consecutiveFailures}× in Folge fehlgeschlagen.\nUrsache: ${safeError}`,
-        severity: "error",
-        details: {
-          source: input.source,
-          consecutiveFailures: input.consecutiveFailures,
-          error: safeError,
-        },
-      },
-      { fetchImpl: options?.fetchImpl }
-    );
-
-    if (result.ok) {
-      await mergeSentNotificationKeys({ [dedupKey]: nowMs }, nowMs);
-      return true;
-    }
-
-    logger.warn("Notifications", "Sync-failed webhook delivery failed", {
-      source: input.source,
-      format: result.format,
-      status: result.status ?? null,
-      reason: result.error ?? "unknown",
-    });
-    return false;
-  } catch (error) {
-    logger.warn("Notifications", "Unexpected error while sending sync-failed webhook", {
-      source: input.source,
-      ...describeError(error),
-    });
-    return false;
-  } finally {
-    inFlightSyncFailureKeys.delete(dedupKey);
-  }
+/** Opt-in deduplicated security alert on Web-UI login brute-force lockouts (HTTP 429). */
+export function notifyAuthLockout(
+  input: { clientKey: string; retryAfterSeconds: number },
+  options?: DeliveryTestOptions
+): Promise<boolean> {
+  const hourKey = new Date(options?.nowMs ?? Date.now()).toISOString().slice(0, 13);
+  const safeClient = redactOperationalError(input.clientKey).slice(0, 64) || "unknown";
+  return sendDeduplicatedAlert({
+    settingKey: "notifications.onAuthLockout",
+    dedupKey: `auth.lockout:${safeClient}@${hourKey}`,
+    allowReadOnlyMemoryDedup: true,
+    payload: {
+      event: "auth.lockout",
+      title: "Web-UI Login-Sperre ausgelöst (HTTP 429)",
+      message: `Client ${safeClient} wurde nach wiederholten Fehlversuchen für ${input.retryAfterSeconds}s gesperrt.`,
+      severity: "warning",
+      details: { client: safeClient, retryAfterSeconds: input.retryAfterSeconds },
+    },
+    options,
+  });
 }

@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
+import { recordActivity } from "@/lib/activity-log";
 import { databaseProvider, prisma } from "@/lib/db";
 import { isTestRuntime } from "@/lib/env";
 import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
+import { notifyWorkerAlert } from "@/lib/notifications";
 import { assertWritesEnabled, MaintenanceModeError } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
@@ -246,10 +248,24 @@ export class WorkerLease {
     return this.lost;
   }
   private lose() {
+    if (this.lost) return;
     this.lost = true;
     this.controller.abort(new WorkerOwnershipError());
     clearInterval(this.heartbeat);
     clearTimeout(this.watchdog);
+    recordActivity({
+      category: "error",
+      type: "worker.lease_lost",
+      target: "download-worker",
+      outcome: "error",
+      errorCode: "WORKER_OWNERSHIP_UNAVAILABLE",
+      detail: "Exklusiver Worker-Lease verloren oder abgelaufen",
+    });
+    void notifyWorkerAlert({
+      kind: "lease_lost",
+      source: "download-worker",
+      error: "Exklusiver Worker-Lease verloren oder abgelaufen",
+    });
   }
   check() {
     assertWritesEnabled();

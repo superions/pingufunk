@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { recordActivity } from "@/lib/activity-log";
 import { withApiHandler } from "@/lib/api-handler";
 import { describeError, logger } from "@/lib/logger";
+import { notifyAuthLockout } from "@/lib/notifications";
 import {
   checkLoginRateLimit,
   clearLoginFailures,
@@ -52,6 +53,7 @@ export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ reque
       errorCode: "HTTP_429",
       detail: `Anmeldung wegen zu vieler Fehlversuche gesperrt (${rate.retryAfterSeconds}s)`,
     });
+    void notifyAuthLockout({ clientKey, retryAfterSeconds: rate.retryAfterSeconds });
     return NextResponse.json(
       { error: "Zu viele fehlgeschlagene Anmeldeversuche. Bitte später erneut versuchen." },
       {

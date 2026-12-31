@@ -934,7 +934,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (neue `src/lib/metrics.test.ts`, API-Specs für `/api/metrics` & `/api/diagnostics/decisions/[id]`, `src/proxy.test.ts`, `src/app/logs/page.test.tsx`): gültiges Prometheus-Textformat (`# TYPE`); Prometheus-Scrape mit `X-Api-Key` gelingt trotz aktivem `PINGUFUNK_UI_PASSWORD`, ohne Key/Session liefert er `401`; korrelierte `X-Pingufunk-Diagnostic-Id` aus `/api/newznab` lässt sich exakt abrufen.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite ui.unit --suite ci.workflows --suite docs.guard --suite matrix.self-check --strict`.
 
-- [ ] **R7.2 — Umfassendes Operational Alerting & Webhook-Retries**
+- [x] **R7.2 — Umfassendes Operational Alerting & Webhook-Retries**
   - **Abhängigkeit:** `R1.4a`, `R4.1`, `R4.2`, `R4.4a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/lib/notifications.ts` (426 LOC in Transport/Retry + Event-Dispatcher schneiden), `src/lib/{notification-formats,notification-dedup,settings-schema}.ts`,

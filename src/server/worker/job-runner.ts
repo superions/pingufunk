@@ -16,6 +16,7 @@ import {
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { recordActivity } from "@/lib/activity-log";
+import { notifyDownloadCompleted } from "@/lib/notifications";
 import { SourceDownloadError } from "@/lib/download-failure";
 import { downloadSource, getTransportDescriptor, transferSource } from "@/transports/dispatch";
 import type { CatalogueDownloadMetadata } from "@/catalogue/types";
@@ -296,6 +297,12 @@ export async function processOwnedDownload(
         target: download.title,
         durationMs: Date.now() - startTime,
         outcome: "ok",
+      });
+      void notifyDownloadCompleted({
+        title: download.title,
+        category: download.category,
+        sizeMb: Math.round(completedSize / 1024 / 1024),
+        durationSec: downloadTime,
       });
     } catch (error) {
       if (error instanceof JobPausedError || isPaused()) {

@@ -57,10 +57,15 @@ const BASE_SETTINGS = {
   "cache.ttl.metadata": "86400",
   "notifications.format": "generic",
   "notifications.telegramChatId": "",
+  "notifications.onDownloadCompleted": "false",
   "notifications.onDownloadFailed": "false",
   "notifications.onExpiringSoon": "false",
   "notifications.onSyncFailed": "false",
+  "notifications.onWorkerAlert": "false",
+  "notifications.onDiskLow": "false",
+  "notifications.onAuthLockout": "false",
   "notifications.expiringDays": "3",
+  "notifications.diskLowThresholdMiB": "2048",
   "system.setupComplete": "true",
 };
 

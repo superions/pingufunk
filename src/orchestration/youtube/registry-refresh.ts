@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { recordActivity } from "@/lib/activity-log";
 import { prisma } from "@/lib/db";
+import { notifyWorkerAlert } from "@/lib/notifications";
 import { getNumberSetting } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
@@ -237,6 +239,20 @@ async function scanCatalogue(
           ? error.message
           : "Metadatenscan fehlgeschlagen; letzter vollständiger Index bleibt erhalten.",
     };
+    if (!controller.signal.aborted) {
+      recordActivity({
+        category: "error",
+        type: "youtube.refresh_failed",
+        target: "YouTube-Register",
+        outcome: "error",
+        detail: runtime.scan.message,
+      });
+      void notifyWorkerAlert({
+        kind: "youtube_refresh_failed",
+        source: "youtube",
+        error: runtime.scan.message,
+      });
+    }
     try {
       if (writesEnabled() && (await loadRegistry()).revision === loaded.revision)
         await prisma.config.updateMany({

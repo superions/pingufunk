@@ -7,7 +7,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 2. **Serverseitige Secrets** (19 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
-3. **Produkteinstellungen in der Datenbank** (58 validierte Keys in
+3. **Produkteinstellungen in der Datenbank** (63 validierte Keys in
    `src/lib/settings-schema.ts`) — pflegbar über `/settings` sowie exportier-
    und importierbar über das geheimnisfreie Backup (`GET /api/settings/export`).
 
@@ -189,17 +189,22 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `catalogue.minDurationSeconds`       | Ganzzahl `0..7200` s      | `120`   | Filtert kurze Clips bereits beim Import von `Filmliste-akt.xz` / `diff.xz`                                 |
 | `cache.ttl.metadata`                 | Ganzzahl `0..604800` s    | `86400` | Aufbewahrungsdauer für zwischengespeicherte TVDB-/TMDB-Metadaten                                           |
 
-### Benachrichtigungen & System (7 Keys)
+### Benachrichtigungen & System (12 Keys)
 
-| Setting-Key                      | Typ / Bereich                                                            | Default   | Beschreibung                                                               |
-| -------------------------------- | ------------------------------------------------------------------------ | --------- | -------------------------------------------------------------------------- |
-| `notifications.format`           | `generic` \| `ntfy` \| `gotify` \| `discord` \| `telegram` \| `pushover` | `generic` | Payload-Format für den serverseitig konfigurierten Webhook                 |
-| `notifications.telegramChatId`   | Numerische ID / `-100…` / `@channel`                                     | `""`      | Ziel-Chat-ID für `notifications.format = telegram` (nicht geheim)          |
-| `notifications.onDownloadFailed` | Boolean                                                                  | `false`   | Benachrichtigung bei dauerhaft fehlgeschlagenem Download                   |
-| `notifications.onExpiringSoon`   | Boolean                                                                  | `false`   | Benachrichtigung bei bald ablaufenden überwachten Arr-Titeln               |
-| `notifications.onSyncFailed`     | Boolean                                                                  | `false`   | Benachrichtigung nach ≥ 3 aufeinanderfolgenden Katalog-/Arr-Sync-Fehlern   |
-| `notifications.expiringDays`     | Ganzzahl `1..14` Tage                                                    | `3`       | Vorwarnfenster für das Ablauf-Radar in Tagen                               |
-| `system.setupComplete`           | Boolean                                                                  | `false`   | Markiert den geführten Erst-Setup-Assistenten (`/setup`) als abgeschlossen |
+| Setting-Key                         | Typ / Bereich                                                            | Default   | Beschreibung                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------ | --------- | ------------------------------------------------------------------------------------------------- |
+| `notifications.format`              | `generic` \| `ntfy` \| `gotify` \| `discord` \| `telegram` \| `pushover` | `generic` | Payload-Format für den serverseitig konfigurierten Webhook                                        |
+| `notifications.telegramChatId`      | Numerische ID / `-100…` / `@channel`                                     | `""`      | Ziel-Chat-ID für `notifications.format = telegram` (nicht geheim)                                 |
+| `notifications.onDownloadCompleted` | Boolean                                                                  | `false`   | Opt-in-Benachrichtigung bei erfolgreich abgeschlossenem Download                                  |
+| `notifications.onDownloadFailed`    | Boolean                                                                  | `false`   | Benachrichtigung bei dauerhaft fehlgeschlagenem Download                                          |
+| `notifications.onExpiringSoon`      | Boolean                                                                  | `false`   | Benachrichtigung bei bald ablaufenden überwachten Arr-Titeln                                      |
+| `notifications.onSyncFailed`        | Boolean                                                                  | `false`   | Benachrichtigung nach ≥ 3 aufeinanderfolgenden Katalog-/Arr-Sync-Fehlern                          |
+| `notifications.onWorkerAlert`       | Boolean                                                                  | `false`   | Opt-in-Warnung bei Worker-Lease-Verlust, Enrichment-Störung oder YouTube-Refresh-Fehler (dedupl.) |
+| `notifications.onDiskLow`           | Boolean                                                                  | `false`   | Opt-in-Warnung bei freiem Speicherplatz unterhalb von `notifications.diskLowThresholdMiB`         |
+| `notifications.onAuthLockout`       | Boolean                                                                  | `false`   | Opt-in-Sicherheitswarnung bei Web-UI-Login-Sperren (`HTTP 429`)                                   |
+| `notifications.expiringDays`        | Ganzzahl `1..14` Tage                                                    | `3`       | Vorwarnfenster für das Ablauf-Radar in Tagen                                                      |
+| `notifications.diskLowThresholdMiB` | Ganzzahl `256..1048576` MiB                                              | `2048`    | Speicherplatz-Warnschwelle in MiB für die proaktive Wartungsprüfung (`notifications.onDiskLow`)   |
+| `system.setupComplete`              | Boolean                                                                  | `false`   | Markiert den geführten Erst-Setup-Assistenten (`/setup`) als abgeschlossen                        |
 
 ---
 

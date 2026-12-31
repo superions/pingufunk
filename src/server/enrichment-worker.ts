@@ -1,4 +1,5 @@
 import { describeError, logger } from "@/lib/logger";
+import { notifyWorkerAlert } from "@/lib/notifications";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { readArrTagFilter } from "@/lib/arr-tag-filter";
 import { getSetting } from "@/lib/settings";
@@ -273,6 +274,11 @@ export async function warmWantedInventoryEnrichment(options?: {
       const details = describeError(error);
       state.lastError = details.message ?? "Enrichment failed";
       logger.warn("EnrichmentWorker", "Wanted inventory pre-warm failed", { ...details });
+      void notifyWorkerAlert({
+        kind: "enrichment_degraded",
+        source: "enrichment-worker",
+        error: state.lastError,
+      });
       return { candidates: 0, enriched: 0 };
     } finally {
       state.isRunning = false;
