@@ -84,7 +84,7 @@ export function JobDiagnosis({ id }: { id: string }) {
         {loading ? "Prüfe…" : "Diagnose lesen"}
       </Button>
       {error && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-xs text-status-error">
           Diagnose nicht bestätigt. Kein alter gesunder Status übernommen.
         </p>
       )}

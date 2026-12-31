@@ -13,16 +13,20 @@ const BAR_COLORS: Record<ProgressVariant, string> = {
 interface ProgressBarProps {
   value: number;
   label?: string;
+  ariaLabel?: string;
   showPercent?: boolean;
+  indeterminate?: boolean;
   variant?: ProgressVariant;
   className?: string;
 }
 
-/** Accessible linear progress bar with semantic status color tokens and `tabular-nums`. */
+/** Accessible linear progress bar with semantic status color tokens, indeterminate mode, and `tabular-nums`. */
 export function ProgressBar({
   value,
   label,
+  ariaLabel,
   showPercent = false,
+  indeterminate = false,
   variant = "info",
   className,
 }: ProgressBarProps) {
@@ -39,15 +43,19 @@ export function ProgressBar({
       )}
       <div className="relative h-2 w-full overflow-hidden rounded-full bg-muted">
         <progress
-          aria-label={label ?? "Fortschritt"}
-          value={clamped}
+          aria-label={ariaLabel ?? label ?? "Fortschritt"}
+          value={indeterminate ? undefined : clamped}
           max={100}
           className="sr-only"
         />
         <div
           aria-hidden="true"
-          className={cn("h-full rounded-full transition-[width] duration-300", BAR_COLORS[variant])}
-          style={{ width: `${clamped}%` }}
+          className={cn(
+            "h-full rounded-full transition-[width] duration-300",
+            BAR_COLORS[variant],
+            indeterminate && "w-1/2 animate-pulse"
+          )}
+          style={indeterminate ? undefined : { width: `${clamped}%` }}
         />
       </div>
     </div>

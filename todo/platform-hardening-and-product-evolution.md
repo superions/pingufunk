@@ -800,7 +800,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/orchestration/ui-search.test.ts`, `src/app/api/proxy-test/route.test.ts`, `src/app/api/downloads/route.test.ts`): alle UI-Fehlerpfade liefern deutsche Meldungen; Newznab/SAB behalten englische Standardmeldungen.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite protocol.unit --suite transports.unit --suite ui.unit --strict`.
 
-- [ ] **R6.2 — Dashboard (`/`) & Downloads (`/downloads`) auf Power-User-Niveau heben**
+- [x] **R6.2 — Dashboard (`/`) & Downloads (`/downloads`) auf Power-User-Niveau heben**
   - **Abhängigkeit:** `R3.4`, `R4.1`, `R4.3`, `R6.1a`.
   - **Zielowner & Dateien/Symbole:**
     - `src/app/page.tsx`, `src/lib/system-information.ts` (Allein-Owner für `enrichment` + `publicUrl`!),

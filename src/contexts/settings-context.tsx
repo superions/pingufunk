@@ -197,3 +197,8 @@ export function useSettings() {
   }
   return context;
 }
+
+/** Optional settings reader for layout/dashboard widgets that may render outside SettingsProvider in tests. */
+export function useOptionalSettings() {
+  return useContext(SettingsContext) ?? null;
+}
