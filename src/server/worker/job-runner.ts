@@ -21,7 +21,7 @@ import { downloadSource, getTransportDescriptor, transferSource } from "@/transp
 import type { CatalogueDownloadMetadata } from "@/catalogue/types";
 import type { JobTransport, MkvContainerMetadata } from "@/types/provider";
 import type { WorkerLease } from "../worker-lease";
-import { assertSufficientDiskSpace } from "../disk-space";
+import { releaseDiskSpace, reserveDiskSpace } from "../disk-space";
 import { buildSidecarSubtitleFilenames, stageSubtitlesForDownload } from "../subtitles";
 import { convertMp4ToMkvWithOptionalDualAudio } from "../secondary-audio";
 import { SourceDownloadError } from "@/lib/download-failure";
@@ -110,9 +110,10 @@ export async function processOwnedDownload(
       await ensureOwnedDirectory(downloadTempPath, tempJobDir);
       await ensureOwnedDirectory(downloadBasePath, categoryDir);
 
-      // Fail closed before starting the HTTP/HLS transfer if free disk space is insufficient.
+      // Fail closed before starting the HTTP/HLS transfer if free disk space is insufficient,
+      // reserving expected bytes across concurrent worker lanes until this job settles.
       const expectedDiskBytes = Number(download.totalSize > 0 ? download.totalSize : download.size);
-      await assertSufficientDiskSpace([downloadTempPath, downloadBasePath], expectedDiskBytes);
+      await reserveDiskSpace(downloadId, [downloadTempPath, downloadBasePath], expectedDiskBytes);
 
       // Revalidate frozen programme binding before transfer when supported by the transport.
       if (
@@ -181,6 +182,8 @@ export async function processOwnedDownload(
         expectations,
         mkvMetadata,
         signal: jobSignal,
+        reserveDiskSpace: (bytes) =>
+          reserveDiskSpace(downloadId, [downloadTempPath, downloadBasePath], bytes),
         onProgress: async (progress, downloadedBytes, totalBytes, speed) => {
           if (lease.ownershipLost || jobSignal.aborted || isCancelled()) return;
           const data = sanitizeProgressUpdate(progress, downloadedBytes, totalBytes, speed);
@@ -384,6 +387,7 @@ export async function processOwnedDownload(
         lease
       );
     } finally {
+      releaseDiskSpace(downloadId);
       runtime.activeControllers.delete(downloadId);
       runtime.cancelledJobs.delete(downloadId);
       // Remove only empty directories owned by this job. A failed tool's

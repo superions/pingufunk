@@ -3,6 +3,7 @@ import { emitQueueUpdated } from "@/lib/live-events";
 import type { WorkerLease } from "./worker-lease";
 import * as fs from "fs/promises";
 import { constants } from "fs";
+import { randomUUID } from "node:crypto";
 import * as path from "path";
 
 /** Publish a finished transfer without inspecting or rewriting its media content. */
@@ -73,16 +74,54 @@ export async function moveIntoJobDir(
       // link creates the target without replacing an existing file or symlink.
       await fs.link(sourcePath, targetPath);
     } catch (error) {
-      // Cross-device moves and filesystems without hard-link support still
-      // create a fresh target exclusively before removing the source.
+      // Cross-device moves and filesystems without hard-link support (e.g. SMB/CIFS/NFS)
+      // stage into a hidden sibling temp file first and rename atomically so Sonarr/Radarr
+      // never observe a half-copied media file at `targetPath`.
       if (
-        !["EXDEV", "EPERM", "EOPNOTSUPP", "ENOTSUP"].includes(
+        !["EXDEV", "EPERM", "EOPNOTSUPP", "ENOTSUP", "EACCES"].includes(
           (error as NodeJS.ErrnoException).code ?? ""
         )
       ) {
         throw error;
       }
-      await fs.copyFile(sourcePath, targetPath, constants.COPYFILE_EXCL);
+      const assertTargetAbsent = async () => {
+        const targetExists = await fs.lstat(targetPath).then(
+          () => true,
+          (statErr: NodeJS.ErrnoException) => {
+            if (statErr.code === "ENOENT") return false;
+            throw statErr;
+          }
+        );
+        if (targetExists) {
+          throw Object.assign(new Error(`Target already exists: ${targetPath}`), {
+            code: "EEXIST",
+          });
+        }
+      };
+      // Fail fast before copying multi-GB payloads when `targetPath` already exists.
+      await assertTargetAbsent();
+      const stagingTarget = path.join(jobDir, `.${path.basename(targetPath)}.tmp-${randomUUID()}`);
+      try {
+        await fs.copyFile(sourcePath, stagingTarget, constants.COPYFILE_EXCL);
+        try {
+          // On standard cross-device POSIX moves (EXDEV), `stagingTarget` and `targetPath` share
+          // the destination filesystem so `link` gives kernel-atomic visibility + EEXIST protection.
+          await fs.link(stagingTarget, targetPath);
+          await fs.unlink(stagingTarget).catch(() => {});
+        } catch (publishError) {
+          const publishCode = (publishError as NodeJS.ErrnoException).code ?? "";
+          if (!["EPERM", "EOPNOTSUPP", "ENOTSUP", "EACCES"].includes(publishCode)) {
+            throw publishError;
+          }
+          // Destination FS prohibits hard links (e.g. SMB/CIFS without Unix extensions):
+          // re-verify absence immediately before atomic `rename` to minimize the window.
+          await assertTargetAbsent();
+          await fs.rename(stagingTarget, targetPath);
+        }
+      } catch (copyError) {
+        await fs.unlink(stagingTarget).catch(() => {});
+        throw copyError;
+      }
     }
     await fs.unlink(sourcePath);
   };

@@ -1,12 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { InvalidDownloadInputError } from "@/lib/download-paths";
+import { DownloadReadError, parseDownloadRead } from "@/lib/download-read";
 import { ENQUEUE_KEY_HEADER } from "@/lib/enqueue-key";
 import { encodeReleaseToken, generateFakeNzb } from "@/protocol/nzb-release";
-import { isMutatingSabGet, parseSabIdList, resolveInternalAddUrl } from "./sab-request-parsers";
+import {
+  isMutatingSabGet,
+  parseSabHistoryDeleteSelector,
+  parseSabIdList,
+  resolveInternalAddUrl,
+} from "./sab-request-parsers";
 
-const { addToQueueMock } = vi.hoisted(() => ({
+const { addToQueueMock, deleteHistoryItemsMock } = vi.hoisted(() => ({
   addToQueueMock: vi.fn(async () => ({ id: "sab-job-1" })),
+  deleteHistoryItemsMock: vi.fn(async () => 2),
 }));
 
 vi.mock("@/lib/settings", () => ({
@@ -19,6 +26,7 @@ vi.mock("@/downloads/download", async (importOriginal) => {
   return {
     ...actual,
     addToQueue: addToQueueMock,
+    deleteHistoryItems: deleteHistoryItemsMock,
   };
 });
 
@@ -190,6 +198,56 @@ describe("protocol/sab-request-parsers & sab-api contracts", () => {
       expectations,
       undefined,
       { priority: 0, paused: true }
+    );
+  });
+
+  it("supports SAB history delete selectors failed/completed/all and del_files=0|1", async () => {
+    expect(parseSabHistoryDeleteSelector("all")).toBe("all");
+    expect(parseSabHistoryDeleteSelector("failed")).toBe("failed");
+    expect(parseSabHistoryDeleteSelector("completed")).toBe("completed");
+    expect(parseSabHistoryDeleteSelector("id-1,id-2")).toEqual(["id-1", "id-2"]);
+    expect(() => parseSabHistoryDeleteSelector("../escape")).toThrow(InvalidDownloadInputError);
+
+    const failedRes = await GET(
+      new NextRequest(
+        "http://localhost:3000/api?mode=history&name=delete&value=failed&del_files=1",
+        { headers: { Host: "localhost:3000", Origin: "http://localhost:3000" } }
+      )
+    );
+    expect(failedRes.status).toBe(200);
+    expect(deleteHistoryItemsMock).toHaveBeenLastCalledWith("failed", true);
+
+    const completedRes = await GET(
+      new NextRequest(
+        "http://localhost:3000/api?mode=history&name=delete&value=completed&del_files=0",
+        { headers: { Host: "localhost:3000", Origin: "http://localhost:3000" } }
+      )
+    );
+    expect(completedRes.status).toBe(200);
+    expect(deleteHistoryItemsMock).toHaveBeenLastCalledWith("completed", false);
+  });
+
+  it("treats cat=*/category=* as wildcard and accepts empty filter params while rejecting malformed values", () => {
+    expect(parseDownloadRead(new URLSearchParams("cat=*"), "queue").categories).toEqual([]);
+    expect(parseDownloadRead(new URLSearchParams("category=*"), "history").categories).toEqual([]);
+    expect(
+      parseDownloadRead(
+        new URLSearchParams("cat=&category=&status=&nzo_ids=&failed_only=&start=&limit="),
+        "history"
+      )
+    ).toMatchObject({
+      categories: [],
+      statuses: [],
+      ids: [],
+      search: "",
+      start: 0,
+      limit: 0,
+    });
+    expect(() => parseDownloadRead(new URLSearchParams("start=abc"), "queue")).toThrow(
+      DownloadReadError
+    );
+    expect(() => parseDownloadRead(new URLSearchParams("status=bogus"), "history")).toThrow(
+      DownloadReadError
     );
   });
 });

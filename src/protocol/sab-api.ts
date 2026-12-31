@@ -36,6 +36,7 @@ import {
   isMutatingSabGet,
   mapSabGetError,
   mapSabPostError,
+  parseSabHistoryDeleteSelector,
   parseSabIdList,
   parseSabPostParams,
   resolveInternalAddUrl,
@@ -167,14 +168,14 @@ async function handleHistoryAction(
 ): Promise<NextResponse> {
   if (name === "delete") {
     try {
-      const ids = parseSabIdList(value);
-      if (!ids) return sabError("Invalid item id", 400);
-      const deleted = await deleteHistoryItems(ids, delFiles);
-      if (deleted > 0 || ids === "all") {
+      const selector = parseSabHistoryDeleteSelector(value);
+      if (!selector) return sabError("Invalid item id", 400);
+      const deleted = await deleteHistoryItems(selector, delFiles);
+      if (deleted > 0 || typeof selector === "string") {
         recordActivity({
           category: "download",
           type: "sab.delete",
-          target: ids === "all" ? "all" : ids.join(","),
+          target: typeof selector === "string" ? selector : selector.join(","),
           outcome: "ok",
         });
       }

@@ -10,40 +10,68 @@ import { getYtdlpPath } from "./env";
 import { buildSafeChildEnv } from "./owned-process";
 import { ensureYtdlpExists, getConfiguredYtdlpPath, testProxy } from "./ytdlp-binary";
 
-const { spawn, mergeVideoAudio, access, mkdir, unlink, readdir, stat, getSetting } = vi.hoisted(
-  () => ({
-    spawn: vi.fn(),
-    mergeVideoAudio: vi.fn(
-      async (
-        _video: string,
-        _audio: string,
-        outputPath: string,
-        ..._rest: unknown[]
-      ): Promise<{ success: boolean; outputPath?: string; error?: string }> => ({
-        success: true,
-        outputPath,
-      })
-    ),
-    unlink: vi.fn(async () => {}),
-    access: vi.fn(async () => {}),
-    mkdir: vi.fn(async () => {}),
-    readdir: vi.fn(async (): Promise<string[]> => []),
-    stat: vi.fn(async (): Promise<{ size: number }> => {
-      throw new Error("ENOENT");
-    }),
-    getSetting: vi.fn(async (_key: string): Promise<string | null> => null),
-  })
-);
+const {
+  spawn,
+  mergeVideoAudio,
+  convertMp4ToMkv,
+  probeFileHasAudioStream,
+  access,
+  mkdir,
+  unlink,
+  rename,
+  copyFile,
+  readdir,
+  stat,
+  getSetting,
+} = vi.hoisted(() => ({
+  spawn: vi.fn(),
+  mergeVideoAudio: vi.fn(
+    async (
+      _video: string,
+      _audio: string,
+      outputPath: string,
+      ..._rest: unknown[]
+    ): Promise<{ success: boolean; outputPath?: string; error?: string }> => ({
+      success: true,
+      outputPath,
+    })
+  ),
+  convertMp4ToMkv: vi.fn(
+    async (
+      _mp4: string,
+      mkvPath: string,
+      ..._rest: unknown[]
+    ): Promise<{ success: boolean; outputPath?: string; error?: string }> => ({
+      success: true,
+      outputPath: mkvPath,
+    })
+  ),
+  probeFileHasAudioStream: vi.fn(async (): Promise<boolean> => false),
+  unlink: vi.fn(async () => {}),
+  rename: vi.fn(async () => {}),
+  copyFile: vi.fn(async () => {}),
+  access: vi.fn(async () => {}),
+  mkdir: vi.fn(async () => {}),
+  readdir: vi.fn(async (): Promise<string[]> => []),
+  stat: vi.fn(async (): Promise<{ size: number }> => {
+    throw new Error("ENOENT");
+  }),
+  getSetting: vi.fn(async (_key: string): Promise<string | null> => null),
+}));
 vi.mock("child_process", () => ({ spawn }));
 vi.mock("@/transports/ffmpeg", () => ({
   ensureFfmpegExists: vi.fn(async () => true),
   getFfmpegPath: () => "/fixture/ffmpeg",
   mergeVideoAudio,
+  convertMp4ToMkv,
+  probeFileHasAudioStream,
 }));
 vi.mock("fs/promises", () => ({
   access,
   mkdir,
   unlink,
+  rename,
+  copyFile,
   readdir,
   stat,
 }));
@@ -94,7 +122,12 @@ beforeEach(() => {
   spawn.mockReset();
   spawn.mockReturnValue(child);
   mergeVideoAudio.mockClear();
+  convertMp4ToMkv.mockClear();
+  probeFileHasAudioStream.mockReset();
+  probeFileHasAudioStream.mockResolvedValue(false);
   unlink.mockClear();
+  rename.mockClear();
+  copyFile.mockClear();
   access.mockReset();
   access.mockResolvedValue(undefined);
   mkdir.mockClear();
@@ -991,4 +1024,59 @@ it("passes --socket-timeout 30 and coalesces 500 rapid yt-dlp progress lines via
   expect(reported.length).toBeLessThanOrEqual(5);
   expect(reported[0]).toBe(0.2);
   expect(reported[reported.length - 1]).toBe(100);
+});
+
+it("passes hardened base yt-dlp flags on both downloadVideo and testProxy", async () => {
+  const expectedFlags = [
+    "--ignore-config",
+    "--no-plugin-dirs",
+    "--no-remote-components",
+    "--no-update",
+    "--no-cache-dir",
+  ];
+  const dl = downloadVideo("https://example.org/stream.m3u8", { outputPath: "/tmp/harden.mkv" });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  expect(spawn.mock.calls[0][1]).toEqual(expect.arrayContaining(expectedFlags));
+  child.emit("close", 0);
+  expect((await dl).success).toBe(true);
+
+  getSetting.mockImplementation(async (key: string) =>
+    key === "download.proxyUrl" ? "http://proxy.internal:8080" : null
+  );
+  const proxy = testProxy("https://www.srf.ch", { allowInstall: false });
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  expect(spawn.mock.calls[1][1]).toEqual(expect.arrayContaining(expectedFlags));
+  child.emit("close", 0);
+  expect(await proxy).toEqual({ success: true });
+});
+
+it("skips redundant second yt-dlp pass when first HLS download already contains muxed video+audio", async () => {
+  probeFileHasAudioStream.mockResolvedValueOnce(true);
+  const mkvDone = downloadHlsStream(
+    "https://example.org/muxed.m3u8",
+    "/tmp/muxed.mkv",
+    undefined,
+    "mkv"
+  );
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  child.emit("close", 0);
+
+  expect(await mkvDone).toEqual({ success: true, outputPath: "/tmp/muxed.mkv" });
+  expect(spawn).toHaveBeenCalledTimes(1);
+  expect(mergeVideoAudio).not.toHaveBeenCalled();
+  expect(convertMp4ToMkv).toHaveBeenCalledTimes(1);
+
+  probeFileHasAudioStream.mockResolvedValueOnce(true);
+  const mp4Done = downloadHlsStream(
+    "https://example.org/muxed.m3u8",
+    "/tmp/muxed.mp4",
+    undefined,
+    "mp4"
+  );
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  child.emit("close", 0);
+
+  expect(await mp4Done).toEqual({ success: true, outputPath: "/tmp/muxed.mp4" });
+  expect(spawn).toHaveBeenCalledTimes(2);
+  expect(rename).toHaveBeenCalledWith(expect.any(String), "/tmp/muxed.mp4");
 });

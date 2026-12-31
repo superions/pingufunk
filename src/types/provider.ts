@@ -112,6 +112,8 @@ export interface SourceDownloadContext {
   filename: string;
   /** Read once when needed: streams before transfer, direct files before postprocessing. */
   getContainer: () => Promise<"mkv" | "mp4">;
+  /** Optional server-owned disk reservation callback invoked once actual transfer size is known. */
+  reserveDiskSpace?: (expectedBytes: number) => Promise<void>;
   expectations: JobSpec | null;
   mkvMetadata?: MkvContainerMetadata;
   signal: AbortSignal;

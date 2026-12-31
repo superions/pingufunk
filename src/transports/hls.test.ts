@@ -151,7 +151,7 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       0
     );
 
-    // Known safe failure passes through
+    // Known safe failure passes through (including 4-hour wall-clock timeout)
     downloadHlsStreamMock.mockResolvedValueOnce({
       success: false,
       error: "yt-dlp exited with code 1",
@@ -162,6 +162,17 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
         makeContext()
       )
     ).rejects.toThrow(new SourceDownloadError("yt-dlp exited with code 1"));
+
+    downloadHlsStreamMock.mockResolvedValueOnce({
+      success: false,
+      error: "yt-dlp exceeded maximum 4-hour transfer duration",
+    });
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.arte.tv/entry.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow(new SourceDownloadError("yt-dlp exceeded maximum 4-hour transfer duration"));
 
     // Arbitrary internal error text is sanitized to "HLS download failed"
     downloadHlsStreamMock.mockResolvedValueOnce({

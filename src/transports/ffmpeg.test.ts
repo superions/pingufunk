@@ -5,7 +5,15 @@ const { state, access, mkdir, unlink } = vi.hoisted(() => ({
   state: {
     calls: [] as string[][],
     autoClose: true,
-    child: null as (EventEmitter & { stderr: EventEmitter; kill: ReturnType<typeof vi.fn> }) | null,
+    stdoutData: null as string | null,
+    exitCode: 0,
+    child: null as
+      | (EventEmitter & {
+          stdout: EventEmitter;
+          stderr: EventEmitter;
+          kill: ReturnType<typeof vi.fn>;
+        })
+      | null,
   },
   access: vi.fn(async () => undefined),
   mkdir: vi.fn(async () => undefined),
@@ -16,13 +24,22 @@ vi.mock("child_process", () => ({
   spawn: vi.fn((_command: string, args: string[]) => {
     state.calls.push(args);
     const child = new EventEmitter() as EventEmitter & {
+      stdout: EventEmitter;
       stderr: EventEmitter;
       kill: ReturnType<typeof vi.fn>;
     };
+    child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
     child.kill = vi.fn();
     state.child = child;
-    if (state.autoClose) queueMicrotask(() => child.emit("close", 0));
+    if (state.autoClose) {
+      queueMicrotask(() => {
+        if (state.stdoutData !== null) {
+          child.stdout.emit("data", Buffer.from(state.stdoutData));
+        }
+        child.emit("close", state.exitCode);
+      });
+    }
     return child;
   }),
 }));
@@ -35,16 +52,19 @@ vi.mock("fs/promises", () => ({
 
 import {
   convertMp4ToMkv,
-  correctGermanAudioTag,
+  correctAudioTrackLanguage,
   ensureFfmpegExists,
   mergeVideoAudio,
   muxSubtitlesIntoMkv,
+  probeFileHasAudioStream,
 } from "./ffmpeg";
 import { buildMkvMetadataArgs, sanitizeMkvMetadata } from "./ffmpeg-args";
 
 beforeEach(() => {
   state.calls.length = 0;
   state.autoClose = true;
+  state.stdoutData = null;
+  state.exitCode = 0;
   state.child = null;
   access.mockReset();
   access.mockResolvedValue(undefined);
@@ -105,9 +125,14 @@ it("never downloads an unverified FFmpeg binary when missing (CWE-494)", async (
 });
 
 describe("FFmpeg language metadata", () => {
-  it("changes the audio language label while copying all streams", async () => {
-    await correctGermanAudioTag("/synthetic/input.mp4", "/synthetic/corrected.mp4");
-    expect(state.calls).toHaveLength(1);
+  it("changes the audio language label for valid ISO 639-2 tags while copying all streams and rejects invalid tags", async () => {
+    await correctAudioTrackLanguage("/synthetic/input.mp4", "/synthetic/corrected.mp4", "deu");
+    await correctAudioTrackLanguage(
+      "/synthetic/input-fr.mp4",
+      "/synthetic/corrected-fr.mp4",
+      "fra"
+    );
+    expect(state.calls).toHaveLength(2);
     expect(state.calls[0]).toEqual(
       expect.arrayContaining([
         "-map",
@@ -120,6 +145,36 @@ describe("FFmpeg language metadata", () => {
         "language=deu",
       ])
     );
+    expect(state.calls[1]).toEqual(
+      expect.arrayContaining(["-c", "copy", "-metadata:s:a:0", "language=fra"])
+    );
+
+    await expect(
+      correctAudioTrackLanguage("/synthetic/input.mp4", "/synthetic/bad.mp4", "de")
+    ).rejects.toThrow("Invalid ISO 639-2 audio language tag");
+    await expect(
+      correctAudioTrackLanguage("/synthetic/input.mp4", "/synthetic/bad.mp4", "deu;rm")
+    ).rejects.toThrow("Invalid ISO 639-2 audio language tag");
+  });
+
+  it("probes whether a downloaded file already has both video and audio streams", async () => {
+    state.stdoutData = JSON.stringify({
+      streams: [{ codec_type: "video" }, { codec_type: "audio" }],
+    });
+    expect(await probeFileHasAudioStream("/synthetic/muxed.mp4")).toBe(true);
+
+    state.stdoutData = JSON.stringify({ streams: [{ codec_type: "video" }] });
+    expect(await probeFileHasAudioStream("/synthetic/video-only.mp4")).toBe(false);
+
+    state.exitCode = 1;
+    state.stdoutData = JSON.stringify({
+      streams: [{ codec_type: "video" }, { codec_type: "audio" }],
+    });
+    expect(await probeFileHasAudioStream("/synthetic/error.mp4")).toBe(false);
+
+    state.exitCode = 0;
+    access.mockRejectedValueOnce(new Error("ENOENT"));
+    expect(await probeFileHasAudioStream("/synthetic/no-ffprobe.mp4")).toBe(false);
   });
 
   it.each(["foreign", "OV", "unknown", "multitrack"])(

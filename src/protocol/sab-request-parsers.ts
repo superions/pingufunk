@@ -36,6 +36,18 @@ export function isMutatingSabGet(mode: string | null, name: string | null): bool
   );
 }
 
+export function parseSabHistoryDeleteSelector(
+  value: string | null
+): string[] | "all" | "failed" | "completed" | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed === "all" || trimmed === "failed" || trimmed === "completed") {
+    return trimmed;
+  }
+  return parseSabIdList(trimmed);
+}
+
 export function parseSabIdList(value: string | null): string[] | "all" | null {
   if (!value) return null;
   const trimmed = value.trim();

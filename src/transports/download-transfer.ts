@@ -2,6 +2,7 @@ import * as fs from "fs/promises";
 import { createWriteStream, type WriteStream } from "fs";
 import { assertSafePublicDownloadTarget, type HostLookupFn } from "@/lib/ip-safety";
 import {
+  SourceDownloadError,
   safeTransferErrorCode,
   type TransferFailure,
   type TransferPhase,
@@ -36,6 +37,8 @@ export interface DownloadFileOptions {
   maxDurationMs?: number;
   lookupHost?: HostLookupFn;
   pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
+  /** Invoked once a positive declared byte size is known, before creating/appending the output file. */
+  onContentLength?: (bytes: number) => Promise<void>;
 }
 
 /**
@@ -135,6 +138,14 @@ export async function downloadFile(
     let currentSpeed = 0;
     let entityTag: string | null = null;
     let retryCount = 0;
+    let lastReportedContentLength = 0;
+
+    const reportContentLength = async (bytes: number | null) => {
+      if (!options?.onContentLength || bytes === null || bytes <= 0) return;
+      if (bytes === lastReportedContentLength) return;
+      await options.onContentLength(bytes);
+      lastReportedContentLength = bytes;
+    };
 
     attemptLoop: while (true) {
       const attemptAbort = new AbortController();
@@ -192,8 +203,10 @@ export async function downloadFile(
             break;
           }
 
+          // Use redirect:"manual" so HTTP 3xx fails fast in 1 attempt via non-retryable http_status
+          // instead of throwing Undici's generic TypeError and triggering 3 wasted CDN retries.
           const response = await fetch(url, {
-            redirect: "error",
+            redirect: "manual",
             signal: attemptAbort.signal,
             ...(Object.keys(prepared.headers).length > 0 ? { headers: prepared.headers } : {}),
           });
@@ -233,6 +246,7 @@ export async function downloadFile(
             }
             expectedBytes = check.total;
             entityTag = check.nextEntityTag;
+            await reportContentLength(expectedBytes);
             if (!fileStream) await openFileStream(fileCreated ? "a" : "wx", attemptAbort);
           } else if (prepared.attemptingProgressiveResume && prepared.storedValidator) {
             const decision = evaluateProgressiveResumeResponse({
@@ -266,6 +280,7 @@ export async function downloadFile(
               await resetProgressState();
               lastProgressUpdate = 0;
               expectedBytes = decision.expectedBytes;
+              await reportContentLength(expectedBytes);
               await writeResumeSidecar(sidecarPath, {
                 etag: responseEtag,
                 lastModified: responseLastModified,
@@ -274,6 +289,7 @@ export async function downloadFile(
               await openFileStream("w", attemptAbort);
             } else {
               expectedBytes = decision.expectedBytes;
+              await reportContentLength(expectedBytes);
               if (!fileStream) await openFileStream("a", attemptAbort);
             }
           } else {
@@ -282,6 +298,7 @@ export async function downloadFile(
               attemptFailure = recordFailure("size_limit_exceeded");
               break;
             }
+            await reportContentLength(expectedBytes);
             await writeResumeSidecar(sidecarPath, {
               etag: responseEtag,
               lastModified: responseLastModified,
@@ -368,6 +385,7 @@ export async function downloadFile(
           }
         }
       } catch (error) {
+        if (error instanceof SourceDownloadError) throw error;
         attemptFailure = recordFailure("exception", error);
       } finally {
         timers.clearAll();

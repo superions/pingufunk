@@ -18,6 +18,17 @@ const YTDLP_VERSION_TIMEOUT_MS = 10_000;
 const YTDLP_PROXY_TIMEOUT_MS = 30_000;
 const MAX_VERSION_STDOUT_BYTES = 1024;
 
+/** Hardened baseline yt-dlp CLI flags disabling user configs, plugins, remote components, self-updates, and caches. */
+export function buildBaseYtdlpArgs(): string[] {
+  return [
+    "--ignore-config",
+    "--no-plugin-dirs",
+    "--no-remote-components",
+    "--no-update",
+    "--no-cache-dir",
+  ];
+}
+
 function releaseAsset(): keyof typeof release.sha256 {
   if (process.platform === "win32" && process.arch === "x64") return "yt-dlp.exe";
   if (process.platform === "darwin") return "yt-dlp_macos";
@@ -217,7 +228,7 @@ export async function testProxy(
     const controller = new AbortController();
     const proc = spawn(
       /*turbopackIgnore: true*/ ytdlpPath,
-      ["--proxy", proxyUrl, "--simulate", "--no-warnings", "--", testUrl],
+      [...buildBaseYtdlpArgs(), "--proxy", proxyUrl, "--simulate", "--no-warnings", "--", testUrl],
       {
         detached: process.platform !== "win32",
         windowsHide: true,

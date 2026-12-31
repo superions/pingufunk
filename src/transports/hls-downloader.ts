@@ -1,8 +1,14 @@
 import { spawn } from "child_process";
+import { constants as fsConstants } from "node:fs";
 import * as fs from "fs/promises";
 import * as path from "path";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
-import { ensureYtdlpExists, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
+import {
+  buildBaseYtdlpArgs,
+  ensureYtdlpExists,
+  getConfiguredYtdlpPath,
+  getYtdlpProxyUrl,
+} from "@/lib/ytdlp-binary";
 import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
@@ -109,6 +115,7 @@ export async function downloadVideo(
 
   const container = options.container || "mkv";
   const args = [
+    ...buildBaseYtdlpArgs(),
     "--ffmpeg-location",
     getFfmpegPath(),
     "-o",
@@ -340,7 +347,7 @@ export async function downloadHlsStream(
     totalBytes: number,
     speed: number
   ) => Promise<void>,
-  _container: "mkv" | "mp4" = "mkv",
+  container: "mkv" | "mp4" = "mkv",
   maxHeight?: 480 | 720 | 1080,
   signal?: AbortSignal,
   selectedAudio?: { url: string; language?: string },
@@ -402,6 +409,55 @@ export async function downloadHlsStream(
           : Math.max(lastTotalBytes, lastDownloadedBytes);
     }
 
+    // Muxed HLS variants already carry both video and audio in the first download; skip the
+    // redundant second yt-dlp pass when no separate primary or secondary audio track is needed.
+    const ffmpegMod = await import("./ffmpeg");
+    const videoAlreadyMuxed =
+      !selectedAudio &&
+      !secondaryAudio &&
+      typeof ffmpegMod.probeFileHasAudioStream === "function" &&
+      (await ffmpegMod.probeFileHasAudioStream(videoOutputPath, signal));
+
+    if (videoAlreadyMuxed) {
+      let remuxResult: { success: boolean; outputPath?: string; error?: string };
+      if (container === "mkv") {
+        remuxResult = await ffmpegMod.convertMp4ToMkv(
+          videoOutputPath,
+          outputPath,
+          undefined,
+          signal,
+          [],
+          mkvMetadata
+        );
+      } else {
+        try {
+          await fs.rename(videoOutputPath, outputPath);
+          remuxResult = { success: true, outputPath };
+        } catch (renameErr) {
+          if ((renameErr as NodeJS.ErrnoException).code === "EXDEV") {
+            await fs.copyFile(videoOutputPath, outputPath, fsConstants.COPYFILE_EXCL);
+            remuxResult = { success: true, outputPath };
+          } else {
+            throw renameErr;
+          }
+        }
+      }
+      if (!remuxResult.success) {
+        await fs.unlink(outputPath).catch(() => {});
+        return { success: false, error: remuxResult.error };
+      }
+      if (onProgress) {
+        const finalFileBytes =
+          lastTotalBytes > 0 ? await readFileSize(remuxResult.outputPath ?? outputPath) : 0;
+        const finalBytes =
+          lastTotalBytes > 0 ? Math.max(finalFileBytes, lastTotalBytes, lastDownloadedBytes) : 0;
+        await onProgress(100, finalBytes, finalBytes, 0).catch((error) => {
+          logger.error("HLS", "Failed to report final progress", describeError(error));
+        });
+      }
+      return { success: true, outputPath: remuxResult.outputPath };
+    }
+
     const audioResult = await downloadVideo(selectedAudio?.url ?? hlsUrl, {
       outputPath: audioTempPath,
       container: "mp4",
@@ -439,7 +495,7 @@ export async function downloadHlsStream(
       }
     }
 
-    const { mergeVideoAudio } = await import("./ffmpeg");
+    const { mergeVideoAudio } = ffmpegMod;
     const runMerge = (withSecondary: typeof secondaryMuxInput) => {
       const base = [videoOutputPath, audioOutputPath, outputPath, signal] as const;
       if (mkvMetadata) {

@@ -201,4 +201,75 @@ describe("orphan-scanner", () => {
     expect(scan.items).toHaveLength(500);
     expect(scan.truncated).toBe(true);
   });
+
+  it("detects temp leftovers of failed and completed jobs as orphans while still protecting active jobs and completed outputs", async () => {
+    rootDir = mkdtempSync(path.join(tmpdir(), "pf-orphan-status-"));
+    const completeRoot = path.join(rootDir, "downloads");
+    const tempRoot = path.join(completeRoot, "incomplete");
+    const nowMs = Date.now();
+
+    const failedId = "33333333-3333-3333-3333-333333333333";
+    const failedTitle = "Failed.S01E01.1080p.WEB.h264-MED";
+    const completedId = "44444444-4444-4444-4444-444444444444";
+    const completedTitle = "Done.S01E02.1080p.WEB.h264-MED";
+    const activeId = "55555555-5555-5555-5555-555555555555";
+    const activeTitle = "Active.S01E03.1080p.WEB.h264-MED";
+
+    const failedTempFile = path.join(tempRoot, jobDirectoryName(failedTitle, failedId), "part.mp4");
+    const completedTempFile = path.join(
+      tempRoot,
+      jobDirectoryName(completedTitle, completedId),
+      "leftover.ts"
+    );
+    const completedFinalFile = path.join(
+      completeRoot,
+      "sonarr",
+      jobDirectoryName(completedTitle, completedId),
+      `${safeReleaseName(completedTitle)}.mkv`
+    );
+    const activeTempFile = path.join(tempRoot, jobDirectoryName(activeTitle, activeId), "live.mp4");
+
+    for (const file of [failedTempFile, completedTempFile, completedFinalFile, activeTempFile]) {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "payload");
+      setAgeMinutes(file, 30, nowMs);
+    }
+
+    const scan = await scanOrphanFiles({
+      completePath: completeRoot,
+      tempPath: tempRoot,
+      categories: ["sonarr"],
+      nowMs,
+      rows: [
+        {
+          id: failedId,
+          title: failedTitle,
+          category: "sonarr",
+          filePath: null,
+          status: "failed",
+        },
+        {
+          id: completedId,
+          title: completedTitle,
+          category: "sonarr",
+          filePath: completedFinalFile,
+          status: "completed",
+        },
+        {
+          id: activeId,
+          title: activeTitle,
+          category: "sonarr",
+          filePath: null,
+          status: "downloading",
+        },
+      ],
+    });
+
+    expect(scan.items.map((item) => `${item.scope}:${item.relativePath}`).sort()).toEqual(
+      [
+        `temp:${jobDirectoryName(failedTitle, failedId)}/part.mp4`,
+        `temp:${jobDirectoryName(completedTitle, completedId)}/leftover.ts`,
+      ].sort()
+    );
+  });
 });

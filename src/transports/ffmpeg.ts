@@ -20,6 +20,9 @@ const FFMPEG_DIR = path.join(/*turbopackIgnore: true*/ APP_DIR, "ffmpeg");
 const FFMPEG_PATH = path.join(FFMPEG_DIR, isWindows ? "ffmpeg.exe" : "ffmpeg");
 /** Upper bound for stream-copy/mux invocations so a stalled FFmpeg process cannot hold a worker slot forever. */
 const FFMPEG_PROCESS_TIMEOUT_MS = 30 * 60 * 1000;
+const FFPROBE_PROCESS_TIMEOUT_MS = 10_000;
+const MAX_FFPROBE_STDOUT_BYTES = 64 * 1024;
+const ISO_639_2_LANGUAGE_PATTERN = /^[a-z]{3}$/;
 
 function createBoundedSignal(
   signal: AbortSignal | undefined,
@@ -47,6 +50,99 @@ export function getFfmpegPath(): string {
   return getToolBinaryPath("ffmpeg") || FFMPEG_PATH;
 }
 
+function getFfprobeBinaryPath(): string {
+  return (
+    getToolBinaryPath("ffprobe") ||
+    path.join(path.dirname(getFfmpegPath()), isWindows ? "ffprobe.exe" : "ffprobe")
+  );
+}
+
+/**
+ * Probe whether a local downloaded media file already contains both a video and an audio stream
+ * (e.g. a muxed HLS variant). Fails closed (`false`) if `ffprobe` is missing, times out, or errors.
+ */
+export async function probeFileHasAudioStream(
+  filePath: string,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  const ffprobePath = getFfprobeBinaryPath();
+  if (!path.isAbsolute(ffprobePath)) return false;
+  try {
+    await fs.access(ffprobePath);
+  } catch {
+    return false;
+  }
+  const bounded = createBoundedSignal(signal, FFPROBE_PROCESS_TIMEOUT_MS);
+  try {
+    return await new Promise<boolean>((resolve) => {
+      if (bounded.signal.aborted) {
+        resolve(false);
+        return;
+      }
+      const child = spawn(
+        /*turbopackIgnore: true*/ ffprobePath,
+        [
+          "-v",
+          "error",
+          "-protocol_whitelist",
+          "file",
+          "-show_entries",
+          "stream=codec_type",
+          "-of",
+          "json",
+          filePath,
+        ],
+        {
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "ignore"],
+          env: buildSafeChildEnv(),
+        }
+      );
+      bindOwnedProcessAbort(child, bounded.signal);
+      let stdout = "";
+      let overflowed = false;
+      child.stdout.on("data", (chunk: Buffer | string) => {
+        if (overflowed) return;
+        const text = chunk.toString();
+        if (stdout.length + text.length > MAX_FFPROBE_STDOUT_BYTES) {
+          overflowed = true;
+          return;
+        }
+        stdout += text;
+      });
+      child.once("error", () => resolve(false));
+      child.once("close", (code) => {
+        if (code !== 0 || bounded.signal.aborted || overflowed) {
+          resolve(false);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout) as { streams?: unknown };
+          if (!Array.isArray(parsed.streams)) {
+            resolve(false);
+            return;
+          }
+          let hasVideo = false;
+          let hasAudio = false;
+          for (const stream of parsed.streams) {
+            if (!stream || typeof stream !== "object") continue;
+            const codecType = (stream as { codec_type?: unknown }).codec_type;
+            if (codecType === "video") hasVideo = true;
+            if (codecType === "audio") hasAudio = true;
+          }
+          resolve(hasVideo && hasAudio);
+        } catch {
+          resolve(false);
+        }
+      });
+    });
+  } finally {
+    bounded.cleanup();
+  }
+}
+
 /**
  * Verify that the configured FFmpeg binary is present locally.
  * Never downloads unverified mutable remote archives at runtime (CWE-494); containers bundle
@@ -72,12 +168,16 @@ export interface ConversionResult {
   error?: string;
 }
 
-/** Copy streams unchanged while correcting the first audio track's language tag. */
-export async function correctGermanAudioTag(
+/** Copy streams unchanged while correcting the first audio track's ISO 639-2 language tag. */
+export async function correctAudioTrackLanguage(
   inputPath: string,
   outputPath: string,
+  languageIso639_2: string,
   signal?: AbortSignal
 ): Promise<void> {
+  if (!ISO_639_2_LANGUAGE_PATTERN.test(languageIso639_2)) {
+    throw new Error("Invalid ISO 639-2 audio language tag");
+  }
   const ffmpegPath = getFfmpegPath();
   await fs.access(ffmpegPath);
   const bounded = createBoundedSignal(signal, 10 * 60 * 1000);
@@ -101,7 +201,7 @@ export async function correctGermanAudioTag(
           "-c",
           "copy",
           "-metadata:s:a:0",
-          "language=deu",
+          `language=${languageIso639_2}`,
           "-n",
           outputPath,
         ],

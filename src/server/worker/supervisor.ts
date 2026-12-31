@@ -42,12 +42,27 @@ export async function startDownloadProcessing(): Promise<void> {
   await hydrateQueuePausedFromDb();
   // Admissions stay durable while an operator waits for existing transfers.
   // Only the new process after rollout may schedule those queued jobs again.
-  if (runtime.drainRequested || runtime.queuePaused) return;
+  if (runtime.drainRequested) return;
   if (runtime.processingPromise) {
-    // A new queue row can arrive just after the last empty poll. Run one
-    // additional pass after the current drain rather than losing that wakeup.
-    runtime.rerunRequested = true;
+    // A new queue row or an unpause can arrive just after the last empty poll
+    // (or while paused boot recovery is running). Run one additional pass after
+    // the current pass rather than losing that wakeup.
+    if (!runtime.queuePaused) runtime.rerunRequested = true;
     return runtime.processingPromise;
+  }
+  if (runtime.queuePaused) {
+    // Boot crash recovery must still mark orphaned downloading/converting rows failed
+    // even when the queue is durably paused, without starting any queued transfers.
+    const hasInterrupted = await prisma.download.findFirst({
+      where: { status: { in: ["downloading", "converting"] } },
+      select: { id: true },
+    });
+    if (!hasInterrupted && runtime.queuePaused) return;
+    if (runtime.shuttingDown || runtime.drainRequested) return;
+    if (runtime.processingPromise) {
+      if (!runtime.queuePaused) runtime.rerunRequested = true;
+      return runtime.processingPromise;
+    }
   }
   clearTimeout(runtime.recoveryTimer);
   runtime.recoveryTimer = undefined;
@@ -56,8 +71,17 @@ export async function startDownloadProcessing(): Promise<void> {
     try {
       do {
         runtime.rerunRequested = false;
-        await processQueue();
-      } while (runtime.rerunRequested && !runtime.drainRequested && !runtime.shuttingDown);
+        if (runtime.queuePaused) {
+          await recoverInterruptedDownloads();
+        } else {
+          await processQueue();
+        }
+      } while (
+        runtime.rerunRequested &&
+        !runtime.drainRequested &&
+        !runtime.shuttingDown &&
+        !runtime.queuePaused
+      );
     } catch (error) {
       // Wake the same fenced drain after a transient failure, not the failed
       // transfer. It rereads terminal outcomes before advancing existing queued

@@ -5,6 +5,7 @@ import * as http from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { downloadFile } from "./download-transfer";
+import { SourceDownloadError } from "@/lib/download-failure";
 import { TokenBucketPacer } from "@/lib/bandwidth-pacer";
 
 const cleanupDirs: string[] = [];
@@ -345,5 +346,52 @@ describe("downloadFile bounded CDN retry and validated MP4 range resume", () => 
     } finally {
       if (interval) clearInterval(interval);
     }
+  });
+
+  it("fails fast in 1 attempt on HTTP 302 redirects without wasted retries", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-redir-"));
+    cleanupDirs.push(dir);
+    let attempts = 0;
+    const { url } = await startTestServer((_req, res) => {
+      attempts++;
+      res.writeHead(302, { Location: "https://cdn.example.invalid/elsewhere.mp4" });
+      res.end();
+    });
+
+    const dest = path.join(dir, "redirect.mp4");
+    const failure = await downloadFile(url, dest, undefined, undefined, {
+      retryDelaysMs: [5, 5, 5],
+    });
+    expect(failure?.reason).toBe("http_status");
+    expect(failure?.httpStatus).toBe(302);
+    expect(attempts).toBe(1);
+    await expect(fs.access(dest)).rejects.toThrow();
+  });
+
+  it("invokes onContentLength before creating the file and aborts immediately without retries on SourceDownloadError", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-disk-"));
+    cleanupDirs.push(dir);
+    let attempts = 0;
+    const payload = Buffer.alloc(4096, 0x55);
+    const { url } = await startTestServer((_req, res) => {
+      attempts++;
+      res.writeHead(200, { "Content-Length": String(payload.length) });
+      res.end(payload);
+    });
+
+    const dest = path.join(dir, "no-space.mp4");
+    const seenLengths: number[] = [];
+    await expect(
+      downloadFile(url, dest, undefined, undefined, {
+        retryDelaysMs: [5, 5, 5],
+        onContentLength: async (bytes) => {
+          seenLengths.push(bytes);
+          throw new SourceDownloadError("Insufficient disk space");
+        },
+      })
+    ).rejects.toThrow(new SourceDownloadError("Insufficient disk space"));
+    expect(attempts).toBe(1);
+    expect(seenLengths).toEqual([4096]);
+    await expect(fs.access(dest)).rejects.toThrow();
   });
 });

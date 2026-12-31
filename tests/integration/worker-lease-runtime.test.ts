@@ -504,7 +504,60 @@ for (const provider of backends)
       }
       expect(lease!.ownershipLost).toBe(true);
       expect(lease!.signal.aborted).toBe(true);
+
+      // 6. Boot crash recovery still marks interrupted rows failed even when queuePaused === true
+      // (hydrated durably from DB config), without starting queued downloads.
+      await lease!.release();
+      lease = null;
+      const { startDownloadProcessing } = await import("../../src/server/worker/supervisor");
+      const { getDownloadWorkerState, QUEUE_PAUSED_CONFIG_KEY } =
+        await import("../../src/server/download-worker-state");
+      await prisma.config.upsert({
+        where: { key: QUEUE_PAUSED_CONFIG_KEY },
+        create: { key: QUEUE_PAUSED_CONFIG_KEY, value: "true" },
+        update: { value: "true" },
+      });
+      await prisma.config.update({
+        where: { key: WORKER_LEASE_KEY },
+        data: { value: JSON.stringify({ version: 1, owner: "", fence: "101", expiresAt: 0 }) },
+      });
+      await prisma.download.createMany({
+        data: [
+          {
+            id: "p14-interrupted",
+            title: "Interrupted.While.Paused",
+            status: "downloading",
+            category: "tv",
+            url: "https://example.invalid/interrupted.mp4",
+          },
+          {
+            id: "p14-still-queued",
+            title: "Queued.While.Paused",
+            status: "queued",
+            category: "tv",
+            url: "https://example.invalid/queued.mp4",
+          },
+        ],
+      });
+      const workerState = getDownloadWorkerState();
+      workerState.queuePaused = false;
+      workerState.queuePausedHydrated = false;
+      await startDownloadProcessing();
+      expect(workerState.queuePaused).toBe(true);
+      const recovered = await prisma.download.findUniqueOrThrow({
+        where: { id: "p14-interrupted" },
+      });
+      const stillQueued = await prisma.download.findUniqueOrThrow({
+        where: { id: "p14-still-queued" },
+      });
+      expect(recovered.status).toBe("failed");
+      expect(recovered.error).toContain("Interrupted");
+      expect(stillQueued.status).toBe("queued");
     } finally {
+      const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+      const workerState = getDownloadWorkerState();
+      workerState.queuePaused = false;
+      workerState.queuePausedHydrated = false;
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
       if (lease) await lease.release();
       if (provider === "postgresql") {

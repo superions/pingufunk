@@ -42,12 +42,12 @@ export function parseDownloadRead(
   };
   const integer = (key: string, maximum: number) => {
     const text = value(key);
-    if (text === undefined) return 0;
+    if (text === undefined || text === "") return 0;
     if (!/^(0|[1-9]\d{0,6})$/.test(text) || Number(text) > maximum) throw new DownloadReadError();
     return Number(text);
   };
   const list = (text: string | undefined, maximum: number, pattern: RegExp) => {
-    if (text === undefined) return [];
+    if (text === undefined || text === "") return [];
     const items = text.split(",");
     if (items.length > maximum || items.some((item) => !pattern.test(item)))
       throw new DownloadReadError();
@@ -55,7 +55,13 @@ export function parseDownloadRead(
   };
   const cat = value("cat"),
     category = value("category");
-  if (cat !== undefined && category !== undefined && cat !== category)
+  if (
+    cat !== undefined &&
+    cat !== "" &&
+    category !== undefined &&
+    category !== "" &&
+    cat !== category
+  )
     throw new DownloadReadError();
   const search = value("search") ?? "";
   if (search.length > 200 || /[\u0000-\u001f\u007f]/.test(search)) throw new DownloadReadError();
@@ -63,16 +69,21 @@ export function parseDownloadRead(
   const allowed: Record<string, string> = statuses[kind];
   if (selected.some((item) => !allowed[item])) throw new DownloadReadError();
   const failed = value("failed_only");
-  if (failed !== undefined && (kind !== "history" || !["0", "1"].includes(failed)))
+  if (failed !== undefined && failed !== "" && (kind !== "history" || !["0", "1"].includes(failed)))
     throw new DownloadReadError();
   if (failed === "1" && selected.length && selected.some((item) => item !== "Failed"))
     throw new DownloadReadError();
+  const rawCategories = list(
+    cat !== undefined && cat !== "" ? cat : category,
+    16,
+    /^(?:\*|[A-Za-z0-9_-]{1,96})$/
+  );
+  // SABnzbd `cat=*` / `category=*` selects all categories (no category filter), not literal "default".
+  const categories = rawCategories.includes("*") ? [] : rawCategories;
   return {
     start: integer("start", 1_000_000),
     limit: integer("limit", 10_000),
-    categories: list(cat ?? category, 16, /^(?:\*|[A-Za-z0-9_-]{1,96})$/).map((item) =>
-      item === "*" ? "default" : item
-    ),
+    categories,
     ids: list(value("nzo_ids"), 100, /^[A-Za-z0-9_-]{1,128}$/),
     search,
     statuses: failed === "1" ? ["failed"] : selected.map((item) => allowed[item]),

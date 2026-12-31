@@ -10,11 +10,14 @@ import {
 
 export type OrphanScope = "complete" | "temp";
 
+const ACTIVE_TEMP_STATUSES = new Set(["queued", "paused", "downloading", "converting"]);
+
 export interface DownloadRefRow {
   id: string;
   title: string;
   category: string;
   filePath: string | null;
+  status?: string;
 }
 
 export interface OrphanScanOptions {
@@ -95,7 +98,7 @@ export async function buildOrphanReferenceIndex(
   const rows =
     injectedRows ??
     (await prisma.download.findMany({
-      select: { id: true, title: true, category: true, filePath: true },
+      select: { id: true, title: true, category: true, filePath: true, status: true },
     }));
 
   const files = new Set<string>();
@@ -117,12 +120,19 @@ export async function buildOrphanReferenceIndex(
       jobDir = null;
     }
 
-    tempOwnedNames.add(row.id);
-    if (jobDir) {
-      tempOwnedNames.add(jobDir);
-      dirs.add(path.resolve(tempRoot, jobDir));
-      if (pubCategory && !pubCategory.includes("..") && !pubCategory.includes("/")) {
-        dirs.add(path.resolve(completeRoot, pubCategory, jobDir));
+    // Only active/pending jobs own temp staging entries; failed/completed rows must not
+    // permanently shield temp leftovers from orphan cleanup.
+    const protectsTemp = !row.status || ACTIVE_TEMP_STATUSES.has(row.status);
+    if (protectsTemp) {
+      tempOwnedNames.add(row.id);
+      if (jobDir) {
+        tempOwnedNames.add(jobDir);
+        dirs.add(path.resolve(tempRoot, jobDir));
+      }
+    }
+    if (jobDir && pubCategory && !pubCategory.includes("..") && !pubCategory.includes("/")) {
+      dirs.add(path.resolve(completeRoot, pubCategory, jobDir));
+      if (protectsTemp) {
         dirs.add(path.resolve(tempRoot, pubCategory, jobDir));
       }
     }

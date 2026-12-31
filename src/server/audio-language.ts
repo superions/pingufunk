@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import path from "node:path";
-import { isGermanLanguageCode } from "@/lib/language-policy";
+import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import type { JobSpec } from "@/lib/job-spec";
 import { logger } from "@/lib/logger";
 import { readBoundedProcess } from "./bounded-process";
@@ -8,8 +8,9 @@ import { getFfprobePath } from "./tool-paths";
 import type { WorkerLease } from "./worker-lease";
 
 /**
- * Losslessly tag single-track German audio (`und` -> `deu`) using the frozen JobSpec.audioLanguage.
- * Never performs a second live broadcaster API re-check after download and never gates completion.
+ * Losslessly tag a single audio track using the frozen `JobSpec.audioLanguage` (e.g. `de` -> `deu`,
+ * `fr` -> `fra`) whenever the container track is missing or mismatched. Never performs a second live
+ * broadcaster API re-check after download and never gates completion.
  */
 export async function correctAudioLanguage(
   file: string,
@@ -19,7 +20,8 @@ export async function correctAudioLanguage(
   lease: WorkerLease,
   signal: AbortSignal = lease.signal
 ): Promise<void> {
-  if (!spec?.audioLanguage || !isGermanLanguageCode(spec.audioLanguage)) return;
+  const targetLanguage = spec?.audioLanguage ? normalizeLanguageIso639_2(spec.audioLanguage) : null;
+  if (!targetLanguage || targetLanguage === "mul") return;
   lease.checkTransfer();
   if (signal.aborted) return;
   const probe = getFfprobePath();
@@ -61,15 +63,15 @@ export async function correctAudioLanguage(
     return;
   const language = tags?.language;
   if (language !== undefined && typeof language !== "string") return;
-  if (isGermanLanguageCode(language)) return;
+  if (language && normalizeLanguageIso639_2(language) === targetLanguage) return;
 
   let temporary: string | undefined;
   try {
     lease.checkTransfer();
     temporary = await fs.mkdtemp(path.join(jobDirectory, ".audio-language-"));
     const output = path.join(temporary, "media" + path.extname(file));
-    const { correctGermanAudioTag } = await import("@/transports/ffmpeg");
-    await correctGermanAudioTag(file, output, signal);
+    const { correctAudioTrackLanguage } = await import("@/transports/ffmpeg");
+    await correctAudioTrackLanguage(file, output, targetLanguage, signal);
     lease.checkTransfer();
     if (signal.aborted) return;
     await fs.rename(output, file);

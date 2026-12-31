@@ -730,6 +730,47 @@ for (const provider of backends) {
       expect(existsSync(movedSrt)).toBe(false);
       expect(existsSync(movedDir)).toBe(false);
 
+      // Failed history row (filePath: null) removes temp staging files when delFiles=true, preserves when delFiles=false.
+      const failedDelId = `${prefix}-failed-temp-del`;
+      const failedKeepId = `${prefix}-failed-temp-keep`;
+      const failedTitle = "FailedTemp.S01E04.1080p.WEB.h264-MED";
+      const tempRoot = path.join(directory, "incomplete");
+      const failedDelTempDir = path.join(tempRoot, jobDirectoryName(failedTitle, failedDelId));
+      const failedDelPart = path.join(failedDelTempDir, "partial.mp4");
+      const failedKeepTempDir = path.join(tempRoot, jobDirectoryName(failedTitle, failedKeepId));
+      const failedKeepPart = path.join(failedKeepTempDir, "partial.mp4");
+      mkdirSync(failedDelTempDir, { recursive: true });
+      mkdirSync(failedKeepTempDir, { recursive: true });
+      writeFileSync(failedDelPart, "leftover-bytes");
+      writeFileSync(failedKeepPart, "keep-leftover-bytes");
+      await prisma.download.createMany({
+        data: [
+          {
+            id: failedDelId,
+            title: failedTitle,
+            url: "https://example.invalid/failed-del.mp4",
+            category: "sonarr",
+            status: "failed",
+            completedAt: daysAgo(1),
+            filePath: null,
+          },
+          {
+            id: failedKeepId,
+            title: failedTitle,
+            url: "https://example.invalid/failed-keep.mp4",
+            category: "sonarr",
+            status: "failed",
+            completedAt: daysAgo(1),
+            filePath: null,
+          },
+        ],
+      });
+      expect(await deleteHistoryItem(failedDelId, true)).toBe(true);
+      expect(existsSync(failedDelPart)).toBe(false);
+      expect(existsSync(failedDelTempDir)).toBe(false);
+      expect(await deleteHistoryItem(failedKeepId, false)).toBe(true);
+      expect(existsSync(failedKeepPart)).toBe(true);
+
       // (b) DB-only history retention: respects RetentionDays + MaxEntries, never touches queue/disk.
       await prisma.download.createMany({
         data: [

@@ -7,7 +7,7 @@ import type { WorkerLease } from "./worker-lease";
 
 const mocks = vi.hoisted(() => ({ read: vi.fn(), correct: vi.fn() }));
 vi.mock("./bounded-process", () => ({ readBoundedProcess: mocks.read }));
-vi.mock("@/transports/ffmpeg", () => ({ correctGermanAudioTag: mocks.correct }));
+vi.mock("@/transports/ffmpeg", () => ({ correctAudioTrackLanguage: mocks.correct }));
 
 import { correctAudioLanguage } from "./audio-language";
 
@@ -55,6 +55,7 @@ it.each(["und", "eng", undefined])(
       await correctAudioLanguage(file, root, sourceUrl, germanJobSpec, lease);
       expect(fetchSpy).not.toHaveBeenCalled();
       expect(mocks.correct).toHaveBeenCalledOnce();
+      expect(mocks.correct).toHaveBeenCalledWith(file, expect.any(String), "deu", lease.signal);
       expect(await readFile(file, "utf8")).toBe("copied with corrected label");
     } finally {
       vi.unstubAllGlobals();
@@ -62,13 +63,28 @@ it.each(["und", "eng", undefined])(
   }
 );
 
-it("does nothing when JobSpec has no German audioLanguage", async () => {
-  await correctAudioLanguage(file, root, sourceUrl, null, lease);
+it("tags non-German single-track audio from frozen JobSpec (e.g. fr -> fra) and skips null/multi/und", async () => {
   await correctAudioLanguage(
     file,
     root,
     sourceUrl,
     createJobSpec({ url: sourceUrl, audioLanguage: "fr" }),
+    lease
+  );
+  expect(mocks.correct).toHaveBeenCalledOnce();
+  expect(mocks.correct).toHaveBeenCalledWith(file, expect.any(String), "fra", lease.signal);
+  expect(await readFile(file, "utf8")).toBe("copied with corrected label");
+
+  mocks.read.mockClear();
+  mocks.correct.mockClear();
+  await writeFile(file, "original bytes");
+
+  await correctAudioLanguage(file, root, sourceUrl, null, lease);
+  await correctAudioLanguage(
+    file,
+    root,
+    sourceUrl,
+    createJobSpec({ url: sourceUrl, audioLanguage: "multi" }),
     lease
   );
   expect(mocks.read).not.toHaveBeenCalled();
@@ -77,13 +93,23 @@ it("does nothing when JobSpec has no German audioLanguage", async () => {
 });
 
 it.each([
-  ["already German", [{ tags: { language: "deu" } }]],
-  ["multiple audio tracks", [{ tags: { language: "und" } }, { tags: { language: "deu" } }]],
-  ["no audio tracks", []],
-  ["invalid track information", [null]],
-])("leaves %s unchanged", async (_description, streams) => {
+  ["already German (deu)", [{ tags: { language: "deu" } }], germanJobSpec],
+  ["already German (ger)", [{ tags: { language: "ger" } }], germanJobSpec],
+  [
+    "already French (fre)",
+    [{ tags: { language: "fre" } }],
+    createJobSpec({ url: sourceUrl, audioLanguage: "fr" }),
+  ],
+  [
+    "multiple audio tracks",
+    [{ tags: { language: "und" } }, { tags: { language: "deu" } }],
+    germanJobSpec,
+  ],
+  ["no audio tracks", [], germanJobSpec],
+  ["invalid track information", [null], germanJobSpec],
+])("leaves %s unchanged", async (_description, streams, spec) => {
   mocks.read.mockResolvedValue({ state: "ok", output: JSON.stringify({ streams }) });
-  await correctAudioLanguage(file, root, sourceUrl, germanJobSpec, lease);
+  await correctAudioLanguage(file, root, sourceUrl, spec, lease);
   expect(mocks.correct).not.toHaveBeenCalled();
   expect(await readFile(file, "utf8")).toBe("original bytes");
 });

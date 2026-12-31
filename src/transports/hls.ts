@@ -16,6 +16,7 @@ const streamErrors = new Set([
   "yt-dlp not available",
   "FFmpeg not available for stream remuxing",
   "yt-dlp timed out after 10 minutes without output",
+  "yt-dlp exceeded maximum 4-hour transfer duration",
   "Failed to persist download progress",
   "Output file not found after download",
   "yt-dlp process failed",

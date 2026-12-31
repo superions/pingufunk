@@ -10,6 +10,7 @@ import { selectedTestBackends } from "./backend-selection";
 vi.mock("../../src/transports/ffmpeg", () => ({
   ensureFfmpegExists: async () => true,
   getFfmpegPath: () => "/synthetic/ffmpeg",
+  probeFileHasAudioStream: async () => false,
   mergeVideoAudio: async (video: string, _audio: string, outputPath: string) => {
     await copyFile(video, outputPath);
     return { success: true, outputPath };

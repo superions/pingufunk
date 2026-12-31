@@ -14,7 +14,8 @@ import type { ConversionResult } from "@/transports/ffmpeg";
 import type { SecondaryAudioInput } from "@/transports/ffmpeg-args";
 import type { StagedSubtitleTrack } from "@/types/provider";
 
-const SECONDARY_MP4_TIMEOUT_MS = 120_000;
+/** Hard wall-clock cap for optional secondary OV-MP4 download; stalls still abort in 60s inside `downloadFile`. */
+const SECONDARY_MP4_MAX_DURATION_MS = 4 * 60 * 60 * 1000;
 
 interface StagedSecondaryAudio extends SecondaryAudioInput {
   cleanup: () => Promise<void>;
@@ -95,12 +96,10 @@ async function stageSecondaryMp4Audio(
   const cleanup = async () => {
     await fs.unlink(tempPath).catch(() => {});
   };
-  const timeoutSignal = AbortSignal.timeout(SECONDARY_MP4_TIMEOUT_MS);
-  const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-
   try {
-    const failure = await downloadFile(candidate.url, tempPath, undefined, combinedSignal, {
+    const failure = await downloadFile(candidate.url, tempPath, undefined, signal, {
       pace: paceDownloadBytes,
+      maxDurationMs: SECONDARY_MP4_MAX_DURATION_MS,
     });
     if (failure) {
       await cleanup();
