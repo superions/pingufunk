@@ -207,7 +207,7 @@ export default function SettingsPage() {
             </TabsList>
 
             <TabsContent value="youtube">
-              <YoutubeSettings />
+              <YoutubeSettings form={form} secretStatuses={secretStatuses} />
             </TabsContent>
 
             {/* General Tab */}

@@ -50,6 +50,7 @@ interface YoutubeMappingViewState {
   reportKey: string | null;
   inventory: ReturnType<typeof youtubePageSchema.parse> | null;
   page: number;
+  maxEntriesPerSource?: number;
 }
 
 interface YoutubeMappingViewActions {
@@ -296,6 +297,7 @@ export function YoutubeMappingList({
             coolingDown={state.coolingDown}
             inventory={state.inventory}
             page={state.page}
+            maxEntriesPerSource={state.maxEntriesPerSource}
             onRefresh={actions.onRefresh}
             onCancel={actions.onCancelScan}
             onChangePage={actions.onChangePage}

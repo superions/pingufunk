@@ -4,6 +4,8 @@ import { resolveYoutubeMedia } from "@/sources/registry";
 import { youtubeSourceReferenceSchema } from "@/lib/youtube-source";
 import { assertNewOutputPath } from "@/lib/download-paths";
 import { SourceDownloadError, transferFailureMessage } from "@/lib/download-failure";
+import { describeError, logger } from "@/lib/logger";
+import { isOriginalAudioEnabled } from "@/lib/settings";
 import { downloadFile } from "./download-transfer";
 import { paceDownloadBytes, registerActiveTransferSlot } from "@/lib/bandwidth-pacer";
 import type { SourceDownloadAdapter } from "@/types/provider";
@@ -71,29 +73,40 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
   async transfer(value, context) {
     const source = youtubeSourceReferenceSchema.parse(value);
     context.signal.throwIfAborted();
-    const { getFfmpegPath, mergeVideoAudio } = await import("./ffmpeg");
+    const { getFfmpegPath, mergeVideoAudio, trimMediaSegmentsLosslessly } =
+      await import("./ffmpeg");
     await fs.access(getFfmpegPath());
     const slot = registerActiveTransferSlot("youtube");
     try {
       // Always resolve fresh signed googlevideo URLs before starting or resuming a transfer.
-      const resolved = await resolveYoutubeMedia(source, context.signal, source.selection);
+      const resolved = await resolveYoutubeMedia(source, context.signal, source.selection, {
+        includeSponsorBlock: true,
+      });
       if (resolved.size > 0 && context.reserveDiskSpace) {
         await context.reserveDiskSpace(resolved.size);
       }
+      const wantSecondaryAudio =
+        Boolean(resolved.secondaryAudio) && (await isOriginalAudioEnabled().catch(() => false));
       // VP9/AV1/Opus streams cannot be stream-copied conformantly into MP4; force lossless MKV.
       const requiresMkv =
         resolved.selection.vcodec === "vp9" ||
         resolved.selection.vcodec === "av1" ||
-        resolved.selection.acodec === "opus";
+        resolved.selection.acodec === "opus" ||
+        (wantSecondaryAudio && resolved.secondaryAudio?.acodec === "opus");
       const extension = "." + (requiresMkv ? "mkv" : await context.getContainer());
       const video = path.join(context.stagingDirectory, context.filename + ".video");
       const audio = path.join(context.stagingDirectory, context.filename + ".audio");
+      const secondaryAudioFile = path.join(
+        context.stagingDirectory,
+        context.filename + ".audio-ov"
+      );
       const output = path.join(context.stagingDirectory, context.filename + extension);
       const resumeEnabled = Boolean(context.resumeAcrossRestarts);
       await assertSafeResumableStagingFile(video, resumeEnabled);
       await assertSafeResumableStagingFile(audio, resumeEnabled);
       if (resumeEnabled) {
         await fs.unlink(output).catch(() => {});
+        await fs.unlink(secondaryAudioFile).catch(() => {});
       }
       await assertNewOutputPath(output);
 
@@ -136,6 +149,47 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
         completedBytes += (await fs.stat(/*turbopackIgnore: true*/ file)).size;
       }
 
+      // Optional original-language secondary audio track (best-effort; never fails primary download).
+      let stagedSecondaryAudio: { path: string; language: string } | undefined;
+      if (wantSecondaryAudio && extension === ".mkv" && resolved.secondaryAudio) {
+        try {
+          await assertNewOutputPath(secondaryAudioFile);
+          const ovFailure = await downloadFile(
+            resolved.secondaryAudio.url,
+            secondaryAudioFile,
+            undefined,
+            context.signal,
+            {
+              chunkSize: 10 * 1024 * 1024,
+              pace: paceDownloadBytes,
+              proxyScope: "youtube",
+              reserveDiskSpace: context.reserveDiskSpace,
+            }
+          );
+          if (!ovFailure) {
+            completedBytes += (await fs.stat(/*turbopackIgnore: true*/ secondaryAudioFile)).size;
+            stagedSecondaryAudio = {
+              path: secondaryAudioFile,
+              language: resolved.secondaryAudio.language,
+            };
+          } else {
+            await fs.unlink(secondaryAudioFile).catch(() => {});
+            logger.warn(
+              "YouTube",
+              "Optional OV secondary audio download failed; keeping German primary audio"
+            );
+          }
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+          await fs.unlink(secondaryAudioFile).catch(() => {});
+          logger.warn(
+            "YouTube",
+            "Optional OV secondary audio download failed; keeping German primary audio",
+            describeError(error)
+          );
+        }
+      }
+
       if (completedBytes > 0 && context.reserveDiskSpace) {
         // Reserve 2x staging headroom before lossless FFmpeg muxing writes the combined container.
         await context.reserveDiskSpace(completedBytes, 2);
@@ -149,23 +203,68 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
         ...context.mkvMetadata,
         ...containerMeta,
       };
-      const mux = await mergeVideoAudio(
+      let mux = await mergeVideoAudio(
         video,
         audio,
         output,
         context.signal,
         false,
         resolved.selection.language,
-        undefined,
+        stagedSecondaryAudio,
         mkvMetadata
       );
+      if (!mux.success && stagedSecondaryAudio) {
+        // Fall back to primary-only lossless mux if optional secondary audio fails to mux.
+        await fs.unlink(output).catch(() => {});
+        logger.warn("YouTube", "Dual-audio mux failed; retrying with primary audio track only");
+        mux = await mergeVideoAudio(
+          video,
+          audio,
+          output,
+          context.signal,
+          false,
+          resolved.selection.language,
+          undefined,
+          mkvMetadata
+        );
+      }
       if (!mux.success) {
         await fs.unlink(output).catch(() => {});
         throw new SourceDownloadError("YouTube media mux failed");
       }
+
+      // Opt-in SponsorBlock `remove` mode: lossless segment trim with automatic fallback to intact output.
+      if (
+        resolved.sponsorBlockMode === "remove" &&
+        resolved.sponsorKeepRanges &&
+        resolved.sponsorKeepRanges.length > 0
+      ) {
+        const trimmedOutput = path.join(
+          context.stagingDirectory,
+          `.${context.filename}.sb-trimmed${extension}`
+        );
+        const trimmed = await trimMediaSegmentsLosslessly(
+          output,
+          trimmedOutput,
+          resolved.sponsorKeepRanges,
+          context.stagingDirectory,
+          context.signal
+        );
+        if (trimmed.success) {
+          await fs.rename(trimmedOutput, output);
+        } else {
+          await fs.unlink(trimmedOutput).catch(() => {});
+          logger.warn(
+            "YouTube",
+            "Optional SponsorBlock trim failed; keeping intact lossless download"
+          );
+        }
+      }
+
       await Promise.all([
         fs.unlink(video).catch(() => {}),
         fs.unlink(audio).catch(() => {}),
+        fs.unlink(secondaryAudioFile).catch(() => {}),
         fs.unlink(`${video}.resume.json`).catch(() => {}),
         fs.unlink(`${audio}.resume.json`).catch(() => {}),
       ]);

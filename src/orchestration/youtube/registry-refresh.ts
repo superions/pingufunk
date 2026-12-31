@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
+import { getNumberSetting } from "@/lib/settings";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
   readYoutubeCataloguePage,
@@ -118,20 +119,30 @@ async function scanCatalogue(
           (channel) => channel.id === mapping.channelId && channel.enabled
         )
     );
+    const maxEntries = await getNumberSetting("youtube.maxEntriesPerSource");
+    const maxBatches = Math.ceil(maxEntries / 100);
     for (const mapping of mappings) {
       const seen = new Set<string>();
-      for (let batch = 0; batch < 10; batch++) {
+      for (let batch = 0; batch < maxBatches; batch++) {
         controller.signal.throwIfAborted();
         if (!writesEnabled() || (await loadRegistry()).revision !== loaded.revision)
           throw conflictError();
         const input: YoutubeInput = youtubeInput(mapping.sourceId);
         const page = normalizeYoutubePage(
-          await readYoutubeCataloguePage(input, batch * 100, controller.signal, availabilityChecks),
+          await readYoutubeCataloguePage(
+            input,
+            batch * 100,
+            controller.signal,
+            availabilityChecks,
+            maxEntries
+          ),
           mapping,
           loaded.registry.channels.find((channel) => channel.id === mapping.channelId)!,
           Math.floor(Date.now() / 1000)
         );
-        for (const row of page) {
+        const remainingForSource = Math.max(0, maxEntries - batch * 100);
+        const boundedPage = mapping.kind === "movie" ? page : page.slice(0, remainingForSource);
+        for (const row of boundedPage) {
           if (row.videoId && row.firstSeenAt) {
             row.firstSeenAt = firstSeen.get(row.videoId) ?? row.firstSeenAt;
             if (row.content) row.content.filmlisteTimestamp = row.firstSeenAt;
@@ -150,11 +161,11 @@ async function scanCatalogue(
           rows.push(row);
         }
         runtime.scan = { ...runtime.scan, batches: runtime.scan.batches + 1, entries: rows.length };
-        if (mapping.kind === "movie" || page.length < 100) break;
-        if (batch === 9)
+        if (mapping.kind === "movie" || boundedPage.length < 100) break;
+        if (batch === maxBatches - 1)
           throw new YoutubeCatalogueError(
             413,
-            "Playlistfenster von 1.000 Videos erreicht; Abdeckung unvollständig."
+            `Playlistfenster von ${maxEntries.toLocaleString("de-DE")} Videos erreicht; Abdeckung unvollständig.`
           );
       }
       runtime.scan = { ...runtime.scan, completedMappings: runtime.scan.completedMappings + 1 };

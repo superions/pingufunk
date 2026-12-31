@@ -29,6 +29,7 @@ vi.mock("@/contexts/settings-context", () => ({
 import { ApiClientError } from "@/lib/api-client";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { SystemInfoCard } from "./system-info-card";
+import { YoutubeOptionsCard } from "./youtube-options-card";
 
 type SettingsMap = Record<WritableSettingKey, string> & {
   "download.proxyUrl"?: string;
@@ -211,6 +212,50 @@ describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
         body: { scope: "orf" },
       });
       expect(screen.getByText(/Proxy erreichbar/i)).toBeTruthy();
+    });
+  });
+
+  it("saves opt-in YouTube options and surfaces cookies/PO-token server status badges (R5.2)", async () => {
+    const updateSettings = vi.fn(async () => undefined);
+
+    function Harness() {
+      const settings: SettingsMap = {
+        ...DEFAULT_PRODUCT_SETTINGS,
+      };
+      const form = useSettingsForm({ settings, updateSettings });
+      return (
+        <YoutubeOptionsCard
+          form={form}
+          secretStatuses={{
+            PINGUFUNK_YOUTUBE_COOKIES_FILE: "invalid",
+            PINGUFUNK_YOUTUBE_PO_TOKEN: "present",
+            PINGUFUNK_PROXY_YOUTUBE_URL: "present",
+          }}
+        />
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByText("Cookies-Datei: Fehlkonfiguriert")).toBeTruthy();
+    expect(screen.getByText("PO-Token: Konfiguriert")).toBeTruthy();
+    expect(screen.getByText("YouTube-Proxy: Konfiguriert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("PINGUFUNK_YOUTUBE_COOKIES_FILE");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Altersbeschränkte YouTube-Videos/i }));
+    fireEvent.change(screen.getByLabelText(/SponsorBlock-Modus/i), {
+      target: { value: "chapters" },
+    });
+    fireEvent.change(screen.getByLabelText(/Max. Einträge pro Playlist-Quelle/i), {
+      target: { value: "2500" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /YouTube-Optionen speichern/i }));
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({
+        "youtube.allowAgeRestricted": "true",
+        "youtube.sponsorblock.mode": "chapters",
+        "youtube.maxEntriesPerSource": "2500",
+      });
     });
   });
 });

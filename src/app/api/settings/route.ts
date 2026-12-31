@@ -8,6 +8,7 @@ import { recordActivity } from "@/lib/activity-log";
 import { getForwardAuthStatus, getUiAuthStatus, type UiAuthStatus } from "@/lib/ui-auth";
 import { getReleaseTokenSecretStatus } from "@/lib/release-signing-key";
 import { getWebhookStatus } from "@/lib/notifications";
+import { getYoutubeCookiesFileStatus, getYoutubePoTokenStatus } from "@/lib/youtube-auth";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import {
   getPerSenderProxyStatuses,
@@ -174,14 +175,23 @@ export const GET = withApiHandler(
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
-    const [uiAuthStatus, forwardAuthStatus, tokenSecretStatus, webhookStatus, perSenderProxies] =
-      await Promise.all([
-        getUiAuthStatus(),
-        getForwardAuthStatus(),
-        getReleaseTokenSecretStatus(),
-        getWebhookStatus(),
-        getPerSenderProxyStatuses(),
-      ]);
+    const [
+      uiAuthStatus,
+      forwardAuthStatus,
+      tokenSecretStatus,
+      webhookStatus,
+      perSenderProxies,
+      youtubeCookiesStatus,
+      youtubePoTokenStatus,
+    ] = await Promise.all([
+      getUiAuthStatus(),
+      getForwardAuthStatus(),
+      getReleaseTokenSecretStatus(),
+      getWebhookStatus(),
+      getPerSenderProxyStatuses(),
+      getYoutubeCookiesFileStatus(),
+      getYoutubePoTokenStatus(),
+    ]);
     secretStatuses.push(
       `PINGUFUNK_UI_PASSWORD=${uiAuthStatus}`,
       `PINGUFUNK_FORWARD_AUTH_SECRET=${forwardAuthStatus}`,
@@ -189,7 +199,9 @@ export const GET = withApiHandler(
       `PINGUFUNK_WEBHOOK_URL=${webhookStatus}`,
       `${PROXY_SCOPE_ENV.orf}=${perSenderProxies.orf}`,
       `${PROXY_SCOPE_ENV.srf}=${perSenderProxies.srf}`,
-      `${PROXY_SCOPE_ENV.youtube}=${perSenderProxies.youtube}`
+      `${PROXY_SCOPE_ENV.youtube}=${perSenderProxies.youtube}`,
+      `PINGUFUNK_YOUTUBE_COOKIES_FILE=${youtubeCookiesStatus}`,
+      `PINGUFUNK_YOUTUBE_PO_TOKEN=${youtubePoTokenStatus}`
     );
     return NextResponse.json(
       Object.fromEntries(

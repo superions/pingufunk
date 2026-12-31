@@ -713,7 +713,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale Tests (`src/sources/arte/arte-consumer.test.ts`, `src/sources/srf/{srf,client}.test.ts`, `src/sources/orf/orf.test.ts`): ORF/SRF-Enrichment nutzt konfigurierten Sender-Proxy; ORF-Seite mit DRM-Teaser neben freiem Hauptvideo bleibt verfügbar; SRF-DRM-only liefert `unavailable`; SRF `resolveStream` liefert Audio/Subs & respektiert `maxHeight`; ARTE-MP4 setzt `availableUntil`, ARTE-HLS behält alle Untertitel-Sprachen und `resolveStream` erlaubt `VOF`/`VO` bei entsprechender Policy.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite sources.unit --suite matrix.self-check --strict`.
 
-- [ ] **R5.2 — YouTube-Sendermodul produktionstauglich ausbauen (Cookies/PO-Token, Age-Gate, SponsorBlock, Pacing & Dual-Audio)**
+- [x] **R5.2 — YouTube-Sendermodul produktionstauglich ausbauen (Cookies/PO-Token, Age-Gate, SponsorBlock, Pacing & Dual-Audio)**
   - **Abhängigkeit:** `R1.2`, `R4.4b` sowie Freigabe von **Gate G2**.
   - **Zielowner & Dateien/Symbole:**
     - `src/sources/youtube/{index,metadata,resolve,audio,catalogue}.ts`, `src/lib/youtube-catalogue.ts` (445 LOC modular schneiden — **bleibt strikt Node-frei, da client-importiert!**),

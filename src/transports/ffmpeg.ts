@@ -357,3 +357,140 @@ export async function mergeVideoAudio(
     });
   });
 }
+
+function runFfmpegCommand(
+  ffmpegPath: string,
+  args: readonly string[],
+  signal: AbortSignal
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(false);
+      return;
+    }
+    const proc = spawn(/*turbopackIgnore: true*/ ffmpegPath, [...args], {
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+      env: buildSafeChildEnv(),
+    });
+    bindOwnedProcessAbort(proc, signal);
+    proc.stderr.on("data", () => {});
+    proc.once("close", (code) => resolve(code === 0 && !signal.aborted));
+    proc.once("error", () => resolve(false));
+  });
+}
+
+/**
+ * Losslessly extract and concatenate kept time intervals (e.g. SponsorBlock `remove` mode)
+ * using FFmpeg `-c copy` and the concat demuxer. Cleans up all temporary segment files on every
+ * exit path so callers can safely retain the original muxed file if trimming fails.
+ */
+export async function trimMediaSegmentsLosslessly(
+  inputPath: string,
+  outputPath: string,
+  keepRanges: ReadonlyArray<{ startSeconds: number; endSeconds: number }>,
+  stagingDirectory: string,
+  signal?: AbortSignal
+): Promise<ConversionResult> {
+  if (keepRanges.length === 0) {
+    return { success: false, error: "No keep ranges provided" };
+  }
+  const ffmpegPath = getFfmpegPath();
+  const exists = await fs.access(ffmpegPath).then(
+    () => true,
+    () => false
+  );
+  if (!exists) return { success: false, error: "FFmpeg not available" };
+
+  const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
+  const ext = path.extname(inputPath) || ".mkv";
+  const baseName = path.basename(inputPath, ext);
+  const tempFiles: string[] = [];
+  const concatListPath = path.join(stagingDirectory, `.${baseName}.sb-concat.txt`);
+
+  try {
+    const segmentPaths: string[] = [];
+    for (let i = 0; i < keepRanges.length; i++) {
+      bounded.signal.throwIfAborted();
+      const range = keepRanges[i];
+      const segPath = path.join(stagingDirectory, `.${baseName}.sb-seg-${i}${ext}`);
+      tempFiles.push(segPath);
+      const ok = await runFfmpegCommand(
+        ffmpegPath,
+        [
+          "-nostdin",
+          "-v",
+          "error",
+          "-protocol_whitelist",
+          "file",
+          "-ss",
+          range.startSeconds.toFixed(3),
+          "-to",
+          range.endSeconds.toFixed(3),
+          "-i",
+          inputPath,
+          "-map",
+          "0",
+          "-c",
+          "copy",
+          "-avoid_negative_ts",
+          "make_zero",
+          "-n",
+          segPath,
+        ],
+        bounded.signal
+      );
+      if (!ok) {
+        await fs.unlink(outputPath).catch(() => {});
+        return { success: false, error: "FFmpeg segment trim failed" };
+      }
+      segmentPaths.push(segPath);
+    }
+
+    if (segmentPaths.length === 1) {
+      await fs.rename(segmentPaths[0], outputPath);
+      return { success: true, outputPath };
+    }
+
+    const listBody =
+      segmentPaths.map((p) => `file '${p.replaceAll("'", "'\\''")}'`).join("\n") + "\n";
+    tempFiles.push(concatListPath);
+    await fs.writeFile(concatListPath, listBody, "utf8");
+
+    const concatOk = await runFfmpegCommand(
+      ffmpegPath,
+      [
+        "-nostdin",
+        "-v",
+        "error",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
+        "-protocol_whitelist",
+        "file",
+        "-i",
+        concatListPath,
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-n",
+        outputPath,
+      ],
+      bounded.signal
+    );
+    if (!concatOk) {
+      await fs.unlink(outputPath).catch(() => {});
+      return { success: false, error: "FFmpeg segment concat failed" };
+    }
+    return { success: true, outputPath };
+  } catch {
+    await fs.unlink(outputPath).catch(() => {});
+    return { success: false, error: "FFmpeg segment trim failed" };
+  } finally {
+    bounded.cleanup();
+    await Promise.all(tempFiles.map((file) => fs.unlink(file).catch(() => {})));
+  }
+}

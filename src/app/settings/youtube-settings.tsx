@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
+import type { PingufunkApiKeyStatus } from "@/contexts/settings-context";
+import type { useSettingsForm } from "@/hooks/use-settings-form";
 import { YoutubeMappingList } from "./youtube-mapping-list";
+import { YoutubeOptionsCard } from "./youtube-options-card";
 import {
   confirmedYoutubeSave,
   youtubeSnapshotSchema,
@@ -68,7 +71,13 @@ function ensureChannelInRegistry(
   };
 }
 
-export function YoutubeSettings() {
+export function YoutubeSettings({
+  form,
+  secretStatuses,
+}: {
+  form?: ReturnType<typeof useSettingsForm>;
+  secretStatuses?: Partial<Record<string, PingufunkApiKeyStatus>>;
+} = {}) {
   const order = useRef(new SettingsResponseOrder());
   const busyRef = useRef(false);
   const draftRevision = useRef<string | null>(null);
@@ -315,52 +324,62 @@ export function YoutubeSettings() {
       await load(false);
     });
 
+  const maxEntriesPerSource = (() => {
+    const raw = form?.getFieldValue("youtube.maxEntriesPerSource");
+    const parsed = raw ? Number(raw) : 1000;
+    return Number.isSafeInteger(parsed) && parsed >= 100 && parsed <= 5000 ? parsed : 1000;
+  })();
+
   return (
-    <YoutubeMappingList
-      state={{
-        sourceInput,
-        snapshot,
-        registry,
-        enabled,
-        busy,
-        locked,
-        dirty,
-        valid,
-        coolingDown,
-        feedback,
-        url,
-        pending,
-        identity,
-        reportKey,
-        inventory,
-        page,
-      }}
-      actions={{
-        onReload: () => void load(true),
-        onSave: () => void save(),
-        onToggleEnabled: setEnabled,
-        onUrlChange: setUrl,
-        onInspect: () => void inspect(),
-        onChangePending: setPending,
-        onAddMapping: addMapping,
-        onChangeRegistry: setRegistry,
-        onUpdateMapping: updateMapping,
-        onRemoveMapping: (index) =>
-          registry &&
-          setRegistry({
-            ...registry,
-            programMappings: registry.programMappings.filter((_, i) => i !== index),
-          }),
-        onOpenReport: setReportKey,
-        onError: (message) => setFeedback({ error: true, message }),
-        onRefresh: () => void refresh(),
-        onCancelScan: () =>
-          void run(async () => {
-            await requestCatalogue({ action: "cancel" });
-            await load(false);
-          }),
-        onChangePage: setPage,
-      }}
-    />
+    <div className="space-y-4">
+      {form && <YoutubeOptionsCard form={form} secretStatuses={secretStatuses} />}
+      <YoutubeMappingList
+        state={{
+          sourceInput,
+          snapshot,
+          registry,
+          enabled,
+          busy,
+          locked,
+          dirty,
+          valid,
+          coolingDown,
+          feedback,
+          url,
+          pending,
+          identity,
+          reportKey,
+          inventory,
+          page,
+          maxEntriesPerSource,
+        }}
+        actions={{
+          onReload: () => void load(true),
+          onSave: () => void save(),
+          onToggleEnabled: setEnabled,
+          onUrlChange: setUrl,
+          onInspect: () => void inspect(),
+          onChangePending: setPending,
+          onAddMapping: addMapping,
+          onChangeRegistry: setRegistry,
+          onUpdateMapping: updateMapping,
+          onRemoveMapping: (index) =>
+            registry &&
+            setRegistry({
+              ...registry,
+              programMappings: registry.programMappings.filter((_, i) => i !== index),
+            }),
+          onOpenReport: setReportKey,
+          onError: (message) => setFeedback({ error: true, message }),
+          onRefresh: () => void refresh(),
+          onCancelScan: () =>
+            void run(async () => {
+              await requestCatalogue({ action: "cancel" });
+              await load(false);
+            }),
+          onChangePage: setPage,
+        }}
+      />
+    </div>
   );
 }

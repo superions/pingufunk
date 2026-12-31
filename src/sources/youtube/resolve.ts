@@ -1,9 +1,17 @@
 import { z } from "zod";
 import { readYoutubeMediaMetadata } from "./metadata";
+import {
+  computeKeepRangesFromSponsorSegments,
+  fetchSponsorBlockSegments,
+  sponsorBlockSegmentsToChapters,
+  type MediaTimeRange,
+  type SponsorBlockMode,
+} from "./sponsorblock";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
 import { resolutionBucket, resolutionRank } from "@/lib/rendition-quality";
+import { getSetting } from "@/lib/settings";
 import { youtubeChannelId, youtubeVideoId } from "@/lib/youtube-catalogue";
 import {
   youtubeSelectionSchema,
@@ -12,7 +20,7 @@ import {
   type YoutubeVideoCodec,
 } from "@/lib/youtube-source";
 import type { MkvContainerMetadata } from "@/types/provider";
-import type { SourceSubtitleTrack } from "../types";
+import type { SourceAudioTrack, SourceSubtitleTrack } from "../types";
 
 export class YoutubeResolutionError extends Error {
   constructor() {
@@ -20,6 +28,27 @@ export class YoutubeResolutionError extends Error {
     this.name = "YoutubeResolutionError";
   }
 }
+
+export interface YoutubeSecondaryAudioStream {
+  url: string;
+  language: string;
+  formatId: string;
+  acodec: YoutubeAudioCodec;
+  filesize?: number;
+  channels?: number;
+}
+
+export interface ResolveYoutubeMediaOptions {
+  /** Override `youtube.allowAgeRestricted` (default reads DB setting, failing closed to `false`). */
+  allowAgeRestricted?: boolean;
+  /** Allow `availability: "unlisted"` for explicitly bound registry entries (default `true`). */
+  allowUnlisted?: boolean;
+  /** Only actual transfers opt into SponsorBlock lookup; background enrichment stays at 0 calls. */
+  includeSponsorBlock?: boolean;
+  /** Override `youtube.sponsorblock.mode` (default reads DB setting, failing closed to `"off"`). */
+  sponsorBlockMode?: SponsorBlockMode;
+}
+
 const format = z.object({
   format_id: z.string().min(1).max(80),
   url: z.string().max(16384),
@@ -37,16 +66,19 @@ const format = z.object({
   abr: z.number().finite().nonnegative().nullish(),
   fps: z.number().finite().nonnegative().nullish(),
 });
+
 const subtitleEntry = z.object({
   ext: z.string().max(20).optional(),
   url: z.string().max(16384).optional(),
   name: z.string().max(120).optional(),
 });
+
 const chapterEntry = z.object({
   start_time: z.number().finite().nonnegative(),
   end_time: z.number().finite().positive(),
   title: z.string().max(240).optional(),
 });
+
 const metadata = z.object({
   id: youtubeVideoId,
   channel_id: youtubeChannelId,
@@ -65,6 +97,7 @@ const metadata = z.object({
   // Strictly editorial `subtitles` only — `automatic_captions` are intentionally never read.
   subtitles: z.record(z.string().max(35), z.array(subtitleEntry)).optional(),
 });
+
 /** Only HTTPS media on YouTube's own CDN; redirects and arbitrary extractor URLs are not transfers. */
 function youtubeCdnUrl(raw: string): string {
   try {
@@ -87,6 +120,7 @@ function youtubeCdnUrl(raw: string): string {
     throw new YoutubeResolutionError();
   }
 }
+
 function trackIdentity(value: z.infer<typeof format>): string {
   // yt-dlp's format ID includes the selected audio-track identity (e.g. 140-1).
   // Keep it verbatim; language labels or playlist position never choose a track.
@@ -152,8 +186,22 @@ function isValidEditorialSubtitleUrl(raw: string | undefined): raw is string {
 }
 
 const MAX_YOUTUBE_SUBTITLE_TRACKS = 6;
+const EDITORIAL_SUBTITLE_FORMAT_RANK: Record<"vtt" | "ttml" | "srt", number> = {
+  vtt: 3,
+  ttml: 2,
+  srt: 1,
+};
 
-/** Extract up to 6 editorial VTT subtitle tracks (`raw.subtitles` only; German and audio language first). */
+function parseEditorialSubtitleFormat(ext: string | undefined): "vtt" | "ttml" | "srt" | null {
+  const lower = ext?.trim().toLowerCase();
+  if (lower === "vtt" || lower === "ttml" || lower === "srt") return lower;
+  return null;
+}
+
+/**
+ * Extract up to 6 editorial VTT/TTML/SRT subtitle tracks (`raw.subtitles` only; never
+ * `automatic_captions`). Prefers non-SDH tracks and `vtt > ttml > srt` per language.
+ */
 function extractEditorialYoutubeSubtitles(
   rawSubtitles: z.infer<typeof metadata>["subtitles"],
   selectedAudioLanguage: string
@@ -164,7 +212,8 @@ function extractEditorialYoutubeSubtitles(
     const lang = normalizeYoutubeLanguage(rawLang);
     if (!lang) continue;
     for (const entry of entries) {
-      if (entry.ext?.toLowerCase() !== "vtt") continue;
+      const subFormat = parseEditorialSubtitleFormat(entry.ext);
+      if (!subFormat) continue;
       if (!isValidEditorialSubtitleUrl(entry.url)) continue;
       const hearingImpaired =
         /\b(?:sdh|cc|closed caption|hörgeschädigt|hoergesch|hard of hearing)\b/i.test(
@@ -173,13 +222,21 @@ function extractEditorialYoutubeSubtitles(
       const track: SourceSubtitleTrack = {
         url: entry.url,
         language: lang,
-        format: "vtt",
+        format: subFormat,
         ...(hearingImpaired ? { hearingImpaired: true } : {}),
         ...(entry.name?.trim() ? { label: entry.name.trim() } : {}),
       };
       const existing = byLanguage.get(lang);
-      // Prefer standard non-SDH editorial track when multiple VTT entries exist for the same language.
-      if (!existing || (existing.hearingImpaired && !track.hearingImpaired)) {
+      if (!existing) {
+        byLanguage.set(lang, track);
+        continue;
+      }
+      const existingSdh = Boolean(existing.hearingImpaired);
+      const nextSdh = Boolean(track.hearingImpaired);
+      const existingRank =
+        EDITORIAL_SUBTITLE_FORMAT_RANK[existing.format as "vtt" | "ttml" | "srt"] ?? 0;
+      const nextRank = EDITORIAL_SUBTITLE_FORMAT_RANK[subFormat];
+      if ((existingSdh && !nextSdh) || (existingSdh === nextSdh && nextRank > existingRank)) {
         byLanguage.set(lang, track);
       }
     }
@@ -196,17 +253,41 @@ function extractEditorialYoutubeSubtitles(
     .slice(0, MAX_YOUTUBE_SUBTITLE_TRACKS);
 }
 
+async function readAllowAgeRestricted(override?: boolean): Promise<boolean> {
+  if (override !== undefined) return override;
+  try {
+    return (await getSetting("youtube.allowAgeRestricted")) === "true";
+  } catch {
+    return false;
+  }
+}
+
+async function readSponsorBlockMode(override?: SponsorBlockMode): Promise<SponsorBlockMode> {
+  if (override !== undefined) return override;
+  try {
+    const raw = await getSetting("youtube.sponsorblock.mode");
+    return raw === "chapters" || raw === "remove" ? raw : "off";
+  } catch {
+    return "off";
+  }
+}
+
 /** One resolver for background facts and accepted transfers. Selection never falls back after rotation. */
 export async function resolveYoutubeMedia(
   identity: { videoId: string; channelId: string },
   signal: AbortSignal,
-  expected?: YoutubeSelection
+  expected?: YoutubeSelection,
+  options?: ResolveYoutubeMediaOptions
 ): Promise<{
   selection: YoutubeSelection;
   selections?: YoutubeSelection[];
   originalVersion: boolean;
   subtitleTracks: SourceSubtitleTrack[];
+  audioTracks?: SourceAudioTrack[];
+  secondaryAudio?: YoutubeSecondaryAudioStream;
   containerMeta?: Partial<MkvContainerMetadata>;
+  sponsorBlockMode?: SponsorBlockMode;
+  sponsorKeepRanges?: MediaTimeRange[];
   videoUrl: string;
   audioUrl: string;
   size: number;
@@ -218,19 +299,40 @@ export async function resolveYoutubeMedia(
   } catch {
     throw new YoutubeResolutionError();
   }
+  const [allowAgeRestricted, sponsorBlockMode] = await Promise.all([
+    readAllowAgeRestricted(options?.allowAgeRestricted),
+    options?.includeSponsorBlock
+      ? readSponsorBlockMode(options.sponsorBlockMode)
+      : Promise.resolve<SponsorBlockMode>("off"),
+  ]);
+  const allowUnlisted = options?.allowUnlisted ?? true;
+
   // Fetch metadata outside the YoutubeResolutionError catch so operational/config/DB/proxy/
   // timeout/abort faults propagate unchanged instead of poisoning DB with 1h `unavailable` rows.
   const rawMetadata = await readYoutubeMediaMetadata(validVideoId, signal);
+  let resolvedResult: {
+    selection: YoutubeSelection;
+    selections?: YoutubeSelection[];
+    originalVersion: boolean;
+    subtitleTracks: SourceSubtitleTrack[];
+    audioTracks?: SourceAudioTrack[];
+    secondaryAudio?: YoutubeSecondaryAudioStream;
+    containerMeta?: Partial<MkvContainerMetadata>;
+    videoUrl: string;
+    audioUrl: string;
+    size: number;
+  };
   try {
     signal.throwIfAborted();
     const raw = metadata.parse(rawMetadata);
+    const allowedAvailability = allowUnlisted ? ["public", "unlisted"] : ["public"];
     if (
       raw.id !== identity.videoId ||
       raw.channel_id !== identity.channelId ||
       raw.is_live ||
       (raw.live_status && !["not_live", "was_live"].includes(raw.live_status)) ||
-      (raw.age_limit ?? 0) > 0 ||
-      (raw.availability && raw.availability !== "public")
+      (!allowAgeRestricted && (raw.age_limit ?? 0) > 0) ||
+      (raw.availability && !allowedAvailability.includes(raw.availability))
     )
       throw Error();
     const unique = new Set<string>();
@@ -325,6 +427,54 @@ export async function resolveYoutubeMedia(
       audioUrl = youtubeCdnUrl(audio.url);
     const subtitleTracks = extractEditorialYoutubeSubtitles(raw.subtitles, selection.language);
     const originalVersion = !isGermanLanguageCode(selection.language);
+
+    // Optional verified original-language secondary audio track when primary is German.
+    let secondaryAudio: YoutubeSecondaryAudioStream | undefined;
+    if (!originalVersion) {
+      const ovCandidates = sortAudios(
+        audios.filter(
+          (row) =>
+            row.format_id !== audio.format_id &&
+            !isGermanLanguageCode(row.language) &&
+            normalizeYoutubeLanguage(row.language) !== null
+        )
+      );
+      for (const candidate of ovCandidates) {
+        try {
+          const secondaryUrl = youtubeCdnUrl(candidate.url);
+          const candidateLang = normalizeYoutubeLanguage(candidate.language)!;
+          secondaryAudio = {
+            url: secondaryUrl,
+            language: candidateLang,
+            formatId: candidate.format_id,
+            acodec: normalizeYoutubeAudioCodec(candidate.acodec!)!,
+            ...(candidate.filesize ? { filesize: candidate.filesize } : {}),
+            ...(candidate.audio_channels ? { channels: candidate.audio_channels } : {}),
+          };
+          break;
+        } catch {
+          continue;
+        }
+      }
+    }
+
+    const audioTracks: SourceAudioTrack[] = [
+      {
+        language: selection.language,
+        kind: originalVersion ? "original" : "standard",
+        codec: resolvedAcodec,
+        ...(audio.audio_channels ? { channels: audio.audio_channels } : {}),
+      },
+    ];
+    if (secondaryAudio) {
+      audioTracks.push({
+        language: secondaryAudio.language,
+        kind: "original",
+        codec: secondaryAudio.acodec,
+        ...(secondaryAudio.channels ? { channels: secondaryAudio.channels } : {}),
+      });
+    }
+
     const selections: YoutubeSelection[] = [selection];
     if (!expected) {
       // One bounded extractor reply supplies each measured resolution bucket (max 5).
@@ -379,11 +529,13 @@ export async function resolveYoutubeMedia(
             ...(ytChapters?.length ? { chapters: ytChapters } : {}),
           }
         : undefined;
-    return {
+    resolvedResult = {
       selection,
       ...(expected ? {} : { selections }),
       originalVersion,
       subtitleTracks,
+      audioTracks,
+      ...(secondaryAudio ? { secondaryAudio } : {}),
       ...(containerMeta ? { containerMeta } : {}),
       videoUrl,
       audioUrl,
@@ -395,4 +547,39 @@ export async function resolveYoutubeMedia(
     }
     throw new YoutubeResolutionError();
   }
+
+  // Opt-in SponsorBlock enrichment runs strictly during transfers (`includeSponsorBlock: true`)
+  // and makes 0 HTTP requests when `youtube.sponsorblock.mode === "off"` (the default).
+  if (sponsorBlockMode !== "off") {
+    const segments = await fetchSponsorBlockSegments(validVideoId, signal);
+    if (sponsorBlockMode === "chapters" && segments.length > 0) {
+      const sbChapters = sponsorBlockSegmentsToChapters(segments);
+      const mergedChapters = [
+        ...(resolvedResult.containerMeta?.chapters ?? []),
+        ...sbChapters,
+      ].sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+      resolvedResult = {
+        ...resolvedResult,
+        containerMeta: {
+          ...resolvedResult.containerMeta,
+          chapters: mergedChapters,
+        },
+      };
+      return { ...resolvedResult, sponsorBlockMode };
+    }
+    if (sponsorBlockMode === "remove" && segments.length > 0) {
+      const sponsorKeepRanges = computeKeepRangesFromSponsorSegments(
+        resolvedResult.selection.duration,
+        segments
+      );
+      return {
+        ...resolvedResult,
+        sponsorBlockMode,
+        ...(sponsorKeepRanges.length > 0 ? { sponsorKeepRanges } : {}),
+      };
+    }
+    return { ...resolvedResult, sponsorBlockMode };
+  }
+
+  return resolvedResult;
 }

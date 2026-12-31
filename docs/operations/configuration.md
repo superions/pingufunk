@@ -4,10 +4,10 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 1. **Umgebungsvariablen** (Infrastruktur, Pfade, Logging, Schreibschalter) —
    zentral deklariert in `src/lib/env.ts` (`RUNTIME_ENV_SPEC`).
-2. **Serverseitige Secrets** (18 Secret-Paare, bevorzugt über `*_FILE`) —
+2. **Serverseitige Secrets** (19 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
-3. **Produkteinstellungen in der Datenbank** (43 validierte Keys in
+3. **Produkteinstellungen in der Datenbank** (58 validierte Keys in
    `src/lib/settings-schema.ts`) — pflegbar über `/settings` sowie exportier-
    und importierbar über das geheimnisfreie Backup (`GET /api/settings/export`).
 
@@ -38,17 +38,18 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 ### Downloads, Medienwerkzeuge & Worker-Lease
 
-| Variable                              | Standard                                         | Beschreibung                                                                                                           |
-| ------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `DOWNLOAD_FOLDER_PATH`                | `<cwd>/downloads` (`/downloads` in Compose)      | Dreistufige Auflösung: DB `download.path` → Env `DOWNLOAD_FOLDER_PATH` → `<cwd>/downloads` (`/app/downloads` im Image) |
-| `DOWNLOAD_TEMP_PATH`                  | `<DOWNLOAD_FOLDER_PATH>/incomplete`              | Temporäres Staging-Verzeichnis für laufende Transfers                                                                  |
-| `DOWNLOAD_FOLDER_PATH_MAPPING`        | ungesetzt                                        | Optionaler Pfad-Präfix, den SABnzbd-History als `storage` an Sonarr/Radarr meldet                                      |
-| `PINGUFUNK_FFMPEG_PATH`               | `./ffmpeg/ffmpeg` (`/usr/bin/ffmpeg` im Image)   | Expliziter Pfad zur FFmpeg-Binary (kein automatischer `$PATH`-Scan)                                                    |
-| `PINGUFUNK_FFPROBE_PATH`              | `./ffmpeg/ffprobe` (`/usr/bin/ffprobe` im Image) | Expliziter Pfad zur FFprobe-Binary                                                                                     |
-| `PINGUFUNK_YTDLP_PATH`                | `./ytdlp/yt-dlp` (`/app/ytdlp/yt-dlp` im Image)  | Optionaler serverseitiger Pfad zu einer eigenen `yt-dlp`-Binary (leer = Standardpfad / Bare-Metal-Auto-Install)        |
-| `PINGUFUNK_WORKER_LEASE_TTL_MS`       | `30000`                                          | Gültigkeitsdauer des exklusiven DB-Worker-Leases in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)       |
-| `PINGUFUNK_WORKER_LEASE_MARGIN_MS`    | `5000`                                           | Sicherheitsabstand vor Lease-Ablauf in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                    |
-| `PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS` | `5000`                                           | Erneuerungsintervall des Worker-Heartbeats in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)             |
+| Variable                              | Standard                                         | Beschreibung                                                                                                                                             |
+| ------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DOWNLOAD_FOLDER_PATH`                | `<cwd>/downloads` (`/downloads` in Compose)      | Dreistufige Auflösung: DB `download.path` → Env `DOWNLOAD_FOLDER_PATH` → `<cwd>/downloads` (`/app/downloads` im Image)                                   |
+| `DOWNLOAD_TEMP_PATH`                  | `<DOWNLOAD_FOLDER_PATH>/incomplete`              | Temporäres Staging-Verzeichnis für laufende Transfers                                                                                                    |
+| `DOWNLOAD_FOLDER_PATH_MAPPING`        | ungesetzt                                        | Optionaler Pfad-Präfix, den SABnzbd-History als `storage` an Sonarr/Radarr meldet                                                                        |
+| `PINGUFUNK_FFMPEG_PATH`               | `./ffmpeg/ffmpeg` (`/usr/bin/ffmpeg` im Image)   | Expliziter Pfad zur FFmpeg-Binary (kein automatischer `$PATH`-Scan)                                                                                      |
+| `PINGUFUNK_FFPROBE_PATH`              | `./ffmpeg/ffprobe` (`/usr/bin/ffprobe` im Image) | Expliziter Pfad zur FFprobe-Binary                                                                                                                       |
+| `PINGUFUNK_YTDLP_PATH`                | `./ytdlp/yt-dlp` (`/app/ytdlp/yt-dlp` im Image)  | Optionaler serverseitiger Pfad zu einer eigenen `yt-dlp`-Binary (leer = Standardpfad / Bare-Metal-Auto-Install)                                          |
+| `PINGUFUNK_YOUTUBE_COOKIES_FILE`      | ungesetzt                                        | Optionaler Pfad (nur Dateipfad, kein `*_FILE_FILE`) zu einer regulären, nicht-symbolischen Netscape-`cookies.txt` für YouTube (`O_RDONLY \| O_NOFOLLOW`) |
+| `PINGUFUNK_WORKER_LEASE_TTL_MS`       | `30000`                                          | Gültigkeitsdauer des exklusiven DB-Worker-Leases in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                                         |
+| `PINGUFUNK_WORKER_LEASE_MARGIN_MS`    | `5000`                                           | Sicherheitsabstand vor Lease-Ablauf in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                                                      |
+| `PINGUFUNK_WORKER_LEASE_HEARTBEAT_MS` | `5000`                                           | Erneuerungsintervall des Worker-Heartbeats in Millisekunden (nur für Test-/Rehearsal-Overrides vorgesehen)                                               |
 
 > **Dreistufiger `DOWNLOAD_FOLDER_PATH`-Vertrag:** Sowohl `entrypoint.sh`
 > (`scripts/download-directories.mjs`) beim Containerstart als auch
@@ -71,7 +72,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 
 ---
 
-## 2. Alle 18 serverseitigen Secret-Paare (`SERVER_SECRET_ENVS`)
+## 2. Alle 19 serverseitigen Secret-Paare (`SERVER_SECRET_ENVS`)
 
 Jedes Secret unterstützt entweder die direkte Umgebungsvariable **oder** die
 zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
@@ -107,12 +108,13 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 | 16  | `PINGUFUNK_PROXY_ORF_URL`          | `PINGUFUNK_PROXY_ORF_URL_FILE`          | Pro-Sender-HTTP(S)-Proxy für ORF (AT; überschreibt globalen Fallback; ARD/ZDF/ARTE bleiben direkt)               |
 | 17  | `PINGUFUNK_PROXY_SRF_URL`          | `PINGUFUNK_PROXY_SRF_URL_FILE`          | Pro-Sender-HTTP(S)-Proxy für SRF/SRG-SSR (CH; überschreibt globalen Fallback)                                    |
 | 18  | `PINGUFUNK_PROXY_YOUTUBE_URL`      | `PINGUFUNK_PROXY_YOUTUBE_URL_FILE`      | Pro-Sender-HTTP(S)-Proxy für YouTube-Metadaten & `googlevideo.com`-Downloads (überschreibt globalen Fallback)    |
+| 19  | `PINGUFUNK_YOUTUBE_PO_TOKEN`       | `PINGUFUNK_YOUTUBE_PO_TOKEN_FILE`       | Optionales YouTube-Proof-of-Origin-Token (Opt-in; `<client>+<token>` oder bare Token für `web.gvs+<token>`)      |
 
 ---
 
-## 3. Alle 55 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 58 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 55 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 58 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
@@ -145,14 +147,17 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `download.schedule.endTime`             | `HH:MM` (`00:00`–`23:59`)                      | `23:00`      | Ende des Zeitfensters                                                                                                    |
 | `download.schedule.speedLimitKbps`      | Ganzzahl `0..1000000` KB/s                     | `0`          | Bandbreitenlimit innerhalb des Zeitfensters (`0` = unbegrenzt)                                                           |
 
-### Quellen & Provider (4 Keys)
+### Quellen & Provider (7 Keys)
 
-| Setting-Key                      | Typ / Bereich | Default | Beschreibung                                                                                                         |
-| -------------------------------- | ------------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
-| `provider.mediathekview.enabled` | Boolean       | `true`  | Lokalen Mediathek-Katalog (ARD/ZDF/ARTE/3sat/KiKA/Phoenix usw.) aktivieren                                           |
-| `provider.orf.enabled`           | Boolean       | `false` | Natives ORF-ON-Sendermodul aktivieren (in DE oft geoblockt; Proxy beachten)                                          |
-| `provider.srf.enabled`           | Boolean       | `true`  | SRF-Sendermodul aktivieren (öffentliches `il.srgssr.ch`-Enrichment ohne Secrets; Live-Suche erfordert SRG-SSR-OAuth) |
-| `provider.youtube.enabled`       | Boolean       | `false` | Kuratiertes YouTube-Quellenregister aktivieren                                                                       |
+| Setting-Key                      | Typ / Bereich                   | Default | Beschreibung                                                                                                                  |
+| -------------------------------- | ------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `provider.mediathekview.enabled` | Boolean                         | `true`  | Lokalen Mediathek-Katalog (ARD/ZDF/ARTE/3sat/KiKA/Phoenix usw.) aktivieren                                                    |
+| `provider.orf.enabled`           | Boolean                         | `false` | Natives ORF-ON-Sendermodul aktivieren (in DE oft geoblockt; Proxy beachten)                                                   |
+| `provider.srf.enabled`           | Boolean                         | `true`  | SRF-Sendermodul aktivieren (öffentliches `il.srgssr.ch`-Enrichment ohne Secrets; Live-Suche erfordert SRG-SSR-OAuth)          |
+| `provider.youtube.enabled`       | Boolean                         | `false` | Kuratiertes YouTube-Quellenregister aktivieren                                                                                |
+| `youtube.allowAgeRestricted`     | Boolean                         | `false` | Opt-in: altersbeschränkte YouTube-Videos (`age_limit > 0`) zulassen (erfordert i. d. R. `PINGUFUNK_YOUTUBE_COOKIES_FILE`)     |
+| `youtube.sponsorblock.mode`      | `off` \| `chapters` \| `remove` | `off`   | Opt-in-SponsorBlock bei YouTube-Downloads: `off` (0 Anfragen), `chapters` (MKV-Kapitel) oder `remove` (verlustfreier Schnitt) |
+| `youtube.maxEntriesPerSource`    | Ganzzahl `100..5000`            | `1000`  | Maximale Anzahl gescannter Playlist-Einträge pro YouTube-Quelle (>10 private Videos werden isoliert übersprungen)             |
 
 ### Matching & Sprachpolitik (7 Keys)
 

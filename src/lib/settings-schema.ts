@@ -96,6 +96,13 @@ export const SETTING_DEFINITIONS = {
   // SRF still requires its configured provider credentials.
   "provider.srf.enabled": bool(true, METADATA_AND_SEARCH),
   "provider.youtube.enabled": bool(false, METADATA_AND_SEARCH),
+  "youtube.allowAgeRestricted": bool(false, METADATA_AND_SEARCH),
+  "youtube.sponsorblock.mode": {
+    kind: "enum",
+    defaultValue: "off",
+    choices: ["off", "chapters", "remove"],
+  },
+  "youtube.maxEntriesPerSource": integer(1000, 100, 5000, undefined),
   "matching.strategy": {
     kind: "enum",
     defaultValue: "fuzzy",

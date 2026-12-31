@@ -40,7 +40,8 @@ vi.mock("@/transports/ffmpeg", () => ({
   getFfmpegPath: () => "/fixture/ffmpeg",
   mergeVideoAudio,
 }));
-vi.mock("fs/promises", () => ({
+vi.mock("fs/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("fs/promises")>()),
   access,
   mkdir,
   unlink,
@@ -1104,4 +1105,105 @@ it("runs exactly 1 yt-dlp transfer without FFmpeg merge for verified muxed HLS s
 
   expect((await demuxedDone).success).toBe(true);
   expect(events).toEqual(["converting", "merge"]);
+});
+
+it("fails closed on symlinked PINGUFUNK_YOUTUBE_COOKIES_FILE, injects valid cookies/PO-token/pacing, and retries HTTP 429 with backoff (R5.2)", async () => {
+  const realFs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const os = await import("node:os");
+  const pathMod = await import("node:path");
+  const { buildYoutubeExtractorArgs, resolveYoutubeCookiesFile, YoutubeCookiesConfigurationError } =
+    await import("./youtube-auth");
+  const { readYoutubeMetadata } = await import("@/sources/youtube/metadata");
+  const { youtubeInput } = await import("./youtube-catalogue");
+
+  const tempDir = await realFs.mkdtemp(pathMod.join(os.tmpdir(), "pf-yt-cookies-"));
+  try {
+    const validCookiePath = pathMod.join(tempDir, "cookies.txt");
+    const emptyCookiePath = pathMod.join(tempDir, "empty.txt");
+    const symlinkCookiePath = pathMod.join(tempDir, "symlink.txt");
+    await realFs.writeFile(
+      validCookiePath,
+      "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsynth\n"
+    );
+    await realFs.writeFile(emptyCookiePath, "");
+    await realFs.symlink(validCookiePath, symlinkCookiePath);
+
+    // Symlink fails closed BEFORE spawning yt-dlp.
+    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", symlinkCookiePath);
+    await expect(resolveYoutubeCookiesFile()).rejects.toBeInstanceOf(
+      YoutubeCookiesConfigurationError
+    );
+    await expect(
+      readYoutubeMetadata(youtubeInput("abcdefghijk"), 0, new AbortController().signal, false, true)
+    ).rejects.toBeInstanceOf(YoutubeCookiesConfigurationError);
+    expect(spawn).not.toHaveBeenCalled();
+
+    // Empty file and directory also fail closed.
+    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", emptyCookiePath);
+    await expect(resolveYoutubeCookiesFile()).rejects.toBeInstanceOf(
+      YoutubeCookiesConfigurationError
+    );
+    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", tempDir);
+    await expect(resolveYoutubeCookiesFile()).rejects.toBeInstanceOf(
+      YoutubeCookiesConfigurationError
+    );
+
+    // Regular non-symlink cookies file + PO-token + 429 backoff retry -> succeeds on attempt 2.
+    vi.stubEnv("PINGUFUNK_YOUTUBE_COOKIES_FILE", validCookiePath);
+    vi.stubEnv("PINGUFUNK_YOUTUBE_PO_TOKEN", "synthetic-po-token-123");
+    expect(buildYoutubeExtractorArgs("synthetic-po-token-123")).toBe(
+      "youtube:lang=de;po_token=web.gvs+synthetic-po-token-123"
+    );
+
+    const delays: number[] = [];
+    const child1 = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      kill: vi.fn(),
+    });
+    const child2 = Object.assign(new EventEmitter(), {
+      stdout: new EventEmitter(),
+      stderr: new EventEmitter(),
+      kill: vi.fn(),
+    });
+    spawn.mockReturnValueOnce(child1).mockReturnValueOnce(child2);
+
+    const pending = readYoutubeMetadata(
+      youtubeInput("abcdefghijk"),
+      0,
+      new AbortController().signal,
+      false,
+      true,
+      {
+        backoffBaseMs: 250,
+        sleep: async (ms) => {
+          delays.push(ms);
+        },
+      }
+    );
+
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    const [, firstArgs] = spawn.mock.calls[0] as [string, string[]];
+    expect(firstArgs[firstArgs.indexOf("--cookies") + 1]).toBe(validCookiePath);
+    expect(firstArgs[firstArgs.indexOf("--extractor-args") + 1]).toBe(
+      "youtube:lang=de;po_token=web.gvs+synthetic-po-token-123"
+    );
+    expect(firstArgs[firstArgs.indexOf("--sleep-requests") + 1]).toBe("0.75");
+
+    child1.stderr.emit(
+      "data",
+      Buffer.from("ERROR: unable to download video data: HTTP Error 429: Too Many Requests\n")
+    );
+    child1.emit("close", 1);
+
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+    child2.stdout.emit("data", Buffer.from(JSON.stringify({ id: "abcdefghijk", ok: true })));
+    child2.emit("close", 0);
+
+    expect(await pending).toEqual({ id: "abcdefghijk", ok: true });
+    expect(delays).toEqual([250]);
+  } finally {
+    vi.unstubAllEnvs();
+    await realFs.rm(tempDir, { recursive: true, force: true });
+  }
 });
