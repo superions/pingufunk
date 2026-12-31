@@ -36,6 +36,7 @@ Forward-Auth und HTTP-Security-Headern.
 | `/api/newznab`, `/api/newznab/api`, `/api/newznab/fake_nzb_download` | Optional `PINGUFUNK_API_KEY_FILE` (`apikey` / `X-Api-Key`) | **Bypass** (damit Prowlarr/Sonarr/Radarr zugreifen können)   |
 | `/api`, `/api/download` (SABnzbd-kompatibel)                         | Optional `PINGUFUNK_API_KEY_FILE`                          | **Bypass** (damit Sonarr/Radarr einreihen & abfragen können) |
 | `/api/health` (`?mode=live` / `?mode=ready`)                         | Öffentlich (Health-Probes)                                 | **Bypass** (für Monitoring/Orchestrator)                     |
+| `/api/metrics` (Prometheus-Textformat)                               | Dual-Auth (`PINGUFUNK_API_KEY` oder UI-Session / offen)    | **Bypass optional** (für Prometheus-Scraper mit `X-Api-Key`) |
 
 > **Wichtige Sicherheitsregel:** Wenn Pingufunk außerhalb eines vertrauenswürdigen
 > LANs ohne Forward-Auth erreichbar ist, müssen **beide** Secrets gesetzt sein:

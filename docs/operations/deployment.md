@@ -245,7 +245,7 @@ Verbindungen her:
 
 ## Weiterführende Betriebsdokumentation
 
-- [Konfigurationsreferenz](configuration.md) — Alle Umgebungsvariablen, 13 Secret-Paare und 43 Settings
+- [Konfigurationsreferenz](configuration.md) — Alle Umgebungsvariablen, 19 Secret-Paare und 63 Settings
 - [Reverse Proxy & SSE](reverse-proxy.md) — Traefik, Caddy, Nginx und HTTP-Security-Header
 - [Datenbankbetrieb & Cutover](database.md) — SQLite, PostgreSQL 18, Backup und Migration
 - [Monitoring & Fehlerbehebung](troubleshooting.md) — Healthchecks, Logs und 9 Playbooks

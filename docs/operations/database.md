@@ -76,8 +76,9 @@ Anwendungs-Schreibzugriffs.
 
 ### Rekonstruierbare Caches & Snapshots (bauen sich selbstständig neu auf)
 
-- `TmdbMovie`, `ArrSeries`, `ArrEpisode`, `ArrMovie`, `SourceEnrichment`
-  (natürliche Primärschlüssel, keine Autoincrement-Sequenzen).
+- `TmdbMovie`, `ArrSeries`, `ArrEpisode`, `ArrMovie`, `SourceEnrichment`,
+  `ActivityEvent` (persistentes redaktiertes Audit-Log mit Retention-Cap bis
+  3.000 Zeilen; natürliche/CUID-Primärschlüssel, keine Autoincrement-Sequenzen).
 - **Lokaler Mediathek-Katalog (paritätisch auf beiden Backends):**
   - **SQLite:** Separate Datei `catalogue.sqlite` neben der Haupt-DB
     (`node:sqlite` + WAL + `FTS5` + B-Tree-Indizes auf
@@ -263,7 +264,7 @@ node scripts/postgresql-snapshot.mjs \
     und benutzerdefinierten Rulesets, die nicht im Backup enthalten sind
     (`internal.*`-Laufzeitdaten und Server-Secrets bleiben immer unberührt;
     `?dryRun=1&mode=replace` weist alle Löschungen vorab aus).
-- **Secrets getrennt sichern:** Die bis zu 13 Secret-Dateien (`*_FILE`) gehören
+- **Secrets getrennt sichern:** Die bis zu 19 Secret-Dateien (`*_FILE`) gehören
   ausschließlich in das verschlüsselte Offline-/Host-Backup, niemals in die
   Datenbank oder das JSON-Config-Backup.
 

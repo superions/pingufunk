@@ -112,9 +112,9 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 58 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 63 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 58 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 63 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 

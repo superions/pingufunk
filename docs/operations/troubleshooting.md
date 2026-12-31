@@ -43,9 +43,15 @@ Fehler-Playbooks für häufige Störungen zusammen.
   Standard; `LOG_LEVEL=debug` aktiviert zusätzliche Diagnosemeldungen wie
   gecachte Quellen-Fehlschläge).
 - Optionale Webhooks (`PINGUFUNK_WEBHOOK_URL_FILE`, 6 Formate: `generic`,
-  `ntfy`, `gotify`, `discord`, `telegram`, `pushover`) alarmieren bei
-  dauerhaft fehlgeschlagenen Downloads, wiederholten Sync-Fehlern (≥ 3×) und
-  bald ablaufenden überwachten Titeln.
+  `ntfy`, `gotify`, `discord`, `telegram`, `pushover`) nutzen begrenzte
+  non-blocking Retries (`2 s`, `8 s`, `20 s`) bei transienten Zustellfehlern
+  und unterstützen 7 Opt-in-Ereignisse mit DB-Deduplizierung: abgeschlossene
+  Downloads (`notifications.onDownloadCompleted`), dauerhaft fehlgeschlagene
+  Downloads (`notifications.onDownloadFailed`), bald ablaufende überwachte
+  Titel (`notifications.onExpiringSoon`), wiederholte Sync-Fehler ≥ 3×
+  (`notifications.onSyncFailed`), Worker-/Enrichment-/YouTube-Störungen
+  (`notifications.onWorkerAlert`), geringen freien Speicherplatz
+  (`notifications.onDiskLow`) sowie Login-Lockouts (`notifications.onAuthLockout`).
 
 ---
 
@@ -178,6 +184,6 @@ Fehler-Playbooks für häufige Störungen zusammen.
   - `DATABASE_URL_FILE` ist ein Symlink, leer, relativ oder unlesbar.
   - `DATABASE_PROVIDER` widerspricht dem URL-Protokoll.
   - Ungültige PG-Query-Parameter (z. B. `pgbouncer=true`,
-    `sslmode=verify-full`, `connection_limit > 20`).
+    ungültiges `sslmode` bzw. `sslmode=prefer` beim Cutover, `connection_limit > 20`).
 - **Behebung:** Konfiguration gemäß [database.md](database.md) korrigieren und
   Container neu starten.

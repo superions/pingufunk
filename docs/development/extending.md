@@ -14,9 +14,10 @@ Registry gespeist.
 
 1. **Modul-ID registrieren:** Neue ID zu `SOURCE_MODULE_IDS` und
    `SOURCE_MODULE_DISPLAY_NAMES` in `src/sources/types.ts` ergänzen (strikt
-   client-sicher, keine Node-Imports) sowie den privaten Modulordner in
-   `PRIVATE_SOURCE_MODULE_RE` (`scripts/tooling/verify-architecture-boundaries.mjs`)
-   kapseln.
+   client-sicher, keine Node-Imports). Jeder neue Unterordner unter
+   `src/sources/*/` wird von `scripts/tooling/verify-architecture-boundaries.mjs`
+   (`buildPrivateSourceModuleRegex`) automatisch dynamisch gegen Direktimporte
+   außerhalb von `src/sources/**` gekapselt.
 2. **Modulordner anlegen:** `src/sources/<id>/index.ts` implementiert
    `SourceModule` (`src/sources/types.ts`):
    - Pflichtfelder: `id`, `displayName`, `name`, `description`,

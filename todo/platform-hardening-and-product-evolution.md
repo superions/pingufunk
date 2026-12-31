@@ -1,12 +1,9 @@
 # Pingufunk: Voll-Review-Härtung, Architektur-Feinschliff, Produkt- & UX-Ausbau (Phasen-TODOs)
 
-> **Status: AKTIV** (erstellt 2026-12-30 auf Basis eines vollständigen
-> 5-Domänen-Voll-Reviews der Codebasis `v1.3.0`, Commit `efe7a53`, zyklisch
-> gegen Import-DAG, Bundle-Grenzen, Datenbank-/Migrationsverträge, UI-Tokens
-> und Test-Matrix geprüft).
-> Alle acht historischen Vorgängerverträge unter `todo/` wurden in Commit
-> `efe7a53` als abgeschlossen entfernt und in der Git-Historie archiviert;
-> dieses Dokument ist der alleinige aktive Phasenvertrag unter `todo/`.
+> **Status: ABGESCHLOSSEN** (erstellt 2026-12-30 auf Basis eines vollständigen
+> 5-Domänen-Voll-Reviews der Codebasis `v1.3.0`, Commit `efe7a53`; vollständig
+> umgesetzt, verifiziert und abgeschlossen am 2026-12-31 über alle 43 Pakete
+> `R1.1`–`R9.1` und alle 7 Entscheidungsgates `G1`–`G7`).
 
 Dieses Dokument überführt sämtliche belegten Befunde aus dem vollständigen
 Code-, Sicherheits-, Datenbank-, Protokoll-, Medien-, Sender-, UI/UX- und
@@ -1029,7 +1026,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
 
 ### Phase R9 — Dokumentations-Synchronisation, Gesamtabnahme & Vertragsabschluss
 
-- [ ] **R9.1 — Vollständige Doku-Synchronisation, Drift-Bereinigung, Abschluss-Gates & Vertrags-Closeout**
+- [x] **R9.1 — Vollständige Doku-Synchronisation, Drift-Bereinigung, Abschluss-Gates & Vertrags-Closeout**
   - **Abhängigkeit:** alle umgesetzten Pakete `R1.1`–`R8.3`.
   - **Zielowner & Dateien/Symbole:**
     - `docs/README.md` (inkl. Korrektur der veralteten Zahl „45 DB-Settings“ auf den tatsächlichen Stand),

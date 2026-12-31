@@ -105,9 +105,10 @@ request determines scope; a plan or skill never supplies deployment permission.
   behavior into independently implemented fixes and sanitized regression cases.
 - Use Node.js 26 LTS (`.node-version`) and Yarn `4.19.0` (`yarn install --immutable`).
   Run `./scripts/pf check`, `./scripts/pf test --tier fast --tier contract --strict`,
-  `./scripts/pf test --suite quality.coverage --strict`, and `./scripts/pf build` as appropriate
-  (backed by `test-matrix/`, Vitest 5, Oxlint + `oxlint-tsgolint`, Prettier 3.10,
-  TypeScript 7, Next 16.5 with React Compiler, and Prisma 7 with driver adapters).
+  `./scripts/pf test --suite quality.coverage --strict`, `./scripts/pf test --suite ui.e2e --strict`,
+  and `./scripts/pf build` as appropriate
+  (backed by `test-matrix/`, Vitest 5, Playwright desktop E2E, Oxlint + `oxlint-tsgolint`,
+  Prettier 3.10, TypeScript 7, Next 16.5 with React Compiler, and Prisma 7 with driver adapters).
   Report existing failures separately from regressions caused by a change.
 - Frontend verification is desktop-only. No mobile/compact/device tests.
 - Tests must mock Sonarr, Radarr, metadata providers and download sources unless

@@ -8,15 +8,17 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
 
 ## Sicherheitsarchitektur im Überblick
 
-- **Serverseitige Geheimnisse & Fail-Closed:** Alle 18 Server-Secrets
+- **Serverseitige Geheimnisse & Fail-Closed:** Alle 19 Server-Secrets
   (`DATABASE_URL`, `PINGUFUNK_API_KEY`, `PINGUFUNK_UI_PASSWORD`,
   `PINGUFUNK_FORWARD_AUTH_SECRET`, `PINGUFUNK_TOKEN_SECRET`,
-  `PINGUFUNK_WEBHOOK_URL`, `PINGUFUNK_WEBHOOK_TOKEN`, Arr-/Metadaten-/SRF-Keys
-  sowie globaler und Pro-Sender-Streaming-Proxys
-  `PINGUFUNK_PROXY_{ORF,SRF,YOUTUBE}_URL`) liegen ausschließlich serverseitig
-  (bevorzugt über nicht-symbolische `*_FILE`-Secret-Dateien). Leere, unlesbare,
-  symbolisch verlinkte oder widersprüchliche Secret-Konfigurationen schlagen
-  fail-closed fehl.
+  `PINGUFUNK_WEBHOOK_URL`, `PINGUFUNK_WEBHOOK_TOKEN`, Arr-/Metadaten-/SRF-Keys,
+  globaler und Pro-Sender-Streaming-Proxys
+  `PINGUFUNK_PROXY_{ORF,SRF,YOUTUBE}_URL` sowie optionales
+  `PINGUFUNK_YOUTUBE_PO_TOKEN`) liegen ausschließlich serverseitig (bevorzugt
+  über nicht-symbolische `*_FILE`-Secret-Dateien; ebenso die pfadbasierte
+  Opt-in-Cookie-Datei `PINGUFUNK_YOUTUBE_COOKIES_FILE` mit `O_NOFOLLOW`). Leere,
+  unlesbare, symbolisch verlinkte oder widersprüchliche Secret-Konfigurationen
+  schlagen fail-closed fehl.
 - **Automatische Redaktion:** `src/lib/logger.ts` und alle API-Fehlerpfade
   redaktieren bekannte Secrets (inkl. Legacy-DB-Credentials, Proxy-Zugangsdaten
   samt Basic-Auth-Header sowie URL- und Base64-kodierter Varianten),
@@ -55,6 +57,13 @@ zugehörigen `sha-<commit>`-Tags) bereitgestellt.
   strikte IP-/DNS-/Origin-Prüfungen und laden keine unverifizierten Binaries
   nach. LAN-fähige Arr-Verbindungstests blockieren
   Link-Local-Cloud-Metadata-Adressen (`169.254.0.0/16`, `fe80::/10`).
+- **Container- & Supply-Chain-Härtung:** Das Produktions-Image (`runner`) baut
+  auf gepinnten Multi-Arch-OCI-Index-Digests auf, verzichtet auf `npm`, `yarn`,
+  `corepack`, `shadow`, `tar` sowie setuid/setgid-Binaries, unterstützt
+  `read_only: true` + `tmpfs: [/tmp:exec]` (numerisches `su-exec "$PUID:$PGID"`
+  oder direkter Non-Root-`--user`-Start) und durchläuft gemeinsam mit dem
+  One-Shot-Image `ghcr.io/superions/pingufunk-migrator` automatisierte
+  Trivy-CVE-Scans und CycloneDX-/SPDX-SBOM-Prüfungen vor jedem GHCR-Publish.
 - **Dependency-Audit:** `./scripts/pf audit` prüft alle direkten und transitiven
   Laufzeit- und Entwicklungsabhängigkeiten ab Schweregrad `low` als reguläres
   CI-Gate.
