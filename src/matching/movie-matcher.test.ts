@@ -706,4 +706,73 @@ describe("sequel-conflict and plausible movie matching hardening", () => {
     const [partial] = await matchMovieItems([fullLengthPartial], menInBlack1997, 300);
     expect(partial).toMatchObject({ titleMatch: "partial", identityVerified: false });
   });
+
+  it("uses item.productionYear / description year, folds German umlauts/ß, strips accessibility suffixes, and marks conflictReason", async () => {
+    const grosseFreiheit: TmdbMovieData = {
+      tmdbId: 777101,
+      imdbId: "tt14775784",
+      title: "Große Freiheit",
+      germanTitle: "Große Freiheit",
+      runtime: 116,
+      productionYear: 2021,
+      releaseDate: "2021-11-18",
+    };
+
+    const umlautAndSuffix = {
+      ...makeItem(116 * 60, "grosse-freiheit-2021"),
+      title: "Grosse Freiheit (klare Sprache) (AD)",
+      description: "Spielfilm Österreich/Deutschland 2021 +++ Festivalgewinner",
+    };
+    const remakeViaDescription = {
+      ...makeItem(116 * 60, "grosse-freiheit-1944"),
+      title: "Große Freiheit (Gebärdensprache)",
+      description: "Spielfilm Deutschland 1944 +++ Historischer Klassiker",
+    };
+    const remakeViaField = {
+      ...makeItem(116 * 60, "grosse-freiheit-field"),
+      title: "Große Freiheit (DGS)",
+      productionYear: 1990,
+    };
+
+    const matches = await matchMovieItems(
+      [umlautAndSuffix, remakeViaDescription, remakeViaField],
+      grosseFreiheit,
+      300
+    );
+    const verified = matches.find((m) => m.item.url_video.endsWith("/grosse-freiheit-2021.mp4"));
+    const blockedDesc = matches.find((m) => m.item.url_video.endsWith("/grosse-freiheit-1944.mp4"));
+    const blockedField = matches.find((m) =>
+      m.item.url_video.endsWith("/grosse-freiheit-field.mp4")
+    );
+    expect(verified).toMatchObject({ identityVerified: true, titleMatch: "exact" });
+    expect(verified?.conflictReason).toBeUndefined();
+    expect(blockedDesc).toMatchObject({
+      identityVerified: false,
+      conflictReason: "year_conflict",
+    });
+    expect(blockedField).toMatchObject({
+      identityVerified: false,
+      conflictReason: "year_conflict",
+    });
+
+    // explainMovie uses the exact same resolved production year (description & field)
+    const [expOk, expBlocked] = await explainMovie(
+      [{ ...umlautAndSuffix, title: "Grosse Freiheit" }, remakeViaDescription],
+      grosseFreiheit,
+      { minDurationSeconds: 300 }
+    );
+    expect(expOk.verdict).toBe("matched");
+    expect(expBlocked.verdict).toBe("rejected");
+    expect(expBlocked.rejectionStage).toBe("matching");
+    expect(expBlocked.rejectionReason).toContain("Erscheinungsjahr weicht ab");
+
+    // Unknown movie runtime leaves conflictReason undefined (unverified neutral candidate, not conflict)
+    const [unknownRuntime] = await matchMovieItems(
+      [makeItem(2700, "no-rt")],
+      { ...movie, runtime: null },
+      300
+    );
+    expect(unknownRuntime.identityVerified).toBe(false);
+    expect(unknownRuntime.conflictReason).toBeUndefined();
+  });
 });

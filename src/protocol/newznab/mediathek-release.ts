@@ -49,15 +49,25 @@ export interface RecentMovieMatch {
   movie: TmdbMovieData;
 }
 
-/** Exact matched owners survive source enrichment; conflicts serialize as neutral candidates. */
+/** Exact matched owners survive source enrichment; conflicts are dropped before enrichment. */
 export async function assembleRecentMovieReleases(
   matches: RecentMovieMatch[],
   budget: HttpRequestBudget,
   quality: QualityPreference
 ): Promise<NewznabItem[]> {
-  const owners = new Map<ApiResultItem, RecentMovieMatch[]>();
+  const rawOwners = new Map<ApiResultItem, RecentMovieMatch[]>();
   for (const entry of matches)
-    owners.set(entry.match.item, [...(owners.get(entry.match.item) ?? []), entry]);
+    rawOwners.set(entry.match.item, [...(rawOwners.get(entry.match.item) ?? []), entry]);
+  // Drop items whose monitored movie candidates all have proven year/runtime conflicts before
+  // spending HTTP enrichment budget or letting conflicted items compete in selectLanguageVariants.
+  const owners = new Map<ApiResultItem, RecentMovieMatch[]>();
+  for (const [item, entries] of rawOwners) {
+    if (entries.every(({ match }) => !match.identityVerified && Boolean(match.conflictReason))) {
+      continue;
+    }
+    owners.set(item, entries);
+  }
+  if (owners.size === 0) return [];
   const editions = await enrichSourceAudio([...owners.keys()], budget);
   const editionOwners = new Map<ApiResultItem, RecentMovieMatch[]>();
   for (const [source, renditions] of editions)
@@ -89,13 +99,17 @@ export async function assembleMovieReleases(
   budget: HttpRequestBudget,
   quality: QualityPreference
 ): Promise<NewznabItem[]> {
+  // Drop confirmed year/runtime conflicts before source enrichment and language-variant selection
+  // so a conflicted clip can never consume budget or evict a valid edition sharing url_website.
+  const eligibleMatches = matchResults.filter((match) => !match.conflictReason);
+  if (eligibleMatches.length === 0) return [];
   // Generate RSS items using the same rendition setting used for matching.
   const editions = await enrichSourceAudio(
-    matchResults.map((match) => match.item),
+    eligibleMatches.map((match) => match.item),
     budget
   );
-  const matchesByItem = new Map<ApiResultItem, (typeof matchResults)[number]>();
-  for (const match of matchResults)
+  const matchesByItem = new Map<ApiResultItem, (typeof eligibleMatches)[number]>();
+  for (const match of eligibleMatches)
     for (const item of editions.get(match.item)!) matchesByItem.set(item, { ...match, item });
   const selected = selectLanguageVariants(
     [...matchesByItem.keys()],

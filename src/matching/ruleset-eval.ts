@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { sourceEpoch } from "@/lib/content-dates";
-import { parseGermanDate } from "@/lib/german-date";
+import { formatBerlinCalendarDate, parseGermanDate } from "@/lib/german-date";
 import { MAX_REGEX_LENGTH, validateSafeRegex } from "@/lib/safe-regex";
 import type { ApiResultItem, Filter, MatchType, TitleRegexRule, TitleRegexRuleType } from "@/types";
 
@@ -40,56 +40,89 @@ const safeRegexString = z.string().superRefine((value, ctx) => {
   }
 });
 
-export const rulesetFilterSchema = z
-  .object({
-    attribute: z.enum(RULESET_FIELDS),
-    type: z.enum(RULESET_MATCH_TYPES),
-    value: z.union([z.string().max(MAX_REGEX_LENGTH), z.number().finite()]),
-  })
-  .strict()
-  .superRefine((filter, ctx) => {
-    if (filter.type === "Regex") {
-      const check = validateSafeRegex(String(filter.value));
-      if (!check.ok) {
-        ctx.addIssue({ code: "custom", path: ["value"], message: check.error });
-      }
-    }
-    if (filter.type === "GreaterThan" || filter.type === "LessThan") {
-      const parsed = Number(filter.value);
-      if (!Number.isFinite(parsed)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["value"],
-          message: "Numerischer Filterwert erwartet.",
-        });
-      }
-    }
-  });
+function normalizeLegacyFilterInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const record = raw as Record<string, unknown>;
+  // Bundled RundfunkArr rulesets use "LowerThan" (e.g. Doctor Who); normalize canonically.
+  if (record.type === "LowerThan") {
+    return { ...record, type: "LessThan" };
+  }
+  return raw;
+}
 
-const rulesetTitleRegexRuleSchema = z
-  .discriminatedUnion("type", [
-    z
-      .object({
-        type: z.literal("static"),
-        value: z.string().max(256),
-      })
-      .strict(),
-    z
-      .object({
-        type: z.literal("regex"),
-        field: z.enum(RULESET_FIELDS),
-        pattern: z.string().min(1).max(MAX_REGEX_LENGTH),
-      })
-      .strict(),
-  ])
-  .superRefine((rule, ctx) => {
-    if (rule.type === "regex") {
-      const check = validateSafeRegex(rule.pattern);
-      if (!check.ok) {
-        ctx.addIssue({ code: "custom", path: ["pattern"], message: check.error });
+function normalizeLegacyTitleRuleInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const record = raw as Record<string, unknown>;
+  // Strip unused legacy sibling keys from RundfunkArr rulesets while keeping unknown keys rejected.
+  if (record.type === "regex" && typeof record.value === "string") {
+    const { value: _unused, ...rest } = record;
+    return rest;
+  }
+  if (record.type === "static") {
+    const rest: Record<string, unknown> = { ...record };
+    if (typeof rest.field === "string") delete rest.field;
+    if (typeof rest.pattern === "string") delete rest.pattern;
+    return rest;
+  }
+  return raw;
+}
+
+export const rulesetFilterSchema = z.preprocess(
+  normalizeLegacyFilterInput,
+  z
+    .object({
+      attribute: z.enum(RULESET_FIELDS),
+      type: z.enum(RULESET_MATCH_TYPES),
+      value: z.union([z.string().max(MAX_REGEX_LENGTH), z.number().finite()]),
+    })
+    .strict()
+    .superRefine((filter, ctx) => {
+      if (filter.type === "Regex") {
+        const check = validateSafeRegex(String(filter.value));
+        if (!check.ok) {
+          ctx.addIssue({ code: "custom", path: ["value"], message: check.error });
+        }
       }
-    }
-  });
+      if (filter.type === "GreaterThan" || filter.type === "LessThan") {
+        const parsed = Number(filter.value);
+        if (!Number.isFinite(parsed)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["value"],
+            message: "Numerischer Filterwert erwartet.",
+          });
+        }
+      }
+    })
+);
+
+const rulesetTitleRegexRuleSchema = z.preprocess(
+  normalizeLegacyTitleRuleInput,
+  z
+    .discriminatedUnion("type", [
+      z
+        .object({
+          type: z.literal("static"),
+          value: z.string().max(256),
+        })
+        .strict(),
+      z
+        .object({
+          type: z.literal("regex"),
+          field: z.enum(RULESET_FIELDS),
+          pattern: z.string().min(1).max(MAX_REGEX_LENGTH),
+        })
+        .strict(),
+    ])
+    .superRefine((rule, ctx) => {
+      if (rule.type === "regex") {
+        const check = validateSafeRegex(rule.pattern);
+        if (!check.ok) {
+          ctx.addIssue({ code: "custom", path: ["pattern"], message: check.error });
+        }
+      }
+    })
+);
 
 function parseJsonArrayInput(raw: unknown): unknown {
   if (Array.isArray(raw)) return raw;
@@ -157,7 +190,11 @@ function getFieldValue(item: ApiResultItem, fieldName: string): string {
     case "description":
       return item.description;
     case "timestamp":
-      return item.filmlisteTimestamp.toString();
+      return (
+        sourceEpoch(item.contentDates?.broadcastAt) ??
+        sourceEpoch(item.filmlisteTimestamp) ??
+        item.filmlisteTimestamp
+      ).toString();
     case "duration":
       return item.duration.toString();
     case "size":
@@ -178,7 +215,10 @@ function getFieldValue(item: ApiResultItem, fieldName: string): string {
 export function filterMatches(item: ApiResultItem, filter: Filter): boolean {
   const attributeValue = getFieldValue(item, filter.attribute);
   const filterValue = String(filter.value);
-  switch (filter.type) {
+  const normalizedType = (filter.type as string) === "LowerThan" ? "LessThan" : filter.type;
+  // Duration filters specify minutes while ApiResultItem.duration is seconds; all other numeric fields compare raw units.
+  const numericMultiplier = filter.attribute === "duration" ? 60 : 1;
+  switch (normalizedType) {
     case "ExactMatch" as MatchType:
       return attributeValue.toLowerCase() === filterValue.toLowerCase();
     case "Contains" as MatchType:
@@ -194,12 +234,20 @@ export function filterMatches(item: ApiResultItem, filter: Filter): boolean {
     case "GreaterThan" as MatchType: {
       const attrNum = parseFloat(attributeValue);
       const filterNum = parseFloat(filterValue);
-      return !Number.isNaN(attrNum) && !Number.isNaN(filterNum) && attrNum > filterNum * 60;
+      return (
+        !Number.isNaN(attrNum) &&
+        !Number.isNaN(filterNum) &&
+        attrNum > filterNum * numericMultiplier
+      );
     }
     case "LessThan" as MatchType: {
       const attrNum = parseFloat(attributeValue);
       const filterNum = parseFloat(filterValue);
-      return !Number.isNaN(attrNum) && !Number.isNaN(filterNum) && attrNum < filterNum * 60;
+      return (
+        !Number.isNaN(attrNum) &&
+        !Number.isNaN(filterNum) &&
+        attrNum < filterNum * numericMultiplier
+      );
     }
     default:
       return false;
@@ -208,6 +256,11 @@ export function filterMatches(item: ApiResultItem, filter: Filter): boolean {
 
 export function extractValueUsingRegex(item: ApiResultItem, pattern: string | null): string | null {
   if (!pattern || !validateSafeRegex(pattern).ok) return null;
+  // Support bundled RundfunkArr static coordinate literals (e.g. "S01", "S2024", "E02") when no capture group exists.
+  const staticCoordinate = /^[SE](\d{1,4})$/.exec(pattern.trim());
+  if (staticCoordinate) {
+    return staticCoordinate[1];
+  }
   const fieldValue = getFieldValue(item, "title");
   if (!fieldValue) return null;
   try {
@@ -332,13 +385,14 @@ export function evaluateRulesetDraftAgainstItem(
           rejectionReason: null,
         };
       }
-      const epoch = sourceEpoch(item.filmlisteTimestamp);
+      const epoch =
+        sourceEpoch(item.contentDates?.broadcastAt) ?? sourceEpoch(item.filmlisteTimestamp);
       if (epoch !== undefined) {
         return {
           ...base,
           matched: true,
           extractedTitle: extracted,
-          extractedAirDate: new Date(epoch * 1000).toISOString().slice(0, 10),
+          extractedAirDate: formatBerlinCalendarDate(new Date(epoch * 1000)),
           rejectionReason: null,
         };
       }

@@ -4,7 +4,11 @@ import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
-import { normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
+import {
+  normalizeMovieTitle,
+  resolveMovieTitleMatch,
+  resolveSourceMovieYear,
+} from "./title-normalize";
 
 export interface MovieMatchResult {
   item: ApiResultItem;
@@ -13,6 +17,8 @@ export interface MovieMatchResult {
   durationDiff: number;
   /** Only this flag permits canonical naming/IDs, not the retrieval score. */
   identityVerified?: boolean;
+  /** Proven conflict preventing emission as a fallback release in explicit ID search or RSS. */
+  conflictReason?: "year_conflict" | "runtime_outside_tolerance";
 }
 
 export interface MovieMatchTolerances {
@@ -93,12 +99,13 @@ export async function matchMovieItems(
       recordDecision("identity", "alias_conflict", "conflicting");
       continue;
     }
+    const sourceYear = resolveSourceMovieYear(source.year, item);
     const duration = verifiedDurationCheck(item.duration, expected, minDurationSeconds, tolerance);
     const qualifiedShortFilm =
       exact &&
       year !== null &&
-      source.year !== null &&
-      Math.abs(source.year - year) <= yearTolerance &&
+      sourceYear !== null &&
+      Math.abs(sourceYear - year) <= yearTolerance &&
       duration.expectedVerified;
     if (item.duration < minDurationSeconds && !qualifiedShortFilm) {
       recordDecision("runtime", "minimum_duration", "conflicting");
@@ -110,20 +117,19 @@ export async function matchMovieItems(
       recordDecision("runtime", "runtime_outside_tolerance", "conflicting");
       continue;
     }
-    if (
-      !exact &&
-      source.year !== null &&
-      year !== null &&
-      Math.abs(source.year - year) > yearTolerance
-    ) {
+    const hasYearConflict =
+      sourceYear !== null && year !== null && Math.abs(sourceYear - year) > yearTolerance;
+    if (!exact && hasYearConflict) {
       recordDecision("identity", "year_conflict", "conflicting");
       continue;
     }
     const identityVerified =
-      exact &&
-      duration.expectedVerified &&
-      year !== null &&
-      (source.year === null || Math.abs(source.year - year) <= yearTolerance);
+      exact && duration.expectedVerified && year !== null && !hasYearConflict;
+    const conflictReason = hasYearConflict
+      ? ("year_conflict" as const)
+      : expected !== null && !duration.expectedVerified
+        ? ("runtime_outside_tolerance" as const)
+        : undefined;
     recordDecision(
       "runtime",
       expected === null
@@ -137,16 +143,12 @@ export async function matchMovieItems(
       "identity",
       identityVerified
         ? "identity_verified"
-        : source.year !== null && year !== null && Math.abs(source.year - year) > yearTolerance
+        : hasYearConflict
           ? "year_conflict"
           : !exact
             ? "alias_conflict"
             : "identity_missing",
-      identityVerified
-        ? "proven"
-        : source.year !== null && year !== null && Math.abs(source.year - year) > yearTolerance
-          ? "conflicting"
-          : "missing"
+      identityVerified ? "proven" : hasYearConflict ? "conflicting" : "missing"
     );
     results.push({
       item,
@@ -154,6 +156,7 @@ export async function matchMovieItems(
       titleMatch: exact ? "exact" : "partial",
       durationDiff: expected === null ? 0 : Math.abs(item.duration - expected) / 60,
       identityVerified,
+      ...(conflictReason ? { conflictReason } : {}),
     });
   }
   return results.sort((a, b) => b.score - a.score);

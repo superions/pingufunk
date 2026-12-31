@@ -1,7 +1,11 @@
 import { isRenditionAllowed } from "@/lib/stream-url";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { matchMovieItems } from "@/matching/movies";
-import { normalizeMovieTitle, resolveMovieTitleMatch } from "@/matching/title-normalize";
+import {
+  normalizeMovieTitle,
+  resolveMovieTitleMatch,
+  resolveSourceMovieYear,
+} from "@/matching/title-normalize";
 import type { InventoryMovieSnapshot } from "@/inventory/types";
 import type { ApiResultItem, TmdbMovieData } from "@/types";
 import type { SourceAvailabilityBadge } from "./availability-context";
@@ -147,10 +151,11 @@ export async function evaluateMovieAvailability(
     const titleMatch = resolveMovieTitleMatch(item.title, item.topic, normalizedNames);
     if (!titleMatch.exact) continue;
 
+    const sourceYear = resolveSourceMovieYear(titleMatch.source.year, item);
     if (
       movieYear !== null &&
-      titleMatch.source.year !== null &&
-      Math.abs(titleMatch.source.year - movieYear) > options.yearTolerance
+      sourceYear !== null &&
+      Math.abs(sourceYear - movieYear) > options.yearTolerance
     ) {
       blockReasons.push("year_conflict");
       continue;
@@ -163,8 +168,8 @@ export async function evaluateMovieAvailability(
     );
     const qualifiedShortFilm =
       movieYear !== null &&
-      titleMatch.source.year !== null &&
-      Math.abs(titleMatch.source.year - movieYear) <= options.yearTolerance &&
+      sourceYear !== null &&
+      Math.abs(sourceYear - movieYear) <= options.yearTolerance &&
       duration.expectedVerified;
     if (item.duration < options.minDurationSeconds && !qualifiedShortFilm) {
       blockReasons.push("runtime_mismatch");

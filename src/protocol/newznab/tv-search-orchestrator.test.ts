@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApiResultItem, TvdbData } from "@/types";
+import { MatchingStrategy, type ApiResultItem, type Ruleset, type TvdbData } from "@/types";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
   enrichTvMatches: vi.fn(),
   ensureRulesetsLoaded: vi.fn(),
   getAllTopics: vi.fn(() => [] as string[]),
-  getRulesetsForTopic: vi.fn(() => []),
-  getRulesetsForTopicAndTvdbId: vi.fn(() => []),
+  getRulesetsForTopic: vi.fn((): Ruleset[] => []),
+  getRulesetsForTopicAndTvdbId: vi.fn((): Ruleset[] => []),
   getOrGenerateRulesetForShow: vi.fn(async () => null),
 }));
 
@@ -40,14 +40,18 @@ vi.mock("@/sources/registry", async (importOriginal) => {
   };
 });
 
-vi.mock("@/matching/rulesets", () => ({
-  ensureRulesetsLoaded: mocks.ensureRulesetsLoaded,
-  getRulesetContext: () => "tv-search-test",
-  getAllTopics: mocks.getAllTopics,
-  getRulesetsForTopic: mocks.getRulesetsForTopic,
-  getRulesetsForTopicAndTvdbId: mocks.getRulesetsForTopicAndTvdbId,
-  getOrGenerateRulesetForShow: mocks.getOrGenerateRulesetForShow,
-}));
+vi.mock("@/matching/rulesets", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/matching/rulesets")>();
+  return {
+    ...actual,
+    ensureRulesetsLoaded: mocks.ensureRulesetsLoaded,
+    getRulesetContext: () => "tv-search-test",
+    getAllTopics: mocks.getAllTopics,
+    getRulesetsForTopic: mocks.getRulesetsForTopic,
+    getRulesetsForTopicAndTvdbId: mocks.getRulesetsForTopicAndTvdbId,
+    getOrGenerateRulesetForShow: mocks.getOrGenerateRulesetForShow,
+  };
+});
 
 vi.mock("@/catalogue/sync", () => ({
   onCatalogueSynced: vi.fn(),
@@ -63,8 +67,10 @@ vi.mock("@/metadata", () => ({
   resolveSeries: vi.fn(async () => null),
 }));
 
+import { getBaseSeriesMetadata } from "@/metadata";
 import { clearTvSearchPageSnapshots, fetchSearchResultsById } from "./tv-search-orchestrator";
 import {
+  applyRulesetFilters,
   matchSonarrEpisodes,
   matchesNeutralCoordinatePlausibility,
   matchesUnknownTvCandidate,
@@ -557,5 +563,140 @@ describe("TV ID search neutral candidate scoping, pagination cache, and O(1) epi
       evidence: "proven",
       count: 1,
     });
+  });
+
+  it("resolves bundled rulesets by media.media_tvdbId (not internal mediaId) and uses broadcastAt for airdate fallback", async () => {
+    const dailyShow: TvdbData = {
+      id: 777001,
+      name: "heute-show",
+      germanName: "heute-show",
+      aliases: [],
+      episodes: [
+        {
+          seasonNumber: 2026,
+          episodeNumber: 12,
+          name: "Sendung vom 8. Juni 2026",
+          aired: new Date("2026-06-08T00:00:00Z"),
+          runtime: 30,
+        },
+      ],
+    };
+
+    mocks.getAllTopics.mockReturnValue(["heute-show"]);
+    mocks.getRulesetsForTopic.mockReturnValue([
+      {
+        id: 10,
+        mediaId: 2, // internal RundfunkArr row ID, NOT the TVDB ID!
+        topic: "heute-show",
+        priority: 0,
+        filters: "[]",
+        titleRegexRules: "[]",
+        episodeRegex: "",
+        seasonRegex: "",
+        matchingStrategy: MatchingStrategy.ItemTitleEqualsAirdate,
+        media: {
+          media_id: 2,
+          media_type: "show",
+          media_name: "heute-show",
+          media_tvdbId: 777001,
+          media_tmdbId: null,
+          media_imdbId: null,
+        },
+      },
+    ]);
+    vi.mocked(getBaseSeriesMetadata).mockImplementation(async (tvdbId: number) =>
+      tvdbId === 777001 ? dailyShow : null
+    );
+
+    const lateUtcBroadcast = Math.floor(new Date("2026-06-07T22:30:00Z").getTime() / 1000); // 2026-06-08 in Berlin
+    const sharedFullSync = Math.floor(new Date("2026-06-25T03:00:00Z").getTime() / 1000);
+    const candidate = makeItem({
+      channel: "ZDF",
+      topic: "HEUTE-SHOW", // also proves normalized topic lookup in Stage 3
+      title: "heute-show ohne Datum im Titel",
+      duration: 1800,
+      filmlisteTimestamp: sharedFullSync,
+      contentDates: { broadcastAt: lateUtcBroadcast, catalogueUpdatedAt: sharedFullSync },
+    });
+
+    const result = await applyRulesetFilters(
+      [candidate],
+      undefined,
+      undefined,
+      new HttpRequestBudget(4)
+    );
+    expect(vi.mocked(getBaseSeriesMetadata)).toHaveBeenCalledWith(
+      777001,
+      expect.any(HttpRequestBudget)
+    );
+    expect(vi.mocked(getBaseSeriesMetadata)).not.toHaveBeenCalledWith(2, expect.anything());
+    expect(result.matchedEpisodes).toHaveLength(1);
+    expect(result.matchedEpisodes[0]).toMatchObject({
+      tvdbId: 777001,
+      episode: { seasonNumber: 2026, episodeNumber: 12 },
+    });
+  });
+
+  it("blocks Stage-3 coordinate rulesets from bypassing Stage-2 misnumbering contradiction guard", async () => {
+    const show: TvdbData = {
+      id: 777002,
+      name: "Krimi Nord",
+      germanName: "Krimi Nord",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1"],
+      episodes: [
+        {
+          seasonNumber: 1,
+          episodeNumber: 1,
+          name: "Mord im Norden",
+          aired: new Date("2026-01-01T00:00:00Z"),
+          runtime: 45,
+          metadataSource: "sonarr",
+        },
+        {
+          seasonNumber: 1,
+          episodeNumber: 2,
+          name: "Blutige Spur",
+          aired: new Date("2026-01-08T00:00:00Z"),
+          runtime: 45,
+        },
+      ],
+    };
+
+    mocks.getRulesetsForTopicAndTvdbId.mockReturnValue([
+      {
+        id: 77,
+        mediaId: 777002,
+        topic: "Krimi Nord",
+        priority: 0,
+        filters: "[]",
+        titleRegexRules: "[]",
+        seasonRegex: "(?<=S)(\\d{1,4})(?=/E)",
+        episodeRegex: "(?<=E)(\\d{1,4})(?=\\))",
+        matchingStrategy: MatchingStrategy.SeasonAndEpisodeNumber,
+        media: {
+          media_id: 77,
+          media_type: "show",
+          media_name: "Krimi Nord",
+          media_tvdbId: 777002,
+          media_tmdbId: null,
+          media_imdbId: null,
+        },
+      },
+    ]);
+
+    const misnumbered = makeItem({
+      topic: "Krimi Nord",
+      title: "Blutige Spur (S01/E01)",
+      duration: 45 * 60,
+    });
+    const result = await applyRulesetFilters(
+      [misnumbered],
+      show,
+      777002,
+      new HttpRequestBudget(4),
+      ["Krimi Nord"]
+    );
+    expect(result.matchedEpisodes).toEqual([]);
   });
 });

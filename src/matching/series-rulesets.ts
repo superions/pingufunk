@@ -1,6 +1,6 @@
 import { sourceEpoch } from "@/lib/content-dates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
-import { parseGermanDate } from "@/lib/german-date";
+import { formatBerlinCalendarDate, parseGermanDate } from "@/lib/german-date";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
@@ -8,10 +8,14 @@ import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { shouldSkipItem } from "@/lib/stream-url";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import type { ContentSearchFn } from "@/types/provider";
+import { parseEpisodeFromTitle } from "./release-title";
 import {
   buildSeasonConsistentRuntimes,
+  buildShowConcreteTitleIndex,
+  candidateContradictsOtherShowEpisode,
   matchSonarrEpisodes,
   normalizePositiveRuntime,
+  type ShowConcreteTitleIndex,
 } from "./series-episode-match";
 import {
   hasMediathekProgrammeBinding,
@@ -24,10 +28,11 @@ import {
   getOrGenerateRulesetForShow,
   getRulesetsForTopic,
   getRulesetsForTopicAndTvdbId,
+  resolveRulesetTvdbId,
 } from "@/matching/rulesets";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { buildTitleFromRegexRules, extractValueUsingRegex, filterMatches } from "./ruleset-eval";
-import { matchRulesetEpisodeByTitle } from "./title-normalize";
+import { matchRulesetEpisodeByTitle, normalizeTopicKey } from "./title-normalize";
 import {
   findEpisodeByAirDate,
   findEpisodeBySeasonAndNumber,
@@ -95,12 +100,24 @@ function tryMatchRulesetForShow(
   tolerance: number,
   strategy: "fuzzy" | "strict",
   threshold: number,
-  seasonRuntimeCache: Map<number, Map<number, number>>
+  seasonRuntimeCache: Map<number, Map<number, number>>,
+  concreteTitleIndexCache: Map<number, ShowConcreteTitleIndex>
 ): RulesetAttemptOutcome {
   const episode = matchItemAgainstRuleset(item, ruleset, show, strategy, threshold);
   if (!episode) return { kind: "none" };
   if (show.sonarrBlockedCoordinates?.includes(`${episode.seasonNumber}:${episode.episodeNumber}`)) {
     return { kind: "none" };
+  }
+  if (isCoordinateRulesetStrategy(ruleset.matchingStrategy)) {
+    let showTitleIndex = concreteTitleIndexCache.get(show.id);
+    if (!showTitleIndex) {
+      showTitleIndex = buildShowConcreteTitleIndex(show, [ruleset.topic]);
+      concreteTitleIndexCache.set(show.id, showTitleIndex);
+    }
+    const parsedTitle = parseEpisodeFromTitle(item.title).episodeName;
+    if (candidateContradictsOtherShowEpisode(parsedTitle, episode, showTitleIndex)) {
+      return { kind: "none" };
+    }
   }
   const effectiveRuntime = getEffectiveRulesetEpisodeRuntime(
     episode,
@@ -141,7 +158,8 @@ export function evaluateSeriesRulesetsReadOnly(
   tolerance: number,
   strategy: "fuzzy" | "strict",
   threshold: number,
-  seasonRuntimeCache = new Map<number, Map<number, number>>()
+  seasonRuntimeCache = new Map<number, Map<number, number>>(),
+  concreteTitleIndexCache = new Map<number, ShowConcreteTitleIndex>()
 ): {
   matched: MatchedEpisodeInfo | null;
   runtimeRejected: { episode: TvdbEpisode; expectedMinutes: number } | null;
@@ -156,7 +174,8 @@ export function evaluateSeriesRulesetsReadOnly(
       tolerance,
       strategy,
       threshold,
-      seasonRuntimeCache
+      seasonRuntimeCache,
+      concreteTitleIndexCache
     );
     if (outcome.kind === "matched") return { matched: outcome.match, runtimeRejected: null };
     if (outcome.kind === "runtime_rejected") {
@@ -164,6 +183,13 @@ export function evaluateSeriesRulesetsReadOnly(
     }
   }
   return { matched: null, runtimeRejected };
+}
+
+function airDateFromItemEpoch(item: ApiResultItem): Date | null {
+  const epoch = sourceEpoch(item.contentDates?.broadcastAt) ?? sourceEpoch(item.filmlisteTimestamp);
+  return epoch !== undefined
+    ? parseGermanDate(formatBerlinCalendarDate(new Date(epoch * 1000)))
+    : null;
 }
 
 function matchItemAgainstRuleset(
@@ -213,12 +239,16 @@ function matchItemAgainstRuleset(
       if (ruleset.matchingStrategy === "ItemTitleEqualsAirdate") {
         const parsed = parseGermanDate(extracted);
         if (parsed) return findEpisodeByAirDate(tvdbData, parsed) ?? null;
-        const epoch = sourceEpoch(item.filmlisteTimestamp);
-        return epoch !== undefined
-          ? (findEpisodeByAirDate(tvdbData, new Date(epoch * 1000)) ?? null)
-          : null;
+        const fallbackDate = airDateFromItemEpoch(item);
+        return fallbackDate ? (findEpisodeByAirDate(tvdbData, fallbackDate) ?? null) : null;
       }
-      return matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
+      return matchRulesetEpisodeByTitle(
+        extracted,
+        tvdbData.episodes,
+        strategy,
+        threshold,
+        ruleset.matchingStrategy === "ItemTitleExact" ? "exact" : "includes"
+      );
     }
     default: {
       const seasonStr = extractValueUsingRegex(item, ruleset.seasonRegex);
@@ -232,12 +262,16 @@ function matchItemAgainstRuleset(
         }
       }
       const extracted = buildTitleFromRegexRules(item, ruleset.titleRegexRules) || item.title;
-      const byTitle = matchRulesetEpisodeByTitle(extracted, tvdbData.episodes, strategy, threshold);
+      const byTitle = matchRulesetEpisodeByTitle(
+        extracted,
+        tvdbData.episodes,
+        strategy,
+        threshold,
+        "includes"
+      );
       if (byTitle) return byTitle;
-      const epoch = sourceEpoch(item);
-      return epoch !== null && epoch !== undefined
-        ? (findEpisodeByAirDate(tvdbData, new Date(epoch * 1000)) ?? null)
-        : null;
+      const fallbackDate = airDateFromItemEpoch(item);
+      return fallbackDate ? (findEpisodeByAirDate(tvdbData, fallbackDate) ?? null) : null;
     }
   }
 }
@@ -280,6 +314,7 @@ export async function applyRulesetFilters(
   const claimedSourceKeys = new Set<string>();
   const tvdbCache = new Map<number, TvdbData | null>();
   const seasonRuntimeCache = new Map<number, Map<number, number>>();
+  const concreteTitleIndexCache = new Map<number, ShowConcreteTitleIndex>();
   if (tvdbData) tvdbCache.set(tvdbData.id, tvdbData);
 
   // Stage 1 & Stage 2 when target show metadata is provided directly
@@ -310,7 +345,7 @@ export async function applyRulesetFilters(
   }
 
   // Stage 3: Rulesets for remaining unclaimed items
-  const availableTopics = new Set(getAllTopics().map((t) => t.toLowerCase()));
+  const availableTopics = new Set(getAllTopics().map(normalizeTopicKey));
   const unmatchedItems: ApiResultItem[] = [];
   let generatedRulesetChecked = false;
   let generatedRulesetForShow: Ruleset | null = null;
@@ -356,21 +391,23 @@ export async function applyRulesetFilters(
         }
         if (
           generatedRulesetForShow &&
-          generatedRulesetForShow.topic.toLowerCase() === item.topic.toLowerCase()
+          normalizeTopicKey(generatedRulesetForShow.topic) === normalizeTopicKey(item.topic)
         ) {
           rulesets = [generatedRulesetForShow];
         }
       }
-    } else if (availableTopics.has(item.topic.toLowerCase())) {
+    } else if (availableTopics.has(normalizeTopicKey(item.topic))) {
       rulesets = getRulesetsForTopic(item.topic);
     }
 
     let matchedByRule = false;
     for (const ruleset of rulesets) {
-      let show = tvdbCache.get(ruleset.mediaId);
+      const tvdbId = resolveRulesetTvdbId(ruleset);
+      if (!tvdbId) continue;
+      let show = tvdbCache.get(tvdbId);
       if (show === undefined) {
-        show = await getBaseSeriesMetadata(ruleset.mediaId, budget);
-        tvdbCache.set(ruleset.mediaId, show);
+        show = await getBaseSeriesMetadata(tvdbId, budget);
+        tvdbCache.set(tvdbId, show);
       }
       if (!show) continue;
       if (hasMediathekProgrammeBinding(item, show)) {
@@ -389,7 +426,8 @@ export async function applyRulesetFilters(
         tolerance,
         strategy,
         threshold,
-        seasonRuntimeCache
+        seasonRuntimeCache,
+        concreteTitleIndexCache
       );
       if (outcome.kind === "matched") {
         matchedEpisodes.push(outcome.match);

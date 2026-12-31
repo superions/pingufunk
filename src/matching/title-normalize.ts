@@ -1,4 +1,4 @@
-import type { TvdbEpisode } from "@/types";
+import type { ApiResultItem, TvdbEpisode } from "@/types";
 import { extractSequelInfo, hasSequelNumberConflict } from "./movie-sequel";
 
 const GERMAN_NUMBER_WORDS: Readonly<Record<string, string>> = {
@@ -43,6 +43,14 @@ export function normalizeMatchText(value: string): string {
     .replaceAll("ö", "oe")
     .replaceAll("ü", "ue")
     .replaceAll("ß", "ss");
+}
+
+/** Canonical topic key folding case, umlauts/ß, dashes, and extra whitespace. */
+export function normalizeTopicKey(value: string): string {
+  return normalizeMatchText(value)
+    .replace(/[-–—\u2010\u2011]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /**
@@ -117,7 +125,7 @@ function stripMovieSuffixesAndYear(value: string): { title: string; year: number
   let year: number | null = null;
   for (let pass = 0; pass < 5; pass++) {
     const edition =
-      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Audiodeskription|Hörfassung|Englisch|Französisch|Deutsch|OV|OmU)\)\s*$/i;
+      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Audiodeskription|Hörfassung|klare Sprache|Gebärdensprache|Englisch|Französisch|Deutsch|OV|OmU|AD|DGS)\)\s*$/i;
     if (edition.test(title)) {
       title = title.replace(edition, "").trim();
       continue;
@@ -160,10 +168,38 @@ export function normalizeMovieTitle(title: string): string {
   return title
     .normalize("NFC")
     .toLocaleLowerCase("de-DE")
+    .replaceAll("ä", "ae")
+    .replaceAll("ö", "oe")
+    .replaceAll("ü", "ue")
+    .replaceAll("ß", "ss")
     .replace(/[/:;,"'@#?$%^*+=!|<>()&]/g, "")
     .replace(/[-–—]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** Extract a verified production year from item metadata or German broadcast lead-in text. */
+export function sourceProductionYear(item: ApiResultItem): number | null {
+  if (
+    typeof item.productionYear === "number" &&
+    Number.isSafeInteger(item.productionYear) &&
+    item.productionYear >= 1800 &&
+    item.productionYear <= 2199
+  ) {
+    return item.productionYear;
+  }
+  const labeledYear = item.description.match(
+    /^(?:Fernsehfilm|Spielfilm)\s+[^\d+\r\n]{1,80}\s+((?:19|20)\d{2})(?=\s*(?:\+{3}|$))/iu
+  );
+  return labeledYear ? Number(labeledYear[1]) : null;
+}
+
+/** Resolve the authoritative source release year for a movie candidate (title year takes precedence). */
+export function resolveSourceMovieYear(
+  titleYear: number | null,
+  item: ApiResultItem
+): number | null {
+  return titleYear ?? sourceProductionYear(item);
 }
 
 function collapseMatchWhitespace(value: string): string {
@@ -304,8 +340,7 @@ export function resolveMovieTitleMatch(
 }
 
 function normalizeRulesetComparison(str: string): string {
-  return str
-    .toLowerCase()
+  return normalizeMatchText(str)
     .replace(/[^\p{L}\p{N}\s]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -335,24 +370,85 @@ function calculateTitleSimilarity(str1: string, str2: string): number {
   return (maxLen - levenshteinDistance(s1, s2)) / maxLen;
 }
 
-/** Match an extracted ruleset episode title against primary and cross-language alternate titles. */
+function containsWholeWords(haystack: string, needle: string): boolean {
+  if (!needle || needle.length < 3 || haystack.length < needle.length) return false;
+  let start = 0;
+  while (start <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, start);
+    if (idx === -1) return false;
+    const beforeOk = idx === 0 || haystack[idx - 1] === " ";
+    const end = idx + needle.length;
+    const afterOk = end === haystack.length || haystack[end] === " ";
+    if (beforeOk && afterOk) return true;
+    start = idx + 1;
+  }
+  return false;
+}
+
+/**
+ * Match an extracted ruleset episode title against primary and cross-language alternate titles.
+ * - `matchMode === "exact"` (`ItemTitleExact`): requires strict normalized equality (or exact
+ *   similarity `>= threshold` in fuzzy mode), never accepting loose substring containment.
+ * - `matchMode === "includes"` (`ItemTitleIncludes`): checks exact equality first, then an
+ *   unambiguous word-boundary substring match, then fuzzy similarity when `strategy === "fuzzy"`.
+ */
 export function matchRulesetEpisodeByTitle(
   extractedTitle: string,
   episodes: TvdbEpisode[],
   strategy: "fuzzy" | "strict",
-  threshold: number
+  threshold: number,
+  matchMode: "exact" | "includes" = "includes"
 ): TvdbEpisode | null {
   const normalizedExtracted = normalizeRulesetComparison(extractedTitle);
   if (!normalizedExtracted) return null;
-  if (strategy === "strict") {
-    return (
-      episodes.find((ep) =>
-        [ep.name, ...(ep.alternateNames ?? [])].some(
-          (candidate) => normalizeRulesetComparison(candidate) === normalizedExtracted
-        )
-      ) ?? null
-    );
+
+  const exactMatches = episodes.filter((ep) =>
+    [ep.name, ...(ep.alternateNames ?? [])].some(
+      (candidate) => normalizeRulesetComparison(candidate) === normalizedExtracted
+    )
+  );
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (exactMatches.length > 1) return null;
+
+  if (matchMode === "exact") {
+    if (strategy === "strict") return null;
+    // In fuzzy mode, `ItemTitleExact` still guards against large length/substring drift.
+    let bestMatch: TvdbEpisode | null = null;
+    let bestScore = 0;
+    let tied = false;
+    for (const ep of episodes) {
+      let epBest = 0;
+      for (const candidate of [ep.name, ...(ep.alternateNames ?? [])]) {
+        const score = calculateTitleSimilarity(extractedTitle, candidate);
+        if (score > epBest) epBest = score;
+      }
+      if (epBest >= threshold) {
+        if (epBest > bestScore) {
+          bestScore = epBest;
+          bestMatch = ep;
+          tied = false;
+        } else if (epBest === bestScore) {
+          tied = true;
+        }
+      }
+    }
+    return tied ? null : bestMatch;
   }
+
+  // `ItemTitleIncludes`: check unambiguous whole-word containment before fuzzy fallback.
+  const includesMatches = episodes.filter((ep) =>
+    [ep.name, ...(ep.alternateNames ?? [])].some((candidate) => {
+      const normalizedCandidate = normalizeRulesetComparison(candidate);
+      return (
+        containsWholeWords(normalizedExtracted, normalizedCandidate) ||
+        containsWholeWords(normalizedCandidate, normalizedExtracted)
+      );
+    })
+  );
+  if (includesMatches.length === 1) return includesMatches[0];
+  if (includesMatches.length > 1) return null;
+
+  if (strategy === "strict") return null;
   let bestMatch: TvdbEpisode | null = null;
   let bestScore = 0;
   let tied = false;

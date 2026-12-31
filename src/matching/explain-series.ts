@@ -27,6 +27,7 @@ import {
   buildSeasonConsistentRuntimes,
   matchSonarrEpisodes,
   normalizePositiveRuntime,
+  type ShowConcreteTitleIndex,
 } from "./series-episode-match";
 import { hasMediathekProgrammeBinding, hasSeriesTopicOwnership } from "./series-programme";
 import { evaluateSeriesRulesetsReadOnly } from "./series-rulesets";
@@ -269,6 +270,7 @@ export function explainSeries(
     options.sonarrTolerance
   );
   const stage3SeasonCache = new Map<number, Map<number, number>>();
+  const stage3TitleIndexCache = new Map<number, ShowConcreteTitleIndex>();
 
   return items.map((item) => {
     const edition = classifyLanguageEdition(item);
@@ -319,7 +321,8 @@ export function explainSeries(
         options.sonarrTolerance,
         options.matchingStrategy,
         options.matchingThreshold,
-        stage3SeasonCache
+        stage3SeasonCache,
+        stage3TitleIndexCache
       );
       if (stage3.matched) {
         matches = [stage3.matched];

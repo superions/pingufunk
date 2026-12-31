@@ -18,7 +18,9 @@ import { mediaSourceIdentity } from "@/sources/enrichment-store";
 import { getBaseSeriesMetadata } from "@/metadata";
 import { type ApiResultItem, type MatchedEpisodeInfo, type TvdbData } from "@/types";
 import type { ContentSearchFn } from "@/types/provider";
-import { normalizeMatchText } from "./title-normalize";
+import { normalizeMatchText, sourceProductionYear } from "./title-normalize";
+
+export { sourceProductionYear };
 
 const compactWhitespace = (value: string) => value.normalize("NFC").trim().replace(/\s+/g, " ");
 
@@ -57,14 +59,6 @@ export function seriesMatchMeta(show: TvdbData) {
     ...(show.tvMazeId !== undefined ? { tvMazeId: show.tvMazeId } : {}),
     ...(show.tvRageId !== undefined ? { tvRageId: show.tvRageId } : {}),
   };
-}
-
-export function sourceProductionYear(item: ApiResultItem): number | null {
-  if (Number.isSafeInteger(item.productionYear)) return item.productionYear!;
-  const labeledYear = item.description.match(
-    /^(?:Fernsehfilm|Spielfilm)\s+[^\d+\r\n]{1,80}\s+((?:19|20)\d{2})(?=\s*(?:\+{3}|$))/iu
-  );
-  return labeledYear ? Number(labeledYear[1]) : null;
 }
 
 export function eligibleRenditionUrl(value: string): string {

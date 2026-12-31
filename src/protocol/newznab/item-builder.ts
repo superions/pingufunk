@@ -1,3 +1,4 @@
+import { sourceEpoch } from "@/lib/content-dates";
 import { matchedEpisodeScope } from "@/lib/episode-scope";
 import { buildReleaseJobSpec } from "@/lib/job-spec";
 import { languageNewznabName } from "@/lib/languages";
@@ -38,6 +39,15 @@ import {
   numericImdbId,
 } from "./serializer";
 
+/** Prefer actual broadcast instant over shared full-sync Filmliste header timestamp. */
+function releasePubDate(item: ApiResultItem): string {
+  const epoch =
+    sourceEpoch(item.contentDates?.broadcastAt) ??
+    sourceEpoch(item.filmlisteTimestamp) ??
+    item.filmlisteTimestamp;
+  return new Date(epoch * 1000).toUTCString();
+}
+
 function createRssItem(
   info: MatchedEpisodeInfo,
   quality: string,
@@ -73,7 +83,7 @@ function createRssItem(
       .map((part) => `E${part.episodeNumber}`)
       .join("")}:${episodeType}`
   );
-  const pubDate = new Date(item.filmlisteTimestamp * 1000).toUTCString();
+  const pubDate = releasePubDate(item);
   const tvairdate = info.episode.aired
     ? new Date(info.episode.aired).toISOString().slice(0, 10)
     : null;
@@ -232,7 +242,7 @@ function createMovieRssItem(
   });
   const languageName = languageNewznabName(item.audioLanguage) ?? undefined;
   const guid = buildReleaseGuid(item, qualityIdentity, url, "candidate:movie");
-  const pubDate = new Date(item.filmlisteTimestamp * 1000).toUTCString();
+  const pubDate = releasePubDate(item);
 
   return {
     title: formattedTitle,
@@ -304,6 +314,7 @@ export function generateMatchedMovieRssItems(
   movie: TmdbMovieData,
   quality: QualityPreference
 ): NewznabItem[] {
+  if (match.conflictReason) return [];
   return match.identityVerified === true
     ? generateMovieRssItems(match, movie, quality)
     : generateGenericRssItems(match.item, quality, "movie");
@@ -361,7 +372,7 @@ function createGenericRssItem(
       ? `candidate:${candidateKind}`
       : `generic:${parsed.season ?? ""}:${parsed.episodes.join("-")}`
   );
-  const pubDate = new Date(item.filmlisteTimestamp * 1000).toUTCString();
+  const pubDate = releasePubDate(item);
 
   const attributes: NewznabAttribute[] = buildCommonAttributes({
     categoryValues,

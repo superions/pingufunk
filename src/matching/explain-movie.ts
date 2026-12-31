@@ -13,7 +13,11 @@ import {
   type StoredEnrichmentLike,
 } from "./explain-common";
 import { matchMovieItems } from "./movies";
-import { normalizeMovieTitle, resolveMovieTitleMatch } from "./title-normalize";
+import {
+  normalizeMovieTitle,
+  resolveMovieTitleMatch,
+  resolveSourceMovieYear,
+} from "./title-normalize";
 
 export interface ExplainMovieOptions {
   /** Minimum film duration in seconds applied by `matchMovieItems`. */
@@ -102,12 +106,13 @@ export async function explainMovie(
       );
       let reason = "Titel stimmt nicht ausreichend mit Film-Metadaten überein";
       if (titleMatch.exact) {
+        const sourceYear = resolveSourceMovieYear(titleMatch.source.year, item);
         if (
           movieYear !== null &&
-          titleMatch.source.year !== null &&
-          Math.abs(titleMatch.source.year - movieYear) > movieYearTolerance
+          sourceYear !== null &&
+          Math.abs(sourceYear - movieYear) > movieYearTolerance
         ) {
-          reason = `Erscheinungsjahr weicht ab (Quelle ${titleMatch.source.year} vs. Soll ${movieYear}, Toleranz ±${movieYearTolerance})`;
+          reason = `Erscheinungsjahr weicht ab (Quelle ${sourceYear} vs. Soll ${movieYear}, Toleranz ±${movieYearTolerance})`;
         } else if (!durationCheck.expectedVerified) {
           reason = `Laufzeit außerhalb der Toleranz (Quelle ${Math.round(item.duration / 60)} min vs. Soll ${movie.runtime ?? "unbekannt"} min, Toleranz ${movieTolerance} %)`;
         } else if (item.duration < options.minDurationSeconds) {

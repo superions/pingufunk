@@ -700,4 +700,69 @@ describe("S2.1 strictly intra-season runtime inference and S2.2 alternateNames m
     expect(englishHit).toMatchObject([{ episode: { seasonNumber: 10, episodeNumber: 1 } }]);
     expect(placeholderMiss).toEqual([]);
   });
+
+  it("rejects misnumbered broadcaster coordinates when the candidate title names another episode of the same show", async () => {
+    const series: TvdbData = {
+      id: 83199,
+      name: "Krimi Nord",
+      germanName: "Krimi Nord",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1"],
+      episodes: [
+        mkEpisode(1, 1, "Mord im Norden", 45),
+        mkEpisode(1, 2, "Blutige Spur", 45, { metadataSource: undefined }),
+      ],
+    };
+
+    // Broadcaster misnumbered S01E02 ("Blutige Spur") as (S01/E01): must fail closed with alias_conflict
+    const { result, report } = await withDecisionDiagnostics(async () =>
+      matchSonarrEpisodes(
+        series,
+        [{ ...item, topic: "Krimi Nord", title: "Blutige Spur (S01/E01)", duration: 45 * 60 }],
+        300,
+        10
+      )
+    );
+    expect(result).toEqual([]);
+    expect(report.events.some((event) => event.reason === "alias_conflict")).toBe(true);
+
+    // Same show name as title with valid coordinates still matches S01E01 even if another episode shares the show name
+    const pilotNamedAfterShow: TvdbData = {
+      ...series,
+      episodes: [
+        mkEpisode(1, 1, "Mord im Norden", 45),
+        mkEpisode(1, 2, "Krimi Nord", 45, { metadataSource: undefined }),
+      ],
+    };
+    expect(
+      matchSonarrEpisodes(
+        pilotNamedAfterShow,
+        [{ ...item, topic: "Krimi Nord", title: "Krimi Nord (S01/E01)", duration: 45 * 60 }],
+        300,
+        10
+      )
+    ).toHaveLength(1);
+
+    // Generic part/episode markers ("Teil 1", "Folge 1") must NEVER cause false-positive rejection
+    // even when another season's episode ends with ": Teil 1" or is titled "Teil 1".
+    const multiPartSeries: TvdbData = {
+      ...series,
+      sonarrVerifiedCoordinates: ["1:1", "2:1"],
+      episodes: [
+        mkEpisode(1, 1, "Mord am Meer: Teil 1", 45, { metadataSource: undefined }),
+        mkEpisode(2, 1, "Bloody Trail: Part 1", 45),
+      ],
+    };
+    expect(
+      matchSonarrEpisodes(
+        multiPartSeries,
+        [
+          { ...item, topic: "Krimi Nord", title: "Teil 1 (S02/E01)", duration: 45 * 60 },
+          { ...item, topic: "Krimi Nord", title: "Folge 1 (S02/E01)", duration: 45 * 60 },
+        ],
+        300,
+        10
+      )
+    ).toHaveLength(2);
+  });
 });

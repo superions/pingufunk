@@ -25,15 +25,19 @@ vi.mock("@/lib/settings", () => ({
   getMinDurationSeconds: vi.fn(async () => 300),
   getConfiguredLanguagePolicy: vi.fn(async () => DEFAULT_LANGUAGE_POLICY),
 }));
-vi.mock("@/matching/rulesets", () => ({
-  ensureRulesetsLoaded: vi.fn(async () => {}),
-  getRulesetContext: () => "arte-fixture",
-  getRulesetsForTopic: () => fixtures.rules,
-  getRulesetsForTopicAndTvdbId: (_topic: string, id: number) =>
-    fixtures.rules.filter((rule) => rule.media.media_tvdbId === id),
-  getAllTopics: () => ["Fernsehfilme und Serien - Serien"],
-  getOrGenerateRulesetForShow: vi.fn(async () => null),
-}));
+vi.mock("@/matching/rulesets", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/matching/rulesets")>();
+  return {
+    ...actual,
+    ensureRulesetsLoaded: vi.fn(async () => {}),
+    getRulesetContext: () => "arte-fixture",
+    getRulesetsForTopic: () => fixtures.rules,
+    getRulesetsForTopicAndTvdbId: (_topic: string, id: number) =>
+      fixtures.rules.filter((rule) => rule.media.media_tvdbId === id),
+    getAllTopics: () => ["Fernsehfilme und Serien - Serien"],
+    getOrGenerateRulesetForShow: vi.fn(async () => null),
+  };
+});
 vi.mock("@/metadata", () => ({
   getBaseSeriesMetadata: vi.fn(async (id: number) => fixtures.shows.get(id) ?? null),
   getBaseSeriesForRss: vi.fn(async (id: number) => fixtures.shows.get(id) ?? null),

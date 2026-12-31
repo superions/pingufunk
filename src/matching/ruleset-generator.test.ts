@@ -189,4 +189,67 @@ describe("ruleset-generator", () => {
       retryable: true,
     } satisfies Partial<PingufunkError>);
   });
+
+  it("derives proportional minimum duration filter for short-form series instead of hardcoded 15 minutes", async () => {
+    const shortShow = makeShow({
+      id: 77777,
+      name: "Kurzserie",
+      germanName: "Kurzserie",
+      episodes: [
+        { seasonNumber: 1, episodeNumber: 1, name: "Teil 1", aired: null, runtime: 6 },
+        { seasonNumber: 1, episodeNumber: 2, name: "Teil 2", aired: null, runtime: 6 },
+      ],
+    });
+    const searchFn = vi
+      .fn()
+      .mockResolvedValueOnce([
+        makeMediathekItem({ topic: "Kurzserie", title: "Kurzserie (S01/E01)", duration: 360 }),
+        makeMediathekItem({ topic: "Kurzserie", title: "Kurzserie (S01/E02)", duration: 360 }),
+      ]);
+    createMock.mockResolvedValueOnce(
+      makeDbRow({
+        tvdbId: 77777,
+        topic: "Kurzserie",
+        filters: '[{"attribute":"duration","type":"GreaterThan","value":"3"}]',
+      })
+    );
+
+    await generateRulesetForShow(77777, shortShow, undefined, searchFn);
+    expect(createMock).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        filters: '[{"attribute":"duration","type":"GreaterThan","value":"3"}]',
+      }),
+    });
+
+    // A short Season-0 teaser must NEVER collapse the duration filter of a regular 45-min series
+    const regularWithTeaser = makeShow({
+      id: 77778,
+      name: "Krimi",
+      germanName: "Krimi",
+      episodes: [
+        { seasonNumber: 0, episodeNumber: 1, name: "Teaser", aired: null, runtime: 2 },
+        { seasonNumber: 1, episodeNumber: 1, name: "Folge 1", aired: null, runtime: 45 },
+        { seasonNumber: 1, episodeNumber: 2, name: "Folge 2", aired: null, runtime: 45 },
+      ],
+    });
+    const krimiSearch = vi
+      .fn()
+      .mockResolvedValueOnce([
+        makeMediathekItem({ topic: "Krimi", title: "Krimi (S01/E01)", duration: 2700 }),
+        makeMediathekItem({ topic: "Krimi", title: "Krimi (S01/E02)", duration: 2700 }),
+      ]);
+    createMock.mockResolvedValueOnce(
+      makeDbRow({
+        tvdbId: 77778,
+        topic: "Krimi",
+        filters: '[{"attribute":"duration","type":"GreaterThan","value":"15"}]',
+      })
+    );
+    await generateRulesetForShow(77778, regularWithTeaser, undefined, krimiSearch);
+    expect(createMock).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({
+        filters: '[{"attribute":"duration","type":"GreaterThan","value":"15"}]',
+      }),
+    });
+  });
 });

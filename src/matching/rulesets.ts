@@ -18,6 +18,19 @@ import {
   generateRulesetForShow,
   getGeneratedRulesetByTvdbId,
 } from "@/matching/ruleset-generator";
+import { normalizeTopicKey } from "./title-normalize";
+
+/** Resolve canonical TVDB ID from bundled or generated ruleset metadata (never internal `mediaId` row IDs). */
+export function resolveRulesetTvdbId(ruleset: Ruleset): number | null {
+  const fromMedia = ruleset.media?.media_tvdbId;
+  return typeof fromMedia === "number" && Number.isSafeInteger(fromMedia) && fromMedia > 0
+    ? fromMedia
+    : null;
+}
+
+function topicLookupKey(topic: string): string {
+  return normalizeTopicKey(topic);
+}
 
 interface RulesetsGlobalState {
   loadedDatabaseIdentity: string | null;
@@ -160,20 +173,22 @@ async function loadFromLocalFile(): Promise<Ruleset[]> {
 
 function indexRulesets(allRulesets: Ruleset[]): void {
   const state = getRulesetsState();
-  // Clear and rebuild the topic map
+  // Clear and rebuild the normalized topic map
   state.rulesetsByTopic = new Map();
 
-  // Group rulesets by topic and sort by priority
+  // Group rulesets by normalized topic and sort by priority
   for (const ruleset of allRulesets) {
-    const existing = state.rulesetsByTopic.get(ruleset.topic) || [];
+    const key = topicLookupKey(ruleset.topic);
+    if (!key) continue;
+    const existing = state.rulesetsByTopic.get(key) || [];
     existing.push(ruleset);
-    state.rulesetsByTopic.set(ruleset.topic, existing);
+    state.rulesetsByTopic.set(key, existing);
   }
 
   // Sort each topic's rulesets by priority
-  for (const [topic, rulesets] of state.rulesetsByTopic) {
+  for (const [key, rulesets] of state.rulesetsByTopic) {
     state.rulesetsByTopic.set(
-      topic,
+      key,
       rulesets.sort((a, b) => a.priority - b.priority)
     );
   }
@@ -227,9 +242,11 @@ export async function loadGeneratedRulesets(): Promise<void> {
     state.generatedRulesetsByTopic = new Map();
 
     for (const ruleset of generated) {
-      const existing = state.generatedRulesetsByTopic.get(ruleset.topic) || [];
+      const key = topicLookupKey(ruleset.topic);
+      if (!key) continue;
+      const existing = state.generatedRulesetsByTopic.get(key) || [];
       existing.push(ruleset);
-      state.generatedRulesetsByTopic.set(ruleset.topic, existing);
+      state.generatedRulesetsByTopic.set(key, existing);
     }
 
     if (generated.length > 0) {
@@ -270,9 +287,11 @@ async function refreshRulesetsIfNeeded(): Promise<void> {
 
 export function getRulesetsForTopic(topic: string): Ruleset[] {
   const state = getRulesetsState();
+  const key = topicLookupKey(topic);
+  if (!key) return [];
   // Check generated rulesets first (higher priority for user-specific matches)
-  const generated = state.generatedRulesetsByTopic.get(topic) || [];
-  const external = state.rulesetsByTopic.get(topic) || [];
+  const generated = state.generatedRulesetsByTopic.get(key) || [];
+  const external = state.rulesetsByTopic.get(key) || [];
 
   // Generated rulesets take priority, then external
   return [...generated, ...external];
@@ -280,16 +299,25 @@ export function getRulesetsForTopic(topic: string): Ruleset[] {
 
 export function getRulesetsForTopicAndTvdbId(topic: string, tvdbId: number): Ruleset[] {
   const topicRulesets = getRulesetsForTopic(topic);
-  const filtered = topicRulesets.filter((r) => r.media?.media_tvdbId === tvdbId);
-  return filtered;
+  return topicRulesets.filter((r) => resolveRulesetTvdbId(r) === tvdbId);
 }
 
 export function getAllTopics(): string[] {
   const state = getRulesetsState();
-  // Combine topics from both sources
-  const externalTopics = Array.from(state.rulesetsByTopic.keys());
-  const generatedTopics = Array.from(state.generatedRulesetsByTopic.keys());
-  return [...new Set([...externalTopics, ...generatedTopics])];
+  const seen = new Set<string>();
+  const topics: string[] = [];
+  for (const group of [state.rulesetsByTopic.values(), state.generatedRulesetsByTopic.values()]) {
+    for (const list of group) {
+      for (const ruleset of list) {
+        const key = topicLookupKey(ruleset.topic);
+        if (key && !seen.has(key)) {
+          seen.add(key);
+          topics.push(ruleset.topic);
+        }
+      }
+    }
+  }
+  return topics;
 }
 
 /**
@@ -299,14 +327,14 @@ function hasRulesetForTvdbId(tvdbId: number): boolean {
   const state = getRulesetsState();
   // Check generated rulesets
   for (const rulesets of state.generatedRulesetsByTopic.values()) {
-    if (rulesets.some((r) => r.media?.media_tvdbId === tvdbId)) {
+    if (rulesets.some((r) => resolveRulesetTvdbId(r) === tvdbId)) {
       return true;
     }
   }
 
   // Check external rulesets
   for (const rulesets of state.rulesetsByTopic.values()) {
-    if (rulesets.some((r) => r.media?.media_tvdbId === tvdbId)) {
+    if (rulesets.some((r) => resolveRulesetTvdbId(r) === tvdbId)) {
       return true;
     }
   }
@@ -319,11 +347,15 @@ function hasRulesetForTvdbId(tvdbId: number): boolean {
  */
 function addGeneratedRuleset(ruleset: Ruleset): void {
   const state = getRulesetsState();
-  const existing = (state.generatedRulesetsByTopic.get(ruleset.topic) || []).filter(
-    (entry) => entry.id !== ruleset.id && entry.media.media_tvdbId !== ruleset.media.media_tvdbId
+  const key = topicLookupKey(ruleset.topic);
+  if (!key) return;
+  const tvdbId = resolveRulesetTvdbId(ruleset);
+  const existing = (state.generatedRulesetsByTopic.get(key) || []).filter(
+    (entry) =>
+      entry.id !== ruleset.id && (tvdbId === null || resolveRulesetTvdbId(entry) !== tvdbId)
   );
   existing.push(ruleset);
-  state.generatedRulesetsByTopic.set(ruleset.topic, existing);
+  state.generatedRulesetsByTopic.set(key, existing);
   logger.info("Rulesets", `Added generated ruleset for topic "${ruleset.topic}"`);
 }
 

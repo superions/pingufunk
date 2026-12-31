@@ -301,15 +301,26 @@ export enum EpisodeType {
 }
 
 // Helper functions for TvdbData
+function toUtcCalendarDay(date: Date): string | null {
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : null;
+}
+
+/**
+ * Match an episode by canonical `YYYY-MM-DD` calendar day (immune to host local-TZ offsets).
+ * Callers passing a Unix broadcast timestamp should pass a UTC-midnight date derived from
+ * `formatBerlinCalendarDate` (or `parseGermanDate`).
+ */
 export function findEpisodeByAirDate(data: TvdbData, airDate: Date): TvdbEpisode | undefined {
+  const targetDay = toUtcCalendarDay(airDate);
+  if (!targetDay) return undefined;
   return data.episodes.find((ep) => {
     if (!ep.aired) return false;
-    const epDate = new Date(ep.aired);
-    return (
-      epDate.getFullYear() === airDate.getFullYear() &&
-      epDate.getMonth() === airDate.getMonth() &&
-      epDate.getDate() === airDate.getDate()
-    );
+    if (typeof ep.aired === "string") {
+      const isoPrefix = /^(\d{4}-\d{2}-\d{2})/.exec((ep.aired as string).trim());
+      if (isoPrefix) return isoPrefix[1] === targetDay;
+    }
+    const epDay = toUtcCalendarDay(ep.aired instanceof Date ? ep.aired : new Date(ep.aired));
+    return epDay === targetDay;
   });
 }
 

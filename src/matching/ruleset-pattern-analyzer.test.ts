@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseGermanDate } from "@/lib/german-date";
 import { PingufunkError } from "@/lib/errors";
 import { dedupeRssCandidates } from "@/orchestration/sonarr-rss-inventory";
 import { MatchingStrategy, type ApiResultItem } from "@/types";
@@ -8,6 +9,7 @@ import {
   generateRegexPatterns,
   parseRulesetMatchingStrategy,
 } from "./ruleset-pattern-analyzer";
+import { buildTitleFromRegexRules, rulesetSaveSchema } from "./ruleset-eval";
 
 function makeItem(overrides: Partial<ApiResultItem> = {}): ApiResultItem {
   return {
@@ -69,6 +71,66 @@ describe("ruleset-pattern-analyzer & edition-safe RSS deduplication (E4.4)", () 
       makeItem({ title: "Tagesschau vom 17.01.2026" }),
     ];
     expect(detectMatchingStrategy(dateItems, "Tagesschau")).toBe("ItemTitleEqualsAirdate");
+
+    // Staffel X, Episode Y and written German dates ("7. Juni 2024")
+    const staffelEpisodeItems = [
+      makeItem({ topic: "Doku", title: "Staffel 2, Episode 4: Tiefsee" }),
+      makeItem({ topic: "Doku", title: "Staffel 2, Episode 5: Vulkan" }),
+      makeItem({ topic: "Doku", title: "Staffel 2, Episode 6: Gletscher" }),
+    ];
+    expect(detectMatchingStrategy(staffelEpisodeItems, "Doku")).toBe(
+      MatchingStrategy.SeasonAndEpisodeNumber
+    );
+    expect(
+      generateRegexPatterns(staffelEpisodeItems, MatchingStrategy.SeasonAndEpisodeNumber, "Doku")
+    ).toEqual({
+      seasonRegex: "Staffel\\s*(\\d+)",
+      episodeRegex: "Episode\\s*(\\d+)",
+      titleRegexRules: "[]",
+    });
+
+    // Bare written German dates without "vom" — including umlaut month "März"
+    const writtenDateItems = [
+      makeItem({ topic: "Talk", title: "Talk - 7. März 2024" }),
+      makeItem({ topic: "Talk", title: "Talk - 14. März 2024" }),
+      makeItem({ topic: "Talk", title: "Talk - 21. März 2024" }),
+    ];
+    expect(detectMatchingStrategy(writtenDateItems, "Talk")).toBe("ItemTitleEqualsAirdate");
+    const generatedDatePatterns = generateRegexPatterns(
+      writtenDateItems,
+      MatchingStrategy.ItemTitleEqualsAirdate,
+      "Talk"
+    );
+    const parsedTitleRules = JSON.parse(generatedDatePatterns.titleRegexRules) as Array<{
+      type: string;
+      pattern?: string;
+    }>;
+    expect(parsedTitleRules).toEqual([
+      {
+        type: "regex",
+        field: "title",
+        pattern: "(\\d{1,2}\\.\\s*[A-Za-zÄÖÜäöüß]+\\s+\\d{4})",
+      },
+    ]);
+    expect(
+      rulesetSaveSchema.safeParse({
+        topic: "Talk",
+        tvdbId: 12345,
+        showName: "Talk",
+        germanName: "Talk",
+        matchingStrategy: MatchingStrategy.ItemTitleEqualsAirdate,
+        filters: [],
+        episodeRegex: generatedDatePatterns.episodeRegex,
+        seasonRegex: generatedDatePatterns.seasonRegex,
+        titleRegexRules: parsedTitleRules,
+      }).success
+    ).toBe(true);
+    const extracted = buildTitleFromRegexRules(
+      writtenDateItems[0],
+      generatedDatePatterns.titleRegexRules
+    );
+    expect(extracted).toBe("7. März 2024");
+    expect(parseGermanDate(extracted!)?.toISOString()).toBe("2024-03-07T00:00:00.000Z");
   });
 
   it("preserves distinct editions sharing the same url_website while collapsing exact duplicates", () => {

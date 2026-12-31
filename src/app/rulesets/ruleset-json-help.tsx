@@ -26,17 +26,23 @@ export function RulesetJsonHelp() {
             {`[{"attribute":"channel","type":"ExactMatch","value":"ARD"}]`}
           </pre>
           <p className="mt-1">
-            Typen: <code>ExactMatch</code>, <code>Contains</code>, <code>StartsWith</code>,{" "}
-            <code>EndsWith</code>, <code>Regex</code>, <code>GreaterThan</code>,{" "}
-            <code>LessThan</code> (Attribute: <code>channel</code>, <code>topic</code>,{" "}
-            <code>title</code>, <code>description</code>, <code>duration</code>).
+            Typen: <code>ExactMatch</code>, <code>Contains</code>, <code>Regex</code>,{" "}
+            <code>GreaterThan</code>, <code>LessThan</code> (Attribute: <code>channel</code>,{" "}
+            <code>topic</code>, <code>title</code>, <code>description</code>, <code>duration</code>,{" "}
+            <code>size</code>, <code>timestamp</code>, <code>url_website</code>). Bei{" "}
+            <code>duration</code> gilt der Wert in Minuten.
           </p>
         </div>
         <div>
           <p className="font-medium text-foreground/90">titleRegexRules (JSON-Array)</p>
           <pre className="mt-1 overflow-x-auto rounded border bg-background p-2 font-mono text-[11px]">
-            {`[{"pattern":"^Tatort:\\\\s*","replacement":""}]`}
+            {`[{"type":"regex","field":"title","pattern":"^Tatort:\\\\s*(.+)"}]`}
           </pre>
+          <p className="mt-1">
+            Unterstützte Regeltypen:{" "}
+            <code>{`{"type":"regex","field":"title","pattern":"..."}`}</code> und{" "}
+            <code>{`{"type":"static","value":"..."}`}</code>.
+          </p>
         </div>
         <p>
           Hinweis zu <code>seasonRegex</code> / <code>episodeRegex</code>: Die erste Capture-Gruppe{" "}

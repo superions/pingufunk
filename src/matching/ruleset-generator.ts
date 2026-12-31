@@ -70,6 +70,26 @@ export async function generateRulesetForShow(
   return generateRulesetFromResults(tvdbId, showInfo, results);
 }
 
+function deriveMinimumDurationMinutes(showInfo: TvdbData): number {
+  const positiveRuntime = (rt: number | null | undefined): rt is number =>
+    typeof rt === "number" && Number.isFinite(rt) && rt > 0;
+  // Prefer regular seasons (`seasonNumber > 0`) so short Season-0 specials/teasers never collapse the filter.
+  const regularRuntimes = showInfo.episodes
+    .filter((ep) => ep.seasonNumber > 0)
+    .map((ep) => ep.runtime)
+    .filter(positiveRuntime);
+  const runtimes =
+    regularRuntimes.length > 0
+      ? regularRuntimes
+      : showInfo.episodes.map((ep) => ep.runtime).filter(positiveRuntime);
+  if (runtimes.length === 0) return 15;
+  const sorted = [...runtimes].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  const median =
+    sorted.length % 2 === 1 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+  return Math.max(1, Math.min(15, Math.floor(median * 0.5)));
+}
+
 async function generateRulesetFromResults(
   tvdbId: number,
   showInfo: TvdbData,
@@ -89,6 +109,7 @@ async function generateRulesetFromResults(
   );
   const strategy = detectMatchingStrategy(topicResults, matchingTopic);
   const patterns = generateRegexPatterns(topicResults, strategy, matchingTopic);
+  const minDurationMinutes = deriveMinimumDurationMinutes(showInfo);
 
   assertWritesEnabled();
   logger.info(
@@ -104,7 +125,9 @@ async function generateRulesetFromResults(
         showName: showInfo.name,
         germanName: showInfo.germanName,
         matchingStrategy: strategy,
-        filters: '[{"attribute":"duration","type":"GreaterThan","value":"15"}]',
+        filters: JSON.stringify([
+          { attribute: "duration", type: "GreaterThan", value: String(minDurationMinutes) },
+        ]),
         episodeRegex: patterns.episodeRegex,
         seasonRegex: patterns.seasonRegex,
         titleRegexRules: patterns.titleRegexRules,

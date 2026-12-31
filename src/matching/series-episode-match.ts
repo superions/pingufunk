@@ -80,6 +80,15 @@ function addTitleIndexKey(
   bucket.add(episode);
 }
 
+const GENERIC_PART_OR_EPISODE_PATTERN =
+  /^(?:teil|part|folge|episode|kapitel|chapter)\s+\d+(?:\s*(?:von|of)\s*\d+)?$/i;
+
+function isGenericEpisodeSegment(raw: string, normalizedWithNumbers: string): boolean {
+  return (
+    isPlaceholderEpisodeTitle(raw) || GENERIC_PART_OR_EPISODE_PATTERN.test(normalizedWithNumbers)
+  );
+}
+
 function buildEpisodeTitleIndexes(
   targetEpisodes: readonly TvdbData["episodes"][number][],
   names: readonly string[],
@@ -91,11 +100,12 @@ function buildEpisodeTitleIndexes(
     index: Map<string, Set<TvdbData["episodes"][number]>>,
     episode: TvdbData["episodes"][number],
     target: string,
-    targetTail: string
+    targetTail: string,
+    includeTail: boolean
   ) => {
     if ([...target].length < 3) return;
     addTitleIndexKey(index, target, episode);
-    const hasTail = [...targetTail].length >= 3;
+    const hasTail = includeTail && [...targetTail].length >= 3;
     if (hasTail) addTitleIndexKey(index, targetTail, episode);
     for (const name of names) {
       addTitleIndexKey(index, `${name}: ${target}`, episode);
@@ -116,14 +126,65 @@ function buildEpisodeTitleIndexes(
       }
       const full = normalizeEpisodeTitle(candidateName);
       const fullNum = normalizeEpisodeTitleWithNumbers(candidateName);
+      const rawTail = candidateName
+        .split(/\s*[:–—|]\s*|\s+-\s+/)
+        .at(-1)!
+        .trim();
       const tail = full.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
       const tailNum = fullNum.split(/\s*[:–—|]\s*|\s+-\s+/).at(-1)!;
-      addTarget(byTitle, episode, full, tail);
-      addTarget(byTitleNum, episode, fullNum, tailNum);
+      const includeTail = !skipPlaceholders || !isGenericEpisodeSegment(rawTail, tailNum);
+      addTarget(byTitle, episode, full, tail, includeTail);
+      addTarget(byTitleNum, episode, fullNum, tailNum, includeTail);
     }
   }
 
   return { byTitle, byTitleNum };
+}
+
+export interface ShowConcreteTitleIndex {
+  nameSet: Set<string>;
+  indexes: ReturnType<typeof buildEpisodeTitleIndexes>;
+}
+
+/** Build a concrete episode-title index across all episodes of a show (skipping placeholders). */
+export function buildShowConcreteTitleIndex(
+  show: TvdbData,
+  ruleTopics: readonly string[] = []
+): ShowConcreteTitleIndex {
+  const names = [
+    show.name,
+    show.germanName,
+    ...show.aliases.map((alias) => alias.name),
+    ...ruleTopics,
+  ]
+    .filter((name): name is string => !!name)
+    .map(normalizeMatchText);
+  return {
+    nameSet: new Set(names),
+    indexes: buildEpisodeTitleIndexes(show.episodes, names, true),
+  };
+}
+
+/**
+ * Return true when a candidate's non-generic episode title unambiguously names a DIFFERENT
+ * concrete episode of the same show (preventing misnumbered broadcaster SxxExx coordinates
+ * from silently overwriting another episode in Stage 2 or Stage 3).
+ */
+export function candidateContradictsOtherShowEpisode(
+  rawEpisodeName: string,
+  targetEpisode: TvdbData["episodes"][number],
+  showIndex: ShowConcreteTitleIndex
+): boolean {
+  const cleanedTitle = rawEpisodeName
+    .replace(/\s*\((?:klare Sprache|Gebärdensprache)\)\s*$/i, "")
+    .replace(/\s*\((?:19|20)\d{2}\)\s*$/, "");
+  const title = normalizeEpisodeTitle(cleanedTitle);
+  if (!title) return false;
+  if (showIndex.nameSet.has(normalizeMatchText(cleanedTitle))) return false;
+  const titleNum = normalizeEpisodeTitleWithNumbers(cleanedTitle);
+  if (isGenericEpisodeSegment(cleanedTitle, titleNum)) return false;
+  const knownMatches = lookupTitleMatches(showIndex.indexes, title, titleNum);
+  return knownMatches.size > 0 && !knownMatches.has(targetEpisode);
 }
 
 function lookupTitleMatches(
@@ -202,6 +263,7 @@ export function matchSonarrEpisodes(
   // per-episode Zod diagnostic parses on large series (e.g. Tatort with 1,300+ episodes).
   const activeTitleIndexes = buildEpisodeTitleIndexes(episodes, names, true);
   let allShowTitleIndexes: ReturnType<typeof buildEpisodeTitleIndexes> | null = null;
+  let allShowConcreteTitleIndexes: ReturnType<typeof buildEpisodeTitleIndexes> | null = null;
 
   const regular = show.episodes.filter((episode) => episode.seasonNumber > 0);
   const isSingleSeasonComplete =
@@ -324,6 +386,9 @@ export function matchSonarrEpisodes(
       let missingIdentities = 0;
       let aliasConflicts = 0;
       const singleCoordinateCandidate = sourceSeason !== null && sourceEpisodes.length === 1;
+      const candidateTitleIsShowName = nameSet.has(normalizeMatchText(cleanedTitle));
+      const candidateTitleIsGeneric = isGenericEpisodeSegment(cleanedTitle, titleNum);
+      let knownShowTitleMatches: Set<TvdbData["episodes"][number]> | null = null;
 
       for (const info of episodeInfos) {
         const { episode, airedYear, isPlaceholder, hasValidRuntime } = info;
@@ -349,10 +414,35 @@ export function matchSonarrEpisodes(
           yearConflicts++;
           continue;
         }
-        const coordinateMatches = singleCoordinateCandidate && hasValidRuntime;
-        const identityMatches = (!isPlaceholder && titleMatches.has(episode)) || coordinateMatches;
+        const titleMatched = !isPlaceholder && titleMatches.has(episode);
+        // Never let broadcaster coordinates override a concrete title that belongs to another
+        // episode of the same show, while preserving cross-language coordinate matches and
+        // generic part/episode markers ("Teil 1", "Folge 1").
+        let titleContradictsAnotherEpisode = false;
+        if (
+          !titleMatched &&
+          singleCoordinateCandidate &&
+          hasValidRuntime &&
+          title &&
+          !candidateTitleIsShowName &&
+          !candidateTitleIsGeneric
+        ) {
+          if (knownShowTitleMatches === null) {
+            allShowConcreteTitleIndexes ??= buildEpisodeTitleIndexes(show.episodes, names, true);
+            knownShowTitleMatches = lookupTitleMatches(
+              allShowConcreteTitleIndexes,
+              title,
+              titleNum
+            );
+          }
+          titleContradictsAnotherEpisode =
+            knownShowTitleMatches.size > 0 && !knownShowTitleMatches.has(episode);
+        }
+        const coordinateMatches =
+          singleCoordinateCandidate && hasValidRuntime && !titleContradictsAnotherEpisode;
+        const identityMatches = titleMatched || coordinateMatches;
         if (!identityMatches) {
-          if (isPlaceholder) missingIdentities++;
+          if (isPlaceholder && !titleContradictsAnotherEpisode) missingIdentities++;
           else aliasConflicts++;
           continue;
         }

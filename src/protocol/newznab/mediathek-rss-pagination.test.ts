@@ -69,6 +69,9 @@ import {
   fetchMixedSearchForRssSync,
   fetchSearchResultsForRssSync,
 } from "./mediathek";
+import { generateMatchedMovieRssItems, generateRssItems } from "./item-builder";
+import { assembleMovieReleases, assembleRecentMovieReleases } from "./mediathek-release";
+import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { withIndexerApiKey, withIndexerUrl } from "@/lib/indexer-url";
 
 function makeEpisode(num: number): MatchedEpisodeInfo {
@@ -251,5 +254,128 @@ describe("A5.6 RSS snapshot pagination", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("prefers contentDates.broadcastAt over shared filmlisteTimestamp for pubDate and drops conflicted movie remakes", async () => {
+    const sharedSyncEpoch = Math.floor(new Date("2026-06-20T03:00:00Z").getTime() / 1000);
+    const olderBroadcast = Math.floor(new Date("2026-06-10T18:00:00Z").getTime() / 1000);
+    const newerBroadcast = Math.floor(new Date("2026-06-18T20:15:00Z").getTime() / 1000);
+
+    const older = makeEpisode(1);
+    older.item.filmlisteTimestamp = sharedSyncEpoch;
+    older.item.contentDates = { broadcastAt: olderBroadcast, catalogueUpdatedAt: sharedSyncEpoch };
+    const newer = makeEpisode(2);
+    newer.item.filmlisteTimestamp = sharedSyncEpoch;
+    newer.item.contentDates = { broadcastAt: newerBroadcast, catalogueUpdatedAt: sharedSyncEpoch };
+
+    const [olderRss] = generateRssItems(older, "720p");
+    const [newerRss] = generateRssItems(newer, "720p");
+    expect(olderRss.pubDate).toBe(new Date(olderBroadcast * 1000).toUTCString());
+    expect(newerRss.pubDate).toBe(new Date(newerBroadcast * 1000).toUTCString());
+    expect(newerRss.attributes).toContainEqual({
+      name: "usenetdate",
+      value: new Date(newerBroadcast * 1000).toUTCString(),
+    });
+    expect(Date.parse(newerRss.pubDate)).toBeGreaterThan(Date.parse(olderRss.pubDate));
+
+    const movieData = {
+      tmdbId: 505,
+      imdbId: "tt0000505",
+      title: "Remake Film",
+      germanTitle: "Remake Film",
+      runtime: 90,
+      productionYear: 2024,
+      releaseDate: "2024-05-01",
+    };
+    const remakeItem = {
+      ...older.item,
+      topic: "Spielfilm",
+      title: "Remake Film (1985)",
+      duration: 5400,
+    };
+
+    // Confirmed year_conflict must be dropped from both explicit search and recent RSS
+    expect(
+      generateMatchedMovieRssItems(
+        {
+          item: remakeItem,
+          score: 100,
+          titleMatch: "exact",
+          durationDiff: 0,
+          identityVerified: false,
+          conflictReason: "year_conflict",
+        },
+        movieData,
+        "720p"
+      )
+    ).toEqual([]);
+
+    expect(
+      await assembleRecentMovieReleases(
+        [
+          {
+            match: {
+              item: remakeItem,
+              score: 100,
+              titleMatch: "exact",
+              durationDiff: 0,
+              identityVerified: false,
+              conflictReason: "year_conflict",
+            },
+            movie: movieData,
+          },
+        ],
+        new HttpRequestBudget(4, 5_000),
+        "720p"
+      )
+    ).toEqual([]);
+
+    // Confirmed year_conflict must be dropped before enrichment in assembleMovieReleases and never evict a valid film sharing url_website
+    const validFilmItem = {
+      ...older.item,
+      topic: "Spielfilm",
+      title: "Remake Film (2024)",
+      duration: 5400,
+      audioLanguage: undefined,
+    };
+    const assembledValid = await assembleMovieReleases(
+      [
+        {
+          item: { ...remakeItem, url_website: validFilmItem.url_website, audioLanguage: "deu" },
+          score: 100,
+          titleMatch: "exact",
+          durationDiff: 0,
+          identityVerified: false,
+          conflictReason: "year_conflict",
+        },
+        {
+          item: validFilmItem,
+          score: 100,
+          titleMatch: "exact",
+          durationDiff: 0,
+          identityVerified: true,
+        },
+      ],
+      movieData,
+      new HttpRequestBudget(4, 5_000),
+      "720p"
+    );
+    expect(assembledValid).toHaveLength(1);
+    expect(assembledValid[0].title).toContain("Remake.Film.2024");
+
+    // Unverified candidate without conflictReason (e.g. missing movie runtime) still emits neutral generic item
+    const neutral = generateMatchedMovieRssItems(
+      {
+        item: { ...remakeItem, title: "Remake Film" },
+        score: 100,
+        titleMatch: "exact",
+        durationDiff: 0,
+        identityVerified: false,
+      },
+      { ...movieData, runtime: null },
+      "720p"
+    );
+    expect(neutral).toHaveLength(1);
+    expect(neutral[0].pubDate).toBe(new Date(olderBroadcast * 1000).toUTCString());
   });
 });
