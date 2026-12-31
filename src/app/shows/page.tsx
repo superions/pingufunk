@@ -35,7 +35,7 @@ interface Show {
   };
 }
 
-type AvailabilityFilter = "all" | "available" | "not_found" | "expiring";
+type AvailabilityFilter = "all" | "available" | "match_blocked" | "not_found" | "expiring";
 type MediaKindFilter = "all" | "series" | "movies";
 
 function sortByEarliestExpiry<T extends { earliestAvailableUntil: string | null; title: string }>(
@@ -227,6 +227,7 @@ export default function ShowsPage() {
                       ["all", "Alle"],
                       ["available", "Verfügbar"],
                       ["expiring", "Bald ablaufend (≤ 7 Tage)"],
+                      ["match_blocked", "Match blockiert"],
                       ["not_found", "Nicht gefunden"],
                     ] as const
                   ).map(([value, label]) => (
@@ -234,6 +235,7 @@ export default function ShowsPage() {
                       key={value}
                       size="sm"
                       variant={availabilityFilter === value ? "default" : "outline"}
+                      aria-pressed={availabilityFilter === value}
                       onClick={() => setAvailabilityFilter(value)}
                     >
                       {value === "expiring" && <Clock className="w-3.5 h-3.5 mr-1" />}
@@ -269,6 +271,7 @@ export default function ShowsPage() {
                         key={value}
                         size="sm"
                         variant={kindFilter === value ? "secondary" : "outline"}
+                        aria-pressed={kindFilter === value}
                         onClick={() => setKindFilter(value)}
                       >
                         {label}

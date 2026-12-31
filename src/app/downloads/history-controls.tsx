@@ -150,6 +150,7 @@ export function HistorySection({
                         <Button
                           variant="ghost"
                           size="icon"
+                          aria-label={`Download ${item.name} erneut versuchen`}
                           onClick={() => onRetryItem(item.nzo_id)}
                           title="Erneut versuchen"
                           disabled={!writesEnabled || pendingIds.has(item.nzo_id)}

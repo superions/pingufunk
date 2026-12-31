@@ -33,6 +33,7 @@ vi.mock("@/contexts/settings-context", () => ({
 }));
 
 import SetupPage from "./page";
+import { ArrSetupTabs } from "./arr-setup-tabs";
 
 describe("SetupPage step 2 inline API validation feedback (P3.1)", () => {
   beforeEach(() => {
@@ -75,5 +76,22 @@ describe("SetupPage step 2 inline API validation feedback (P3.1)", () => {
     });
     expect(screen.getByText(/Verbunden \(42 ms\)/)).toBeTruthy();
     expect(screen.getByText("Fehler")).toBeTruthy();
+  });
+
+  it("exposes accessible aria-labels on ArrSetupTabs copy buttons", () => {
+    const onCopy = vi.fn();
+    render(
+      <ArrSetupTabs
+        baseUrl="https://pingufunk.example"
+        hostname="pingufunk"
+        port="6767"
+        pingufunkApiKeyStatus="present"
+        onCopy={onCopy}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Newznab-URL für Sonarr kopieren" }));
+    expect(onCopy).toHaveBeenCalledWith("https://pingufunk.example/api/newznab");
+    fireEvent.click(screen.getByRole("button", { name: "Host für Sonarr kopieren" }));
+    expect(onCopy).toHaveBeenCalledWith("pingufunk");
   });
 });

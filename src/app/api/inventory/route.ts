@@ -17,6 +17,7 @@ export const GET = withApiHandler(
       rawType === "series" || rawType === "movies" || rawType === "all" ? rawType : "all";
     const availability =
       rawAvailability === "available" ||
+      rawAvailability === "match_blocked" ||
       rawAvailability === "not_found" ||
       rawAvailability === "all"
         ? rawAvailability

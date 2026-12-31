@@ -229,7 +229,12 @@ export default function SearchPage() {
               ))}
               {mediaType === "movie" && (
                 <span className="text-xs text-muted-foreground">
-                  Filtert auf Mindestlaufzeit für Filme
+                  Filtert auf Mindestlaufzeit für Filme und blendet erkannte Serien aus
+                </span>
+              )}
+              {mediaType === "series" && (
+                <span className="text-xs text-muted-foreground">
+                  Blendet als Film erkannte Themen aus
                 </span>
               )}
             </div>

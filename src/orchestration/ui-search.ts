@@ -214,14 +214,44 @@ export async function executeUiSearch(
         broadcastSortKey(b) - broadcastSortKey(a) || b.filmlisteTimestamp - a.filmlisteTimestamp
     );
 
+    // Resolve topic categories before applying media-type filtering so `type=series` excludes
+    // classified movies and `type=movie` excludes classified TV series (preserving `unknown`
+    // topics when TMDB is unconfigured or inconclusive). When a channel filter is active,
+    // prioritize its topics first within the bounded TMDB lookup budget.
+    const shouldFilterByType = params.type === "series" || params.type === "movie";
+    const topicsForTypeFilter = shouldFilterByType
+      ? params.channelFilter
+        ? [
+            ...new Set([
+              ...eligibleAll
+                .filter(
+                  (item) => item.channel.trim().toLowerCase() === params.channelFilter.toLowerCase()
+                )
+                .map((i) => i.topic),
+              ...eligibleAll.map((i) => i.topic),
+            ]),
+          ]
+        : [...new Set(eligibleAll.map((i) => i.topic))]
+      : [];
+    const categories = shouldFilterByType
+      ? await getCategoriesForTopics(topicsForTypeFilter)
+      : new Map<string, CategoryType>();
+
+    const eligibleTyped =
+      params.type === "series"
+        ? eligibleAll.filter((item) => categories.get(item.topic) !== "movie")
+        : params.type === "movie"
+          ? eligibleAll.filter((item) => categories.get(item.topic) !== "tv")
+          : eligibleAll;
+
     const channels = [
-      ...new Set(eligibleAll.map((item) => item.channel.trim()).filter(Boolean)),
+      ...new Set(eligibleTyped.map((item) => item.channel.trim()).filter(Boolean)),
     ].sort((a, b) => a.localeCompare(b, "de"));
     const eligible = params.channelFilter
-      ? eligibleAll.filter(
+      ? eligibleTyped.filter(
           (item) => item.channel.trim().toLowerCase() === params.channelFilter.toLowerCase()
         )
-      : eligibleAll;
+      : eligibleTyped;
 
     const coverage: UiSearchCoverage = {
       ...window.coverage,
@@ -230,7 +260,9 @@ export async function executeUiSearch(
       resultLimitReached: eligible.length > params.limit,
     };
     const selected = eligible.slice(0, params.limit);
-    const categories = await getCategoriesForTopics([...new Set(selected.map((i) => i.topic))]);
+    const resultCategories = shouldFilterByType
+      ? categories
+      : await getCategoriesForTopics([...new Set(selected.map((i) => i.topic))]);
     const nowMs = Date.now();
     const results = selected.map((item) =>
       formatSearchResult(
@@ -239,7 +271,7 @@ export async function executeUiSearch(
         arteVideoId(item.url_website) ? undefined : storedRowByEligible.get(item),
         nowMs,
         buildNzb,
-        categories.get(item.topic)
+        resultCategories.get(item.topic)
       )
     );
     const errors = window.coverage.sources

@@ -35,7 +35,7 @@ interface SettingsContextType {
   webhookStatus: PingufunkApiKeyStatus;
   updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
-  refreshSettings: () => Promise<void>;
+  refreshSettings: () => Promise<boolean | void>;
 }
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
@@ -57,7 +57,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const responseOrder = useRef(new SettingsResponseOrder());
   const hasFetchedForSession = useRef(false);
 
-  const fetchSettings = useCallback(async () => {
+  const fetchSettings = useCallback(async (): Promise<boolean> => {
     const epoch = responseOrder.current.beginRead();
     try {
       setIsLoading(true);
@@ -85,10 +85,13 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setPingufunkApiKeyStatus(parseSecretStatus(headers.get("X-Pingufunk-Api-Key-Status")));
         setUiAuthStatus(parseSecretStatus(headers.get("X-Pingufunk-Ui-Auth-Status")));
         setWebhookStatus(parseSecretStatus(headers.get("X-Pingufunk-Webhook-Status")));
+        return true;
       }
+      return false;
     } catch (err) {
       if (responseOrder.current.isCurrent(epoch))
         setError(err instanceof Error ? err.message : "Unknown error");
+      return false;
     } finally {
       if (responseOrder.current.isCurrent(epoch)) setIsLoading(false);
     }

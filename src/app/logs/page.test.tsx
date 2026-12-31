@@ -100,5 +100,16 @@ describe("LogsPage (/logs) filter race protection & accessibility (P3.3)", () =>
 
     expect(screen.getByText("Aktueller Fehler-Eintrag")).toBeTruthy();
     expect(screen.queryByText("Veralteter Alle-Eintrag")).toBeNull();
+
+    // Sync filter button queries /api/diagnostics?filter=sync.
+    const syncButton = screen.getByRole("button", { name: "Sync" });
+    await user.click(syncButton);
+    expect(syncButton.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        "/api/diagnostics?filter=sync",
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      )
+    );
   });
 });

@@ -305,4 +305,85 @@ describe("ui-search (parseUiSearchParams & executeUiSearch)", () => {
     expect(failedRes.status).toBe(502);
     expect(failedRes.body.error).toBe("Provider search failed");
   });
+
+  it("filters classified movies out for type=series and classified TV shows out for type=movie while keeping unknown topics", async () => {
+    const seriesItem = makeItem({
+      channel: "ARD",
+      topic: "Tatort",
+      title: "Folge 1",
+      duration: 5400,
+      filmlisteTimestamp: 1735949000,
+    });
+    const movieItem = makeItem({
+      channel: "ZDF",
+      topic: "Der Vorname",
+      title: "Spielfilm",
+      duration: 5400,
+      filmlisteTimestamp: 1735948900,
+      url_video_hd: "https://cdn.zdf.de/film-hd.mp4",
+      url_video: "https://cdn.zdf.de/film.mp4",
+    });
+    const unknownItem = makeItem({
+      channel: "NDR",
+      topic: "Nordmagazin",
+      title: "Sendung",
+      duration: 5400,
+      filmlisteTimestamp: 1735948800,
+      url_video_hd: "https://cdn.ndr.de/mag-hd.mp4",
+      url_video: "https://cdn.ndr.de/mag.mp4",
+    });
+
+    getCategoriesForTopicsMock.mockResolvedValue(
+      new Map([
+        ["Tatort", "tv"],
+        ["Der Vorname", "movie"],
+        ["Nordmagazin", "unknown"],
+      ])
+    );
+
+    queryContentWindowMock.mockResolvedValueOnce({
+      items: [seriesItem, movieItem, unknownItem],
+      coverage: { sources: [{ providerId: "mediathek", state: "complete", count: 3 }] },
+    });
+    const seriesRes = await executeUiSearch(
+      {
+        q: "Abend",
+        limit: 50,
+        type: "series",
+        provider: null,
+        providerForm: false,
+        channelFilter: "",
+      },
+      fakeBuildNzb
+    );
+    expect(seriesRes.status).toBe(200);
+    expect((seriesRes.body.results as Array<{ topic: string }>).map((r) => r.topic)).toEqual([
+      "Tatort",
+      "Nordmagazin",
+    ]);
+    expect(seriesRes.body.channels).toEqual(["ARD", "NDR"]);
+    expect((seriesRes.body.coverage as { eligibleCount: number }).eligibleCount).toBe(2);
+
+    queryContentWindowMock.mockResolvedValueOnce({
+      items: [seriesItem, movieItem, unknownItem],
+      coverage: { sources: [{ providerId: "mediathek", state: "complete", count: 3 }] },
+    });
+    const movieRes = await executeUiSearch(
+      {
+        q: "Abend",
+        limit: 50,
+        type: "movie",
+        provider: null,
+        providerForm: false,
+        channelFilter: "",
+      },
+      fakeBuildNzb
+    );
+    expect(movieRes.status).toBe(200);
+    expect((movieRes.body.results as Array<{ topic: string }>).map((r) => r.topic)).toEqual([
+      "Der Vorname",
+      "Nordmagazin",
+    ]);
+    expect(movieRes.body.channels).toEqual(["NDR", "ZDF"]);
+  });
 });

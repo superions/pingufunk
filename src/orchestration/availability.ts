@@ -93,7 +93,7 @@ export interface InventoryAvailabilityResponse {
 export async function computeInventoryAvailability(options?: {
   store?: CatalogueStore;
   type?: "all" | "series" | "movies";
-  availability?: "all" | "available" | "not_found";
+  availability?: "all" | "available" | "match_blocked" | "not_found";
   expiringWithinDays?: number;
   now?: Date;
 }): Promise<InventoryAvailabilityResponse> {
@@ -325,6 +325,7 @@ export async function computeInventoryAvailability(options?: {
     }
     if (availFilter === "all") return true;
     if (availFilter === "available") return status === "available" || status === "ad_or_ov_only";
+    if (availFilter === "match_blocked") return status === "match_blocked";
     return status === "not_found";
   };
 

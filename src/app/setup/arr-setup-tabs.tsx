@@ -98,7 +98,12 @@ export function ArrSetupTabs({
                 <span className="text-sm">URL:</span>
                 <div className="flex items-center gap-2">
                   <code className="bg-background px-2 py-1 rounded text-sm">{newznabUrl}</code>
-                  <Button variant="ghost" size="sm" onClick={() => onCopy(newznabUrl)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Newznab-URL für ${tab.label} kopieren`}
+                    onClick={() => onCopy(newznabUrl)}
+                  >
                     <Copy className="w-4 h-4" />
                   </Button>
                 </div>
@@ -129,7 +134,12 @@ export function ArrSetupTabs({
                 <span className="text-sm">Host:</span>
                 <div className="flex items-center gap-2">
                   <code className="bg-background px-2 py-1 rounded text-sm">{hostname}</code>
-                  <Button variant="ghost" size="sm" onClick={() => onCopy(hostname)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Host für ${tab.label} kopieren`}
+                    onClick={() => onCopy(hostname)}
+                  >
                     <Copy className="w-4 h-4" />
                   </Button>
                 </div>

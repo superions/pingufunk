@@ -55,6 +55,15 @@ export function useSettingsForm({
     setSaveFeedback(null);
   };
 
+  /**
+   * Discard unsaved local edits and stale save banners after reloading persisted settings.
+   * Passing the pre-reload `snapshot` preserves any edits typed while the reload was in flight.
+   */
+  const resetDraft = (snapshot?: Partial<Record<WritableSettingKey, string>>): void => {
+    setFormState((previous) => (snapshot ? clearSubmittedFields(previous, snapshot) : {}));
+    setSaveFeedback(null);
+  };
+
   const formError = (keys: readonly WritableSettingKey[]) =>
     keys.some((key) => normalizeSetting(key, getFieldValue(key)) === null);
   const integrationFormError = (app: "sonarr" | "radarr") => {
@@ -147,5 +156,6 @@ export function useSettingsForm({
     isSaving,
     saveFeedback,
     dismissSaveFeedback,
+    resetDraft,
   };
 }

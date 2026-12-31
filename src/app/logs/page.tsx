@@ -15,13 +15,14 @@ import { useLiveEvents } from "@/hooks/use-live-events";
 import { apiFetch } from "@/lib/api-client";
 import { MatchDebugger, type MatchDebuggerInitialTarget } from "./match-debugger";
 
-type FilterKey = "all" | "search" | "download" | "error";
+type FilterKey = "all" | "search" | "download" | "sync" | "error";
 type DiagnosticEvent = LiveActivityEvent;
 
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: "all", label: "Alle" },
   { key: "search", label: "Suche/RSS" },
   { key: "download", label: "Downloads" },
+  { key: "sync", label: "Sync" },
   { key: "error", label: "Fehler" },
 ];
 

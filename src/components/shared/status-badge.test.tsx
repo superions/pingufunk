@@ -46,6 +46,7 @@ describe("getStatusBadge, German Sidebar & semantic link/button structure (P3.3)
     const cases: Array<[string, string]> = [
       ["Downloading", "Lädt"],
       ["extracting", "Konvertiert"],
+      ["converting", "Konvertiert"],
       ["Queued", "Warteschlange"],
       ["Completed", "Abgeschlossen"],
       ["Failed", "Fehlgeschlagen"],
@@ -56,13 +57,20 @@ describe("getStatusBadge, German Sidebar & semantic link/button structure (P3.3)
     for (const [status, expectedLabel] of cases) {
       const { container, unmount } = render(getStatusBadge(status));
       expect(container.textContent).toBe(expectedLabel);
+      if (["Downloading", "extracting", "converting", "Completed"].includes(status)) {
+        expect(container.firstElementChild?.className).toContain("text-white");
+      }
       unmount();
     }
   });
 
-  it("uses German label Einstellungen in Sidebar", () => {
+  it("uses German label Einstellungen and sets aria-current=page in Sidebar", () => {
     render(<Sidebar />);
-    expect(screen.getByRole("link", { name: "Einstellungen" })).toBeTruthy();
+    const settingsLink = screen.getByRole("link", { name: "Einstellungen" });
+    const dashboardLink = screen.getByRole("link", { name: "Dashboard" });
+    expect(settingsLink.getAttribute("aria-current")).toBe("page");
+    expect(dashboardLink.getAttribute("aria-current")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Hauptnavigation" })).toBeTruthy();
     expect(screen.queryByText("Settings")).toBeNull();
   });
 

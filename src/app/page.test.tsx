@@ -173,4 +173,48 @@ describe("Dashboard (src/app/page.tsx) exact history count & ops strip (P3.4)", 
       .filter((href) => href && /^\/[sm]\d$/.test(href));
     expect(links).toEqual(["/s2", "/m1", "/m3", "/m2", "/s1"]);
   });
+
+  it("omits bogus 0:00:00 ETA on queued/paused/converting queue slots while displaying live speed and ETA for active downloads", async () => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/downloads")) {
+        return {
+          queue: {
+            slots: [
+              {
+                nzo_id: "q-1",
+                filename: "Queued.Show.mkv",
+                status: "Queued",
+                percentage: "0",
+                timeleft: "0:00:00",
+                mb: "1200.00",
+                mbleft: "1200.00",
+                speed: "",
+              },
+              {
+                nzo_id: "q-2",
+                filename: "Active.Show.mkv",
+                status: "Downloading",
+                percentage: "42",
+                timeleft: "0:04:10",
+                mb: "1200.00",
+                mbleft: "700.00",
+                speed: "12.5 MB/s",
+              },
+            ],
+          },
+          history: { noofslots: 0, slots: [] },
+        };
+      }
+      if (url.startsWith("/api/inventory")) return { series: [], movies: [] };
+      if (url === "/api/system") throw new Error("skip");
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    render(<Dashboard />);
+    await waitFor(() => {
+      expect(screen.getByText("Wartet in Warteschlange")).toBeTruthy();
+      expect(screen.getByText("12.5 MB/s · 0:04:10 verbleibend")).toBeTruthy();
+    });
+    expect(screen.queryByText(/0:00:00/)).toBeNull();
+  });
 });

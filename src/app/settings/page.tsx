@@ -50,18 +50,29 @@ export default function SettingsPage() {
     refreshSettings,
   } = useSettings();
   const form = useSettingsForm({ settings, updateSettings });
-  const { getFieldValue, setFieldValue, handleSave, isSaving, saveFeedback, dismissSaveFeedback } =
-    form;
+  const {
+    getFieldValue,
+    setFieldValue,
+    handleSave,
+    isSaving,
+    saveFeedback,
+    dismissSaveFeedback,
+    resetDraft,
+  } = form;
   const refreshing = useRef(false);
   const handleRefresh = async () => {
     if (refreshing.current || isSaving) return;
     refreshing.current = true;
+    const draftSnapshot = { ...form.formState };
     try {
-      await refreshSettings();
+      const reloaded = await refreshSettings();
+      if (reloaded !== false) resetDraft(draftSnapshot);
     } finally {
       refreshing.current = false;
     }
   };
+  const [activeTab, setActiveTab] = useState("general");
+  const [youtubeMounted, setYoutubeMounted] = useState(false);
   const [isClearing, setIsClearing] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [clearResult, setClearResult] = useState({ show: false, success: false, message: "" });
@@ -175,8 +186,10 @@ export default function SettingsPage() {
       <Card>
         <CardContent className="p-6">
           <Tabs
-            defaultValue="general"
+            value={activeTab}
             onValueChange={(value) => {
+              setActiveTab(value);
+              if (value === "youtube") setYoutubeMounted(true);
               if (value === "system") void fetchSystemInfo();
             }}
           >
@@ -204,8 +217,13 @@ export default function SettingsPage() {
               </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="youtube">
-              <YoutubeSettings />
+            <TabsContent
+              value="youtube"
+              forceMount={youtubeMounted ? true : undefined}
+              hidden={activeTab !== "youtube"}
+              className="data-[state=inactive]:hidden"
+            >
+              {youtubeMounted ? <YoutubeSettings /> : null}
             </TabsContent>
 
             {/* General Tab */}

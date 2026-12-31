@@ -169,5 +169,16 @@ describe("ShowsPage (/shows)", () => {
 
     expect(screen.getByText("Aktuelle Filter-Serie")).toBeTruthy();
     expect(screen.queryByText("Veraltete Antwort")).toBeNull();
+
+    // Match-blocked filter button is exposed, selectable, and queries availability=match_blocked.
+    const blockedButton = screen.getByRole("button", { name: "Match blockiert" });
+    await user.click(blockedButton);
+    expect(blockedButton.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith(
+        "/api/inventory?type=all&availability=match_blocked",
+        expect.any(Object)
+      )
+    );
   });
 });

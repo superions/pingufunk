@@ -38,6 +38,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body className={inter.className}>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-md focus:ring-2 focus:ring-ring"
+        >
+          Zum Hauptinhalt springen
+        </a>
         <SettingsProvider>
           <div className="flex h-screen overflow-hidden">
             {/* Desktop Sidebar */}
@@ -46,7 +52,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             {/* Main content area */}
             <div className="flex-1 flex flex-col overflow-hidden">
               {/* Page Content */}
-              <main className="flex-1 overflow-y-auto">{children}</main>
+              <main
+                id="main-content"
+                tabIndex={-1}
+                className="flex-1 overflow-y-auto focus:outline-none"
+              >
+                {children}
+              </main>
             </div>
           </div>
         </SettingsProvider>

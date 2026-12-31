@@ -42,6 +42,20 @@ interface ExpiringPreviewItem {
   searchHref: string;
 }
 
+function formatQueueTransferSummary(item: QueueSlot): string {
+  const status = item.status.toLowerCase();
+  if (status === "queued") return "Wartet in Warteschlange";
+  if (status === "paused") return "Pausiert";
+  if (status === "extracting" || status === "converting") return "Wird konvertiert";
+  const speed = item.speed?.trim();
+  const eta = item.timeleft?.trim();
+  const hasRealEta = Boolean(eta && eta !== "0:00:00");
+  if (speed && hasRealEta) return `${speed} · ${eta} verbleibend`;
+  if (speed) return speed;
+  if (hasRealEta) return `${eta} verbleibend`;
+  return "Läuft...";
+}
+
 export default function Dashboard() {
   const [queue, setQueue] = useState<QueueSlot[]>([]);
   const [history, setHistory] = useState<HistorySlot[]>([]);
@@ -333,7 +347,7 @@ export default function Dashboard() {
                     <div className="flex items-center gap-2 mt-1">
                       {getStatusBadge(item.status)}
                       <span className="text-xs text-muted-foreground">
-                        {item.speed} - {item.timeleft} verbleibend
+                        {formatQueueTransferSummary(item)}
                       </span>
                     </div>
                   </div>

@@ -6,6 +6,7 @@ vi.mock("@/components/job-diagnosis", () => ({
 }));
 
 import { HistorySection, type HistorySlot } from "./history-controls";
+import { QueueTable, type UiQueueSlot } from "./queue-controls";
 
 function makeSlot(overrides: Partial<HistorySlot> = {}): HistorySlot {
   return {
@@ -95,5 +96,74 @@ describe("HistorySection single-item delete confirmation dialog (P3.1)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Eintrag löschen" }));
     expect(onDeleteItem).toHaveBeenCalledWith("job-history-2", true);
+  });
+
+  it("provides accessible aria-label on failed history retry button and suppresses bogus 0:00:00 ETA on queued rows", () => {
+    const onRetryItem = vi.fn();
+    render(
+      <div>
+        <HistorySection
+          history={[makeSlot({ nzo_id: "fail-1", name: "Fail.Show.mkv", status: "Failed" })]}
+          completedCount={0}
+          failedCount={1}
+          writesEnabled={true}
+          busyGlobal={false}
+          pendingIds={new Set()}
+          isLoading={false}
+          isFresh={true}
+          hasReadError={false}
+          onRetryItem={onRetryItem}
+          onDeleteItem={vi.fn()}
+          onRetryFailed={vi.fn()}
+          onClearCompleted={vi.fn()}
+        />
+        <QueueTable
+          queue={
+            [
+              {
+                nzo_id: "q-queued",
+                filename: "Queued.Show.mkv",
+                status: "Queued",
+                percentage: "0",
+                timeleft: "0:00:00",
+                cat: "sonarr",
+                mb: "1000.00",
+                mbleft: "1000.00",
+                speed: "",
+              },
+              {
+                nzo_id: "q-active",
+                filename: "Downloading.Show.mkv",
+                status: "Downloading",
+                percentage: "50",
+                timeleft: "0:02:30",
+                cat: "sonarr",
+                mb: "1000.00",
+                mbleft: "500.00",
+                speed: "8.0 MB/s",
+              },
+            ] satisfies UiQueueSlot[]
+          }
+          categories={["sonarr"]}
+          writesEnabled={true}
+          pendingIds={new Set()}
+          onPauseItem={vi.fn()}
+          onResumeItem={vi.fn()}
+          onChangePriority={vi.fn()}
+          onChangeCategory={vi.fn()}
+          onDeleteItem={vi.fn()}
+        />
+      </div>
+    );
+
+    const retryBtn = screen.getByRole("button", {
+      name: "Download Fail.Show.mkv erneut versuchen",
+    });
+    fireEvent.click(retryBtn);
+    expect(onRetryItem).toHaveBeenCalledWith("fail-1");
+
+    expect(screen.queryByText("0:00:00")).toBeNull();
+    expect(screen.getByText("8.0 MB/s")).toBeTruthy();
+    expect(screen.getByText("0:02:30")).toBeTruthy();
   });
 });

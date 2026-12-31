@@ -288,8 +288,16 @@ export function QueueTable({
                     <span className="block text-xs text-muted-foreground">{item.mb} MB</span>
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-xs">
-                    <span className="block">{item.speed || "–"}</span>
-                    <span className="text-muted-foreground">{item.timeleft}</span>
+                    {lowerStatus === "downloading" ? (
+                      <>
+                        <span className="block">{item.speed?.trim() || "–"}</span>
+                        <span className="text-muted-foreground">
+                          {item.timeleft && item.timeleft !== "0:00:00" ? item.timeleft : "–"}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">–</span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">

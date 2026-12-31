@@ -119,7 +119,7 @@ export function Sidebar({ className }: SidebarProps) {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
+      <nav aria-label="Hauptnavigation" className="flex-1 p-2 space-y-4 overflow-y-auto">
         {navGroups.map((group, groupIndex) => (
           <div key={groupIndex} className="space-y-1">
             {groupIndex > 0 && <div className="h-px bg-border mx-2 my-2" />}
@@ -129,6 +129,7 @@ export function Sidebar({ className }: SidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={isActive ? "page" : undefined}
                   className={cn(
                     "flex items-center gap-3 px-3 py-2 rounded-lg transition-colors",
                     "hover:bg-accent hover:text-accent-foreground",
