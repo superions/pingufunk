@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { ShieldAlert } from "lucide-react";
 import { useOptionalLiveEventsContext } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 
 /**
  * Global maintenance-mode banner rendered across all authenticated routes whenever
@@ -12,6 +13,7 @@ import { useOptionalLiveEventsContext } from "@/contexts/live-events-context";
  */
 export function MaintenanceBanner() {
   const pathname = usePathname();
+  const { t } = useLocale();
   const liveContext = useOptionalLiveEventsContext();
   const [standaloneMaintenance, setStandaloneMaintenance] = useState(false);
 
@@ -44,8 +46,8 @@ export function MaintenanceBanner() {
     >
       <ShieldAlert className="h-4 w-4 shrink-0" />
       <span>
-        Wartungsmodus aktiv (<code>PINGUFUNK_WRITES_ENABLED=0</code>) — Schreibvorgänge, Downloads
-        und Hintergrund-Syncs sind pausiert.
+        {t("maintenance.bannerPrefix")} (<code>PINGUFUNK_WRITES_ENABLED=0</code>){" "}
+        {t("maintenance.bannerSuffix")}
       </span>
     </output>
   );

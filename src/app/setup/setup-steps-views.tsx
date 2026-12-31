@@ -13,14 +13,16 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useLocale } from "@/contexts/locale-context";
+import type { I18nKey } from "@/lib/i18n";
 
-const SETUP_STEPS = [
-  { id: "welcome", title: "Willkommen" },
-  { id: "paths", title: "Pfade" },
-  { id: "api", title: "API-Keys & Prüfung" },
-  { id: "arr", title: "*arr Setup" },
-  { id: "done", title: "Fertig" },
-] as const;
+const SETUP_STEPS: ReadonlyArray<{ id: string; titleKey: I18nKey }> = [
+  { id: "welcome", titleKey: "setup.step.welcome" },
+  { id: "paths", titleKey: "setup.step.paths" },
+  { id: "api", titleKey: "setup.step.api" },
+  { id: "arr", titleKey: "setup.step.arr" },
+  { id: "done", titleKey: "setup.step.done" },
+];
 
 export function SetupStepperNav({
   currentStep,
@@ -29,18 +31,22 @@ export function SetupStepperNav({
   currentStep: number;
   onSelectStep: (step: number) => void;
 }) {
+  const { t } = useLocale();
+  const activeStepTitle = t(SETUP_STEPS[currentStep].titleKey);
+
   return (
-    <nav aria-label="Setup-Schritte" className="mb-8">
+    <nav aria-label={t("setup.navAria")} className="mb-8">
       <ol className="flex items-center justify-between mb-3">
         {SETUP_STEPS.map((step, index) => {
           const isCurrent = index === currentStep;
           const isDone = index < currentStep;
+          const stepTitle = t(step.titleKey);
           return (
             <li key={step.id} className="flex items-center flex-1 last:flex-none">
               <button
                 type="button"
                 aria-current={isCurrent ? "step" : undefined}
-                aria-label={`Schritt ${index + 1}: ${step.title}`}
+                aria-label={t("setup.stepAria", { index: index + 1, title: stepTitle })}
                 onClick={() => onSelectStep(index)}
                 className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                   isCurrent
@@ -53,7 +59,7 @@ export function SetupStepperNav({
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold">
                   {isDone ? <Check className="w-3.5 h-3.5" /> : index + 1}
                 </span>
-                <span className="hidden sm:inline pr-1">{step.title}</span>
+                <span className="hidden sm:inline pr-1">{stepTitle}</span>
               </button>
               {index < SETUP_STEPS.length - 1 && (
                 <div
@@ -66,25 +72,27 @@ export function SetupStepperNav({
         })}
       </ol>
       <p className="text-center text-sm text-muted-foreground">
-        Schritt {currentStep + 1} von {SETUP_STEPS.length}: {SETUP_STEPS[currentStep].title}
+        {t("setup.stepCounter", {
+          current: currentStep + 1,
+          total: SETUP_STEPS.length,
+          title: activeStepTitle,
+        })}
       </p>
     </nav>
   );
 }
 
 export function SetupWelcomeStep({ onStart }: { onStart: () => void }) {
+  const { t } = useLocale();
   return (
     <div className="text-center py-8">
       <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">
         <Tv className="w-8 h-8 text-primary" />
       </div>
-      <h1 className="text-2xl font-bold mb-2">Willkommen bei Pingufunk</h1>
-      <p className="text-muted-foreground mb-6 max-w-md mx-auto">
-        Pingufunk indiziert Inhalte aus deutschsprachigen Mediatheken und macht sie für Sonarr und
-        Radarr verfügbar. Dieser Assistent führt dich durch die Einrichtung.
-      </p>
+      <h1 className="text-2xl font-bold mb-2">{t("setup.welcomeTitle")}</h1>
+      <p className="text-muted-foreground mb-6 max-w-md mx-auto">{t("setup.welcomeBody")}</p>
       <Button onClick={onStart} size="lg">
-        Los geht&apos;s
+        {t("setup.welcomeStart")}
         <ArrowRight className="w-4 h-4" />
       </Button>
     </div>
@@ -114,21 +122,20 @@ export function SetupPathStep({
   onBack: () => void;
   onContinue: () => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-3">
         <FolderOpen className="w-6 h-6 text-primary shrink-0" />
         <div>
-          <h2 className="text-xl font-bold">Download-Pfad</h2>
-          <p className="text-sm text-muted-foreground">
-            Wo sollen die Downloads gespeichert werden?
-          </p>
+          <h2 className="text-xl font-bold">{t("setup.pathTitle")}</h2>
+          <p className="text-sm text-muted-foreground">{t("setup.pathSubtitle")}</p>
         </div>
       </div>
 
       <div>
         <label htmlFor="setup-download-path" className="text-sm font-medium block mb-1">
-          Download-Pfad
+          {t("setup.pathTitle")}
         </label>
         <Input
           id="setup-download-path"
@@ -137,10 +144,7 @@ export function SetupPathStep({
           onChange={(e) => onChangePath(e.target.value)}
           placeholder="/downloads"
         />
-        <p className="text-xs text-muted-foreground mt-1">
-          Prüft lokale Pfadsyntax ohne URL oder Steuerzeichen; Änderungen werden beim Klick auf
-          „Weiter“ direkt gespeichert.
-        </p>
+        <p className="text-xs text-muted-foreground mt-1">{t("setup.pathHelp")}</p>
       </div>
 
       {pathValid !== null && (
@@ -153,22 +157,22 @@ export function SetupPathStep({
           }
         >
           {pathValid ? <Check className="w-3 h-3 mr-1" /> : <X className="w-3 h-3 mr-1" />}
-          {pathValid ? "Pfadsyntax gültig" : "Ungültige Pfadeingabe"}
+          {pathValid ? t("setup.pathValid") : t("setup.pathInvalid")}
         </Badge>
       )}
 
       <div className="flex justify-between">
         <Button variant="outline" onClick={onBack}>
           <ArrowLeft className="w-4 h-4" />
-          Zurück
+          {t("common.back")}
         </Button>
         <div className="flex gap-2">
           <Button variant="outline" onClick={onValidate} disabled={isValidating}>
-            Eingabe prüfen
+            {t("setup.pathValidate")}
           </Button>
           <Button onClick={onContinue} disabled={!canContinue}>
             {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-            Weiter
+            {t("common.next")}
             <ArrowRight className="w-4 h-4" />
           </Button>
         </div>
@@ -192,23 +196,23 @@ export function SetupDoneStep({
   writesEnabled: boolean;
   onFinish: () => void;
 }) {
+  const { t } = useLocale();
   return (
     <div className="text-center py-8">
       <div className="w-16 h-16 bg-status-success-surface rounded-full flex items-center justify-center mx-auto mb-4">
         <CheckCircle className="w-8 h-8 text-status-success" />
       </div>
-      <h2 className="text-2xl font-bold mb-2">Setup abgeschlossen!</h2>
-      <p className="text-muted-foreground mb-6 max-w-md mx-auto">
-        Pingufunk ist jetzt eingerichtet. Du kannst alle Optionen jederzeit unter
-        &quot;Einstellungen&quot; anpassen.
-      </p>
+      <h2 className="text-2xl font-bold mb-2">{t("setup.doneTitle")}</h2>
+      <p className="text-muted-foreground mb-6 max-w-md mx-auto">{t("setup.doneBody")}</p>
 
       <div className="bg-muted p-4 rounded-lg text-left mb-6 max-w-sm mx-auto">
-        <h3 className="font-medium mb-2">Zusammenfassung:</h3>
+        <h3 className="font-medium mb-2">{t("setup.doneSummary")}</h3>
         <ul className="text-sm space-y-1 text-muted-foreground">
-          <li>Download-Pfad: {downloadPath}</li>
-          <li>TVDB: {tvdbConfigured ? "Konfiguriert" : "Nicht konfiguriert"}</li>
-          <li>TMDB: {tmdbConfigured ? "Konfiguriert" : "Nicht konfiguriert"}</li>
+          <li>
+            {t("setup.pathTitle")}: {downloadPath}
+          </li>
+          <li>TVDB: {tvdbConfigured ? t("setup.doneConfigured") : t("setup.doneNotConfigured")}</li>
+          <li>TMDB: {tmdbConfigured ? t("setup.doneConfigured") : t("setup.doneNotConfigured")}</li>
         </ul>
       </div>
 
@@ -216,10 +220,10 @@ export function SetupDoneStep({
         onClick={onFinish}
         size="lg"
         disabled={isFinishing || !writesEnabled}
-        title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
+        title={!writesEnabled ? t("maintenance.disabledTooltip") : undefined}
       >
         {isFinishing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-        Zum Dashboard
+        {t("setup.doneToDashboard")}
         <ArrowRight className="w-4 h-4" />
       </Button>
     </div>

@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { TableSkeleton } from "@/components/shared/skeletons";
 import { useToast } from "@/components/shared/toast-provider";
 import { useWritesEnabled } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 import { apiFetch } from "@/lib/api-client";
 import {
   parseRulesetDraftParams,
@@ -27,6 +28,7 @@ import {
 type RulesetTab = "custom" | "bundled";
 
 export default function RulesetsPage() {
+  const { t } = useLocale();
   const writesEnabled = useWritesEnabled();
   const { pushToast } = useToast();
   const importInputRef = useRef<HTMLInputElement | null>(null);
@@ -195,8 +197,8 @@ export default function RulesetsPage() {
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
       <PageHeader
-        title="Rulesets"
-        description="Matching-Regeln für Mediathek-Serien sowie gebündelte Vorlagen zum Testen und Übernehmen."
+        title={t("rulesets.title")}
+        description={t("rulesets.description")}
         actions={
           <>
             <input
@@ -209,23 +211,23 @@ export default function RulesetsPage() {
             <Button
               type="button"
               disabled={!writesEnabled}
-              title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
+              title={!writesEnabled ? t("maintenance.disabledTooltip") : undefined}
               onClick={() =>
                 setEditorState({ open: true, ruleset: null, draft: null, template: null })
               }
             >
               <Plus className="w-4 h-4" />
-              Neues Ruleset
+              {t("rulesets.new")}
             </Button>
             <Button
               type="button"
               variant="outline"
               disabled={!writesEnabled}
-              title={!writesEnabled ? "Im Wartungsmodus deaktiviert" : undefined}
+              title={!writesEnabled ? t("maintenance.disabledTooltip") : undefined}
               onClick={() => importInputRef.current?.click()}
             >
               <Upload className="w-4 h-4" />
-              JSON importieren
+              {t("rulesets.importJson")}
             </Button>
             <Button
               type="button"
@@ -234,7 +236,7 @@ export default function RulesetsPage() {
               disabled={isLoading}
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
-              Aktualisieren
+              {t("common.refresh")}
             </Button>
           </>
         }
@@ -245,8 +247,8 @@ export default function RulesetsPage() {
         value={activeTab}
         onChange={switchTab}
         options={[
-          { value: "custom", label: "Eigene Rulesets", count: userRulesets.length },
-          { value: "bundled", label: "Gebündelte Rulesets", count: bundledRulesets.length },
+          { value: "custom", label: t("rulesets.tabCustom"), count: userRulesets.length },
+          { value: "bundled", label: t("rulesets.tabBundled"), count: bundledRulesets.length },
         ]}
       />
 

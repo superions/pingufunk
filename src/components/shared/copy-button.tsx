@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useLocale } from "@/contexts/locale-context";
 import { cn } from "@/lib/utils";
 
 interface CopyButtonProps {
@@ -17,12 +18,15 @@ interface CopyButtonProps {
 /** One-click clipboard button with timed confirmation state and graceful fallback. */
 export function CopyButton({
   value,
-  label = "Kopieren",
-  copiedLabel = "Kopiert",
+  label,
+  copiedLabel,
   size = "sm",
   variant = "outline",
   className,
 }: CopyButtonProps) {
+  const { t } = useLocale();
+  const resolvedLabel = label ?? t("common.copy");
+  const resolvedCopiedLabel = copiedLabel ?? t("common.copied");
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -72,11 +76,11 @@ export function CopyButton({
       variant={variant}
       size={size}
       onClick={() => void handleCopy()}
-      aria-label={size === "icon" ? (copied ? copiedLabel : label) : undefined}
+      aria-label={size === "icon" ? (copied ? resolvedCopiedLabel : resolvedLabel) : undefined}
       className={cn(copied && "border-status-success-border text-status-success", className)}
     >
       {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-      {size !== "icon" && <span>{copied ? copiedLabel : label}</span>}
+      {size !== "icon" && <span>{copied ? resolvedCopiedLabel : resolvedLabel}</span>}
     </Button>
   );
 }

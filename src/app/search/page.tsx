@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { CardSkeleton } from "@/components/shared/skeletons";
 import { useToast } from "@/components/shared/toast-provider";
 import { UncertainEnqueue } from "@/components/uncertain-enqueue";
+import { useLocale } from "@/contexts/locale-context";
 import { useOptionalSettings } from "@/contexts/settings-context";
 import { useContentSearch } from "@/hooks/use-content-search";
 import { enqueueUiNzb, UiEnqueueError, type UiEnqueueRequest } from "@/lib/ui-enqueue";
@@ -49,6 +50,7 @@ function pickBatchQuality(
 }
 
 export default function SearchPage() {
+  const { t } = useLocale();
   const settingsCtx = useOptionalSettings();
   const { pushToast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
@@ -265,10 +267,7 @@ export default function SearchPage() {
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
-      <PageHeader
-        title="Suche"
-        description="Durchsuche den lokalen Mediathek-Katalog, SRF und YouTube-Quellen mit direktem Batch-Download"
-      />
+      <PageHeader title={t("search.title")} description={t("search.description")} />
 
       <SearchFilterBar
         searchQuery={searchQuery}
@@ -340,8 +339,8 @@ export default function SearchPage() {
       {!submittedQuery && !isSearching && (
         <EmptyState
           icon={<Search className="h-5 w-5" />}
-          title="Suche starten"
-          description="Gib einen Sendungs-, Film- oder Kurztitel (auch 1 Zeichen wie „M“) ein oder wähle ein Beispiel:"
+          title={t("search.emptyTitle")}
+          description={t("search.emptyDesc")}
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
               {QUICK_EXAMPLES.map((example) => (

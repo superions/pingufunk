@@ -1,3 +1,5 @@
+import { DEFAULT_LOCALE, formatDateTimeForLocale, type Locale } from "@/lib/i18n";
+
 export function formatDuration(seconds: number): string {
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
@@ -13,21 +15,10 @@ export function formatSize(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
 }
 
-export function formatDate(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleDateString("de-DE", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+export function formatDate(timestamp: number, locale: Locale = DEFAULT_LOCALE): string {
+  return formatDateTimeForLocale(timestamp, locale, false);
 }
 
-export function formatDateShort(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleDateString("de-DE", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+export function formatDateShort(timestamp: number, locale: Locale = DEFAULT_LOCALE): string {
+  return formatDateTimeForLocale(timestamp, locale, true);
 }

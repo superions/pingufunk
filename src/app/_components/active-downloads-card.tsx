@@ -9,6 +9,8 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { ProgressBar } from "@/components/shared/progress-bar";
 import { CardSkeleton } from "@/components/shared/skeletons";
 import { getStatusBadge } from "@/components/shared/status-badge";
+import { useLocale } from "@/contexts/locale-context";
+import { translate, type Locale } from "@/lib/i18n";
 
 export interface DashboardQueueSlot {
   nzo_id: string;
@@ -21,15 +23,19 @@ export interface DashboardQueueSlot {
   speed: string;
 }
 
-function formatActiveTransferSubtitle(item: DashboardQueueSlot): string {
+function formatActiveTransferSubtitle(item: DashboardQueueSlot, locale: Locale): string {
   const lower = item.status.toLowerCase();
-  if (lower === "paused") return "Pausiert";
-  if (lower === "queued") return "Wartet in Queue";
-  if (lower === "converting" || lower === "extracting") return "Wird gemuxt…";
+  if (lower === "paused") return translate(locale, "dashboard.transferPaused");
+  if (lower === "queued") return translate(locale, "dashboard.transferQueued");
+  if (lower === "converting" || lower === "extracting") {
+    return translate(locale, "dashboard.transferMuxing");
+  }
   const parts: string[] = [];
   if (item.speed && item.speed !== "0 B/s") parts.push(item.speed);
-  if (item.timeleft && item.timeleft !== "0:00:00") parts.push(`${item.timeleft} verbleibend`);
-  return parts.length > 0 ? parts.join(" · ") : "Transfer läuft…";
+  if (item.timeleft && item.timeleft !== "0:00:00") {
+    parts.push(translate(locale, "dashboard.transferRemaining", { time: item.timeleft }));
+  }
+  return parts.length > 0 ? parts.join(" · ") : translate(locale, "dashboard.transferRunning");
 }
 
 function formatActiveSize(mbRaw: string): string {
@@ -57,6 +63,7 @@ export function ActiveDownloadsCard({
   onRefresh,
   onQuickAction,
 }: ActiveDownloadsCardProps) {
+  const { locale, t } = useLocale();
   const [cancelTarget, setCancelTarget] = useState<DashboardQueueSlot | null>(null);
 
   return (
@@ -65,13 +72,13 @@ export function ActiveDownloadsCard({
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle as="h2" className="text-base">
-              Aktive Downloads
+              {t("dashboard.activeTitle")}
             </CardTitle>
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              aria-label="Downloads aktualisieren"
+              aria-label={t("dashboard.activeRefreshAria")}
               onClick={onRefresh}
             >
               <RefreshCw className="w-4 h-4" />
@@ -89,8 +96,8 @@ export function ActiveDownloadsCard({
           ) : queue.length === 0 ? (
             <EmptyState
               icon={<Download className="h-5 w-5" />}
-              title="Keine aktiven Downloads"
-              description="Sobald Sonarr, Radarr oder die Web-Suche Aufträge einreiht, erscheinen sie hier live."
+              title={t("dashboard.activeEmptyTitle")}
+              description={t("dashboard.activeEmptyDesc")}
             />
           ) : (
             <div className="space-y-3">
@@ -110,9 +117,9 @@ export function ActiveDownloadsCard({
                           {item.filename}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 mt-1">
-                          {getStatusBadge(item.status)}
+                          {getStatusBadge(item.status, locale)}
                           <span className="text-xs text-muted-foreground tabular-nums">
-                            {formatActiveTransferSubtitle(item)}
+                            {formatActiveTransferSubtitle(item, locale)}
                           </span>
                         </div>
                       </div>
@@ -129,13 +136,13 @@ export function ActiveDownloadsCard({
                               variant="ghost"
                               size="icon-xs"
                               disabled={busy}
-                              aria-label={`Fortsetzen: ${item.filename}`}
-                              title="Fortsetzen"
+                              aria-label={`${t("dashboard.actionResume")}: ${item.filename}`}
+                              title={t("dashboard.actionResume")}
                               onClick={() =>
                                 onQuickAction(
                                   item.nzo_id,
                                   { action: "resume", ids: [item.nzo_id] },
-                                  "Download fortgesetzt."
+                                  t("dashboard.toastResumed")
                                 )
                               }
                             >
@@ -146,13 +153,13 @@ export function ActiveDownloadsCard({
                               variant="ghost"
                               size="icon-xs"
                               disabled={busy || !canPause}
-                              aria-label={`Pausieren: ${item.filename}`}
-                              title="Pausieren"
+                              aria-label={`${t("dashboard.actionPause")}: ${item.filename}`}
+                              title={t("dashboard.actionPause")}
                               onClick={() =>
                                 onQuickAction(
                                   item.nzo_id,
                                   { action: "pause", ids: [item.nzo_id] },
-                                  "Download pausiert."
+                                  t("dashboard.toastPaused")
                                 )
                               }
                             >
@@ -163,8 +170,8 @@ export function ActiveDownloadsCard({
                             variant="ghost"
                             size="icon-xs"
                             disabled={busy}
-                            aria-label={`Abbrechen: ${item.filename}`}
-                            title="Abbrechen und entfernen"
+                            aria-label={`${t("common.cancel")}: ${item.filename}`}
+                            title={t("dashboard.actionCancel")}
                             onClick={() => setCancelTarget(item)}
                           >
                             <Trash2 className="w-3.5 h-3.5 text-status-error" />
@@ -176,7 +183,7 @@ export function ActiveDownloadsCard({
                       value={pct}
                       indeterminate={isConverting && pct === 0}
                       variant={isPaused ? "warning" : isConverting ? "info" : "default"}
-                      ariaLabel={`Fortschritt ${item.filename}`}
+                      ariaLabel={`${item.filename} (${pct}%)`}
                     />
                   </div>
                 );
@@ -191,9 +198,10 @@ export function ActiveDownloadsCard({
         onOpenChange={(open) => {
           if (!open) setCancelTarget(null);
         }}
-        title="Download abbrechen und entfernen?"
-        description={`Der Auftrag „${cancelTarget?.filename ?? ""}“ wird sofort aus der Queue entfernt.`}
-        confirmLabel="Abbrechen & entfernen"
+        title={t("dashboard.cancelDialogTitle")}
+        description={t("dashboard.cancelDialogDesc", { name: cancelTarget?.filename ?? "" })}
+        confirmLabel={t("dashboard.cancelDialogConfirm")}
+        cancelLabel={t("common.cancel")}
         destructive
         onConfirm={() => {
           if (!cancelTarget) return;
@@ -202,7 +210,7 @@ export function ActiveDownloadsCard({
           onQuickAction(
             target.nzo_id,
             { action: "delete", target: "queue", ids: [target.nzo_id], delFiles: true },
-            "Download abgebrochen und entfernt."
+            t("dashboard.toastCancelled")
           );
         }}
       />

@@ -12,16 +12,26 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { apiFetch } from "@/lib/api-client";
+import { DEFAULT_LOCALE, translate, type Locale } from "@/lib/i18n";
 import type { LiveActivityEvent } from "@/lib/live-events";
 
 export type LiveConnectionStatus = "connected" | "connecting" | "limit_reached" | "polling";
 
-export const LIVE_STATUS_LABELS: Readonly<Record<LiveConnectionStatus, string>> = {
-  connected: "Verbunden",
-  connecting: "Verbinde…",
-  limit_reached: "Limit erreicht (503)",
-  polling: "Polling-Fallback",
-};
+export function getLiveStatusLabel(
+  status: LiveConnectionStatus,
+  locale: Locale = DEFAULT_LOCALE
+): string {
+  switch (status) {
+    case "connected":
+      return translate(locale, "sse.connected");
+    case "connecting":
+      return translate(locale, "sse.connecting");
+    case "limit_reached":
+      return translate(locale, "sse.limit_reached");
+    case "polling":
+      return translate(locale, "sse.polling");
+  }
+}
 
 interface LiveBadgesSummary {
   activeDownloads: number;

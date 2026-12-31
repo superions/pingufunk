@@ -901,7 +901,7 @@ einzeln grün baubaren Arbeitspaket zugeordnet.
     - Kausale UI-Tests (`src/hooks/use-settings-form.test.tsx`, `src/contexts/settings-context.test.tsx`, `src/app/settings/{api-keys-card,general-settings-cards,config-backup-card}.test.tsx`, `src/app/setup/setup-page.test.tsx`): `Neu laden` setzt Entwürfe zurück; Tab-Wechsel weg von `YouTube` behält Änderungen; Einzel-Reset ruft `DELETE /api/settings?key=…` geordnet auf; Voll-Sync sendet `{ mode: "full" }`; ungültiges `matching.threshold` setzt `aria-invalid`; Export-Fehler zeigt Toast statt Fehler-JSON-Download. Desktop-Visual-QA auf `/settings` (alle 6 Tabs) & `/setup`.
     - Gates: `./scripts/pf check`, `./scripts/pf test --suite ui.unit --strict`, `./scripts/pf build`.
 
-- [ ] **R6.7 — Optional: Zweitsprache Englisch für die Web-UI (`i18n` DE/EN — Gate G4)**
+- [x] **R6.7 — Optional: Zweitsprache Englisch für die Web-UI (`i18n` DE/EN — Gate G4)**
   - **Abhängigkeit:** `R6.1a`–`R6.6` sowie expliziter Beschluss in **Gate G4**.
   - **Zielowner & Dateien/Symbole:**
     - Bei Freigabe „DE/EN“: Neu `src/lib/i18n/{index,de,en}.ts` (Node-frei, typsicheres Wörterbuch ohne externes i18n-Framework), `test-matrix/domains/ui.json` (`path_rules` für `src/lib/i18n/**`), Sprach-Umschalter in Sidebar/Settings;

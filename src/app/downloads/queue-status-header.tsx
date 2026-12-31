@@ -4,7 +4,8 @@ import { HardDrive, Pause, Play } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ProgressBar } from "@/components/shared/progress-bar";
-import { LIVE_STATUS_LABELS, useLiveEventsStatus } from "@/contexts/live-events-context";
+import { getLiveStatusLabel, useLiveEventsStatus } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 
 export interface UiQueueSummary {
   status: "Downloading" | "Paused" | "Idle";
@@ -42,6 +43,7 @@ export function QueueStatusHeader({
   sseConnected: boolean;
   onToggleGlobalPause: (pause: boolean) => void;
 }) {
+  const { locale } = useLocale();
   const { status: liveStatus } = useLiveEventsStatus();
   const hasDest = parseGb(summary.diskspacetotal2) > 0;
   const destFreeGb = hasDest ? parseGb(summary.diskspace2) : parseGb(summary.diskspace1);
@@ -59,7 +61,7 @@ export function QueueStatusHeader({
     tempTotalGb > 0 &&
     (Math.abs(tempTotalGb - destTotalGb) > 0.05 || Math.abs(tempFreeGb - destFreeGb) > 0.05);
 
-  const liveBadgeLabel = sseConnected ? "Live (SSE)" : LIVE_STATUS_LABELS[liveStatus];
+  const liveBadgeLabel = sseConnected ? "Live (SSE)" : getLiveStatusLabel(liveStatus, locale);
 
   return (
     <div className="space-y-3">

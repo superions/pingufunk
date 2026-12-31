@@ -4,9 +4,11 @@ import { FormEvent, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Loader2, Lock, LogIn, ShieldCheck } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { LocaleToggle } from "@/components/shared/locale-toggle";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useLocale } from "@/contexts/locale-context";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { sanitizeNextPath } from "@/lib/ui-redirect";
 
@@ -23,6 +25,7 @@ function parseRetryAfterSeconds(headers: Headers): number {
 }
 
 function LoginForm() {
+  const { t } = useLocale();
   const searchParams = useSearchParams();
   const nextPath = sanitizeNextPath(searchParams.get("next"));
   const [password, setPassword] = useState("");
@@ -92,7 +95,7 @@ function LoginForm() {
         body: { password },
       });
       if (!data?.success) {
-        setError(data?.error ?? "Anmeldung fehlgeschlagen");
+        setError(data?.error ?? t("login.failed"));
         setSubmitting(false);
         return;
       }
@@ -105,7 +108,7 @@ function LoginForm() {
         }
         setError(err.message);
       } else {
-        setError("Netzwerkfehler bei der Anmeldung");
+        setError(t("login.networkError"));
       }
       setSubmitting(false);
     }
@@ -115,22 +118,21 @@ function LoginForm() {
     <div className="min-h-screen flex items-center justify-center bg-background p-6">
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-3">
-          <Brand />
+          <div className="flex items-center justify-between gap-2">
+            <Brand />
+            <LocaleToggle compact />
+          </div>
           <CardTitle as="h2" className="flex items-center gap-2 text-xl">
             <Lock className="w-5 h-5 text-primary" />
-            Web-UI Anmeldung
+            {t("login.title")}
           </CardTitle>
-          <CardDescription>
-            Melde dich mit dem serverseitig konfigurierten Pingufunk-Passwort an.
-          </CardDescription>
+          <CardDescription>{t("login.description")}</CardDescription>
         </CardHeader>
         <CardContent>
           {sessionState === "checking" ? (
             <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-              <output className="block text-sm text-muted-foreground">
-                Sitzungsstatus wird geprüft…
-              </output>
+              <output className="block text-sm text-muted-foreground">{t("login.checking")}</output>
             </div>
           ) : sessionState === "forward-auth" || sessionState === "misconfigured" ? (
             <div className="space-y-3">
@@ -145,7 +147,7 @@ function LoginForm() {
             <form onSubmit={(event) => void handleSubmit(event)} className="space-y-4">
               <div className="space-y-1.5">
                 <label htmlFor="ui-login-password" className="text-sm font-medium block">
-                  Passwort
+                  {t("login.passwordLabel")}
                 </label>
                 <div className="relative">
                   <Input
@@ -156,14 +158,14 @@ function LoginForm() {
                     onChange={(event) => setPassword(event.target.value)}
                     disabled={submitting}
                     aria-invalid={Boolean(error)}
-                    placeholder="Web-UI Passwort eingeben"
+                    placeholder={t("login.passwordPlaceholder")}
                     className="pr-10"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? "Passwort verbergen" : "Passwort anzeigen"}
+                    aria-label={showPassword ? t("login.hidePassword") : t("login.showPassword")}
                     aria-pressed={showPassword}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
                   >
@@ -174,7 +176,7 @@ function LoginForm() {
 
               {retryAfterSec > 0 && (
                 <output className="block rounded-md border border-status-warning-border bg-status-warning-surface px-3 py-2 text-xs text-status-warning tabular-nums">
-                  Zu viele Anmeldeversuche. Bitte in {retryAfterSec} s erneut versuchen.
+                  {t("login.rateLimited", { seconds: retryAfterSec })}
                 </output>
               )}
 
@@ -194,12 +196,14 @@ function LoginForm() {
                 ) : (
                   <LogIn className="w-4 h-4" />
                 )}
-                {retryAfterSec > 0 ? `Warten (${retryAfterSec} s)…` : "Anmelden"}
+                {retryAfterSec > 0
+                  ? t("login.waiting", { seconds: retryAfterSec })
+                  : t("login.submit")}
               </Button>
 
               <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                Sitzung wird per HttpOnly-Cookie geschützt und kann serverseitig widerrufen werden.
+                {t("login.cookieHint")}
               </p>
             </form>
           )}

@@ -20,6 +20,7 @@ import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import { TableSkeleton } from "@/components/shared/skeletons";
 import { useToast } from "@/components/shared/toast-provider";
+import { useLocale } from "@/contexts/locale-context";
 import { apiFetch } from "@/lib/api-client";
 import { enqueueUiNzb, UiEnqueueError } from "@/lib/ui-enqueue";
 import type {
@@ -96,6 +97,7 @@ function syncUrlQuery(params: Record<string, string | null>): void {
 }
 
 export default function ShowsPage() {
+  const { t } = useLocale();
   const { pushToast } = useToast();
   const [activeTab, setActiveTab] = useState<"wanted" | "shows">("wanted");
   const [shows, setShows] = useState<Show[]>([]);
@@ -377,8 +379,8 @@ export default function ShowsPage() {
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
       <PageHeader
-        title="Bestand (Sonarr & Radarr)"
-        description="Abgeleitete Quellen-Verfügbarkeit, Direkt-Download, Ablauf-Radar und gespeicherte TVDB-Serien"
+        title={t("shows.title")}
+        description={t("shows.description")}
         actions={
           <>
             <Button
@@ -416,7 +418,7 @@ export default function ShowsPage() {
                   isLoadingShows || isLoadingInventory ? "w-4 h-4 animate-spin" : "w-4 h-4"
                 }
               />
-              Aktualisieren
+              {t("common.refresh")}
             </Button>
           </>
         }
@@ -429,13 +431,14 @@ export default function ShowsPage() {
       >
         <TabsList>
           <TabsTrigger value="wanted" className="tabular-nums">
-            Gesuchter Bestand
+            {t("shows.tabWanted")}
             {inventory
               ? ` (${inventory.summary.wantedSeriesCount + inventory.summary.wantedMovieCount})`
               : ""}
           </TabsTrigger>
           <TabsTrigger value="shows" className="tabular-nums">
-            Historische Shows{showsLoaded ? ` (${shows.length})` : ""}
+            {t("shows.tabCache")}
+            {showsLoaded ? ` (${shows.length})` : ""}
           </TabsTrigger>
         </TabsList>
 

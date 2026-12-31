@@ -9,6 +9,7 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import { TableSkeleton } from "@/components/shared/skeletons";
+import { useLocale } from "@/contexts/locale-context";
 import type { DownloadPageMeta } from "@/downloads/download-page";
 import { QueueBulkActionBar } from "./bulk-action-bar";
 import { DownloadsFilterBar } from "./filter-bar";
@@ -27,11 +28,16 @@ function PageControls({
   rows: number;
   change: (start: number) => void;
 }) {
+  const { t, formatNumber } = useLocale();
+  const range = rows ? `${meta.start + 1}–${meta.start + rows}` : "0";
   return (
     <div className="flex items-center justify-between gap-3 mb-3">
       <p className="text-xs text-muted-foreground tabular-nums" aria-live="polite">
-        {rows ? `${meta.start + 1}–${meta.start + rows}` : "0"} von {meta.noofslots} · höchstens{" "}
-        {DOWNLOADS_PAGE_SIZE} pro Seite
+        {t("downloads.pageRange", {
+          range,
+          total: formatNumber(meta.noofslots),
+          pageSize: DOWNLOADS_PAGE_SIZE,
+        })}
       </p>
       <div className="flex gap-2">
         <Button
@@ -40,7 +46,7 @@ function PageControls({
           disabled={meta.start === 0}
           onClick={() => change(Math.max(0, meta.start - DOWNLOADS_PAGE_SIZE))}
         >
-          Zurück
+          {t("common.back")}
         </Button>
         <Button
           variant="outline"
@@ -48,7 +54,7 @@ function PageControls({
           disabled={meta.start + DOWNLOADS_PAGE_SIZE >= meta.noofslots}
           onClick={() => change(meta.start + DOWNLOADS_PAGE_SIZE)}
         >
-          Weiter
+          {t("common.next")}
         </Button>
       </div>
     </div>
@@ -63,6 +69,7 @@ function toggleSetEntry(prev: Set<string>, id: string): Set<string> {
 }
 
 export default function DownloadsPage() {
+  const { t, formatTime } = useLocale();
   const d = useDownloads();
   const [selectedQueueIds, setSelectedQueueIds] = useState<Set<string>>(() => new Set());
   const [selectedHistoryIds, setSelectedHistoryIds] = useState<Set<string>>(() => new Set());
@@ -87,12 +94,13 @@ export default function DownloadsPage() {
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
       <PageHeader
-        title="Downloads"
-        description="Verwalte Queue, Prioritäten, Transport-Lanes, Bandbreitenlimit und History"
+        title={t("downloads.title")}
+        description={t("downloads.description")}
         actions={
           <>
             <span className="text-xs text-muted-foreground tabular-nums">
-              Aktualisiert: {d.lastRefresh ? d.lastRefresh.toLocaleTimeString("de-DE") : "—"}
+              {t("downloads.updatedPrefix")}:{" "}
+              {d.lastRefresh ? formatTime(d.lastRefresh, true) : "—"}
             </span>
             <Button
               variant="outline"
@@ -101,7 +109,7 @@ export default function DownloadsPage() {
               disabled={d.isLoading}
             >
               <RefreshCw className={d.isLoading ? "w-4 h-4 animate-spin" : "w-4 h-4"} />
-              {d.isLoading ? "Aktualisiere…" : "Aktualisieren"}
+              {d.isLoading ? t("common.refreshing") : t("common.refresh")}
             </Button>
           </>
         }

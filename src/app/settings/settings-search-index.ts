@@ -20,9 +20,15 @@ interface QuickJumpItem {
 const SETTINGS_INDEX: readonly QuickJumpItem[] = [
   {
     tab: "general",
+    label: "Darstellung & Sprache / Appearance & Language",
+    keywords:
+      "darstellung farbschema theme dark light system sprache language deutsch english i18n",
+  },
+  {
+    tab: "general",
     label: "Allgemein & Downloads",
     keywords:
-      "pfad qualität mkv untertitel originalton surround cover nfo parallel kategorien retry resume",
+      "pfad path qualität quality mkv untertitel subtitles originalton surround cover nfo parallel kategorien retry resume",
   },
   {
     tab: "general",

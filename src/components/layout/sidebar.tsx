@@ -17,44 +17,52 @@ import {
   Wand2,
 } from "lucide-react";
 import { Brand } from "@/components/brand";
+import { LocaleToggle } from "@/components/shared/locale-toggle";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
 import {
-  LIVE_STATUS_LABELS,
+  getLiveStatusLabel,
   useLiveEventsStatus,
   type LiveConnectionStatus,
 } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 import { apiFetch } from "@/lib/api-client";
+import type { I18nKey } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
   href: string;
-  label: string;
+  labelKey: I18nKey;
   icon: React.ComponentType<{ className?: string }>;
   badgeKey?: "activeDownloads" | "expiringSoon";
 }
 
-const navGroups: { label: string; items: NavItem[] }[] = [
+const navGroups: { labelKey: I18nKey; items: NavItem[] }[] = [
   {
-    label: "Betrieb",
+    labelKey: "nav.group.operations",
     items: [
-      { href: "/", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/search", label: "Suche", icon: Search },
-      { href: "/downloads", label: "Downloads", icon: Download, badgeKey: "activeDownloads" },
-      { href: "/logs", label: "Diagnose", icon: FileSearch },
+      { href: "/", labelKey: "nav.dashboard", icon: LayoutDashboard },
+      { href: "/search", labelKey: "nav.search", icon: Search },
+      {
+        href: "/downloads",
+        labelKey: "nav.downloads",
+        icon: Download,
+        badgeKey: "activeDownloads",
+      },
+      { href: "/logs", labelKey: "nav.logs", icon: FileSearch },
     ],
   },
   {
-    label: "Bibliothek",
+    labelKey: "nav.group.library",
     items: [
-      { href: "/shows", label: "Bestand", icon: Tv, badgeKey: "expiringSoon" },
-      { href: "/rulesets", label: "Rulesets", icon: Settings2 },
+      { href: "/shows", labelKey: "nav.shows", icon: Tv, badgeKey: "expiringSoon" },
+      { href: "/rulesets", labelKey: "nav.rulesets", icon: Settings2 },
     ],
   },
   {
-    label: "System",
+    labelKey: "nav.group.system",
     items: [
-      { href: "/settings", label: "Einstellungen", icon: Settings },
-      { href: "/setup", label: "Setup", icon: Wand2 },
+      { href: "/settings", labelKey: "nav.settings", icon: Settings },
+      { href: "/setup", labelKey: "nav.setup", icon: Wand2 },
     ],
   },
 ];
@@ -74,6 +82,7 @@ interface SidebarProps {
 
 export function Sidebar({ className }: SidebarProps) {
   const pathname = usePathname();
+  const { locale, t } = useLocale();
   const { status: sseStatus, badges } = useLiveEventsStatus();
   const [collapsed, setCollapsed] = useState(false);
   const [canLogout, setCanLogout] = useState(false);
@@ -192,9 +201,11 @@ export function Sidebar({ className }: SidebarProps) {
     }
   };
 
+  const liveStatusLabel = getLiveStatusLabel(sseStatus, locale);
+
   return (
     <aside
-      aria-label="Hauptnavigation"
+      aria-label={t("nav.mainAria")}
       className={cn(
         "flex flex-col bg-sidebar text-sidebar-foreground border-r border-sidebar-border h-full shrink-0 transition-[width] duration-200 focus-within:outline-none",
         collapsed ? "w-16" : "w-60",
@@ -219,8 +230,8 @@ export function Sidebar({ className }: SidebarProps) {
           type="button"
           onClick={toggleCollapsed}
           aria-expanded={!collapsed}
-          aria-label={collapsed ? "Seitenleiste ausklappen" : "Seitenleiste einklappen"}
-          title={collapsed ? "Seitenleiste ausklappen" : "Seitenleiste einklappen"}
+          aria-label={collapsed ? t("nav.sidebarExpand") : t("nav.sidebarCollapse")}
+          title={collapsed ? t("nav.sidebarExpand") : t("nav.sidebarCollapse")}
           className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring cursor-pointer"
         >
           {collapsed ? (
@@ -232,13 +243,13 @@ export function Sidebar({ className }: SidebarProps) {
       </div>
 
       {/* Navigation */}
-      <nav aria-label="Bereiche" className="flex-1 p-2 space-y-4 overflow-y-auto">
+      <nav aria-label={t("nav.sectionsAria")} className="flex-1 p-2 space-y-4 overflow-y-auto">
         {navGroups.map((group, groupIndex) => (
-          <div key={group.label} className="space-y-1">
+          <div key={group.labelKey} className="space-y-1">
             {groupIndex > 0 && <div className="h-px bg-sidebar-border mx-2 my-2" />}
             {!collapsed && (
               <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                {group.label}
+                {t(group.labelKey)}
               </p>
             )}
             {group.items.map((item) => {
@@ -247,12 +258,13 @@ export function Sidebar({ className }: SidebarProps) {
                   ? pathname === "/"
                   : pathname === item.href || pathname.startsWith(`${item.href}/`);
               const count = item.badgeKey ? badges[item.badgeKey] : 0;
+              const label = t(item.labelKey);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   aria-current={isActive ? "page" : undefined}
-                  title={collapsed ? item.label : undefined}
+                  title={collapsed ? label : undefined}
                   className={cn(
                     "relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring",
                     collapsed && "justify-center px-2",
@@ -262,9 +274,7 @@ export function Sidebar({ className }: SidebarProps) {
                   )}
                 >
                   <item.icon className="h-4 w-4 shrink-0" />
-                  <span className={cn("truncate flex-1", collapsed && "sr-only")}>
-                    {item.label}
-                  </span>
+                  <span className={cn("truncate flex-1", collapsed && "sr-only")}>{label}</span>
                   {count > 0 && !collapsed && (
                     <span
                       className={cn(
@@ -293,10 +303,10 @@ export function Sidebar({ className }: SidebarProps) {
         ))}
       </nav>
 
-      {/* Footer: SSE status + Theme Switcher + optional Logout */}
+      {/* Footer: SSE status + Language & Theme Switchers + optional Logout */}
       <div className="p-2.5 border-t border-sidebar-border space-y-2">
         <div
-          title={`Live-Updates: ${LIVE_STATUS_LABELS[sseStatus]}`}
+          title={`${t("nav.liveTooltipPrefix")}: ${liveStatusLabel}`}
           className={cn(
             "flex items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground",
             collapsed && "justify-center px-0"
@@ -306,9 +316,14 @@ export function Sidebar({ className }: SidebarProps) {
             aria-hidden="true"
             className={cn("h-2 w-2 shrink-0 rounded-full", SSE_DOT_CLASS[sseStatus])}
           />
-          {!collapsed && <span className="truncate">Live: {LIVE_STATUS_LABELS[sseStatus]}</span>}
+          {!collapsed && (
+            <span className="truncate">
+              {t("nav.livePrefix")}: {liveStatusLabel}
+            </span>
+          )}
         </div>
 
+        <LocaleToggle collapsed={collapsed} />
         <ThemeToggle collapsed={collapsed} />
 
         {canLogout && (
@@ -316,8 +331,8 @@ export function Sidebar({ className }: SidebarProps) {
             type="button"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
-            title={collapsed ? "Abmelden" : undefined}
-            aria-label="Abmelden"
+            title={collapsed ? t("nav.logout") : undefined}
+            aria-label={t("nav.logout")}
             className={cn(
               "w-full flex items-center gap-3 px-3 py-2 rounded-lg transition-colors text-left text-sm cursor-pointer",
               "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:opacity-50",
@@ -325,7 +340,9 @@ export function Sidebar({ className }: SidebarProps) {
             )}
           >
             <LogOut className="h-4 w-4 shrink-0" />
-            <span className={cn("whitespace-nowrap", collapsed && "sr-only")}>Abmelden</span>
+            <span className={cn("whitespace-nowrap", collapsed && "sr-only")}>
+              {t("nav.logout")}
+            </span>
           </button>
         )}
       </div>

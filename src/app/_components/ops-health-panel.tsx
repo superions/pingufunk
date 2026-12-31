@@ -2,7 +2,9 @@
 
 import { AlertTriangle, CheckCircle2, Globe, Radio, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { LIVE_STATUS_LABELS, useLiveEventsStatus } from "@/contexts/live-events-context";
+import { getLiveStatusLabel, useLiveEventsStatus } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
+import type { I18nKey } from "@/lib/i18n";
 import type { SystemInformation } from "@/lib/system-information";
 
 export interface ProviderOverviewPayload {
@@ -24,24 +26,17 @@ interface OpsHealthPanelProps {
   providers: ProviderOverviewPayload | null;
 }
 
-function workerLabel(state: SystemInformation["runtime"]["worker"]["state"]): string {
+function workerLabelKey(state: SystemInformation["runtime"]["worker"]["state"]): I18nKey {
   switch (state) {
     case "disabled":
-      return "deaktiviert";
+      return "ops.workerDisabled";
     case "idle":
-      return "wartend";
+      return "ops.workerIdle";
     case "paused":
-      return "pausiert";
+      return "ops.workerPaused";
     default:
-      return "aktiv";
+      return "ops.workerActive";
   }
-}
-
-function formatShortTimestamp(iso: string | null): string | null {
-  if (!iso) return null;
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
-  return new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
 }
 
 /**
@@ -49,6 +44,7 @@ function formatShortTimestamp(iso: string | null): string | null {
  * background enrichment worker status, public URL, SSE connection state, and source module health.
  */
 export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
+  const { locale, t, formatNumber, formatTime } = useLocale();
   const { status: sseStatus } = useLiveEventsStatus();
   if (!systemInfo && !providers) return null;
 
@@ -61,20 +57,25 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
   }
   const catalogueError = systemInfo?.catalogue?.lastError ?? null;
   const enrichment = systemInfo?.enrichment;
-  const enrichmentTime = formatShortTimestamp(enrichment?.lastWarmRunAt ?? null);
+  const enrichmentMs = enrichment?.lastWarmRunAt
+    ? Date.parse(enrichment.lastWarmRunAt)
+    : Number.NaN;
+  const enrichmentTime = Number.isFinite(enrichmentMs) ? formatTime(enrichmentMs) : null;
   const unhealthyModules =
     providers?.sourceModules.filter((mod) => mod.status.enabled && !mod.status.healthy) ?? [];
   const enabledModulesCount =
     providers?.sourceModules.filter((mod) => mod.status.enabled).length ?? 0;
 
   return (
-    <section aria-label="Betriebsstatus" className="rounded-lg border bg-card p-4 space-y-3">
+    <section aria-label={t("ops.aria")} className="rounded-lg border bg-card p-4 space-y-3">
       {systemInfo && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <Badge variant={systemInfo.runtime.writesEnabled ? "success" : "error"}>
-            {systemInfo.runtime.writesEnabled ? "Schreibbetrieb aktiv" : "Wartungsmodus"}
+            {systemInfo.runtime.writesEnabled ? t("ops.writesActive") : t("ops.maintenanceMode")}
           </Badge>
-          <Badge variant="outline">Worker: {workerLabel(systemInfo.runtime.worker.state)}</Badge>
+          <Badge variant="outline">
+            Worker: {t(workerLabelKey(systemInfo.runtime.worker.state))}
+          </Badge>
           <Badge variant="outline">
             DB: {systemInfo.database.provider === "postgresql" ? "PostgreSQL" : "SQLite"}
           </Badge>
@@ -84,7 +85,7 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
               className="tabular-nums"
               title={catalogueError ?? undefined}
             >
-              Katalog: {systemInfo.catalogue.itemCount.toLocaleString("de-DE")} Einträge
+              {t("ops.catalogue", { count: formatNumber(systemInfo.catalogue.itemCount) })}
             </Badge>
           )}
           {systemInfo.inventory &&
@@ -96,20 +97,24 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
                 Arr:{" "}
                 {[
                   systemInfo.inventory.sonarr.enabled
-                    ? `${systemInfo.inventory.sonarr.count} Serien`
+                    ? t("ops.seriesCount", {
+                        count: formatNumber(systemInfo.inventory.sonarr.count),
+                      })
                     : null,
                   systemInfo.inventory.radarr.enabled
-                    ? `${systemInfo.inventory.radarr.count} Filme`
+                    ? t("ops.moviesCount", {
+                        count: formatNumber(systemInfo.inventory.radarr.count),
+                      })
                     : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
-                {staleApps.length > 0 ? ` (${staleApps.join("/")} veraltet)` : ""}
+                {staleApps.length > 0 ? ` (${staleApps.join("/")} ${t("ops.staleSuffix")})` : ""}
               </Badge>
             )}
           <Badge variant={sseStatus === "connected" ? "success" : "outline"}>
             <Radio className="w-3 h-3 mr-1" />
-            SSE: {LIVE_STATUS_LABELS[sseStatus]}
+            SSE: {getLiveStatusLabel(sseStatus, locale)}
           </Badge>
           {systemInfo.publicUrl && (
             <Badge variant="outline" className="max-w-xs truncate" title={systemInfo.publicUrl}>
@@ -128,16 +133,15 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
           {catalogueError && (
             <p className="flex items-start gap-2">
               <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-              <span>Katalog-Sync-Fehler: {catalogueError}</span>
+              <span>
+                {t("ops.catalogueError")}: {catalogueError}
+              </span>
             </p>
           )}
           {staleApps.length > 0 && (
             <p className="flex items-start gap-2">
               <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
-              <span>
-                Bestands-Snapshot veraltet ({staleApps.join(" & ")}). Sync unter Bestand oder
-                Einstellungen ausführen.
-              </span>
+              <span>{t("ops.staleSnapshot", { apps: staleApps.join(" & ") })}</span>
             </p>
           )}
           {enrichment?.lastError && (
@@ -158,7 +162,7 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
                 Enrichment:
               </span>
               <Badge variant={enrichment.running ? "info" : "outline"}>
-                {enrichment.running ? "Aktiv" : "Bereit"}
+                {enrichment.running ? t("ops.enrichmentRunning") : t("ops.enrichmentReady")}
               </Badge>
               <span>Queue: {enrichment.demandQueueSize}</span>
               {enrichment.lastWarmCandidateCount > 0 && (
@@ -174,7 +178,10 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 font-medium text-foreground mr-0.5">
                 <CheckCircle2 className="h-3.5 w-3.5 text-status-success" />
-                Sendermodule ({enabledModulesCount}/{providers.sourceModules.length}):
+                {t("ops.sourceModules", {
+                  enabled: enabledModulesCount,
+                  total: providers.sourceModules.length,
+                })}
               </span>
               {providers.sourceModules.map((mod) => {
                 const variant = !mod.status.enabled
@@ -195,7 +202,7 @@ export function OpsHealthPanel({ systemInfo, providers }: OpsHealthPanelProps) {
               })}
               {unhealthyModules.length > 0 && (
                 <span className="text-status-error font-medium">
-                  ({unhealthyModules.length} gestört)
+                  {t("ops.unhealthyCount", { count: unhealthyModules.length })}
                 </span>
               )}
             </div>

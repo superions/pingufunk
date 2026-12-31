@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useWritesEnabled } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
 import {
@@ -14,6 +15,7 @@ import {
   SETTING_DEFINITIONS,
   normalizeSetting,
 } from "@/lib/settings-schema";
+import { AppearanceLanguageCard } from "./appearance-language-card";
 import { BandwidthSettingsCard } from "./bandwidth-settings-card";
 import { HistoryRetentionCard } from "./history-retention-card";
 import { MediaProcessingToggles } from "./media-processing-toggles";
@@ -34,6 +36,7 @@ export function GeneralSettingsCards({
   webhookStatus,
   secretStatuses,
 }: GeneralSettingsProps) {
+  const { t } = useLocale();
   const writesEnabled = useWritesEnabled();
   const { getFieldValue, setFieldValue, handleSave, hasUnsavedChanges, isSaving } = form;
   const downloadPathError =
@@ -68,18 +71,19 @@ export function GeneralSettingsCards({
 
   return (
     <>
+      <AppearanceLanguageCard />
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
           <div>
-            <CardTitle as="h2">Allgemeine Einstellungen</CardTitle>
-            <CardDescription>Download-Pfad, Verarbeitung und Qualitätspräferenzen</CardDescription>
+            <CardTitle as="h2">{t("settings.general.title")}</CardTitle>
+            <CardDescription>{t("settings.general.description")}</CardDescription>
           </div>
           {dirty && (
             <Badge
               variant="outline"
               className="border-status-warning-border bg-status-warning-surface text-status-warning"
             >
-              Ungespeichert
+              {t("settings.general.unsaved")}
             </Badge>
           )}
         </CardHeader>
@@ -87,9 +91,13 @@ export function GeneralSettingsCards({
           <div>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="download-path" className="text-sm font-medium">
-                Download-Pfad
+                {t("settings.general.downloadPath")}
               </label>
-              <ResetSettingButton form={form} settingKey="download.path" label="Download-Pfad" />
+              <ResetSettingButton
+                form={form}
+                settingKey="download.path"
+                label={t("settings.general.downloadPath")}
+              />
             </div>
             <Input
               id="download-path"
@@ -101,7 +109,7 @@ export function GeneralSettingsCards({
               className="mt-1"
             />
             <p id="download-path-help" className="text-xs text-muted-foreground mt-1">
-              Verzeichnis für heruntergeladene Dateien
+              {t("settings.general.downloadPathHelp")}
             </p>
             {downloadPathError && (
               <p role="alert" className="text-sm text-status-error mt-1">
@@ -113,12 +121,12 @@ export function GeneralSettingsCards({
           <div>
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="download-quality" className="text-sm font-medium">
-                Bevorzugte Qualität
+                {t("settings.general.quality")}
               </label>
               <ResetSettingButton
                 form={form}
                 settingKey="download.quality"
-                label="Bevorzugte Qualität"
+                label={t("settings.general.quality")}
               />
             </div>
             <Select
@@ -127,14 +135,14 @@ export function GeneralSettingsCards({
               onChange={(e) => setFieldValue("download.quality", e.target.value)}
               className="mt-1"
             >
-              <option value="all">Alle Qualitäten</option>
-              <option value="best">Nur beste verfügbare</option>
-              <option value="1080p">Nur 1080p (Full HD)</option>
-              <option value="720p">Nur 720p (HD)</option>
-              <option value="480p">Nur 480p (SD)</option>
+              <option value="all">{t("settings.general.qualityAll")}</option>
+              <option value="best">{t("settings.general.qualityBest")}</option>
+              <option value="1080p">{t("settings.general.quality1080")}</option>
+              <option value="720p">{t("settings.general.quality720")}</option>
+              <option value="480p">{t("settings.general.quality480")}</option>
             </Select>
             <p className="text-xs text-muted-foreground mt-1">
-              Welche Qualitäten sollen im Newznab-Feed angezeigt werden?
+              {t("settings.general.qualityHelp")}
             </p>
           </div>
           <MediaProcessingToggles form={form} />

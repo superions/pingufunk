@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { CardSkeleton } from "@/components/shared/skeletons";
 import { StickySaveBar } from "@/components/shared/sticky-save-bar";
 import { useWritesEnabled } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 import { useSettings } from "@/contexts/settings-context";
 import { useSettingsForm } from "@/hooks/use-settings-form";
 import { apiFetch } from "@/lib/api-client";
@@ -34,6 +35,7 @@ import { SystemInfoCard } from "./system-info-card";
 import { YoutubeSettings } from "./youtube-settings";
 
 export default function SettingsPage() {
+  const { t } = useLocale();
   const writesEnabled = useWritesEnabled();
   const {
     settings,
@@ -164,9 +166,9 @@ export default function SettingsPage() {
     return (
       <div className="p-8 max-w-6xl mx-auto space-y-4">
         <p role="alert" className="text-sm text-status-error">
-          Einstellungen konnten nicht geladen werden. Es werden keine Ersatzwerte gespeichert.
+          {t("settings.loadError")}
         </p>
-        <Button onClick={() => void refreshSettings()}>Erneut laden</Button>
+        <Button onClick={() => void refreshSettings()}>{t("common.reload")}</Button>
       </div>
     );
   }
@@ -174,8 +176,8 @@ export default function SettingsPage() {
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6 pb-24">
       <PageHeader
-        title="Einstellungen"
-        description="Konfiguration für Downloads, Matching, Quellen, Server-Secrets, Caches und Systemstatus."
+        title={t("settings.title")}
+        description={t("settings.description")}
         actions={
           <Button
             variant="outline"
@@ -184,7 +186,7 @@ export default function SettingsPage() {
             aria-busy={isLoading}
           >
             <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin" : ""}`} />
-            Gespeicherten Stand neu laden
+            {t("settings.reloadSaved")}
           </Button>
         }
       />

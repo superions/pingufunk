@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { PageHeader } from "@/components/shared/page-header";
 import { useLiveEventsStatus } from "@/contexts/live-events-context";
+import { useLocale } from "@/contexts/locale-context";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
 import { ActivityLogPanel } from "./activity-log-panel";
@@ -28,6 +29,7 @@ function parseNonNegativeInt(value: string | null): number | undefined {
 }
 
 export default function LogsPage() {
+  const { t } = useLocale();
   const [activeTab, setActiveTab] = useState<"live" | "match">("live");
   const [initialMatchTarget, setInitialMatchTarget] = useState<MatchDebuggerInitialTarget | null>(
     null
@@ -81,8 +83,8 @@ export default function LogsPage() {
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
       <PageHeader
-        title="Diagnose & Live-Aktivität"
-        description="Persistentes, redaktiertes Audit-Log aller Newznab-, SAB-, Sync- und Worker-Ereignisse sowie schreibfreier Match-Debugger."
+        title={t("logs.title")}
+        description={t("logs.description")}
         actions={
           <Badge
             variant="outline"
@@ -99,8 +101,8 @@ export default function LogsPage() {
 
       <Tabs value={activeTab} onValueChange={handleTabChange} className="space-y-4">
         <TabsList>
-          <TabsTrigger value="live">Audit-Log &amp; Live</TabsTrigger>
-          <TabsTrigger value="match">Match-Diagnose</TabsTrigger>
+          <TabsTrigger value="live">{t("logs.tabLive")}</TabsTrigger>
+          <TabsTrigger value="match">{t("logs.tabMatch")}</TabsTrigger>
         </TabsList>
 
         <TabsContent value="live" className="space-y-6">
@@ -109,7 +111,7 @@ export default function LogsPage() {
           <Card>
             <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
               <CardTitle as="h2" className="text-base">
-                Letzte Suchdiagnose dieses Browser-Tabs
+                {t("logs.tabDiagnosisTitle")}
               </CardTitle>
               <Button
                 type="button"
@@ -118,14 +120,11 @@ export default function LogsPage() {
                 onClick={() => setReport(readUiDiagnosis())}
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                Bericht neu lesen
+                {t("logs.tabDiagnosisReload")}
               </Button>
             </CardHeader>
             <CardContent className="space-y-4">
-              <p className="text-xs text-muted-foreground">
-                Automatisch beim Öffnen geladen (max. 5 Minuten gültig). Keine Suchtexte,
-                Medien-URLs, Bibliotheksdaten oder Tokens gespeichert.
-              </p>
+              <p className="text-xs text-muted-foreground">{t("logs.tabDiagnosisHint")}</p>
               <DecisionDiagnosis report={report} />
             </CardContent>
           </Card>
@@ -133,7 +132,7 @@ export default function LogsPage() {
           <Card>
             <CardHeader>
               <CardTitle as="h2" className="text-base">
-                Die Zustände getrennt prüfen
+                {t("logs.guidanceTitle")}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 text-sm">

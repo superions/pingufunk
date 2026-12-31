@@ -10,11 +10,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/shared/page-header";
 import { getStatusBadge } from "@/components/shared/status-badge";
 import { useToast } from "@/components/shared/toast-provider";
+import { useLocale } from "@/contexts/locale-context";
 import { useOptionalSettings } from "@/contexts/settings-context";
 import { useLiveEvents } from "@/hooks/use-live-events";
 import { apiFetch } from "@/lib/api-client";
 import { formatExpiryBadge } from "@/lib/expiry-format";
-import { formatSize, formatDateShort } from "@/lib/formatters";
+import { formatSize } from "@/lib/formatters";
 import { parseSystemInformation, type SystemInformation } from "@/lib/system-information";
 import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 import { ActiveDownloadsCard, type DashboardQueueSlot } from "./_components/active-downloads-card";
@@ -30,13 +31,14 @@ interface HistorySlot {
 
 interface ExpiringPreviewItem {
   id: string;
-  kind: "Serie" | "Film";
+  kind: "series" | "movie";
   title: string;
   earliestAvailableUntil: string;
   searchHref: string;
 }
 
 export default function Dashboard() {
+  const { locale, t, formatDateShort } = useLocale();
   const settingsCtx = useOptionalSettings();
   const { pushToast } = useToast();
   const [queue, setQueue] = useState<DashboardQueueSlot[]>([]);
@@ -83,7 +85,7 @@ export default function Dashboard() {
           )
           .map((item) => ({
             id: `series-${item.tvdbId}`,
-            kind: "Serie" as const,
+            kind: "series" as const,
             title: item.title,
             earliestAvailableUntil: item.earliestAvailableUntil,
             searchHref: item.searchHref,
@@ -94,7 +96,7 @@ export default function Dashboard() {
           )
           .map((item) => ({
             id: `movie-${item.tmdbId}`,
-            kind: "Film" as const,
+            kind: "movie" as const,
             title: item.title,
             earliestAvailableUntil: item.earliestAvailableUntil,
             searchHref: item.searchHref,
@@ -124,11 +126,11 @@ export default function Dashboard() {
       setWritesEnabled(data?.writesEnabled !== false);
       setLoadError(null);
     } catch {
-      setLoadError("Download-Status konnte nicht geladen werden. Bitte erneut versuchen.");
+      setLoadError(t("dashboard.activeLoadError"));
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void fetchData();
@@ -160,12 +162,12 @@ export default function Dashboard() {
         method: "POST",
         body,
       });
-      if (!res?.status) throw new Error(res?.error || "Aktion fehlgeschlagen.");
+      if (!res?.status) throw new Error(res?.error || t("common.actionFailed"));
       pushToast({ title: successMsg, variant: "success" });
       await fetchData();
     } catch (err) {
       pushToast({
-        title: err instanceof Error ? err.message : "Aktion fehlgeschlagen.",
+        title: err instanceof Error ? err.message : t("common.actionFailed"),
         variant: "error",
       });
     } finally {
@@ -183,8 +185,8 @@ export default function Dashboard() {
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-5">
       <PageHeader
-        title="Dashboard"
-        description="Betriebsstatus, aktive Downloads und Ablauf-Radar"
+        title={t("dashboard.title")}
+        description={t("dashboard.description")}
         actions={
           <Badge variant="outline" className="text-xs tabular-nums">
             v{packageJson.version}
@@ -194,18 +196,17 @@ export default function Dashboard() {
 
       {setupIncomplete && (
         <section
-          aria-label="Erststart-Hinweis"
+          aria-label={t("dashboard.setupBannerAria")}
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-info-border bg-status-info-surface px-4 py-3 text-sm"
         >
           <div className="flex items-center gap-2.5 text-status-info">
             <Wand2 className="h-4 w-4 shrink-0" />
             <span>
-              <strong>Ersteinrichtung offen:</strong> Konfiguriere Download-Pfad, Sonarr/Radarr und
-              Qualitätsregeln in wenigen Schritten.
+              <strong>{t("dashboard.setupBannerTitle")}</strong> {t("dashboard.setupBannerBody")}
             </span>
           </div>
           <Link href="/setup" className={buttonVariants({ size: "sm" })}>
-            Setup starten
+            {t("dashboard.setupBannerAction")}
             <ArrowRight className="w-4 h-4" />
           </Link>
         </section>
@@ -221,10 +222,8 @@ export default function Dashboard() {
                 <Search className="w-5 h-5 text-primary" />
               </div>
               <div className="flex-1 min-w-0">
-                <h2 className="font-medium text-sm">Mediathek durchsuchen</h2>
-                <p className="text-xs text-muted-foreground">
-                  Sendungen, Filme und YouTube-Kanäle gezielt finden
-                </p>
+                <h2 className="font-medium text-sm">{t("dashboard.quickSearchTitle")}</h2>
+                <p className="text-xs text-muted-foreground">{t("dashboard.quickSearchDesc")}</p>
               </div>
               <ArrowRight className="w-4 h-4 text-muted-foreground shrink-0" />
             </CardContent>
@@ -237,9 +236,12 @@ export default function Dashboard() {
                 <Download className="w-5 h-5 text-primary" />
               </div>
               <div className="flex-1 min-w-0">
-                <h2 className="font-medium text-sm">Downloads verwalten</h2>
+                <h2 className="font-medium text-sm">{t("dashboard.quickDownloadsTitle")}</h2>
                 <p className="text-xs text-muted-foreground tabular-nums">
-                  {queue.length} aktiv, {historyTotal} in History
+                  {t("dashboard.quickDownloadsSummary", {
+                    active: queue.length,
+                    history: historyTotal,
+                  })}
                 </p>
               </div>
               <ArrowRight className="w-4 h-4 text-muted-foreground shrink-0" />
@@ -250,15 +252,15 @@ export default function Dashboard() {
 
       {arrDisabled ? (
         <section
-          aria-label="Ablauf-Radar"
+          aria-label={t("dashboard.expiringAria")}
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3 text-xs text-muted-foreground"
         >
           <span className="inline-flex items-center gap-2">
             <Clock className="h-4 w-4 shrink-0" />
-            Ablauf-Radar inaktiv: Sonarr und Radarr sind noch nicht verbunden.
+            {t("dashboard.expiringInactive")}
           </span>
           <Link href="/setup" className={buttonVariants({ variant: "outline", size: "xs" })}>
-            Im Setup verbinden
+            {t("dashboard.expiringConnect")}
           </Link>
         </section>
       ) : (
@@ -267,13 +269,13 @@ export default function Dashboard() {
             <div className="flex items-center justify-between">
               <CardTitle as="h2" className="text-base flex items-center gap-2">
                 <Clock className="w-4 h-4 text-status-warning" />
-                Läuft bald ab (≤ 7 Tage)
+                {t("dashboard.expiringTitle")}
               </CardTitle>
               <Link
                 href="/shows?expiring=7"
                 className={buttonVariants({ variant: "ghost", size: "sm" })}
               >
-                Bestand öffnen
+                {t("dashboard.expiringOpenLibrary")}
                 <ArrowRight className="w-4 h-4" />
               </Link>
             </div>
@@ -281,12 +283,12 @@ export default function Dashboard() {
           <CardContent>
             {expiringItems.length === 0 ? (
               <p className="text-muted-foreground text-center py-3 text-sm">
-                Keine fehlenden Sonarr-/Radarr-Titel laufen in den nächsten 7 Tagen ab.
+                {t("dashboard.expiringEmpty")}
               </p>
             ) : (
               <div className="space-y-1.5">
                 {expiringItems.map((item) => {
-                  const expiry = formatExpiryBadge(item.earliestAvailableUntil);
+                  const expiry = formatExpiryBadge(item.earliestAvailableUntil, undefined, locale);
                   return (
                     <Link
                       key={item.id}
@@ -295,7 +297,9 @@ export default function Dashboard() {
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <Badge variant="outline" className="text-xs shrink-0">
-                          {item.kind}
+                          {item.kind === "series"
+                            ? t("dashboard.kindSeries")
+                            : t("dashboard.kindMovie")}
                         </Badge>
                         <span className="truncate font-medium text-sm">{item.title}</span>
                       </div>
@@ -327,13 +331,13 @@ export default function Dashboard() {
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <CardTitle as="h2" className="text-base">
-              Letzte Aktivitäten
+              {t("dashboard.recentTitle")}
             </CardTitle>
             <Link
               href="/downloads?tab=history"
               className={buttonVariants({ variant: "ghost", size: "sm" })}
             >
-              Alle anzeigen
+              {t("dashboard.recentViewAll")}
               <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
@@ -341,7 +345,7 @@ export default function Dashboard() {
         <CardContent>
           {history.length === 0 ? (
             <p className="text-muted-foreground text-center py-3 text-sm">
-              Keine Downloads in der History
+              {t("dashboard.recentEmpty")}
             </p>
           ) : (
             <div className="space-y-1.5">
@@ -351,7 +355,7 @@ export default function Dashboard() {
                   className="flex items-center justify-between gap-3 p-2 hover:bg-muted/50 rounded-lg"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    {getStatusBadge(item.status)}
+                    {getStatusBadge(item.status, locale)}
                     <span className="truncate text-sm" title={item.name}>
                       {item.name}
                     </span>
