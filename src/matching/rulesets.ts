@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import type { HttpRequestBudget } from "@/lib/fetch-retry";
+import { isSafeDownloadUrl } from "@/lib/ip-safety";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getDatabaseCacheScope } from "@/lib/database-identity";
 import { getRulesetsUrl } from "@/lib/env";
@@ -124,7 +125,13 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
     const configured = getRulesetsUrl();
     if (!configured) return null;
     const url = new URL(configured);
-    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash)
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !isSafeDownloadUrl(url.href)
+    )
       throw new Error("Invalid ruleset source");
     const deadlineAt = budget?.deadlineAt ?? Date.now() + 15_000;
     const response = await fetchWithRetry(
@@ -132,7 +139,7 @@ async function fetchFromGitHub(budget?: HttpRequestBudget): Promise<Ruleset[] | 
       {
         headers: { "User-Agent": PRODUCT_NAME },
       },
-      { deadlineAt, requestBudget: budget }
+      { deadlineAt, requestBudget: budget, pinDns: true }
     );
 
     if (!response.ok) {

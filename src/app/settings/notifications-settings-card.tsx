@@ -49,6 +49,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
   const hasUnsavedNotificationChanges = hasUnsavedChanges([
     "notifications.format",
     "notifications.telegramChatId",
+    "notifications.onDownloadCompleted",
     "notifications.onDownloadFailed",
     "notifications.onSyncFailed",
     "notifications.onExpiringSoon",
@@ -164,6 +165,30 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
           </div>
         )}
         <label
+          htmlFor="notifications-on-download-completed"
+          aria-label="Bei abgeschlossenem Download benachrichtigen"
+          className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+        >
+          <span>
+            <span className="block text-sm font-medium">
+              Bei abgeschlossenem Download benachrichtigen
+            </span>
+            <span className="block text-xs text-muted-foreground mt-1">
+              Informiert nach erfolgreichem Abschluss mit Titel, Kategorie, Dateigröße und
+              Transferdauer (Standard: aus).
+            </span>
+          </span>
+          <input
+            id="notifications-on-download-completed"
+            type="checkbox"
+            checked={getFieldValue("notifications.onDownloadCompleted") === "true"}
+            onChange={(event) =>
+              setFieldValue("notifications.onDownloadCompleted", String(event.target.checked))
+            }
+            className="h-4 w-4 shrink-0 accent-primary"
+          />
+        </label>
+        <label
           htmlFor="notifications-on-download-failed"
           aria-label="Bei dauerhaft fehlgeschlagenem Download benachrichtigen"
           className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
@@ -266,6 +291,7 @@ export function NotificationsSettingsCard({ form, webhookStatus }: Notifications
               void handleSave([
                 "notifications.format",
                 ...(includeChatId ? (["notifications.telegramChatId"] as const) : []),
+                "notifications.onDownloadCompleted",
                 "notifications.onDownloadFailed",
                 "notifications.onSyncFailed",
                 "notifications.onExpiringSoon",

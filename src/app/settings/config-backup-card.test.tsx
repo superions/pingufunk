@@ -34,11 +34,14 @@ vi.mock("@/contexts/settings-context", () => ({
 import { ConfigBackupCard } from "./config-backup-card";
 
 const sampleDiff = {
+  mode: "merge" as const,
   settingsChanged: [{ key: "download.quality", before: "all", after: "hd" }],
   settingsUnchanged: 40,
+  settingsReset: [] as string[],
   rulesetsAdded: 1,
   rulesetsUpdated: 0,
   rulesetsUnchanged: 0,
+  rulesetsDeleted: 0,
   youtubeChannels: 0,
   youtubeMappings: 0,
   youtubeChanged: false,
@@ -103,5 +106,48 @@ describe("ConfigBackupCard file-input reset & import lifecycle (P3.2)", () => {
     });
     expect(refreshSettingsMock).toHaveBeenCalledTimes(1);
     expect(input.value).toBe("");
+  });
+
+  it("re-runs dry-run when switching to replace mode and commits using the previewed mode", async () => {
+    const replaceDiff = {
+      ...sampleDiff,
+      mode: "replace" as const,
+      settingsReset: ["download.historyMaxEntries"],
+      rulesetsDeleted: 2,
+    };
+    apiFetchMock
+      .mockResolvedValueOnce({ ok: true, diff: sampleDiff })
+      .mockResolvedValueOnce({ ok: true, diff: replaceDiff })
+      .mockResolvedValueOnce({ ok: true, diff: replaceDiff });
+
+    render(<ConfigBackupCard />);
+    const input = screen.getByLabelText(/Backup-JSON-Datei auswählen/i) as HTMLInputElement;
+    fireEvent.change(input, {
+      target: { files: [createJsonFile('{"schema":"pingufunk_config_v1"}')] },
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/Dry-Run-Vorschau für/i)).toBeTruthy();
+    });
+
+    const modeSelect = screen.getByLabelText(/Import-Modus/i) as HTMLSelectElement;
+    fireEvent.change(modeSelect, { target: { value: "replace" } });
+    await waitFor(() => {
+      expect(screen.getByText(/auf Standard zurückgesetzt/i)).toBeTruthy();
+    });
+    expect(apiFetchMock).toHaveBeenNthCalledWith(
+      2,
+      "/api/settings/import?dryRun=1&mode=replace",
+      expect.objectContaining({ method: "POST" })
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /Import atomar anwenden/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Konfiguration atomar importiert und aktiviert/i)).toBeTruthy();
+    });
+    expect(apiFetchMock).toHaveBeenNthCalledWith(
+      3,
+      "/api/settings/import?mode=replace",
+      expect.objectContaining({ method: "POST" })
+    );
   });
 });

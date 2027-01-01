@@ -3,11 +3,7 @@ import * as path from "node:path";
 import { getCatalogueStore } from "@/catalogue/store";
 import { readBoundedProviderBytes } from "@/lib/bounded-provider-json";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
-import {
-  assertPublicHostnameResolves,
-  isLoopbackTestHttpUrl,
-  isPrivateOrLoopbackHostname,
-} from "@/lib/ip-safety";
+import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
 import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
@@ -184,7 +180,6 @@ async function fetchHlsSubtitleSrt(
   signal: AbortSignal,
   proxyUrl: string | null
 ): Promise<string> {
-  if (!proxyUrl) await assertPublicHostnameResolves(playlistUrl);
   const playlistDeadline = Date.now() + SUBTITLE_TIMEOUT_MS;
   const playlistRes = await fetchWithRetry(
     playlistUrl,
@@ -195,7 +190,7 @@ async function fetchHlsSubtitleSrt(
       },
       signal,
     },
-    { deadlineAt: playlistDeadline, maxRetries: 0, proxyUrl }
+    { deadlineAt: playlistDeadline, maxRetries: 0, pinDns: true, proxyUrl }
   );
   if (!playlistRes.ok) {
     void playlistRes.body?.cancel().catch(() => {});
@@ -239,7 +234,6 @@ async function fetchHlsSubtitleSrt(
     throw new Error("HLS subtitle playlist contains no segments");
   }
 
-  const validatedHosts = new Set<string>();
   const overallDeadline = Date.now() + HLS_SUBTITLE_OVERALL_TIMEOUT_MS;
   const segmentPayloads: Array<Uint8Array | undefined> = Array.from({ length: segmentUrls.length });
   let totalBytes = 0;
@@ -253,11 +247,6 @@ async function fetchHlsSubtitleSrt(
       workerSignal.throwIfAborted();
       const index = cursor++;
       const segUrl = segmentUrls[index];
-      const host = new URL(segUrl).hostname.toLowerCase();
-      if (!proxyUrl && !validatedHosts.has(host)) {
-        await assertPublicHostnameResolves(segUrl);
-        validatedHosts.add(host);
-      }
       const segRes = await fetchWithRetry(
         segUrl,
         {
@@ -265,7 +254,7 @@ async function fetchHlsSubtitleSrt(
           headers: { Accept: "text/vtt,text/plain,*/*;q=0.1" },
           signal: workerSignal,
         },
-        { deadlineAt: overallDeadline, maxRetries: 0, proxyUrl }
+        { deadlineAt: overallDeadline, maxRetries: 0, pinDns: true, proxyUrl }
       );
       if (!segRes.ok) {
         void segRes.body?.cancel().catch(() => {});
@@ -361,7 +350,6 @@ export async function stageSubtitlesForDownload(
           ...(signal ? [signal] : []),
           AbortSignal.timeout(SUBTITLE_TIMEOUT_MS),
         ]);
-        if (!proxyUrl) await assertPublicHostnameResolves(candidate.url);
         const response = await fetchWithRetry(
           candidate.url,
           {
@@ -371,7 +359,7 @@ export async function stageSubtitlesForDownload(
             },
             signal: trackSignal,
           },
-          { requestBudget: budget, maxRetries: 0, proxyUrl }
+          { requestBudget: budget, maxRetries: 0, pinDns: true, proxyUrl }
         );
         if (!response.ok) {
           void response.body?.cancel().catch(() => {});

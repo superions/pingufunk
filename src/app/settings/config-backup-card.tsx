@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { useSettings, type PingufunkApiKeyStatus } from "@/contexts/settings-context";
 import { apiFetch } from "@/lib/api-client";
-import type { ConfigBackupDiff } from "@/lib/config-backup";
+import type { ConfigBackupDiff, ConfigBackupImportMode } from "@/lib/config-backup";
 import type { CredentialSettingKey } from "@/lib/settings-redaction";
 
 interface SecretCheckItem {
@@ -103,6 +103,9 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
     webhookStatus,
   });
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const importModeRef = useRef<ConfigBackupImportMode>("merge");
+  const dryRunSeqRef = useRef(0);
+  const [importMode, setImportMode] = useState<ConfigBackupImportMode>("merge");
   const [rawBackup, setRawBackup] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [preview, setPreview] = useState<ConfigBackupDiff | null>(null);
@@ -116,6 +119,49 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
     }
   };
 
+  const runDryRun = async (
+    text: string,
+    name: string,
+    mode: ConfigBackupImportMode,
+    options?: { keepSelectionOnError?: boolean }
+  ) => {
+    const seq = ++dryRunSeqRef.current;
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const data = await apiFetch<{
+        ok?: boolean;
+        diff?: ConfigBackupDiff;
+        error?: string;
+      }>(`/api/settings/import?dryRun=1&mode=${mode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: text,
+      });
+      if (seq !== dryRunSeqRef.current) return;
+      if (!data?.ok || !data.diff) {
+        throw new Error(data?.error || "Dry-Run fehlgeschlagen.");
+      }
+      setRawBackup(text);
+      setFileName(name);
+      setPreview({ ...data.diff, mode: data.diff.mode ?? mode });
+    } catch (err) {
+      if (seq !== dryRunSeqRef.current) return;
+      setPreview(null);
+      if (!options?.keepSelectionOnError) {
+        setRawBackup(null);
+        setFileName(null);
+      }
+      setError(err instanceof Error ? err.message : "Backup-Datei konnte nicht geprüft werden.");
+    } finally {
+      if (seq === dryRunSeqRef.current) {
+        resetFileInput();
+        setBusy(false);
+      }
+    }
+  };
+
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     setError(null);
@@ -124,35 +170,28 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
     setRawBackup(null);
     setFileName(null);
     if (!file) return;
-
     setBusy(true);
     try {
       const text = await file.text();
-      const data = await apiFetch<{
-        ok?: boolean;
-        diff?: ConfigBackupDiff;
-        error?: string;
-      }>("/api/settings/import?dryRun=1", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: text,
-      });
-      if (!data?.ok || !data.diff) {
-        throw new Error(data?.error || "Dry-Run fehlgeschlagen.");
-      }
-      setRawBackup(text);
-      setFileName(file.name);
-      setPreview(data.diff);
+      await runDryRun(text, file.name, importModeRef.current);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Backup-Datei konnte nicht geprüft werden.");
-    } finally {
+      setError(err instanceof Error ? err.message : "Backup-Datei konnte nicht gelesen werden.");
       resetFileInput();
       setBusy(false);
     }
   };
 
+  const handleModeChange = (nextMode: ConfigBackupImportMode) => {
+    importModeRef.current = nextMode;
+    setImportMode(nextMode);
+    if (rawBackup && fileName) {
+      void runDryRun(rawBackup, fileName, nextMode, { keepSelectionOnError: true });
+    }
+  };
+
   const applyImport = async () => {
-    if (!rawBackup) return;
+    if (!rawBackup || !preview || (preview.mode ?? importMode) !== importMode) return;
+    const commitMode = preview.mode ?? importMode;
     setBusy(true);
     setError(null);
     setSuccess(null);
@@ -161,7 +200,7 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
         ok?: boolean;
         diff?: ConfigBackupDiff;
         error?: string;
-      }>("/api/settings/import", {
+      }>(`/api/settings/import?mode=${commitMode}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: rawBackup,
@@ -218,6 +257,21 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
               className="text-xs file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-1.5 file:text-xs file:font-medium hover:file:bg-accent"
             />
           </label>
+          <label htmlFor="config-backup-mode" className="inline-flex items-center gap-2 text-xs">
+            <span className="text-muted-foreground whitespace-nowrap">Import-Modus:</span>
+            <select
+              id="config-backup-mode"
+              value={importMode}
+              disabled={busy}
+              onChange={(event) =>
+                handleModeChange(event.target.value === "replace" ? "replace" : "merge")
+              }
+              className="rounded-md border border-input bg-background px-2.5 py-1.5 text-xs"
+            >
+              <option value="merge">Zusammenführen (merge)</option>
+              <option value="replace">Vollständig ersetzen (replace)</option>
+            </select>
+          </label>
         </div>
 
         {error && (
@@ -236,17 +290,33 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
         {preview && (
           <div className="rounded-lg border p-4 space-y-3 bg-muted/30">
             <div className="text-sm font-medium">
-              Dry-Run-Vorschau für <code>{fileName}</code>
+              Dry-Run-Vorschau für <code>{fileName}</code> (Modus:{" "}
+              <code>{preview.mode ?? importMode}</code>)
             </div>
             <ul className="text-xs text-muted-foreground space-y-1">
               <li>
                 Einstellungen: <strong>{preview.settingsChanged.length}</strong> geändert,{" "}
                 {preview.settingsUnchanged} unverändert
+                {(preview.settingsReset?.length ?? 0) > 0 && (
+                  <>
+                    ,{" "}
+                    <strong className="text-amber-600 dark:text-amber-400">
+                      {preview.settingsReset.length}
+                    </strong>{" "}
+                    auf Standard zurückgesetzt
+                  </>
+                )}
               </li>
               <li>
                 Rulesets: <strong>{preview.rulesetsAdded}</strong> neu,{" "}
                 <strong>{preview.rulesetsUpdated}</strong> aktualisiert, {preview.rulesetsUnchanged}{" "}
                 unverändert
+                {(preview.rulesetsDeleted ?? 0) > 0 && (
+                  <>
+                    , <strong className="text-destructive">{preview.rulesetsDeleted}</strong>{" "}
+                    entfernt
+                  </>
+                )}
               </li>
               <li>
                 YouTube: {preview.youtubeChannels} Kanal/Kanäle, {preview.youtubeMappings}{" "}
@@ -263,7 +333,12 @@ export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<vo
               </div>
             )}
             <div className="flex items-center gap-2">
-              <Button type="button" size="sm" disabled={busy} onClick={() => void applyImport()}>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy || (preview.mode ?? importMode) !== importMode}
+                onClick={() => void applyImport()}
+              >
                 {busy ? (
                   <Loader2 className="w-4 h-4 mr-2 animate-spin" />
                 ) : (

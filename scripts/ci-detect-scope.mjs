@@ -46,7 +46,7 @@ const DB_PATTERNS = [
   /^src\/orchestration\/youtube\/(?:registry-store|registry-refresh)\.ts$/,
   /^src\/server\/(?:worker-lease|runtime-readiness|history-retention|orphan-paths|enrichment-worker|subtitles)\.ts$/,
   /^src\/server\/worker\//,
-  /^src\/app\/api\/(?:cache|downloads|health|rulesets(?:\/test)?|settings(?:\/(?:export|import))?|shows|system)\/route\.ts$/,
+  /^src\/app\/api\/(?:cache|downloads|health|metrics|rulesets(?:\/test)?|settings(?:\/(?:export|import))?|shows|system)\/route\.ts$/,
   /^scripts\/(?:application-entrypoint\.mjs$|migrate-entrypoint\.sh$|create-prisma-client|database-|resolve-database-url|load-database-environment|sqlite-|check-database-|check-sqlite|check-postgresql|postgresql-|generate-database-clients)/,
   /^scripts\/test\/run-postgresql-suite\.sh$/,
   /^tests\/integration\/(?:postgresql-|auto-migrate\.test\.ts$|backend-selection\.ts$)/,

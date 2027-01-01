@@ -168,6 +168,7 @@ export function buildPostgresqlAutoMigrateClientConfig(databaseUrl) {
   return {
     connectionString: poolConfig.connectionString,
     connectionTimeoutMillis: poolConfig.connectionTimeoutMillis,
+    ...(poolConfig.ssl !== undefined ? { ssl: poolConfig.ssl } : {}),
     ...(poolConfig.options ? { options: poolConfig.options } : {}),
   };
 }

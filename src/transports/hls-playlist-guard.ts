@@ -1,9 +1,6 @@
 import { SourceDownloadError } from "@/lib/download-failure";
-import {
-  assertSafePublicDownloadTarget,
-  isSafeDownloadUrl,
-  type HostLookupFn,
-} from "@/lib/ip-safety";
+import { isSafeDownloadUrl, type HostLookupFn } from "@/lib/ip-safety";
+import { pinnedPublicFetch } from "@/lib/pinned-fetch";
 import { proxiedFetch } from "@/lib/proxy-fetch";
 
 const MAX_PLAYLIST_BYTES = 1024 * 1024;
@@ -294,7 +291,8 @@ export async function assertSafeHlsPlaylistTree(
     const hostKey = parsed.hostname.toLowerCase();
     if (validatedHosts.has(hostKey)) return;
     try {
-      await assertSafePublicDownloadTarget(rawUrl, lookupOpt);
+      const { resolveVerifiedPublicAddresses } = await import("@/lib/ip-safety");
+      await resolveVerifiedPublicAddresses(rawUrl, lookupOpt);
     } catch {
       throw new SourceDownloadError("Blocked download target");
     }
@@ -318,7 +316,9 @@ export async function assertSafeHlsPlaylistTree(
     visited.add(url);
     inspectedCount++;
 
-    await validateTarget(url);
+    if (proxyUrl && !isSafeDownloadUrl(url)) {
+      throw new SourceDownloadError("Blocked download target");
+    }
 
     let response: Response;
     const reqSignal = AbortSignal.any([guardSignal, AbortSignal.timeout(fetchTimeoutMs)]);
@@ -328,7 +328,9 @@ export async function assertSafeHlsPlaylistTree(
       signal: reqSignal,
     };
     try {
-      response = proxyUrl ? await proxiedFetch(url, reqInit, proxyUrl) : await fetch(url, reqInit);
+      response = proxyUrl
+        ? await proxiedFetch(url, reqInit, proxyUrl)
+        : await pinnedPublicFetch(url, reqInit, lookupOpt);
     } catch {
       if (parentSignal?.aborted) {
         throw new SourceDownloadError("Stream download interrupted");

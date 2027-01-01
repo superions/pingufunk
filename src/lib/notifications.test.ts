@@ -1,6 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as settingsModule from "./settings";
 import {
   NOTIFICATION_FORMAT_META,
   NOTIFICATION_FORMATS,
@@ -11,7 +12,10 @@ import {
   formatWebhookRequest,
   getWebhookConfig,
   getWebhookStatus,
+  notifyLowDiskSpace,
+  notifyWorkerLeaseLost,
   sendWebhookNotification,
+  warmNotificationSettingsSnapshot,
   type NotificationFormat,
   type NotificationPayload,
 } from "./notifications";
@@ -390,5 +394,196 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     expect(isValidTelegramChatId("-1001234567890")).toBe(true);
     expect(isValidTelegramChatId("@pingufunk_news")).toBe(true);
     expect(isValidTelegramChatId("bad chat id")).toBe(false);
+  });
+
+  it("retries transient 429/5xx/network errors up to 3 attempts and never retries 4xx or 3xx redirects (Welle 1 P5)", async () => {
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://127.0.0.1:9999/hook";
+    const payload: NotificationPayload = {
+      event: "download.completed",
+      title: "Download abgeschlossen: Tatort",
+      message: "Kategorie: sonarr",
+      severity: "info",
+    };
+
+    // 1. Retries 503 -> 429 -> 200 and succeeds on attempt 3
+    let retryCalls = 0;
+    const retryFetch: typeof fetch = async () => {
+      retryCalls++;
+      if (retryCalls === 1) return new Response("busy", { status: 503 });
+      if (retryCalls === 2) return new Response("rate limited", { status: 429 });
+      return new Response("ok", { status: 200 });
+    };
+    const retryRes = await sendWebhookNotification(payload, {
+      format: "generic",
+      fetchImpl: retryFetch,
+      retryDelaysMs: [1, 1],
+    });
+    expect(retryRes).toMatchObject({ ok: true, status: 200 });
+    expect(retryCalls).toBe(3);
+
+    // 2. Retries transient network errors up to max 3 attempts
+    let netCalls = 0;
+    const netFetch: typeof fetch = async () => {
+      netCalls++;
+      if (netCalls < 3) throw new Error("socket hang up");
+      return new Response(null, { status: 204 });
+    };
+    const netRes = await sendWebhookNotification(payload, {
+      format: "generic",
+      fetchImpl: netFetch,
+      retryDelaysMs: [1, 1],
+    });
+    expect(netRes).toMatchObject({ ok: true, status: 204 });
+    expect(netCalls).toBe(3);
+
+    // 3. Never retries 4xx client errors or 3xx redirects
+    let clientErrCalls = 0;
+    const badReqRes = await sendWebhookNotification(payload, {
+      format: "generic",
+      fetchImpl: async () => {
+        clientErrCalls++;
+        return new Response("bad request", { status: 400 });
+      },
+      retryDelaysMs: [1, 1],
+    });
+    expect(badReqRes).toMatchObject({ ok: false, status: 400 });
+    expect(clientErrCalls).toBe(1);
+
+    let redirectCalls = 0;
+    const redirectRes = await sendWebhookNotification(payload, {
+      format: "generic",
+      fetchImpl: async () => {
+        redirectCalls++;
+        return new Response(null, { status: 302, headers: { Location: "http://127.0.0.1/x" } });
+      },
+      retryDelaysMs: [1, 1],
+    });
+    expect(redirectRes.ok).toBe(false);
+    expect(redirectRes.error?.toLowerCase()).toContain("redirect");
+    expect(redirectCalls).toBe(1);
+  });
+
+  it("formats new operational lifecycle events with distinct ntfy tags and honors operational alert exports (Welle 1 P5)", () => {
+    const leaseReq = formatWebhookRequest(
+      "ntfy",
+      {
+        event: "worker.lease_lost",
+        title: "Worker-Lease verloren",
+        message: "Lease verloren",
+        severity: "error",
+      },
+      null
+    );
+    expect(leaseReq.headers.Tags).toBe("rotating_light,pingufunk");
+
+    const diskReq = formatWebhookRequest(
+      "ntfy",
+      {
+        event: "system.low_disk",
+        title: "Wenig Speicherplatz",
+        message: "Nur 100 MiB frei",
+        severity: "error",
+      },
+      null
+    );
+    expect(diskReq.headers.Tags).toBe("floppy_disk,pingufunk");
+
+    const recoveryReq = formatWebhookRequest(
+      "ntfy",
+      {
+        event: "worker.restart_recovery",
+        title: "Neustart-Recovery: 2 unterbrochene Jobs",
+        message: "2 Jobs markiert",
+        severity: "warning",
+      },
+      null
+    );
+    expect(recoveryReq.headers.Tags).toBe("arrows_counterclockwise,pingufunk");
+
+    const completedReq = formatWebhookRequest(
+      "ntfy",
+      {
+        event: "download.completed",
+        title: "Download abgeschlossen",
+        message: "Fertig",
+        severity: "info",
+      },
+      null
+    );
+    expect(completedReq.headers.Tags).toBe("white_check_mark,pingufunk");
+    expect(typeof notifyWorkerLeaseLost).toBe("function");
+    expect(typeof notifyLowDiskSpace).toBe("function");
+  });
+
+  it("delivers worker.lease_lost during a first DB outage after snapshot warmup and enforces failure backoff/cooldown (Welle 1 P5)", async () => {
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://127.0.0.1:9999/hook";
+    const boolSpy = vi
+      .spyOn(settingsModule, "getBooleanSetting")
+      .mockImplementation(async (key) => key === "notifications.onSyncFailed");
+    const enumSpy = vi.spyOn(settingsModule, "getEnumSetting").mockResolvedValue("ntfy");
+    const getSpy = vi.spyOn(settingsModule, "getSetting").mockResolvedValue(null);
+
+    try {
+      await warmNotificationSettingsSnapshot();
+
+      // Simulate complete DB outage during lease loss.
+      boolSpy.mockRejectedValue(new Error("database unavailable"));
+      enumSpy.mockRejectedValue(new Error("database unavailable"));
+      getSpy.mockRejectedValue(new Error("database unavailable"));
+
+      let attempts = 0;
+      const failFetch: typeof fetch = async () => {
+        attempts++;
+        return new Response("down", { status: 503 });
+      };
+      const t0 = 10_000_000_000;
+      expect(
+        await notifyWorkerLeaseLost({
+          nowMs: t0,
+          fetchImpl: failFetch,
+          retryDelaysMs: [1, 1],
+        })
+      ).toBe(false);
+      expect(attempts).toBe(3);
+
+      // Within 5-minute failure backoff -> suppressed (0 extra attempts, no retry storm).
+      expect(
+        await notifyWorkerLeaseLost({
+          nowMs: t0 + 60_000,
+          fetchImpl: failFetch,
+          retryDelaysMs: [1, 1],
+        })
+      ).toBe(false);
+      expect(attempts).toBe(3);
+
+      // After 5-minute failure backoff -> delivers using warmed ntfy format even while DB is down.
+      let receivedTags = "";
+      const okFetch: typeof fetch = async (_url, init) => {
+        const headers = new Headers(init?.headers);
+        receivedTags = headers.get("tags") ?? "";
+        return new Response("ok", { status: 200 });
+      };
+      expect(
+        await notifyWorkerLeaseLost({
+          nowMs: t0 + 6 * 60_000,
+          fetchImpl: okFetch,
+          retryDelaysMs: [1, 1],
+        })
+      ).toBe(true);
+      expect(receivedTags).toBe("rotating_light,pingufunk");
+
+      // Within 1-hour success cooldown -> suppressed.
+      expect(
+        await notifyWorkerLeaseLost({
+          nowMs: t0 + 30 * 60_000,
+          fetchImpl: okFetch,
+          retryDelaysMs: [1, 1],
+        })
+      ).toBe(false);
+    } finally {
+      boolSpy.mockRestore();
+      enumSpy.mockRestore();
+      getSpy.mockRestore();
+    }
   });
 });

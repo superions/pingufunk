@@ -1,10 +1,7 @@
 import * as fs from "fs/promises";
 import { createWriteStream, type WriteStream } from "fs";
-import {
-  assertSafePublicDownloadTarget,
-  isSafeDownloadUrl,
-  type HostLookupFn,
-} from "@/lib/ip-safety";
+import { isSafeDownloadUrl, SsrfBlockedError, type HostLookupFn } from "@/lib/ip-safety";
+import { pinnedPublicFetch } from "@/lib/pinned-fetch";
 import { proxiedFetch } from "@/lib/proxy-fetch";
 import {
   SourceDownloadError,
@@ -200,20 +197,8 @@ export async function downloadFile(
             lastProgressUpdate = 0;
           }
 
-          try {
-            if (options?.proxyUrl) {
-              // Proxy resolves remote DNS; still enforce strict syntax & non-private literal guard locally.
-              if (!isSafeDownloadUrl(url)) {
-                throw new Error("Blocked download target");
-              }
-            } else {
-              await assertSafePublicDownloadTarget(
-                url,
-                options?.lookupHost ? { lookupHost: options.lookupHost } : undefined
-              );
-            }
-          } catch (targetError) {
-            attemptFailure = recordFailure("blocked_target", targetError);
+          if (options?.proxyUrl && !isSafeDownloadUrl(url)) {
+            attemptFailure = recordFailure("blocked_target", new Error("Blocked download target"));
             break;
           }
 
@@ -224,9 +209,22 @@ export async function downloadFile(
             signal: attemptAbort.signal,
             ...(Object.keys(prepared.headers).length > 0 ? { headers: prepared.headers } : {}),
           };
-          const response = options?.proxyUrl
-            ? await proxiedFetch(url, reqInit, options.proxyUrl)
-            : await fetch(url, reqInit);
+          let response: Response;
+          try {
+            response = options?.proxyUrl
+              ? await proxiedFetch(url, reqInit, options.proxyUrl)
+              : await pinnedPublicFetch(
+                  url,
+                  reqInit,
+                  options?.lookupHost ? { lookupHost: options.lookupHost } : undefined
+                );
+          } catch (fetchError) {
+            if (fetchError instanceof SsrfBlockedError) {
+              attemptFailure = recordFailure("blocked_target", fetchError);
+              break;
+            }
+            throw fetchError;
+          }
           phase = "response";
           httpStatus = response.status;
           reader = response.body?.getReader();

@@ -60,4 +60,24 @@ describe("Next 16 reverse-proxy redirect origin resolution (P1.3)", () => {
       "https://public.pingufunk.example/login?next=%2Fsettings"
     );
   });
+
+  it("protects /api/metrics and /api/diagnostics/[id] behind Web-UI auth when configured (Welle 1 P5)", async () => {
+    process.env.PINGUFUNK_UI_PASSWORD = "proxy-origin-password";
+    const token = createUiSessionToken("proxy-origin-password");
+
+    const unauthMetrics = await proxy(new NextRequest("http://localhost:6767/api/metrics"));
+    expect(unauthMetrics.status).toBe(401);
+
+    const unauthDiag = await proxy(
+      new NextRequest("http://localhost:6767/api/diagnostics/11111111-1111-4111-8111-111111111111")
+    );
+    expect(unauthDiag.status).toBe(401);
+
+    const authMetrics = await proxy(
+      new NextRequest("http://localhost:6767/api/metrics", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token}` },
+      })
+    );
+    expect(authMetrics.status).toBe(200);
+  });
 });

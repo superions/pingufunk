@@ -81,11 +81,9 @@ COPY --from=media-tools /ffmpeg.apk /tmp/ffmpeg.apk
 COPY --from=media-tools /media-package-keys /tmp/media-package-keys
 RUN cp /etc/apk/keys/* /tmp/media-package-keys/ \
     && apk add --no-cache --keys-dir /tmp/media-package-keys \
-    tar \
     xz \
     curl \
     su-exec \
-    shadow \
     /tmp/ffmpeg.apk \
     && rm /tmp/ffmpeg.apk \
     && rm -r /tmp/media-package-keys \
@@ -109,9 +107,9 @@ RUN case "$(apk --print-arch)" in \
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Create non-root user
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+# Create non-root user using Alpine BusyBox flags (no shadow package required)
+RUN addgroup -S -g 1001 nodejs \
+    && adduser -S -u 1001 -G nodejs nextjs
 
 # Copy public folder
 COPY --from=builder /app/public ./public
@@ -131,7 +129,7 @@ COPY --from=builder /app/node_modules/@prisma/adapter-pg ./node_modules/@prisma/
 COPY --from=builder /app/node_modules/@prisma/adapter-better-sqlite3 ./node_modules/@prisma/adapter-better-sqlite3
 COPY --from=builder /app/node_modules/@prisma/driver-adapter-utils ./node_modules/@prisma/driver-adapter-utils
 COPY --from=builder /app/node_modules/@prisma/debug ./node_modules/@prisma/debug
-COPY scripts/resolve-database-url.mjs scripts/database-config.mjs scripts/create-prisma-client.mjs scripts/database-auto-migrate.mjs scripts/check-database-schema.mjs scripts/check-sqlite-schema.mjs scripts/sqlite-schema.mjs scripts/check-postgresql-schema.mjs scripts/download-directories.mjs ./scripts/
+COPY scripts/resolve-database-url.mjs scripts/database-config.mjs scripts/create-prisma-client.mjs scripts/database-auto-migrate.mjs scripts/check-database-schema.mjs scripts/check-sqlite-schema.mjs scripts/sqlite-schema.mjs scripts/sqlite-backup.mjs scripts/check-postgresql-schema.mjs scripts/download-directories.mjs ./scripts/
 
 # Create directories for data and downloads
 # Symlink system FFmpeg and yt-dlp so the app finds them at expected locations

@@ -16,6 +16,7 @@ import {
 } from "@/lib/download-paths";
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
+import { notifyDownloadCompleted } from "@/lib/notifications";
 import { recordActivity } from "@/lib/activity-log";
 import { downloadSource, getTransportDescriptor, transferSource } from "@/transports/dispatch";
 import type { CatalogueDownloadMetadata } from "@/catalogue/types";
@@ -367,6 +368,12 @@ export async function processOwnedDownload(
         target: download.title,
         durationMs: Date.now() - startTime,
         outcome: "ok",
+      });
+      void notifyDownloadCompleted({
+        title: download.title,
+        category: download.category,
+        sizeBytes: size,
+        durationSec: downloadTime,
       });
     } catch (error) {
       // Explicit user pause must clean staging files and return the job to `paused` (never `failed` or stuck `converting`).

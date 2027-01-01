@@ -1,5 +1,6 @@
 import * as fs from "node:fs/promises";
 import { SourceDownloadError } from "@/lib/download-failure";
+import { notifyLowDiskSpace } from "@/lib/notifications";
 import { createProcessSingleton } from "@/lib/process-singleton";
 
 /** Minimum free disk headroom required before starting any transfer (512 MiB). */
@@ -74,6 +75,9 @@ async function checkDirectories(directories: string[], required: number): Promis
     }
     const freeBytes = Number(stats.bavail) * Number(stats.bsize);
     if (!Number.isFinite(freeBytes) || freeBytes < required) {
+      if (Number.isFinite(freeBytes)) {
+        void notifyLowDiskSpace({ freeBytes, requiredBytes: required });
+      }
       throw new SourceDownloadError("Insufficient disk space");
     }
   }

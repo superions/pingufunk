@@ -141,6 +141,7 @@ export const SETTING_DEFINITIONS = {
     choices: NOTIFICATION_FORMATS,
   },
   "notifications.telegramChatId": { kind: "telegram-chat-id", defaultValue: "" },
+  "notifications.onDownloadCompleted": bool(false),
   "notifications.onDownloadFailed": bool(false),
   "notifications.onExpiringSoon": bool(false),
   "notifications.onSyncFailed": bool(false),

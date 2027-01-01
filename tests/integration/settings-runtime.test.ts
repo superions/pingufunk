@@ -1212,6 +1212,94 @@ for (const provider of backends) {
     );
     expect(unsafeImportRes.status).toBe(400);
 
+    // Welle 1 P5: mode=invalid -> 400; mode=replace removes missing writable settings & rulesets
+    // while strictly preserving internal.* state rows.
+    const invalidModeRes = await importSettingsRoute(
+      new NextRequest("http://localhost:3000/api/settings/import?mode=overwrite", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(exportedBackup),
+      })
+    );
+    expect(invalidModeRes.status).toBe(400);
+
+    await prisma.config.upsert({
+      where: { key: "internal.p5.sentinel" },
+      create: { key: "internal.p5.sentinel", value: "keep-me" },
+      update: { value: "keep-me" },
+    });
+    await prisma.generatedRuleset.upsert({
+      where: { tvdbId_topic: { tvdbId: 777771, topic: "P5StaleRule" } },
+      create: {
+        tvdbId: 777771,
+        topic: "P5StaleRule",
+        showName: "P5StaleRule",
+        germanName: null,
+        matchingStrategy: "ItemTitleExact",
+        filters: "[]",
+        episodeRegex: "",
+        seasonRegex: "",
+        titleRegexRules: "[]",
+      },
+      update: {},
+    });
+
+    const replacePayload = {
+      schema: "pingufunk_config_v1",
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {
+        "download.historyRetentionDays": "7",
+      },
+      rulesets: [],
+      youtube: null,
+    };
+    const dryReplaceRes = await importSettingsRoute(
+      new NextRequest("http://localhost:3000/api/settings/import?dryRun=1&mode=replace", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(replacePayload),
+      })
+    );
+    expect(dryReplaceRes.status).toBe(200);
+    const dryReplaceBody = await dryReplaceRes.json();
+    expect(dryReplaceBody.mode).toBe("replace");
+    expect(dryReplaceBody.diff.settingsReset).toContain("download.historyMaxEntries");
+    expect(dryReplaceBody.diff.settingsReset).not.toContain("internal.p5.sentinel");
+    expect(dryReplaceBody.diff.rulesetsDeleted).toBeGreaterThanOrEqual(1);
+
+    const commitReplaceRes = await importSettingsRoute(
+      new NextRequest("http://localhost:3000/api/settings/import?mode=replace", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(replacePayload),
+      })
+    );
+    expect(commitReplaceRes.status).toBe(200);
+    expect(
+      await prisma.config.findUnique({ where: { key: "internal.p5.sentinel" } })
+    ).toMatchObject({ value: "keep-me" });
+    expect(
+      await prisma.config.findUnique({ where: { key: "download.historyMaxEntries" } })
+    ).toBeNull();
+    expect(
+      await prisma.generatedRuleset.findUnique({
+        where: { tvdbId_topic: { tvdbId: 777771, topic: "P5StaleRule" } },
+      })
+    ).toBeNull();
+    await prisma.config.deleteMany({ where: { key: "internal.p5.sentinel" } });
+
     // --- F3.4: Repeated sync failure escalation (>= 3 consecutive, daily dedup, reset, redaction) ---
     await POST(
       new NextRequest("http://localhost:3000/api/settings", {

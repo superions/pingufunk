@@ -1,6 +1,6 @@
-# HTTP-API-Referenz (alle 32 Endpunkte)
+# HTTP-API-Referenz (alle 34 Endpunkte)
 
-Pingufunk stellt genau **32 Next.js-App-Router-API-Routen** unter
+Pingufunk stellt genau **34 Next.js-App-Router-API-Routen** unter
 `src/app/api/**/route.ts` bereit — klar getrennt in externe Arr-Schnittstellen
 (Newznab & SABnzbd), System-/Betriebs-Endpunkte und interne Web-UI-APIs.
 
@@ -30,17 +30,19 @@ Pingufunk stellt genau **32 Next.js-App-Router-API-Routen** unter
 
 ---
 
-## 3. System-, Betriebs- & Diagnose-Endpunkte (7 Routen)
+## 3. System-, Betriebs- & Diagnose-Endpunkte (9 Routen)
 
-| Pfad                             | Methoden      | Auth-Schicht | CSRF        | Write-Gate       | Zweck & Besonderheiten                                                                              |
-| -------------------------------- | ------------- | ------------ | ----------- | ---------------- | --------------------------------------------------------------------------------------------------- |
-| `/api/health`                    | `GET`         | Öffentlich   | Nein        | Nein             | `?mode=live` (Prozess lebt) und `?mode=ready` (DB erreichbar, `200` / `503`).                       |
-| `/api/system`                    | `GET`         | UI-Auth      | Nein        | Nein             | Backend, Schema, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeiten.                           |
-| `/api/system/orphans`            | `GET`, `POST` | UI-Auth      | Ja (`POST`) | Ja (`POST`)      | Read-Only-Scan nach verwaisten Dateien (> 10 Min) und bestätigte Einzel-Löschung per `POST`.        |
-| `/api/diagnostics`               | `GET`         | UI-Auth      | Nein        | Nein             | Letzte 100 redaktierte Aktivitäten aus dem In-Memory-Ringpuffer.                                    |
-| `/api/diagnostics/match-explain` | `POST`        | UI-Auth      | Ja          | Nein (Read-Only) | Schreibfreier Dry-Run-Match-Debugger für Serien (`tvdbId`) und Filme (`tmdbId`).                    |
-| `/api/events`                    | `GET`         | UI-Auth      | Nein        | Nein             | Server-Sent Events (`text/event-stream`, `X-Accel-Buffering: no`, 20-s-Heartbeat, max. 32 Clients). |
-| `/api/providers`                 | `GET`         | UI-Auth      | Nein        | Nein             | Deklarative Provider-Karten-Übersicht aller Sendermodule aus `src/sources/registry.ts`.             |
+| Pfad                             | Methoden      | Auth-Schicht | CSRF        | Write-Gate       | Zweck & Besonderheiten                                                                                                               |
+| -------------------------------- | ------------- | ------------ | ----------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `/api/health`                    | `GET`         | Öffentlich   | Nein        | Nein             | `?mode=live` (Prozess lebt) und `?mode=ready` (DB erreichbar, `200` / `503`).                                                        |
+| `/api/metrics`                   | `GET`         | UI-Auth      | Nein        | Nein             | Prometheus-Textformat (`text/plain; version=0.0.4`, `Cache-Control: no-store`) mit strikt fixen Low-Cardinality-Labels.              |
+| `/api/system`                    | `GET`         | UI-Auth      | Nein        | Nein             | Backend, Schema, Katalog-Anzahl, Worker-Lease, FFmpeg/yt-dlp-Fähigkeiten.                                                            |
+| `/api/system/orphans`            | `GET`, `POST` | UI-Auth      | Ja (`POST`) | Ja (`POST`)      | Read-Only-Scan nach verwaisten Dateien (> 10 Min) und bestätigte Einzel-Löschung per `POST`.                                         |
+| `/api/diagnostics`               | `GET`         | UI-Auth      | Nein        | Nein             | Letzte 100 redaktierte Aktivitäten aus dem In-Memory-Ringpuffer.                                                                     |
+| `/api/diagnostics/[id]`          | `GET`         | UI-Auth      | Nein        | Nein             | Korrelations-Entscheidungsbericht per UUID (`400` bei ungültiger UUID/Query, `404` abgelaufen/unbekannt, `Cache-Control: no-store`). |
+| `/api/diagnostics/match-explain` | `POST`        | UI-Auth      | Ja          | Nein (Read-Only) | Schreibfreier Dry-Run-Match-Debugger für Serien (`tvdbId`) und Filme (`tmdbId`).                                                     |
+| `/api/events`                    | `GET`         | UI-Auth      | Nein        | Nein             | Server-Sent Events (`text/event-stream`, `X-Accel-Buffering: no`, 20-s-Heartbeat, max. 32 Clients).                                  |
+| `/api/providers`                 | `GET`         | UI-Auth      | Nein        | Nein             | Deklarative Provider-Karten-Übersicht aller Sendermodule aus `src/sources/registry.ts`.                                              |
 
 ---
 
@@ -78,7 +80,7 @@ Pingufunk stellt genau **32 Next.js-App-Router-API-Routen** unter
 | ------------------------------- | ----------------------- | ------------ | -------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/settings`                 | `GET`, `POST`, `DELETE` | UI-Auth      | Ja (`POST`/`DELETE`) | Ja (`POST`/`DELETE`)   | Liest/speichert/setzt validierte `SETTING_DEFINITIONS` zurück (`DELETE ?key=…`). Liefert 6 Status-Header (`X-Pingufunk-Invalid-Settings`, `X-Pingufunk-Writes-Enabled`, `X-Pingufunk-Arr-Credentials`, `X-Pingufunk-Api-Key-Status`, `X-Pingufunk-Ui-Auth-Status`, `X-Pingufunk-Webhook-Status`). |
 | `/api/settings/export`          | `GET`                   | UI-Auth      | Nein                 | Nein                   | Geheimnisfreies Konfigurations-Backup (`pingufunk_config_v1`: Settings, Rulesets, YouTube-Register).                                                                                                                                                                                              |
-| `/api/settings/import`          | `POST`                  | UI-Auth      | Ja                   | Ja (außer `?dryRun=1`) | Validiert und importiert `pingufunk_config_v1` atomar in einer Prisma-Transaktion; `?dryRun=1` arbeitet schreibfrei.                                                                                                                                                                              |
+| `/api/settings/import`          | `POST`                  | UI-Auth      | Ja                   | Ja (außer `?dryRun=1`) | Validiert und importiert `pingufunk_config_v1` atomar in einer Prisma-Transaktion (`?mode=merge` Standard oder `?mode=replace` zum Entfernen fehlender nicht-geheimer Settings/Rulesets); `?dryRun=1` arbeitet schreibfrei.                                                                       |
 | `/api/settings/test-connection` | `POST`                  | UI-Auth      | Ja                   | Nein (Read-Only)       | Serverseitiger 5-s-Verbindungstest (`sonarr`, `radarr`, `tvdb`, `tmdb`, `srgssr`) mit redaktierter Antwort.                                                                                                                                                                                       |
 | `/api/proxy-test`               | `GET`, `POST`           | UI-Auth      | Ja (`POST`)          | Nein (Read-Only)       | Prüft `yt-dlp`-Verfügbarkeit (`GET`) und optionalen Streaming-Proxy (`POST`), auch im Lesemodus nutzbar.                                                                                                                                                                                          |
 | `/api/notifications/test`       | `POST`                  | UI-Auth      | Ja                   | Nein (Read-Only)       | Sendet einen SSRF-geschützten Test-Webhook (`redirect: "error"`, 5-s-Timeout) an das konfigurierte Ziel.                                                                                                                                                                                          |

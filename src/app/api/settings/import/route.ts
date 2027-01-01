@@ -6,11 +6,14 @@ import { writesEnabled } from "@/lib/write-gate";
 import { clearSettingsCache } from "@/lib/settings";
 import {
   computeConfigBackupDiff,
+  isExportableSettingKey,
   MAX_CONFIG_BACKUP_BYTES,
   parseConfigBackup,
+  type ConfigBackupImportMode,
   type ConfigBackupRuleset,
 } from "@/lib/config-backup";
 import { describeError, logger } from "@/lib/logger";
+import { warmNotificationSettingsSnapshot } from "@/lib/notifications";
 import {
   parsePersistedYoutubeRegistry,
   YOUTUBE_REGISTRY_BYTES,
@@ -80,6 +83,14 @@ export const POST = withApiHandler(
   async ({ request }) => {
     const dryRunParam = request.nextUrl.searchParams.get("dryRun");
     const dryRun = dryRunParam === "1" || dryRunParam === "true";
+    const rawMode = request.nextUrl.searchParams.get("mode") ?? "merge";
+    if (rawMode !== "merge" && rawMode !== "replace") {
+      return NextResponse.json(
+        { error: 'Ungültiger Import-Modus (erwartet "merge" oder "replace").' },
+        { status: 400 }
+      );
+    }
+    const mode: ConfigBackupImportMode = rawMode;
 
     if (!dryRun && !writesEnabled()) {
       return NextResponse.json(
@@ -124,12 +135,14 @@ export const POST = withApiHandler(
     if (
       validated.data.settings["provider.youtube.enabled"] === "true" &&
       validated.data.youtube === null &&
-      !hasValidPersistedYoutubeRegistry(configRows)
+      (mode === "replace" || !hasValidPersistedYoutubeRegistry(configRows))
     ) {
       return NextResponse.json(
         {
           error:
-            'provider.youtube.enabled="true" erfordert eine gültige YouTube-Registry im Backup oder in der Datenbank.',
+            mode === "replace"
+              ? 'Im Modus "replace" erfordert provider.youtube.enabled="true" eine gültige YouTube-Registry im Backup.'
+              : 'provider.youtube.enabled="true" erfordert eine gültige YouTube-Registry im Backup oder in der Datenbank.',
         },
         { status: 400 }
       );
@@ -170,20 +183,52 @@ export const POST = withApiHandler(
       }
     }
 
-    const diff = computeConfigBackupDiff({ configRows, rulesets: currentRulesets }, validated.data);
+    const diff = computeConfigBackupDiff(
+      { configRows, rulesets: currentRulesets },
+      validated.data,
+      mode
+    );
 
     if (dryRun) {
-      return NextResponse.json({ ok: true, dryRun: true, diff });
+      return NextResponse.json({ ok: true, dryRun: true, mode, diff });
     }
+
+    const incomingRulesetKeys = new Set(
+      validated.data.rulesets.map((r) => `${r.tvdbId}\u0000${r.topic}`)
+    );
+    const rulesetIdsToDelete =
+      mode === "replace"
+        ? rulesetRows
+            .filter((row) => !incomingRulesetKeys.has(`${row.tvdbId}\u0000${row.topic}`))
+            .map((row) => row.id)
+        : [];
+    const settingKeysToReset =
+      mode === "replace" ? diff.settingsReset.filter((key) => isExportableSettingKey(key)) : [];
+    const shouldDeleteYoutube =
+      mode === "replace" &&
+      serializedYoutube === null &&
+      configRows.some((row) => row.key === YOUTUBE_REGISTRY_KEY);
 
     await writeTransaction(
       async (tx) => {
+        if (settingKeysToReset.length > 0) {
+          await tx.config.deleteMany({
+            where: { key: { in: settingKeysToReset } },
+          });
+        }
+
         for (const [key, value] of Object.entries(validated.data.settings)) {
           if (value === undefined) continue;
           await tx.config.upsert({
             where: { key },
             create: { key, value },
             update: { value },
+          });
+        }
+
+        if (rulesetIdsToDelete.length > 0) {
+          await tx.generatedRuleset.deleteMany({
+            where: { id: { in: rulesetIdsToDelete } },
           });
         }
 
@@ -224,6 +269,10 @@ export const POST = withApiHandler(
             create: { key: YOUTUBE_REGISTRY_KEY, value: serializedYoutube },
             update: { value: serializedYoutube },
           });
+        } else if (shouldDeleteYoutube) {
+          await tx.config.deleteMany({
+            where: { key: YOUTUBE_REGISTRY_KEY },
+          });
         }
       },
       { timeout: 30_000 }
@@ -233,14 +282,16 @@ export const POST = withApiHandler(
     clearTTLCache();
     clearMetadataCaches();
     clearSearchSnapshots();
+    void warmNotificationSettingsSnapshot();
     if (
       serializedYoutube !== null ||
+      shouldDeleteYoutube ||
       validated.data.settings["provider.youtube.enabled"] === "false"
     ) {
       youtubeCatalogueRuntime.controller?.abort();
       clearEnrichmentMemoryState();
     }
-    if (validated.data.rulesets.length > 0) {
+    if (validated.data.rulesets.length > 0 || rulesetIdsToDelete.length > 0) {
       try {
         await loadGeneratedRulesets();
       } catch (error) {
@@ -252,6 +303,6 @@ export const POST = withApiHandler(
         );
       }
     }
-    return NextResponse.json({ ok: true, dryRun: false, diff });
+    return NextResponse.json({ ok: true, dryRun: false, mode, diff });
   }
 );

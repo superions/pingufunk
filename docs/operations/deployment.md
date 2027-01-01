@@ -115,7 +115,10 @@ docker run --rm \
 
 `entrypoint.sh` legt im Container zur Laufzeit Benutzer und Gruppe mit den
 gesetzten `PUID`/`PGID` an (Container-Standard `1001`, Compose-Vorlage `1000`
-passend zu LinuxServer-Arr-Images):
+passend zu LinuxServer-Arr-Images). Bei schreibgeschütztem Root-Dateisystem
+(`read_only: true`) überspringt `entrypoint.sh` das Anlegen in
+`/etc/passwd`/`/etc/group` automatisch, setzt bei Bedarf `HOME=/tmp` und
+wechselt über `su-exec "$PUID:$PGID"` direkt auf die numerischen IDs:
 
 1. `DATABASE_URL_FILE` wird **vor** dem Privilegienwechsel aufgelöst, sodass
    dessen Secret-Datei nur für `root` lesbar sein muss (`0400`/`0600`). Alle
@@ -129,9 +132,13 @@ passend zu LinuxServer-Arr-Images):
    Host-Berechtigungen werden niemals rekursiv überschrieben.
 3. Im Schreibmodus prüft der Container vor dem Start, ob der Ausführungsbenutzer
    in die Download-Verzeichnisse schreiben darf.
-4. `docker-compose.yml` setzt `stop_grace_period: 20s`, passend zum
-   15-Sekunden-`SIGTERM`-Drain-Fenster in `entrypoint.sh`, sodass laufende
-   Worker-Leases, Downloads und Syncs geordnet beendet werden.
+4. `docker-compose.yml` aktiviert standardmäßig `no-new-privileges:true`,
+   `cap_drop: [ALL]` mit dem minimalen Capabilities-Satz
+   (`CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID`) sowie `stop_grace_period: 20s`
+   passend zum 15-Sekunden-`SIGTERM`-Drain-Fenster in `entrypoint.sh`. Für
+   `read_only: true` empfiehlt sich ein beschreibbares `tmpfs` unter `/tmp`
+   **ohne** `noexec`, damit das gebündelte `yt-dlp`-Binary seine Laufzeitmodule
+   entpacken kann.
 
 **Empfehlung für Sonarr/Radarr:** Identische `PUID`/`PGID` sowie denselben
 Container-Download-Pfad (oder `DOWNLOAD_FOLDER_PATH_MAPPING`) verwenden, damit
@@ -217,7 +224,7 @@ Verbindungen her:
 
 ## Weiterführende Betriebsdokumentation
 
-- [Konfigurationsreferenz](configuration.md) — Alle Umgebungsvariablen, 15 Secret-Paare und 44 Settings
+- [Konfigurationsreferenz](configuration.md) — Alle Umgebungsvariablen, 15 Secret-Paare und 45 Settings
 - [Reverse Proxy & SSE](reverse-proxy.md) — Traefik, Caddy, Nginx und HTTP-Security-Header
 - [Datenbankbetrieb & Cutover](database.md) — SQLite, PostgreSQL 18, Backup und Migration
 - [Monitoring & Fehlerbehebung](troubleshooting.md) — Healthchecks, Logs und 9 Playbooks

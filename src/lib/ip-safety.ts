@@ -200,6 +200,19 @@ export type HostLookupFn = (
   hostname: string
 ) => Promise<Array<{ address: string; family: number }>>;
 
+export interface VerifiedPublicAddress {
+  readonly address: string;
+  readonly family: 4 | 6;
+}
+
+/** Deterministic SSRF / DNS-rebinding rejection that must never be retried. */
+export class SsrfBlockedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SsrfBlockedError";
+  }
+}
+
 let testHostLookup: HostLookupFn | null = null;
 
 /** Test-only hook for deterministic DNS-rebinding & SSRF verification without external DNS. */
@@ -207,34 +220,51 @@ export function setHostLookupImplementationForTests(fn: HostLookupFn | null): vo
   testHostLookup = isVitestRuntime() ? fn : null;
 }
 
+/** Internal test helper so fetch wrappers know when a Vitest suite explicitly exercises DNS lookup. */
+export function hasCustomHostLookupForTests(): boolean {
+  return isVitestRuntime() && testHostLookup !== null;
+}
+
 /**
- * Shared runtime DNS-rebinding & SSRF guard for public outbound media/metadata fetches.
- * Enforces static public-hostname validation and verifies every resolved DNS IP is public
- * (preserving scoped Vitest loopback and `--network none` QA harness allowances).
+ * Resolve and validate every target IP for a public HTTP(S) URL so callers can pin
+ * the outbound TCP/TLS socket to verified public addresses without a TOCTOU DNS gap.
+ * Returns an empty `addresses` array only for explicitly scoped Vitest loopback or
+ * `--network none` container media-QA harness targets.
  */
-export async function assertPublicHostnameResolves(
+export async function resolveVerifiedPublicAddresses(
   rawUrl: string,
   options?: { lookupHost?: HostLookupFn }
-): Promise<URL> {
+): Promise<{ url: URL; addresses: VerifiedPublicAddress[] }> {
   if (!isSafeDownloadUrl(rawUrl)) {
-    throw new Error("Blocked unsafe public target");
+    throw new SsrfBlockedError("Blocked unsafe public target");
   }
   const url = new URL(rawUrl);
   if (isLoopbackTestHttpUrl(url)) {
-    return url;
+    const loopbackAddresses: VerifiedPublicAddress[] =
+      url.hostname === "localhost"
+        ? [
+            { address: "127.0.0.1", family: 4 },
+            { address: "::1", family: 6 },
+          ]
+        : [{ address: "127.0.0.1", family: 4 }];
+    return { url, addresses: loopbackAddresses };
   }
   const hostname = url.hostname
     .replace(/^\[|\]$/g, "")
     .replace(/\.+$/, "")
     .toLowerCase();
-  if (net.isIP(hostname) !== 0) {
+  const literalFamily = net.isIP(hostname);
+  if (literalFamily !== 0) {
     if (isPrivateOrLoopbackIp(hostname)) {
-      throw new Error("Blocked private or loopback target IP");
+      throw new SsrfBlockedError("Blocked private or loopback target IP");
     }
-    return url;
+    return {
+      url,
+      addresses: [{ address: hostname, family: literalFamily as 4 | 6 }],
+    };
   }
   if (!options?.lookupHost && isMediaQaContainerHarness()) {
-    return url;
+    return { url, addresses: [] };
   }
   const lookup =
     options?.lookupHost ??
@@ -242,14 +272,28 @@ export async function assertPublicHostnameResolves(
     ((host: string) => dns.lookup(host, { all: true }));
   const resolved = await lookup(hostname);
   if (!resolved.length) {
-    throw new Error("Could not resolve public target host");
+    throw new SsrfBlockedError("Could not resolve public target host");
   }
+  const seen = new Set<string>();
+  const verified: VerifiedPublicAddress[] = [];
   for (const record of resolved) {
     if (isPrivateOrLoopbackIp(record.address)) {
-      throw new Error("Blocked private or loopback target");
+      throw new SsrfBlockedError("Blocked private or loopback target");
+    }
+    const family =
+      record.family === 4 || record.family === 6 ? record.family : net.isIP(record.address);
+    if (family !== 4 && family !== 6) {
+      throw new SsrfBlockedError("Blocked invalid resolved target IP");
+    }
+    if (!seen.has(record.address)) {
+      seen.add(record.address);
+      verified.push({ address: record.address, family });
     }
   }
-  return url;
+  if (!verified.length) {
+    throw new SsrfBlockedError("Could not resolve public target host");
+  }
+  return { url, addresses: verified };
 }
 
 /**
@@ -291,12 +335,13 @@ export async function assertNotLinkLocalMetadataTarget(
 }
 
 /**
- * Runtime SSRF + DNS-rebinding guard for outbound media downloads.
- * Validates URL syntax/host statically and resolves DNS to ensure every target IP is public.
+ * Runtime SSRF + DNS-rebinding guard for outbound media downloads (e.g. FFmpeg HLS child
+ * processes that cannot accept a Node socket lookup callback).
  */
 export async function assertSafePublicDownloadTarget(
   rawUrl: string,
   options?: { lookupHost?: HostLookupFn }
 ): Promise<URL> {
-  return assertPublicHostnameResolves(rawUrl, options);
+  const { url } = await resolveVerifiedPublicAddresses(rawUrl, options);
+  return url;
 }

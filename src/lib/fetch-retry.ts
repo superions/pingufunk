@@ -1,4 +1,6 @@
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { isSafeDownloadUrl, SsrfBlockedError } from "@/lib/ip-safety";
+import { pinnedPublicFetch } from "@/lib/pinned-fetch";
 import { proxiedFetch } from "@/lib/proxy-fetch";
 import type { RequestBudgetLike } from "@/types/budget";
 
@@ -12,6 +14,11 @@ export interface RetryOptions {
   requestBudget?: RequestBudgetLike;
   /** Optional validated proxy URL for explicitly scoped streaming/geo-blocked provider requests. */
   proxyUrl?: string | null;
+  /**
+   * When true (and no proxyUrl is configured), resolve DNS once per attempt, reject
+   * private/loopback/reserved IPs fail-closed, and pin the outbound socket to verified IPs.
+   */
+  pinDns?: boolean;
   /**
    * Default `"error"` rejects all redirects. `"manual"` returns 3xx responses so
    * allowlisted callers can validate every redirect target explicitly (never `"follow"`).
@@ -172,6 +179,10 @@ export async function fetchWithRetry(
   const maxDelayMs = boundedInteger(options.maxDelayMs, 2_000, 10_000);
   const deadlineAt = requestDeadline(options);
 
+  if (options.pinDns && !options.proxyUrl && !isSafeDownloadUrl(url)) {
+    throw new SsrfBlockedError("Blocked unsafe public target");
+  }
+
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const remaining = deadlineAt - Date.now();
     if (remaining <= 0 || init.signal?.aborted) {
@@ -193,16 +204,21 @@ export async function fetchWithRetry(
       });
       const redirectMode = options.redirect === "manual" ? "manual" : "error";
       const fetchInit: RequestInit = { ...init, redirect: redirectMode, signal };
-      const response = await Promise.race([
-        options.proxyUrl ? proxiedFetch(url, fetchInit, options.proxyUrl) : fetch(url, fetchInit),
-        timeout,
-      ]);
+      const executeRequest = () => {
+        if (options.proxyUrl) return proxiedFetch(url, fetchInit, options.proxyUrl);
+        if (options.pinDns) return pinnedPublicFetch(url, fetchInit);
+        return fetch(url, fetchInit);
+      };
+      const response = await Promise.race([executeRequest(), timeout]);
       if (response.ok || !isRetryable(response.status) || attempt === maxRetries) {
         return response;
       }
       controller.abort();
       void response.body?.cancel().catch(() => {});
     } catch (error) {
+      if (error instanceof SsrfBlockedError) {
+        throw error;
+      }
       if (error instanceof FetchBudgetError || init.signal?.aborted || Date.now() >= deadlineAt) {
         recordDecision("request", "deadline_exceeded", "unavailable");
         throw new FetchBudgetError();

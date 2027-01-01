@@ -1,6 +1,84 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+const ALLOWED_PG_SSL_MODES = new Set(["disable", "prefer", "require", "verify-ca", "verify-full"]);
+// Reject raw `pg-connection-string` TLS override parameters that would silently overwrite
+// `poolConfig.ssl` (`?ssl=0`, `?ssl=no-verify`) or trigger unvalidated `fs.readFileSync()`.
+const FORBIDDEN_PG_TLS_OVERRIDE_PARAMS = [
+  "ssl",
+  "sslcert",
+  "sslkey",
+  "sslpassword",
+  "sslcrl",
+  "sslnegotiation",
+];
+const MAX_SSL_ROOT_CERT_BYTES = 1024 * 1024;
+
+function readValidatedSslRootCert(certPath) {
+  if (!certPath || !certPath.startsWith("/") || /[\r\n\0]/.test(certPath)) {
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  let stat;
+  try {
+    stat = lstatSync(certPath);
+  } catch {
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  if (
+    stat.isSymbolicLink() ||
+    !stat.isFile() ||
+    stat.size <= 0 ||
+    stat.size > MAX_SSL_ROOT_CERT_BYTES
+  ) {
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  let pem;
+  try {
+    pem = readFileSync(certPath, "utf8");
+  } catch {
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  if (!pem.includes("-----BEGIN CERTIFICATE-----")) {
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  return pem;
+}
+
+function validatePostgresqlTlsParams(parsed) {
+  for (const forbidden of FORBIDDEN_PG_TLS_OVERRIDE_PARAMS) {
+    if (parsed.searchParams.has(forbidden)) {
+      throw new Error("Invalid PostgreSQL transport configuration");
+    }
+  }
+  const sslModes = parsed.searchParams.getAll("sslmode");
+  if (sslModes.length > 1 || (sslModes.length === 1 && !ALLOWED_PG_SSL_MODES.has(sslModes[0]))) {
+    throw new Error("Invalid PostgreSQL transport configuration");
+  }
+  const sslMode = sslModes[0] ?? null;
+  if (
+    (sslMode === "verify-ca" || sslMode === "verify-full") &&
+    parsed.searchParams.has("uselibpqcompat")
+  ) {
+    throw new Error("Invalid PostgreSQL transport configuration");
+  }
+  const sslRootCerts = parsed.searchParams.getAll("sslrootcert");
+  if (sslRootCerts.length > 1) {
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  const sslRootCertPath = sslRootCerts[0] ?? null;
+  if (sslMode === "verify-ca" && sslRootCertPath === null) {
+    // Disabling hostname checks without a pinned private CA would trust any public-CA cert.
+    throw new Error("Invalid PostgreSQL TLS root certificate configuration");
+  }
+  if (sslRootCertPath !== null) {
+    if (sslMode !== "verify-ca" && sslMode !== "verify-full") {
+      throw new Error("Invalid PostgreSQL transport configuration");
+    }
+    return { sslMode, ca: readValidatedSslRootCert(sslRootCertPath) };
+  }
+  return { sslMode, ca: null };
+}
+
 /** Resolve one chosen provider; connection failures must never select another. */
 export function resolveDatabaseConfig(env = process.env) {
   const selected = env.DATABASE_PROVIDER;
@@ -66,12 +144,7 @@ export function resolveDatabaseConfig(env = process.env) {
       throw new Error("Invalid PostgreSQL pool configuration");
   }
   const pgbouncer = parsed.searchParams.getAll("pgbouncer");
-  const sslModes = parsed.searchParams.getAll("sslmode");
-  if (
-    sslModes.length > 1 ||
-    (sslModes.length === 1 && !["disable", "prefer", "require"].includes(sslModes[0]))
-  )
-    throw new Error("Invalid PostgreSQL transport configuration");
+  validatePostgresqlTlsParams(parsed);
   const schemas = parsed.searchParams.getAll("schema");
   if (schemas.length > 1 || (schemas.length === 1 && schemas[0] === ""))
     throw new Error("Invalid PostgreSQL schema configuration");
@@ -157,7 +230,9 @@ export function buildPostgresqlAdapterConfig(rawUrl) {
     "pool"
   );
 
-  // Strip Prisma-only query parameters before handing the URL to `pg`.
+  const { sslMode, ca } = validatePostgresqlTlsParams(parsed);
+
+  // Strip Prisma-only and custom CA query parameters before handing the URL to `pg`.
   const driverUrl = new URL(parsed.toString());
   for (const param of [
     "schema",
@@ -166,18 +241,38 @@ export function buildPostgresqlAdapterConfig(rawUrl) {
     "pool_timeout",
     "socket_timeout",
     "pgbouncer",
+    "sslrootcert",
   ]) {
     driverUrl.searchParams.delete(param);
   }
 
-  // Match libpq's `sslmode=require`/`prefer` semantics so self-signed local/CI
-  // TLS certificates work unless strict verification (`verify-ca`/`verify-full`)
-  // was explicitly requested.
-  const sslMode = driverUrl.searchParams.get("sslmode");
-  if (
+  /** @type {import("pg").PoolConfig["ssl"]} */
+  let explicitSsl;
+  if (sslMode === "verify-ca") {
+    // Strip `sslmode` so `pg-connection-string` does not overwrite `poolConfig.ssl` or warn.
+    // Verify CA chain strictly while skipping hostname verification (libpq `verify-ca` contract).
+    driverUrl.searchParams.delete("sslmode");
+    driverUrl.searchParams.delete("uselibpqcompat");
+    explicitSsl = {
+      rejectUnauthorized: true,
+      checkServerIdentity: () => undefined,
+      ...(ca ? { ca } : {}),
+    };
+  } else if (sslMode === "verify-full" && ca) {
+    // Strip `sslmode` so `pg` preserves the custom CA bundle alongside full hostname verification.
+    driverUrl.searchParams.delete("sslmode");
+    driverUrl.searchParams.delete("uselibpqcompat");
+    explicitSsl = {
+      rejectUnauthorized: true,
+      ca,
+    };
+  } else if (
     (sslMode === "require" || sslMode === "prefer") &&
     !driverUrl.searchParams.has("uselibpqcompat")
   ) {
+    // Match libpq's `sslmode=require`/`prefer` semantics so self-signed local/CI
+    // TLS certificates work unless strict verification (`verify-ca`/`verify-full`)
+    // was explicitly requested.
     driverUrl.searchParams.set("uselibpqcompat", "true");
   }
 
@@ -190,6 +285,9 @@ export function buildPostgresqlAdapterConfig(rawUrl) {
     idleTimeoutMillis: 30_000,
     allowExitOnIdle: true,
   };
+  if (explicitSsl !== undefined) {
+    poolConfig.ssl = explicitSsl;
+  }
   if (schema) {
     // Ensure raw queries (`current_schema()` in schema/preflight checks) see
     // the exact configured schema alongside Prisma's table-qualified queries.

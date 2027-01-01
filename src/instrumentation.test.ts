@@ -2,6 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const {
   initCacheTTL,
+  startDatabaseCachePruneScheduler,
+  stopDatabaseCachePruneScheduler,
+  warmNotificationSettingsSnapshot,
   hydrateQueuePausedFromDb,
   recoverInterruptedDownloads,
   startDownloadProcessing,
@@ -10,6 +13,9 @@ const {
   stopHistoryRetentionScheduler,
 } = vi.hoisted(() => ({
   initCacheTTL: vi.fn().mockResolvedValue(undefined),
+  startDatabaseCachePruneScheduler: vi.fn(),
+  stopDatabaseCachePruneScheduler: vi.fn().mockResolvedValue(undefined),
+  warmNotificationSettingsSnapshot: vi.fn().mockResolvedValue(undefined),
   hydrateQueuePausedFromDb: vi.fn().mockResolvedValue(false),
   recoverInterruptedDownloads: vi.fn().mockResolvedValue(0),
   startDownloadProcessing: vi.fn().mockResolvedValue(undefined),
@@ -17,7 +23,14 @@ const {
   startHistoryRetentionScheduler: vi.fn(),
   stopHistoryRetentionScheduler: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock("@/lib/cache", () => ({ initCacheTTL }));
+vi.mock("@/lib/cache", () => ({
+  initCacheTTL,
+  startDatabaseCachePruneScheduler,
+  stopDatabaseCachePruneScheduler,
+}));
+vi.mock("@/lib/notifications", () => ({
+  warmNotificationSettingsSnapshot,
+}));
 const catalogue = vi.hoisted(() => ({
   startYoutubeCatalogueRefresh: vi.fn(),
   stopYoutubeCatalogueRefresh: vi.fn(),
@@ -59,6 +72,7 @@ it("does not mutate download rows outside the booted single-worker runtime", asy
   vi.stubEnv("NEXT_RUNTIME", "nodejs");
   vi.stubEnv("PINGUFUNK_BOOT_QUEUE", "0");
   await register();
+  expect(warmNotificationSettingsSnapshot).toHaveBeenCalledOnce();
   expect(recoverInterruptedDownloads).not.toHaveBeenCalled();
 });
 
@@ -80,6 +94,7 @@ it("rolls back already-started schedulers in reverse order when hydrateQueuePaus
   await expect(register()).rejects.toThrow("Download worker failed during server startup");
 
   expect(startHistoryRetentionScheduler).toHaveBeenCalledOnce();
+  expect(startDatabaseCachePruneScheduler).toHaveBeenCalledOnce();
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
   expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
@@ -89,6 +104,7 @@ it("rolls back already-started schedulers in reverse order when hydrateQueuePaus
   expect(localCatalogue.stopCatalogueSync).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
+  expect(stopDatabaseCachePruneScheduler).toHaveBeenCalledOnce();
   expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker.mock.invocationCallOrder[0]).toBeLessThan(
     stopHistoryRetentionScheduler.mock.invocationCallOrder[0]
@@ -110,6 +126,7 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
     startDownloadProcessing.mock.invocationCallOrder[0]
   );
   expect(startHistoryRetentionScheduler).toHaveBeenCalledOnce();
+  expect(startDatabaseCachePruneScheduler).toHaveBeenCalledOnce();
   expect(catalogue.startYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.startInventorySync).toHaveBeenCalledOnce();
   expect(localCatalogue.startCatalogueSync).toHaveBeenCalledOnce();
@@ -119,6 +136,7 @@ it("boots the worker once and leaves recovery behind its exclusive acquisition",
   expect(typeof shutdownHook).toBe("function");
   await shutdownHook();
   expect(stopHistoryRetentionScheduler).toHaveBeenCalledOnce();
+  expect(stopDatabaseCachePruneScheduler).toHaveBeenCalledOnce();
   expect(enrichment.stopEnrichmentWorker).toHaveBeenCalledOnce();
   expect(catalogue.stopYoutubeCatalogueRefresh).toHaveBeenCalledOnce();
   expect(inventory.stopInventorySync).toHaveBeenCalledOnce();

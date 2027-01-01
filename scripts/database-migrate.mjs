@@ -24,7 +24,21 @@ try {
     config.provider === "sqlite" ? "prisma/legacy/sqlite/prisma.config.ts" : "prisma.config.ts";
   // One-shot versioned DDL; URLs stay in the child environment. Prisma
   // diagnostics can include endpoints and must not reach the operator log.
-  const env = { ...process.env, DATABASE_URL: config.url };
+  let cliDatabaseUrl = config.url;
+  const env = { ...process.env, DATABASE_URL: cliDatabaseUrl };
+  if (config.provider === "postgresql") {
+    // Prisma's Rust schema engine reads custom root CAs via `SSL_CERT_FILE` / `sslcert`
+    // rather than libpq's `sslrootcert`; translate validated `sslrootcert` for the child only.
+    const parsedUrl = new URL(config.url);
+    const sslRootCert = parsedUrl.searchParams.get("sslrootcert");
+    if (sslRootCert) {
+      env.SSL_CERT_FILE = sslRootCert;
+      parsedUrl.searchParams.set("sslcert", sslRootCert);
+      parsedUrl.searchParams.delete("sslrootcert");
+      cliDatabaseUrl = parsedUrl.toString();
+      env.DATABASE_URL = cliDatabaseUrl;
+    }
+  }
   delete env.DATABASE_URL_FILE;
   const result = spawnSync(
     process.execPath,

@@ -367,4 +367,80 @@ describe("config-backup (pingufunk_config_v1)", () => {
     expect(isPrivateOrLoopbackHostname("10.0.0.5")).toBe(true);
     expect(isPrivateOrLoopbackHostname("cdn.ardmediathek.de")).toBe(false);
   });
+
+  it("validates NotRegex filters for ReDoS and computes replace-mode resets/deletions without touching internal or secret keys (Welle 1 P5)", () => {
+    const unsafeNotRegex = parseConfigBackup({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: {},
+      rulesets: [
+        {
+          topic: "Tatort",
+          tvdbId: 83214,
+          showName: "Tatort",
+          germanName: "Tatort",
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: JSON.stringify([{ attribute: "title", type: "NotRegex", value: "(a+)+$" }]),
+          episodeRegex: "(\\d+)",
+          seasonRegex: "(\\d+)",
+          titleRegexRules: "[]",
+        },
+      ],
+      youtube: null,
+    });
+    expect(unsafeNotRegex.ok).toBe(false);
+
+    const safeBackup = parseConfigBackup({
+      schema: CONFIG_BACKUP_SCHEMA,
+      exportedAt: "2026-12-05T12:00:00.000Z",
+      settings: { "download.quality": "1080p" },
+      rulesets: [
+        {
+          topic: "Tatort",
+          tvdbId: 83214,
+          showName: "Tatort",
+          germanName: "Tatort",
+          matchingStrategy: "SeasonAndEpisodeNumber",
+          filters: JSON.stringify([{ attribute: "title", type: "NotRegex", value: "trailer" }]),
+          episodeRegex: "(\\d+)",
+          seasonRegex: "(\\d+)",
+          titleRegexRules: "[]",
+        },
+      ],
+      youtube: null,
+    });
+    expect(safeBackup.ok).toBe(true);
+    if (!safeBackup.ok) return;
+
+    const replaceDiff = computeConfigBackupDiff(
+      {
+        configRows: [
+          { key: "download.quality", value: "1080p" },
+          { key: "download.includeSubtitles", value: "false" },
+          { key: "internal.queue.paused", value: "true" },
+          { key: "api.tvdb.key", value: "legacy-secret" },
+        ],
+        rulesets: [
+          safeBackup.data.rulesets[0],
+          {
+            topic: "StaleShow",
+            tvdbId: 99999,
+            showName: "StaleShow",
+            germanName: null,
+            matchingStrategy: "ItemTitleExact",
+            filters: "[]",
+            episodeRegex: "",
+            seasonRegex: "",
+            titleRegexRules: "[]",
+          },
+        ],
+      },
+      safeBackup.data,
+      "replace"
+    );
+    expect(replaceDiff.mode).toBe("replace");
+    expect(replaceDiff.settingsReset).toEqual(["download.includeSubtitles"]);
+    expect(replaceDiff.rulesetsDeleted).toBe(1);
+    expect(replaceDiff.rulesetsUnchanged).toBe(1);
+  });
 });

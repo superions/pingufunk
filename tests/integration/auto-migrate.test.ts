@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -8,6 +16,12 @@ import {
   autoMigrateSqlite,
   buildPostgresqlAutoMigrateClientConfig,
 } from "../../scripts/database-auto-migrate.mjs";
+import {
+  buildPostgresqlAdapterConfig,
+  resolveDatabaseConfig,
+} from "../../scripts/database-config.mjs";
+import { postgresqlRequiresTls } from "../../scripts/postgresql-transport.mjs";
+import { createOnlineSqliteBackup } from "../../scripts/sqlite-backup.mjs";
 import { checkSqliteSchema } from "../../scripts/check-sqlite-schema.mjs";
 import { checkPostgresqlSchema } from "../../scripts/check-postgresql-schema.mjs";
 
@@ -30,6 +44,73 @@ describe("PostgreSQL auto-migrator TLS/timeout client config (P1.5)", () => {
     expect("max" in config).toBe(false);
     expect("idleTimeoutMillis" in config).toBe(false);
     expect("allowExitOnIdle" in config).toBe(false);
+  });
+
+  it("supports sslmode=verify-ca and verify-full with optional sslrootcert and rejects unsafe CA configurations fail-closed (Welle 1 P5)", () => {
+    const workDir = mkdtempSync(path.join(tmpdir(), "pingufunk-pg-tls-"));
+    try {
+      const caPath = path.join(workDir, "root-ca.pem");
+      const symlinkPath = path.join(workDir, "root-ca-link.pem");
+      const invalidPemPath = path.join(workDir, "not-a-cert.txt");
+      const pem = "-----BEGIN CERTIFICATE-----\nMIIBFAKECERT\n-----END CERTIFICATE-----\n";
+      writeFileSync(caPath, pem, "utf8");
+      symlinkSync(caPath, symlinkPath);
+      writeFileSync(invalidPemPath, "plain text", "utf8");
+
+      // verify-ca with sslrootcert strips sslmode/sslrootcert from connectionString and sets ssl.ca + checkServerIdentity
+      const verifyCaUrl = `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-ca&sslrootcert=${encodeURIComponent(caPath)}`;
+      const resolvedCa = resolveDatabaseConfig({
+        NODE_ENV: "test",
+        DATABASE_PROVIDER: "postgresql",
+        DATABASE_URL: verifyCaUrl,
+      });
+      expect(resolvedCa.provider).toBe("postgresql");
+      expect(postgresqlRequiresTls(verifyCaUrl)).toBe(true);
+      const caCfg = buildPostgresqlAdapterConfig(verifyCaUrl);
+      const caDriverUrl = new URL(caCfg.poolConfig.connectionString!);
+      expect(caDriverUrl.searchParams.has("sslmode")).toBe(false);
+      expect(caDriverUrl.searchParams.has("sslrootcert")).toBe(false);
+      expect(caCfg.poolConfig.ssl).toMatchObject({ rejectUnauthorized: true, ca: pem });
+      expect(
+        typeof (caCfg.poolConfig.ssl as { checkServerIdentity?: unknown }).checkServerIdentity
+      ).toBe("function");
+      const autoMigCa = buildPostgresqlAutoMigrateClientConfig(verifyCaUrl);
+      expect(autoMigCa.ssl).toMatchObject({ rejectUnauthorized: true, ca: pem });
+
+      // verify-full with sslrootcert preserves hostname verification (no checkServerIdentity override)
+      const verifyFullUrl = `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&sslrootcert=${encodeURIComponent(caPath)}`;
+      expect(postgresqlRequiresTls(verifyFullUrl)).toBe(true);
+      const fullCfg = buildPostgresqlAdapterConfig(verifyFullUrl);
+      expect(fullCfg.poolConfig.ssl).toEqual({ rejectUnauthorized: true, ca: pem });
+      expect("checkServerIdentity" in (fullCfg.poolConfig.ssl as object)).toBe(false);
+
+      // Negative fail-closed cases: symlink, non-PEM, missing file, verify-ca without CA,
+      // sslrootcert with sslmode=require/disable, or raw pg ssl/sslcert/uselibpqcompat overrides.
+      for (const badUrl of [
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-ca`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-ca&sslrootcert=${encodeURIComponent(caPath)}&ssl=0`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-ca&sslrootcert=${encodeURIComponent(caPath)}&ssl=no-verify`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&sslrootcert=${encodeURIComponent(caPath)}&ssl=true`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&sslcert=${encodeURIComponent(caPath)}`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&uselibpqcompat=true`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&sslrootcert=${encodeURIComponent(symlinkPath)}`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&sslrootcert=${encodeURIComponent(invalidPemPath)}`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=verify-full&sslrootcert=/nonexistent/ca.pem`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=require&sslrootcert=${encodeURIComponent(caPath)}`,
+        `postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=disable&sslrootcert=${encodeURIComponent(caPath)}`,
+      ]) {
+        expect(() =>
+          resolveDatabaseConfig({
+            NODE_ENV: "test",
+            DATABASE_PROVIDER: "postgresql",
+            DATABASE_URL: badUrl,
+          })
+        ).toThrow(/Invalid PostgreSQL/);
+        expect(() => buildPostgresqlAdapterConfig(badUrl)).toThrow(/Invalid PostgreSQL/);
+      }
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -138,6 +219,65 @@ if (backend === "sqlite") {
           expect(leaked).toBeUndefined();
         } finally {
           checkDb.close();
+        }
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    });
+
+    it("creates a WAL-safe online SQLite backup via VACUUM INTO with 0600 permissions and rejects unsafe targets (Welle 1 P5)", () => {
+      const workDir = mkdtempSync(path.join(tmpdir(), "pingufunk-sqlite-backup-"));
+      try {
+        const sourcePath = path.join(workDir, "live.db");
+        autoMigrateSqlite(sourcePath);
+
+        // Open a live WAL writer connection and leave uncommitted/WAL frames active during backup.
+        const writer = new DatabaseSync(sourcePath);
+        try {
+          writer.exec("PRAGMA journal_mode = WAL");
+          writer
+            .prepare('INSERT INTO "Config" ("key", "value") VALUES (?, ?)')
+            .run("download.quality", "1080p");
+
+          const backupPath = path.join(workDir, "online-backup.sqlite");
+          const result = createOnlineSqliteBackup(backupPath, { sourcePath });
+          expect(result).toMatchObject({ ok: true, targetPath: backupPath, quickCheck: "ok" });
+          expect(result.sizeBytes).toBeGreaterThan(0);
+          expect(statSync(backupPath).mode & 0o777).toBe(0o600);
+
+          const verifyDb = new DatabaseSync(backupPath, { readOnly: true });
+          try {
+            const row = verifyDb
+              .prepare('SELECT value FROM "Config" WHERE key = ?')
+              .get("download.quality") as { value: string } | undefined;
+            expect(row?.value).toBe("1080p");
+          } finally {
+            verifyDb.close();
+          }
+
+          // Existing target must fail closed AND remain completely untouched on disk.
+          expect(() => createOnlineSqliteBackup(backupPath, { sourcePath })).toThrow(
+            /already exists/
+          );
+          expect(statSync(backupPath).size).toBe(result.sizeBytes);
+          const danglingLink = path.join(workDir, "dangling.sqlite");
+          symlinkSync(path.join(workDir, "missing-target.sqlite"), danglingLink);
+          expect(() => createOnlineSqliteBackup(danglingLink, { sourcePath })).toThrow(
+            /already exists/
+          );
+          expect(() => createOnlineSqliteBackup("relative.sqlite", { sourcePath })).toThrow(
+            /Absolute/
+          );
+          expect(() =>
+            createOnlineSqliteBackup(path.join(workDir, "pg-nope.sqlite"), {
+              env: {
+                DATABASE_PROVIDER: "postgresql",
+                DATABASE_URL: "postgresql://app:pw@pg.internal:5432/pingufunk?sslmode=disable",
+              },
+            })
+          ).toThrow(/SQLite/);
+        } finally {
+          writer.close();
         }
       } finally {
         rmSync(workDir, { recursive: true, force: true });

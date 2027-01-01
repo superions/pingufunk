@@ -1,5 +1,4 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
-import { assertPublicHostnameResolves } from "@/lib/ip-safety";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest } from "@/lib/hls-manifest";
 import { isGermanLanguageCode } from "@/lib/language-policy";
@@ -198,11 +197,10 @@ export async function resolveArdHls(
   const hashHeight = getStreamHeight(masterUrl);
   const cleanUrl = hashHeight !== undefined ? masterUrl.split("#")[0] : masterUrl;
   if (!isArdHlsUrl(cleanUrl)) return null;
-  await assertPublicHostnameResolves(cleanUrl);
   const response = await fetchWithRetry(
     cleanUrl,
     { signal, redirect: "error" },
-    { requestBudget: budget, maxRetries: 0 }
+    { requestBudget: budget, maxRetries: 0, pinDns: true }
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});

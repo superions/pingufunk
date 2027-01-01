@@ -42,6 +42,7 @@ const BASE_SETTINGS = {
   "cache.ttl.metadata": "86400",
   "notifications.format": "generic",
   "notifications.telegramChatId": "",
+  "notifications.onDownloadCompleted": "false",
   "notifications.onDownloadFailed": "false",
   "notifications.onExpiringSoon": "false",
   "notifications.onSyncFailed": "false",

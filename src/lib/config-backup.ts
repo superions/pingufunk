@@ -53,7 +53,8 @@ const rulesetFiltersJsonString = z
       return;
     }
     for (const entry of parsed) {
-      if (entry && typeof entry === "object" && Reflect.get(entry, "type") === "Regex") {
+      const filterType = entry && typeof entry === "object" ? Reflect.get(entry, "type") : null;
+      if (filterType === "Regex" || filterType === "NotRegex") {
         const value = Reflect.get(entry, "value");
         const check = validateSafeRegex(typeof value === "string" ? value : String(value ?? ""));
         if (!check.ok) {
@@ -139,19 +140,24 @@ export interface ConfigBackupV1 {
   ignoredLegacyKeys?: string[];
 }
 
+export type ConfigBackupImportMode = "merge" | "replace";
+
 export interface ConfigBackupDiff {
+  mode: ConfigBackupImportMode;
   settingsChanged: Array<{ key: string; before: string | null; after: string }>;
   settingsUnchanged: number;
+  settingsReset: string[];
   ignoredLegacyKeys?: string[];
   rulesetsAdded: number;
   rulesetsUpdated: number;
   rulesetsUnchanged: number;
+  rulesetsDeleted: number;
   youtubeChanged: boolean;
   youtubeChannels: number;
   youtubeMappings: number;
 }
 
-function isExportableSettingKey(key: string): key is WritableSettingKey {
+export function isExportableSettingKey(key: string): key is WritableSettingKey {
   if (key.startsWith("internal.")) return false;
   if (isCredentialSettingKey(key)) return false;
   if (FORBIDDEN_SECRET_KEY_PATTERN.test(key)) return false;
@@ -290,7 +296,8 @@ export function computeConfigBackupDiff(
     configRows: Array<{ key: string; value: string }>;
     rulesets: ConfigBackupRuleset[];
   },
-  incoming: ConfigBackupV1
+  incoming: ConfigBackupV1,
+  mode: ConfigBackupImportMode = "merge"
 ): ConfigBackupDiff {
   const currentMap = new Map(current.configRows.map((row) => [row.key, row.value]));
   const settingsChanged: Array<{ key: string; before: string | null; after: string }> = [];
@@ -310,14 +317,24 @@ export function computeConfigBackupDiff(
     }
   }
 
+  const settingsReset =
+    mode === "replace"
+      ? current.configRows
+          .map((row) => row.key)
+          .filter((key) => isExportableSettingKey(key) && !Object.hasOwn(incoming.settings, key))
+          .sort()
+      : [];
+
   const currentRulesetMap = new Map(
     current.rulesets.map((r) => [`${r.tvdbId}\u0000${r.topic}`, rulesetFingerprint(r)])
   );
+  const incomingRulesetKeys = new Set<string>();
   let rulesetsAdded = 0;
   let rulesetsUpdated = 0;
   let rulesetsUnchanged = 0;
   for (const incomingRule of incoming.rulesets) {
     const key = `${incomingRule.tvdbId}\u0000${incomingRule.topic}`;
+    incomingRulesetKeys.add(key);
     const existingFp = currentRulesetMap.get(key);
     if (existingFp === undefined) {
       rulesetsAdded++;
@@ -328,23 +345,32 @@ export function computeConfigBackupDiff(
     }
   }
 
+  const rulesetsDeleted =
+    mode === "replace"
+      ? [...currentRulesetMap.keys()].filter((key) => !incomingRulesetKeys.has(key)).length
+      : 0;
+
   const currentYoutubeRaw = currentMap.get(YOUTUBE_REGISTRY_KEY) ?? null;
   const currentYoutube = currentYoutubeRaw
     ? parsePersistedYoutubeRegistry(currentYoutubeRaw)
     : null;
   const youtubeChanged =
-    incoming.youtube !== null &&
-    JSON.stringify(currentYoutube) !== JSON.stringify(incoming.youtube);
+    incoming.youtube !== null
+      ? JSON.stringify(currentYoutube) !== JSON.stringify(incoming.youtube)
+      : mode === "replace" && currentYoutubeRaw !== null;
 
   return {
+    mode,
     settingsChanged,
     settingsUnchanged,
+    settingsReset,
     ...(incoming.ignoredLegacyKeys?.length
       ? { ignoredLegacyKeys: [...incoming.ignoredLegacyKeys] }
       : {}),
     rulesetsAdded,
     rulesetsUpdated,
     rulesetsUnchanged,
+    rulesetsDeleted,
     youtubeChanged,
     youtubeChannels: incoming.youtube?.channels.length ?? 0,
     youtubeMappings: incoming.youtube?.programMappings.length ?? 0,

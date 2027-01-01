@@ -6,9 +6,12 @@ const bootState = createProcessSingleton("instrumentation.boot", () => ({ starte
 export async function register() {
   // Only run on server
   if (process.env.NEXT_RUNTIME === "nodejs") {
-    const { initCacheTTL } = await import("@/lib/cache");
+    const { initCacheTTL, startDatabaseCachePruneScheduler, stopDatabaseCachePruneScheduler } =
+      await import("@/lib/cache");
+    const { warmNotificationSettingsSnapshot } = await import("@/lib/notifications");
     await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
+    await warmNotificationSettingsSnapshot();
     logger.info("Startup", "Cache TTL initialized from database");
 
     // Warn once per boot when Web-UI auth is enabled without an Arr API key:
@@ -57,6 +60,7 @@ export async function register() {
         const { startEnrichmentWorker, stopEnrichmentWorker } =
           await import("@/server/enrichment-worker");
         startWithRollback(startHistoryRetentionScheduler, stopHistoryRetentionScheduler);
+        startWithRollback(startDatabaseCachePruneScheduler, stopDatabaseCachePruneScheduler);
         startWithRollback(startYoutubeCatalogueRefresh, stopYoutubeCatalogueRefresh);
         startWithRollback(startInventorySync, stopInventorySync);
         startWithRollback(startCatalogueSync, stopCatalogueSync);

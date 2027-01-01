@@ -7,7 +7,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 2. **Serverseitige Secrets** (15 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
-3. **Produkteinstellungen in der Datenbank** (44 validierte Keys in
+3. **Produkteinstellungen in der Datenbank** (45 validierte Keys in
    `src/lib/settings-schema.ts`) — pflegbar über `/settings` sowie exportier-
    und importierbar über das geheimnisfreie Backup (`GET /api/settings/export`).
 
@@ -108,9 +108,9 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 44 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 45 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 44 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 45 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
@@ -171,17 +171,18 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `catalogue.minDurationSeconds`       | Ganzzahl `0..7200` s     | `120`   | Filtert kurze Clips bereits beim Import von `Filmliste-akt.xz` / `diff.xz` |
 | `cache.ttl.metadata`                 | Ganzzahl `0..604800` s   | `86400` | Aufbewahrungsdauer für zwischengespeicherte TVDB-/TMDB-Metadaten           |
 
-### Benachrichtigungen & System (7 Keys)
+### Benachrichtigungen & System (8 Keys)
 
-| Setting-Key                      | Typ / Bereich                                                            | Default   | Beschreibung                                                               |
-| -------------------------------- | ------------------------------------------------------------------------ | --------- | -------------------------------------------------------------------------- |
-| `notifications.format`           | `generic` \| `ntfy` \| `gotify` \| `discord` \| `telegram` \| `pushover` | `generic` | Payload-Format für den serverseitig konfigurierten Webhook                 |
-| `notifications.telegramChatId`   | Numerische ID / `-100…` / `@channel`                                     | `""`      | Ziel-Chat-ID für `notifications.format = telegram` (nicht geheim)          |
-| `notifications.onDownloadFailed` | Boolean                                                                  | `false`   | Benachrichtigung bei dauerhaft fehlgeschlagenem Download                   |
-| `notifications.onExpiringSoon`   | Boolean                                                                  | `false`   | Benachrichtigung bei bald ablaufenden überwachten Arr-Titeln               |
-| `notifications.onSyncFailed`     | Boolean                                                                  | `false`   | Benachrichtigung nach ≥ 3 aufeinanderfolgenden Katalog-/Arr-Sync-Fehlern   |
-| `notifications.expiringDays`     | Ganzzahl `1..14` Tage                                                    | `3`       | Vorwarnfenster für das Ablauf-Radar in Tagen                               |
-| `system.setupComplete`           | Boolean                                                                  | `false`   | Markiert den geführten Erst-Setup-Assistenten (`/setup`) als abgeschlossen |
+| Setting-Key                         | Typ / Bereich                                                            | Default   | Beschreibung                                                               |
+| ----------------------------------- | ------------------------------------------------------------------------ | --------- | -------------------------------------------------------------------------- |
+| `notifications.format`              | `generic` \| `ntfy` \| `gotify` \| `discord` \| `telegram` \| `pushover` | `generic` | Payload-Format für den serverseitig konfigurierten Webhook                 |
+| `notifications.telegramChatId`      | Numerische ID / `-100…` / `@channel`                                     | `""`      | Ziel-Chat-ID für `notifications.format = telegram` (nicht geheim)          |
+| `notifications.onDownloadCompleted` | Boolean                                                                  | `false`   | Optionale Benachrichtigung bei erfolgreich abgeschlossenem Download        |
+| `notifications.onDownloadFailed`    | Boolean                                                                  | `false`   | Benachrichtigung bei dauerhaft fehlgeschlagenem Download                   |
+| `notifications.onExpiringSoon`      | Boolean                                                                  | `false`   | Benachrichtigung bei bald ablaufenden überwachten Arr-Titeln               |
+| `notifications.onSyncFailed`        | Boolean                                                                  | `false`   | Benachrichtigung nach ≥ 3 aufeinanderfolgenden Katalog-/Arr-Sync-Fehlern   |
+| `notifications.expiringDays`        | Ganzzahl `1..14` Tage                                                    | `3`       | Vorwarnfenster für das Ablauf-Radar in Tagen                               |
+| `system.setupComplete`              | Boolean                                                                  | `false`   | Markiert den geführten Erst-Setup-Assistenten (`/setup`) als abgeschlossen |
 
 ---
 

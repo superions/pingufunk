@@ -104,7 +104,7 @@ function loadOfflineFixture(filePath) {
 function installOfflineFetch(responses) {
   const prev = globalThis.fetch;
   setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
-  globalThis.fetch = async (input, init) => {
+  const offlineFetch = async (input, init) => {
     if (init?.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     const url =
       typeof input === "string" ? input : input instanceof URL ? input.href : String(input.url);
@@ -121,6 +121,8 @@ function installOfflineFetch(responses) {
       headers,
     });
   };
+  offlineFetch[Symbol.for("pingufunk.offlineCanaryFetch")] = true;
+  globalThis.fetch = offlineFetch;
   return () => {
     globalThis.fetch = prev;
     setHostLookupImplementationForTests(null);

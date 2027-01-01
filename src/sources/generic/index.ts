@@ -1,7 +1,7 @@
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { parseHlsMasterManifest } from "@/lib/hls-manifest";
-import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { classifyLanguageEdition } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -66,11 +66,10 @@ async function inspectGenericHls(
   proxyUrl?: string | null,
   maximumHeight?: number
 ) {
-  if (!proxyUrl) await assertPublicHostnameResolves(masterUrl);
   const response = await fetchWithRetry(
     masterUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0, ...(proxyUrl ? { proxyUrl } : {}) }
+    { requestBudget: budget, maxRetries: 0, pinDns: true, ...(proxyUrl ? { proxyUrl } : {}) }
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});

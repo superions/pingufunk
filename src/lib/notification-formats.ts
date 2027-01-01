@@ -3,7 +3,15 @@ import { redactText } from "./logger";
 import { isValidTelegramChatId, type NotificationFormat } from "./notification-format-meta";
 
 export interface NotificationPayload {
-  event: "download.failed" | "inventory.expiring" | "sync.failed" | "notification.test";
+  event:
+    | "download.completed"
+    | "download.failed"
+    | "inventory.expiring"
+    | "sync.failed"
+    | "worker.lease_lost"
+    | "worker.restart_recovery"
+    | "system.low_disk"
+    | "notification.test";
   title: string;
   message: string;
   severity: "info" | "warning" | "error";
@@ -96,11 +104,15 @@ export const NOTIFICATION_FORMAT_REGISTRY: Readonly<Record<NotificationFormat, W
       const tags =
         payload.event === "download.failed"
           ? "warning,pingufunk"
-          : payload.event === "sync.failed"
+          : payload.event === "sync.failed" || payload.event === "worker.lease_lost"
             ? "rotating_light,pingufunk"
-            : payload.event === "inventory.expiring"
-              ? "hourglass,pingufunk"
-              : "white_check_mark,pingufunk";
+            : payload.event === "system.low_disk"
+              ? "floppy_disk,pingufunk"
+              : payload.event === "worker.restart_recovery"
+                ? "arrows_counterclockwise,pingufunk"
+                : payload.event === "inventory.expiring"
+                  ? "hourglass,pingufunk"
+                  : "white_check_mark,pingufunk";
       return {
         headers: {
           "Content-Type": "text/plain; charset=utf-8",

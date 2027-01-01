@@ -3,7 +3,7 @@ import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { sourceInstant } from "@/lib/content-dates";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
-import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
 import { getStreamHeight } from "@/lib/stream-url";
@@ -392,11 +392,10 @@ export async function inspectOrfHls(
   const effectiveMaxHeight = maximumHeight ?? hashHeight;
   if (!isOrfHlsUrl(cleanUrl)) return null;
   const proxyUrl = await resolveStreamingProxyUrl("orf", cleanUrl);
-  if (!proxyUrl) await assertPublicHostnameResolves(cleanUrl);
   const response = await fetchWithRetry(
     cleanUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0, proxyUrl }
+    { requestBudget: budget, maxRetries: 0, pinDns: true, proxyUrl }
   );
   if (response.status === 403) {
     void response.body?.cancel().catch(() => {});

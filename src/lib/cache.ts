@@ -2,6 +2,7 @@ import { LRUCache } from "lru-cache";
 import { prisma } from "@/lib/db";
 import { createHash } from "node:crypto";
 import { getDatabaseCacheScope } from "./database-identity";
+import { describeError, logger } from "./logger";
 import { createProcessSingleton } from "./process-singleton";
 import { productSettingsContext } from "./product-settings-context";
 import { SETTING_DEFINITIONS } from "./settings-schema";
@@ -13,6 +14,7 @@ const DEFAULT_METADATA_TTL = Number(SETTING_DEFINITIONS["cache.ttl.metadata"].de
 const MAX_METADATA_TTL = SETTING_DEFINITIONS["cache.ttl.metadata"].max!;
 const TTL_CACHE_DURATION = 60 * 1000; // 1 minute
 const MAX_METADATA_IN_FLIGHT = 128;
+const DATABASE_CACHE_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 function boundedTTL(value: string | undefined, fallback: number, maximum: number): number {
   if (value === undefined) return fallback;
@@ -79,6 +81,8 @@ interface CacheProcessState {
   metadataMissCache: LRUCache<string, { expiresAt: number }>;
   metadataInFlight: Map<string, Promise<unknown>>;
   cacheEpoch: number;
+  pruneTimer: ReturnType<typeof setInterval> | undefined;
+  inflightPrune: Promise<void> | null;
 }
 
 const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
@@ -91,6 +95,8 @@ const cacheState = createProcessSingleton<CacheProcessState>("cache", () => ({
   metadataMissCache: new LRUCache<string, { expiresAt: number }>({ max: 256 }),
   metadataInFlight: new Map<string, Promise<unknown>>(),
   cacheEpoch: 0,
+  pruneTimer: undefined,
+  inflightPrune: null,
 }));
 
 function syncCacheDatabaseIdentity(): void {
@@ -275,4 +281,48 @@ export async function pruneExpiredDatabaseCaches(
     tmdbMovies: tmdbMovies.count,
     enqueueIntents: enqueueIntents.count,
   };
+}
+
+/**
+ * Periodically prune expired reconstructible DB caches independently of catalogue sync
+ * so expired metadata/enrichment/intent rows are reclaimed even if Filmliste sync pauses.
+ */
+export function startDatabaseCachePruneScheduler(
+  intervalMs: number = DATABASE_CACHE_PRUNE_INTERVAL_MS
+): void {
+  if (cacheState.pruneTimer) return;
+  const boundedInterval = Math.max(10, Math.trunc(intervalMs));
+  cacheState.pruneTimer = setInterval(() => {
+    if (!writesEnabled() || cacheState.inflightPrune) return;
+    const run = pruneExpiredDatabaseCaches()
+      .then((result) => {
+        const total =
+          result.sourceEnrichments +
+          result.tvdbEpisodes +
+          result.tvdbSeries +
+          result.tmdbMovies +
+          result.enqueueIntents;
+        if (!result.skipped && total > 0) {
+          logger.info("Cache", "Pruned expired database cache rows", { ...result });
+        }
+      })
+      .catch((error: unknown) => {
+        logger.warn("Cache", "Periodic database cache prune failed", {
+          ...describeError(error),
+        });
+      })
+      .finally(() => {
+        if (cacheState.inflightPrune === run) cacheState.inflightPrune = null;
+      });
+    cacheState.inflightPrune = run;
+  }, boundedInterval);
+  cacheState.pruneTimer.unref();
+}
+
+export async function stopDatabaseCachePruneScheduler(): Promise<void> {
+  if (cacheState.pruneTimer) {
+    clearInterval(cacheState.pruneTimer);
+    cacheState.pruneTimer = undefined;
+  }
+  await cacheState.inflightPrune;
 }

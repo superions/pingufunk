@@ -5,7 +5,7 @@ import { isPrismaErrorCode } from "@/lib/errors";
 import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
 import { getUiAuthStatus } from "@/lib/ui-auth";
-import { getWebhookStatus } from "@/lib/notifications";
+import { getWebhookStatus, warmNotificationSettingsSnapshot } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import { parseProxyUrl } from "@/lib/proxy-fetch";
 import {
@@ -57,6 +57,9 @@ function invalidateSettingConsumers(keys: readonly string[]): void {
   if (plan.metadataCache) clearMetadataCaches();
   if (plan.searchSnapshots) clearSearchSnapshots();
   if (plan.ttlCache) clearTTLCache();
+  if (keys.some((key) => key.startsWith("notifications."))) {
+    void warmNotificationSettingsSnapshot();
+  }
 }
 
 function settingsHeaders(settings: Record<string, string>): Record<string, string> {

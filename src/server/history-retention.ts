@@ -1,4 +1,3 @@
-import { prisma } from "@/lib/db";
 import { emitQueueUpdated } from "@/lib/live-events";
 import { describeError, logger } from "@/lib/logger";
 import { productSettingsContext } from "@/lib/product-settings-context";
@@ -9,6 +8,7 @@ import { acquireWorkerLease, type WorkerLease } from "./worker-lease";
 
 const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DELETE_BATCH_SIZE = 200;
+const MAX_PRUNE_BATCHES_PER_RUN = 500;
 const DAY_MS = 86_400_000;
 
 interface HistoryPruneResult {
@@ -77,7 +77,7 @@ export async function pruneDownloadHistory(
     if (retentionDays > 0) {
       const cutoff = new Date(Date.now() - retentionDays * DAY_MS);
       // Delete in bounded lease-fenced batches so large prunes never breach the 5s tx limit.
-      while (true) {
+      for (let batch = 0; batch < MAX_PRUNE_BATCHES_PER_RUN; batch++) {
         const batchDeleted = await lease.mutate(async (tx) => {
           const expired = await tx.download.findMany({
             where: {
@@ -105,34 +105,32 @@ export async function pruneDownloadHistory(
     }
 
     if (maxEntries > 0) {
-      lease.check();
-      const remainingCount = await prisma.download.count({
-        where: { status: { in: ["completed", "failed"] } },
-      });
-      if (remainingCount > maxEntries) {
-        const rows = await prisma.download.findMany({
-          where: { status: { in: ["completed", "failed"] } },
-          select: { id: true, completedAt: true, createdAt: true },
+      // Bound RAM strictly via SQL OFFSET/LIMIT inside lease-fenced batches using the same
+      // deterministic history ordering as queue-read.ts on both SQLite and PostgreSQL.
+      for (let batch = 0; batch < MAX_PRUNE_BATCHES_PER_RUN; batch++) {
+        const batchDeleted = await lease.mutate(async (tx) => {
+          const overflow = await tx.download.findMany({
+            where: { status: { in: ["completed", "failed"] } },
+            orderBy: [
+              { completedAt: { sort: "desc", nulls: "last" } },
+              { createdAt: "desc" },
+              { id: "desc" },
+            ],
+            skip: maxEntries,
+            take: DELETE_BATCH_SIZE,
+            select: { id: true },
+          });
+          if (overflow.length === 0) return 0;
+          const capResult = await tx.download.deleteMany({
+            where: {
+              id: { in: overflow.map((row) => row.id) },
+              status: { in: ["completed", "failed"] },
+            },
+          });
+          return capResult.count;
         });
-        // Sort identically on SQLite and PostgreSQL (NULL completedAt falls back to createdAt).
-        rows.sort((a, b) => {
-          const timeDiff =
-            (b.completedAt ?? b.createdAt).getTime() - (a.completedAt ?? a.createdAt).getTime();
-          return timeDiff !== 0 ? timeDiff : b.id.localeCompare(a.id);
-        });
-        const overflowIds = rows.slice(maxEntries).map((row) => row.id);
-        for (let i = 0; i < overflowIds.length; i += DELETE_BATCH_SIZE) {
-          const chunk = overflowIds.slice(i, i + DELETE_BATCH_SIZE);
-          const capResult = await lease.mutate((tx) =>
-            tx.download.deleteMany({
-              where: {
-                id: { in: chunk },
-                status: { in: ["completed", "failed"] },
-              },
-            })
-          );
-          deletedByCap += capResult.count;
-        }
+        deletedByCap += batchDeleted;
+        if (batchDeleted < DELETE_BATCH_SIZE) break;
       }
     }
 

@@ -3,6 +3,7 @@ import { performance } from "node:perf_hooks";
 import { databaseProvider, prisma } from "@/lib/db";
 import { isTestRuntime } from "@/lib/env";
 import { isPrismaErrorCode, PingufunkError } from "@/lib/errors";
+import { notifyWorkerLeaseLost } from "@/lib/notifications";
 import { assertWritesEnabled, MaintenanceModeError } from "@/lib/write-gate";
 
 export const WORKER_LEASE_KEY = "internal.workerLease.v1";
@@ -210,10 +211,12 @@ export class WorkerLease {
     return this.lost;
   }
   private lose() {
+    if (this.lost || this.released) return;
     this.lost = true;
     this.controller.abort(new WorkerOwnershipError());
     clearInterval(this.heartbeat);
     clearTimeout(this.watchdog);
+    void notifyWorkerLeaseLost();
   }
   check() {
     assertWritesEnabled();

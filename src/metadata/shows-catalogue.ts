@@ -4,6 +4,7 @@ import { z } from "zod";
 import { PRODUCT_NAME } from "@/lib/brand";
 import { getShowsUrl } from "@/lib/env";
 import { fetchWithRetry } from "@/lib/fetch-retry";
+import { isSafeDownloadUrl } from "@/lib/ip-safety";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import {
@@ -78,12 +79,18 @@ async function fetchConfiguredRemoteShows(
 ): Promise<LocalShow[] | null> {
   try {
     const url = new URL(showsUrl);
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash)
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      !isSafeDownloadUrl(url.href)
+    )
       throw new ProviderResponseError();
     const response = await fetchWithRetry(
-      showsUrl,
+      url.href,
       { headers: { "User-Agent": PRODUCT_NAME } },
-      { requestBudget: budget }
+      { requestBudget: budget, pinDns: true }
     );
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});

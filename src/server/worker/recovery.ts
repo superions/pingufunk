@@ -6,7 +6,7 @@ import { getDownloadBasePath } from "@/lib/download-paths";
 import { getDownloadTempPath as resolveEnvDownloadTempPath } from "@/lib/env";
 import { describeError, logger } from "@/lib/logger";
 import { emitQueueUpdated } from "@/lib/live-events";
-import { notifyDownloadFailed } from "@/lib/notifications";
+import { notifyDownloadFailed, notifyRestartRecovery } from "@/lib/notifications";
 import { downloadSourceFamilies } from "@/transports/dispatch";
 import {
   getDownloadWorkerState,
@@ -96,6 +96,9 @@ export async function recoverInterruptedDownloads(owned?: WorkerLease): Promise<
         },
       })
     );
+    if (result.count > 0) {
+      void notifyRestartRecovery({ count: result.count });
+    }
     return result.count;
   } finally {
     if (!owned) await lease.release();

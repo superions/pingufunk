@@ -23,6 +23,20 @@ services:
       - ./prisma/data:/app/prisma/data # SQLite persistence (main DB + catalogue.sqlite)
     ports:
       - "6767:6767"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    # Optional stricter rootfs hardening (entrypoint.sh falls back to numeric PUID:PGID;
+    # omit noexec on /tmp so standalone yt-dlp can unpack its runtime libraries):
+    # read_only: true
+    # tmpfs:
+    #   - /tmp:size=256m,nosuid,nodev
     stop_grace_period: 20s
     restart: unless-stopped
     healthcheck:

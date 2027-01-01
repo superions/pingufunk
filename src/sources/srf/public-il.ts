@@ -3,7 +3,7 @@ import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { readBoundedProviderJson, readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
-import { assertPublicHostnameResolves, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
+import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { normalizeLanguageIso639_1, normalizeLanguageIso639_2 } from "@/lib/languages";
@@ -354,11 +354,10 @@ export async function inspectSrfHls(
 ): Promise<SrfHlsInspection | null> {
   if (!isHlsPlaylistUrl(masterUrl)) return null;
   const proxyUrl = await resolveStreamingProxyUrl("srf", masterUrl);
-  if (!proxyUrl) await assertPublicHostnameResolves(masterUrl);
   const response = await fetchWithRetry(
     masterUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0, proxyUrl }
+    { requestBudget: budget, maxRetries: 0, pinDns: true, proxyUrl }
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});

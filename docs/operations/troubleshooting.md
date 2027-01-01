@@ -161,6 +161,6 @@ Fehler-Playbooks für häufige Störungen zusammen.
   - `DATABASE_URL_FILE` ist ein Symlink, leer, relativ oder unlesbar.
   - `DATABASE_PROVIDER` widerspricht dem URL-Protokoll.
   - Ungültige PG-Query-Parameter (z. B. `pgbouncer=true`,
-    `sslmode=verify-full`, `connection_limit > 20`).
+    `sslrootcert` ohne `verify-ca`/`verify-full`, `connection_limit > 20`).
 - **Behebung:** Konfiguration gemäß [database.md](database.md) korrigieren und
   Container neu starten.

@@ -22,17 +22,20 @@ Verbindungsfehler führen **niemals** zu einem stillen Backend-Wechsel.
 
 ### Validierte PostgreSQL-URL-Parameter (`scripts/database-config.mjs`)
 
-| Parameter          | Default  | Erlaubter Bereich / Regel                                                              |
-| ------------------ | -------- | -------------------------------------------------------------------------------------- |
-| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                            |
-| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                              |
-| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                              |
-| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden                                                             |
-| `sslmode`          | (leer)   | Nur `disable`, `prefer` oder `require`; `verify-ca`/`verify-full` werden abgelehnt     |
-| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`) |
-| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                            |
+| Parameter          | Default  | Erlaubter Bereich / Regel                                                                                                                                                            |
+| ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `connection_limit` | `5`      | Ganzzahl `1..20` (einmalig)                                                                                                                                                          |
+| `connect_timeout`  | `5`      | Ganzzahl `1..30` Sekunden                                                                                                                                                            |
+| `pool_timeout`     | `10`     | Ganzzahl `1..60` Sekunden                                                                                                                                                            |
+| `socket_timeout`   | `30`     | Ganzzahl `1..120` Sekunden                                                                                                                                                           |
+| `sslmode`          | (leer)   | `disable`, `prefer`, `require`, `verify-ca` (erfordert `sslrootcert`) oder `verify-full` (einmalig)                                                                                  |
+| `sslrootcert`      | (leer)   | Absoluter Pfad zu einer regulären, nicht-symbolischen PEM-CA-Datei (pflichtig bei `verify-ca`, optional bei `verify-full`; rohe `ssl`/`sslcert`/`sslkey`-Overrides werden abgelehnt) |
+| `schema`           | `public` | Nicht leer, einmalig (`[A-Za-z_][A-Za-z0-9_]*` in `scripts/database-auto-migrate.mjs`)                                                                                               |
+| `pgbouncer`        | (leer)   | Nur ungesetzt oder `false`; `pgbouncer=true` wird abgelehnt                                                                                                                          |
 
-> **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=require` (TLS) oder
+> **TLS-Hinweis:** Für kontrollierte Cutovers immer `sslmode=verify-full`
+> (optional mit `sslrootcert=/pfad/zur/ca.pem`), `sslmode=verify-ca` (erfordert
+> `sslrootcert=/pfad/zur/ca.pem`), `sslmode=require` (TLS) oder
 > `sslmode=disable` (expliziter Klartext im isolierten Netz) setzen.
 > `sslmode=prefer` ist für Cutovers unzulässig, da der Client still auf Klartext
 > zurückfallen kann.
@@ -242,7 +245,10 @@ Niemals eine aktiv beschriebene SQLite-Datei einfach mit `cp` kopieren, ohne
 WAL zu berücksichtigen:
 
 ```bash
-# Konsistente Online-Kopie über SQLite-Backup-API (Snapshot-Tool oder sqlite3 .backup)
+# 1) Schlankes Online-Backup per SQLite VACUUM INTO + PRAGMA quick_check (im Container und auf dem Host):
+node scripts/sqlite-backup.mjs /srv/backups/pingufunk-$(date +%Y%m%d-%H%M%S).sqlite
+
+# 2) Vollständiger prüfsummen-gesicherter Snapshot für Migrationen (legt 0700-Verzeichnis + sha256 an):
 node scripts/postgresql-snapshot.mjs \
   /srv/pingufunk/prisma/data/rundfunkarr.db \
   /srv/backups/pingufunk-$(date +%Y%m%d-%H%M%S)
