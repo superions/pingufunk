@@ -4,12 +4,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { ConnectionTestButton } from "@/components/shared/connection-test-button";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
+import type { CredentialSettingKey } from "@/lib/settings-redaction";
 
 interface ApiKeysCardsProps {
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
+  invalidCredentials?: readonly CredentialSettingKey[];
 }
 
 const SECRET_STATUS_BADGE: Record<PingufunkApiKeyStatus, { label: string; className?: string }> = {
@@ -31,10 +33,17 @@ export function ApiKeysCards({
   pingufunkApiKeyStatus,
   uiAuthStatus,
   webhookStatus,
+  invalidCredentials = [],
 }: ApiKeysCardsProps) {
   const apiKeyBadge = SECRET_STATUS_BADGE[pingufunkApiKeyStatus];
   const uiAuthBadge = SECRET_STATUS_BADGE[uiAuthStatus];
   const webhookBadge = WEBHOOK_STATUS_BADGE[webhookStatus];
+  const tvdbInvalid =
+    invalidCredentials.includes("api.tvdb.key") || invalidCredentials.includes("api.tvdb.pin");
+  const tmdbInvalid = invalidCredentials.includes("api.tmdb.key");
+  const srgssrInvalid =
+    invalidCredentials.includes("api.srgssr.consumerKey") ||
+    invalidCredentials.includes("api.srgssr.consumerSecret");
 
   return (
     <>
@@ -155,9 +164,22 @@ export function ApiKeysCards({
             Zugang serverseitig über PINGUFUNK_TVDB_KEY_FILE konfigurieren; PIN optional über
             PINGUFUNK_TVDB_PIN_FILE.
           </p>
-          <Badge variant="outline">
-            {settings["api.tvdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
+          <Badge
+            variant="outline"
+            className={tvdbInvalid ? "border-destructive text-destructive" : undefined}
+          >
+            {tvdbInvalid
+              ? "Fehlkonfiguriert"
+              : settings["api.tvdb.key"]
+                ? "Konfiguriert"
+                : "Nicht konfiguriert"}
           </Badge>
+          {tvdbInvalid && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_TVDB_KEY_FILE</code> oder <code>PINGUFUNK_TVDB_PIN_FILE</code> ist
+              nicht lesbar, leer oder widersprüchlich konfiguriert.
+            </p>
+          )}
           <ConnectionTestButton target="tvdb" />
         </CardContent>
       </Card>
@@ -183,9 +205,23 @@ export function ApiKeysCards({
             Ein alter v3-API-Key in der Datenbank wird nicht mehr für URL-Authentifizierung
             verwendet.
           </p>
-          <Badge variant="outline">
-            {settings["api.tmdb.key"] ? "Konfiguriert" : "Nicht konfiguriert"}
+          <Badge
+            variant="outline"
+            className={tmdbInvalid ? "border-destructive text-destructive" : undefined}
+          >
+            {tmdbInvalid
+              ? "Fehlkonfiguriert"
+              : settings["api.tmdb.key"]
+                ? "Konfiguriert"
+                : "Nicht konfiguriert"}
           </Badge>
+          {tmdbInvalid && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_TMDB_READ_TOKEN_FILE</code> ist nicht lesbar, leer, widersprüchlich
+              oder enthält einen alten v3-API-Key statt eines v4 Read Access Tokens (
+              <code>eyJ…</code>).
+            </p>
+          )}
           <ConnectionTestButton target="tmdb" />
         </CardContent>
       </Card>
@@ -210,11 +246,23 @@ export function ApiKeysCards({
             Consumer Key und Secret serverseitig über PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE und
             PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE konfigurieren.
           </p>
-          <Badge variant="outline">
-            {settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"]
-              ? "Konfiguriert"
-              : "Nicht konfiguriert"}
+          <Badge
+            variant="outline"
+            className={srgssrInvalid ? "border-destructive text-destructive" : undefined}
+          >
+            {srgssrInvalid
+              ? "Fehlkonfiguriert"
+              : settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"]
+                ? "Konfiguriert"
+                : "Nicht konfiguriert"}
           </Badge>
+          {srgssrInvalid && (
+            <p role="alert" className="text-sm text-destructive">
+              <code>PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE</code> oder{" "}
+              <code>PINGUFUNK_SRGSSR_CONSUMER_SECRET_FILE</code> ist nicht lesbar, leer oder
+              widersprüchlich konfiguriert.
+            </p>
+          )}
           <ConnectionTestButton target="srgssr" />
           <p className="text-xs text-muted-foreground">
             Hinweis: Inhalte von SRF sind oft geo-blockiert. Konfiguriere einen Schweizer Proxy in

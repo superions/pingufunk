@@ -17,7 +17,7 @@ import {
   isWritableSettingKey,
   type WritableSettingKey,
 } from "@/lib/settings-schema";
-import type { CredentialSettingKey } from "@/lib/settings-redaction";
+import { isCredentialSettingKey, type CredentialSettingKey } from "@/lib/settings-redaction";
 import { SettingsResponseOrder } from "@/lib/settings-response-order";
 
 type Settings = Record<WritableSettingKey, string> & Partial<Record<CredentialSettingKey, string>>;
@@ -29,6 +29,7 @@ interface SettingsContextType {
   isLoading: boolean;
   error: string | null;
   invalidKeys: WritableSettingKey[];
+  invalidCredentials: CredentialSettingKey[];
   arrCredentials: Record<"sonarr" | "radarr", "present" | "missing" | "invalid" | "unknown">;
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
@@ -46,6 +47,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [storedInvalidKeys, setStoredInvalidKeys] = useState<WritableSettingKey[]>([]);
+  const [invalidCredentials, setInvalidCredentials] = useState<CredentialSettingKey[]>([]);
   const [arrCredentials, setArrCredentials] = useState<SettingsContextType["arrCredentials"]>({
     sonarr: "unknown",
     radarr: "unknown",
@@ -69,6 +71,12 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
           (headers.get("X-Pingufunk-Invalid-Settings") ?? "")
             .split(",")
             .filter(isWritableSettingKey)
+        );
+        setInvalidCredentials(
+          (headers.get("X-Pingufunk-Invalid-Credentials") ?? "")
+            .split(",")
+            .map((entry) => entry.trim())
+            .filter(isCredentialSettingKey)
         );
         const states = Object.fromEntries(
           (headers.get("X-Pingufunk-Arr-Credentials") ?? "").split(",").map((row) => row.split("="))
@@ -166,6 +174,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),
         ],
+        invalidCredentials,
         updateSetting,
         updateSettings,
         refreshSettings: fetchSettings,

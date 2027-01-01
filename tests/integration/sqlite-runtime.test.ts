@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
@@ -358,4 +358,67 @@ it("applies per-connection SQLite PRAGMAs (foreign_keys, temp_store, cache_size,
   } finally {
     await rwClient.$disconnect();
   }
+
+  // Opening an already-WAL-mode DB with `{ readonly: true }` uses true OS-level SQLITE_OPEN_READONLY:
+  // even after attempting `PRAGMA query_only = OFF`, writes still fail closed with SQLITE_READONLY,
+  // and opening a non-existent path with `{ readonly: true }` fails closed without creating a file.
+  const { client: walRoClient } = createDatabaseClient({ readonly: true });
+  try {
+    const [jm] = await walRoClient.$queryRaw<Array<{ journal_mode: string }>>`PRAGMA journal_mode`;
+    expect(jm.journal_mode.toLowerCase()).toBe("wal");
+    await walRoClient.$executeRawUnsafe("PRAGMA query_only = OFF;");
+    await expect(
+      walRoClient.$executeRawUnsafe(
+        "INSERT INTO Config (key, value) VALUES ('readonly.test', 'blocked')"
+      )
+    ).rejects.toThrow();
+  } finally {
+    await walRoClient.$disconnect();
+  }
+
+  const missingPath = path.join(path.dirname(filename), "must-not-be-created.db");
+  const missingRo = createSqliteClient({ url: `file:${missingPath}`, readonly: true });
+  try {
+    await expect(missingRo.$queryRaw`SELECT 1`).rejects.toThrow();
+    expect(existsSync(missingPath)).toBe(false);
+  } finally {
+    await missingRo.$disconnect();
+  }
+
+  // download-directories.mjs resolve + prepare --from-stdin honors UMASK=002 (0775)
+  // and entrypoint.sh applies UMASK before prepare and resolves DB paths as PUID:PGID.
+  const dirRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "pingufunk-umask-")));
+  const targetBase = path.join(dirRoot, "downloads");
+  const targetTemp = path.join(targetBase, "incomplete");
+  const prevUmask = process.umask(0o002);
+  try {
+    const { prepareDownloadDirectories, parseResolvedDownloadPaths } =
+      await import("../../scripts/download-directories.mjs");
+    expect(parseResolvedDownloadPaths(JSON.stringify([targetBase, targetTemp]))).toEqual([
+      targetBase,
+      targetTemp,
+    ]);
+    expect(() => parseResolvedDownloadPaths("[]")).toThrow();
+    await prepareDownloadDirectories(
+      targetBase,
+      targetTemp,
+      process.getuid?.() ?? 0,
+      process.getgid?.() ?? 0
+    );
+    const stat = statSync(targetBase);
+    expect(stat.mode & 0o777).toBe(0o775);
+  } finally {
+    process.umask(prevUmask);
+    rmSync(dirRoot, { recursive: true, force: true });
+  }
+
+  const entrypoint = readFileSync(path.resolve("entrypoint.sh"), "utf8");
+  expect(entrypoint.indexOf('umask "$UMASK"')).toBeGreaterThan(-1);
+  expect(entrypoint.indexOf('umask "$UMASK"')).toBeLessThan(
+    entrypoint.indexOf("download-directories.mjs prepare")
+  );
+  expect(entrypoint).toContain(
+    'su-exec "$PUID:$PGID" node /app/scripts/download-directories.mjs resolve'
+  );
+  expect(entrypoint).toContain('download-directories.mjs prepare "$PUID" "$PGID" --from-stdin');
 });

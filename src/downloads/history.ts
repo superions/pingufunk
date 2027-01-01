@@ -116,6 +116,29 @@ async function removeJobSidecarSubtitles(
   }
 }
 
+async function removeStagingDirTree(dirPath: string, depth: number): Promise<void> {
+  if (depth < 0) return;
+  let stat;
+  try {
+    stat = await fs.lstat(dirPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    return;
+  }
+  if (!stat.isDirectory() || stat.isSymbolicLink()) return;
+  const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const entryPath = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      await removeStagingDirTree(entryPath, depth - 1);
+    } else if (entry.isFile()) {
+      await fs.unlink(entryPath).catch(() => {});
+    }
+  }
+  await fs.rmdir(dirPath).catch(() => {});
+}
+
 async function cleanupHistoryTempDirectory(
   title: string,
   id: string,
@@ -125,22 +148,7 @@ async function cleanupHistoryTempDirectory(
     const tempPath = getDownloadTempPath(localBasePath);
     const jobDir = jobDirectoryName(title, id);
     const tempJobDir = path.join(tempPath, jobDir);
-    let stat;
-    try {
-      stat = await fs.lstat(tempJobDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      return;
-    }
-    if (!stat.isDirectory() || stat.isSymbolicLink()) return;
-    const entries = await fs.readdir(tempJobDir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isFile()) {
-        await fs.unlink(path.join(tempJobDir, entry.name)).catch(() => {});
-      }
-    }
-    await fs.rmdir(tempJobDir).catch(() => {});
+    await removeStagingDirTree(tempJobDir, 4);
   } catch {
     /* Best-effort cleanup for staging leftovers; never abort history deletion. */
   }

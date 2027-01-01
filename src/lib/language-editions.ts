@@ -257,11 +257,14 @@ export function selectLanguageVariants(
       const rankDiff = evidenceRank(b.edition) - evidenceRank(a.edition);
       if (rankDiff !== 0) return rankDiff;
     }
+    const effectiveBroadcast = (entry: (typeof selected)[number]) =>
+      entry.item.contentDates?.broadcastAt && entry.item.contentDates.broadcastAt > 0
+        ? entry.item.contentDates.broadcastAt
+        : entry.item.filmlisteTimestamp;
+    const broadcastDiff = effectiveBroadcast(b) - effectiveBroadcast(a);
+    if (broadcastDiff !== 0) return broadcastDiff;
     const dateDiff = b.item.filmlisteTimestamp - a.item.filmlisteTimestamp;
     if (dateDiff !== 0) return dateDiff;
-    const broadcastDiff =
-      (b.item.contentDates?.broadcastAt ?? 0) - (a.item.contentDates?.broadcastAt ?? 0);
-    if (broadcastDiff !== 0) return broadcastDiff;
     const stableKey = (entry: (typeof selected)[number]) =>
       [
         entry.identity,

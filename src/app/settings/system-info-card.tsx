@@ -22,6 +22,7 @@ interface SystemInfoCardProps {
   systemError: string | null;
   isReadingSystem: boolean;
   onRefresh: () => void;
+  onSettingsRestored?: () => Promise<void> | void;
 }
 
 export function SystemInfoCard({
@@ -29,6 +30,7 @@ export function SystemInfoCard({
   systemError,
   isReadingSystem,
   onRefresh,
+  onSettingsRestored,
 }: SystemInfoCardProps) {
   return (
     <div className="space-y-6">
@@ -213,7 +215,7 @@ export function SystemInfoCard({
           </div>
         </CardContent>
       </Card>
-      <ConfigBackupCard />
+      <ConfigBackupCard onRestored={onSettingsRestored} />
     </div>
   );
 }

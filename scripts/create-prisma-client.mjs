@@ -48,16 +48,17 @@ export function createSqliteAdapter(url, options = {}) {
     typeof options.timeout === "number" && Number.isFinite(options.timeout) && options.timeout > 0
       ? options.timeout
       : DEFAULT_SQLITE_BUSY_TIMEOUT_MS;
+  const explicitReadonly = options.readonly === true;
   const factory = new PrismaBetterSqlite3({
     url: normalizedUrl,
     timeout,
+    ...(explicitReadonly ? { readonly: true } : {}),
   });
   const baseConnect = factory.connect.bind(factory);
   factory.connect = async () => {
     const adapter = await baseConnect();
     // Apply per-connection integrity and performance PRAGMAs once on connection open.
     // WAL/synchronous run only when writes are enabled and degrade cleanly on read-only DBs.
-    const explicitReadonly = options.readonly === true;
     const skipWal = explicitReadonly || process.env.PINGUFUNK_WRITES_ENABLED === "0";
     try {
       await adapter.executeScript(

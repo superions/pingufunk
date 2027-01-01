@@ -2,6 +2,7 @@ import { z } from "zod";
 import { PingufunkError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
+import { normalizeTopicKey } from "./title-normalize";
 import { MatchingStrategy, type ApiResultItem, type Ruleset, type TvdbData } from "@/types";
 
 const MAX_SAMPLE_TITLES = 15;
@@ -42,15 +43,14 @@ export function parseRulesetMatchingStrategy(value: unknown): MatchingStrategy {
 export function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbData): string | null {
   if (results.length === 0) return null;
   const topics = [...new Set(results.map((r) => r.topic))];
-  const searchNames = [
-    showInfo.germanName?.toLowerCase(),
-    showInfo.name.toLowerCase(),
-    ...showInfo.aliases.map((a) => a.name.toLowerCase()),
-  ].filter(Boolean) as string[];
+  const searchNames = [showInfo.germanName, showInfo.name, ...showInfo.aliases.map((a) => a.name)]
+    .filter((value): value is string => Boolean(value && value.trim()))
+    .map((value) => normalizeTopicKey(value))
+    .filter(Boolean);
 
   for (const topic of topics) {
-    const topicLower = topic.toLowerCase();
-    if (searchNames.some((name) => topicLower === name)) {
+    const topicKey = normalizeTopicKey(topic);
+    if (searchNames.some((name) => topicKey === name)) {
       logger.info("RulesetGenerator", `Exact topic match: "${topic}"`);
       return topic;
     }
@@ -58,11 +58,11 @@ export function findBestMatchingTopic(results: ApiResultItem[], showInfo: TvdbDa
 
   // Only a season-decorated verified name is a safe non-exact owned topic.
   for (const topic of topics) {
-    const topicLower = topic.toLowerCase();
+    const topicKey = normalizeTopicKey(topic);
     for (const name of searchNames) {
       if (
-        topicLower.startsWith(`${name} staffel `) &&
-        /^\d+$/.test(topicLower.slice(name.length + 9))
+        topicKey.startsWith(`${name} staffel `) &&
+        /^\d+$/.test(topicKey.slice(name.length + 9))
       ) {
         logger.info("RulesetGenerator", `Partial topic match: "${topic}"`);
         return topic;

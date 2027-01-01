@@ -5,7 +5,7 @@ import {
   metadataCacheKey,
   tvdbCache,
 } from "@/lib/cache";
-import { FetchBudgetError, fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { createSubBudget, FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { getSettings } from "@/lib/settings";
@@ -247,7 +247,7 @@ async function fetchTvdbGermanEpisodes(
     if (availableAttempts < 1 || remainingMs <= 2_500) {
       return { episodes: collected, complete: false };
     }
-    pageBudget = new HttpRequestBudget(availableAttempts, Math.min(10_000, remainingMs - 2_000));
+    pageBudget = createSubBudget(budget, availableAttempts, Math.min(10_000, remainingMs - 2_000));
   }
 
   let complete = true;

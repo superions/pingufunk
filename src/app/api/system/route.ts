@@ -38,9 +38,11 @@ export const GET = withApiHandler(
         prisma.tvdbSeries.count(),
         prisma.tvdbEpisode.count(),
         prisma.download.count({ where: { status: "completed" } }),
-        // Include the current mux state and the retained legacy processing state.
+        // Include paused, muxing, and retained legacy processing states in the queue count.
         prisma.download.count({
-          where: { status: { in: ["queued", "downloading", "converting", "processing"] } },
+          where: {
+            status: { in: ["queued", "paused", "downloading", "converting", "processing"] },
+          },
         }),
         prisma.download.count({ where: { status: "failed" } }),
         prisma.config.count(),

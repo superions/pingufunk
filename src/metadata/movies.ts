@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { createSubBudget, HttpRequestBudget } from "@/lib/fetch-retry";
 import { writesEnabled } from "@/lib/write-gate";
 import { getMetadataTTL } from "@/lib/cache";
 import { describeError, logger } from "@/lib/logger";
@@ -128,26 +128,32 @@ function mergeMovieLocalization(base: TmdbMovieData, tmdb: TmdbMovieData): TmdbM
 
 /**
  * Best-effort localization enrichment for Radarr movies (which often carry English titles):
- * checks persistent TmdbMovie first (0 HTTP), then optional TMDB API behind an isolated tight
+ * checks persistent TmdbMovie first (0 HTTP), then optional TMDB API behind a parent-debiting
  * sub-budget so a TMDB outage or hang can never drain the caller's primary search budget.
+ * Signals `localizationIncomplete` when TMDB was configured but could not complete cleanly so
+ * callers avoid poisoning the persistent `TmdbMovie` DB cache with unlocalized English rows.
  */
 async function supplementArrMovieLocalization(
   arrMovie: TmdbMovieData,
   budget?: RequestBudgetLike,
   persistFetched = true
-): Promise<TmdbMovieData> {
-  if (!Number.isSafeInteger(arrMovie.tmdbId) || arrMovie.tmdbId <= 0) return arrMovie;
+): Promise<{ movie: TmdbMovieData; localizationIncomplete: boolean }> {
+  if (!Number.isSafeInteger(arrMovie.tmdbId) || arrMovie.tmdbId <= 0) {
+    return { movie: arrMovie, localizationIncomplete: false };
+  }
   const cached = await readPersistentTmdbMovie(arrMovie.tmdbId, arrMovie.imdbId);
-  if (cached) return mergeMovieLocalization(arrMovie, cached);
+  if (cached)
+    return { movie: mergeMovieLocalization(arrMovie, cached), localizationIncomplete: false };
 
-  if (!(await getTmdbApiKey())) return arrMovie;
-  let subBudget: HttpRequestBudget;
+  if (!(await getTmdbApiKey())) return { movie: arrMovie, localizationIncomplete: false };
+  let subBudget: RequestBudgetLike;
   if (budget) {
     const remainingMs = budget.deadlineAt - Date.now();
     if (remainingMs <= MOVIE_TMDB_ENRICH_RESERVE_MS || budget.remainingAttempts < 4) {
-      return arrMovie;
+      return { movie: arrMovie, localizationIncomplete: true };
     }
-    subBudget = new HttpRequestBudget(
+    subBudget = createSubBudget(
+      budget,
       3,
       Math.min(MOVIE_TMDB_ENRICH_MAX_MS, remainingMs - MOVIE_TMDB_ENRICH_RESERVE_MS)
     );
@@ -159,12 +165,13 @@ async function supplementArrMovieLocalization(
     const fetched = await getMovieInfoByTmdbId(arrMovie.tmdbId, subBudget);
     if (fetched) {
       if (persistFetched) await persistTmdbMovie(fetched);
-      return mergeMovieLocalization(arrMovie, fetched);
+      return { movie: mergeMovieLocalization(arrMovie, fetched), localizationIncomplete: false };
     }
+    return { movie: arrMovie, localizationIncomplete: false };
   } catch {
     /* Optional TMDB supplementation must never break Radarr snapshot continuity. */
+    return { movie: arrMovie, localizationIncomplete: true };
   }
-  return arrMovie;
 }
 
 /**
@@ -186,22 +193,29 @@ export async function resolveMovie(
   } else {
     // Prefer persistent read-only ArrInventory snapshot before live Radarr API calls.
     const snapshot = await readArrMovieSnapshotForMetadata(tmdbId, imdbId);
-    if (snapshot) return supplementArrMovieLocalization(snapshot, budget);
+    if (snapshot) return (await supplementArrMovieLocalization(snapshot, budget)).movie;
   }
 
   const persisted = await readPersistentTmdbMovie(tmdbId, imdbId);
   if (persisted) return persisted;
 
   // Snapshot misses happen immediately on Radarr "Add + Search" before the next periodic sync.
-  // Query live Radarr via the Pillar-2 bridge and cache hits in TmdbMovie for offline continuity.
+  // Query live Radarr via the Pillar-2 bridge and cache hits in TmdbMovie for offline continuity
+  // only when optional TMDB localization did not fail transiently.
   if (!arrSource && budget) {
     const live = getLiveArrMetadataFallback();
     if (live) {
       try {
         const fromLiveArr = await live.getLiveMovie(tmdbId, imdbId, budget);
         if (fromLiveArr) {
-          const enriched = await supplementArrMovieLocalization(fromLiveArr, budget, false);
-          await persistTmdbMovie(enriched);
+          const { movie: enriched, localizationIncomplete } = await supplementArrMovieLocalization(
+            fromLiveArr,
+            budget,
+            false
+          );
+          if (!localizationIncomplete) {
+            await persistTmdbMovie(enriched);
+          }
           return enriched;
         }
       } catch (error) {

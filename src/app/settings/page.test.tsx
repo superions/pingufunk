@@ -23,6 +23,7 @@ vi.mock("@/contexts/settings-context", () => ({
     isLoading: false,
     error: null,
     invalidKeys: [],
+    invalidCredentials: [],
     arrCredentials: { sonarr: "missing", radarr: "missing" },
     pingufunkApiKeyStatus: "missing",
     uiAuthStatus: "missing",
@@ -79,7 +80,16 @@ vi.mock("./general-settings-cards", () => ({
 }));
 
 vi.mock("./api-keys-card", () => ({ ApiKeysCards: () => <div>API Keys</div> }));
-vi.mock("./system-info-card", () => ({ SystemInfoCard: () => <div>System Info</div> }));
+vi.mock("./system-info-card", () => ({
+  SystemInfoCard: ({ onSettingsRestored }: { onSettingsRestored?: () => Promise<void> | void }) => (
+    <div>
+      System Info
+      <button type="button" onClick={() => void onSettingsRestored?.()}>
+        Backup wiederhergestellt
+      </button>
+    </div>
+  ),
+}));
 vi.mock("./orphan-files-card", () => ({ OrphanFilesCard: () => <div>Orphans</div> }));
 vi.mock("./enrichment-cache-card", () => ({ EnrichmentCacheCard: () => <div>Enrichment</div> }));
 vi.mock("./matching-settings-cards", () => ({
@@ -155,6 +165,15 @@ describe("SettingsPage (/settings) draft reset & YouTube tab persistence", () =>
     });
     await waitFor(() => expect(minDurationInput.value).toBe("300"));
     expect(pathInput.value).toBe("/typed-during-reload");
+
+    // Restoring a config backup via SystemInfoCard -> ConfigBackupCard also clears dirty drafts.
+    refreshSettingsMock.mockResolvedValueOnce(true);
+    await user.click(screen.getByRole("tab", { name: /System/i }));
+    await user.click(screen.getByRole("button", { name: "Backup wiederhergestellt" }));
+    await user.click(screen.getByRole("tab", { name: /Allgemein/i }));
+    await waitFor(() =>
+      expect((screen.getByLabelText("Download-Pfad") as HTMLInputElement).value).toBe("/downloads")
+    );
   });
 
   it("lazy-mounts YouTube tab once on first open, hides inactive panel natively, and preserves unsaved YouTube edits across tab switches", async () => {

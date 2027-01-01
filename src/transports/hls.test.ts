@@ -162,7 +162,8 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       { url: "https://cdn.arte.tv/de.m3u8", language: "de" },
       { url: "https://cdn.arte.tv/fr.m3u8", language: "fra", title: "Français" },
       undefined,
-      0
+      0,
+      undefined
     );
 
     // Known safe failure passes through (including 4-hour wall-clock timeout)
@@ -223,5 +224,37 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
     expect(proxied.extension).toBe(".mkv");
     expect(assertSafeHlsPlaylistTreeMock).not.toHaveBeenCalled();
     expect(downloadHlsStreamMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("forwards context.reserveDiskSpace to downloadHlsStream and preserves disk-space failure messages", async () => {
+    const reserveDiskSpace = vi.fn(async () => undefined);
+    await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "https://cdn.arte.tv/entry.m3u8" },
+      { ...makeContext(), reserveDiskSpace }
+    );
+    expect(downloadHlsStreamMock).toHaveBeenLastCalledWith(
+      "https://cdn.arte.tv/entry.m3u8",
+      "/tmp/stage/Tatort.S2026E01.mkv",
+      expect.any(Function),
+      "mkv",
+      undefined,
+      expect.any(AbortSignal),
+      undefined,
+      undefined,
+      undefined,
+      0,
+      reserveDiskSpace
+    );
+
+    downloadHlsStreamMock.mockResolvedValueOnce({
+      success: false,
+      error: "Insufficient disk space",
+    });
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://cdn.arte.tv/entry.m3u8" },
+        { ...makeContext(), reserveDiskSpace }
+      )
+    ).rejects.toThrow(new SourceDownloadError("Insufficient disk space"));
   });
 });

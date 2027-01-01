@@ -127,3 +127,91 @@ it("clamps and rounds progress updates to integer/BigInt values and lets MP4 tra
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("orders selectLanguageVariants by contentDates.broadcastAt before filmlisteTimestamp and matches late-night Berlin broadcasts in episode availability", async () => {
+  const { computeSeriesEpisodeAvailability } = await import("@/orchestration/episode-availability");
+
+  const olderBroadcastReindexed: ApiResultItem = {
+    channel: "ARD",
+    topic: "Tagesthemen",
+    title: "Sendung A",
+    description: "",
+    filmlisteTimestamp: 1_760_500_000, // newer catalogue touch
+    contentDates: { broadcastAt: 1_760_100_000, catalogueUpdatedAt: 1_760_500_000 },
+    duration: 1800,
+    size: 100,
+    url_website: "https://example.invalid/a",
+    url_video: "https://cdn.example.invalid/a.mp4",
+    url_video_hd: "",
+    url_video_low: "",
+    audioLanguage: "de",
+  };
+  const newerBroadcast: ApiResultItem = {
+    ...olderBroadcastReindexed,
+    title: "Sendung B",
+    filmlisteTimestamp: 1_760_300_000, // older catalogue touch
+    contentDates: { broadcastAt: 1_760_250_000, catalogueUpdatedAt: 1_760_300_000 },
+    url_video: "https://cdn.example.invalid/b.mp4",
+  };
+  const ordered = selectLanguageVariants(
+    [olderBroadcastReindexed, newerBroadcast],
+    DEFAULT_LANGUAGE_POLICY
+  );
+  expect(ordered.map((entry) => entry.title)).toEqual(["Sendung B", "Sendung A"]);
+
+  // 2026-07-09T22:15:00Z is 2026-07-10 00:15 Europe/Berlin (CEST).
+  const lateNightEpoch = Math.floor(Date.parse("2026-07-09T22:15:00Z") / 1000);
+  const avail = computeSeriesEpisodeAvailability(
+    55555,
+    [
+      {
+        seasonNumber: 2026,
+        episodeNumber: 1,
+        title: "Nachtausgabe",
+        airDate: "2026-07-10",
+        runtimeMinutes: 30,
+      },
+    ],
+    [
+      {
+        channel: "ZDF",
+        topic: "Nachtmagazin",
+        title: "Nachtmagazin spezial",
+        description: "",
+        filmlisteTimestamp: lateNightEpoch,
+        contentDates: { broadcastAt: lateNightEpoch, catalogueUpdatedAt: lateNightEpoch },
+        duration: 1800,
+        size: 100,
+        url_website: "https://example.invalid/n",
+        url_video: "https://cdn.example.invalid/n.mp4",
+        url_video_hd: "",
+        url_video_low: "",
+        audioLanguage: "de",
+      },
+    ],
+    () => ({
+      status: "available",
+      badges: [
+        {
+          source: "ZDF",
+          sourceModule: "zdf",
+          resolution: "1080p",
+          audioLanguage: "de",
+          adOrOvOnly: false,
+          availableUntil: null,
+          label: "ZDF",
+          url: "https://cdn.example.invalid/n.mp4",
+        },
+      ],
+      earliestAvailableUntil: null,
+    }),
+    {
+      title: "Nachtmagazin",
+      aliases: [],
+      ruleTopics: [],
+      minDurationSeconds: 300,
+      tolerancePercent: 25,
+    }
+  );
+  expect(avail[0]?.status).toBe("available");
+});

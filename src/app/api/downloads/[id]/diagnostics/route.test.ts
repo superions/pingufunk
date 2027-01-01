@@ -214,6 +214,25 @@ describe("/api/downloads/[id]/diagnostics route + real getJobDiagnosis", () => {
       ).json()
     );
     expect(missingDiag.file).toBe("missing");
+
+    // 6. Paused job -> valid HTTP 200 diagnosis with job: "paused" (never HTTP 500 ZodError)
+    findUniqueMock.mockResolvedValueOnce({
+      id: VALID_UUID,
+      title: "Paused.Release",
+      category: "sonarr",
+      status: "paused",
+      size: BigInt(0),
+      filePath: null,
+      mediaExpectations: null,
+      error: null,
+    });
+    const pausedRes = await GET(
+      new NextRequest(`http://localhost:3000/api/downloads/${VALID_UUID}/diagnostics`),
+      { params: Promise.resolve({ id: VALID_UUID }) }
+    );
+    expect(pausedRes.status).toBe(200);
+    const pausedDiag = jobDiagnosisSchema.parse(await pausedRes.json());
+    expect(pausedDiag).toMatchObject({ job: "paused", file: "unverified" });
   });
 
   it("reports corrupt mediaExpectations as conflicting, classifies failed transfers, and enforces 8-slot capacity + redacted 503", async () => {

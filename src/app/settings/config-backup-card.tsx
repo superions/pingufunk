@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useSettings, type PingufunkApiKeyStatus } from "@/contexts/settings-context";
 import { apiFetch } from "@/lib/api-client";
 import type { ConfigBackupDiff } from "@/lib/config-backup";
+import type { CredentialSettingKey } from "@/lib/settings-redaction";
 
 interface SecretCheckItem {
   label: string;
@@ -17,38 +18,56 @@ interface SecretCheckItem {
 
 function collectPendingSecrets(params: {
   settings: ReturnType<typeof useSettings>["settings"];
+  invalidCredentials?: readonly CredentialSettingKey[];
   arrCredentials?: ReturnType<typeof useSettings>["arrCredentials"];
   pingufunkApiKeyStatus?: PingufunkApiKeyStatus;
   uiAuthStatus?: PingufunkApiKeyStatus;
   webhookStatus?: PingufunkApiKeyStatus;
 }): SecretCheckItem[] {
-  const { settings, arrCredentials, pingufunkApiKeyStatus, uiAuthStatus, webhookStatus } = params;
+  const {
+    settings,
+    invalidCredentials = [],
+    arrCredentials,
+    pingufunkApiKeyStatus,
+    uiAuthStatus,
+    webhookStatus,
+  } = params;
   const items: SecretCheckItem[] = [];
   const checkStatus = (label: string, envVar: string, status?: PingufunkApiKeyStatus) => {
     if (status === "missing" || status === "invalid") {
       items.push({ label, envVar, state: status });
     }
   };
-  const checkMasked = (label: string, envVar: string, present: boolean) => {
-    if (!present) items.push({ label, envVar, state: "missing" });
+  const checkMasked = (label: string, envVar: string, present: boolean, invalid: boolean) => {
+    if (invalid) items.push({ label, envVar, state: "invalid" });
+    else if (!present) items.push({ label, envVar, state: "missing" });
   };
 
   if (settings) {
-    checkMasked("TVDB API-Key", "PINGUFUNK_TVDB_KEY_FILE", Boolean(settings["api.tvdb.key"]));
+    checkMasked(
+      "TVDB API-Key",
+      "PINGUFUNK_TVDB_KEY_FILE",
+      Boolean(settings["api.tvdb.key"]),
+      invalidCredentials.includes("api.tvdb.key") || invalidCredentials.includes("api.tvdb.pin")
+    );
     checkMasked(
       "TMDB Read Access Token",
       "PINGUFUNK_TMDB_READ_TOKEN_FILE",
-      Boolean(settings["api.tmdb.key"])
+      Boolean(settings["api.tmdb.key"]),
+      invalidCredentials.includes("api.tmdb.key")
     );
     checkMasked(
       "SRG-SSR OAuth (SRF)",
       "PINGUFUNK_SRGSSR_CONSUMER_KEY_FILE / _SECRET_FILE",
-      Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"])
+      Boolean(settings["api.srgssr.consumerKey"] && settings["api.srgssr.consumerSecret"]),
+      invalidCredentials.includes("api.srgssr.consumerKey") ||
+        invalidCredentials.includes("api.srgssr.consumerSecret")
     );
     checkMasked(
       "Streaming-Proxy",
       "PINGUFUNK_STREAMING_PROXY_URL_FILE",
-      Boolean(settings["download.proxyUrl"])
+      Boolean(settings["download.proxyUrl"]),
+      invalidCredentials.includes("download.proxyUrl")
     );
   }
   checkStatus("Pingufunk API-Key", "PINGUFUNK_API_KEY_FILE", pingufunkApiKeyStatus);
@@ -59,9 +78,10 @@ function collectPendingSecrets(params: {
   return items;
 }
 
-export function ConfigBackupCard() {
+export function ConfigBackupCard({ onRestored }: { onRestored?: () => Promise<void> | void }) {
   const {
     settings,
+    invalidCredentials,
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
@@ -70,6 +90,7 @@ export function ConfigBackupCard() {
   } = useSettings();
   const pendingSecrets = collectPendingSecrets({
     settings,
+    invalidCredentials,
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
@@ -147,7 +168,11 @@ export function ConfigBackupCard() {
       setRawBackup(null);
       setFileName(null);
       resetFileInput();
-      await refreshSettings();
+      if (onRestored) {
+        await onRestored();
+      } else {
+        await refreshSettings();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Konfigurations-Import fehlgeschlagen.");
     } finally {

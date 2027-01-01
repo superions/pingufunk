@@ -32,7 +32,7 @@ vi.mock("@/lib/settings", () => ({
 
 import { getMovieInfoByImdbId, getMovieInfoByTmdbId } from "./movies";
 import { resolveMovie } from "@/metadata/movies";
-import { registerLiveArrMetadataFallback } from "@/metadata/arr-bridge";
+import { getLiveArrMetadataFallback, registerLiveArrMetadataFallback } from "@/metadata/arr-bridge";
 import { getAvailableCategories } from "@/lib/download-paths";
 
 beforeEach(() => {
@@ -354,5 +354,74 @@ describe("TMDB movie lookups (P3.6)", () => {
     expect(tight).toMatchObject({ tmdbId: 157, germanTitle: "Tight Budget Film" });
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(callerBudget.remainingAttempts).toBe(3);
+
+    // Live-Radarr fallback + transient TMDB 503 must NOT poison TmdbMovie DB cache,
+    // and successful TMDB localization must debit the parent HttpRequestBudget.
+    clearMetadataCaches();
+    prismaMocks.arrMovie.findUnique.mockResolvedValue(null);
+    prismaMocks.tmdbMovie.findUnique.mockResolvedValue(null);
+    prismaMocks.tmdbMovie.upsert.mockClear();
+    let tmdb503 = true;
+    const prevFallback = getLiveArrMetadataFallback();
+    registerLiveArrMetadataFallback({
+      getLiveSeries: async () => null,
+      findLiveSeriesTvdbId: async () => null,
+      getLiveMovie: async (tmdbId) =>
+        tmdbId === 158
+          ? {
+              tmdbId: 158,
+              imdbId: "tt0000158",
+              title: "English Live Radarr",
+              germanTitle: "English Live Radarr",
+              aliases: [],
+              productionYear: 2023,
+              runtime: 105,
+              releaseDate: null,
+            }
+          : null,
+    });
+    try {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn<typeof globalThis.fetch>(async (input) => {
+          if (tmdb503) return new Response("Service Unavailable", { status: 503 });
+          const url = new URL(String(input));
+          if (url.search.includes("language=de-DE")) {
+            return Response.json({
+              id: 158,
+              imdb_id: "tt0000158",
+              title: "Deutscher Live Film",
+              original_title: "English Live Radarr",
+              runtime: 105,
+              release_date: "2023-05-01",
+              alternative_titles: { titles: [] },
+            });
+          }
+          return Response.json({
+            id: 158,
+            imdb_id: "tt0000158",
+            title: "English Live Radarr",
+            original_title: "English Live Radarr",
+            runtime: 105,
+            release_date: "2023-05-01",
+          });
+        })
+      );
+
+      const transientBudget = new HttpRequestBudget(8, 10_000);
+      const liveTransient = await resolveMovie({ tmdbId: 158 }, transientBudget);
+      expect(liveTransient?.germanTitle).toBe("English Live Radarr");
+      expect(prismaMocks.tmdbMovie.upsert).not.toHaveBeenCalled();
+      expect(transientBudget.remainingAttempts).toBeLessThan(8);
+
+      tmdb503 = false;
+      const recoveryBudget = new HttpRequestBudget(8, 10_000);
+      const liveRecovered = await resolveMovie({ tmdbId: 158 }, recoveryBudget);
+      expect(liveRecovered?.germanTitle).toBe("Deutscher Live Film");
+      expect(prismaMocks.tmdbMovie.upsert).toHaveBeenCalledTimes(1);
+      expect(recoveryBudget.remainingAttempts).toBeLessThan(8);
+    } finally {
+      registerLiveArrMetadataFallback(prevFallback);
+    }
   });
 });

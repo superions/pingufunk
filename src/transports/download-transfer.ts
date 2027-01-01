@@ -289,7 +289,10 @@ export async function downloadFile(
               await openFileStream("w", attemptAbort);
             } else {
               expectedBytes = decision.expectedBytes;
-              await reportContentLength(expectedBytes);
+              // Offset bytes are already on disk (reflected in statfs.bavail); reserve only remaining bytes.
+              await reportContentLength(
+                expectedBytes !== null ? Math.max(0, expectedBytes - offset) : null
+              );
               if (!fileStream) await openFileStream("a", attemptAbort);
             }
           } else {

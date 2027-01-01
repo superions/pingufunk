@@ -54,20 +54,34 @@ export async function readPersistentTvdbSeries(tvdbId: number): Promise<TvdbData
       }
     }
     const isLocalizedGerman = row.slug === "tmdb:de";
+    const partialGermanCoords =
+      !isLocalizedGerman && row.slug?.startsWith("partial:de:")
+        ? new Set(
+            row.slug
+              .slice("partial:de:".length)
+              .split(",")
+              .filter((entry) => /^\d+:\d+$/.test(entry))
+          )
+        : null;
     return {
       id: row.id,
       name: row.name,
       germanName: row.germanName,
       aliases,
       ...(isLocalizedGerman ? { episodeNameLanguage: "de" as const } : {}),
-      episodes: row.episodes.map((ep) => ({
-        name: ep.name ?? "",
-        ...(isLocalizedGerman ? { nameLanguage: "de" as const } : {}),
-        seasonNumber: ep.seasonNumber,
-        episodeNumber: ep.episodeNumber,
-        aired: ep.aired,
-        runtime: ep.runtime,
-      })),
+      episodes: row.episodes.map((ep) => {
+        const epLocalizedGerman =
+          isLocalizedGerman ||
+          Boolean(partialGermanCoords?.has(`${ep.seasonNumber}:${ep.episodeNumber}`));
+        return {
+          name: ep.name ?? "",
+          ...(epLocalizedGerman ? { nameLanguage: "de" as const } : {}),
+          seasonNumber: ep.seasonNumber,
+          episodeNumber: ep.episodeNumber,
+          aired: ep.aired,
+          runtime: ep.runtime,
+        };
+      }),
     };
   } catch (error) {
     logger.warn("Metadata", "Failed to read persistent TvdbSeries cache", describeError(error));
@@ -80,11 +94,27 @@ async function persistTvdbSeries(data: TvdbData): Promise<void> {
   const ttlSeconds = Math.max(60, getMetadataTTL());
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
-  // Persist localized German provenance whenever any episode carries a localized German title,
-  // preventing partially-German TVDB series from turning into Sonarr conflicts after DB reload.
-  const hasLocalizedGerman =
-    data.episodeNameLanguage === "de" || data.episodes.some((ep) => ep.nameLanguage === "de");
-  const languageSlug = hasLocalizedGerman ? "tmdb:de" : null;
+  // Only stamp whole-series `"tmdb:de"` when the series itself is predominantly German.
+  // For partially German series, record only the exact German episode coordinates so English
+  // episodes retain Sonarr's title-mismatch protection after DB cache reload.
+  let languageSlug: string | null = null;
+  if (data.episodeNameLanguage === "de") {
+    languageSlug = "tmdb:de";
+  } else {
+    const germanCoords: string[] = [];
+    let totalLen = "partial:de:".length;
+    for (const ep of data.episodes) {
+      if (ep.nameLanguage !== "de") continue;
+      const coord = `${ep.seasonNumber}:${ep.episodeNumber}`;
+      const addedLen = coord.length + (germanCoords.length > 0 ? 1 : 0);
+      if (totalLen + addedLen > 4096) break;
+      germanCoords.push(coord);
+      totalLen += addedLen;
+    }
+    if (germanCoords.length > 0) {
+      languageSlug = `partial:de:${germanCoords.join(",")}`;
+    }
+  }
   try {
     await writeTransaction(
       async (tx) => {

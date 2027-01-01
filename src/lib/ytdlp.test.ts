@@ -1080,3 +1080,78 @@ it("skips redundant second yt-dlp pass when first HLS download already contains 
   expect(spawn).toHaveBeenCalledTimes(2);
   expect(rename).toHaveBeenCalledWith(expect.any(String), "/tmp/muxed.mp4");
 });
+
+it("reserves remaining HLS bytes from yt-dlp progress output, kills yt-dlp on insufficient disk space, and fails closed on secondary-audio ENOSPC", async () => {
+  const reserved: number[] = [];
+  const reserveDiskSpace = vi.fn(async (bytes: number) => {
+    reserved.push(bytes);
+    throw new Error("Insufficient disk space");
+  });
+
+  const done = downloadHlsStream(
+    "https://example.org/huge.m3u8",
+    "/tmp/huge.mkv",
+    undefined,
+    "mkv",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    reserveDiskSpace
+  );
+
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  child.stdout.emit("data", Buffer.from("[download]  10.0% of ~ 1.00GiB at 5.00MiB/s ETA 03:00\n"));
+  await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+  // 90% remaining of 1 GiB (~966,367,642 bytes).
+  expect(reserved[0]).toBeGreaterThan(900 * 1024 * 1024);
+  expect(reserved[0]).toBeLessThan(1000 * 1024 * 1024);
+  child.emit("close", 1);
+
+  expect(await done).toEqual({ success: false, error: "Insufficient disk space" });
+  expect(spawn).toHaveBeenCalledTimes(1);
+
+  // Secondary audio pass hitting Insufficient disk space must abort instead of proceeding into mergeVideoAudio!
+  child.kill.mockClear();
+  let calls = 0;
+  const failOnSecondary = vi.fn(async () => {
+    calls++;
+    if (calls === 3) throw new Error("Insufficient disk space");
+  });
+  const dualDone = downloadHlsStream(
+    "https://example.org/dual-v.m3u8",
+    "/tmp/dual.mkv",
+    undefined,
+    "mkv",
+    undefined,
+    undefined,
+    { url: "https://example.org/dual-a.m3u8", language: "de" },
+    { url: "https://example.org/dual-ov.m3u8", language: "eng" },
+    undefined,
+    undefined,
+    failOnSecondary
+  );
+
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+  child.stdout.emit(
+    "data",
+    Buffer.from("[download]  5.0% of ~ 500.00MiB at 5.00MiB/s ETA 01:00\n")
+  );
+  await vi.waitFor(() => expect(failOnSecondary).toHaveBeenCalledTimes(1));
+  child.emit("close", 0);
+
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(3));
+  child.stdout.emit("data", Buffer.from("[download]  5.0% of ~ 50.00MiB at 5.00MiB/s ETA 00:10\n"));
+  await vi.waitFor(() => expect(failOnSecondary).toHaveBeenCalledTimes(2));
+  child.emit("close", 0);
+
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(4));
+  child.stdout.emit("data", Buffer.from("[download]  5.0% of ~ 50.00MiB at 5.00MiB/s ETA 00:10\n"));
+  await vi.waitFor(() => expect(child.kill).toHaveBeenCalled());
+  child.emit("close", 1);
+
+  expect(await dualDone).toEqual({ success: false, error: "Insufficient disk space" });
+  expect(mergeVideoAudio).not.toHaveBeenCalled();
+});

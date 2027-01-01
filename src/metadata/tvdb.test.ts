@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({
 
 const prismaMocks = vi.hoisted(() => ({
   tvdbSeries: {
-    findUnique: vi.fn(async () => null),
+    findUnique: vi.fn(async (): Promise<unknown> => null),
     upsert: vi.fn(async () => ({})),
   },
   tvdbEpisode: {
@@ -534,5 +534,163 @@ describe("TVDB v4 localization, TVDB+TMDB fallback, and TopicCategory hygiene (B
     const recovered = await getBaseSeriesMetadata(99002, new HttpRequestBudget(12, 5_000));
     expect(recovered?.episodes[0].name).toBe("Deutscher Recovery Titel");
     expect(prismaMocks.tvdbSeries.upsert).toHaveBeenCalledTimes(1);
+  });
+
+  it("persists partial German localization per-coordinate without weakening Sonarr's English conflict guard and debits parent HttpRequestBudget", async () => {
+    const { getBaseSeriesMetadata, readPersistentTvdbSeries } = await import("./series");
+    const { mergeSonarrShow } = await import("./sonarr-metadata");
+    state.tmdbKey = null;
+
+    let fetchCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        fetchCount++;
+        const url = new URL(String(input));
+        if (url.pathname === "/v4/login") {
+          return Response.json({ status: "success", data: { token: "tvdb-jwt-partial" } });
+        }
+        if (url.pathname === "/v4/series/99003/extended") {
+          return Response.json({
+            status: "success",
+            data: {
+              id: 99003,
+              name: "Mostly English Show",
+              nameTranslations: ["eng", "deu"],
+              aliases: [],
+              episodes: [
+                {
+                  name: "English One",
+                  aired: "2024-03-01",
+                  runtime: 45,
+                  seasonNumber: 1,
+                  number: 1,
+                },
+                {
+                  name: "English Two",
+                  aired: "2024-03-08",
+                  runtime: 45,
+                  seasonNumber: 1,
+                  number: 2,
+                },
+                {
+                  name: "English Three",
+                  aired: "2024-03-15",
+                  runtime: 45,
+                  seasonNumber: 1,
+                  number: 3,
+                },
+              ],
+            },
+          });
+        }
+        if (url.pathname === "/v4/series/99003/translations/deu") {
+          return Response.json({ status: "success", data: { name: "Mostly English Show" } });
+        }
+        if (url.pathname === "/v4/series/99003/episodes/default/deu") {
+          // Only 1 of 3 episodes has a German translation (<50% -> series is NOT predominantly German).
+          return Response.json({
+            status: "success",
+            data: {
+              episodes: [
+                {
+                  name: "Erste Deutsche Folge",
+                  aired: "2024-03-01",
+                  runtime: 45,
+                  seasonNumber: 1,
+                  number: 1,
+                },
+              ],
+            },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    const parentBudget = new HttpRequestBudget(12, 10_000);
+    const live = await getBaseSeriesMetadata(99003, parentBudget);
+    expect(live?.episodeNameLanguage).toBeUndefined();
+    expect(live?.episodes[0].nameLanguage).toBe("de");
+    expect(live?.episodes[1].nameLanguage).toBeUndefined();
+    // Every HTTP attempt (including fetchTvdbGermanEpisodes via createSubBudget) must debit parentBudget.
+    expect(fetchCount).toBeGreaterThanOrEqual(3);
+    expect(parentBudget.remainingAttempts).toBe(12 - fetchCount);
+
+    // Persisted slug must encode only the German coordinate, NEVER whole-series "tmdb:de".
+    expect(prismaMocks.tvdbSeries.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({ slug: "partial:de:1:1" }),
+      })
+    );
+
+    // Reload from DB and verify Sonarr's English title-mismatch guard remains active on S01E02
+    // while S01E01 merges cleanly across languages on matching air date.
+    prismaMocks.tvdbSeries.findUnique.mockResolvedValueOnce({
+      id: 99003,
+      name: "Mostly English Show",
+      germanName: "Mostly English Show",
+      slug: "partial:de:1:1",
+      aliases: "[]",
+      expiresAt: new Date(Date.now() + 60_000),
+      episodes: [
+        {
+          seasonNumber: 1,
+          episodeNumber: 1,
+          name: "Erste Deutsche Folge",
+          aired: new Date("2024-03-01T00:00:00.000Z"),
+          runtime: 45,
+        },
+        {
+          seasonNumber: 1,
+          episodeNumber: 2,
+          name: "English Two",
+          aired: new Date("2024-03-08T00:00:00.000Z"),
+          runtime: 45,
+        },
+      ],
+    });
+    const reloaded = await readPersistentTvdbSeries(99003);
+    expect(reloaded?.episodeNameLanguage).toBeUndefined();
+    expect(reloaded?.episodes[0].nameLanguage).toBe("de");
+    expect(reloaded?.episodes[1].nameLanguage).toBeUndefined();
+
+    const merged = mergeSonarrShow(reloaded, {
+      series: {
+        sonarrId: 101,
+        tvdbId: 99003,
+        title: "Mostly English Show",
+        monitored: true,
+        aliases: [],
+      },
+      episodes: [
+        {
+          sonarrId: 1001,
+          seriesId: 101,
+          seasonNumber: 1,
+          episodeNumber: 1,
+          title: "English One",
+          aired: new Date("2024-03-01T00:00:00.000Z"),
+          airedDay: "2024-03-01",
+          expectedRuntimeSeconds: 2700,
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          sonarrId: 1002,
+          seriesId: 101,
+          seasonNumber: 1,
+          episodeNumber: 2,
+          title: "Completely Different Wrong Episode",
+          aired: new Date("2024-03-08T00:00:00.000Z"),
+          airedDay: "2024-03-08",
+          expectedRuntimeSeconds: 2700,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+    });
+    expect(merged?.sonarrBlockedCoordinates).not.toContain("1:1");
+    expect(merged?.sonarrBlockedCoordinates).toContain("1:2");
   });
 });

@@ -43,6 +43,11 @@ fi
 
 echo "Running as user: $USER_NAME ($(id "$USER_NAME"))"
 
+if [ -n "${UMASK:-}" ]; then
+    umask "$UMASK"
+    echo "Using UMASK: $UMASK"
+fi
+
 # The database URL is resolved before dropping privileges so Docker secrets
 # need not be world-readable. Never echo the resolved value.
 DATABASE_PROVIDER=$(node /app/scripts/resolve-database-url.mjs --provider) || fail "Database configuration unavailable"
@@ -74,15 +79,12 @@ esac
 su-exec "$PUID:$PGID" node /app/scripts/check-database-schema.mjs || fail "Database schema check failed"
 
 if [ "$PINGUFUNK_WRITES_ENABLED" = 1 ]; then
+    # Resolve configured paths as PUID:PGID so UID 0 never opens SQLite (WAL/SHM sidecars).
     # Only newly created required directories acquire the execution user's owner.
     # Existing media, adjacent paths and volume permissions remain untouched.
-    node /app/scripts/download-directories.mjs prepare "$PUID" "$PGID" || fail "Download directory initialization failed"
+    DOWNLOAD_PATHS_JSON=$(su-exec "$PUID:$PGID" node /app/scripts/download-directories.mjs resolve) || fail "Download directory resolution failed"
+    printf '%s' "$DOWNLOAD_PATHS_JSON" | node /app/scripts/download-directories.mjs prepare "$PUID" "$PGID" --from-stdin || fail "Download directory initialization failed"
     su-exec "$PUID:$PGID" node /app/scripts/download-directories.mjs check || fail "Download directories are not writable by the configured execution user"
-fi
-
-if [ -n "${UMASK:-}" ]; then
-    umask "$UMASK"
-    echo "Using UMASK: $UMASK"
 fi
 
 exec su-exec "$PUID:$PGID" "$@"

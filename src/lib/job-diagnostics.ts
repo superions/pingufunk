@@ -41,7 +41,7 @@ export type ImportDiagnosis = z.infer<typeof importDiagnosisSchema>;
 export const jobDiagnosisSchema = z
   .object({
     version: z.literal(1),
-    job: z.enum(["queued", "downloading", "converting", "completed", "failed"]),
+    job: z.enum(["queued", "paused", "downloading", "converting", "completed", "failed"]),
     file: z.enum(["unverified", "present", "missing", "unsafe", "unavailable"]),
     reason: z.enum(DECISION_REASONS).nullable(),
     import: importDiagnosisSchema,

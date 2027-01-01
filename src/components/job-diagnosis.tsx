@@ -14,6 +14,7 @@ const files = {
 };
 const states = {
   queued: "eingereiht",
+  paused: "pausiert",
   downloading: "Transfer läuft",
   converting: "Mux läuft",
   completed: "Download abgeschlossen",

@@ -19,6 +19,8 @@ const streamErrors = new Set([
   "FFmpeg not available for stream remuxing",
   "yt-dlp timed out after 10 minutes without output",
   "yt-dlp exceeded maximum 4-hour transfer duration",
+  "Insufficient disk space",
+  "Unable to verify free disk space",
   "Failed to persist download progress",
   "Output file not found after download",
   "yt-dlp process failed",
@@ -118,7 +120,8 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
         : undefined,
       includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
       context.mkvMetadata,
-      limitRateKbps
+      limitRateKbps,
+      context.reserveDiskSpace
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
     return { path: result.outputPath || outputPath, extension };

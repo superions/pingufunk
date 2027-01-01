@@ -28,7 +28,7 @@ const fallbackState = createProcessSingleton<{ fallback: LiveArrMetadataFallback
  * Dependency-inversion hook registered by Pillar 2 (`src/inventory/arr-metadata-bridge.ts`)
  * so Pillar 1 (`src/metadata/`) never imports Pillar 2 directly.
  */
-export function registerLiveArrMetadataFallback(fallback: LiveArrMetadataFallback): void {
+export function registerLiveArrMetadataFallback(fallback: LiveArrMetadataFallback | null): void {
   fallbackState.fallback = fallback;
 }
 

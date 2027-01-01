@@ -205,4 +205,20 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.error).toBeNull();
     expect(result.current.settings?.["download.path"]).toBe("/recovered");
   });
+
+  it("parses X-Pingufunk-Invalid-Credentials into invalidCredentials and filters out unknown keys", async () => {
+    apiFetchResponseMock.mockResolvedValueOnce({
+      data: { "download.path": "/downloads" },
+      headers: new Headers({
+        "X-Pingufunk-Invalid-Credentials": " api.tmdb.key, unknown.key, download.proxyUrl ",
+      }),
+    });
+
+    const { result } = renderHook(() => useSettings(), {
+      wrapper: ({ children }) => <SettingsProvider>{children}</SettingsProvider>,
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.invalidCredentials).toEqual(["api.tmdb.key", "download.proxyUrl"]);
+  });
 });

@@ -2,10 +2,11 @@ import { describe, expect, it } from "vitest";
 import { parseGermanDate } from "@/lib/german-date";
 import { PingufunkError } from "@/lib/errors";
 import { dedupeRssCandidates } from "@/orchestration/sonarr-rss-inventory";
-import { MatchingStrategy, type ApiResultItem } from "@/types";
+import { MatchingStrategy, type ApiResultItem, type TvdbData } from "@/types";
 import {
   convertDbRulesetToRuleset,
   detectMatchingStrategy,
+  findBestMatchingTopic,
   generateRegexPatterns,
   parseRulesetMatchingStrategy,
 } from "./ruleset-pattern-analyzer";
@@ -168,5 +169,54 @@ describe("ruleset-pattern-analyzer & edition-safe RSS deduplication (E4.4)", () 
     expect(deduped.filter((i) => i.audioDescription)).toHaveLength(1);
     expect(deduped.filter((i) => i.originalVersion)).toHaveLength(1);
     expect(deduped.filter((i) => i.url_video_low.endsWith("video-low.mp4"))).toHaveLength(1);
+  });
+
+  it("matches topics in findBestMatchingTopic across hyphen, umlaut, and ß normalization", () => {
+    const show: TvdbData = {
+      id: 77777,
+      name: "Die Rosenheim-Cops",
+      germanName: "Die Rosenheim-Cops",
+      aliases: [{ name: "Großstadtrevier", language: "deu" }],
+      episodes: [],
+    };
+    const dashResult = findBestMatchingTopic(
+      [
+        {
+          channel: "ZDF",
+          topic: "Die Rosenheim Cops",
+          title: "Ein Mord",
+          description: "",
+          filmlisteTimestamp: 1_700_000_000,
+          duration: 2700,
+          size: 0,
+          url_website: "",
+          url_video: "https://example.invalid/a.mp4",
+          url_video_hd: "",
+          url_video_low: "",
+        },
+      ],
+      show
+    );
+    expect(dashResult).toBe("Die Rosenheim Cops");
+
+    const eszettSeasonResult = findBestMatchingTopic(
+      [
+        {
+          channel: "ARD",
+          topic: "Grossstadtrevier Staffel 36",
+          title: "Folge 1",
+          description: "",
+          filmlisteTimestamp: 1_700_000_000,
+          duration: 2700,
+          size: 0,
+          url_website: "",
+          url_video: "https://example.invalid/b.mp4",
+          url_video_hd: "",
+          url_video_low: "",
+        },
+      ],
+      show
+    );
+    expect(eszettSeasonResult).toBe("Grossstadtrevier Staffel 36");
   });
 });

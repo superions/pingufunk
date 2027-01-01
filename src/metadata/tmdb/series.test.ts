@@ -325,4 +325,70 @@ describe("TMDB series lookup (S2.2)", () => {
     expect(clean?.episodes).toHaveLength(1);
     expect(clean?.episodes[0]).toMatchObject({ seasonNumber: 1, episodeNumber: 1, name: "Eins" });
   });
+
+  it("does not cache incomplete series metadata when an isolated Season-0 chunk fails with HTTP 500", async () => {
+    clearMetadataCaches();
+    let failSeasonZero = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = new URL(String(input));
+        const append = url.searchParams.get("append_to_response") ?? "";
+        if (append.includes("external_ids")) {
+          // 20 regular seasons + Season 0 -> Chunk 1 = [20..1], Chunk 2 = [0]
+          return Response.json({
+            id: 65435,
+            name: "Twenty Plus Specials",
+            seasons: [
+              { season_number: 0 },
+              ...Array.from({ length: 20 }, (_, i) => ({ season_number: i + 1 })),
+            ],
+            external_ids: { tvdb_id: 83217 },
+          });
+        }
+        if (url.pathname === "/3/tv/65435/season/0") {
+          if (failSeasonZero) return new Response("Internal Server Error", { status: 500 });
+          return Response.json({
+            episodes: [
+              {
+                name: "Weihnachts-Special",
+                season_number: 0,
+                episode_number: 1,
+                air_date: "2024-12-25",
+                runtime: 60,
+              },
+            ],
+          });
+        }
+        const payload: Record<string, unknown> = { id: 65435 };
+        for (const key of append.split(",").filter(Boolean)) {
+          const seasonNum = Number(key.replace("season/", ""));
+          payload[key] = {
+            episodes: [
+              {
+                name: `Folge S${seasonNum}`,
+                season_number: seasonNum,
+                episode_number: 1,
+                air_date: "2024-01-01",
+                runtime: 45,
+              },
+            ],
+          };
+        }
+        return Response.json(payload);
+      })
+    );
+
+    const partial = await getShowInfoByTvdbId(83217, new HttpRequestBudget(12, 5_000), 65435);
+    expect(partial?.episodes).toHaveLength(20);
+    expect(partial?.episodes.some((ep) => ep.seasonNumber === 0)).toBe(false);
+
+    // Because sawFatalError prevented caching, recovering Season 0 loads the special without clearing cache.
+    failSeasonZero = false;
+    const full = await getShowInfoByTvdbId(83217, new HttpRequestBudget(12, 5_000), 65435);
+    expect(full?.episodes).toHaveLength(21);
+    expect(
+      full?.episodes.some((ep) => ep.seasonNumber === 0 && ep.name === "Weihnachts-Special")
+    ).toBe(true);
+  });
 });

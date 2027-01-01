@@ -23,7 +23,8 @@ export async function prepareDownloadDirectories(base, temporary, uid, gid) {
       current = path.join(current, part);
       let created = false;
       try {
-        await mkdir(current, { mode: 0o755 });
+        // Omit explicit mode so the configured process umask (e.g. UMASK=002 -> 0775) applies.
+        await mkdir(current);
         created = true;
       } catch (error) {
         if (error.code !== "EEXIST") throw error;
@@ -71,8 +72,31 @@ export async function checkDownloadDirectories(base, temporary) {
   }
 }
 
+export function parseResolvedDownloadPaths(raw) {
+  const parsed = JSON.parse(raw);
+  if (
+    !Array.isArray(parsed) ||
+    parsed.length !== 2 ||
+    typeof parsed[0] !== "string" ||
+    typeof parsed[1] !== "string" ||
+    !parsed[0].trim() ||
+    !parsed[1].trim()
+  ) {
+    throw new Error("Invalid resolved download paths");
+  }
+  return [parsed[0], parsed[1]];
+}
+
+async function readStdinText() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
+
 async function configuredPaths() {
-  // Open strictly read-only so the root `prepare` step never mutates SQLite to WAL mode as UID 0.
+  // Open strictly read-only so directory discovery never mutates SQLite to WAL mode.
   const { client: db } = createDatabaseClient({ readonly: true });
   try {
     const row = await db.config.findUnique({ where: { key: "download.path" } });
@@ -91,22 +115,36 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     process.exit(1);
   }, 10_000);
   try {
-    const [mode, uid, gid, ...extra] = process.argv.slice(2);
+    const [mode, uid, gid, sourceFlag, ...extra] = process.argv.slice(2);
     if (process.env.PINGUFUNK_WRITES_ENABLED !== "1" || extra.length)
       throw new Error("Invalid directory initialization request");
-    const [base, temporary] = await configuredPaths();
-    if (
+    if (mode === "resolve" && uid === undefined && gid === undefined && sourceFlag === undefined) {
+      const paths = await configuredPaths();
+      process.stdout.write(JSON.stringify(paths));
+    } else if (
       mode === "prepare" &&
       /^\d{1,10}$/.test(uid ?? "") &&
       /^\d{1,10}$/.test(gid ?? "") &&
       Number(uid) <= 2147483647 &&
-      Number(gid) <= 2147483647
+      Number(gid) <= 2147483647 &&
+      (sourceFlag === undefined || sourceFlag === "--from-stdin")
     ) {
+      const [base, temporary] =
+        sourceFlag === "--from-stdin"
+          ? parseResolvedDownloadPaths(await readStdinText())
+          : await configuredPaths();
       await prepareDownloadDirectories(base, temporary, Number(uid), Number(gid));
-    } else if (mode === "check" && uid === undefined && gid === undefined) {
+      console.log("Download directories checked");
+    } else if (
+      mode === "check" &&
+      uid === undefined &&
+      gid === undefined &&
+      sourceFlag === undefined
+    ) {
+      const [base, temporary] = await configuredPaths();
       await checkDownloadDirectories(base, temporary);
+      console.log("Download directories checked");
     } else throw new Error("Invalid directory initialization request");
-    console.log("Download directories checked");
   } catch {
     console.error(
       "Download directories unavailable or unsafe; check the configured owner and mount permissions"

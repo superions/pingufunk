@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Loader2, PlugZap, Save } from "lucide-react";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
 import type { useSettingsForm } from "@/hooks/use-settings-form";
+import type { CredentialSettingKey } from "@/lib/settings-redaction";
 import { ApiClientError, apiFetch } from "@/lib/api-client";
 import {
   DOWNLOAD_TRANSPORT_META,
@@ -22,9 +23,15 @@ interface GeneralSettingsProps {
   form: ReturnType<typeof useSettingsForm>;
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
   webhookStatus: PingufunkApiKeyStatus;
+  invalidCredentials?: readonly CredentialSettingKey[];
 }
 
-export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralSettingsProps) {
+export function GeneralSettingsCards({
+  form,
+  settings,
+  webhookStatus,
+  invalidCredentials = [],
+}: GeneralSettingsProps) {
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const downloadPathError =
     normalizeSetting("download.path", getFieldValue("download.path")) === null;
@@ -32,7 +39,8 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
   const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
   const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
-  const proxyConfigured = Boolean(settings["download.proxyUrl"]);
+  const proxyInvalid = invalidCredentials.includes("download.proxyUrl");
+  const proxyConfigured = !proxyInvalid && Boolean(settings["download.proxyUrl"]);
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyFeedback, setProxyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -322,8 +330,15 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
               führen würde.
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">
-                {proxyConfigured ? "Konfiguriert" : "Nicht konfiguriert"}
+              <Badge
+                variant="outline"
+                className={proxyInvalid ? "border-destructive text-destructive" : undefined}
+              >
+                {proxyInvalid
+                  ? "Fehlkonfiguriert"
+                  : proxyConfigured
+                    ? "Konfiguriert"
+                    : "Nicht konfiguriert"}
               </Badge>
               <Button
                 type="button"
@@ -340,6 +355,12 @@ export function GeneralSettingsCards({ form, settings, webhookStatus }: GeneralS
                 {testingProxy ? "Prüfe…" : "Proxy testen"}
               </Button>
             </div>
+            {proxyInvalid && (
+              <p role="alert" className="text-xs text-destructive">
+                <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> ist nicht lesbar, leer,
+                widersprüchlich oder enthält ungültige Zugangsdaten.
+              </p>
+            )}
             {proxyFeedback && (
               <output
                 className={`block text-xs ${

@@ -394,4 +394,57 @@ describe("downloadFile bounded CDN retry and validated MP4 range resume", () => 
     expect(seenLengths).toEqual([4096]);
     await expect(fs.access(dest)).rejects.toThrow();
   });
+
+  it("reports only remaining bytes (expectedBytes - offset) to onContentLength on HTTP 206 progressive resume", async () => {
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "pingufunk-resume-space-"));
+    cleanupDirs.push(dir);
+    const payload = Buffer.alloc(10_000, 0x42);
+    const etag = '"resume-disk-1"';
+    const dest = path.join(dir, "video.mp4");
+    let attempt = 0;
+    let firstRes: http.ServerResponse | null = null;
+
+    const { url } = await startTestServer((req, res) => {
+      attempt++;
+      if (attempt === 1) {
+        firstRes = res;
+        res.writeHead(200, {
+          ETag: etag,
+          "Content-Length": String(payload.length),
+        });
+        res.flushHeaders();
+        res.write(payload.subarray(0, 6000));
+        return;
+      }
+      expect(req.headers.range).toBe("bytes=6000-");
+      res.writeHead(206, {
+        ETag: etag,
+        "Content-Range": `bytes 6000-9999/${payload.length}`,
+        "Content-Length": "4000",
+      });
+      res.end(payload.subarray(6000));
+    });
+
+    const seenRemaining: number[] = [];
+    const failure = await downloadFile(
+      url,
+      dest,
+      async (_pct, downloaded) => {
+        if (attempt === 1 && downloaded >= 6000 && firstRes && !firstRes.destroyed) {
+          firstRes.destroy();
+        }
+      },
+      undefined,
+      {
+        retryDelaysMs: [1],
+        onContentLength: async (remaining) => {
+          seenRemaining.push(remaining);
+        },
+      }
+    );
+    expect(failure).toBeNull();
+    expect(attempt).toBe(2);
+    expect(seenRemaining).toEqual([10_000, 4000]);
+    expect((await fs.readFile(dest)).length).toBe(10_000);
+  });
 });

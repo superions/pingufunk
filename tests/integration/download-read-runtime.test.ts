@@ -1053,6 +1053,56 @@ for (const provider of backends) {
       expect(existsSync(freshFile)).toBe(true);
       expect(existsSync(outsideFile)).toBe(true);
       expect(lstatSync(linkInComplete).isSymbolicLink()).toBe(true);
+
+      // Paused jobs are counted in /api/system downloads.inQueue and nested staging subdirs
+      // inside a failed job's tempJobDir are recursively removed by deleteHistoryItem(delFiles=true).
+      const pausedId = `${prefix}-paused-sys`;
+      const failedNestedId = `${prefix}-failed-nested`;
+      await prisma.download.createMany({
+        data: [
+          {
+            id: pausedId,
+            title: "Paused.System.Count.Test",
+            url: "https://example.invalid/paused.mp4",
+            category: "sonarr",
+            status: "paused",
+          },
+          {
+            id: failedNestedId,
+            title: "Failed.Nested.Temp.Cleanup",
+            url: "https://example.invalid/failed.mp4",
+            category: "sonarr",
+            status: "failed",
+            completedAt: new Date(),
+          },
+        ],
+      });
+      const systemRoute = await import("@/app/api/system/route");
+      const sysRes = await systemRoute.GET(new NextRequest("http://localhost/api/system"));
+      expect(sysRes.status).toBe(200);
+      const sysBody = (await sysRes.json()) as { downloads: { inQueue: number } };
+      expect(sysBody.downloads.inQueue).toBe(1);
+
+      const { jobDirectoryName } = await import("@/lib/download-paths");
+      const { deleteHistoryItem } = await import("@/downloads/history");
+      const nestedTempJobDir = path.join(
+        tempRoot,
+        jobDirectoryName("Failed.Nested.Temp.Cleanup", failedNestedId)
+      );
+      const nestedSubdir = path.join(nestedTempJobDir, ".audio-language-sub");
+      const nestedFile = path.join(nestedSubdir, "track.mka");
+      mkdirSync(nestedSubdir, { recursive: true });
+      writeFileSync(nestedFile, "audio-temp");
+      // Symlink pointing outside tempJobDir must NOT be traversed or have its target deleted.
+      const escapedTargetDir = path.join(path.dirname(outsideFile), "symlink-target-dir");
+      const escapedTargetFile = path.join(escapedTargetDir, "preserve.txt");
+      mkdirSync(escapedTargetDir, { recursive: true });
+      writeFileSync(escapedTargetFile, "keep-me");
+      symlinkSync(escapedTargetDir, path.join(nestedTempJobDir, "escape-link"));
+      expect(await deleteHistoryItem(failedNestedId, true)).toBe(true);
+      expect(existsSync(nestedFile)).toBe(false);
+      expect(existsSync(nestedSubdir)).toBe(false);
+      expect(existsSync(escapedTargetFile)).toBe(true);
     } finally {
       await prisma.download.deleteMany({ where: { id: { startsWith: prefix } } });
       clearSettingsCache();

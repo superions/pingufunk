@@ -18,6 +18,7 @@ vi.mock("@/lib/api-client", async () => {
 vi.mock("@/contexts/settings-context", () => ({
   useSettings: () => ({
     settings: null,
+    invalidCredentials: [],
     arrCredentials: { sonarr: "unknown", radarr: "unknown" },
     pingufunkApiKeyStatus: "unknown",
     uiAuthStatus: "unknown",
@@ -27,6 +28,7 @@ vi.mock("@/contexts/settings-context", () => ({
 }));
 
 import { ApiClientError } from "@/lib/api-client";
+import { ApiKeysCards } from "./api-keys-card";
 import { GeneralSettingsCards } from "./general-settings-cards";
 import { SystemInfoCard } from "./system-info-card";
 
@@ -169,5 +171,39 @@ describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
     await waitFor(() =>
       expect(screen.getByText("Proxy-Test serverseitig fehlgeschlagen.")).toBeTruthy()
     );
+  });
+
+  it("renders Fehlkonfiguriert badges and alerts for invalid TVDB, TMDB, SRG-SSR, and Proxy credentials", () => {
+    function Harness() {
+      const settings: SettingsMap = {
+        ...DEFAULT_PRODUCT_SETTINGS,
+        "download.proxyUrl": "",
+      };
+      const form = useSettingsForm({ settings, updateSettings: vi.fn(async () => undefined) });
+      return (
+        <>
+          <GeneralSettingsCards
+            form={form}
+            settings={settings}
+            webhookStatus="missing"
+            invalidCredentials={["download.proxyUrl"]}
+          />
+          <ApiKeysCards
+            settings={settings}
+            pingufunkApiKeyStatus="missing"
+            uiAuthStatus="missing"
+            webhookStatus="missing"
+            invalidCredentials={["api.tvdb.key", "api.tmdb.key", "api.srgssr.consumerKey"]}
+          />
+        </>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getAllByText("Fehlkonfiguriert")).toHaveLength(4);
+    expect(screen.getByText(/alten v3-API-Key/i)).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Proxy testen/i }) as HTMLButtonElement).disabled
+    ).toBe(true);
   });
 });

@@ -293,4 +293,69 @@ describe("assertSafeHlsPlaylistTree fail-closed SSRF guard", () => {
     expect(Date.now() - started).toBeLessThan(1_000);
     await vi.waitFor(() => expect(siblingAborted).toBe(true), { timeout: 1_000 });
   });
+
+  it("allows realistic 40-child ARTE/ZDF multi-language master playlists (<=96) while rejecting >96 bombs and bare-URI unknown tags", async () => {
+    const childLines = (count: number) =>
+      Array.from(
+        { length: count },
+        (_, i) => `#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="L${i}",URI="sub-${i}.m3u8"`
+      ).join("\n");
+
+    const { baseUrl } = await startPlaylistServer((req, res) => {
+      if (req.url === "/master-40.m3u8") {
+        res.writeHead(200);
+        res.end(`#EXTM3U\n${childLines(40)}\n`);
+        return;
+      }
+      if (req.url === "/master-100.m3u8") {
+        res.writeHead(200);
+        res.end(`#EXTM3U\n${childLines(100)}\n`);
+        return;
+      }
+      if (req.url === "/bare-unknown-http.m3u8") {
+        res.writeHead(200);
+        res.end("#EXTM3U\n#EXT-X-CUSTOM-FETCH:http://127.0.0.1/secret\n#EXTINF:5,\nseg.ts\n");
+        return;
+      }
+      if (req.url === "/bare-unknown-file.m3u8") {
+        res.writeHead(200);
+        res.end("#EXTM3U\n#EXT-X-CUSTOM-FETCH:file:///etc/passwd\n#EXTINF:5,\nseg.ts\n");
+        return;
+      }
+      if (req.url === "/bare-unknown-query.m3u8") {
+        res.writeHead(200);
+        res.end("#EXTM3U\n#EXT-X-CUSTOM-FETCH:http://127.0.0.1/secret?a=1\n#EXTINF:5,\nseg.ts\n");
+        return;
+      }
+      if (req.url === "/bare-unknown-file-query.m3u8") {
+        res.writeHead(200);
+        res.end("#EXTM3U\n#EXT-X-CUSTOM-FETCH:file:///etc/passwd?a=1\n#EXTINF:5,\nseg.ts\n");
+        return;
+      }
+      if (req.url?.startsWith("/sub-")) {
+        res.writeHead(200);
+        res.end("#EXTM3U\n#EXTINF:5,\nseg.vtt\n#EXT-X-ENDLIST\n");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await expect(assertSafeHlsPlaylistTree(`${baseUrl}/master-40.m3u8`)).resolves.toBeUndefined();
+    await expect(assertSafeHlsPlaylistTree(`${baseUrl}/master-100.m3u8`)).rejects.toThrow(
+      new SourceDownloadError("Blocked download target")
+    );
+    await expect(assertSafeHlsPlaylistTree(`${baseUrl}/bare-unknown-http.m3u8`)).rejects.toThrow(
+      new SourceDownloadError("Blocked download target")
+    );
+    await expect(assertSafeHlsPlaylistTree(`${baseUrl}/bare-unknown-file.m3u8`)).rejects.toThrow(
+      new SourceDownloadError("Blocked download target")
+    );
+    await expect(assertSafeHlsPlaylistTree(`${baseUrl}/bare-unknown-query.m3u8`)).rejects.toThrow(
+      new SourceDownloadError("Blocked download target")
+    );
+    await expect(
+      assertSafeHlsPlaylistTree(`${baseUrl}/bare-unknown-file-query.m3u8`)
+    ).rejects.toThrow(new SourceDownloadError("Blocked download target"));
+  });
 });

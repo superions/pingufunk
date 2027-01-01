@@ -93,6 +93,8 @@ export interface YtdlpDownloadOptions {
     eta: string,
     bytes?: YtdlpProgressBytes
   ) => void | Promise<void>;
+  /** Optional disk-space reservation callback invoked with remaining bytes once yt-dlp reports size. */
+  reserveDiskSpace?: (remainingBytes: number) => Promise<void>;
   signal?: AbortSignal;
 }
 
@@ -159,6 +161,10 @@ export async function downloadVideo(
     let lastReportedAt = 0;
     let pendingProgress: ParsedProgress | null = null;
     let progressInFlight: Promise<void> | null = null;
+    let lastReservedRemaining = 0;
+    let pendingReserveBytes = 0;
+    let reservationInFlight: Promise<void> | null = null;
+    let reservationError: string | null = null;
     let ended = false;
     let timedOutReason: "stall" | "wall_clock" | null = null;
     let stallTimer: ReturnType<typeof setTimeout>;
@@ -217,11 +223,54 @@ export async function downloadVideo(
       }
     };
 
+    const flushReservation = () => {
+      if (
+        ended ||
+        reservationError ||
+        reservationInFlight ||
+        pendingReserveBytes <= 0 ||
+        !options.reserveDiskSpace
+      ) {
+        return;
+      }
+      const nextBytes = pendingReserveBytes;
+      pendingReserveBytes = 0;
+      lastReservedRemaining = nextBytes;
+      reservationInFlight = Promise.resolve()
+        .then(() => options.reserveDiskSpace!(nextBytes))
+        .catch((err) => {
+          reservationError =
+            err instanceof Error && err.message ? err.message : "Insufficient disk space";
+          owned.terminate();
+        })
+        .finally(() => {
+          reservationInFlight = null;
+          if (!ended && !reservationError && pendingReserveBytes > 0) {
+            flushReservation();
+          }
+        });
+    };
+
+    const maybeReserveDiskSpace = (parsed: ParsedProgress) => {
+      if (!options.reserveDiskSpace || reservationError || parsed.totalBytes <= 0) return;
+      const remaining = Math.max(0, parsed.totalBytes - parsed.downloadedBytes);
+      if (remaining <= 0) return;
+      const needsUpdate =
+        lastReservedRemaining === 0 ||
+        (remaining > lastReservedRemaining * 1.1 &&
+          remaining - lastReservedRemaining >= 10 * 1024 * 1024);
+      if (!needsUpdate) return;
+      pendingReserveBytes = Math.max(pendingReserveBytes, remaining);
+      flushReservation();
+    };
+
     let stdoutBuffer = "";
     const enqueueProgressLine = (line: string) => {
-      if (!options.onProgress) return;
+      if (!options.onProgress && !options.reserveDiskSpace) return;
       const parsed = parseYtdlpProgressLine(line);
       if (!parsed) return;
+      maybeReserveDiskSpace(parsed);
+      if (!options.onProgress) return;
       const now = Date.now();
       if (!shouldReportProgress(parsed, now)) return;
       // Single-flight latest-wins gate: overwrite pending reading while a DB write is in flight.
@@ -232,7 +281,7 @@ export async function downloadVideo(
     proc.stdout.on("data", (data) => {
       if (ended) return;
       resetStallTimer();
-      if (!options.onProgress) return;
+      if (!options.onProgress && !options.reserveDiskSpace) return;
       stdoutBuffer += data.toString();
       const lines = stdoutBuffer.split(/\r\n|\n|\r/);
       stdoutBuffer = lines.pop() ?? "";
@@ -259,6 +308,13 @@ export async function downloadVideo(
         }
         while (progressInFlight) {
           await progressInFlight;
+        }
+        while (reservationInFlight) {
+          await reservationInFlight;
+        }
+        if (reservationError) {
+          resolve({ success: false, error: reservationError });
+          return;
         }
         if (timedOutReason || options.signal?.aborted) {
           resolve({
@@ -353,7 +409,8 @@ export async function downloadHlsStream(
   selectedAudio?: { url: string; language?: string },
   secondaryAudio?: { url: string; language: string; title?: string },
   mkvMetadata?: MkvContainerMetadata,
-  limitRateKbps?: number
+  limitRateKbps?: number,
+  reserveDiskSpace?: (remainingBytes: number) => Promise<void>
 ): Promise<YtdlpDownloadResult> {
   const tempDir = path.dirname(outputPath);
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -396,6 +453,7 @@ export async function downloadHlsStream(
         ? `bestvideo[height<=${maxHeight}]/best[height<=${maxHeight}]`
         : "bestvideo/best",
       ...(limitRateKbps ? { limitRateKbps } : {}),
+      ...(reserveDiskSpace ? { reserveDiskSpace } : {}),
       onProgress: forwardProgress(0, 85, "video"),
       signal,
     });
@@ -463,6 +521,7 @@ export async function downloadHlsStream(
       container: "mp4",
       format: maxHeight ? `bestaudio/best[height<=${maxHeight}]` : "bestaudio/best",
       ...(limitRateKbps ? { limitRateKbps } : {}),
+      ...(reserveDiskSpace ? { reserveDiskSpace } : {}),
       onProgress: forwardProgress(85, 10, "audio"),
       signal,
     });
@@ -477,6 +536,7 @@ export async function downloadHlsStream(
         container: "mp4",
         format: "bestaudio/best",
         ...(limitRateKbps ? { limitRateKbps } : {}),
+        ...(reserveDiskSpace ? { reserveDiskSpace } : {}),
         signal,
       });
       if (secondaryResult.success) {
@@ -486,6 +546,12 @@ export async function downloadHlsStream(
           language: secondaryAudio.language,
           ...(secondaryAudio.title ? { title: secondaryAudio.title } : {}),
         };
+      } else if (
+        secondaryResult.error === "Insufficient disk space" ||
+        secondaryResult.error === "Unable to verify free disk space"
+      ) {
+        // Never proceed into a multi-GB FFmpeg mux when disk space is already exhausted.
+        return secondaryResult;
       } else {
         logger.warn(
           "HLS",

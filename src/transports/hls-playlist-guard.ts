@@ -8,11 +8,11 @@ import {
 const MAX_PLAYLIST_BYTES = 1024 * 1024;
 /** Allows long 2–3 h CMAF media playlists (~15k lines) while `MAX_PLAYLIST_BYTES` bounds memory/CPU. */
 const MAX_PLAYLIST_LINES = 65_536;
-const MAX_PLAYLISTS_INSPECTED = 32;
+const MAX_PLAYLISTS_INSPECTED = 96;
 const MAX_PLAYLIST_DEPTH = 2;
 const SINGLE_FETCH_TIMEOUT_MS = 8_000;
-const OVERALL_GUARD_TIMEOUT_MS = 15_000;
-const CHILD_CONCURRENCY = 4;
+const OVERALL_GUARD_TIMEOUT_MS = 20_000;
+const CHILD_CONCURRENCY = 6;
 
 /** Control and Python `str.splitlines()`-only separators that could cause parser differentials. */
 const FORBIDDEN_PLAYLIST_CHARS =
@@ -106,7 +106,7 @@ function extractStrictTagUris(attrPart: string): string[] {
     }
 
     const key = input.slice(i, eqIndex).trim();
-    if (!key || key.includes('"') || key.includes(",")) {
+    if (!key || !/^[A-Za-z0-9_-]+$/.test(key)) {
       throw new SourceDownloadError("Blocked download target");
     }
     i = eqIndex + 1;
@@ -223,8 +223,16 @@ function extractPlaylistReferences(text: string, baseUrl: string): ExtractedPlay
       if (colonIdx > 0) {
         const tag = line.slice(0, colonIdx);
         const attrPart = line.slice(colonIdx + 1);
-        if (!ATTRIBUTE_LIST_TAGS.has(tag) && !UNKNOWN_TAG_ATTR_OR_URI.test(attrPart.trim())) {
+        const trimmedAttr = attrPart.trim();
+        if (!ATTRIBUTE_LIST_TAGS.has(tag) && !UNKNOWN_TAG_ATTR_OR_URI.test(trimmedAttr)) {
           // Skip opaque scalar/vendor tags (e.g. `#EXT-X-OATCLS-SCTE35:...=` base64 padding).
+          continue;
+        }
+        if (!trimmedAttr.includes("=") && !trimmedAttr.includes('"')) {
+          // Reject bare URI values on unknown `#EXT-X-*` tags instead of silently returning empty.
+          if (/(?::\/\/|\bfile:)/i.test(trimmedAttr)) {
+            throw new SourceDownloadError("Blocked download target");
+          }
           continue;
         }
         const tagUris = extractStrictTagUris(attrPart);

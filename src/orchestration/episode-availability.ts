@@ -1,3 +1,4 @@
+import { formatBerlinCalendarDate } from "@/lib/german-date";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { normalizeCatalogueText } from "@/catalogue/types";
 import { parseEpisodeFromTitle } from "@/matching/release-title";
@@ -70,7 +71,7 @@ export function buildMatchExplainHref(
 function isoDateFromEpochSeconds(epochSec: number | undefined): string | null {
   if (typeof epochSec !== "number" || !Number.isFinite(epochSec) || epochSec <= 0) return null;
   const d = new Date(epochSec * 1000);
-  return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+  return Number.isFinite(d.getTime()) ? formatBerlinCalendarDate(d) : null;
 }
 
 function titleContainsAirDate(title: string, airDate: string): boolean {

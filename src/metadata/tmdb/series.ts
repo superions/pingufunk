@@ -418,6 +418,7 @@ async function buildShowFromDetails(
 
   const isComplete =
     !sawIncompleteRegularSeason &&
+    !sawFatalError &&
     !budgetExhaustedError &&
     loadedRegularSeasons >= regularSeasons.length;
   if (isComplete) {

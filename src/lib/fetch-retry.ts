@@ -65,6 +65,52 @@ export class HttpRequestBudget implements RequestBudgetLike {
   }
 }
 
+/**
+ * Derive a tightly capped child budget for optional secondary requests (e.g. best-effort
+ * German localization) that still debits the parent budget on every attempt so cumulative
+ * HTTP fan-out stays strictly bounded by the caller's contract.
+ */
+export function createSubBudget(
+  parent: RequestBudgetLike,
+  maxAttempts: number,
+  maxTimeoutMs: number
+): RequestBudgetLike {
+  if (
+    !Number.isSafeInteger(maxAttempts) ||
+    maxAttempts < 1 ||
+    !Number.isSafeInteger(maxTimeoutMs) ||
+    maxTimeoutMs < 1
+  ) {
+    throw new FetchBudgetError();
+  }
+  const deadlineAt = Math.min(parent.deadlineAt, Date.now() + maxTimeoutMs);
+  let localRemaining = maxAttempts;
+  return {
+    get deadlineAt() {
+      return Math.min(deadlineAt, parent.deadlineAt);
+    },
+    get remainingAttempts() {
+      return Math.min(localRemaining, parent.remainingAttempts);
+    },
+    assertAvailable() {
+      if (localRemaining <= 0 || Date.now() >= deadlineAt) {
+        recordDecision(
+          "request",
+          Date.now() >= deadlineAt ? "deadline_exceeded" : "budget_exhausted",
+          "unavailable"
+        );
+        throw new FetchBudgetError();
+      }
+      parent.assertAvailable();
+    },
+    takeAttempt() {
+      this.assertAvailable();
+      parent.takeAttempt();
+      localRemaining--;
+    },
+  };
+}
+
 function isRetryable(status: number): boolean {
   return status === 429 || status >= 500;
 }

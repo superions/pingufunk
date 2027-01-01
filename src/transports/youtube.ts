@@ -52,11 +52,17 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
           pace: paceDownloadBytes,
           ...(context.reserveDiskSpace
             ? {
-                onContentLength: async (streamBytes: number) => {
-                  const neededBytes = completedBytes + streamBytes;
-                  if (neededBytes > reservedBytes) {
-                    await context.reserveDiskSpace!(neededBytes);
-                    reservedBytes = neededBytes;
+                onContentLength: async (streamRemainingBytes: number) => {
+                  // Stream 0 checks against upfront estimate; Stream 1 reserves only its own
+                  // remaining bytes because Stream 0 is already on disk in statfs.bavail.
+                  if (index === 0) {
+                    if (streamRemainingBytes > reservedBytes) {
+                      await context.reserveDiskSpace!(streamRemainingBytes);
+                      reservedBytes = streamRemainingBytes;
+                    }
+                  } else {
+                    await context.reserveDiskSpace!(streamRemainingBytes);
+                    reservedBytes = streamRemainingBytes;
                   }
                 },
               }

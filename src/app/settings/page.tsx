@@ -42,6 +42,7 @@ export default function SettingsPage() {
     isLoading,
     error,
     invalidKeys,
+    invalidCredentials,
     arrCredentials,
     pingufunkApiKeyStatus,
     uiAuthStatus,
@@ -228,7 +229,12 @@ export default function SettingsPage() {
 
             {/* General Tab */}
             <TabsContent value="general" className="space-y-4">
-              <GeneralSettingsCards form={form} settings={settings} webhookStatus={webhookStatus} />
+              <GeneralSettingsCards
+                form={form}
+                settings={settings}
+                webhookStatus={webhookStatus}
+                invalidCredentials={invalidCredentials}
+              />
             </TabsContent>
 
             {/* API Keys Tab */}
@@ -238,6 +244,7 @@ export default function SettingsPage() {
                 pingufunkApiKeyStatus={pingufunkApiKeyStatus}
                 uiAuthStatus={uiAuthStatus}
                 webhookStatus={webhookStatus}
+                invalidCredentials={invalidCredentials}
               />
             </TabsContent>
 
@@ -411,6 +418,7 @@ export default function SettingsPage() {
                 systemError={systemError}
                 isReadingSystem={isReadingSystem}
                 onRefresh={() => void fetchSystemInfo()}
+                onSettingsRestored={handleRefresh}
               />
               <OrphanFilesCard />
             </TabsContent>
