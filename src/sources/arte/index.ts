@@ -23,6 +23,7 @@ import {
   resolveArteHls,
 } from "./hls";
 import {
+  arteConfigLanguage,
   artePlayerSchema as playerSchema,
   fetchArteRightsAvailability,
   resolveArteSeriesEditions,
@@ -30,6 +31,7 @@ import {
 import { fetchWithRetry } from "@/lib/fetch-retry";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import { sourceInstant, type SourceAvailability } from "@/lib/content-dates";
+import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_1 } from "@/lib/languages";
@@ -114,12 +116,29 @@ export const arteSource: SourceModule = {
   },
   async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
     const id = arteVideoId(item.url_website);
+    const configLang = arteConfigLanguage(item.url_website);
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
     const hlsUrl = urls.find((url) => isArteHls(url, id ?? undefined));
     if (hlsUrl) {
       const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
       const parsed = await inspectArteHls(hlsUrl, budget, ctx.signal);
-      const rights = id ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal) : null;
+      const rights = id
+        ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal, configLang)
+        : null;
+      if (rights && (rights.geoblocked || rights.expired)) {
+        recordDecision("availability", "rights_expired", "unavailable");
+        return {
+          sourceModule: "arte",
+          audioLanguage: null,
+          originalVersion: false,
+          audioDescription: false,
+          signLanguage: false,
+          clearSpeech: false,
+          availableUntil: rights.availableUntil,
+          ...(rights.sourceAvailability ? { sourceAvailability: rights.sourceAvailability } : {}),
+          status: "unavailable",
+        };
+      }
       const directSubtitles = extractDirectArteSubtitle(item, parsed.hohSubtitleLanguages);
       const subtitleTracks: SourceSubtitleTrack[] = [...directSubtitles];
       const seenSubKeys = new Set(
@@ -186,13 +205,30 @@ export const arteSource: SourceModule = {
     if (progressive) {
       const edition = parseArteProgressiveEdition(progressive, id ?? undefined);
       if (edition?.audioLanguage) {
+        const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000);
+        const rights = id
+          ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal, configLang)
+          : null;
+        if (rights && (rights.geoblocked || rights.expired)) {
+          recordDecision("availability", "rights_expired", "unavailable");
+          return {
+            sourceModule: "arte",
+            audioLanguage: null,
+            originalVersion: false,
+            audioDescription: false,
+            signLanguage: false,
+            clearSpeech: false,
+            availableUntil: rights.availableUntil,
+            ...(rights.sourceAvailability ? { sourceAvailability: rights.sourceAvailability } : {}),
+            status: "unavailable",
+          };
+        }
         let dim: { width: number; height: number } | null = null;
         if (isProbeableMp4(progressive)) {
           try {
-            const probeBudget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000);
             const probed = await probeMp4MediaFacts(
               progressive,
-              probeBudget,
+              budget,
               true,
               undefined,
               ctx.signal
@@ -202,10 +238,19 @@ export const arteSource: SourceModule = {
             /* Keep filename-derived edition even when range probe is unavailable. */
           }
         }
+        const canAttachDualAudio =
+          edition.audioLanguage === "de" &&
+          !edition.originalVersion &&
+          !edition.audioDescription &&
+          Boolean(rights?.secondaryMp4Track);
+        const audioTracks = canAttachDualAudio ? [rights!.secondaryMp4Track!] : [];
+        const extraPayload: Record<string, unknown> = {};
+        if (audioTracks.length > 0) extraPayload.audioTracks = audioTracks;
         return {
           sourceModule: "arte",
           audioLanguage: edition.audioLanguage,
           subtitleLanguage: edition.subtitleLanguage,
+          ...(audioTracks.length > 0 ? { audioTracks } : {}),
           originalVersion: edition.originalVersion,
           audioDescription: edition.audioDescription,
           signLanguage: false,
@@ -213,7 +258,12 @@ export const arteSource: SourceModule = {
           width: dim?.width ?? null,
           height: dim?.height ?? null,
           ...(dim ? { videoDimensions: [{ url: progressive, ...dim }] } : {}),
+          ...(rights?.availableUntil ? { availableUntil: rights.availableUntil } : {}),
+          ...(rights?.sourceAvailability ? { sourceAvailability: rights.sourceAvailability } : {}),
           ...(id ? { verifiedProviderItemId: { sourceModule: "arte", id } } : {}),
+          ...(Object.keys(extraPayload).length > 0
+            ? { extraJson: JSON.stringify(extraPayload) }
+            : {}),
           ...(edition.audioLanguage === "de" && id
             ? {
                 sourceAudioEvidence: {
@@ -233,7 +283,7 @@ export const arteSource: SourceModule = {
     if (!id) return null;
     const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
     const response = await fetchWithRetry(
-      `https://api.arte.tv/api/player/v2/config/de/${id}`,
+      `https://api.arte.tv/api/player/v2/config/${configLang}/${id}`,
       { headers: { Accept: "application/json" }, ...(ctx.signal ? { signal: ctx.signal } : {}) },
       { requestBudget: budget, maxRetries: 0 }
     );
@@ -251,6 +301,36 @@ export const arteSource: SourceModule = {
     if (!parsed.success) return null;
     const attrs = parsed.data.data.attributes;
     if (attrs.metadata.providerId !== id) return null;
+    const checkedAt = Date.now() / 1000;
+    const beginsAt = sourceInstant(attrs.rights?.begin);
+    const endsAt = sourceInstant(attrs.rights?.end);
+    const geoblocked = Boolean(attrs.restriction?.geoblocking?.restrictedArea);
+    const expired = endsAt !== null && endsAt <= checkedAt;
+    const sourceAvailability: SourceAvailability | undefined =
+      beginsAt !== null || endsAt !== null
+        ? {
+            state: "declared_rights",
+            provenance: "arte_player",
+            checkedAt,
+            beginsAt,
+            endsAt,
+            urls: [...new Set([...urls, ...attrs.streams.map((s) => s.url)])].slice(0, 200),
+          }
+        : undefined;
+    if (geoblocked || expired) {
+      recordDecision("availability", "rights_expired", "unavailable");
+      return {
+        sourceModule: "arte",
+        audioLanguage: null,
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
+        ...(sourceAvailability ? { sourceAvailability } : {}),
+        status: "unavailable",
+      };
+    }
     const matchedStream =
       attrs.streams.find((stream) =>
         urls.some((u) => stableUrlIdentity(u) === stableUrlIdentity(stream.url))
@@ -258,7 +338,6 @@ export const arteSource: SourceModule = {
     if (!matchedStream) return null;
     const version = parseArteVersion(matchedStream.versions[0].eStat.ml5);
     if (!version?.audioLanguage) return null;
-    const endsAt = sourceInstant(attrs.rights?.end);
     const width = typeof matchedStream.width === "number" ? matchedStream.width : null;
     const height = typeof matchedStream.height === "number" ? matchedStream.height : null;
     return {
@@ -273,6 +352,7 @@ export const arteSource: SourceModule = {
       height,
       ...(width && height && urls[0] ? { videoDimensions: [{ url: urls[0], width, height }] } : {}),
       availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
+      ...(sourceAvailability ? { sourceAvailability } : {}),
       verifiedProviderItemId: { sourceModule: "arte", id },
       status: "ok",
     };
@@ -294,6 +374,10 @@ export const arteSource: SourceModule = {
     ) {
       const facts = await arteSource.enrich(item, ctx);
       if (!facts) return null;
+      if (facts.status === "unavailable") {
+        ctx.onUnavailableFacts?.(facts);
+        return [];
+      }
       let bandwidthBps: number | undefined;
       if (facts.extraJson) {
         try {
@@ -336,9 +420,10 @@ export const arteSource: SourceModule = {
 
     if (!id) return null;
 
+    const configLang = arteConfigLanguage(item.url_website);
     const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
     const response = await fetchWithRetry(
-      `https://api.arte.tv/api/player/v2/config/de/${id}`,
+      `https://api.arte.tv/api/player/v2/config/${configLang}/${id}`,
       { headers: { Accept: "application/json" }, ...(ctx.signal ? { signal: ctx.signal } : {}) },
       { requestBudget: budget, maxRetries: 0 }
     );
@@ -360,6 +445,8 @@ export const arteSource: SourceModule = {
     const checkedAt = Date.now() / 1000;
     const beginsAt = sourceInstant(attrs.rights?.begin);
     const endsAt = sourceInstant(attrs.rights?.end);
+    const geoblocked = Boolean(attrs.restriction?.geoblocking?.restrictedArea);
+    const expired = endsAt !== null && endsAt <= checkedAt;
     const sourceAvailability: SourceAvailability =
       beginsAt === null && endsAt === null
         ? { state: "unknown" }
@@ -371,6 +458,21 @@ export const arteSource: SourceModule = {
             endsAt,
             urls: attrs.streams.map((s) => s.url),
           };
+    if (geoblocked || expired) {
+      recordDecision("availability", "rights_expired", "unavailable");
+      ctx.onUnavailableFacts?.({
+        sourceModule: "arte",
+        audioLanguage: null,
+        originalVersion: false,
+        audioDescription: false,
+        signLanguage: false,
+        clearSpeech: false,
+        availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
+        ...(sourceAvailability.state === "declared_rights" ? { sourceAvailability } : {}),
+        status: "unavailable",
+      });
+      return [];
+    }
 
     const output: ApiResultItem[] = [];
     for (const slot of activeSlots) {
@@ -442,7 +544,7 @@ export const arteSource: SourceModule = {
     return {
       videoUrl: resolved.videoUrl,
       audioUrl: resolved.audioUrl,
-      language: "de",
+      ...(resolved.audioLanguage ? { language: resolved.audioLanguage } : {}),
       width: resolved.width,
       height: resolved.height,
       originalVersion: resolved.originalVersion,

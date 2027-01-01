@@ -4,7 +4,9 @@ import { getCredentialSetting, getMinDurationSeconds, getSetting } from "@/lib/s
 import { sourceEpoch, sourceInstant, type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { classifyLanguageEdition } from "@/lib/language-editions";
+import { isGermanLanguageCode } from "@/lib/language-policy";
 import { describeError, logger } from "@/lib/logger";
+import { getStoredEnrichment } from "../enrichment-store";
 import {
   searchVideos,
   getLatestVideos,
@@ -26,6 +28,8 @@ import {
   BLOCKING_REASONS,
   extractDirectSubtitles,
   fetchPublicSrfComposition,
+  hasOnlyDrmResources,
+  hasSrfHlsHint,
   inspectSrfHls,
   isHlsPlaylistUrl,
   normalizeSrfIso1,
@@ -134,7 +138,9 @@ export const srfSource: SourceModule = {
   },
   canaryChannels: ["srf"],
   matches(item: ApiResultItem): boolean {
-    if (item.sourceProviderId === "srf" || /^SRF\b/i.test(item.channel)) return true;
+    if (item.sourceProviderId === "srf" || /^(?:SRF|RTS|RSI|RTR)\b/i.test(item.channel)) {
+      return true;
+    }
     return extractSrfUrn(item) !== null;
   },
   async enrich(item: ApiResultItem, ctx: SourceEnrichmentContext): Promise<SourceFacts | null> {
@@ -185,7 +191,8 @@ export const srfSource: SourceModule = {
 
     const blockReason = chapter.blockReason?.trim().toUpperCase() ?? null;
     const isExpired = validToEpoch !== null && validToEpoch <= Date.now() / 1000;
-    if ((blockReason && BLOCKING_REASONS.has(blockReason)) || isExpired) {
+    const drmOnly = hasOnlyDrmResources(chapter);
+    if ((blockReason && BLOCKING_REASONS.has(blockReason)) || isExpired || drmOnly) {
       recordDecision("availability", "rights_expired", "unavailable");
       return {
         sourceModule: "srf",
@@ -200,11 +207,20 @@ export const srfSource: SourceModule = {
       };
     }
 
+    const defaultBuLanguage = urn.startsWith("urn:srf:")
+      ? "de"
+      : urn.startsWith("urn:rts:")
+        ? "fr"
+        : urn.startsWith("urn:rsi:")
+          ? "it"
+          : urn.startsWith("urn:rtr:")
+            ? "rm"
+            : null;
     const hlsUrl = pickBestPublicHlsUrl(chapter) ?? itemUrls.find(isHlsPlaylistUrl) ?? null;
     let hlsFacts: SrfHlsInspection | null = null;
     if (hlsUrl) {
       try {
-        hlsFacts = await inspectSrfHls(hlsUrl, budget, ctx.signal);
+        hlsFacts = await inspectSrfHls(hlsUrl, budget, ctx.signal, undefined, defaultBuLanguage);
       } catch (error) {
         logger.warn("SRF", "HLS master manifest inspection failed; keeping composition facts", {
           ...describeError(error),
@@ -212,13 +228,24 @@ export const srfSource: SourceModule = {
       }
     }
 
-    const subtitleTracks = extractDirectSubtitles(chapter, item).map((track) => {
+    const directSubtitles = extractDirectSubtitles(chapter, item).map((track) => {
       const iso1 = normalizeSrfIso1(track.language);
       if (iso1 && hlsFacts?.hohSubtitleLanguages.has(iso1)) {
         return { ...track, hearingImpaired: true };
       }
       return track;
     });
+    const subtitleTracks = [...directSubtitles];
+    const seenSubKeys = new Set(
+      directSubtitles.map((t) => `${t.language}:${Boolean(t.hearingImpaired)}:${Boolean(t.forced)}`)
+    );
+    for (const hlsSub of hlsFacts?.subtitleTracks ?? []) {
+      const key = `${hlsSub.language}:${Boolean(hlsSub.hearingImpaired)}:${Boolean(hlsSub.forced)}`;
+      if (seenSubKeys.has(key)) continue;
+      seenSubKeys.add(key);
+      subtitleTracks.push(hlsSub);
+      if (subtitleTracks.length >= 6) break;
+    }
     const subtitleLanguageSet = new Set<string>();
     for (const track of subtitleTracks) {
       const iso1 = normalizeSrfIso1(track.language);
@@ -233,12 +260,18 @@ export const srfSource: SourceModule = {
     const signLanguage = Boolean(hlsFacts?.signLanguage || titleEdition.signLanguage);
     const audioDescription = Boolean(hlsFacts?.audioDescription || titleEdition.audioDescription);
     const clearSpeech = Boolean(hlsFacts?.clearSpeech || titleEdition.clearSpeech);
-    const originalVersion = hlsFacts?.hasExplicitAudio
-      ? hlsFacts.originalVersion
-      : titleEdition.originalVersion;
     const audioLanguage = hlsFacts?.hasExplicitAudio
       ? hlsFacts.audioLanguage
-      : (item.audioLanguage ?? (originalVersion ? null : urn.startsWith("urn:srf:") ? "de" : null));
+      : (item.audioLanguage ?? (titleEdition.originalVersion ? null : defaultBuLanguage));
+    const originalVersion = hlsFacts?.hasExplicitAudio
+      ? hlsFacts.originalVersion
+      : Boolean(
+          titleEdition.originalVersion ||
+          (!audioDescription &&
+            !signLanguage &&
+            audioLanguage !== null &&
+            !isGermanLanguageCode(audioLanguage))
+        );
 
     const primaryUrl = itemUrls[0] ?? hlsUrl ?? "";
     const videoDimensions =
@@ -275,7 +308,38 @@ export const srfSource: SourceModule = {
   },
   async resolveStream(url, ctx): Promise<ResolvedStream | null> {
     const urn = srfUrnFromUrl(url) ?? srfUrnFromReference(url);
-    if (!urn) return null;
+    if (!urn) {
+      // Direct Filmliste SRF/RTS/RSI/RTR `.m3u8` URLs also need master inspection so
+      // `.GERMAN.DL.` releases actually resolve and mux `secondaryAudio` + HLS subtitles.
+      const hashHeight = getStreamHeight(url);
+      const cleanUrl = hashHeight !== undefined ? url.split("#")[0] : url;
+      if (!isHlsPlaylistUrl(cleanUrl)) return null;
+      if (!(await isSrfPublicEnrichmentEnabled())) return null;
+      const stored = await getStoredEnrichment(cleanUrl);
+      if (stored && (stored.sourceModule !== "srf" || stored.status === "unavailable")) return null;
+      if (!stored && !hasSrfHlsHint(cleanUrl)) return null;
+      const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
+      const inspected = await inspectSrfHls(
+        cleanUrl,
+        budget,
+        ctx.signal,
+        ctx.maxHeight ?? hashHeight
+      );
+      if (!inspected?.videoUrl) return null;
+      return {
+        videoUrl: inspected.videoUrl,
+        ...(inspected.audioUrl ? { audioUrl: inspected.audioUrl } : {}),
+        ...(inspected.secondaryAudio ? { secondaryAudio: inspected.secondaryAudio } : {}),
+        ...(inspected.subtitleTracks.length > 0
+          ? { subtitleTracks: inspected.subtitleTracks }
+          : {}),
+        ...(inspected.audioLanguage ? { language: inspected.audioLanguage } : {}),
+        ...(inspected.width !== null ? { width: inspected.width } : {}),
+        ...(inspected.height !== null ? { height: inspected.height } : {}),
+        originalVersion: inspected.originalVersion,
+        clearSpeech: inspected.clearSpeech,
+      };
+    }
     if (!(await isSrfPublicEnrichmentEnabled())) return null;
 
     const budget = ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 5_000);
@@ -289,12 +353,35 @@ export const srfSource: SourceModule = {
       const validToEpoch = sourceInstant(chapter.validTo);
       if (
         (blockReason && BLOCKING_REASONS.has(blockReason)) ||
-        (validToEpoch !== null && validToEpoch <= Date.now() / 1000)
+        (validToEpoch !== null && validToEpoch <= Date.now() / 1000) ||
+        hasOnlyDrmResources(chapter)
       ) {
         return null;
       }
       const resolved = pickBestPublicHlsUrl(chapter);
-      return resolved ? { videoUrl: resolved } : null;
+      if (!resolved) return null;
+      const effectiveHeight = ctx.maxHeight ?? getStreamHeight(url);
+      try {
+        const inspected = await inspectSrfHls(resolved, budget, ctx.signal, effectiveHeight);
+        if (inspected?.videoUrl) {
+          return {
+            videoUrl: inspected.videoUrl,
+            ...(inspected.audioUrl ? { audioUrl: inspected.audioUrl } : {}),
+            ...(inspected.secondaryAudio ? { secondaryAudio: inspected.secondaryAudio } : {}),
+            ...(inspected.subtitleTracks.length > 0
+              ? { subtitleTracks: inspected.subtitleTracks }
+              : {}),
+            ...(inspected.audioLanguage ? { language: inspected.audioLanguage } : {}),
+            ...(inspected.width !== null ? { width: inspected.width } : {}),
+            ...(inspected.height !== null ? { height: inspected.height } : {}),
+            originalVersion: inspected.originalVersion,
+            clearSpeech: inspected.clearSpeech,
+          };
+        }
+      } catch {
+        /* Master manifest inspection is best-effort; fall back to the master playlist URL. */
+      }
+      return { videoUrl: resolved };
     }
 
     if (!(await isSrfEnabled())) return null;

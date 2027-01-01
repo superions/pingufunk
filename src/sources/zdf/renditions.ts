@@ -275,15 +275,21 @@ export async function probeFallbackFacts(
   const probeTarget = urls.find((url) => isProbeableMp4(url));
   if (!probeTarget && subtitleTracks.length === 0) return null;
 
-  const probed = probeTarget
-    ? await probeMp4MediaFacts(
+  let probed: Awaited<ReturnType<typeof probeMp4MediaFacts>> | null = null;
+  if (probeTarget) {
+    try {
+      probed = await probeMp4MediaFacts(
         probeTarget,
         ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000),
         true,
         undefined,
         ctx.signal
-      )
-    : null;
+      );
+    } catch {
+      /* Preserve Filmliste subtitle fallback when MP4 range probe or DNS fails. */
+      probed = null;
+    }
+  }
   const dim = probed?.videoDimensions ?? null;
   const audioLanguage = probed?.audioLanguage ?? item.audioLanguage ?? null;
   if (probeTarget && !audioLanguage && !dim && subtitleTracks.length === 0) return null;

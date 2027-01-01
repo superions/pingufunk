@@ -136,6 +136,8 @@ export interface SourceEnrichmentContext {
   budget?: HttpRequestBudget;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Optional hook allowing `enrichRenditions` to preserve `unavailable` metadata (e.g. FSK window / expiry) when returning `[]`. */
+  onUnavailableFacts?: (facts: SourceFacts) => void;
 }
 
 export interface ResolvedStream {

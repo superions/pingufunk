@@ -1443,4 +1443,89 @@ describe("ZDF / 3sat progressive MP4 dual-audio OV track selection (O3.2)", () =
     expect(zdfSource.enrichmentProfile.timeoutMs).toBe(8_000);
     expect(zdfSource.enrichmentProfile.warmupLane).toBe("http");
   });
+
+  it("distinguishes temporary FSK daytime windows (rights_not_yet) from nighttime permanent blocks and forwards metadata via enrichRenditions", async () => {
+    const fskWebsite = "https://www.zdf.de/filme/spielsachen/fsk16-krimi-100";
+    const fskMp4 = "https://nrodlzdf-a.akamaihd.net/de/zdf/26/fsk16-krimi_1080.mp4";
+    const ptmdUrl = "https://api.zdf.de/tmd/2/ngplayer_2_5/vod/ptmd/mediathek/fsk16-krimi-100";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = String(input);
+        if (url === fskWebsite) {
+          return new Response(
+            `<html><head><script type="application/ld+json">${JSON.stringify({
+              "@type": "VideoObject",
+              name: "FSK16 Krimi",
+              expires: "2099-01-01T00:00:00Z",
+            })}</script></head><body>"ptmdUrl":"${ptmdUrl}"</body></html>`,
+            { status: 200 }
+          );
+        }
+        if (url === ptmdUrl) {
+          return Response.json({
+            status: { statusCode: "blockedByFsk" },
+            attributes: {
+              endDate: "2099-01-01T00:00:00Z",
+              fsk: { blocked: true, minimumAge: 16 },
+            },
+            priorityList: [],
+            captions: [],
+          });
+        }
+        return new Response("not found", { status: 404 });
+      })
+    );
+
+    vi.useFakeTimers();
+    try {
+      // 1. Daytime 14:00 Berlin (12:00 UTC in CEST) -> temporary FSK window opening at 22:00 Berlin (20:00 UTC)
+      vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
+      const daytimeFacts = await zdfSource.enrich(
+        makeZdfItem({ url_website: fskWebsite, url_video_hd: fskMp4 }),
+        { budget: new HttpRequestBudget(8, 5_000) }
+      );
+      expect(daytimeFacts?.status).toBe("unavailable");
+      expect(daytimeFacts?.sourceAvailability?.state).toBe("declared_rights");
+      const expected22Berlin = Date.parse("2026-06-15T20:00:00Z") / 1000;
+      if (daytimeFacts?.sourceAvailability?.state === "declared_rights") {
+        expect(daytimeFacts.sourceAvailability.beginsAt).toBe(expected22Berlin);
+      }
+      const extra = JSON.parse(daytimeFacts?.extraJson ?? "{}") as {
+        unavailableReason?: string;
+        fskWindowOpensAt?: number;
+      };
+      expect(extra.unavailableReason).toBe("fsk_time_window");
+      expect(extra.fskWindowOpensAt).toBe(expected22Berlin);
+
+      // enrichRenditions forwards the same FSK metadata via onUnavailableFacts when returning []
+      let capturedUnavailable: unknown = null;
+      const expanded = await zdfSource.enrichRenditions!(
+        makeZdfItem({ url_website: fskWebsite, url_video_hd: fskMp4 }),
+        {
+          budget: new HttpRequestBudget(8, 5_000),
+          onUnavailableFacts: (facts) => {
+            capturedUnavailable = facts;
+          },
+        }
+      );
+      expect(expanded).toEqual([]);
+      expect(capturedUnavailable).toMatchObject({
+        status: "unavailable",
+        extraJson: daytimeFacts?.extraJson,
+      });
+
+      // 2. Nighttime 23:00 Berlin (21:00 UTC in CEST) -> watershed already open, so NOT fsk_time_window
+      vi.setSystemTime(new Date("2026-06-15T21:00:00Z"));
+      const nightFacts = await zdfSource.enrich(
+        makeZdfItem({ url_website: fskWebsite, url_video_hd: fskMp4 }),
+        { budget: new HttpRequestBudget(8, 5_000) }
+      );
+      expect(nightFacts?.status).toBe("unavailable");
+      expect(nightFacts?.extraJson).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -9,10 +9,29 @@ import {
 } from "@/lib/content-dates";
 import { hasSharedTopicSeriesEvidence, isSharedSeriesTopic } from "@/lib/ruleset-identity";
 import { stableUrlIdentity } from "@/lib/language-editions";
+import { isGermanLanguageCode } from "@/lib/language-policy";
+import { lookupLanguage, normalizeLanguageIso639_2 } from "@/lib/languages";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { mediaSourceIdentity } from "../enrichment-store";
 import type { ApiResultItem, TvdbData } from "@/types";
-import { arteVideoId, parseArteVersion } from "./hls";
+import type { SourceAudioTrack } from "../types";
+import { arteVideoId, isArteProgressiveUrl, parseArteVersion } from "./hls";
+
+const ARTE_CONFIG_LANGUAGES = new Set(["de", "fr", "en", "es", "it", "pl"]);
+
+/** Derive ARTE Player v2 config locale from an `arte.tv/<lang>/videos/...` URL (defaults to `"de"`). */
+export function arteConfigLanguage(websiteUrl?: string): string {
+  if (!websiteUrl) return "de";
+  try {
+    const url = new URL(websiteUrl);
+    if (url.hostname !== "arte.tv" && !url.hostname.endsWith(".arte.tv")) return "de";
+    const match = /^\/([a-z]{2})\/videos\//i.exec(url.pathname);
+    const lang = match?.[1]?.toLowerCase();
+    return lang && ARTE_CONFIG_LANGUAGES.has(lang) ? lang : "de";
+  } catch {
+    return "de";
+  }
+}
 
 export const artePlayerSchema = z.object({
   data: z.object({
@@ -61,21 +80,74 @@ function extractCoordinates(title: string): string | null {
   return null;
 }
 
+export interface ArteRightsAvailability {
+  availableUntil: Date | null;
+  sourceAvailability?: SourceAvailability;
+  geoblocked: boolean;
+  expired: boolean;
+  secondaryMp4Track: SourceAudioTrack | null;
+}
+
+/** Pick the smallest verified non-German progressive OV MP4 stream for dual-audio MKV muxing. */
+function pickSmallestArteOvMp4(
+  streams: ReadonlyArray<{
+    url: string;
+    width?: unknown;
+    height?: unknown;
+    versions: ReadonlyArray<{ eStat: { ml5: string } }>;
+  }>,
+  primaryUrls: readonly string[]
+): SourceAudioTrack | null {
+  const primaryIds = new Set(primaryUrls.map((u) => stableUrlIdentity(u)));
+  const candidates: Array<{ url: string; lang2: string; area: number; label: string }> = [];
+
+  for (const stream of streams) {
+    if (!isArteProgressiveUrl(stream.url)) continue;
+    if (primaryIds.has(stableUrlIdentity(stream.url))) continue;
+    const version = parseArteVersion(stream.versions[0]?.eStat.ml5 ?? "");
+    if (!version?.audioLanguage || !version.originalVersion || version.audioDescription) continue;
+    if (isGermanLanguageCode(version.audioLanguage)) continue;
+    const lang2 = normalizeLanguageIso639_2(version.audioLanguage);
+    if (!lang2 || lang2 === "deu" || lang2 === "mul" || lang2 === "und") continue;
+    const w = typeof stream.width === "number" && stream.width > 0 ? stream.width : 1920;
+    const h = typeof stream.height === "number" && stream.height > 0 ? stream.height : 1080;
+    const entry = lookupLanguage(version.audioLanguage);
+    candidates.push({
+      url: stream.url,
+      lang2,
+      area: w * h,
+      label: entry ? `Originalton (${entry.germanName})` : `Originalton (${lang2.toUpperCase()})`,
+    });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.area - b.area || a.url.localeCompare(b.url));
+  const smallest = candidates[0];
+  return {
+    language: smallest.lang2,
+    kind: "original",
+    url: smallest.url,
+    label: smallest.label,
+  };
+}
+
 /**
- * Best-effort ARTE Player v2 rights lookup for HLS items carrying an arte.tv programme ID.
+ * Best-effort ARTE Player v2 rights, geoblock, and optional progressive OV lookup.
  * Strictly error-isolated: HTTP errors, schema mismatches, or exhausted budgets return `null`
- * so already-verified HLS stream facts are never discarded.
+ * so already-verified stream facts are never discarded.
  */
 export async function fetchArteRightsAvailability(
   id: string,
   urls: readonly string[],
   budget: RequestBudgetLike,
-  signal?: AbortSignal
-): Promise<{ availableUntil: Date | null; sourceAvailability: SourceAvailability } | null> {
+  signal?: AbortSignal,
+  configLang = "de"
+): Promise<ArteRightsAvailability | null> {
   if (signal?.aborted || Date.now() >= budget.deadlineAt) return null;
+  const safeLang = ARTE_CONFIG_LANGUAGES.has(configLang) ? configLang : "de";
   try {
     const response = await fetchWithRetry(
-      `https://api.arte.tv/api/player/v2/config/de/${id}`,
+      `https://api.arte.tv/api/player/v2/config/${safeLang}/${id}`,
       { headers: { Accept: "application/json" }, ...(signal ? { signal } : {}) },
       { requestBudget: budget, maxRetries: 0 }
     );
@@ -89,26 +161,36 @@ export async function fetchArteRightsAvailability(
     if (!parsed.success) return null;
     const attrs = parsed.data.data.attributes;
     if (attrs.metadata.providerId !== id) return null;
+    const geoblocked = Boolean(attrs.restriction?.geoblocking?.restrictedArea);
     const beginsAt = sourceInstant(attrs.rights?.begin);
     const endsAt = sourceInstant(attrs.rights?.end);
-    if (
+    const invalidRights =
       (attrs.rights?.begin !== undefined && beginsAt === null) ||
       (attrs.rights?.end !== undefined && endsAt === null) ||
-      (beginsAt !== null && endsAt !== null && beginsAt > endsAt)
-    ) {
-      return null;
-    }
-    if (beginsAt === null && endsAt === null) return null;
+      (beginsAt !== null && endsAt !== null && beginsAt > endsAt);
+    const hasRights = !invalidRights && (beginsAt !== null || endsAt !== null);
+    const nowSec = Date.now() / 1000;
+    const expired = hasRights && endsAt !== null && endsAt <= nowSec;
+    const secondaryMp4Track = pickSmallestArteOvMp4(attrs.streams, urls);
+
+    if (!geoblocked && !hasRights && !secondaryMp4Track) return null;
     return {
-      availableUntil: endsAt !== null ? new Date(endsAt * 1000) : null,
-      sourceAvailability: {
-        state: "declared_rights",
-        provenance: "arte_player",
-        checkedAt: Date.now() / 1000,
-        beginsAt,
-        endsAt,
-        urls: [...urls],
-      },
+      availableUntil: hasRights && endsAt !== null ? new Date(endsAt * 1000) : null,
+      ...(hasRights
+        ? {
+            sourceAvailability: {
+              state: "declared_rights" as const,
+              provenance: "arte_player" as const,
+              checkedAt: nowSec,
+              beginsAt,
+              endsAt,
+              urls: [...urls],
+            },
+          }
+        : {}),
+      geoblocked,
+      expired,
+      secondaryMp4Track,
     };
   } catch {
     return null;

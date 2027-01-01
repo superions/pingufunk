@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { Readable } from "node:stream";
+import { berlinWallTimeToEpoch } from "@/lib/content-dates";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { logger } from "@/lib/logger";
 import { catalogueEntryId, type CatalogueEntry } from "./types";
@@ -72,18 +73,24 @@ export function parseFilmlisteDuration(raw: string): number {
   return Number.isSafeInteger(seconds) && seconds > 0 && seconds <= MAX_PG_INT32 ? seconds : 0;
 }
 
-/** Parse Filmliste header timestamp like `05.12.2026, 12:00` (UTC/local) to epoch seconds. */
+/** Parse Filmliste header timestamp like `05.12.2026, 12:00` (Europe/Berlin) to epoch seconds. */
 export function parseFilmlisteHeaderDate(raw: string): number | null {
   const match = /^(\d{2})\.(\d{2})\.(\d{4}),\s*(\d{2}):(\d{2})$/.exec(raw.trim());
   if (!match) return null;
   const [, day, month, year, hour, minute] = match;
-  const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
-  if (!Number.isFinite(ms)) return null;
-  const epoch = normalizeEpochInt32(Math.floor(ms / 1000));
+  const epochSec = berlinWallTimeToEpoch(
+    Number(year),
+    Number(month),
+    Number(day),
+    Number(hour),
+    Number(minute)
+  );
+  if (epochSec === null) return null;
+  const epoch = normalizeEpochInt32(epochSec);
   return epoch > 0 ? epoch : null;
 }
 
-/** Parse German date + time fields (`DD.MM.YYYY` + `HH:MM:SS`) to INT4-safe epoch seconds. */
+/** Parse German date + time fields (`DD.MM.YYYY` + `HH:MM:SS` in Europe/Berlin) to INT4-safe epoch seconds. */
 function parseBroadcastDate(datumL: string, dateStr: string, timeStr: string): number {
   if (/^\d{8,12}$/.test(datumL.trim())) {
     const parsed = normalizeEpochInt32(Number(datumL.trim()));
@@ -96,8 +103,15 @@ function parseBroadcastDate(datumL: string, dateStr: string, timeStr: string): n
   const hour = timeMatch ? Number(timeMatch[1]) : 0;
   const minute = timeMatch ? Number(timeMatch[2]) : 0;
   const second = timeMatch && timeMatch[3] ? Number(timeMatch[3]) : 0;
-  const ms = Date.UTC(Number(year), Number(month) - 1, Number(day), hour, minute, second);
-  return Number.isFinite(ms) ? normalizeEpochInt32(Math.floor(ms / 1000)) : 0;
+  const epochSec = berlinWallTimeToEpoch(
+    Number(year),
+    Number(month),
+    Number(day),
+    hour,
+    minute,
+    second
+  );
+  return epochSec !== null ? normalizeEpochInt32(epochSec) : 0;
 }
 
 function parseFilmlisteRow(

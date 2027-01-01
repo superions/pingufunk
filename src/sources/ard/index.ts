@@ -62,7 +62,7 @@ async function tryInspectDeclaredHls(
 
 /**
  * Bounded MP4 header fallback exclusively for matched progressive MP4s whose Page-Gateway
- * entry lacks audio declarations (`undeclared_mp4`) on an allowlisted `isProbeableMp4` host.
+ * entry lacks audio declarations (`undeclared_mp4`) on a valid public HTTPS `isProbeableMp4` host.
  * Conflicting, mixed-language, or sign-language entries never fall back to header probing.
  */
 async function tryProbeUndeclaredMp4(

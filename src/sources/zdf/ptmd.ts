@@ -69,7 +69,15 @@ const ptmdPayloadSchema = z.object({
       geoLocation: z.union([z.string(), z.object({ value: z.string().nullish() })]).nullish(),
       blockedByFsk: z.boolean().nullish(),
       fsk: z
-        .union([z.string(), z.boolean(), z.object({ blocked: z.boolean().nullish() })])
+        .union([
+          z.string(),
+          z.boolean(),
+          z.object({
+            blocked: z.boolean().nullish(),
+            minimumAge: z.number().int().min(0).max(21).nullish(),
+            fsk: z.string().max(32).nullish(),
+          }),
+        ])
         .nullish(),
       drm: z.boolean().nullish(),
       originalLanguage: z.string().max(64).nullish(),
@@ -237,6 +245,18 @@ export function parseZdfPtmdPayload(
     statusCode === "blockedbyfsk" ||
     attrs?.blockedByFsk === true ||
     (typeof attrs?.fsk === "object" && attrs.fsk !== null && attrs.fsk.blocked === true);
+  let fskMinimumAge: number | null = null;
+  if (typeof attrs?.fsk === "string") {
+    const ageMatch = /(\d{1,2})/.exec(attrs.fsk);
+    if (ageMatch) fskMinimumAge = Number(ageMatch[1]);
+  } else if (typeof attrs?.fsk === "object" && attrs.fsk !== null) {
+    if (typeof attrs.fsk.minimumAge === "number") {
+      fskMinimumAge = attrs.fsk.minimumAge;
+    } else if (typeof attrs.fsk.fsk === "string") {
+      const ageMatch = /(\d{1,2})/.exec(attrs.fsk.fsk);
+      if (ageMatch) fskMinimumAge = Number(ageMatch[1]);
+    }
+  }
   const drmProtected = attrs?.drm === true;
   const expired =
     statusCode === "expired" || statusCode === "notfound" || (endsSec !== null && endsSec < nowSec);
@@ -363,6 +383,7 @@ export function parseZdfPtmdPayload(
     availableUntil: endsSec !== null ? new Date(endsSec * 1000) : null,
     geoblocked,
     fskBlocked,
+    ...(fskMinimumAge !== null ? { fskMinimumAge } : {}),
     drmProtected,
     expired,
     ptmdUrl: null,

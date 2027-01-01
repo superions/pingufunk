@@ -24,6 +24,7 @@ import {
 import {
   DEFAULT_HTTP_ENRICHMENT_PROFILE,
   type SourceEnrichmentContext,
+  type SourceFacts,
   type SourceModule,
 } from "./types";
 
@@ -164,14 +165,37 @@ async function withFirewallTimeout<T>(
   }
 }
 
+function unavailableTtlSeconds(facts?: SourceFacts): number {
+  if (facts?.extraJson) {
+    try {
+      const parsed = JSON.parse(facts.extraJson) as {
+        unavailableReason?: unknown;
+        fskWindowOpensAt?: unknown;
+      };
+      if (
+        parsed.unavailableReason === "fsk_time_window" &&
+        typeof parsed.fskWindowOpensAt === "number" &&
+        Number.isFinite(parsed.fskWindowOpensAt)
+      ) {
+        const remaining = Math.floor(parsed.fskWindowOpensAt - Date.now() / 1000);
+        if (remaining > 0) return Math.min(900, Math.max(60, remaining));
+      }
+    } catch {
+      /* Ignore malformed extraJson and keep default unavailable TTL. */
+    }
+  }
+  return 900;
+}
+
 async function persistExpandedRenditions(
   moduleId: SourceModule["id"],
   url: string,
   expanded: ApiResultItem[],
-  originalItem?: ApiResultItem
+  originalItem?: ApiResultItem,
+  unavailableFacts?: SourceFacts
 ): Promise<ApiResultItem[]> {
   if (expanded.length === 0) {
-    const unavailable = {
+    const unavailable: SourceFacts = unavailableFacts ?? {
       sourceModule: moduleId,
       audioLanguage: null,
       originalVersion: false,
@@ -180,13 +204,14 @@ async function persistExpandedRenditions(
       clearSpeech: false,
       status: "unavailable" as const,
     };
+    const ttl = unavailableTtlSeconds(unavailableFacts);
     const slots = [
       originalItem?.url_video_hd,
       originalItem?.url_video,
       originalItem?.url_video_low,
     ].filter((u): u is string => Boolean(u));
     for (const targetUrl of new Set(slots.length > 0 ? slots : [url])) {
-      await saveStoredEnrichment(targetUrl, unavailable, 900);
+      await saveStoredEnrichment(targetUrl, unavailable, ttl);
     }
     return [];
   }
@@ -203,12 +228,24 @@ async function runModuleEnrichment(
   ctx: SourceEnrichmentContext
 ): Promise<ApiResultItem[]> {
   if (mod.enrichRenditions) {
-    const expanded = await mod.enrichRenditions(item, ctx);
-    if (expanded !== null) return persistExpandedRenditions(mod.id, url, expanded, item);
+    let unavailableFacts: SourceFacts | undefined;
+    const expanded = await mod.enrichRenditions(item, {
+      ...ctx,
+      onUnavailableFacts: (facts) => {
+        unavailableFacts = facts;
+      },
+    });
+    if (expanded !== null) {
+      return persistExpandedRenditions(mod.id, url, expanded, item, unavailableFacts);
+    }
   } else {
     const facts = await mod.enrich(item, ctx);
     if (facts) {
-      await saveStoredEnrichment(url, facts);
+      await saveStoredEnrichment(
+        url,
+        facts,
+        facts.status === "unavailable" ? unavailableTtlSeconds(facts) : undefined
+      );
       if (facts.resolvedUrl && urlIdentityHash(facts.resolvedUrl) !== urlIdentityHash(url)) {
         await saveStoredEnrichment(facts.resolvedUrl, { ...facts, resolvedUrl: undefined });
       }

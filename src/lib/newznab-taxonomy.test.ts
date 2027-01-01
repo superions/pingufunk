@@ -218,7 +218,7 @@ describe("A5.5 ISO-639 / Arr / Newznab / FFmpeg language registry", () => {
       )
     ).toBe("Show.S01E01.GERMAN.AD.1080p.WEB.h264-MEDiATHEK");
 
-    // ORF/SRF HLS items must NOT emit DL until resolveStream supports secondaryAudio
+    // SRF/ORF HLS items WITH verified secondary audio emit GERMAN.DL now that resolveStream supports secondaryAudio
     const srfHlsItem = makeItem({
       channel: "SRF",
       url_video: "https://srf-vod.akamaized.net/master.m3u8",
@@ -233,6 +233,18 @@ describe("A5.5 ISO-639 / Arr / Newznab / FFmpeg language registry", () => {
         dualAudioEnabled: true,
         renditionUrl: "https://srf-vod.akamaized.net/master.m3u8",
       })
+    ).toBe("Show.S01E01.GERMAN.DL.1080p.WEB.h264-MEDiATHEK");
+
+    // YouTube items must NEVER emit DL even with sourceAudioTracks present
+    expect(
+      applyLanguageEdition(
+        "Show.S01E01.1080p.WEB.h264-MEDiATHEK",
+        { ...srfHlsItem, sourceProviderId: "youtube" },
+        {
+          dualAudioEnabled: true,
+          renditionUrl: "https://srf-vod.akamaized.net/master.m3u8",
+        }
+      )
     ).toBe("Show.S01E01.GERMAN.1080p.WEB.h264-MEDiATHEK");
 
     // MP4 rendition on an item whose secondary track is HLS (.m3u8) or mul must NOT emit DL

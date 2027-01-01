@@ -22,7 +22,12 @@ const DIFF_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 const SCHEDULER_CHECK_INTERVAL_MS = 10 * 60 * 1000;
 const MAX_REDIRECTS = 3;
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024; // 256 MiB compressed safety limit
+/** Upper bound for establishing the HTTP connection & mirror headers (independent of DB ingest). */
 const FETCH_TIMEOUT_MS = 3 * 60 * 1000;
+/** Per-chunk stream idle timeout while downloading compressed bytes from the mirror. */
+const STREAM_IDLE_TIMEOUT_MS = 90 * 1000;
+/** Upper bound for full xz decompression + local SQLite/PostgreSQL ingestion on slower hosts. */
+const INGEST_TIMEOUT_MS = 15 * 60 * 1000;
 
 export interface CatalogueSyncRunResult {
   mode: "full" | "diff" | "not_modified" | "skipped";
@@ -34,6 +39,8 @@ export interface CatalogueSyncRunResult {
 
 export interface CatalogueSyncOptions {
   mode?: "auto" | "full" | "diff";
+  /** Bypass Conditional-GET (`If-None-Match` / `If-Modified-Since`) for the selected sync mode. */
+  force?: boolean;
   store?: CatalogueStore;
   fullUrl?: string;
   diffUrl?: string;
@@ -160,17 +167,49 @@ export async function fetchWithSafeRedirects(
 
 async function* boundedResponseStream(
   response: Response,
-  maxBytes: number
+  maxBytes: number,
+  idleTimeoutMs = STREAM_IDLE_TIMEOUT_MS,
+  signal?: AbortSignal
 ): AsyncGenerator<Uint8Array> {
   if (!response.body) {
     throw new Error("Empty Filmliste response body");
   }
   const reader = response.body.getReader();
   let total = 0;
+  let finished = false;
   try {
     while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      if (signal?.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Filmliste download aborted");
+      }
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const chunkResult = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => {
+          idleTimer = setTimeout(() => {
+            void reader.cancel().catch(() => {});
+            reject(new Error("Filmliste download stalled"));
+          }, idleTimeoutMs);
+          idleTimer.unref();
+          if (signal) {
+            onAbort = () => {
+              void reader.cancel().catch(() => {});
+              reject(new Error("Filmliste download aborted"));
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
+        }),
+      ]).finally(() => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (signal && onAbort) signal.removeEventListener("abort", onAbort);
+      });
+      const { done, value } = chunkResult;
+      if (done) {
+        finished = true;
+        break;
+      }
       if (!value) continue;
       total += value.byteLength;
       if (total > maxBytes) {
@@ -180,6 +219,9 @@ async function* boundedResponseStream(
       yield value;
     }
   } finally {
+    if (!finished) {
+      await reader.cancel().catch(() => {});
+    }
     reader.releaseLock();
   }
 }
@@ -232,23 +274,40 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
   const prevEtag = effectiveMode === "full" ? status.fullEtag : status.diffEtag;
   const prevLastModified =
     effectiveMode === "full" ? status.fullLastModified : status.diffLastModified;
-  if (effectiveMode === "diff" || options.mode !== "full") {
+  // Honor Conditional-GET on BOTH diff and scheduled full syncs when the catalogue is populated;
+  // only an explicit `force: true` manual rebuild bypasses ETag / Last-Modified checks.
+  if (!options.force && status.itemCount > 0) {
     if (prevEtag) headers["If-None-Match"] = prevEtag;
     if (prevLastModified) headers["If-Modified-Since"] = prevLastModified;
   }
 
-  const controller = new AbortController();
-  const onParentAbort = () => controller.abort();
+  const fetchController = new AbortController();
+  const ingestController = new AbortController();
+  const onParentAbort = () => {
+    fetchController.abort();
+    ingestController.abort();
+  };
+  if (options.signal?.aborted) onParentAbort();
   options.signal?.addEventListener("abort", onParentAbort, { once: true });
-  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  timeout.unref();
+
+  // Fetch timeout applies ONLY until HTTP response headers arrive; local decompression + DB
+  // ingestion gets its own longer timeout plus a per-chunk download idle watchdog.
+  const fetchTimeout = setTimeout(() => fetchController.abort(), FETCH_TIMEOUT_MS);
+  fetchTimeout.unref();
+  const ingestTimeout = setTimeout(() => ingestController.abort(), INGEST_TIMEOUT_MS);
+  ingestTimeout.unref();
 
   try {
-    const response = await fetchWithSafeRedirects(targetUrl, headers, {
-      fetchImpl: options.fetchImpl,
-      lookupHost: options.lookupHost,
-      signal: controller.signal,
-    });
+    let response: Response;
+    try {
+      response = await fetchWithSafeRedirects(targetUrl, headers, {
+        fetchImpl: options.fetchImpl,
+        lookupHost: options.lookupHost,
+        signal: fetchController.signal,
+      });
+    } finally {
+      clearTimeout(fetchTimeout);
+    }
 
     if (response.status === 304) {
       void response.body?.cancel().catch(() => {});
@@ -289,11 +348,19 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
       error: null,
     };
 
-    const compressed = Readable.from(boundedResponseStream(response, MAX_DOWNLOAD_BYTES));
+    const compressed = Readable.from(
+      boundedResponseStream(
+        response,
+        MAX_DOWNLOAD_BYTES,
+        STREAM_IDLE_TIMEOUT_MS,
+        ingestController.signal
+      )
+    );
     const entryStream = parseFilmlisteXzStream(compressed, {
       minDurationSeconds,
       stats,
-      signal: controller.signal,
+      signal: ingestController.signal,
+      timeoutMs: INGEST_TIMEOUT_MS,
     });
 
     let result: CatalogueSyncRunResult;
@@ -400,7 +467,8 @@ async function runSyncInternal(options: CatalogueSyncOptions): Promise<Catalogue
     });
     throw error;
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(fetchTimeout);
+    clearTimeout(ingestTimeout);
     options.signal?.removeEventListener("abort", onParentAbort);
   }
 }

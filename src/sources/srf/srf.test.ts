@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
+import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import type { ApiResultItem } from "@/types";
 import { fetchPublicSrfComposition, getMediaComposition, isAllowedPublicSrfUrl } from "./client";
 import { isSrfEnabled, searchSrfItems, srfSource, srfUrnFromWebsite } from "./index";
@@ -53,9 +54,11 @@ beforeEach(() => {
   settingsState["provider.srf.enabled"] = "true";
   settingsState["api.srgssr.consumerKey"] = null;
   settingsState["api.srgssr.consumerSecret"] = null;
+  setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
 });
 
 afterEach(() => {
+  setHostLookupImplementationForTests(null);
   vi.unstubAllGlobals();
 });
 
@@ -146,11 +149,32 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
     const extra = JSON.parse(facts?.extraJson ?? "{}") as { bandwidthBps?: number };
     expect(extra.bandwidthBps).toBe(5_800_000);
 
-    // Stream resolution also works without OAuth credentials
+    // Stream resolution inspects HLS master without OAuth and exposes variant + subtitles
     const resolved = await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
       budget: new HttpRequestBudget(4, 5_000),
     });
-    expect(resolved).toEqual({ videoUrl: HLS_MASTER_URL });
+    expect(resolved).toEqual({
+      videoUrl: "https://cdn-srf.example.invalid/srf/video-1080.m3u8",
+      width: 1920,
+      height: 1080,
+      originalVersion: false,
+      clearSpeech: false,
+      subtitleTracks: [
+        {
+          url: "https://cdn-srf.example.invalid/srf/sub-de.m3u8",
+          language: "deu",
+          format: "hls",
+          hearingImpaired: true,
+          label: "Deutsch (HoH)",
+        },
+        {
+          url: "https://cdn-srf.example.invalid/srf/sub-fr.m3u8",
+          language: "fra",
+          format: "hls",
+          label: "Français",
+        },
+      ],
+    });
 
     // Status clearly reports public enrichment active + OAuth live search unconfigured
     const status = await srfSource.getStatus!();
@@ -379,5 +403,150 @@ describe("SRF public il.srgssr.ch enrichment and stream resolution (F1.2)", () =
     await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
     liveController.abort();
     expect(await pending).toBeNull();
+  });
+
+  it("marks DRM-only chapters as unavailable, resolves separate primary+secondary HLS audio, and supports RTS/RSI/RTR", async () => {
+    // 1. DRM-only chapter must fail closed as unavailable (never status: "ok")
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({
+          chapterUrn: VALID_URN,
+          chapterList: [
+            {
+              urn: VALID_URN,
+              validTo: "2099-05-01T00:00:00Z",
+              resourceList: [
+                {
+                  url: HLS_MASTER_URL,
+                  quality: "HD",
+                  protocol: "HLS",
+                  drmList: [{ type: "FAIRPLAY" }],
+                },
+              ],
+            },
+          ],
+        })
+      )
+    );
+    const drmFacts = await srfSource.enrich(makeSrfItem(), {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(drmFacts?.status).toBe("unavailable");
+    expect(
+      await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).toBeNull();
+
+    // 2. Bilingual HLS master resolves both German primary audio and English secondaryAudio
+    const dualMaster = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Deutsch",LANGUAGE="de",DEFAULT=YES,CHANNELS="6",URI="https://cdn-srf.example.invalid/srf/audio-de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Originalton (Englisch)",LANGUAGE="en",DEFAULT=NO,CHANNELS="2",URI="https://cdn-srf.example.invalid/srf/audio-en.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="aud"
+https://cdn-srf.example.invalid/srf/video-1080.m3u8
+`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const url = String(input);
+        if (url.includes("il.srgssr.ch")) {
+          return Response.json({
+            chapterUrn: VALID_URN,
+            chapterList: [
+              {
+                urn: VALID_URN,
+                validTo: "2099-05-01T00:00:00Z",
+                resourceList: [{ url: HLS_MASTER_URL, quality: "HD", protocol: "HLS" }],
+              },
+            ],
+          });
+        }
+        return new Response(dualMaster, { status: 200 });
+      })
+    );
+    const dualResolved = await srfSource.resolveStream!(`srgssr:${VALID_URN}`, {
+      budget: new HttpRequestBudget(4, 5_000),
+    });
+    expect(dualResolved).toMatchObject({
+      videoUrl: "https://cdn-srf.example.invalid/srf/video-1080.m3u8",
+      audioUrl: "https://cdn-srf.example.invalid/srf/audio-de.m3u8",
+      language: "de",
+      secondaryAudio: {
+        url: "https://cdn-srf.example.invalid/srf/audio-en.m3u8",
+        language: "eng",
+        title: "Originalton (Englisch)",
+      },
+    });
+
+    // 2b. Direct Filmliste SRF `.m3u8` URL (non-URN) ALSO resolves secondaryAudio so `.GERMAN.DL.` is truthful (P1.2)
+    const directFilmlisteResolved = await srfSource.resolveStream!(
+      "https://srf-vod.example.invalid/srf/master.m3u8",
+      { budget: new HttpRequestBudget(4, 5_000) }
+    );
+    expect(directFilmlisteResolved).toMatchObject({
+      videoUrl: "https://cdn-srf.example.invalid/srf/video-1080.m3u8",
+      audioUrl: "https://cdn-srf.example.invalid/srf/audio-de.m3u8",
+      language: "de",
+      secondaryAudio: {
+        url: "https://cdn-srf.example.invalid/srf/audio-en.m3u8",
+        language: "eng",
+      },
+    });
+
+    // 2c. DNS rebinding to link-local IP on direct SRF HLS fails closed before fetch (P1.4)
+    const rebindFetch = vi.fn<typeof globalThis.fetch>(() => {
+      throw new Error("fetch must not run after DNS rebinding");
+    });
+    vi.stubGlobal("fetch", rebindFetch);
+    setHostLookupImplementationForTests(async () => [{ address: "169.254.169.254", family: 4 }]);
+    await expect(
+      srfSource.resolveStream!("https://srf-vod.example.invalid/srf/master.m3u8", {
+        budget: new HttpRequestBudget(4, 5_000),
+      })
+    ).rejects.toThrow(/Blocked private or loopback target/);
+    expect(rebindFetch).not.toHaveBeenCalled();
+    setHostLookupImplementationForTests(async () => [{ address: "93.184.216.34", family: 4 }]);
+
+    // 3. RTS, RSI, RTR public URN parsing, matching, and default BU languages (fr/it/rm) + originalVersion: true
+    expect(srfUrnFromWebsite("https://www.rts.ch/play/tv/redirect/detail/abc-1234")).toBe(
+      "urn:rts:video:abc-1234"
+    );
+    expect(srfUrnFromWebsite("https://www.rsi.ch/play/tv/video?urn=urn:rsi:video:def-5678")).toBe(
+      "urn:rsi:video:def-5678"
+    );
+    expect(srfUrnFromWebsite("https://www.rtr.ch/play/tv/redirect/detail/ghi-9012")).toBe(
+      "urn:rtr:video:ghi-9012"
+    );
+    const rtsItem = makeSrfItem({
+      channel: "RTS",
+      url_website: "https://www.rts.ch/play/tv/redirect/detail/abc-1234",
+      url_video_hd: "",
+    });
+    expect(srfSource.matches(rtsItem)).toBe(true);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () =>
+        Response.json({
+          chapterUrn: "urn:rts:video:abc-1234",
+          chapterList: [
+            {
+              urn: "urn:rts:video:abc-1234",
+              validTo: "2099-05-01T00:00:00Z",
+              resourceList: [],
+            },
+          ],
+        })
+      )
+    );
+    const rtsFacts = await srfSource.enrich(rtsItem, {
+      budget: new HttpRequestBudget(6, 5_000),
+    });
+    expect(rtsFacts).toMatchObject({
+      sourceModule: "srf",
+      audioLanguage: "fr",
+      originalVersion: true,
+      status: "ok",
+    });
   });
 });

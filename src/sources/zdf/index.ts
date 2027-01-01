@@ -1,3 +1,8 @@
+import {
+  isBerlinFskDaytimeWindow,
+  nextBerlinHourEpoch,
+  type SourceAvailability,
+} from "@/lib/content-dates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { describeError, logger } from "@/lib/logger";
@@ -97,6 +102,58 @@ function mergeZdfAudioTracks(
  * Stage 2: Shared RFC-8216 HLS master playlist inspection.
  * Stage 3: Graceful degradation to bounded MP4 header probing + Filmliste subtitle URL.
  */
+function buildZdfUnavailableFacts(doc: ZdfDocumentData, urls: readonly string[]): SourceFacts {
+  const isTemporaryFskWindow =
+    doc.fskBlocked &&
+    !doc.geoblocked &&
+    !doc.drmProtected &&
+    !doc.expired &&
+    isBerlinFskDaytimeWindow(doc.fskMinimumAge ?? null);
+  if (isTemporaryFskWindow) {
+    const fskWindowOpensAt = nextBerlinHourEpoch(doc.fskMinimumAge === 12 ? 20 : 22);
+    const endsAt = doc.availableUntil ? Math.floor(doc.availableUntil.getTime() / 1000) : null;
+    const fskAvailability: SourceAvailability =
+      urls.length > 0 && (endsAt === null || fskWindowOpensAt <= endsAt)
+        ? {
+            state: "declared_rights",
+            provenance: "zdf_player",
+            checkedAt: Date.now() / 1000,
+            beginsAt: fskWindowOpensAt,
+            endsAt,
+            urls: [...new Set(urls)],
+          }
+        : doc.availability;
+    recordDecision("availability", "rights_not_yet", "unavailable");
+    return {
+      sourceModule: "zdf",
+      audioLanguage: null,
+      originalVersion: false,
+      audioDescription: false,
+      signLanguage: false,
+      clearSpeech: false,
+      availableUntil: doc.availableUntil,
+      sourceAvailability: fskAvailability,
+      extraJson: JSON.stringify({
+        unavailableReason: "fsk_time_window",
+        fskWindowOpensAt,
+      }),
+      status: "unavailable",
+    };
+  }
+  recordDecision("availability", "rights_expired", "unavailable");
+  return {
+    sourceModule: "zdf",
+    audioLanguage: null,
+    originalVersion: false,
+    audioDescription: false,
+    signLanguage: false,
+    clearSpeech: false,
+    availableUntil: doc.availableUntil,
+    sourceAvailability: doc.availability,
+    status: "unavailable",
+  };
+}
+
 export const zdfSource: SourceModule = {
   id: "zdf",
   displayName: "ZDF",
@@ -136,18 +193,7 @@ export const zdfSource: SourceModule = {
     }
 
     if (doc && (doc.geoblocked || doc.fskBlocked || doc.drmProtected || doc.expired)) {
-      recordDecision("availability", "rights_expired", "unavailable");
-      return {
-        sourceModule: "zdf",
-        audioLanguage: null,
-        originalVersion: false,
-        audioDescription: false,
-        signLanguage: false,
-        clearSpeech: false,
-        availableUntil: doc.availableUntil,
-        sourceAvailability: doc.availability,
-        status: "unavailable",
-      };
+      return buildZdfUnavailableFacts(doc, urls);
     }
 
     const subtitleTracks = mergeSubtitleTracks(
@@ -243,7 +289,11 @@ export const zdfSource: SourceModule = {
     if (!normalizedWebsite) {
       const facts = await zdfSource.enrich(item, ctx);
       if (!facts) return null;
-      return facts.status === "unavailable" ? [] : [applyFactsToItem(item, facts)];
+      if (facts.status === "unavailable") {
+        ctx.onUnavailableFacts?.(facts);
+        return [];
+      }
+      return [applyFactsToItem(item, facts)];
     }
 
     const budget =
@@ -259,7 +309,11 @@ export const zdfSource: SourceModule = {
     }
 
     if (doc && (doc.geoblocked || doc.fskBlocked || doc.drmProtected || doc.expired)) {
-      recordDecision("availability", "rights_expired", "unavailable");
+      const unavailable = buildZdfUnavailableFacts(
+        doc,
+        activeSlots.map((slot) => item[slot])
+      );
+      ctx.onUnavailableFacts?.(unavailable);
       return [];
     }
 

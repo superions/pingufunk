@@ -6,18 +6,14 @@ import { recordDecision } from "@/lib/decision-diagnostics-runtime";
 import { LRUCache } from "lru-cache";
 
 const MAX_BYTES = 1024 * 1024;
-const hosts = new Set([
-  "rodlzdf-a.akamaihd.net",
-  "nrodlzdf-a.akamaihd.net",
-  "ctv-videos.daserste.de",
-]);
 
-function isArteProgressiveMp4Path(url: URL): boolean {
-  return !url.hash && /\/\d{6}-\d{3}-[A-Z]_/.test(url.pathname);
-}
-
-/** Only known public progressive CDNs; no arbitrary URL, private host, redirect or credentials. */
+/**
+ * Eligible public progressive MP4 URLs across all broadcasters (ARD/regional, ZDF/3sat, ARTE,
+ * ORF, KiKA, Phoenix, generic). Enforces HTTPS-only, no port/credentials/fragment, no private
+ * or loopback hostnames; runtime fetches additionally enforce DNS SSRF & redirect:"error".
+ */
 export function isProbeableMp4(raw: string): boolean {
+  if (!raw || /\s/.test(raw)) return false;
   try {
     const url = new URL(raw);
     return (
@@ -25,8 +21,8 @@ export function isProbeableMp4(raw: string): boolean {
       !url.port &&
       !url.username &&
       !url.password &&
+      !url.hash &&
       !isPrivateOrLoopbackHostname(url.hostname) &&
-      (hosts.has(url.hostname) || isArteProgressiveMp4Path(url)) &&
       /\.mp4$/i.test(url.pathname)
     );
   } catch {
@@ -110,7 +106,8 @@ export async function probeMp4MediaFacts(
   includeDimensions = true,
   contextOrAsset?: Mp4ProofContext | ((fingerprint: string) => void),
   signal?: AbortSignal,
-  searchContext?: Mp4ProofContext
+  searchContext?: Mp4ProofContext,
+  proxyUrl?: string | null
 ): Promise<Mp4MediaFacts> {
   const context = typeof contextOrAsset === "function" ? searchContext : contextOrAsset;
   const onVerifiedAsset = typeof contextOrAsset === "function" ? contextOrAsset : undefined;
@@ -125,7 +122,8 @@ export async function probeMp4MediaFacts(
       undefined,
       undefined,
       onVerifiedAsset,
-      signal
+      signal,
+      proxyUrl
     );
   const key = createHash("sha256")
     .update(JSON.stringify([PARSER_VERSION, context.fingerprint, url, includeDimensions]))
@@ -155,7 +153,8 @@ export async function probeMp4MediaFacts(
     (fingerprint) => {
       flight.fingerprint = fingerprint;
     },
-    signal
+    signal,
+    proxyUrl
   ).finally(() => {
     if (flights.get(key) === flight) flights.delete(key);
   });
@@ -180,7 +179,8 @@ async function readMp4MediaFacts(
   context?: Mp4ProofContext,
   onAttempt?: () => void,
   onVerifiedAsset?: (fingerprint: string) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  proxyUrl?: string | null
 ): Promise<Mp4MediaFacts> {
   if (!isProbeableMp4(url)) return unknownFacts();
   let total: number | undefined;
@@ -213,7 +213,7 @@ async function readMp4MediaFacts(
     // Parent metadata may precede a trailer seek by a few bytes. Include that
     // small look-behind instead of spending a second overlapping 1-MiB window.
     const rangeStart = Math.max(0, start - Math.min(256, MAX_BYTES - size));
-    if (requests === 1) {
+    if (requests === 1 && !proxyUrl) {
       await assertPublicHostnameResolves(url);
     }
     const response = await fetchWithRetry(
@@ -227,7 +227,7 @@ async function readMp4MediaFacts(
           ...(requests > 1 && validator ? { "If-Range": validator } : {}),
         },
       },
-      { requestBudget: budget, maxRetries: 0 }
+      { requestBudget: budget, maxRetries: 0, ...(proxyUrl ? { proxyUrl } : {}) }
     );
     if (response.status === 429 || response.status >= 500) {
       void response.body?.cancel().catch(() => {});

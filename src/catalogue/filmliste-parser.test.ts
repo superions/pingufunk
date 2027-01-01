@@ -221,11 +221,11 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
 
     // Overflowing duration parses to 0 and is filtered out by minDurationSeconds=120.
     expect(entries).toHaveLength(2);
-    // Out-of-INT4 datumL (7414292700) falls back to valid DD.MM.YYYY dateStr.
+    // Out-of-INT4 datumL (7414292700) falls back to valid DD.MM.YYYY dateStr in Europe/Berlin (CET = UTC+1).
     expect(entries[0]).toMatchObject({
       title: "Year 2204 Fallback",
       description: "TextClean",
-      broadcastAt: Math.floor(Date.UTC(2026, 11, 1, 20, 15, 0) / 1000),
+      broadcastAt: Math.floor(Date.UTC(2026, 11, 1, 19, 15, 0) / 1000),
       size: 900 * 1024 * 1024,
     });
     // Year 2204 in both datumL and dateStr sanitizes to 0 (never overflows INT4 or clamps to 2038).
@@ -236,6 +236,13 @@ describe("Filmliste streaming parser & SSRF-safe redirects (A4.2)", () => {
     });
     expect(parseFilmlisteDuration("9999999999")).toBe(0);
     expect(parseFilmlisteHeaderDate("13.12.2204, 18:45")).toBeNull();
+    // Header timestamps follow Europe/Berlin wall time across winter CET (+01:00) and summer CEST (+02:00).
+    expect(parseFilmlisteHeaderDate("05.12.2026, 12:00")).toBe(
+      Math.floor(Date.UTC(2026, 11, 5, 11, 0, 0) / 1000)
+    );
+    expect(parseFilmlisteHeaderDate("15.07.2026, 20:15")).toBe(
+      Math.floor(Date.UTC(2026, 6, 15, 18, 15, 0) / 1000)
+    );
   });
 
   it("terminates xz cleanly without unhandledRejection when the consumer aborts mid-stream", async () => {

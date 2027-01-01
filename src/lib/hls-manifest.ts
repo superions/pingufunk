@@ -18,6 +18,8 @@ export interface HlsMediaTrack {
   isDefault: boolean;
   autoSelect: boolean;
   forced: boolean;
+  /** Audio channel count parsed from RFC-8216 `CHANNELS` (e.g. `2`, `6` for `6` or `6/JOC`), if declared. */
+  channels?: number | null;
   characteristics: string[];
   /** True when CHARACTERISTICS declares `public.accessibility.describes-video` (AD). */
   describesVideo: boolean;
@@ -111,6 +113,14 @@ function parsePositiveInt(value: string | undefined): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
+/** Parse RFC-8216 `CHANNELS` attribute (e.g. `"2"`, `"6"`, `"6/JOC"` -> `2` / `6`). */
+function parseChannels(value: string | undefined): number | null {
+  if (!value) return null;
+  const primary = value.trim().split("/")[0]?.trim();
+  const parsed = parsePositiveInt(primary);
+  return parsed !== null && parsed <= 32 ? parsed : null;
+}
+
 function parseResolution(value: string | undefined): { width: number; height: number } | null {
   if (!value) return null;
   const match = /^(\d+)x(\d+)$/i.exec(value.trim());
@@ -187,6 +197,7 @@ function parseMediaTrack(
     isDefault: attrs.DEFAULT === "YES",
     autoSelect: attrs.AUTOSELECT === "YES",
     forced: attrs.FORCED === "YES",
+    channels: type === "AUDIO" ? parseChannels(attrs.CHANNELS) : null,
     characteristics,
     describesVideo: lowerCharacteristics.has("public.accessibility.describes-video"),
     enhancesSpeech: lowerCharacteristics.has(

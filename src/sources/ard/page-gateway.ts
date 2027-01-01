@@ -19,24 +19,47 @@ function isSupportedDecodedArdItemId(decoded: string): boolean {
   );
 }
 
+const ARD_ALLOWED_WEBSITE_HOSTS = new Set([
+  "www.ardmediathek.de",
+  "ardmediathek.de",
+  "classic.ardmediathek.de",
+]);
+const ARD_BENIGN_TRACKING_QUERY_KEYS = new Set([
+  "at_medium",
+  "at_campaign",
+  "fbclid",
+  "gclid",
+  "wt_mc",
+]);
+
+function hasOnlyBenignArdQueryParams(searchParams: URLSearchParams): boolean {
+  for (const key of searchParams.keys()) {
+    const lower = key.toLowerCase();
+    if (lower.startsWith("utm_") || ARD_BENIGN_TRACKING_QUERY_KEYS.has(lower)) continue;
+    return false;
+  }
+  return true;
+}
+
 /**
  * Extract and validate the canonical ARD Mediathek item ID from a website URL.
  *
  * Accepts canonical unpadded base64url IDs encoding `crid://` or `brid://` URIs,
  * RFC 4122 UUIDs (with optional single edition suffix such as `/audiodeskription`,
  * `/gebaerdensprache`, or `/originalversion`), or `rbb_<uuid>` publication IDs.
+ * Ignores benign marketing tracking query keys (`utm_*`) while rejecting semantic queries.
  */
 export function ardVideoId(website: string): string | null {
   try {
     const url = new URL(website);
     if (
       url.protocol !== "https:" ||
-      url.hostname !== "www.ardmediathek.de" ||
+      !ARD_ALLOWED_WEBSITE_HOSTS.has(url.hostname.toLowerCase()) ||
       url.port ||
       url.username ||
       url.password ||
-      url.search ||
-      url.hash
+      url.hash ||
+      (url.search && !hasOnlyBenignArdQueryParams(url.searchParams))
     )
       return null;
     if (!url.pathname.startsWith("/video/")) return null;

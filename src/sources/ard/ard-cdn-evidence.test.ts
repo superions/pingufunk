@@ -167,7 +167,8 @@ it("binds RBB German audio and dimensions per rendition through film RSS/NZB and
   }
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(item).not.toHaveProperty("audioLanguage");
-  expect(isProbeableMp4(urls[0])).toBe(false);
+  // Regional ARD public HTTPS MP4s are now eligible for bounded Range probing too.
+  expect(isProbeableMp4(urls[0])).toBe(true);
 });
 
 it.each([
@@ -245,7 +246,7 @@ it.each([
     expect(facts?.sourceAudioEvidence).toBeUndefined();
     expect(facts?.audioLanguage ?? null).toBeNull();
   }
-  expect(fetch).toHaveBeenCalledTimes(kind === "expired" ? 2 : 1);
+  expect(fetch).toHaveBeenCalledTimes(kind === "expired" || kind === "unknown" ? 2 : 1);
 });
 
 it("cannot transfer RBB evidence across selectors or invent it from an RBB sender label", async () => {
@@ -764,9 +765,12 @@ it("falls back to bounded MP4 header probing for undeclared ctv-videos.daserste.
   const adUndUrl = "https://ctv-videos.daserste.de/synthetic/ad-und.mp4";
   const signUndUrl = "https://ctv-videos.daserste.de/synthetic/sign-und.mp4";
   const mulUrl = "https://ctv-videos.daserste.de/synthetic/mul.mp4";
-  const nonProbeableUrl = "https://rbb-progressive.ard-mcdn.de/synthetic/undeclared-1080.mp4";
+  const nonProbeableUrl = "https://10.0.0.5/synthetic/undeclared-1080.mp4";
 
   expect(isProbeableMp4(probeableUrl)).toBe(true);
+  expect(isProbeableMp4("https://rbb-progressive.ard-mcdn.de/synthetic/undeclared-1080.mp4")).toBe(
+    true
+  );
   expect(isProbeableMp4(nonProbeableUrl)).toBe(false);
 
   const mp4De = syntheticMp4(1920, 1080, ["deu"]);
@@ -1096,7 +1100,14 @@ it("accepts canonical base64url ARD UUID, UUID/edition, BRID, and RBB item IDs a
 
   for (const validId of [uuidId, uuidAdId, uuidDgsId, bridId, rbbId, rbbPubId]) {
     expect(ardVideoId(`https://www.ardmediathek.de/video/${validId}`)).toBe(validId);
+    expect(ardVideoId(`https://ardmediathek.de/video/${validId}`)).toBe(validId);
+    expect(ardVideoId(`https://classic.ardmediathek.de/video/${validId}`)).toBe(validId);
     expect(ardVideoId(`https://www.ardmediathek.de/video/tatort/hr/${validId}`)).toBe(validId);
+    expect(
+      ardVideoId(
+        `https://www.ardmediathek.de/video/tatort/hr/${validId}?utm_source=mv&utm_medium=web`
+      )
+    ).toBe(validId);
   }
 
   for (const invalidWebsite of [

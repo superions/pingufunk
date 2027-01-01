@@ -136,10 +136,9 @@ export function isArteHls(value: string, programmeId?: string): boolean {
 
 export interface ParseArteHlsOptions {
   /**
-   * Allow inspecting manifests that lack a German standard/clear-speech audio track
-   * (e.g. French-only VOF or Audio-Description VAAUD manifests) so enrichment can
-   * persist truthful language/AD facts instead of failing into an untagged fallback.
-   * Stream resolution (`resolveArteHls` / `arteSource.resolveStream`) keeps this `false`.
+   * Allow parsing manifests that lack a German standard/clear-speech audio track
+   * (e.g. French-only VOF or Audio-Description VAAUD manifests) so enrichment and
+   * stream resolution always agree on the exact same fallback audio track.
    */
   allowFallbackAudio?: boolean;
 }
@@ -214,7 +213,7 @@ export function parseArteHls(
     const otherAd = audioCandidates
       .filter((candidate) => !candidate.isGerman && candidate.isAd)
       .map((candidate) => candidate.track);
-    preferredPool = germanAd.length ? germanAd : otherStandard.length ? otherStandard : otherAd;
+    preferredPool = otherStandard.length ? otherStandard : germanAd.length ? germanAd : otherAd;
   }
   if (!preferredPool.length) throw Error("German standard audio unavailable");
 
@@ -401,5 +400,5 @@ export async function resolveArteHls(
   maximumHeight: number | undefined = getStreamHeight(master)
 ) {
   const text = await fetchArteHlsManifest(master, budget, signal);
-  return parseArteHls(text, master, maximumHeight);
+  return parseArteHls(text, master, maximumHeight, { allowFallbackAudio: true });
 }

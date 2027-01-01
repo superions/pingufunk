@@ -542,19 +542,39 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
       const statusAfter304 = await store.status();
       expect(statusAfter304.lastDiffSyncAt).not.toBe(statusBefore304.lastDiffSyncAt);
 
+      // Scheduled full sync also honors Conditional-GET (If-None-Match -> 304), while force:true bypasses it.
+      const observedFullHeaders: Array<string | null> = [];
+      const full304Sync = await syncLocalCatalogue({
+        mode: "full",
+        store,
+        fetchImpl: vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+          const hdrs = new Headers(init?.headers);
+          observedFullHeaders.push(hdrs.get("if-none-match"));
+          return new Response(null, { status: 304 });
+        }),
+        lookupHost: publicLookup,
+        minDurationSeconds: 120,
+      });
+      expect(full304Sync.mode).toBe("not_modified");
+      expect(observedFullHeaders[0]).toBe('"full-etag-1"');
+
       // Guard: empty full sync from an upstream mirror must never wipe a populated catalogue
       const emptyXz = compressXz('{"Filmliste":["05.12.2026, 14:00"]}');
       await expect(
         syncLocalCatalogue({
           mode: "full",
+          force: true,
           store,
-          fetchImpl: vi.fn<typeof globalThis.fetch>(
-            async () => new Response(new Uint8Array(emptyXz), { status: 200 })
-          ),
+          fetchImpl: vi.fn<typeof globalThis.fetch>(async (_input, init) => {
+            const hdrs = new Headers(init?.headers);
+            observedFullHeaders.push(hdrs.get("if-none-match"));
+            return new Response(new Uint8Array(emptyXz), { status: 200 });
+          }),
           lookupHost: publicLookup,
           minDurationSeconds: 120,
         })
       ).rejects.toThrow("Refusing to replace populated catalogue");
+      expect(observedFullHeaders[1]).toBeNull();
       expect((await store.status()).itemCount).toBe(3);
 
       // --- A4.3: Local search runs with ZERO calls to mediathekviewweb.de ---

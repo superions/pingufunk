@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FetchBudgetError, HttpRequestBudget } from "@/lib/fetch-retry";
+import { parseHlsMasterManifest } from "@/lib/hls-manifest";
 import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
 import { logger } from "@/lib/logger";
@@ -30,9 +31,9 @@ import {
 } from "./types";
 
 const prismaSourceEnrichmentMock = vi.hoisted(() => ({
-  findUnique: vi.fn(async () => null),
-  findMany: vi.fn(async () => []),
-  upsert: vi.fn(async () => ({})),
+  findUnique: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => null),
+  findMany: vi.fn<(...args: unknown[]) => Promise<unknown[]>>(async () => []),
+  upsert: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => ({})),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -1371,4 +1372,285 @@ it("logs warn on getStoredEnrichment DB failure while propagating errors in getS
   } finally {
     warnSpy.mockRestore();
   }
+});
+
+it("enriches ARTE progressive MP4 with rights/geo/dual-audio, resolves FR OV HLS without throwing, parses HLS CHANNELS, and supports generic HLS/MP4 (Welle 1 P2)", async () => {
+  // 1. HLS CHANNELS attribute parsing (stereo & 5.1 / JOC)
+  const channelsManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch 5.1",DEFAULT=YES,CHANNELS="6/JOC",URI="https://cdn.example.invalid/de-51.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="English",DEFAULT=NO,CHANNELS="2",URI="https://cdn.example.invalid/en-20.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,AUDIO="aud"
+https://cdn.example.invalid/v1080.m3u8
+`;
+  const parsedChannels = parseHlsMasterManifest(
+    channelsManifest,
+    "https://cdn.example.invalid/master.m3u8"
+  );
+  expect(parsedChannels.audioTracks.map((t) => t.channels)).toEqual([6, 2]);
+
+  // 2. ARTE enrichment & resolveStream agree on exact same fallback track (otherStandard > germanAd) (P1.5)
+  const frMaster =
+    "https://manifest-arte.akamaized.net/api/manifest/v1/Generate/fr/007577-000-F.m3u8";
+  const frAdManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch AD",DEFAULT=NO,CHARACTERISTICS="tv.arte.audio.version.vaaud-deu,public.accessibility.describes-video",URI="https://media.arte-edge.example/de-ad.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="fr",NAME="Français (OV)",DEFAULT=YES,CHARACTERISTICS="tv.arte.audio.version.vof-fra",URI="https://media.arte-edge.example/fr-vof.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=4200000,RESOLUTION=1920x1080,AUDIO="aud"
+https://media.arte-edge.example/video-fr.m3u8
+`;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () => new Response(frAdManifest, { status: 200 }))
+  );
+  const enrichedFr = await arteSource.enrich(
+    makeItem({
+      channel: "ARTE.FR",
+      url_website: "",
+      url_video_hd: frMaster,
+      url_video: "",
+      url_video_low: "",
+    }),
+    { budget: new HttpRequestBudget(4, 5_000) }
+  );
+  const resolvedFr = await arteSource.resolveStream!(frMaster, {
+    budget: new HttpRequestBudget(4, 5_000),
+  });
+  expect(enrichedFr).toMatchObject({
+    audioLanguage: "fr",
+    originalVersion: true,
+    audioDescription: false,
+  });
+  expect(resolvedFr).toMatchObject({
+    videoUrl: "https://media.arte-edge.example/video-fr.m3u8",
+    audioUrl: "https://media.arte-edge.example/fr-vof.m3u8",
+    language: "fr",
+    originalVersion: true,
+  });
+
+  // 3. ARTE progressive MP4 uses website locale (/fr/), ignores VOEU ("mul") & VF dubs, attaches smallest genuine VO* MP4
+  const deProg = "https://cdn.arte-provider.example/am/123456-001-A_SQ_0_VA-STA_1_MP4-2200.mp4";
+  const mulProg = "https://cdn.arte-provider.example/am/123456-001-A_LQ_0_VOEU_1_MP4-300.mp4";
+  const vfDubProg = "https://cdn.arte-provider.example/am/123456-001-A_LQ_0_VF_1_MP4-400.mp4";
+  const frOvProg = "https://cdn.arte-provider.example/am/123456-001-A_MQ_0_VOF-STA_1_MP4-800.mp4";
+  const requestedUrls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const target = String(input);
+      requestedUrls.push(target);
+      if (target.includes("api.arte.tv/api/player/v2/config/fr/123456-001-A")) {
+        return Response.json({
+          data: {
+            attributes: {
+              rights: { begin: "2020-01-01T00:00:00Z", end: "2099-06-01T00:00:00Z" },
+              metadata: {
+                providerId: "123456-001-A",
+                title: "Arte Film",
+                link: { url: "https://www.arte.tv/fr/videos/123456-001-A/arte-film/" },
+                duration: { seconds: 5400 },
+              },
+              streams: [
+                {
+                  protocol: "HTTPS",
+                  url: deProg,
+                  width: 1920,
+                  height: 1080,
+                  versions: [{ eStat: { ml5: "VA-STA" } }],
+                },
+                {
+                  protocol: "HTTPS",
+                  url: mulProg,
+                  width: 320,
+                  height: 180,
+                  versions: [{ eStat: { ml5: "VOEU" } }],
+                },
+                {
+                  protocol: "HTTPS",
+                  url: vfDubProg,
+                  width: 480,
+                  height: 270,
+                  versions: [{ eStat: { ml5: "VF" } }],
+                },
+                {
+                  protocol: "HTTPS",
+                  url: frOvProg,
+                  width: 720,
+                  height: 406,
+                  versions: [{ eStat: { ml5: "VOF-STA" } }],
+                },
+              ],
+            },
+          },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    })
+  );
+  const arteMp4Facts = await arteSource.enrich(
+    makeItem({
+      channel: "ARTE.FR",
+      url_website: "https://www.arte.tv/fr/videos/123456-001-A/arte-film/",
+      url_video_hd: deProg,
+      url_video: "",
+      url_video_low: "",
+    }),
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(requestedUrls[0]).toBe("https://api.arte.tv/api/player/v2/config/fr/123456-001-A");
+  expect(arteMp4Facts).toMatchObject({
+    sourceModule: "arte",
+    audioLanguage: "de",
+    status: "ok",
+    audioTracks: [
+      {
+        language: "fra",
+        kind: "original",
+        url: frOvProg,
+      },
+    ],
+  });
+  expect(arteMp4Facts?.availableUntil?.toISOString()).toBe("2099-06-01T00:00:00.000Z");
+
+  // 3b. Geoblocked ARTE item MUST return [] through arteSource.enrichRenditions (P1.1)
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async () =>
+      Response.json({
+        data: {
+          attributes: {
+            restriction: { geoblocking: { restrictedArea: true } },
+            rights: { begin: "2020-01-01T00:00:00Z", end: "2099-06-01T00:00:00Z" },
+            metadata: {
+              providerId: "123456-001-A",
+              title: "Arte Film",
+              link: { url: "https://www.arte.tv/fr/videos/123456-001-A/arte-film/" },
+              duration: { seconds: 5400 },
+            },
+            streams: [
+              {
+                protocol: "HTTPS",
+                url: deProg,
+                width: 1920,
+                height: 1080,
+                versions: [{ eStat: { ml5: "VA-STA" } }],
+              },
+            ],
+          },
+        },
+      })
+    )
+  );
+  let arteUnavailable: unknown = null;
+  const geoRenditions = await arteSource.enrichRenditions!(
+    makeItem({
+      channel: "ARTE.FR",
+      url_website: "https://www.arte.tv/fr/videos/123456-001-A/arte-film/",
+      url_video_hd: deProg,
+      url_video: "",
+      url_video_low: "",
+    }),
+    {
+      budget: new HttpRequestBudget(6, 5_000),
+      onUnavailableFacts: (facts) => {
+        arteUnavailable = facts;
+      },
+    }
+  );
+  expect(geoRenditions).toEqual([]);
+  expect(arteUnavailable).toMatchObject({ sourceModule: "arte", status: "unavailable" });
+
+  // 4. Generic source falls through failing MP4 to HLS, resolves secondaryAudio when stored as generic, and rejects empty dimensionless HLS
+  const kikaHls = "https://kika-cdn.example.invalid/vod/sendung/master.m3u8";
+  const kikaManifest = `#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Deutsch",DEFAULT=YES,URI="https://kika-cdn.example.invalid/vod/sendung/de.m3u8"
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="Originalton",DEFAULT=NO,URI="https://kika-cdn.example.invalid/vod/sendung/en.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="de",NAME="Deutsch",URI="https://kika-cdn.example.invalid/vod/sendung/sub-de.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=3200000,RESOLUTION=1280x720,AUDIO="aud",SUBTITLES="subs"
+https://kika-cdn.example.invalid/vod/sendung/v720.m3u8
+`;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(async (input) => {
+      const target = String(input);
+      if (target === kikaHls) return new Response(kikaManifest, { status: 200 });
+      return new Response("Not Found", { status: 404 });
+    })
+  );
+  const kikaFacts = await genericSource.enrich(
+    makeItem({
+      channel: "KiKA",
+      url_video_hd: "https://kika-cdn.example.invalid/vod/sendung/broken.mp4",
+      url_video: kikaHls,
+      url_video_low: "",
+    }),
+    { budget: new HttpRequestBudget(6, 5_000) }
+  );
+  expect(kikaFacts).toMatchObject({
+    sourceModule: "generic",
+    audioLanguage: "de",
+    width: 1280,
+    height: 720,
+    subtitleLanguages: ["de"],
+    subtitleTracks: [
+      {
+        url: "https://kika-cdn.example.invalid/vod/sendung/sub-de.m3u8",
+        language: "deu",
+        format: "hls",
+      },
+    ],
+    status: "ok",
+  });
+
+  // genericSource.resolveStream returns null when unstored or owned by another module, and resolves secondaryAudio when stored as generic ok
+  prismaSourceEnrichmentMock.findUnique.mockResolvedValueOnce(null);
+  expect(
+    await genericSource.resolveStream!(kikaHls, { budget: new HttpRequestBudget(4, 5_000) })
+  ).toBeNull();
+  prismaSourceEnrichmentMock.findUnique.mockResolvedValueOnce({
+    urlHash: urlIdentityHash(kikaHls),
+    sourceModule: "generic",
+    audioLanguage: "de",
+    subtitleLanguage: "de",
+    originalVersion: false,
+    audioDescription: false,
+    signLanguage: false,
+    clearSpeech: false,
+    width: 1280,
+    height: 720,
+    availableUntil: null,
+    extraJson: null,
+    status: "ok",
+    enrichedAt: new Date(),
+    expiresAt: new Date(Date.now() + 60_000),
+  });
+  const resolvedGeneric = await genericSource.resolveStream!(kikaHls, {
+    budget: new HttpRequestBudget(4, 5_000),
+  });
+  expect(resolvedGeneric).toMatchObject({
+    videoUrl: "https://kika-cdn.example.invalid/vod/sendung/v720.m3u8",
+    audioUrl: "https://kika-cdn.example.invalid/vod/sendung/de.m3u8",
+    language: "de",
+    secondaryAudio: {
+      url: "https://kika-cdn.example.invalid/vod/sendung/en.m3u8",
+      language: "eng",
+      title: "Originalton",
+    },
+  });
+
+  // Dimensionless generic HLS manifest without audio/subtitles must never emit empty status: "ok" (P2.4)
+  vi.stubGlobal(
+    "fetch",
+    vi.fn<typeof globalThis.fetch>(
+      async () =>
+        new Response(
+          `#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000\nhttps://kika-cdn.example.invalid/v.m3u8\n`,
+          { status: 200 }
+        )
+    )
+  );
+  expect(
+    await genericSource.enrich(
+      makeItem({ channel: "KiKA", url_video_hd: kikaHls, url_video: "", url_video_low: "" }),
+      { budget: new HttpRequestBudget(4, 5_000) }
+    )
+  ).toBeNull();
 });

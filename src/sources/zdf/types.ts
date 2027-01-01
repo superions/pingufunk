@@ -37,6 +37,8 @@ export interface ZdfDocumentData {
   availableUntil: Date | null;
   geoblocked: boolean;
   fskBlocked: boolean;
+  /** FSK age rating (e.g. 12 -> 20:00-06:00 Berlin, 16/18 -> 22:00-06:00 Berlin) when declared. */
+  fskMinimumAge?: number | null;
   drmProtected: boolean;
   expired: boolean;
   ptmdUrl: string | null;

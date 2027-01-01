@@ -117,19 +117,9 @@ function isMp4TrackUrl(rawUrl: string): boolean {
   }
 }
 
-/** Sources whose HLS `resolveStream` does not currently resolve a separate `secondaryAudio` track. */
-function isNonDualAudioHlsSource(item: ApiResultItem, targetUrl: string): boolean {
-  if (
-    item.sourceProviderId === "orf" ||
-    item.sourceProviderId === "srf" ||
-    item.sourceProviderId === "youtube"
-  ) {
-    return true;
-  }
-  if (/^(?:ORF|SRF|RTS|RSI|RTR)\b/i.test(item.channel)) return true;
-  return /(?:^srgssr:|\.orf\.at|\.apa\.at|\.apa\.net|\.srf\.ch|\.srgssr\.ch|\.rts\.ch|\.rsi\.ch|\.rtr\.ch)/i.test(
-    targetUrl
-  );
+/** Sources whose HLS `resolveStream` does not resolve a separate `secondaryAudio` track. */
+function isNonDualAudioHlsSource(item: ApiResultItem): boolean {
+  return item.sourceProviderId === "youtube";
 }
 
 /**
@@ -149,7 +139,7 @@ function hasVerifiedSecondaryOriginalAudio(item: ApiResultItem, renditionUrl?: s
   ).trim();
   const targetIdentity = targetUrl ? stableUrlIdentity(targetUrl) : "";
   const isHlsTarget = Boolean(targetUrl) && isStreamingUrl(targetUrl);
-  if (isHlsTarget && isNonDualAudioHlsSource(item, targetUrl)) {
+  if (isHlsTarget && isNonDualAudioHlsSource(item)) {
     return false;
   }
 
