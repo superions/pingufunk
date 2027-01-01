@@ -1,5 +1,5 @@
 import { getAvailableCategories } from "@/lib/download-paths";
-import { getDownloadFolderPathEnv } from "@/lib/env";
+import { getDownloadFolderPathEnv, getDownloadPathMapping } from "@/lib/env";
 
 export { getAvailableCategories };
 
@@ -14,7 +14,10 @@ export async function getConfigResponse(): Promise<object> {
     getSetting("download.path"),
     getAvailableCategories(),
   ]);
-  const downloadPath = downloadPathSetting || getDownloadFolderPathEnv() || "/downloads";
+  // Expose the mapped Arr-visible path when DOWNLOAD_FOLDER_PATH_MAPPING is set so
+  // Sonarr/Radarr `get_config` `complete_dir` matches history `storage` paths.
+  const downloadPath =
+    getDownloadPathMapping() || downloadPathSetting || getDownloadFolderPathEnv() || "/downloads";
 
   return {
     config: {

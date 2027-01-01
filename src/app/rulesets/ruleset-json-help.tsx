@@ -26,11 +26,13 @@ export function RulesetJsonHelp() {
             {`[{"attribute":"channel","type":"ExactMatch","value":"ARD"}]`}
           </pre>
           <p className="mt-1">
-            Typen: <code>ExactMatch</code>, <code>Contains</code>, <code>Regex</code>,{" "}
-            <code>GreaterThan</code>, <code>LessThan</code> (Attribute: <code>channel</code>,{" "}
-            <code>topic</code>, <code>title</code>, <code>description</code>, <code>duration</code>,{" "}
-            <code>size</code>, <code>timestamp</code>, <code>url_website</code>). Bei{" "}
-            <code>duration</code> gilt der Wert in Minuten.
+            Typen: <code>ExactMatch</code>, <code>Contains</code>, <code>NotContains</code>,{" "}
+            <code>Regex</code>, <code>NotRegex</code> (optional{" "}
+            <code>{`"caseInsensitive": true`}</code>), <code>GreaterThan</code>,{" "}
+            <code>LessThan</code> (Attribute: <code>channel</code>, <code>topic</code>,{" "}
+            <code>title</code>, <code>description</code>, <code>duration</code>, <code>size</code>,{" "}
+            <code>timestamp</code>, <code>url_website</code>). Bei <code>duration</code> gilt der
+            Wert in Minuten.
           </p>
         </div>
         <div>

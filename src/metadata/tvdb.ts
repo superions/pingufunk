@@ -1,3 +1,4 @@
+import { LRUCache } from "lru-cache";
 import {
   cacheMetadataMiss,
   coalesceMetadata,
@@ -111,6 +112,76 @@ async function refreshToken(
     if (error instanceof FetchBudgetError) throw error;
     logger.error("TVDB", "Error refreshing TVDB token", describeError(error));
     if (budget) throw new ProviderResponseError();
+    return null;
+  }
+}
+
+const tvdbRemoteIdCache = createProcessSingleton(
+  "metadata.tvdbRemoteIdCache",
+  () => new LRUCache<string, number>({ max: 512, ttl: 600_000 })
+);
+
+const MAX_INT32_ID = 2_147_483_647;
+
+const tvdbRemoteIdSchema = z.object({
+  data: z
+    .array(
+      z.object({
+        series: z.object({ id: z.number().int().positive().max(MAX_INT32_ID) }).nullish(),
+      })
+    )
+    .max(20)
+    .optional(),
+});
+
+/** Resolve a TVDB series ID from an IMDb ID (`tt...`) via TVDB v4 `/search/remoteid/{id}`. */
+export async function resolveTvdbIdByRemoteId(
+  imdbId: string,
+  budget?: RequestBudgetLike
+): Promise<number | null> {
+  const normalized = imdbId.trim().toLowerCase();
+  if (!/^tt\d{7,10}$/.test(normalized)) return null;
+  const settings = await getSettings(["api.tvdb.key", "api.tvdb.pin"]);
+  if (!buildTvdbLoginPayload(settings["api.tvdb.key"], settings["api.tvdb.pin"])) return null;
+  const cacheKey = metadataCacheKey("tvdb-remoteid", normalized, [
+    settings["api.tvdb.key"],
+    settings["api.tvdb.pin"],
+  ]);
+  const cached = tvdbRemoteIdCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  if (hasMetadataMiss(cacheKey)) return null;
+
+  try {
+    const token = await getToken(budget);
+    if (!token) return null;
+    const response = await fetchWithRetry(
+      `${TVDB_API_URL}/search/remoteid/${encodeURIComponent(normalized)}`,
+      { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } },
+      { requestBudget: budget, maxRetries: 0 }
+    );
+    if (response.status === 404) {
+      void response.body?.cancel().catch(() => {});
+      cacheMetadataMiss(cacheKey);
+      return null;
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const parsed = tvdbRemoteIdSchema.safeParse(
+      await readBoundedProviderJson(response, budget?.deadlineAt ?? Date.now() + 10_000, 128 * 1024)
+    );
+    if (!parsed.success) return null;
+    const id = parsed.data.data?.find((entry) => entry.series?.id)?.series?.id ?? null;
+    if (id !== null) {
+      tvdbRemoteIdCache.set(cacheKey, id);
+    } else {
+      cacheMetadataMiss(cacheKey);
+    }
+    return id;
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
+    logger.warn("TVDB", "External remote-id lookup failed", describeError(error));
     return null;
   }
 }

@@ -170,14 +170,16 @@ export function generateTitle(
     info.item.sourceRef && "selection" in info.item.sourceRef
       ? info.item.sourceRef.selection.acodec
       : undefined;
-  if (episodeType === "daily" && !info.pairedEpisodes) {
-    const aired = episode.aired ? new Date(episode.aired) : new Date();
-    const dateStr = aired.toISOString().split("T")[0];
-    return applyLanguageEdition(
-      `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec, audioCodec)}`,
-      info.item,
-      options
-    ).replace(/ /g, ".");
+  if (episodeType === "daily" && !info.pairedEpisodes && episode.aired) {
+    const aired = new Date(episode.aired);
+    if (!Number.isNaN(aired.getTime())) {
+      const dateStr = aired.toISOString().split("T")[0];
+      return applyLanguageEdition(
+        `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec, audioCodec)}`,
+        info.item,
+        options
+      ).replace(/ /g, ".");
+    }
   }
 
   return applyLanguageEdition(
@@ -219,13 +221,19 @@ export function parseEpisodeFromTitle(title: string): {
   let episodeName = title;
   let expression: RegExpMatchArray | undefined;
 
-  const coordinates = [...title.matchAll(/\(?\bS(\d+)\/?E(\d+(?:(?:\/?E|[-–]\/?E?)\d+)*)\)?/gi)];
+  const coordinates = [
+    ...title.matchAll(
+      /\(?\bS(\d+)(?:\s*\/\s*|\s*-\s*|\s+)?E(\d+(?:(?:(?:\s*\/\s*|\s+[-–]\s*|\s+)E|\/?E|[-–]\/?E?)\d+)*)\b\)?/gi
+    ),
+  ];
   if (coordinates.length > 1) return { season: null, episodes: [], episodeName: title };
   const sPattern = coordinates[0];
   if (sPattern) {
     expression = sPattern;
     season = parseInt(sPattern[1], 10);
-    const parts = [...sPattern[2].matchAll(/(^|\/?E|[-–]\/?E?)(\d+)/gi)];
+    const parts = [
+      ...sPattern[2].matchAll(/(^|(?:\s*\/\s*|\s+[-–]\s*|\s+)E|\/?E|[-–]\/?E?)(\d+)/gi),
+    ];
     for (const part of parts) {
       const number = Number(part[2]);
       if (!Number.isSafeInteger(number)) return { season: null, episodes: [], episodeName: title };
@@ -242,6 +250,39 @@ export function parseEpisodeFromTitle(title: string): {
     if (namedSeasons.some((match) => Number(match[1]) !== season))
       return { season: null, episodes: [], episodeName: title };
     episodeName = title.replace(sPattern[0], "").trim();
+  }
+
+  // `1x02`, `01x02`, `1x02-03` / `1x02x03` notation (require season 1..99, 2-3 digit episode
+  // token, and trailing word boundary so hex `0x10`, ratios `16x9`/`4x3`, `4x100m`, and
+  // resolutions `1920x1080` never match).
+  if (episodes.length === 0) {
+    const xCoordinates = [
+      ...title.matchAll(/\(?\b0?([1-9]\d?)x(\d{2,3}(?:(?:[-–]|x)\d{2,3})*)\b\)?/gi),
+    ];
+    if (xCoordinates.length > 1) return { season: null, episodes: [], episodeName: title };
+    const xPattern = xCoordinates[0];
+    if (xPattern) {
+      expression = xPattern;
+      season = parseInt(xPattern[1], 10);
+      const parts = [...xPattern[2].matchAll(/(^|[-–]|x)(\d{2,3})/gi)];
+      for (const part of parts) {
+        const number = Number(part[2]);
+        if (!Number.isSafeInteger(number))
+          return { season: null, episodes: [], episodeName: title };
+        if (/[-–]/.test(part[1])) {
+          const previous = episodes.at(-1)!;
+          if (number <= previous || number - previous > 1000)
+            return { season: null, episodes: [], episodeName: title };
+          for (let episode = previous + 1; episode <= number; episode++) episodes.push(episode);
+        } else episodes.push(number);
+      }
+      const namedSeasons = [
+        ...title.matchAll(/\b(?:Staffel|Season|Saison|Temporada|Stagione)\s+(\d+)/gi),
+      ];
+      if (namedSeasons.some((match) => Number(match[1]) !== season))
+        return { season: null, episodes: [], episodeName: title };
+      episodeName = title.replace(xPattern[0], "").trim();
+    }
   }
 
   if (episodes.length === 0) {
@@ -288,7 +329,8 @@ export function parseEpisodeFromTitle(title: string): {
     const incomplete = /^[\s)]*(?:\/|[-–]|,|&|\+)\s*(?:E|Folge|Episode)?\s*\d/i.test(after);
     const extraMarkers = [...rest.matchAll(/\b(?:E|Folge|Episode)\s*(\d+)\b/gi)];
     const extraEpisode =
-      /\bS\d+(?:\/?E\d+)?\b/i.test(rest) ||
+      /\bS\d+(?:(?:\s*\/\s*|\s*-\s*|\s+)?E\d+)?\b/i.test(rest) ||
+      /\b0?[1-9]\d?x\d{2,3}\b/i.test(rest) ||
       extraMarkers.some(
         (marker) =>
           episodes.length !== 1 ||

@@ -391,4 +391,48 @@ describe("TMDB series lookup (S2.2)", () => {
       full?.episodes.some((ep) => ep.seasonNumber === 0 && ep.name === "Weihnachts-Special")
     ).toBe(true);
   });
+
+  it("resolves TVDB IDs from tmdbId and imdbId without Sonarr via TMDB external_ids/find (Welle 1 P3)", async () => {
+    const { resolveTvdbIdByExternalId } = await import("./series");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async (input) => {
+        const href = String(input);
+        if (href.includes("/find/tt9876543?external_source=imdb_id")) {
+          return Response.json({ tv_results: [{ id: 55112 }] });
+        }
+        if (href.includes("/tv/55112/external_ids")) {
+          return Response.json({ tvdb_id: 441122 });
+        }
+        return new Response("Not Found", { status: 404 });
+      })
+    );
+
+    expect(
+      await resolveTvdbIdByExternalId({ tmdbId: 55112 }, new HttpRequestBudget(4, 5_000))
+    ).toBe(441122);
+    expect(
+      await resolveTvdbIdByExternalId({ imdbId: "tt9876543" }, new HttpRequestBudget(4, 5_000))
+    ).toBe(441122);
+
+    // Cycle 1 P2.5: INT32 overflow rejected and malformed 200 payload is NOT cached as a definitive miss
+    expect(
+      await resolveTvdbIdByExternalId({ tmdbId: 3_000_000_000 }, new HttpRequestBudget(4, 5_000))
+    ).toBeNull();
+    let malformedCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof globalThis.fetch>(async () => {
+        malformedCalls++;
+        if (malformedCalls === 1) return Response.json({ tvdb_id: 9_999_999_999 });
+        return Response.json({ tvdb_id: 441199 });
+      })
+    );
+    expect(
+      await resolveTvdbIdByExternalId({ tmdbId: 55119 }, new HttpRequestBudget(4, 5_000))
+    ).toBeNull();
+    expect(
+      await resolveTvdbIdByExternalId({ tmdbId: 55119 }, new HttpRequestBudget(4, 5_000))
+    ).toBe(441199);
+  });
 });

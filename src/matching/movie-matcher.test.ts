@@ -774,5 +774,20 @@ describe("sequel-conflict and plausible movie matching hardening", () => {
     );
     expect(unknownRuntime.identityVerified).toBe(false);
     expect(unknownRuntime.conflictReason).toBeUndefined();
+
+    // Accent folding in normalizeMovieTitle & stripping (ÖGS)/(OmdU)/(Originalton) suffixes (Welle 1 P3)
+    const { movieSourceTitle, normalizeMovieTitle } = await import("./title-normalize");
+    expect(normalizeMovieTitle("Die fabelhafte Welt der Amélie")).toBe(
+      normalizeMovieTitle("Die fabelhafte Welt der Amelie")
+    );
+    expect(normalizeMovieTitle("Café de Flore")).toBe(normalizeMovieTitle("Cafe de Flore"));
+    expect(normalizeMovieTitle("Garçon & Señor")).toBe(normalizeMovieTitle("Garcon & Senor"));
+    expect(normalizeMovieTitle("Große Freiheit")).toBe("grosse freiheit");
+    expect(movieSourceTitle("Amélie (OmdU) (2001)")).toEqual({ title: "Amélie", year: 2001 });
+    expect(movieSourceTitle("Tatort Film (ÖGS)")).toEqual({ title: "Tatort Film", year: null });
+    expect(movieSourceTitle("Kino Film (Originalton)")).toEqual({
+      title: "Kino Film",
+      year: null,
+    });
   });
 });

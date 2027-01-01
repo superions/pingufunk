@@ -125,7 +125,7 @@ function stripMovieSuffixesAndYear(value: string): { title: string; year: number
   let year: number | null = null;
   for (let pass = 0; pass < 5; pass++) {
     const edition =
-      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Audiodeskription|Hörfassung|klare Sprache|Gebärdensprache|Englisch|Französisch|Deutsch|OV|OmU|AD|DGS)\)\s*$/i;
+      /\s*\((?:mit Untertitel|Originalversion(?: mit Untertitel)?|Originalfassung|Originalton|Audiodeskription|Hörfassung|klare Sprache|Gebärdensprache|Österreichische Gebärdensprache|Englisch|Französisch|Deutsch|OV|OmU|OmdU|AD|DGS|ÖGS|OEGS)\)\s*$/i;
     if (edition.test(title)) {
       title = title.replace(edition, "").trim();
       continue;
@@ -172,6 +172,13 @@ export function normalizeMovieTitle(title: string): string {
     .replaceAll("ö", "oe")
     .replaceAll("ü", "ue")
     .replaceAll("ß", "ss")
+    .replaceAll("œ", "oe")
+    .replaceAll("æ", "ae")
+    .replaceAll("ø", "o")
+    .replaceAll("ł", "l")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .normalize("NFC")
     .replace(/[/:;,"'@#?$%^*+=!|<>()&]/g, "")
     .replace(/[-–—]/g, " ")
     .replace(/\s+/g, " ")

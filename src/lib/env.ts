@@ -232,7 +232,8 @@ export function getDownloadTempPath(basePath: string): string {
 }
 
 export function getDownloadPathMapping(): string | undefined {
-  return process.env.DOWNLOAD_FOLDER_PATH_MAPPING || undefined;
+  const value = process.env.DOWNLOAD_FOLDER_PATH_MAPPING?.trim();
+  return value || undefined;
 }
 
 export function getCatalogueSqlitePath(): string | undefined {

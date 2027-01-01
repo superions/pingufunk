@@ -668,6 +668,145 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(await prisma.download.findUnique({ where: { id: liveId } })).toBeNull();
       expect(readdirSync(tempDir)).toEqual([]);
 
+      // --- P3: Pausing an actively downloading job transitions it cleanly to `paused` (never `failed`),
+      // and Force priority (2) executes even while global queue is paused ---
+      let pauseServerHitResolve: (() => void) | undefined;
+      const pauseServerHit = new Promise<void>((resolve) => {
+        pauseServerHitResolve = resolve;
+      });
+      let releasePauseStream: (() => void) | undefined;
+      const pauseServer = createServer((_req, res) => {
+        res.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": "10485760" });
+        res.write(Buffer.alloc(1024, 0x42));
+        pauseServerHitResolve?.();
+        const keepAlive = setInterval(() => {
+          if (!res.destroyed) res.write(Buffer.alloc(64, 0x42));
+        }, 500);
+        releasePauseStream = () => {
+          clearInterval(keepAlive);
+          res.destroy();
+        };
+        res.on("close", () => clearInterval(keepAlive));
+      });
+      await new Promise<void>((resolve) => pauseServer.listen(0, "127.0.0.1", resolve));
+      const pauseAddr = pauseServer.address();
+      if (!pauseAddr || typeof pauseAddr === "string") throw new Error("Missing pauseServer port");
+      const pausePort = pauseAddr.port;
+      const pauseUrl = `http://127.0.0.1:${pausePort}/pausable.mp4`;
+      try {
+        const pauseNzb = generateFakeNzb({
+          category: "sonarr",
+          title: "Live.Pause.Test.S01E01.1080p.WEB.h264-ARD",
+          url: pauseUrl,
+          mediaExpectations: createJobSpec({ url: pauseUrl, audioLanguage: null }),
+        });
+        const pauseEnq = await sabPost(
+          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
+            method: "POST",
+            body: pauseNzb,
+          })
+        );
+        const pauseId = (await pauseEnq.json()).nzo_ids[0] as string;
+        await pauseServerHit;
+        await vi.waitFor(async () => {
+          const row = await prisma.download.findUnique({ where: { id: pauseId } });
+          expect(row?.status).toBe("downloading");
+        });
+
+        const pauseResp = await sabGet(
+          new NextRequest(`http://localhost/api?mode=queue&name=pause&value=${pauseId}`)
+        );
+        expect(pauseResp.status).toBe(200);
+        expect(await pauseResp.json()).toEqual({ status: true });
+        releasePauseStream?.();
+        await new Promise((resolve) => setTimeout(resolve, 150));
+
+        const pausedRow = await prisma.download.findUnique({ where: { id: pauseId } });
+        expect(pausedRow?.status).toBe("paused");
+        expect(pausedRow?.error).toBeNull();
+        expect(readdirSync(tempDir)).toEqual([]);
+
+        // Clean up paused test row, then verify Force priority runs while global queue is paused
+        await sabGet(
+          new NextRequest(`http://localhost/api?mode=queue&name=delete&value=${pauseId}`)
+        );
+      } finally {
+        releasePauseStream?.();
+        await new Promise<void>((resolve) => pauseServer.close(() => resolve()));
+      }
+
+      const fastServer = createServer((_req, res) => {
+        const payload = Buffer.alloc(1024, 0x55);
+        res.writeHead(200, {
+          "Content-Type": "video/mp4",
+          "Content-Length": String(payload.length),
+        });
+        res.end(payload);
+      });
+      await new Promise<void>((resolve) => fastServer.listen(0, "127.0.0.1", resolve));
+      const fastAddr = fastServer.address();
+      if (!fastAddr || typeof fastAddr === "string") throw new Error("Missing fastServer port");
+      const fastPort = fastAddr.port;
+      const fastUrl = `http://127.0.0.1:${fastPort}/force-ok.mp4`;
+      try {
+        await sabGet(new NextRequest("http://localhost/api?mode=pause"));
+        const normalNzb = generateFakeNzb({
+          category: "sonarr",
+          title: "Normal.While.Paused.S01E01.1080p.WEB.h264-ARD",
+          url: fastUrl,
+          mediaExpectations: createJobSpec({ url: fastUrl, audioLanguage: null }),
+        });
+        const forceNzb = generateFakeNzb({
+          category: "sonarr",
+          title: "Force.While.Paused.S01E02.1080p.WEB.h264-ARD",
+          url: fastUrl,
+          mediaExpectations: createJobSpec({ url: fastUrl, audioLanguage: null }),
+        });
+        const normalId = (
+          await (
+            await sabPost(
+              new NextRequest("http://localhost/api?mode=addfile&cat=sonarr&priority=0", {
+                method: "POST",
+                body: normalNzb,
+              })
+            )
+          ).json()
+        ).nzo_ids[0] as string;
+        const forceId = (
+          await (
+            await sabPost(
+              new NextRequest("http://localhost/api?mode=addfile&cat=sonarr&priority=2", {
+                method: "POST",
+                body: forceNzb,
+              })
+            )
+          ).json()
+        ).nzo_ids[0] as string;
+
+        await vi.waitFor(
+          async () => {
+            const row = await prisma.download.findUnique({ where: { id: forceId } });
+            expect(row?.status).toBe("completed");
+          },
+          { timeout: 10_000 }
+        );
+        // Normal-priority item must STILL stay queued while global queue is paused!
+        expect((await prisma.download.findUnique({ where: { id: normalId } }))?.status).toBe(
+          "queued"
+        );
+        await sabGet(
+          new NextRequest(`http://localhost/api?mode=queue&name=delete&value=${normalId}`)
+        );
+        await sabGet(
+          new NextRequest(
+            `http://localhost/api?mode=history&name=delete&value=${forceId}&del_files=1`
+          )
+        );
+        await sabGet(new NextRequest("http://localhost/api?mode=resume"));
+      } finally {
+        await new Promise<void>((resolve) => fastServer.close(() => resolve()));
+      }
+
       // --- A5.7: history delete=all with del_files=1 cleans empty job directory non-recursively ---
       const { jobDirectoryName } = await import("@/lib/download-paths");
       const histId = "11111111-1111-4111-8111-111111111111";

@@ -11,8 +11,10 @@ import { describeError, logger } from "@/lib/logger";
 import {
   cancelActiveDownload,
   clearCancelledDownload,
+  clearPausedDownload,
   isQueuePaused,
   isQueuePausedHydrated,
+  pauseActiveDownload,
   QUEUE_PAUSED_CONFIG_KEY,
   setQueuePaused,
 } from "@/server/download-worker-state";
@@ -249,13 +251,39 @@ export async function pauseQueueItems(ids: string[] | null): Promise<boolean> {
   }
   const existing = await prisma.download.findMany({
     where: { id: { in: ids }, status: { in: [...ACTIVE_QUEUE_STATUSES] } },
-    select: { id: true },
+    select: { id: true, title: true, category: true, status: true },
   });
   if (existing.length === 0) return false;
   await prisma.download.updateMany({
     where: { id: { in: ids }, status: "queued" },
     data: { status: "paused" },
   });
+
+  // Re-query rows currently in `downloading` AFTER pausing `queued` rows so a job that
+  // transitioned `queued -> downloading` in between is caught and paused cleanly.
+  const activeDownloading = await prisma.download.findMany({
+    where: { id: { in: ids }, status: "downloading" },
+    select: { id: true, title: true, category: true },
+  });
+  for (const download of activeDownloading) {
+    const settling = pauseActiveDownload(download.id);
+    try {
+      if (settling) {
+        await Promise.race([
+          settling.catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 3_000)),
+        ]);
+      }
+      await cleanupJobStagingDirectory(download.title, download.id, download.category);
+      // Include `"converting"` in case the worker transitioned right before pause abort took effect.
+      await prisma.download.updateMany({
+        where: { id: download.id, status: { in: ["queued", "downloading", "converting"] } },
+        data: { status: "paused", speed: BigInt(0), progress: 0, downloadedBytes: BigInt(0) },
+      });
+    } finally {
+      if (!settling) clearPausedDownload(download.id);
+    }
+  }
   emitQueueUpdated("item.paused");
   return true;
 }
@@ -275,14 +303,18 @@ export async function resumeQueueItems(ids: string[] | null): Promise<boolean> {
   }
   const existing = await prisma.download.findMany({
     where: { id: { in: ids }, status: { in: [...ACTIVE_QUEUE_STATUSES] } },
-    select: { id: true },
+    select: { id: true, priority: true },
   });
   if (existing.length === 0) return false;
+  for (const row of existing) {
+    clearPausedDownload(row.id);
+  }
   const updated = await prisma.download.updateMany({
     where: { id: { in: ids }, status: "paused" },
     data: { status: "queued" },
   });
   if (updated.count > 0) {
+    const hasForcePriority = existing.some((row) => row.priority >= 2);
     let globalPaused = isQueuePaused();
     if (!isQueuePausedHydrated()) {
       const row = await prisma.config.findUnique({
@@ -296,7 +328,7 @@ export async function resumeQueueItems(ids: string[] | null): Promise<boolean> {
         globalPaused = isQueuePaused();
       }
     }
-    if (!globalPaused) {
+    if (!globalPaused || hasForcePriority) {
       triggerDownloadProcessing();
     }
   }
@@ -309,7 +341,7 @@ export async function setQueuePriority(ids: string[], rawPriority: string): Prom
   const { priority, pause } = normalizeSabPriority(rawPriority);
   const existing = await prisma.download.findMany({
     where: { id: { in: ids }, status: { in: [...ACTIVE_QUEUE_STATUSES] } },
-    select: { id: true },
+    select: { id: true, status: true },
   });
   if (existing.length === 0) return false;
   await prisma.download.updateMany({
@@ -317,10 +349,10 @@ export async function setQueuePriority(ids: string[], rawPriority: string): Prom
     data: { priority },
   });
   if (pause) {
-    await prisma.download.updateMany({
-      where: { id: { in: ids }, status: "queued" },
-      data: { status: "paused" },
-    });
+    await pauseQueueItems(ids);
+  } else if (priority >= 2 && existing.some((row) => row.status === "queued")) {
+    // Force priority (>= 2) wakes the worker even when the global queue is paused.
+    triggerDownloadProcessing();
   }
   emitQueueUpdated("priority");
   return true;

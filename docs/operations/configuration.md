@@ -7,7 +7,7 @@ Pingufunk trennt Konfiguration strikt in drei Ebenen:
 2. **Serverseitige Secrets** (15 Secret-Paare, bevorzugt über `*_FILE`) —
    niemals in der Datenbank im Klartext an die UI ausgeliefert, automatisch
    redaktiert.
-3. **Produkteinstellungen in der Datenbank** (43 validierte Keys in
+3. **Produkteinstellungen in der Datenbank** (44 validierte Keys in
    `src/lib/settings-schema.ts`) — pflegbar über `/settings` sowie exportier-
    und importierbar über das geheimnisfreie Backup (`GET /api/settings/export`).
 
@@ -108,9 +108,9 @@ zugehörige `*_FILE`-Variable mit absolutem Pfad auf eine reguläre Datei.
 
 ---
 
-## 3. Alle 43 Produkteinstellungen (`SETTING_DEFINITIONS`)
+## 3. Alle 44 Produkteinstellungen (`SETTING_DEFINITIONS`)
 
-Alle 43 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
+Alle 44 öffentlichen Einstellungen werden in `src/lib/settings-schema.ts` strikt
 validiert. Korrupte DB-Werte werden niemals still auf Defaults zurückgesetzt,
 sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeldet.
 
@@ -156,13 +156,14 @@ sondern über `X-Pingufunk-Invalid-Settings` in `/settings` zur Korrektur gemeld
 | `matching.movie.yearTolerance`     | Ganzzahl `1..5` Jahre   | `1`                                                                       | Zulässige Abweichung gegen das kanonische Erscheinungsjahr eines Films             |
 | `matching.languagePolicy`          | JSON (`LanguagePolicy`) | `includeClearSpeech: true`, `includeUnverifiedLegacy: true`; Rest `false` | Steuert Sichtbarkeit von OV, OmU, AD, Gebärdensprache, Klarer Sprache & Altbestand |
 
-### Arr-Integrationen, Katalog & Caches (9 Keys)
+### Arr-Integrationen, Katalog & Caches (10 Keys)
 
 | Setting-Key                          | Typ / Bereich            | Default | Beschreibung                                                               |
 | ------------------------------------ | ------------------------ | ------- | -------------------------------------------------------------------------- |
 | `integration.sonarr.enabled`         | Boolean                  | `false` | Read-Only-Sonarr-Integration aktivieren                                    |
 | `integration.sonarr.url`             | HTTP(S)-URL (ohne Creds) | `""`    | Basis-URL der Sonarr-Instanz (optional mit Unterpfad, ohne Query/Fragment) |
 | `integration.sonarr.windowDays`      | Ganzzahl `1..90` Tage    | `14`    | Aktualitätsfenster für überwachte Sonarr-Serien im TV-RSS-Sync             |
+| `integration.sonarr.inventoryMaxMiB` | Ganzzahl `1..64` MiB     | `20`    | Maximale Antwortgröße für den Sonarr-Bestands- und Episodenabruf           |
 | `integration.radarr.enabled`         | Boolean                  | `false` | Read-Only-Radarr-Integration aktivieren                                    |
 | `integration.radarr.url`             | HTTP(S)-URL (ohne Creds) | `""`    | Basis-URL der Radarr-Instanz (optional mit Unterpfad, ohne Query/Fragment) |
 | `integration.radarr.inventoryMaxMiB` | Ganzzahl `1..64` MiB     | `10`    | Maximale Antwortgröße für den Radarr-Bestandsabruf                         |

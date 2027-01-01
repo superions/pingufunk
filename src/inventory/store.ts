@@ -269,11 +269,19 @@ export async function listArrMovieSnapshots(options?: {
   }
 }
 
+function sameNullableTime(a: Date | null, b: Date | null): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return a.getTime() === b.getTime();
+}
+
 /**
- * Atomically replace the read-only Sonarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0.
- * Optional `retainTvdbIds` keeps previously synced rows for series whose per-series fetch failed.
- * Uses chunked deletes and chunked createMany (500 rows/chunk) with a bounded 60s transaction
- * timeout so large Homelab libraries never hit SQLite bind-parameter limits or Prisma's 5s timeout.
+ * Atomically reconcile the read-only Sonarr snapshot via batched incremental diff.
+ * Never writes when PINGUFUNK_WRITES_ENABLED=0. Optional `retainTvdbIds` keeps
+ * previously synced rows for series whose per-series fetch failed.
+ * Unchanged rows are never rewritten (preserving `syncedAt`), while new/changed rows
+ * are applied in 500-row chunked batches so bulk metadata refreshes stay well within
+ * the 60s transaction budget on both SQLite and PostgreSQL.
  */
 export async function replaceSonarrSnapshot(
   items: Array<{ series: SonarrSeriesMetadata; episodes: SonarrEpisodeMetadata[] }>,
@@ -282,77 +290,193 @@ export async function replaceSonarrSnapshot(
 ): Promise<void> {
   if (!writesEnabled()) return;
   const chunkSize = 500;
+  // Dedupe incoming series by tvdbId (last entry wins, matching previous upsert behavior).
+  const dedupedItems = [...new Map(items.map((entry) => [entry.series.tvdbId, entry])).values()];
+
   await writeTransaction(
     async (tx) => {
       const keepSet = new Set([
-        ...items.map((item) => item.series.tvdbId),
+        ...dedupedItems.map((item) => item.series.tvdbId),
         ...(options?.retainTvdbIds ?? []),
       ]);
       if (keepSet.size === 0) {
         await tx.arrSeries.deleteMany();
         return;
       }
-      const existingSeries = await tx.arrSeries.findMany({ select: { tvdbId: true } });
-      const obsoleteTvdbIds = existingSeries
+
+      // Preload existing series + episodes sequentially on the transaction connection
+      // (avoids N per-series SELECTs and catches cross-series `sonarrEpisodeId` PK collisions).
+      const existingSeriesRows = await tx.arrSeries.findMany();
+      const allExistingEpisodes = await tx.arrEpisode.findMany();
+      const existingSeriesByTvdb = new Map(existingSeriesRows.map((row) => [row.tvdbId, row]));
+      const existingEpisodesBySeries = new Map<number, typeof allExistingEpisodes>();
+      const existingEpisodeByPk = new Map<number, (typeof allExistingEpisodes)[number]>();
+      for (const ep of allExistingEpisodes) {
+        existingEpisodeByPk.set(ep.sonarrEpisodeId, ep);
+        let bucket = existingEpisodesBySeries.get(ep.seriesTvdbId);
+        if (!bucket) {
+          bucket = [];
+          existingEpisodesBySeries.set(ep.seriesTvdbId, bucket);
+        }
+        bucket.push(ep);
+      }
+
+      const obsoleteTvdbIds = existingSeriesRows
         .map((row) => row.tvdbId)
         .filter((tvdbId) => !keepSet.has(tvdbId));
+      const obsoleteTvdbSet = new Set(obsoleteTvdbIds);
       for (let i = 0; i < obsoleteTvdbIds.length; i += chunkSize) {
         await tx.arrSeries.deleteMany({
           where: { tvdbId: { in: obsoleteTvdbIds.slice(i, i + chunkSize) } },
         });
       }
-      for (const { series, episodes } of items) {
-        await tx.arrSeries.upsert({
-          where: { tvdbId: series.tvdbId },
-          create: {
-            tvdbId: series.tvdbId,
-            sonarrId: series.sonarrId,
-            title: series.title,
-            aliasesJson: JSON.stringify(series.aliases ?? []),
-            seriesType: parseSeriesType(series.seriesType),
-            imdbId: series.imdbId ?? null,
-            tmdbId: series.tmdbId ?? null,
-            tvMazeId: series.tvMazeId ?? null,
-            tvRageId: series.tvRageId ?? null,
-            monitored: series.monitored,
-            syncedAt,
-          },
-          update: {
-            sonarrId: series.sonarrId,
-            title: series.title,
-            aliasesJson: JSON.stringify(series.aliases ?? []),
-            seriesType: parseSeriesType(series.seriesType),
-            imdbId: series.imdbId ?? null,
-            tmdbId: series.tmdbId ?? null,
-            tvMazeId: series.tvMazeId ?? null,
-            tvRageId: series.tvRageId ?? null,
-            monitored: series.monitored,
-            syncedAt,
-          },
-        });
-        await tx.arrEpisode.deleteMany({ where: { seriesTvdbId: series.tvdbId } });
-        const dedupedEpisodes = [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()];
-        for (let i = 0; i < dedupedEpisodes.length; i += chunkSize) {
-          const slice = dedupedEpisodes.slice(i, i + chunkSize);
-          await tx.arrEpisode.createMany({
-            data: slice.map((ep) => ({
-              sonarrEpisodeId: ep.sonarrId,
-              seriesTvdbId: series.tvdbId,
-              seasonNumber: ep.seasonNumber,
-              episodeNumber: ep.episodeNumber,
-              title: ep.title,
-              airDate: ep.airedDay ?? null,
-              airDateUtc: ep.aired,
-              runtimeMinutes:
-                ep.expectedRuntimeSeconds !== null
-                  ? Math.round(ep.expectedRuntimeSeconds / 60)
-                  : null,
-              monitored: ep.monitored,
-              hasFile: ep.hasFile,
+      // Remove cascade-deleted episodes from our in-memory PK lookup so they aren't deleted twice.
+      for (const [epPk, epRow] of existingEpisodeByPk) {
+        if (obsoleteTvdbSet.has(epRow.seriesTvdbId)) existingEpisodeByPk.delete(epPk);
+      }
+
+      const episodeIdsToDelete = new Set<number>();
+      const episodesToInsert: Array<{
+        sonarrEpisodeId: number;
+        seriesTvdbId: number;
+        seasonNumber: number;
+        episodeNumber: number;
+        title: string;
+        airDate: string | null;
+        airDateUtc: Date | null;
+        runtimeMinutes: number | null;
+        monitored: boolean;
+        hasFile: boolean;
+        syncedAt: Date;
+      }> = [];
+      // Track globally assigned incoming episode PKs so two series in the same payload cannot collide.
+      const claimedIncomingEpisodeIds = new Set<number>();
+
+      for (const { series, episodes } of dedupedItems) {
+        const aliasesJson = JSON.stringify(series.aliases ?? []);
+        const seriesType = parseSeriesType(series.seriesType);
+        const imdbId = series.imdbId ?? null;
+        const tmdbId = series.tmdbId ?? null;
+        const tvMazeId = series.tvMazeId ?? null;
+        const tvRageId = series.tvRageId ?? null;
+        const existingSeries = existingSeriesByTvdb.get(series.tvdbId);
+        let seriesRowWritten = false;
+
+        if (!existingSeries) {
+          await tx.arrSeries.create({
+            data: {
+              tvdbId: series.tvdbId,
+              sonarrId: series.sonarrId,
+              title: series.title,
+              aliasesJson,
+              seriesType,
+              imdbId,
+              tmdbId,
+              tvMazeId,
+              tvRageId,
+              monitored: series.monitored,
               syncedAt,
-            })),
+            },
+          });
+          seriesRowWritten = true;
+        } else if (
+          existingSeries.sonarrId !== series.sonarrId ||
+          existingSeries.title !== series.title ||
+          existingSeries.aliasesJson !== aliasesJson ||
+          existingSeries.seriesType !== seriesType ||
+          existingSeries.imdbId !== imdbId ||
+          existingSeries.tmdbId !== tmdbId ||
+          existingSeries.tvMazeId !== tvMazeId ||
+          existingSeries.tvRageId !== tvRageId ||
+          existingSeries.monitored !== series.monitored
+        ) {
+          await tx.arrSeries.update({
+            where: { tvdbId: series.tvdbId },
+            data: {
+              sonarrId: series.sonarrId,
+              title: series.title,
+              aliasesJson,
+              seriesType,
+              imdbId,
+              tmdbId,
+              tvMazeId,
+              tvRageId,
+              monitored: series.monitored,
+              syncedAt,
+            },
+          });
+          seriesRowWritten = true;
+        }
+
+        const dedupedEpisodes = [...new Map(episodes.map((ep) => [ep.sonarrId, ep])).values()];
+        const existingSeriesEps = existingEpisodesBySeries.get(series.tvdbId) ?? [];
+        const incomingEpIds = new Set(dedupedEpisodes.map((ep) => ep.sonarrId));
+        let seriesEpisodesChanged = false;
+
+        for (const existingEp of existingSeriesEps) {
+          if (!incomingEpIds.has(existingEp.sonarrEpisodeId)) {
+            episodeIdsToDelete.add(existingEp.sonarrEpisodeId);
+            seriesEpisodesChanged = true;
+          }
+        }
+
+        for (const ep of dedupedEpisodes) {
+          if (claimedIncomingEpisodeIds.has(ep.sonarrId)) continue;
+          claimedIncomingEpisodeIds.add(ep.sonarrId);
+
+          const runtimeMinutes =
+            ep.expectedRuntimeSeconds !== null ? Math.round(ep.expectedRuntimeSeconds / 60) : null;
+          const airDate = ep.airedDay ?? null;
+          const existingEp = existingEpisodeByPk.get(ep.sonarrId);
+          const sameRow =
+            existingEp &&
+            existingEp.seriesTvdbId === series.tvdbId &&
+            existingEp.seasonNumber === ep.seasonNumber &&
+            existingEp.episodeNumber === ep.episodeNumber &&
+            existingEp.title === ep.title &&
+            existingEp.airDate === airDate &&
+            sameNullableTime(existingEp.airDateUtc, ep.aired) &&
+            existingEp.runtimeMinutes === runtimeMinutes &&
+            existingEp.monitored === ep.monitored &&
+            existingEp.hasFile === ep.hasFile;
+          if (sameRow) continue;
+
+          if (existingEp) {
+            // Covers both same-series updates and cross-series `sonarrEpisodeId` PK reassignments.
+            episodeIdsToDelete.add(ep.sonarrId);
+          }
+          episodesToInsert.push({
+            sonarrEpisodeId: ep.sonarrId,
+            seriesTvdbId: series.tvdbId,
+            seasonNumber: ep.seasonNumber,
+            episodeNumber: ep.episodeNumber,
+            title: ep.title,
+            airDate,
+            airDateUtc: ep.aired,
+            runtimeMinutes,
+            monitored: ep.monitored,
+            hasFile: ep.hasFile,
+            syncedAt,
+          });
+          seriesEpisodesChanged = true;
+        }
+
+        if (!seriesRowWritten && seriesEpisodesChanged) {
+          await tx.arrSeries.update({
+            where: { tvdbId: series.tvdbId },
+            data: { syncedAt },
           });
         }
+      }
+
+      const deleteList = [...episodeIdsToDelete];
+      for (let i = 0; i < deleteList.length; i += chunkSize) {
+        await tx.arrEpisode.deleteMany({
+          where: { sonarrEpisodeId: { in: deleteList.slice(i, i + chunkSize) } },
+        });
+      }
+      for (let i = 0; i < episodesToInsert.length; i += chunkSize) {
+        await tx.arrEpisode.createMany({ data: episodesToInsert.slice(i, i + chunkSize) });
       }
     },
     { timeout: 60_000 }
@@ -367,7 +491,7 @@ export async function clearSonarrSnapshot(): Promise<void> {
   });
 }
 
-/** Atomically replace the read-only Radarr snapshot. Never writes when PINGUFUNK_WRITES_ENABLED=0. */
+/** Atomically reconcile the read-only Radarr snapshot via batched incremental diff. Never writes when PINGUFUNK_WRITES_ENABLED=0. */
 export async function replaceRadarrSnapshot(
   movies: RadarrLibraryMovie[],
   syncedAt = new Date()
@@ -377,24 +501,69 @@ export async function replaceRadarrSnapshot(
   const deduped = [...new Map(movies.map((movie) => [movie.tmdbId, movie])).values()];
   await writeTransaction(
     async (tx) => {
-      await tx.arrMovie.deleteMany();
-      for (let i = 0; i < deduped.length; i += chunkSize) {
-        const slice = deduped.slice(i, i + chunkSize);
-        await tx.arrMovie.createMany({
-          data: slice.map((movie) => ({
-            tmdbId: movie.tmdbId,
-            radarrId: movie.radarrId,
-            imdbId: movie.imdbId,
-            title: movie.title,
-            originalTitle: movie.originalTitle,
-            aliasesJson: JSON.stringify(movie.aliases),
-            year: movie.year,
-            runtimeMinutes: movie.runtimeMinutes,
-            monitored: movie.monitored,
-            hasFile: movie.hasFile,
-            syncedAt,
-          })),
+      if (deduped.length === 0) {
+        await tx.arrMovie.deleteMany();
+        return;
+      }
+      const existingMovies = await tx.arrMovie.findMany();
+      const existingByTmdb = new Map(existingMovies.map((row) => [row.tmdbId, row]));
+      const incomingIds = new Set(deduped.map((movie) => movie.tmdbId));
+      const idsToDelete = existingMovies
+        .map((row) => row.tmdbId)
+        .filter((tmdbId) => !incomingIds.has(tmdbId));
+
+      const toInsert: Array<{
+        tmdbId: number;
+        radarrId: number;
+        imdbId: string | null;
+        title: string;
+        originalTitle: string;
+        aliasesJson: string;
+        year: number | null;
+        runtimeMinutes: number | null;
+        monitored: boolean;
+        hasFile: boolean;
+        syncedAt: Date;
+      }> = [];
+      for (const movie of deduped) {
+        const aliasesJson = JSON.stringify(movie.aliases);
+        const existing = existingByTmdb.get(movie.tmdbId);
+        const sameRow =
+          existing &&
+          existing.radarrId === movie.radarrId &&
+          existing.imdbId === movie.imdbId &&
+          existing.title === movie.title &&
+          existing.originalTitle === movie.originalTitle &&
+          existing.aliasesJson === aliasesJson &&
+          existing.year === movie.year &&
+          existing.runtimeMinutes === movie.runtimeMinutes &&
+          existing.monitored === movie.monitored &&
+          existing.hasFile === movie.hasFile;
+        if (sameRow) continue;
+
+        if (existing) idsToDelete.push(movie.tmdbId);
+        toInsert.push({
+          tmdbId: movie.tmdbId,
+          radarrId: movie.radarrId,
+          imdbId: movie.imdbId,
+          title: movie.title,
+          originalTitle: movie.originalTitle,
+          aliasesJson,
+          year: movie.year,
+          runtimeMinutes: movie.runtimeMinutes,
+          monitored: movie.monitored,
+          hasFile: movie.hasFile,
+          syncedAt,
         });
+      }
+
+      for (let i = 0; i < idsToDelete.length; i += chunkSize) {
+        await tx.arrMovie.deleteMany({
+          where: { tmdbId: { in: idsToDelete.slice(i, i + chunkSize) } },
+        });
+      }
+      for (let i = 0; i < toInsert.length; i += chunkSize) {
+        await tx.arrMovie.createMany({ data: toInsert.slice(i, i + chunkSize) });
       }
     },
     { timeout: 60_000 }

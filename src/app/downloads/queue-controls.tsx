@@ -47,6 +47,8 @@ export interface UiQueueSummary {
   mbleft: string;
   diskspace1: string;
   diskspacetotal1: string;
+  diskspace2?: string;
+  diskspacetotal2?: string;
 }
 
 const PRIORITY_OPTIONS: Array<{ value: -1 | 0 | 1 | 2; label: string; sabLabel: string }> = [
@@ -85,8 +87,8 @@ export function QueueStatusHeader({
   sseConnected: boolean;
   onToggleGlobalPause: (pause: boolean) => void;
 }) {
-  const freeGb = parseGb(summary.diskspace1);
-  const totalGb = parseGb(summary.diskspacetotal1);
+  const freeGb = parseGb(summary.diskspace2 ?? summary.diskspace1);
+  const totalGb = parseGb(summary.diskspacetotal2 ?? summary.diskspacetotal1);
   const usedPercent =
     totalGb > 0 ? Math.min(100, Math.max(0, Math.round(((totalGb - freeGb) / totalGb) * 100))) : 0;
   const lowDisk = totalGb > 0 && freeGb < 2;
@@ -237,7 +239,7 @@ export function QueueTable({
               const busy = !writesEnabled || pendingIds.has(item.nzo_id);
               const lowerStatus = item.status.toLowerCase();
               const isPaused = lowerStatus === "paused";
-              const isQueued = lowerStatus === "queued";
+              const isPausable = lowerStatus === "queued" || lowerStatus === "downloading";
               const categoryOptions = categories.includes(item.cat)
                 ? categories
                 : [item.cat, ...categories];
@@ -316,12 +318,12 @@ export function QueueTable({
                         <Button
                           variant="ghost"
                           size="icon"
-                          disabled={busy || !isQueued}
+                          disabled={busy || !isPausable}
                           onClick={() => onPauseItem(item.nzo_id)}
                           title={
-                            isQueued
+                            isPausable
                               ? "Auftrag pausieren"
-                              : "Laufende Transfers können nicht pausiert, nur abgebrochen werden"
+                              : "Während der Konvertierung nicht pausierbar"
                           }
                           aria-label={`Pausieren: ${item.filename}`}
                         >

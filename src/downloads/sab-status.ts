@@ -171,13 +171,15 @@ export async function getDiskSpaceMetrics(options?: DiskSpaceOptions): Promise<D
       return cached.metrics;
     }
 
+    // SABnzbd API contract: diskspace1 / diskspacetotal1 = temporary (incomplete) download dir,
+    // diskspace2 / diskspacetotal2 = complete download dir.
     const metrics: DiskSpaceMetrics = {
-      diskspace1: completeStats?.freeGb ?? cached?.metrics.diskspace1 ?? ZERO_PATH_STATS.freeGb,
-      diskspace2: tempStats?.freeGb ?? cached?.metrics.diskspace2 ?? ZERO_PATH_STATS.freeGb,
+      diskspace1: tempStats?.freeGb ?? cached?.metrics.diskspace1 ?? ZERO_PATH_STATS.freeGb,
+      diskspace2: completeStats?.freeGb ?? cached?.metrics.diskspace2 ?? ZERO_PATH_STATS.freeGb,
       diskspacetotal1:
-        completeStats?.totalGb ?? cached?.metrics.diskspacetotal1 ?? ZERO_PATH_STATS.totalGb,
+        tempStats?.totalGb ?? cached?.metrics.diskspacetotal1 ?? ZERO_PATH_STATS.totalGb,
       diskspacetotal2:
-        tempStats?.totalGb ?? cached?.metrics.diskspacetotal2 ?? ZERO_PATH_STATS.totalGb,
+        completeStats?.totalGb ?? cached?.metrics.diskspacetotal2 ?? ZERO_PATH_STATS.totalGb,
     };
     if (completeStats || tempStats) {
       diskSpaceCache.set(cacheKey, { metrics, updatedAt: now() });

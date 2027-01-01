@@ -1,5 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDiskSpaceMetrics, resetDiskSpaceCache } from "./sab-status";
+import { getConfigResponse } from "./categories";
+
+vi.mock("@/lib/settings", () => ({
+  getSetting: async () => null,
+}));
 
 function makeStatFs(freeGb: number, totalGb: number) {
   const bsize = 4096;
@@ -17,6 +22,35 @@ function makeStatFs(freeGb: number, totalGb: number) {
 describe("SAB diskspace metrics cache & timeout resilience", () => {
   beforeEach(() => {
     resetDiskSpaceCache();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("maps diskspace1 to temp (incomplete) dir and diskspace2 to complete dir per SABnzbd contract", async () => {
+    const statfs = vi.fn(async (target: string) => {
+      if (String(target).includes("incomplete")) return makeStatFs(120, 200);
+      return makeStatFs(850, 1000);
+    });
+    const metrics = await getDiskSpaceMetrics({
+      basePath: "/synthetic/complete",
+      tempPath: "/synthetic/incomplete",
+      statfs: statfs as never,
+      ttlMs: 30_000,
+      now: () => 50_000,
+    });
+    expect(metrics).toEqual({
+      diskspace1: "120.00",
+      diskspacetotal1: "200.00",
+      diskspace2: "850.00",
+      diskspacetotal2: "1000.00",
+    });
+
+    // SAB get_config complete_dir respects DOWNLOAD_FOLDER_PATH_MAPPING when configured
+    vi.stubEnv("DOWNLOAD_FOLDER_PATH_MAPPING", "/host-mapped/downloads");
+    const cfg = (await getConfigResponse()) as { config: { misc: { complete_dir: string } } };
+    expect(cfg.config.misc.complete_dir).toBe("/host-mapped/downloads");
   });
 
   it("caches statfs results within TTL and refreshes after expiry", async () => {

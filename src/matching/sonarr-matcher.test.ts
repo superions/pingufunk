@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchSonarrEpisodes, sonarrDurationCheck } from "@/matching/pipeline";
-import type { ApiResultItem, TvdbData } from "@/types";
+import { EpisodeType, type ApiResultItem, type TvdbData } from "@/types";
 import { withDecisionDiagnostics } from "@/lib/decision-diagnostics-runtime";
 
 const show: TvdbData = {
@@ -764,5 +764,186 @@ describe("S2.1 strictly intra-season runtime inference and S2.2 alternateNames m
         10
       )
     ).toHaveLength(2);
+  });
+
+  it("parses 1x02 / S01 E02 / S01 / E02 safely, avoids fabricating daily dates, and matches Stage-2 daily & double-episodes (Welle 1 P3)", async () => {
+    const { generateTitle, parseEpisodeFromTitle } = await import("./release-title");
+
+    // 1. Extended coordinate formats & strict negative guards against aspect ratios / resolutions
+    expect(parseEpisodeFromTitle("Krimi 1x02 - Der Fall")).toMatchObject({
+      season: 1,
+      episodes: [2],
+      episodeName: "Krimi - Der Fall",
+    });
+    expect(parseEpisodeFromTitle("Krimi 01x05-06 Doppel")).toMatchObject({
+      season: 1,
+      episodes: [5, 6],
+    });
+    expect(parseEpisodeFromTitle("Krimi S01 E02 - Der Fall")).toMatchObject({
+      season: 1,
+      episodes: [2],
+    });
+    expect(parseEpisodeFromTitle("Krimi (S01 / E02) - Der Fall")).toMatchObject({
+      season: 1,
+      episodes: [2],
+    });
+    expect(parseEpisodeFromTitle("Doku in 16x9 und 1920x1080")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    expect(parseEpisodeFromTitle("Klassiker in 4x3")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    expect(parseEpisodeFromTitle("Sendung Folge 1 (1/6)")).toMatchObject({
+      season: null,
+      episodes: [1],
+    });
+    expect(parseEpisodeFromTitle("Sendung S01E01 und 1x02")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    // Cycle 1 P1.1 guards: hyphenated numeric titles must NOT turn single episodes into ranges;
+    // hex `0x10` and mid-token `4x100m`/`1x02500` must NOT match.
+    expect(parseEpisodeFromTitle("Show S01E01 - 2 Dinge")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    expect(parseEpisodeFromTitle("Leichtathletik 4x100m Staffel")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    expect(parseEpisodeFromTitle("Hexadezimal 0x10 erklärt")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    expect(parseEpisodeFromTitle("Show 1x02500 Test")).toMatchObject({
+      season: null,
+      episodes: [],
+    });
+    expect(parseEpisodeFromTitle("Show S01E01 - E02 Doppelfolge")).toMatchObject({
+      season: 1,
+      episodes: [1, 2],
+    });
+
+    // 2. Daily title generation never fabricates today's date when episode.aired is null
+    const undatedDailyTitle = generateTitle(
+      {
+        episode: {
+          name: "Tagesausgabe",
+          seasonNumber: 2026,
+          episodeNumber: 12,
+          aired: null,
+          runtime: 30,
+        },
+        item,
+        showName: "Magazin",
+        matchedTitle: "Tagesausgabe",
+        tvdbId: 42,
+      },
+      "1080p",
+      EpisodeType.Daily
+    );
+    expect(undatedDailyTitle).toContain("S2026E12");
+    expect(undatedDailyTitle).not.toContain(new Date().toISOString().split("T")[0]);
+
+    // 3. Native Stage-2 daily airdate matching (DD.MM.YYYY & YYYY-MM-DD; conflicting dates rejected)
+    const dailyShow: TvdbData = {
+      id: 9100,
+      name: "Kulturzeit",
+      germanName: "Kulturzeit",
+      aliases: [],
+      seriesType: "daily",
+      sonarrVerifiedCoordinates: ["2026:1", "2026:2"],
+      episodes: [
+        mkEpisode(2026, 1, "Sendung 1", 35, { aired: new Date("2026-06-15T00:00:00.000Z") }),
+        mkEpisode(2026, 2, "Sendung 2", 35, { aired: new Date("2026-06-16T00:00:00.000Z") }),
+      ],
+    };
+    const dailyMatched = matchSonarrEpisodes(
+      dailyShow,
+      [
+        {
+          ...item,
+          topic: "Kulturzeit",
+          title: "Kulturzeit vom 15.06.2026",
+          duration: 35 * 60,
+        },
+        {
+          ...item,
+          topic: "Kulturzeit",
+          title: "Kulturzeit 2026-06-16",
+          duration: 35 * 60,
+        },
+        {
+          ...item,
+          topic: "Kulturzeit",
+          title: "Kulturzeit 15.06.2026 vs 16.06.2026",
+          duration: 35 * 60,
+        },
+      ],
+      300,
+      10
+    );
+    expect(dailyMatched.map((m) => m.episode.episodeNumber)).toEqual([1, 2]);
+
+    // 4. Native Stage-2 consecutive multi-episode matching (`S01E01E02` / `1x01-02`) with combined runtime check
+    const doubleEpShow: TvdbData = {
+      id: 9101,
+      name: "Nordkrimi",
+      germanName: "Nordkrimi",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1", "1:2", "1:3"],
+      episodes: [
+        mkEpisode(1, 1, "Auftakt", 45),
+        mkEpisode(1, 2, "Verfolgung", 45),
+        mkEpisode(1, 3, "Finale", 45),
+      ],
+    };
+    const doubleMatches = matchSonarrEpisodes(
+      doubleEpShow,
+      [
+        // Valid 90-min double episode -> emits pairedEpisodes [ep1, ep2]
+        { ...item, topic: "Nordkrimi", title: "Nordkrimi (S01E01E02)", duration: 90 * 60 },
+        // Single-episode duration (45 min) for S01E01E02 must fail combined runtime check
+        { ...item, topic: "Nordkrimi", title: "Nordkrimi (S01E01-E02)", duration: 45 * 60 },
+        // Non-consecutive (S01E01E03) must not match
+        { ...item, topic: "Nordkrimi", title: "Nordkrimi (S01E01E03)", duration: 90 * 60 },
+        // Contradicting title belonging to episode 3 must fail closed
+        { ...item, topic: "Nordkrimi", title: "Finale (S01E01E02)", duration: 90 * 60 },
+      ],
+      300,
+      10
+    );
+    expect(doubleMatches).toHaveLength(1);
+    expect(doubleMatches[0].pairedEpisodes?.map((ep) => ep.episodeNumber)).toEqual([1, 2]);
+
+    // Cycle 1 P2.4: explainSeries stays aligned with live matching on double-episodes when querying episode 2
+    const { explainSeries } = await import("./explain-series");
+    const { DEFAULT_LANGUAGE_POLICY } = await import("@/lib/language-policy");
+    const explainedEp2 = explainSeries(
+      [
+        { ...item, topic: "Nordkrimi", title: "Nordkrimi (S01E01E02)", duration: 90 * 60 },
+        { ...item, topic: "Nordkrimi", title: "Nordkrimi (S01E01-E02)", duration: 45 * 60 },
+      ],
+      doubleEpShow,
+      {
+        season: 1,
+        episode: 2,
+        minDurationSeconds: 300,
+        sonarrTolerance: 10,
+        matchingStrategy: "fuzzy",
+        matchingThreshold: 0.7,
+        languagePolicy: DEFAULT_LANGUAGE_POLICY,
+        ruleTopics: [],
+        enrichmentByItem: new Map(),
+      }
+    );
+    expect(explainedEp2[0]).toMatchObject({
+      verdict: "matched",
+      matching: { matched: true, matchedEpisode: "S01E01E02" },
+    });
+    expect(explainedEp2[1].verdict).toBe("rejected");
+    expect(explainedEp2[1].rejectionReason).toContain("Doppelfolge");
   });
 });

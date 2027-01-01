@@ -164,7 +164,13 @@ function createRssItems(
     ),
   ];
 
-  if ((info.episode.seasonNumber > 1950 || info.seriesType === "daily") && !info.pairedEpisodes) {
+  const hasValidAirDate =
+    Boolean(info.episode.aired) && !Number.isNaN(new Date(info.episode.aired!).getTime());
+  if (
+    (info.episode.seasonNumber > 1950 || info.seriesType === "daily") &&
+    !info.pairedEpisodes &&
+    hasValidAirDate
+  ) {
     items.push(
       createRssItem(
         info,

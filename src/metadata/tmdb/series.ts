@@ -1,3 +1,4 @@
+import { LRUCache } from "lru-cache";
 import { z } from "zod";
 import {
   cacheMetadataMiss,
@@ -6,6 +7,7 @@ import {
   metadataCacheKey,
   tvdbCache,
 } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
 import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import type { RequestBudgetLike } from "@/types/budget";
 import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
@@ -428,4 +430,111 @@ async function buildShowFromDetails(
   }
 
   return tvdbData;
+}
+
+const tmdbExternalTvdbCache = createProcessSingleton(
+  "metadata.tmdbExternalTvdbCache",
+  () => new LRUCache<string, number>({ max: 512, ttl: 600_000 })
+);
+
+const MAX_INT32_ID = 2_147_483_647;
+
+const tmdbExternalIdsSchema = z.object({
+  tvdb_id: z.number().int().positive().max(MAX_INT32_ID).nullable().optional(),
+});
+
+const tmdbFindTvSchema = z.object({
+  tv_results: z
+    .array(z.object({ id: z.number().int().positive().max(MAX_INT32_ID) }))
+    .max(20)
+    .optional(),
+});
+
+/**
+ * Resolve a TVDB series ID from a TMDB series ID or IMDb ID via TMDB v3 without requiring Sonarr
+ * (enables standalone Prowlarr `t=tvsearch&tmdbid=...` / `imdbid=...` requests).
+ */
+export async function resolveTvdbIdByExternalId(
+  lookup: { tmdbId?: number | null; imdbId?: string | null },
+  budget?: RequestBudgetLike
+): Promise<number | null> {
+  const apiKey = await getApiKey();
+  if (!apiKey) return null;
+
+  const normalizedImdb =
+    lookup.imdbId && /^tt\d{7,10}$/i.test(lookup.imdbId.trim())
+      ? lookup.imdbId.trim().toLowerCase()
+      : null;
+  const validTmdb =
+    typeof lookup.tmdbId === "number" &&
+    Number.isSafeInteger(lookup.tmdbId) &&
+    lookup.tmdbId > 0 &&
+    lookup.tmdbId <= MAX_INT32_ID
+      ? lookup.tmdbId
+      : null;
+  if (!validTmdb && !normalizedImdb) return null;
+
+  const cacheKey = metadataCacheKey("tmdb-ext-tvdb", [validTmdb, normalizedImdb], apiKey);
+  const cached = tmdbExternalTvdbCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  if (hasMetadataMiss(cacheKey)) return null;
+
+  const headers = getAuthHeaders(apiKey);
+  try {
+    let tmdbSeriesId = validTmdb;
+    if (!tmdbSeriesId && normalizedImdb) {
+      const findRes = await fetchWithRetry(
+        getApiUrl(`/find/${encodeURIComponent(normalizedImdb)}?external_source=imdb_id`),
+        { headers },
+        { requestBudget: budget, maxRetries: 0 }
+      );
+      if (!findRes.ok) {
+        void findRes.body?.cancel().catch(() => {});
+        return null;
+      }
+      const parsedFind = tmdbFindTvSchema.safeParse(
+        await readBoundedProviderJson(
+          findRes,
+          budget?.deadlineAt ?? Date.now() + 10_000,
+          128 * 1024
+        )
+      );
+      if (!parsedFind.success) return null;
+      tmdbSeriesId = parsedFind.data.tv_results?.[0]?.id ?? null;
+    }
+    if (!tmdbSeriesId) {
+      cacheMetadataMiss(cacheKey);
+      return null;
+    }
+
+    const extRes = await fetchWithRetry(
+      getApiUrl(`/tv/${tmdbSeriesId}/external_ids`),
+      { headers },
+      { requestBudget: budget, maxRetries: 0 }
+    );
+    if (extRes.status === 404) {
+      void extRes.body?.cancel().catch(() => {});
+      cacheMetadataMiss(cacheKey);
+      return null;
+    }
+    if (!extRes.ok) {
+      void extRes.body?.cancel().catch(() => {});
+      return null;
+    }
+    const parsedExt = tmdbExternalIdsSchema.safeParse(
+      await readBoundedProviderJson(extRes, budget?.deadlineAt ?? Date.now() + 10_000, 64 * 1024)
+    );
+    if (!parsedExt.success) return null;
+    const tvdbId = parsedExt.data.tvdb_id ?? null;
+    if (tvdbId !== null) {
+      tmdbExternalTvdbCache.set(cacheKey, tvdbId);
+    } else {
+      cacheMetadataMiss(cacheKey);
+    }
+    return tvdbId;
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
+    logger.warn("TMDB", "External TV-ID resolution failed", describeError(error));
+    return null;
+  }
 }

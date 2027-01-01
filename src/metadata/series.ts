@@ -1,13 +1,19 @@
 import { LRUCache } from "lru-cache";
+import { z } from "zod";
 import { prisma, writeTransaction } from "@/lib/db";
 import { writesEnabled } from "@/lib/write-gate";
-import { getMetadataTTL, metadataCacheKey } from "@/lib/cache";
+import { cacheMetadataMiss, getMetadataTTL, hasMetadataMiss, metadataCacheKey } from "@/lib/cache";
+import { createProcessSingleton } from "@/lib/process-singleton";
+import { FetchBudgetError, fetchWithRetry } from "@/lib/fetch-retry";
 import { getCredentialSetting } from "@/lib/settings";
-import { ProviderResponseError } from "@/lib/bounded-provider-json";
+import { ProviderResponseError, readBoundedProviderJson } from "@/lib/bounded-provider-json";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
-import { getShowInfoByTvdbId as getTvdbShow } from "@/metadata/tvdb";
-import { getShowInfoByTvdbId as getTmdbShow } from "@/metadata/tmdb";
+import { getShowInfoByTvdbId as getTvdbShow, resolveTvdbIdByRemoteId } from "@/metadata/tvdb";
+import {
+  getShowInfoByTvdbId as getTmdbShow,
+  resolveTvdbIdByExternalId as resolveTmdbExternalTvdbId,
+} from "@/metadata/tmdb";
 import {
   isIncompleteSeriesMetadata,
   markIncompleteSeriesMetadata,
@@ -357,6 +363,69 @@ async function defaultGetArrSeries(
   }
 }
 
+const MAX_INT32_ID = 2_147_483_647;
+
+const tvMazeTvdbCache = createProcessSingleton(
+  "metadata.tvMazeTvdbCache",
+  () => new LRUCache<string, number>({ max: 256, ttl: 600_000 })
+);
+
+const tvMazeShowSchema = z.object({
+  externals: z
+    .object({ thetvdb: z.number().int().positive().max(MAX_INT32_ID).nullable().optional() })
+    .optional(),
+});
+
+async function resolveTvdbIdByTvMazeId(
+  tvMazeId: number,
+  budget?: RequestBudgetLike
+): Promise<number | null> {
+  if (!Number.isSafeInteger(tvMazeId) || tvMazeId < 1 || tvMazeId > MAX_INT32_ID) return null;
+  // Only issue external TVMaze lookups when an external metadata provider (TMDB or TVDB) is
+  // configured so offline/local-only installations never perform unexpected outbound egress.
+  const [tvdbKey, tmdbKey] = await Promise.all([
+    getCredentialSetting("api.tvdb.key"),
+    getCredentialSetting("api.tmdb.key"),
+  ]);
+  if (!tvdbKey && !tmdbKey?.startsWith("eyJ")) return null;
+
+  const cacheKey = metadataCacheKey("tvmaze-tvdb", tvMazeId, null);
+  const cached = tvMazeTvdbCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  if (hasMetadataMiss(cacheKey)) return null;
+  try {
+    const response = await fetchWithRetry(
+      `https://api.tvmaze.com/shows/${tvMazeId}`,
+      { headers: { Accept: "application/json" }, redirect: "error" },
+      { requestBudget: budget, maxRetries: 0 }
+    );
+    if (response.status === 404) {
+      void response.body?.cancel().catch(() => {});
+      cacheMetadataMiss(cacheKey);
+      return null;
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const parsed = tvMazeShowSchema.safeParse(
+      await readBoundedProviderJson(response, budget?.deadlineAt ?? Date.now() + 10_000, 128 * 1024)
+    );
+    if (!parsed.success) return null;
+    const tvdbId = parsed.data.externals?.thetvdb ?? null;
+    if (tvdbId !== null) {
+      tvMazeTvdbCache.set(cacheKey, tvdbId);
+    } else {
+      cacheMetadataMiss(cacheKey);
+    }
+    return tvdbId;
+  } catch (error) {
+    if (error instanceof FetchBudgetError) throw error;
+    logger.warn("Metadata", "TVMaze external-ID lookup failed", describeError(error));
+    return null;
+  }
+}
+
 async function resolveTvdbIdFromExternalIds(
   input: SeriesLookupInput,
   budget?: RequestBudgetLike
@@ -371,16 +440,40 @@ async function resolveTvdbIdFromExternalIds(
   if (snapshotTvdbId !== null) return snapshotTvdbId;
 
   const live = getLiveArrMetadataFallback();
-  if (!live) return null;
-  try {
-    return await live.findLiveSeriesTvdbId(input, budget);
-  } catch (error) {
-    if (await hasArrSeriesSnapshot()) {
-      logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
-      return null;
+  let liveError: unknown = null;
+  if (live) {
+    try {
+      const fromLive = await live.findLiveSeriesTvdbId(input, budget);
+      if (fromLive !== null) return fromLive;
+    } catch (error) {
+      if (await hasArrSeriesSnapshot()) {
+        logger.warn("Metadata", "Live Sonarr external-ID fallback failed after snapshot miss");
+      } else {
+        liveError = error;
+      }
     }
-    throw error;
   }
+
+  // Standalone Prowlarr fallback: resolve `tmdbid`, `imdbid`, or `tvmazeid` via configured
+  // metadata providers even when Sonarr is disabled or does not contain the series.
+  if (input.tmdbId || input.imdbId) {
+    const fromTmdb = await resolveTmdbExternalTvdbId(
+      { tmdbId: input.tmdbId, imdbId: input.imdbId },
+      budget
+    );
+    if (fromTmdb !== null) return fromTmdb;
+  }
+  if (input.imdbId) {
+    const fromTvdb = await resolveTvdbIdByRemoteId(input.imdbId, budget);
+    if (fromTvdb !== null) return fromTvdb;
+  }
+  if (input.tvMazeId) {
+    const fromTvMaze = await resolveTvdbIdByTvMazeId(input.tvMazeId, budget);
+    if (fromTvMaze !== null) return fromTvMaze;
+  }
+
+  if (liveError) throw liveError;
+  return null;
 }
 
 /**

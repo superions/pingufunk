@@ -170,9 +170,13 @@ async function runSonarrSync(): Promise<boolean> {
     const session = await openSonarrSession();
     if (!session) return false;
     const seriesList = await session.inventory(new HttpRequestBudget(8, 15_000), true);
+    // Only fetch & snapshot monitored series: skipping unmonitored series avoids N unnecessary
+    // episode HTTP requests and avoids empty-episode ArrSeries rows that would shadow live fallback
+    // during manual Sonarr interactive searches on unmonitored shows.
+    const monitoredSeries = seriesList.filter((series) => series.monitored);
     const items = [];
     const failedTvdbIds: number[] = [];
-    for (const series of seriesList) {
+    for (const series of monitoredSeries) {
       try {
         const show = await session.episodes(series, new HttpRequestBudget(4, 15_000), true);
         items.push(show);
@@ -185,7 +189,7 @@ async function runSonarrSync(): Promise<boolean> {
         });
       }
     }
-    if (seriesList.length > 0 && items.length === 0) {
+    if (monitoredSeries.length > 0 && items.length === 0) {
       throw new Error("All Sonarr episode fetches failed; retaining previous snapshot");
     }
     const syncedAt = new Date();

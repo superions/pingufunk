@@ -1,4 +1,5 @@
 import { isPlaceholderEpisodeTitle } from "@/lib/episode-title";
+import { formatBerlinCalendarDate, parseGermanDate } from "@/lib/german-date";
 import { DEFAULT_LANGUAGE_POLICY, type LanguagePolicy } from "@/lib/language-policy";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
@@ -204,6 +205,35 @@ function lookupTitleMatches(
   return matched;
 }
 
+function extractExplicitCalendarDate(title: string): string | null {
+  const candidates: string[] = [];
+  const isoMatches = title.matchAll(/\b((?:19|20)\d{2}-\d{2}-\d{2})\b/g);
+  for (const m of isoMatches) candidates.push(m[1]);
+  const dotMatches = title.matchAll(/\b(\d{1,2}\.\d{1,2}\.(?:19|20)\d{2})\b/g);
+  for (const m of dotMatches) candidates.push(m[1]);
+  const monthMatches = title.matchAll(
+    /\b(\d{1,2}\.\s*(?:Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s+(?:19|20)\d{2})\b/gi
+  );
+  for (const m of monthMatches) candidates.push(m[1]);
+
+  const parsedDays = new Set<string>();
+  for (const raw of candidates) {
+    const parsed = parseGermanDate(raw);
+    if (parsed) parsedDays.add(parsed.toISOString().slice(0, 10));
+  }
+  // Fail closed if conflicting dates appear in the same title.
+  return parsedDays.size === 1 ? [...parsedDays][0] : null;
+}
+
+function episodeAiredCalendarDays(aired: Date | string | null | undefined): string[] {
+  if (!aired) return [];
+  const date = aired instanceof Date ? aired : new Date(aired);
+  if (!Number.isFinite(date.getTime())) return [];
+  const utcDay = date.toISOString().slice(0, 10);
+  const berlinDay = formatBerlinCalendarDate(date);
+  return utcDay === berlinDay ? [utcDay] : [utcDay, berlinDay];
+}
+
 export function matchSonarrEpisodes(
   show: TvdbData,
   candidates: ApiResultItem[],
@@ -358,6 +388,118 @@ export function matchSonarrEpisodes(
     const title = normalizeEpisodeTitle(cleanedTitle);
     const titleNum = normalizeEpisodeTitleWithNumbers(cleanedTitle);
     const titleMatches = lookupTitleMatches(activeTitleIndexes, title, titleNum);
+
+    // Stage 2a: Verified consecutive double-episode match (`S01E01E02` / `S01E01-E02` / `1x01-02`)
+    if (
+      sourceSeason !== null &&
+      sourceEpisodes.length === 2 &&
+      sourceEpisodes[1] === sourceEpisodes[0] + 1
+    ) {
+      const ep1Info = episodeInfos.find(
+        (info) =>
+          info.episode.seasonNumber === sourceSeason &&
+          info.episode.episodeNumber === sourceEpisodes[0]
+      );
+      const ep2Info = episodeInfos.find(
+        (info) =>
+          info.episode.seasonNumber === sourceSeason &&
+          info.episode.episodeNumber === sourceEpisodes[1]
+      );
+      if (ep1Info && ep2Info) {
+        const yearConflict = sourceYears.some(
+          (year) =>
+            (ep1Info.airedYear === null || year !== ep1Info.airedYear) &&
+            (ep2Info.airedYear === null || year !== ep2Info.airedYear)
+        );
+        const rt1 = ep1Info.ownRuntime ?? ep1Info.inferredRuntime;
+        const rt2 = ep2Info.ownRuntime ?? ep2Info.inferredRuntime;
+        let contradictsOther = false;
+        if (
+          title &&
+          !nameSet.has(normalizeMatchText(cleanedTitle)) &&
+          !isGenericEpisodeSegment(cleanedTitle, titleNum)
+        ) {
+          allShowConcreteTitleIndexes ??= buildEpisodeTitleIndexes(show.episodes, names, true);
+          const knownMatches = lookupTitleMatches(allShowConcreteTitleIndexes, title, titleNum);
+          contradictsOther =
+            knownMatches.size > 0 &&
+            !knownMatches.has(ep1Info.episode) &&
+            !knownMatches.has(ep2Info.episode);
+        }
+        if (!yearConflict && !contradictsOther && rt1 !== null && rt2 !== null) {
+          const combinedRuntimeSec = (rt1 + rt2) * 60;
+          const durationOk = verifiedDurationCheck(
+            item.duration,
+            combinedRuntimeSec,
+            minimumSeconds,
+            tolerancePercent
+          ).accepted;
+          recordDecision("identity", "identity_verified", "proven");
+          recordDecision(
+            "runtime",
+            durationOk ? "runtime_verified" : "runtime_outside_tolerance",
+            durationOk ? "proven" : "conflicting"
+          );
+          if (durationOk) {
+            matches.push({
+              episode: ep1Info.episode,
+              pairedEpisodes: [ep1Info.episode, ep2Info.episode],
+              item,
+              showName: show.germanName || show.name,
+              releaseShowName: show.sonarrReleaseName,
+              matchedTitle: item.title,
+              tvdbId: show.id,
+              ...seriesMatchMeta(show),
+            });
+          }
+          continue;
+        }
+      }
+      recordDecision("identity", "coordinate_conflict", "conflicting");
+      continue;
+    }
+
+    // Stage 2b: Native daily airdate match (`show.seriesType === "daily"`) via explicit title date
+    if (show.seriesType === "daily" && sourceSeason === null && sourceEpisodes.length === 0) {
+      const explicitDate = extractExplicitCalendarDate(item.title);
+      if (explicitDate) {
+        const dailyMatches = episodeInfos.filter((info) =>
+          episodeAiredCalendarDays(info.episode.aired).includes(explicitDate)
+        );
+        if (dailyMatches.length === 1) {
+          const matchedDaily = dailyMatches[0];
+          const effectiveRuntime = matchedDaily.ownRuntime ?? matchedDaily.inferredRuntime;
+          const durationOk = verifiedDurationCheck(
+            item.duration,
+            effectiveRuntime === null ? null : effectiveRuntime * 60,
+            minimumSeconds,
+            tolerancePercent
+          ).accepted;
+          recordDecision("identity", "identity_verified", "proven");
+          recordDecision(
+            "runtime",
+            !durationOk
+              ? "runtime_outside_tolerance"
+              : effectiveRuntime !== null
+                ? "runtime_verified"
+                : "runtime_missing",
+            !durationOk ? "conflicting" : effectiveRuntime !== null ? "proven" : "missing"
+          );
+          if (durationOk) {
+            matches.push({
+              episode: matchedDaily.episode,
+              item,
+              showName: show.germanName || show.name,
+              releaseShowName: show.sonarrReleaseName,
+              matchedTitle: item.title,
+              tvdbId: show.id,
+              ...seriesMatchMeta(show),
+            });
+          }
+          continue;
+        }
+      }
+    }
 
     let possible: TvdbData["episodes"][number][];
     if (sourceSeason === null && sourceEpisodes.length === 0 && sourceYears.length === 0) {

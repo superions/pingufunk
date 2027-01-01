@@ -56,6 +56,7 @@ interface DownloadWorkerState {
   activeControllers: Map<string, AbortController>;
   activeWork: Map<string, Promise<void>>;
   cancelledJobs: Set<string>;
+  pausedJobs: Set<string>;
   queuePaused: boolean;
   queuePausedHydrated: boolean;
   sourceWorkers: Set<JobTransport>;
@@ -82,6 +83,7 @@ export function getDownloadWorkerState(): DownloadWorkerState {
     activeControllers: new Map(),
     activeWork: new Map(),
     cancelledJobs: new Set(),
+    pausedJobs: new Set(),
     queuePaused: false,
     queuePausedHydrated: false,
     sourceWorkers: new Set(),
@@ -114,6 +116,7 @@ export function setQueuePaused(paused: boolean): void {
  */
 export function cancelActiveDownload(downloadId: string): Promise<void> | null {
   const runtime = getDownloadWorkerState();
+  runtime.pausedJobs.delete(downloadId);
   runtime.cancelledJobs.add(downloadId);
   runtime.pendingFailures.delete(downloadId);
   const controller = runtime.activeControllers.get(downloadId);
@@ -126,4 +129,25 @@ export function cancelActiveDownload(downloadId: string): Promise<void> | null {
 /** Release cancellation tombstone once a non-running queued job row is deleted from the DB. */
 export function clearCancelledDownload(downloadId: string): void {
   getDownloadWorkerState().cancelledJobs.delete(downloadId);
+}
+
+/**
+ * Abort an actively downloading job so `pauseQueueItems` transitions it cleanly to `paused`
+ * without marking it failed. Returns the settling promise when active.
+ */
+export function pauseActiveDownload(downloadId: string): Promise<void> | null {
+  const runtime = getDownloadWorkerState();
+  if (runtime.cancelledJobs.has(downloadId)) return runtime.activeWork.get(downloadId) ?? null;
+  runtime.pausedJobs.add(downloadId);
+  runtime.pendingFailures.delete(downloadId);
+  const controller = runtime.activeControllers.get(downloadId);
+  if (controller && !controller.signal.aborted) {
+    controller.abort(new Error("Download paused"));
+  }
+  return runtime.activeWork.get(downloadId) ?? null;
+}
+
+/** Release a pause marker once a job is paused without active work or resumed to queued. */
+export function clearPausedDownload(downloadId: string): void {
+  getDownloadWorkerState().pausedJobs.delete(downloadId);
 }

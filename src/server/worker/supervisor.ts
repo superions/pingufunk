@@ -36,6 +36,14 @@ function scheduleQueueRecovery(): void {
   runtime.recoveryTimer.unref();
 }
 
+async function hasForceQueuedDownload(): Promise<boolean> {
+  const row = await prisma.download.findFirst({
+    where: { status: "queued", priority: { gte: 2 } },
+    select: { id: true },
+  });
+  return Boolean(row);
+}
+
 export async function startDownloadProcessing(): Promise<void> {
   assertWritesEnabled();
   if (runtime.shuttingDown) throw new Error("Worker is shutting down");
@@ -44,23 +52,25 @@ export async function startDownloadProcessing(): Promise<void> {
   // Only the new process after rollout may schedule those queued jobs again.
   if (runtime.drainRequested) return;
   if (runtime.processingPromise) {
-    // A new queue row or an unpause can arrive just after the last empty poll
-    // (or while paused boot recovery is running). Run one additional pass after
-    // the current pass rather than losing that wakeup.
-    if (!runtime.queuePaused) runtime.rerunRequested = true;
+    // A new queue row, Force-priority item, or unpause can arrive just after the last empty poll
+    // (or while paused boot recovery is running). Run one additional pass rather than losing it.
+    runtime.rerunRequested = true;
     return runtime.processingPromise;
   }
   if (runtime.queuePaused) {
-    // Boot crash recovery must still mark orphaned downloading/converting rows failed
-    // even when the queue is durably paused, without starting any queued transfers.
-    const hasInterrupted = await prisma.download.findFirst({
-      where: { status: { in: ["downloading", "converting"] } },
-      select: { id: true },
-    });
-    if (!hasInterrupted && runtime.queuePaused) return;
+    // Boot crash recovery must still mark orphaned downloading/converting rows failed,
+    // and Force-priority (>= 2) queued items still run while the global queue is paused.
+    const [hasInterrupted, hasForceQueued] = await Promise.all([
+      prisma.download.findFirst({
+        where: { status: { in: ["downloading", "converting"] } },
+        select: { id: true },
+      }),
+      hasForceQueuedDownload(),
+    ]);
+    if (!hasInterrupted && !hasForceQueued && runtime.queuePaused) return;
     if (runtime.shuttingDown || runtime.drainRequested) return;
     if (runtime.processingPromise) {
-      if (!runtime.queuePaused) runtime.rerunRequested = true;
+      runtime.rerunRequested = true;
       return runtime.processingPromise;
     }
   }
@@ -72,7 +82,11 @@ export async function startDownloadProcessing(): Promise<void> {
       do {
         runtime.rerunRequested = false;
         if (runtime.queuePaused) {
-          await recoverInterruptedDownloads();
+          if (await hasForceQueuedDownload()) {
+            await processQueue();
+          } else {
+            await recoverInterruptedDownloads();
+          }
         } else {
           await processQueue();
         }
@@ -80,7 +94,7 @@ export async function startDownloadProcessing(): Promise<void> {
         runtime.rerunRequested &&
         !runtime.drainRequested &&
         !runtime.shuttingDown &&
-        !runtime.queuePaused
+        (!runtime.queuePaused || (await hasForceQueuedDownload()))
       );
     } catch (error) {
       // Wake the same fenced drain after a transient failure, not the failed
@@ -101,8 +115,10 @@ async function processQueue(): Promise<void> {
     lease = await acquireWorkerLease();
     if (!lease) {
       runtime.ownershipState = "waiting";
-      if (!(await prisma.download.findFirst({ where: { status: "queued" }, select: { id: true } })))
-        return;
+      const waitingWhere = runtime.queuePaused
+        ? { status: "queued", priority: { gte: 2 } }
+        : { status: "queued" };
+      if (!(await prisma.download.findFirst({ where: waitingWhere, select: { id: true } }))) return;
       // Waiting follows only a proved busy lease, never an ambiguous DB mutation.
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
@@ -155,20 +171,28 @@ async function processQueue(): Promise<void> {
       while (
         [...available.values()].some((slots) => slots > 0) &&
         !runtime.shuttingDown &&
-        !runtime.drainRequested &&
-        !runtime.queuePaused
+        !runtime.drainRequested
       ) {
         const queued = await prisma.download.findMany({
-          where: { status: "queued" },
+          where: runtime.queuePaused
+            ? { status: "queued", priority: { gte: 2 } }
+            : { status: "queued" },
           orderBy: [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }],
           take: 100,
           ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         });
         for (const job of queued) {
-          if (runtime.drainRequested || runtime.shuttingDown || runtime.queuePaused) break;
+          if (runtime.drainRequested || runtime.shuttingDown) break;
+          if (runtime.queuePaused && job.priority < 2) break;
           // Admission precedes the asynchronous status write. A subsequent scan
           // must not start the same still-queued row a second time.
-          if (active.has(job.id) || runtime.cancelledJobs.has(job.id)) continue;
+          if (
+            active.has(job.id) ||
+            runtime.cancelledJobs.has(job.id) ||
+            runtime.pausedJobs.has(job.id)
+          ) {
+            continue;
+          }
           const family = downloadWorkerFamily(job.url, job.mediaExpectations);
           const slots = available.get(family) ?? 0;
           if (slots <= 0) continue;

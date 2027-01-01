@@ -313,4 +313,77 @@ describe("B1 rulesets schema, evaluation, topic lookup, and German date contract
     expect(findEpisodeByAirDate(show, parseGermanDate("2026-06-08")!)?.episodeNumber).toBe(1);
     expect(findEpisodeByAirDate(show, parseGermanDate("2026-06-07")!)).toBeUndefined();
   });
+
+  it("supports NotContains, NotRegex, caseInsensitive regex flags, and ReDoS guards (Welle 1 P3)", async () => {
+    const { filterMatches, rulesetFilterSchema } = await import("./ruleset-eval");
+    const { MatchType } = await import("@/types");
+
+    const teaser = sampleItem({ title: "Tatort - Trailer zur Folge" });
+    const full = sampleItem({ title: "Tatort - Borowski im Regen" });
+
+    expect(
+      filterMatches(teaser, {
+        attribute: "title",
+        type: MatchType.NotContains,
+        value: "trailer",
+      })
+    ).toBe(false);
+    expect(
+      filterMatches(full, {
+        attribute: "title",
+        type: MatchType.NotContains,
+        value: "trailer",
+      })
+    ).toBe(true);
+
+    // Case-sensitive by default vs explicit caseInsensitive: true
+    expect(
+      filterMatches(teaser, {
+        attribute: "title",
+        type: MatchType.Regex,
+        value: "trailer",
+      })
+    ).toBe(false);
+    expect(
+      filterMatches(teaser, {
+        attribute: "title",
+        type: MatchType.Regex,
+        value: "trailer",
+        caseInsensitive: true,
+      })
+    ).toBe(true);
+    expect(
+      filterMatches(teaser, {
+        attribute: "title",
+        type: MatchType.NotRegex,
+        value: "trailer|vorschau",
+        caseInsensitive: true,
+      })
+    ).toBe(false);
+    expect(
+      filterMatches(full, {
+        attribute: "title",
+        type: MatchType.NotRegex,
+        value: "trailer|vorschau",
+        caseInsensitive: true,
+      })
+    ).toBe(true);
+
+    // Schema accepts NotContains / NotRegex / caseInsensitive and rejects unsafe ReDoS NotRegex
+    expect(
+      rulesetFilterSchema.safeParse({
+        attribute: "title",
+        type: "NotRegex",
+        value: "trailer",
+        caseInsensitive: true,
+      }).success
+    ).toBe(true);
+    expect(
+      rulesetFilterSchema.safeParse({
+        attribute: "title",
+        type: "NotRegex",
+        value: "(a+)+$",
+      }).success
+    ).toBe(false);
+  });
 });

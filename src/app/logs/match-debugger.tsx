@@ -10,7 +10,11 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { buildRulesetDraftHref, detectRulesetSePreset } from "@/lib/ruleset-draft";
 import type { MatchExplainResult } from "@/matching/explain";
-import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
+
+interface InventoryTargetsResponse {
+  series?: Array<{ tvdbId: number; title: string }>;
+  movies?: Array<{ tmdbId: number; title: string; year: number | null }>;
+}
 
 interface InventoryQuickOption {
   value: string;
@@ -43,7 +47,7 @@ export function MatchDebugger({ initialTarget = null }: MatchDebuggerProps) {
 
   useEffect(() => {
     let active = true;
-    apiFetch<InventoryAvailabilityResponse>("/api/inventory")
+    apiFetch<InventoryTargetsResponse>("/api/inventory?mode=targets")
       .then((data) => {
         if (!active || !data) return;
         const options: InventoryQuickOption[] = [

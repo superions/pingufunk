@@ -1330,6 +1330,13 @@ describe("O4.1 compact Newznab search/rejection activity log & SSE streaming", (
       expect(failedEvent.outcome).toBe("error");
       expect(failedEvent.detail).toContain("request_failed=1");
       expect(JSON.stringify(failedEvent)).not.toContain(secret);
+
+      // getValidationRss emits a movie-shaped validation item when called exclusively with movie categories
+      const movieOnlyValidation = getValidationRss(["2000", "2040"]);
+      expect(movieOnlyValidation).toContain("Pingufunk.Validation.2024.1080p.WEB.h264-TEST");
+      expect(movieOnlyValidation).toContain("Movies &gt; HD");
+      expect(movieOnlyValidation).not.toContain("S01E01");
+      expect(extractRssReleaseTitles(movieOnlyValidation)).toEqual([]);
     } finally {
       unsubscribe?.();
       delete process.env.PINGUFUNK_API_KEY;

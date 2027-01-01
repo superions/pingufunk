@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { withApiHandler } from "@/lib/api-handler";
+import { listArrMovieSnapshots, listArrSeriesSnapshots } from "@/inventory/store";
 import { computeInventoryAvailability } from "@/orchestration/availability";
 
 export const GET = withApiHandler(
@@ -9,6 +10,27 @@ export const GET = withApiHandler(
   },
   async ({ request }) => {
     const { searchParams } = new URL(request.url);
+    const mode = searchParams.get("mode");
+
+    // Lightweight target list for the `/logs` Match-Debugger dropdown without triggering
+    // full catalogue + SourceEnrichment availability queries across the entire library.
+    if (mode !== null && mode !== "" && mode !== "targets") {
+      return NextResponse.json(
+        { error: 'Ungültiger Parameter mode (erwartet "targets")' },
+        { status: 400 }
+      );
+    }
+    if (mode === "targets") {
+      const [series, movies] = await Promise.all([
+        listArrSeriesSnapshots({ monitoredOnly: true, includeEpisodes: false }),
+        listArrMovieSnapshots({ monitoredOnly: true }),
+      ]);
+      return NextResponse.json({
+        series: series.map((s) => ({ tvdbId: s.tvdbId, title: s.title })),
+        movies: movies.map((m) => ({ tmdbId: m.tmdbId, title: m.title, year: m.year })),
+      });
+    }
+
     const rawType = searchParams.get("type");
     const rawAvailability = searchParams.get("availability");
     const rawExpiring = searchParams.get("expiringWithinDays");

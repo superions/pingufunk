@@ -279,6 +279,148 @@ for (const provider of selectedTestBackends()) {
       expect(await prisma.arrSeries.count({ where: { tvdbId: 9001 } })).toBe(1);
       expect(await prisma.arrEpisode.count()).toBe(1);
 
+      // 4c. Incremental replaceSonarrSnapshot preserves unchanged episode syncedAt while updating changed & inserting new rows (Welle 1 P3)
+      const t1 = new Date("2026-08-01T10:00:00.000Z");
+      const t2 = new Date("2026-08-02T10:00:00.000Z");
+      const incSeries = {
+        sonarrId: 1,
+        tvdbId: 9001,
+        title: "Snapshot Serie",
+        monitored: true,
+        seriesType: "standard" as const,
+        imdbId: null,
+        tmdbId: null,
+        tvMazeId: null,
+        tvRageId: null,
+        aliases: [],
+      };
+      await replaceSonarrSnapshot(
+        [
+          {
+            series: incSeries,
+            episodes: [
+              {
+                sonarrId: 101,
+                seriesId: 1,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Folge 1",
+                aired: new Date("2026-01-01T00:00:00Z"),
+                airedDay: "2026-01-01",
+                expectedRuntimeSeconds: 2700,
+                monitored: true,
+                hasFile: false,
+              },
+              {
+                sonarrId: 102,
+                seriesId: 1,
+                seasonNumber: 1,
+                episodeNumber: 2,
+                title: "Folge 2",
+                aired: new Date("2026-01-08T00:00:00Z"),
+                airedDay: "2026-01-08",
+                expectedRuntimeSeconds: 2700,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ],
+        t1
+      );
+      await replaceSonarrSnapshot(
+        [
+          {
+            series: incSeries,
+            episodes: [
+              {
+                sonarrId: 101,
+                seriesId: 1,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Folge 1",
+                aired: new Date("2026-01-01T00:00:00Z"),
+                airedDay: "2026-01-01",
+                expectedRuntimeSeconds: 2700,
+                monitored: true,
+                hasFile: false,
+              },
+              {
+                sonarrId: 102,
+                seriesId: 1,
+                seasonNumber: 1,
+                episodeNumber: 2,
+                title: "Folge 2",
+                aired: new Date("2026-01-08T00:00:00Z"),
+                airedDay: "2026-01-08",
+                expectedRuntimeSeconds: 2700,
+                monitored: true,
+                hasFile: true,
+              },
+              {
+                sonarrId: 103,
+                seriesId: 1,
+                seasonNumber: 1,
+                episodeNumber: 3,
+                title: "Folge 3",
+                aired: new Date("2026-01-15T00:00:00Z"),
+                airedDay: "2026-01-15",
+                expectedRuntimeSeconds: 2700,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ],
+        t2
+      );
+      const ep101 = await prisma.arrEpisode.findUnique({ where: { sonarrEpisodeId: 101 } });
+      const ep102 = await prisma.arrEpisode.findUnique({ where: { sonarrEpisodeId: 102 } });
+      const ep103 = await prisma.arrEpisode.findUnique({ where: { sonarrEpisodeId: 103 } });
+      expect(ep101?.syncedAt.getTime()).toBe(t1.getTime()); // Unchanged row NOT rewritten!
+      expect(ep102?.hasFile).toBe(true);
+      expect(ep102?.syncedAt.getTime()).toBe(t2.getTime());
+      expect(ep103?.episodeNumber).toBe(3);
+
+      // Restore single episode 101 ("Folge Eins") for downstream expiry-radar assertions
+      await replaceSonarrSnapshot(
+        [
+          {
+            series: incSeries,
+            episodes: [
+              {
+                sonarrId: 101,
+                seriesId: 1,
+                seasonNumber: 1,
+                episodeNumber: 1,
+                title: "Folge Eins",
+                aired: new Date("2026-01-01T00:00:00Z"),
+                airedDay: "2026-01-01",
+                expectedRuntimeSeconds: 2700,
+                monitored: true,
+                hasFile: false,
+              },
+            ],
+          },
+        ],
+        t2
+      );
+
+      // 4d. Lightweight /api/inventory?mode=targets returns monitored target IDs without catalogue queries
+      const { GET: getInventoryTargetsRoute } = await import("../../src/app/api/inventory/route");
+      const targetsResp = await getInventoryTargetsRoute(
+        new NextRequest("http://localhost/api/inventory?mode=targets")
+      );
+      expect(targetsResp.status).toBe(200);
+      expect(await targetsResp.json()).toEqual({
+        series: [{ tvdbId: 9001, title: "Snapshot Serie" }],
+        movies: [{ tmdbId: 555, title: "Snapshot Film", year: 2023 }],
+      });
+      const badModeResp = await getInventoryTargetsRoute(
+        new NextRequest("http://localhost/api/inventory?mode=invalid")
+      );
+      expect(badModeResp.status).toBe(400);
+
       // 5. Read-only mode (PINGUFUNK_WRITES_ENABLED=0): reads work without DB writes
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
       await syncArrInventory();

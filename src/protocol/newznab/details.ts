@@ -61,16 +61,19 @@ export function getValidationRss(requestedCategoryIds: string[], now: Date = new
   if (hasTvCategory && !categoryIds.includes("5000")) categoryIds.push("5000");
   if (categoryIds.length === 0) categoryIds.push("2000", "5000");
 
+  const isMovieOnly = hasMovieCategory && !hasTvCategory;
   const validationItem: NewznabItem = {
-    title: "Pingufunk.Validation.S01E01.1080p.WEB.h264-TEST",
+    title: isMovieOnly
+      ? "Pingufunk.Validation.2024.1080p.WEB.h264-TEST"
+      : "Pingufunk.Validation.S01E01.1080p.WEB.h264-TEST",
     guid: {
       isPermaLink: false,
-      value: "pingufunk-validation-tv",
+      value: isMovieOnly ? "pingufunk-validation-movie" : "pingufunk-validation-tv",
     },
     link: "https://example.invalid/pingufunk-validation",
     comments: "https://example.invalid/pingufunk-validation",
     pubDate: now.toUTCString(),
-    category: "TV > HD",
+    category: isMovieOnly ? "Movies > HD" : "TV > HD",
     description: "Synthetic result used to validate Pingufunk category support.",
     enclosure: {
       url: "https://example.invalid/pingufunk-validation.nzb",

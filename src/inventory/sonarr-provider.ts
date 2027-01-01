@@ -2,6 +2,7 @@ import { LRUCache } from "lru-cache";
 import { createHash } from "node:crypto";
 import { getSetting } from "@/lib/settings";
 import { externalCredential } from "@/lib/credential-settings";
+import { configuredSetting } from "@/lib/settings-schema";
 import { cacheContextEpoch, coalesceMetadata, metadataCacheKey } from "@/lib/cache";
 import { getDatabaseIdentity } from "@/lib/database-identity";
 import { createProcessSingleton } from "@/lib/process-singleton";
@@ -33,10 +34,15 @@ export async function openSonarrSession(): Promise<SonarrSession | null> {
   if ((await getSetting("integration.sonarr.enabled")) !== "true") return null;
   try {
     const baseUrl = await getSetting("integration.sonarr.url");
+    const limit = configuredSetting(
+      "integration.sonarr.inventoryMaxMiB",
+      await getSetting("integration.sonarr.inventoryMaxMiB")
+    );
+    const inventoryMaxBytes = Number(limit) * 1024 * 1024;
     const credential = await externalCredential("PINGUFUNK_SONARR_API_KEY");
     if (!baseUrl || !credential.configured || !credential.value) throw new SonarrUnavailableError();
     if (epoch !== cacheContextEpoch()) throw new SonarrUnavailableError();
-    return new SonarrSession(baseUrl, credential.value);
+    return new SonarrSession(baseUrl, credential.value, inventoryMaxBytes);
   } catch (error) {
     logger.warn("Sonarr", "Failed to open Sonarr session", {
       provider: "sonarr",
@@ -50,11 +56,13 @@ export class SonarrSession {
   private readonly epoch = cacheContextEpoch();
   private readonly client: ReturnType<typeof createReadOnlyArrJsonClient>;
   private readonly context: string;
+  private readonly inventoryMaxBytes: number;
   readonly deliveryIdentity: string;
 
-  constructor(baseUrl: string, credential: string) {
+  constructor(baseUrl: string, credential: string, inventoryMaxBytes = 20 * 1024 * 1024) {
     this.client = createReadOnlyArrJsonClient(baseUrl, credential);
-    this.context = metadataCacheKey("sonarr-context", null, [baseUrl, credential]);
+    this.inventoryMaxBytes = inventoryMaxBytes;
+    this.context = metadataCacheKey("sonarr-context", inventoryMaxBytes, [baseUrl, credential]);
     // Discovery survives process/cache epochs, but never an instance, credential
     // or database change. No connection detail is exposed or stored verbatim.
     this.deliveryIdentity = createHash("sha256")
@@ -122,7 +130,14 @@ export class SonarrSession {
   async inventory(budget: RequestBudgetLike, refresh = false): Promise<SonarrSeriesMetadata[]> {
     if (refresh) metadata.delete(metadataCacheKey("sonarr", "inventory", this.context));
     return this.cached("inventory", budget, async () =>
-      parseSonarrSeries(await this.client("api/v3/series", undefined, { requestBudget: budget }))
+      parseSonarrSeries(
+        await this.client(
+          "api/v3/series",
+          undefined,
+          { requestBudget: budget },
+          this.inventoryMaxBytes
+        )
+      )
     );
   }
 
@@ -175,7 +190,8 @@ export class SonarrSession {
         await this.client(
           "api/v3/episode",
           new URLSearchParams({ seriesId: String(verified.sonarrId) }),
-          { requestBudget: budget }
+          { requestBudget: budget },
+          this.inventoryMaxBytes
         ),
         verified.sonarrId
       ),

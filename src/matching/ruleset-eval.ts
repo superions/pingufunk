@@ -30,7 +30,15 @@ const RULESET_FIELDS = [
   "url_video_hd",
 ] as const;
 
-const RULESET_MATCH_TYPES = ["ExactMatch", "Contains", "Regex", "GreaterThan", "LessThan"] as const;
+const RULESET_MATCH_TYPES = [
+  "ExactMatch",
+  "Contains",
+  "NotContains",
+  "Regex",
+  "NotRegex",
+  "GreaterThan",
+  "LessThan",
+] as const;
 
 const safeRegexString = z.string().superRefine((value, ctx) => {
   if (value === "") return;
@@ -74,10 +82,11 @@ export const rulesetFilterSchema = z.preprocess(
       attribute: z.enum(RULESET_FIELDS),
       type: z.enum(RULESET_MATCH_TYPES),
       value: z.union([z.string().max(MAX_REGEX_LENGTH), z.number().finite()]),
+      caseInsensitive: z.boolean().optional(),
     })
     .strict()
     .superRefine((filter, ctx) => {
-      if (filter.type === "Regex") {
+      if (filter.type === "Regex" || filter.type === "NotRegex") {
         const check = validateSafeRegex(String(filter.value));
         if (!check.ok) {
           ctx.addIssue({ code: "custom", path: ["value"], message: check.error });
@@ -223,10 +232,16 @@ export function filterMatches(item: ApiResultItem, filter: Filter): boolean {
       return attributeValue.toLowerCase() === filterValue.toLowerCase();
     case "Contains" as MatchType:
       return attributeValue.toLowerCase().includes(filterValue.toLowerCase());
-    case "Regex" as MatchType: {
+    case "NotContains" as MatchType:
+      return !attributeValue.toLowerCase().includes(filterValue.toLowerCase());
+    case "Regex" as MatchType:
+    case "NotRegex" as MatchType: {
       if (!validateSafeRegex(filterValue).ok) return false;
       try {
-        return new RegExp(filterValue).test(attributeValue);
+        const matched = new RegExp(filterValue, filter.caseInsensitive ? "i" : "").test(
+          attributeValue
+        );
+        return normalizedType === ("NotRegex" as MatchType) ? !matched : matched;
       } catch {
         return false;
       }

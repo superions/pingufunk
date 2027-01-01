@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { classifyLanguageEdition, isLanguageEditionVisible } from "@/lib/language-editions";
 import type { LanguagePolicy } from "@/lib/language-policy";
 import { isRenditionAllowed } from "@/lib/stream-url";
+import { matchedEpisodeScope } from "@/lib/episode-scope";
 import { verifiedDurationCheck } from "@/lib/verified-duration";
 import { readPersistentTvdbSeries } from "@/metadata/series";
 import { readBundledLocalShow, supplementLocalShow } from "@/metadata/shows-catalogue";
@@ -190,6 +191,41 @@ function diagnoseSeriesRejection(
   }
 
   const parsed = parseEpisodeFromTitle(item.title);
+  if (
+    parsed.season !== null &&
+    parsed.episodes.length === 2 &&
+    parsed.episodes[1] === parsed.episodes[0] + 1
+  ) {
+    const ep1 = show.episodes.find(
+      (candidate) =>
+        candidate.seasonNumber === parsed.season && candidate.episodeNumber === parsed.episodes[0]
+    );
+    const ep2 = show.episodes.find(
+      (candidate) =>
+        candidate.seasonNumber === parsed.season && candidate.episodeNumber === parsed.episodes[1]
+    );
+    if (ep1 && ep2) {
+      const rt1 =
+        normalizePositiveRuntime(ep1.runtime) ??
+        (ep1.seasonNumber > 0 ? (seasonConsistentRuntimes.get(ep1.seasonNumber) ?? null) : null);
+      const rt2 =
+        normalizePositiveRuntime(ep2.runtime) ??
+        (ep2.seasonNumber > 0 ? (seasonConsistentRuntimes.get(ep2.seasonNumber) ?? null) : null);
+      if (rt1 !== null && rt2 !== null) {
+        const expectedMin = rt1 + rt2;
+        if (
+          !verifiedDurationCheck(
+            item.duration,
+            expectedMin * 60,
+            options.minDurationSeconds,
+            options.sonarrTolerance
+          ).accepted
+        ) {
+          return `Laufzeit außerhalb Toleranz (${Math.round(item.duration / 60)} Min vs. ${expectedMin} Min für Doppelfolge)`;
+        }
+      }
+    }
+  }
   if (parsed.season !== null && parsed.episodes.length === 1) {
     const ep = show.episodes.find(
       (candidate) =>
@@ -332,12 +368,20 @@ export function explainSeries(
       }
     }
 
+    const formatMatchedScopeCode = (matched: MatchedEpisodeInfo): string => {
+      const scope = matchedEpisodeScope(matched);
+      const s = String(scope[0].seasonNumber).padStart(2, "0");
+      return `S${s}${scope.map((ep) => `E${String(ep.episodeNumber).padStart(2, "0")}`).join("")}`;
+    };
+
     const filteredMatches =
       options.season !== undefined || options.episode !== undefined
-        ? matches.filter(
-            (m) =>
-              (options.season === undefined || m.episode.seasonNumber === options.season) &&
-              (options.episode === undefined || m.episode.episodeNumber === options.episode)
+        ? matches.filter((m) =>
+            matchedEpisodeScope(m).some(
+              (ep) =>
+                (options.season === undefined || ep.seasonNumber === options.season) &&
+                (options.episode === undefined || ep.episodeNumber === options.episode)
+            )
           )
         : matches;
 
@@ -345,7 +389,7 @@ export function explainSeries(
     if (!best) {
       const reason =
         matches.length > 0
-          ? `Passt zu ${formatEpisodeCode(matches[0].episode)}, nicht zur abgefragten Episode`
+          ? `Passt zu ${formatMatchedScopeCode(matches[0])}, nicht zur abgefragten Episode`
           : diagnoseSeriesRejection(
               item,
               show,
@@ -362,7 +406,7 @@ export function explainSeries(
       });
     }
 
-    const epCode = formatEpisodeCode(best.episode);
+    const epCode = formatMatchedScopeCode(best);
     const matchDetail = matchedViaRuleset
       ? `Zugeordnet zu ${epCode} (Ruleset)`
       : `Zugeordnet zu ${epCode}`;

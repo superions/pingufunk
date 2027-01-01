@@ -161,7 +161,10 @@ function validateRulesetRegexPatterns(rulesets: Ruleset[]): ValidationResult {
       const filters: Filter[] = JSON.parse(ruleset.filters);
       for (let i = 0; i < filters.length; i++) {
         const filter = filters[i];
-        if (filter.type === "Regex" && typeof filter.value === "string") {
+        if (
+          (filter.type === "Regex" || filter.type === "NotRegex") &&
+          typeof filter.value === "string"
+        ) {
           const err = validateRegexPattern(filter.value, `${context} filters[${i}]`);
           if (err) errors.push(err);
         }

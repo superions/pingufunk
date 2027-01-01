@@ -205,12 +205,15 @@ export interface Filter {
   attribute: string;
   type: MatchType;
   value: string | number;
+  caseInsensitive?: boolean;
 }
 
 export enum MatchType {
   ExactMatch = "ExactMatch",
   Contains = "Contains",
+  NotContains = "NotContains",
   Regex = "Regex",
+  NotRegex = "NotRegex",
   GreaterThan = "GreaterThan",
   LessThan = "LessThan",
 }
