@@ -34,6 +34,8 @@ import { SystemInfoCard } from "./system-info-card";
 
 type SettingsMap = Record<WritableSettingKey, string> & {
   "download.proxyUrl"?: string;
+  "download.proxyUrl.orf"?: string;
+  "download.proxyUrl.srf"?: string;
 };
 
 describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
@@ -78,9 +80,64 @@ describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
     expect(proxyButton.disabled).toBe(false);
     fireEvent.click(proxyButton);
     await waitFor(() => {
-      expect(apiFetchMock).toHaveBeenCalledWith("/api/proxy-test", { method: "POST" });
+      expect(apiFetchMock).toHaveBeenCalledWith("/api/proxy-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "default" }),
+      });
       expect(screen.getByText(/Proxy erreichbar/i)).toBeTruthy();
     });
+  });
+
+  it("recognizes ORF/SRF-only proxy overrides and flags invalid per-broadcaster proxy configs", async () => {
+    apiFetchMock.mockResolvedValue({ success: true });
+    const updateSettings = vi.fn(async () => undefined);
+
+    function OrfOnlyHarness() {
+      const settings: SettingsMap = {
+        ...DEFAULT_PRODUCT_SETTINGS,
+        "download.proxyUrl": "",
+        "download.proxyUrl.orf": "••••••••",
+        "download.proxyUrl.srf": "",
+      };
+      const form = useSettingsForm({ settings, updateSettings });
+      return <GeneralSettingsCards form={form} settings={settings} webhookStatus="missing" />;
+    }
+
+    const { unmount } = render(<OrfOnlyHarness />);
+    const proxyButton = screen.getByRole("button", { name: /Proxy testen/i }) as HTMLButtonElement;
+    expect(proxyButton.disabled).toBe(false);
+    fireEvent.click(proxyButton);
+    await waitFor(() => {
+      expect(apiFetchMock).toHaveBeenCalledWith("/api/proxy-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "orf" }),
+      });
+    });
+    unmount();
+
+    function InvalidSrfHarness() {
+      const settings: SettingsMap = {
+        ...DEFAULT_PRODUCT_SETTINGS,
+        "download.proxyUrl": "",
+        "download.proxyUrl.orf": "",
+        "download.proxyUrl.srf": "",
+      };
+      const form = useSettingsForm({ settings, updateSettings });
+      return (
+        <GeneralSettingsCards
+          form={form}
+          settings={settings}
+          webhookStatus="missing"
+          invalidCredentials={["download.proxyUrl.srf"]}
+        />
+      );
+    }
+
+    render(<InvalidSrfHarness />);
+    expect(screen.getByText("Fehlkonfiguriert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("PINGUFUNK_PROXY_SRF_URL_FILE");
   });
 
   it("disables Proxy testen when no streaming proxy is configured and renders database provider in SystemInfoCard", () => {

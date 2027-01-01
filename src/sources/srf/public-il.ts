@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { readBoundedProviderJson, readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
@@ -173,6 +174,7 @@ export async function fetchPublicSrfComposition(
   const targetUrl = `${PUBLIC_IL_BASE_URL}/${bu}/mediaComposition/video/${encodeURIComponent(id)}.json?onlyChapters=true`;
   if (!isAllowedPublicSrfUrl(targetUrl)) return null;
 
+  const proxyUrl = await resolveStreamingProxyUrl("srf", targetUrl);
   const response = await fetchWithRetry(
     targetUrl,
     {
@@ -180,7 +182,7 @@ export async function fetchPublicSrfComposition(
       headers: { Accept: "application/json" },
       ...(signal ? { signal } : {}),
     },
-    { requestBudget: budget, maxRetries: 0 }
+    { requestBudget: budget, maxRetries: 0, proxyUrl }
   );
   if (response.status === 404 || response.status === 410) {
     void response.body?.cancel().catch(() => {});
@@ -312,10 +314,11 @@ export async function inspectSrfHls(
   signal?: AbortSignal
 ): Promise<SrfHlsInspection | null> {
   if (!isHlsPlaylistUrl(masterUrl)) return null;
+  const proxyUrl = await resolveStreamingProxyUrl("srf", masterUrl);
   const response = await fetchWithRetry(
     masterUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0 }
+    { requestBudget: budget, maxRetries: 0, proxyUrl }
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});

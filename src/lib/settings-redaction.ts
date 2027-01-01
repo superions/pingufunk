@@ -8,6 +8,8 @@ export const CREDENTIAL_ENV = {
   "api.srgssr.consumerKey": "PINGUFUNK_SRGSSR_CONSUMER_KEY",
   "api.srgssr.consumerSecret": "PINGUFUNK_SRGSSR_CONSUMER_SECRET",
   "download.proxyUrl": "PINGUFUNK_STREAMING_PROXY_URL",
+  "download.proxyUrl.orf": "PINGUFUNK_PROXY_ORF_URL",
+  "download.proxyUrl.srf": "PINGUFUNK_PROXY_SRF_URL",
 } as const;
 
 export type CredentialSettingKey = keyof typeof CREDENTIAL_ENV;

@@ -23,6 +23,7 @@ import { titleSearchTerms } from "@/lib/title-search-terms";
 import type { ApiResultItem, TmdbMovieData, TvSearchContext } from "@/types";
 import {
   getQualityPreference,
+  getReleaseEditionOptions,
   dedupeNewznabItems,
   assembleTvReleases,
   assembleMovieReleases,
@@ -57,14 +58,17 @@ export async function fetchMixedSearchByQuery(
     [],
     queryContent
   );
-  const tvItems = await assembleTvReleases(matchedEpisodes, budget, quality);
+  const [tvItems, editionOptions] = await Promise.all([
+    assembleTvReleases(matchedEpisodes, budget, quality),
+    getReleaseEditionOptions(),
+  ]);
   const genericTvItems = (
     await enrichTvCandidates(
       unmatchedItems.filter((item) => matchesGenericSearchContext(item, context)),
       budget,
       await getConfiguredLanguagePolicy()
     )
-  ).flatMap((item) => generateGenericRssItems(item, quality, "tv"));
+  ).flatMap((item) => generateGenericRssItems(item, quality, "tv", editionOptions));
 
   const cleanedMovieQuery = trimmedQ.replace(/\s+\d{4}$/, "").trim();
   const moviePages = await Promise.all(

@@ -6,6 +6,10 @@ export const MAX_SUBTITLE_BYTES = 10 * 1024 * 1024;
 const TEN_HOURS_MS = 10 * 3600 * 1000;
 const SIX_HOURS_MS = 6 * 3600 * 1000;
 
+/** Matches only WebVTT cue markup tags (`<c.yellow>`, `<i>`, `<v Speaker>`, `<00:01:02.000>`), preserving literal `<`/`>` in dialogue. */
+const WEBVTT_INLINE_TAG_PATTERN =
+  /<\/?(?:c|i|b|u|ruby|rt|v|lang)(?:[.\s][^>]*)?>|<\d{2}:\d{2}(?::\d{2})?\.\d{3}>/gi;
+
 interface SubtitleCue {
   startMs: number;
   endMs: number;
@@ -136,8 +140,8 @@ function parseWebVtt(text: string): SubtitleCue[] {
 
     const payloadLines: string[] = [];
     while (i < lines.length && lines[i].trim() !== "") {
-      // Remove WebVTT inline cue tags (`<c.yellow>`, `<i>`, `<v Speaker>`, `<00:01:02.000>`).
-      const cleaned = decodeXmlEntities(lines[i].replace(/<[^>]+>/g, ""));
+      // Remove only real WebVTT inline cue tags (`<c.yellow>`, `<i>`, `<v Speaker>`, `<00:01:02.000>`).
+      const cleaned = decodeXmlEntities(lines[i].replace(WEBVTT_INLINE_TAG_PATTERN, ""));
       payloadLines.push(cleaned);
       i++;
     }
@@ -245,4 +249,37 @@ export function convertSubtitleToSrt(
   }
   // Treat plain numbered cue blocks as SRT/VTT-compatible timing blocks.
   return renderSrt(parseWebVtt(decoded));
+}
+
+/**
+ * Assemble multiple HLS WebVTT subtitle segments into a single monotonically ordered SRT file,
+ * deduplicating cues repeated across segment boundaries.
+ */
+export function convertHlsWebVttSegmentsToSrt(segments: readonly (string | Uint8Array)[]): string {
+  const allCues: SubtitleCue[] = [];
+  const seen = new Set<string>();
+  let totalBytes = 0;
+
+  for (const segment of segments) {
+    const byteLength =
+      typeof segment === "string" ? Buffer.byteLength(segment, "utf8") : segment.byteLength;
+    totalBytes += byteLength;
+    if (totalBytes > MAX_SUBTITLE_BYTES) {
+      throw new Error("Subtitle payload exceeds 10 MiB limit");
+    }
+    const text = (
+      typeof segment === "string" ? segment : Buffer.from(segment).toString("utf8")
+    ).replace(/^\uFEFF/, "");
+    for (const cue of parseWebVtt(text)) {
+      const normalizedText = normalizeCueText(cue.text);
+      if (!normalizedText || cue.endMs <= cue.startMs) continue;
+      const key = `${cue.startMs}:${cue.endMs}:${normalizedText}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      allCues.push({ startMs: cue.startMs, endMs: cue.endMs, text: normalizedText });
+    }
+  }
+
+  allCues.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  return renderSrt(allCues);
 }

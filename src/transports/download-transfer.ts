@@ -1,6 +1,11 @@
 import * as fs from "fs/promises";
 import { createWriteStream, type WriteStream } from "fs";
-import { assertSafePublicDownloadTarget, type HostLookupFn } from "@/lib/ip-safety";
+import {
+  assertSafePublicDownloadTarget,
+  isSafeDownloadUrl,
+  type HostLookupFn,
+} from "@/lib/ip-safety";
+import { proxiedFetch } from "@/lib/proxy-fetch";
 import {
   SourceDownloadError,
   safeTransferErrorCode,
@@ -36,6 +41,8 @@ export interface DownloadFileOptions {
   maxBytes?: number;
   maxDurationMs?: number;
   lookupHost?: HostLookupFn;
+  /** Optional validated proxy URL for streaming/geo-blocked downloads (e.g. YouTube, ORF, SRF). */
+  proxyUrl?: string | null;
   pace?: (bytes: number, signal: AbortSignal) => Promise<void>;
   /** Invoked once a positive declared byte size is known, before creating/appending the output file. */
   onContentLength?: (bytes: number) => Promise<void>;
@@ -194,10 +201,17 @@ export async function downloadFile(
           }
 
           try {
-            await assertSafePublicDownloadTarget(
-              url,
-              options?.lookupHost ? { lookupHost: options.lookupHost } : undefined
-            );
+            if (options?.proxyUrl) {
+              // Proxy resolves remote DNS; still enforce strict syntax & non-private literal guard locally.
+              if (!isSafeDownloadUrl(url)) {
+                throw new Error("Blocked download target");
+              }
+            } else {
+              await assertSafePublicDownloadTarget(
+                url,
+                options?.lookupHost ? { lookupHost: options.lookupHost } : undefined
+              );
+            }
           } catch (targetError) {
             attemptFailure = recordFailure("blocked_target", targetError);
             break;
@@ -205,11 +219,14 @@ export async function downloadFile(
 
           // Use redirect:"manual" so HTTP 3xx fails fast in 1 attempt via non-retryable http_status
           // instead of throwing Undici's generic TypeError and triggering 3 wasted CDN retries.
-          const response = await fetch(url, {
+          const reqInit: RequestInit = {
             redirect: "manual",
             signal: attemptAbort.signal,
             ...(Object.keys(prepared.headers).length > 0 ? { headers: prepared.headers } : {}),
-          });
+          };
+          const response = options?.proxyUrl
+            ? await proxiedFetch(url, reqInit, options.proxyUrl)
+            : await fetch(url, reqInit);
           phase = "response";
           httpStatus = response.status;
           reader = response.body?.getReader();

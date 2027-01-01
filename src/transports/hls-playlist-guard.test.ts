@@ -358,4 +358,44 @@ describe("assertSafeHlsPlaylistTree fail-closed SSRF guard", () => {
       assertSafeHlsPlaylistTree(`${baseUrl}/bare-unknown-file-query.m3u8`)
     ).rejects.toThrow(new SourceDownloadError("Blocked download target"));
   });
+
+  it("routes playlist inspection through a configured HTTP proxy and still blocks private URIs inside proxied manifests", async () => {
+    const seenProxyUrls: string[] = [];
+    const proxy = await startPlaylistServer((req, res) => {
+      seenProxyUrls.push(req.url ?? "");
+      if (req.url === "http://cdn.orf.example/safe-master.m3u8") {
+        res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
+        res.end("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nvideo.m3u8\n");
+        return;
+      }
+      if (req.url === "http://cdn.orf.example/video.m3u8") {
+        res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
+        res.end("#EXTM3U\n#EXTINF:6,\nhttps://cdn.orf.example/seg0.ts\n#EXT-X-ENDLIST\n");
+        return;
+      }
+      if (req.url === "http://cdn.orf.example/evil-master.m3u8") {
+        res.writeHead(200, { "Content-Type": "application/vnd.apple.mpegurl" });
+        res.end("#EXTM3U\n#EXTINF:6,\nhttp://169.254.169.254/latest/meta-data/\n#EXT-X-ENDLIST\n");
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await expect(
+      assertSafeHlsPlaylistTree("http://cdn.orf.example/safe-master.m3u8", undefined, {
+        proxyUrl: proxy.baseUrl,
+      })
+    ).resolves.toBeUndefined();
+    expect(seenProxyUrls).toEqual([
+      "http://cdn.orf.example/safe-master.m3u8",
+      "http://cdn.orf.example/video.m3u8",
+    ]);
+
+    await expect(
+      assertSafeHlsPlaylistTree("http://cdn.orf.example/evil-master.m3u8", undefined, {
+        proxyUrl: proxy.baseUrl,
+      })
+    ).rejects.toThrow(new SourceDownloadError("Blocked download target"));
+  });
 });

@@ -65,9 +65,15 @@ function collectPendingSecrets(params: {
     );
     checkMasked(
       "Streaming-Proxy",
-      "PINGUFUNK_STREAMING_PROXY_URL_FILE",
-      Boolean(settings["download.proxyUrl"]),
-      invalidCredentials.includes("download.proxyUrl")
+      "PINGUFUNK_STREAMING_PROXY_URL_FILE / _PROXY_ORF_URL_FILE / _PROXY_SRF_URL_FILE",
+      Boolean(
+        settings["download.proxyUrl"] ||
+        settings["download.proxyUrl.orf"] ||
+        settings["download.proxyUrl.srf"]
+      ),
+      invalidCredentials.includes("download.proxyUrl") ||
+        invalidCredentials.includes("download.proxyUrl.orf") ||
+        invalidCredentials.includes("download.proxyUrl.srf")
     );
   }
   checkStatus("Pingufunk API-Key", "PINGUFUNK_API_KEY_FILE", pingufunkApiKeyStatus);

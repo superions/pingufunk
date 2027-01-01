@@ -1,10 +1,11 @@
 import path from "node:path";
 import { assertNewOutputPath } from "@/lib/download-paths";
-import { assertSafePublicDownloadTarget } from "@/lib/ip-safety";
+import { assertSafePublicDownloadTarget, isSafeDownloadUrl } from "@/lib/ip-safety";
 import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/stream-url";
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/lib/download-failure";
 import { getHlsSlotLimitKbps } from "@/lib/bandwidth-pacer";
+import { inferProxyScopeForUrl } from "@/lib/proxy-routing";
 import { getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
@@ -37,9 +38,17 @@ function streamFailure(value: string | undefined): string {
     : "HLS download failed";
 }
 
-async function assertResolvedHttpTarget(url: string): Promise<void> {
+async function assertResolvedHttpTarget(url: string, proxyUrl: string | null): Promise<void> {
   if (!HTTP_URL_SCHEME.test(url)) {
     throw new SourceDownloadError("Blocked download target");
+  }
+  if (proxyUrl) {
+    // When a streaming proxy is active, enforce full syntactic URL/IP/credential SSRF guards
+    // without performing local DNS lookups (avoids DNS leaks and supports proxy-only egress).
+    if (!isSafeDownloadUrl(url)) {
+      throw new SourceDownloadError("Blocked download target");
+    }
+    return;
   }
   try {
     await assertSafePublicDownloadTarget(url);
@@ -57,10 +66,13 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     const maxHeight = getStreamHeight(source.url);
     const streamUrl = maxHeight ? source.url.split("#")[0] : source.url;
 
+    const initialScope = inferProxyScopeForUrl(streamUrl);
+    let proxyUrl = await getYtdlpProxyUrl(initialScope, streamUrl);
+
     // Phase 1 SSRF guard: validate every HTTP(S) target before resolveSourceStream runs.
     // Only synthetic srgssr:urn:srf:video:... references defer network target checks to Phase 2.
     if (HTTP_URL_SCHEME.test(streamUrl)) {
-      await assertResolvedHttpTarget(streamUrl);
+      await assertResolvedHttpTarget(streamUrl, proxyUrl);
     } else if (!isSrfSyntheticUrnUrl(streamUrl)) {
       throw new SourceDownloadError("Blocked download target");
     }
@@ -74,6 +86,11 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       maxHeight,
     });
     const finalVideoUrl = resolvedStream?.videoUrl ?? streamUrl;
+    const finalScope =
+      initialScope !== "default" ? initialScope : inferProxyScopeForUrl(finalVideoUrl);
+    if (finalScope !== initialScope) {
+      proxyUrl = await getYtdlpProxyUrl(finalScope, finalVideoUrl);
+    }
     const includeOriginalAudio =
       container === "mkv" &&
       !resolvedStream?.originalVersion &&
@@ -82,26 +99,28 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
 
     // Phase 2 SSRF guard: every resolved stream URL must be a public HTTP(S) target;
     // unresolved synthetic srgssr:/urn: references fail closed here.
-    await assertResolvedHttpTarget(finalVideoUrl);
+    await assertResolvedHttpTarget(finalVideoUrl, proxyUrl);
     if (resolvedStream?.audioUrl) {
-      await assertResolvedHttpTarget(resolvedStream.audioUrl);
+      await assertResolvedHttpTarget(resolvedStream.audioUrl, proxyUrl);
     }
     if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
-      await assertResolvedHttpTarget(resolvedStream.secondaryAudio.url);
+      await assertResolvedHttpTarget(resolvedStream.secondaryAudio.url, proxyUrl);
     }
 
     // Phase 2b fail-closed playlist SSRF guard: inspect master/child manifests, segments,
-    // EXT-X-KEY, EXT-X-MAP, and LL-HLS URIs before spawning yt-dlp. Skipped only when an
-    // explicit streaming proxy is configured (avoids leaking client IP or failing geo-blocks).
-    const proxyUrl = await getYtdlpProxyUrl();
-    if (!proxyUrl) {
-      await assertSafeHlsPlaylistTree(finalVideoUrl, context.signal);
-      if (resolvedStream?.audioUrl) {
-        await assertSafeHlsPlaylistTree(resolvedStream.audioUrl, context.signal);
-      }
-      if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
-        await assertSafeHlsPlaylistTree(resolvedStream.secondaryAudio.url, context.signal);
-      }
+    // EXT-X-KEY, EXT-X-MAP, and LL-HLS URIs before spawning yt-dlp. When a streaming proxy is
+    // configured, route manifest inspection through that proxy (never leaking client IP or bypassing guard).
+    const guardOptions = proxyUrl ? { proxyUrl } : undefined;
+    await assertSafeHlsPlaylistTree(finalVideoUrl, context.signal, guardOptions);
+    if (resolvedStream?.audioUrl) {
+      await assertSafeHlsPlaylistTree(resolvedStream.audioUrl, context.signal, guardOptions);
+    }
+    if (includeOriginalAudio && resolvedStream?.secondaryAudio?.url) {
+      await assertSafeHlsPlaylistTree(
+        resolvedStream.secondaryAudio.url,
+        context.signal,
+        guardOptions
+      );
     }
 
     const limitRateKbps = (await getHlsSlotLimitKbps().catch(() => null)) ?? undefined;
@@ -121,7 +140,8 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       includeOriginalAudio ? resolvedStream?.secondaryAudio : undefined,
       context.mkvMetadata,
       limitRateKbps,
-      context.reserveDiskSpace
+      context.reserveDiskSpace,
+      proxyUrl
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
     return { path: result.outputPath || outputPath, extension };

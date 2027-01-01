@@ -2,6 +2,7 @@ import { spawn } from "child_process";
 import * as fs from "fs/promises";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { buildBaseYtdlpArgs, getConfiguredYtdlpPath, getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
+import { buildYtdlpProxySpawn } from "@/lib/proxy-routing";
 import { youtubeInput, type YoutubeInput } from "@/lib/youtube-catalogue";
 
 export class YoutubeMetadataError extends Error {
@@ -73,15 +74,15 @@ export async function readYoutubeMetadata(
     "--playlist-end",
     String(offset + 100),
   ];
-  const proxy = await getYtdlpProxyUrl();
-  if (proxy) args.push("--proxy", proxy);
-  args.push("--", input.url);
+  const proxy = await getYtdlpProxyUrl("youtube");
+  const proxySpawn = buildYtdlpProxySpawn(proxy);
+  args.push(...proxySpawn.args, "--", input.url);
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
       detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
-      env: buildSafeChildEnv(),
+      env: { ...buildSafeChildEnv(), ...proxySpawn.env },
     });
     const owned = bindOwnedProcessAbort(child, signal);
     const chunks: Buffer[] = [];

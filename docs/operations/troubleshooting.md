@@ -53,26 +53,27 @@ Fehler-Playbooks für häufige Störungen zusammen.
   angleichen; bestehende Datei-Rechte auf dem Host-Download-Ordner einmalig
   korrigieren.
 
-### Playbook 2: Geoblock (`HTTP 403`) bei ORF, SRF oder ARTE
+### Playbook 2: Geoblock (`HTTP 403`) bei ORF, SRF oder YouTube
 
-- **Symptom:** Downloads oder Anreicherungen von ORF/SRF schlagen mit `HTTP 403`
+- **Symptom:** Downloads oder Anreicherungen von ORF/SRF/YouTube schlagen mit `HTTP 403`
   oder `unavailable` fehl.
 - **Prüfung:**
-  1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` gesetzt und ohne
-     eingebettete Zugangsdaten formuliert ist (Proxy-URLs mit `user:pass@`
-     werden aus Sicherheitsgründen abgelehnt).
+  1. Prüfen, ob `PINGUFUNK_STREAMING_PROXY_URL_FILE` (oder der jeweilige
+     Sender-Override `PINGUFUNK_PROXY_ORF_URL_FILE` bzw. `PINGUFUNK_PROXY_SRF_URL_FILE`)
+     gesetzt und syntaktisch gültig (`http://`, `https://`, `socks5://`, `socks5h://`) ist.
+     Zugangsdaten (`user:pass@`) werden automatisch redaktiert und niemals in `yt-dlp`-Prozessargumenten geführt.
   2. Verbindung direkt in `/settings` → _Allgemein_ über **Proxy testen**
      (oder per `POST /api/proxy-test`) prüfen — arbeitet rein lesend und läuft
      auch im Wartungsmodus (`PINGUFUNK_WRITES_ENABLED=0`).
-- **Behebung:** Geeigneten geographisch passenden Proxy ohne eingebettete
-  URL-Credentials über `PINGUFUNK_STREAMING_PROXY_URL_FILE` bereitstellen;
+- **Behebung:** Geeigneten geographisch passenden Proxy über `PINGUFUNK_STREAMING_PROXY_URL_FILE`
+  (bzw. `PINGUFUNK_PROXY_ORF_URL_FILE` / `PINGUFUNK_PROXY_SRF_URL_FILE`) bereitstellen;
   anschließend betroffenen Sender-Cache unter `/settings` → _Cache_ leeren.
 
 ### Playbook 3: Disk-Space-Guard blockiert Downloads / verwaiste Dateien
 
-- **Symptom:** Downloads brechen vor Transferstart wegen zu wenig freiem
-  Speicherplatz ab (`assertSufficientDiskSpace`: benötigt
-  `ceil(totalSize * 1.2) + 512 MiB`).
+- **Symptom:** Downloads brechen vor oder während des Transfers wegen zu wenig freiem
+  Speicherplatz ab (`reserveDiskSpace`: benötigt
+  `ceil(remainingBytes * 1.2) + andere Reservierungen + 512 MiB`).
 - **Prüfung:**
   1. Freien Speicher in Temp- (`DOWNLOAD_TEMP_PATH`) und Zielverzeichnis
      (`download.path`) prüfen.

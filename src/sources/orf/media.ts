@@ -1,4 +1,5 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { sourceInstant } from "@/lib/content-dates";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
@@ -211,10 +212,11 @@ export async function inspectOrfHls(
   const cleanUrl = hashHeight !== undefined ? masterUrl.split("#")[0] : masterUrl;
   const effectiveMaxHeight = maximumHeight ?? hashHeight;
   if (!isOrfHlsUrl(cleanUrl)) return null;
+  const proxyUrl = await resolveStreamingProxyUrl("orf", cleanUrl);
   const response = await fetchWithRetry(
     cleanUrl,
     { redirect: "error", ...(signal ? { signal } : {}) },
-    { requestBudget: budget, maxRetries: 0 }
+    { requestBudget: budget, maxRetries: 0, proxyUrl }
   );
   if (response.status === 403) {
     void response.body?.cancel().catch(() => {});

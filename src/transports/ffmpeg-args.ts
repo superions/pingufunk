@@ -58,27 +58,33 @@ export function buildMkvMetadataArgs(metadata?: MkvContainerMetadata): string[] 
 /** Build FFmpeg input, map, language, title, and disposition flags for staged SRT tracks. */
 function buildSubtitleMuxArgs(
   subtitles: StagedSubtitleTrack[],
-  firstInputIndex: number
+  firstInputIndex: number,
+  existingSubtitleCount = 0
 ): { inputs: string[]; maps: string[]; metadata: string[] } {
   const inputs: string[] = [];
   const maps: string[] = [];
   const metadata: string[] = [];
+  const baseIndex =
+    Number.isInteger(existingSubtitleCount) && existingSubtitleCount > 0
+      ? existingSubtitleCount
+      : 0;
   for (let i = 0; i < subtitles.length; i++) {
     const sub = subtitles[i];
+    const outIdx = baseIndex + i;
     const lang = normalizeLanguageIso639_2(sub.language) ?? "deu";
     inputs.push("-protocol_whitelist", "file", "-i", sub.path);
     maps.push("-map", `${firstInputIndex + i}:0`);
-    metadata.push(`-metadata:s:s:${i}`, `language=${lang}`);
+    metadata.push(`-metadata:s:s:${outIdx}`, `language=${lang}`);
     if (sub.label) {
       const cleanLabel = sanitizeMkvTagValue(sub.label);
-      if (cleanLabel) metadata.push(`-metadata:s:s:${i}`, `title=${cleanLabel}`);
+      if (cleanLabel) metadata.push(`-metadata:s:s:${outIdx}`, `title=${cleanLabel}`);
     }
     const dispositions = [
       ...(sub.hearingImpaired ? ["hearing_impaired"] : []),
       ...(sub.forced ? ["forced"] : []),
     ];
     if (dispositions.length > 0) {
-      metadata.push(`-disposition:s:${i}`, dispositions.join("+"));
+      metadata.push(`-disposition:s:${outIdx}`, dispositions.join("+"));
     }
   }
   return { inputs, maps, metadata };
@@ -89,7 +95,8 @@ export function buildConvertMp4ToMkvArgs(
   mkvPath: string,
   subtitles: StagedSubtitleTrack[] = [],
   mkvMetadata?: MkvContainerMetadata,
-  secondaryAudio?: SecondaryAudioInput
+  secondaryAudio?: SecondaryAudioInput,
+  primaryAudioLanguage?: string | null
 ): string[] {
   const subArgs = buildSubtitleMuxArgs(subtitles, secondaryAudio ? 2 : 1);
   if (secondaryAudio) {
@@ -133,6 +140,13 @@ export function buildConvertMp4ToMkvArgs(
       mkvPath,
     ];
   }
+  const normalizedPrimaryLang = primaryAudioLanguage
+    ? normalizeLanguageIso639_2(primaryAudioLanguage)
+    : null;
+  const primaryAudioMeta =
+    normalizedPrimaryLang && normalizedPrimaryLang !== "mul"
+      ? ["-metadata:s:a:0", `language=${normalizedPrimaryLang}`]
+      : [];
   return [
     "-nostdin",
     "-protocol_whitelist",
@@ -146,6 +160,7 @@ export function buildConvertMp4ToMkvArgs(
     "0:a",
     ...subArgs.maps,
     ...(subtitles.length > 0 ? ["-c:v", "copy", "-c:a", "copy", "-c:s", "srt"] : ["-c", "copy"]),
+    ...primaryAudioMeta,
     ...subArgs.metadata,
     ...buildMkvMetadataArgs(mkvMetadata),
     "-n", // Never overwrite another output, even on a stale-owner race.
@@ -157,9 +172,10 @@ export function buildMuxSubtitlesIntoMkvArgs(
   inputMkvPath: string,
   outputMkvPath: string,
   subtitles: StagedSubtitleTrack[],
-  mkvMetadata?: MkvContainerMetadata
+  mkvMetadata?: MkvContainerMetadata,
+  existingSubtitleCount = 0
 ): string[] {
-  const subArgs = buildSubtitleMuxArgs(subtitles, 1);
+  const subArgs = buildSubtitleMuxArgs(subtitles, 1, existingSubtitleCount);
   return [
     "-nostdin",
     "-v",

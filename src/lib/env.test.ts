@@ -113,9 +113,9 @@ describe("central runtime env & secret registry (E3.1)", () => {
     expect(isVitestRuntime()).toBe(true);
   });
 
-  it("covers all 13 server secret envs in SERVER_SECRET_ENVS, RUNTIME_ENV_SPEC, and redactText", () => {
-    expect(SERVER_SECRET_ENVS).toHaveLength(13);
-    expect(new Set(SERVER_SECRET_ENVS).size).toBe(13);
+  it("covers all 15 server secret envs in SERVER_SECRET_ENVS, RUNTIME_ENV_SPEC, and redactText", () => {
+    expect(SERVER_SECRET_ENVS).toHaveLength(15);
+    expect(new Set(SERVER_SECRET_ENVS).size).toBe(15);
 
     for (const key of Object.keys(CREDENTIAL_ENV) as CredentialSettingKey[]) {
       expect(SERVER_SECRET_ENVS).toContain(CREDENTIAL_ENV[key]);

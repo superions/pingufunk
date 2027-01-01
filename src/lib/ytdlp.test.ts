@@ -156,12 +156,50 @@ it("never installs a missing yt-dlp binary during maintenance", async () => {
   }
 });
 
-it("rejects proxy credentials before they can enter process arguments", async () => {
+it("passes authenticated proxy URLs via child env only (never argv) and rejects malformed proxy URLs", async () => {
   getSetting.mockImplementation(async (key: string) =>
-    key === "download.proxyUrl" ? "http://user:secret@proxy.invalid" : "/fixture/yt-dlp"
+    key === "download.proxyUrl" ? "http://user:secret@proxy.invalid:8080" : null
   );
-  await expect(testProxy()).rejects.toThrow("Unsupported proxy configuration");
+  const done = testProxy("https://www.srf.ch");
+  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+  const [bin, args, opts] = spawn.mock.calls[0] as [
+    string,
+    string[],
+    { env: Record<string, string> },
+  ];
+  expect(bin).toBe("/fixture/yt-dlp");
+  expect(args).not.toContain("--proxy");
+  expect(args.join(" ")).not.toContain("secret");
+  expect(opts.env.HTTP_PROXY).toBe("http://user:secret@proxy.invalid:8080");
+  expect(opts.env.HTTPS_PROXY).toBe("http://user:secret@proxy.invalid:8080");
+  expect(opts.env.ALL_PROXY).toBe("http://user:secret@proxy.invalid:8080");
+  child.emit("close", 0);
+  expect(await done).toEqual({ success: true });
+
+  // Malformed scheme is still rejected fail-closed without spawning yt-dlp.
+  spawn.mockClear();
+  getSetting.mockImplementation(async (key: string) =>
+    key === "download.proxyUrl" ? "file:///etc/passwd" : null
+  );
+  await expect(testProxy("https://www.srf.ch")).rejects.toThrow("Unsupported proxy configuration");
   expect(spawn).not.toHaveBeenCalled();
+
+  // Per-broadcaster ORF override (server-env-only) takes precedence over default streaming proxy.
+  spawn.mockClear();
+  vi.stubEnv("PINGUFUNK_PROXY_ORF_URL", "socks5h://at-proxy.invalid:1080");
+  getSetting.mockImplementation(async (key: string) =>
+    key === "download.proxyUrl" ? "http://default.invalid:8080" : null
+  );
+  try {
+    const orfDone = testProxy("https://on.orf.at", { scope: "orf" });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1));
+    expect(spawn.mock.calls[0][1]).toContain("--proxy");
+    expect(spawn.mock.calls[0][1]).toContain("socks5h://at-proxy.invalid:1080");
+    child.emit("close", 0);
+    expect(await orfDone).toEqual({ success: true });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it.each(["mkv", "mp4"] as const)(

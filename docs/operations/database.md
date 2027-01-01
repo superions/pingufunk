@@ -255,7 +255,7 @@ node scripts/postgresql-snapshot.mjs \
   → Tab _System_ → _Konfiguration sichern / wiederherstellen_) lässt sich ein
   geheimnisfreies JSON-Backup (`pingufunk_config_v1`: Settings, Rulesets,
   YouTube-Register) sichern.
-- **Secrets getrennt sichern:** Die bis zu 13 Secret-Dateien (`*_FILE`) gehören
+- **Secrets getrennt sichern:** Die bis zu 15 Secret-Dateien (`*_FILE`) gehören
   ausschließlich in das verschlüsselte Offline-/Host-Backup, niemals in die
   Datenbank oder das JSON-Config-Backup.
 

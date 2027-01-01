@@ -7,6 +7,7 @@ import { recordActivity } from "@/lib/activity-log";
 import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus } from "@/lib/notifications";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
+import { parseProxyUrl } from "@/lib/proxy-fetch";
 import {
   DEFAULT_PRODUCT_SETTINGS,
   normalizeSetting,
@@ -72,6 +73,18 @@ async function credentialPresence(key: CredentialSettingKey): Promise<{
     const value = (await getCredentialSetting(key)) ?? "";
     if (key === "api.tmdb.key" && value && !value.startsWith("eyJ")) {
       return { value: "", status: "invalid" };
+    }
+    if (
+      value &&
+      (key === "download.proxyUrl" ||
+        key === "download.proxyUrl.orf" ||
+        key === "download.proxyUrl.srf")
+    ) {
+      try {
+        parseProxyUrl(value);
+      } catch {
+        return { value: "", status: "invalid" };
+      }
     }
     return { value: visibleSetting(key, value), status: value ? "present" : "missing" };
   } catch (error) {

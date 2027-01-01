@@ -39,13 +39,19 @@ export async function addToQueue(
   category: string,
   mediaExpectations?: JobSpec,
   enqueueKey?: string,
-  options?: { priority?: number; paused?: boolean }
+  options?: { priority?: number; paused?: boolean; sizeBytes?: number }
 ): Promise<{ id: string }> {
   assertWritesEnabled();
   validateCategory(category);
   validateReleaseTitle(title);
   const priority = options?.priority ?? 0;
   const initialStatus: "queued" | "paused" = options?.paused ? "paused" : "queued";
+  const initialTotalSize =
+    typeof options?.sizeBytes === "number" &&
+    Number.isSafeInteger(options.sizeBytes) &&
+    options.sizeBytes > 0
+      ? BigInt(options.sizeBytes)
+      : BigInt(0);
   const admit = releaseSourceAdmission(url, mediaExpectations);
   const data = {
     id: randomUUID(),
@@ -54,6 +60,7 @@ export async function addToQueue(
     category,
     status: initialStatus,
     progress: 0,
+    totalSize: initialTotalSize,
     priority,
     mediaExpectations: mediaExpectations === undefined ? null : serializeJobSpec(mediaExpectations),
   };

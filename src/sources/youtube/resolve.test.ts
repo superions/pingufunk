@@ -362,18 +362,18 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
 
     const rssItems = generateRssItems(matchInfo, "all");
     expect(rssItems).toHaveLength(2);
-    expect(rssItems[0].title).toContain("2160p.WEB.VP9-MEDiATHEK");
+    expect(rssItems[0].title).toContain("2160p.WEB.Opus.VP9-MEDiATHEK");
     expect(rssItems[0].title).not.toContain("h264");
     expect(rssItems[0].attributes).toContainEqual({ name: "video", value: "vp9" });
     expect(rssItems[0].attributes).toContainEqual({ name: "audio", value: "opus" });
-    expect(rssItems[1].title).toContain("1080p.WEB.h264-MEDiATHEK");
+    expect(rssItems[1].title).toContain("1080p.WEB.Opus.h264-MEDiATHEK");
     expect(rssItems[1].attributes).toContainEqual({ name: "video", value: "h264" });
     expect(rssItems[1].attributes).toContainEqual({ name: "audio", value: "opus" });
 
     // UI NZB respects per-rendition codec for matched programmes
     const uiNzbs = createUiNzbDownloads(item, { runtime: 40 }, matchInfo);
-    expect(parseNzbContent(uiNzbs["2160p"]!)?.title).toContain("2160p.WEB.VP9-MEDiATHEK");
-    expect(parseNzbContent(uiNzbs["1080p"]!)?.title).toContain("1080p.WEB.h264-MEDiATHEK");
+    expect(parseNzbContent(uiNzbs["2160p"]!)?.title).toContain("2160p.WEB.Opus.VP9-MEDiATHEK");
+    expect(parseNzbContent(uiNzbs["1080p"]!)?.title).toContain("1080p.WEB.Opus.h264-MEDiATHEK");
 
     // AV1 release tagging across movie, generic, and direct title helpers
     const av1Selection = youtubeSelectionSchema.parse({
@@ -394,6 +394,7 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
       releaseDate: "2025-05-01",
     };
     expect(renditionSuffix("2160p", "av1")).toBe("2160p.WEB.AV1-MEDiATHEK");
+    expect(renditionSuffix("2160p", "av1", "opus")).toBe("2160p.WEB.Opus.AV1-MEDiATHEK");
     expect(generateMovieTitle(movieMeta, "2160p", "av1")).toContain("2160p.WEB.AV1-MEDiATHEK");
     expect(
       generateTitle(
@@ -407,18 +408,18 @@ describe("YouTube media resolution, Cinemascope buckets, and VP9/AV1 codec contr
         "2160p",
         EpisodeType.Standard
       )
-    ).toContain("2160p.WEB.AV1-MEDiATHEK");
+    ).toContain("2160p.WEB.Opus.AV1-MEDiATHEK");
     const [movieRss] = generateMovieRssItems(
       { item: av1Item, score: 100, titleMatch: "exact", durationDiff: 0, identityVerified: true },
       movieMeta,
       "all"
     );
-    expect(movieRss.title).toContain("2160p.WEB.AV1-MEDiATHEK");
+    expect(movieRss.title).toContain("2160p.WEB.Opus.AV1-MEDiATHEK");
     expect(movieRss.attributes).toContainEqual({ name: "video", value: "av1" });
     expect(movieRss.attributes).toContainEqual({ name: "audio", value: "opus" });
 
     const [genericRss] = generateGenericRssItems(av1Item, "all", "tv");
-    expect(genericRss.title).toContain("2160p.WEB.AV1-MEDiATHEK");
+    expect(genericRss.title).toContain("2160p.WEB.Opus.AV1-MEDiATHEK");
     expect(genericRss.attributes).toContainEqual({ name: "video", value: "av1" });
   });
 

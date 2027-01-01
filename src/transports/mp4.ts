@@ -4,6 +4,7 @@ import { safeFileExtension } from "@/lib/download-paths";
 import { downloadFile } from "./download-transfer";
 import { paceDownloadBytes } from "@/lib/bandwidth-pacer";
 import { SourceDownloadError, transferFailureMessage } from "@/lib/download-failure";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
 /** Direct HTTP MP4 transport with an independent FIFO worker lane. */
@@ -12,11 +13,13 @@ export const mp4DownloadAdapter: SourceDownloadAdapter = {
     if (source.family !== "mp4" || isStreamingUrl(source.url))
       throw new SourceDownloadError("Wrong download source");
     context.signal.throwIfAborted();
+    const proxyUrl = await resolveStreamingProxyUrl(undefined, source.url);
     const extension = safeFileExtension(new URL(source.url).pathname);
     const outputPath = path.join(context.stagingDirectory, context.filename + extension);
     const failure = await downloadFile(source.url, outputPath, context.onProgress, context.signal, {
       pace: paceDownloadBytes,
       onContentLength: context.reserveDiskSpace,
+      ...(proxyUrl ? { proxyUrl } : {}),
     });
     if (failure) throw new SourceDownloadError(transferFailureMessage(failure), failure);
     return { path: outputPath, extension };

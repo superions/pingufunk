@@ -34,9 +34,13 @@ vi.mock("@/lib/download-paths", () => ({
   assertNewOutputPath: assertNewOutputPathMock,
 }));
 
-vi.mock("@/lib/ip-safety", () => ({
-  assertSafePublicDownloadTarget: assertSafePublicDownloadTargetMock,
-}));
+vi.mock("@/lib/ip-safety", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/ip-safety")>();
+  return {
+    ...actual,
+    assertSafePublicDownloadTarget: assertSafePublicDownloadTargetMock,
+  };
+});
 
 vi.mock("@/lib/settings", () => ({
   isOriginalAudioEnabled: isOriginalAudioEnabledMock,
@@ -163,7 +167,8 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       { url: "https://cdn.arte.tv/fr.m3u8", language: "fra", title: "Français" },
       undefined,
       0,
-      undefined
+      undefined,
+      null
     );
 
     // Known safe failure passes through (including 4-hour wall-clock timeout)
@@ -202,7 +207,7 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
     ).rejects.toThrow(new SourceDownloadError("HLS download failed"));
   });
 
-  it("enforces fail-closed playlist tree validation on direct HLS and skips unproxied fetch when a streaming proxy is active", async () => {
+  it("enforces fail-closed playlist tree validation on both direct and proxied HLS streams", async () => {
     assertSafeHlsPlaylistTreeMock.mockRejectedValueOnce(
       new SourceDownloadError("Blocked download target")
     );
@@ -214,16 +219,45 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
     ).rejects.toThrow(new SourceDownloadError("Blocked download target"));
     expect(downloadHlsStreamMock).not.toHaveBeenCalled();
 
-    // When a streaming proxy is configured, skip direct unproxied playlist pre-fetch (avoids IP leak / geo-block 403).
+    // When a streaming proxy is configured, playlist inspection still runs fail-closed via the proxy
+    // AND Phase 1/2 skip local DNS resolution while still blocking private IP literals syntactically.
     assertSafeHlsPlaylistTreeMock.mockClear();
+    assertSafePublicDownloadTargetMock.mockClear();
     getYtdlpProxyUrlMock.mockResolvedValueOnce("socks5h://proxy.internal:1080");
     const proxied = await hlsDownloadAdapter.transfer(
       { family: "hls", url: "https://cdn.srf.ch/geo.m3u8" },
       makeContext()
     );
     expect(proxied.extension).toBe(".mkv");
-    expect(assertSafeHlsPlaylistTreeMock).not.toHaveBeenCalled();
-    expect(downloadHlsStreamMock).toHaveBeenCalledTimes(1);
+    expect(assertSafePublicDownloadTargetMock).not.toHaveBeenCalled();
+    expect(assertSafeHlsPlaylistTreeMock).toHaveBeenCalledWith(
+      "https://cdn.srf.ch/geo.m3u8",
+      expect.any(AbortSignal),
+      { proxyUrl: "socks5h://proxy.internal:1080" }
+    );
+    expect(downloadHlsStreamMock).toHaveBeenLastCalledWith(
+      "https://cdn.srf.ch/geo.m3u8",
+      "/tmp/stage/Tatort.S2026E01.mkv",
+      expect.any(Function),
+      "mkv",
+      undefined,
+      expect.any(AbortSignal),
+      undefined,
+      undefined,
+      undefined,
+      0,
+      undefined,
+      "socks5h://proxy.internal:1080"
+    );
+
+    // Private IP literal is still blocked even when a streaming proxy is configured.
+    getYtdlpProxyUrlMock.mockResolvedValueOnce("socks5h://proxy.internal:1080");
+    await expect(
+      hlsDownloadAdapter.transfer(
+        { family: "hls", url: "https://10.0.0.5/private.m3u8" },
+        makeContext()
+      )
+    ).rejects.toThrow("Blocked download target");
   });
 
   it("forwards context.reserveDiskSpace to downloadHlsStream and preserves disk-space failure messages", async () => {
@@ -243,7 +277,8 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       undefined,
       undefined,
       0,
-      reserveDiskSpace
+      reserveDiskSpace,
+      null
     );
 
     downloadHlsStreamMock.mockResolvedValueOnce({

@@ -262,8 +262,47 @@ describe("FFmpeg language metadata", () => {
       { path: "/synthetic/sub0.srt", language: "eng", hearingImpaired: false, forced: false },
     ]);
     expect(mkvMux.success).toBe(true);
-    expect(state.calls[0]).toEqual(
+    // Call 0 probes existing subtitle streams via ffprobe; Call 1 runs ffmpeg with offset index.
+    expect(state.calls).toHaveLength(2);
+    expect(state.calls[1]).toEqual(
       expect.arrayContaining(["-c:s", "srt", "-metadata:s:s:0", "language=eng"])
+    );
+
+    // When ffprobe detects 2 embedded subtitle streams, newly muxed SRTs start at index 2.
+    state.calls.length = 0;
+    state.stdoutData = JSON.stringify({ streams: [{ index: 2 }, { index: 3 }] });
+    const mkvMuxOffset = await muxSubtitlesIntoMkv("/synthetic/in.mkv", "/synthetic/muxed.mkv", [
+      { path: "/synthetic/sub0.srt", language: "deu", hearingImpaired: true, forced: false },
+    ]);
+    expect(mkvMuxOffset.success).toBe(true);
+    expect(state.calls).toHaveLength(2);
+    expect(state.calls[1]).toEqual(
+      expect.arrayContaining([
+        "-metadata:s:s:2",
+        "language=deu",
+        "-disposition:s:2",
+        "hearing_impaired",
+      ])
+    );
+    expect(state.calls[1]).not.toContain("-metadata:s:s:0");
+
+    // Single-pass convertMp4ToMkv tags primaryAudioLanguage directly without a second FFmpeg remux.
+    state.calls.length = 0;
+    state.stdoutData = null;
+    const taggedMkv = await convertMp4ToMkv(
+      "/synthetic/video.mp4",
+      "/synthetic/out-tagged.mkv",
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      "de"
+    );
+    expect(taggedMkv.success).toBe(true);
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]).toEqual(
+      expect.arrayContaining(["-c", "copy", "-metadata:s:a:0", "language=deu"])
     );
   });
 
@@ -352,7 +391,7 @@ describe("FFmpeg language metadata", () => {
       undefined,
       { title: "Film 2025", broadcaster: "ARTE" }
     );
-    expect(state.calls[0]).toEqual(
+    expect(state.calls[1]).toEqual(
       expect.arrayContaining([
         "-map_metadata",
         "0",
@@ -471,7 +510,7 @@ describe("FFmpeg language metadata", () => {
       { path: "/synthetic/sub0.srt", language: "deu", hearingImpaired: false, forced: false },
       { path: "/synthetic/sub1.srt", language: "eng", hearingImpaired: false, forced: false },
     ]);
-    assertEveryInputWhitelisted(state.calls[0]);
+    assertEveryInputWhitelisted(state.calls[1]);
 
     state.calls.length = 0;
     await mergeVideoAudio(

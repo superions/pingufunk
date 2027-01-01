@@ -225,6 +225,82 @@ export async function correctAudioTrackLanguage(
   }
 }
 
+/** Count embedded subtitle streams via ffprobe so newly muxed SRT metadata indexes never collide. */
+async function probeSubtitleStreamCount(filePath: string, signal?: AbortSignal): Promise<number> {
+  if (signal?.aborted) return 0;
+  const ffprobePath = getFfprobeBinaryPath();
+  if (!path.isAbsolute(ffprobePath)) return 0;
+  try {
+    await fs.access(ffprobePath);
+  } catch {
+    return 0;
+  }
+  const bounded = createBoundedSignal(signal, FFPROBE_PROCESS_TIMEOUT_MS);
+  try {
+    return await new Promise<number>((resolve) => {
+      if (bounded.signal.aborted) {
+        resolve(0);
+        return;
+      }
+      let settled = false;
+      let stdout = "";
+      let overflowed = false;
+      const finish = (value: number) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const proc = spawn(
+        /*turbopackIgnore: true*/ ffprobePath,
+        [
+          "-v",
+          "error",
+          "-protocol_whitelist",
+          "file",
+          "-select_streams",
+          "s",
+          "-show_entries",
+          "stream=index",
+          "-of",
+          "json",
+          filePath,
+        ],
+        {
+          detached: process.platform !== "win32",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "ignore"],
+          env: buildSafeChildEnv(),
+        }
+      );
+      bindOwnedProcessAbort(proc, bounded.signal);
+      proc.stdout?.on("data", (chunk: Buffer | string) => {
+        if (overflowed) return;
+        const text = chunk.toString();
+        if (stdout.length + text.length > MAX_FFPROBE_STDOUT_BYTES) {
+          overflowed = true;
+          return;
+        }
+        stdout += text;
+      });
+      proc.once("error", () => finish(0));
+      proc.once("close", (code) => {
+        if (code !== 0 || bounded.signal.aborted || overflowed) {
+          finish(0);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(stdout) as { streams?: unknown };
+          finish(Array.isArray(parsed.streams) ? parsed.streams.length : 0);
+        } catch {
+          finish(0);
+        }
+      });
+    });
+  } finally {
+    bounded.cleanup();
+  }
+}
+
 export async function convertMp4ToMkv(
   mp4Path: string,
   mkvPath: string,
@@ -232,7 +308,8 @@ export async function convertMp4ToMkv(
   signal?: AbortSignal,
   subtitles: StagedSubtitleTrack[] = [],
   mkvMetadata?: MkvContainerMetadata,
-  secondaryAudio?: SecondaryAudioInput
+  secondaryAudio?: SecondaryAudioInput,
+  primaryAudioLanguage?: string | null
 ): Promise<ConversionResult> {
   // Ensure FFmpeg exists
   const ffmpegExists = await ensureFfmpegExists();
@@ -254,9 +331,16 @@ export async function convertMp4ToMkv(
     }
     const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
     // Stream copy preserves source tracks without re-encoding; optional secondary audio,
-    // subtitles, and sanitized MKV container tags are muxed in the same pass.
+    // primary audio language tag, subtitles, and sanitized MKV container tags are muxed in one pass.
     // The caller (`job-runner.ts`) owns deleting `mp4Path` after the converted file moves safely.
-    const args = buildConvertMp4ToMkvArgs(mp4Path, mkvPath, subtitles, mkvMetadata, secondaryAudio);
+    const args = buildConvertMp4ToMkvArgs(
+      mp4Path,
+      mkvPath,
+      subtitles,
+      mkvMetadata,
+      secondaryAudio,
+      primaryAudioLanguage
+    );
 
     logger.info("FFmpeg", `Starting conversion: ${mp4Path} -> ${mkvPath}`);
     const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
@@ -330,13 +414,20 @@ export async function muxSubtitlesIntoMkv(
   if (!ffmpegExists) {
     return { success: false, error: "FFmpeg not available" };
   }
+  const existingSubtitleCount = await probeSubtitleStreamCount(inputMkvPath, signal);
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve({ success: false, error: "Mux interrupted" });
       return;
     }
     const bounded = createBoundedSignal(signal, FFMPEG_PROCESS_TIMEOUT_MS);
-    const args = buildMuxSubtitlesIntoMkvArgs(inputMkvPath, outputMkvPath, subtitles, mkvMetadata);
+    const args = buildMuxSubtitlesIntoMkvArgs(
+      inputMkvPath,
+      outputMkvPath,
+      subtitles,
+      mkvMetadata,
+      existingSubtitleCount
+    );
     const proc = spawn(/*turbopackIgnore: true*/ getFfmpegPath(), args, {
       detached: process.platform !== "win32",
       windowsHide: true,

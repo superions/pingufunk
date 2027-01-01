@@ -214,7 +214,8 @@ export async function processOwnedDownload(
       let extension = artifact.extension;
       let convertedInput: string | undefined;
 
-      // Resolve and stage optional subtitles token-free from SourceEnrichment / CatalogueStore.
+      // Resolve and stage optional subtitles token-free: fresh transport tracks first (e.g. YouTube),
+      // then stored SourceEnrichment / CatalogueStore fallback.
       const includeSubtitles = await isSubtitlesEnabled();
       const stagedSubtitles = includeSubtitles
         ? await stageSubtitlesForDownload(
@@ -222,7 +223,8 @@ export async function processOwnedDownload(
             tempJobDir,
             filename,
             jobSignal,
-            catalogueMeta?.urlSubtitle ?? null
+            catalogueMeta?.urlSubtitle ?? null,
+            artifact.subtitleTracks
           )
         : [];
       assertNotCancelled();
@@ -253,6 +255,7 @@ export async function processOwnedDownload(
           convertedPath,
           subtitles: stagedSubtitles,
           mkvMetadata,
+          primaryAudioLanguage: expectations?.audioLanguage ?? null,
           signal: jobSignal,
           isCancelled,
         });

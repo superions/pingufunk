@@ -39,8 +39,19 @@ export function GeneralSettingsCards({
   const parallelFormError = form.formError(parallelKeys);
   const categoriesFormError = form.formError(["download.categories"]);
   const generalFormError = downloadPathError || parallelFormError || categoriesFormError;
-  const proxyInvalid = invalidCredentials.includes("download.proxyUrl");
-  const proxyConfigured = !proxyInvalid && Boolean(settings["download.proxyUrl"]);
+  const proxyDefaultInvalid = invalidCredentials.includes("download.proxyUrl");
+  const proxyOrfInvalid = invalidCredentials.includes("download.proxyUrl.orf");
+  const proxySrfInvalid = invalidCredentials.includes("download.proxyUrl.srf");
+  const proxyInvalid = proxyDefaultInvalid || proxyOrfInvalid || proxySrfInvalid;
+  const proxyDefaultConfigured = !proxyDefaultInvalid && Boolean(settings["download.proxyUrl"]);
+  const proxyOrfConfigured = !proxyOrfInvalid && Boolean(settings["download.proxyUrl.orf"]);
+  const proxySrfConfigured = !proxySrfInvalid && Boolean(settings["download.proxyUrl.srf"]);
+  const proxyConfigured = proxyDefaultConfigured || proxyOrfConfigured || proxySrfConfigured;
+  const activeProxyScope: "default" | "orf" | "srf" = proxyDefaultConfigured
+    ? "default"
+    : proxyOrfConfigured
+      ? "orf"
+      : "srf";
   const [testingProxy, setTestingProxy] = useState(false);
   const [proxyFeedback, setProxyFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
@@ -51,6 +62,8 @@ export function GeneralSettingsCards({
     try {
       const data = await apiFetch<{ success?: boolean; error?: string } | null>("/api/proxy-test", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: activeProxyScope }),
       });
       if (data?.success) {
         setProxyFeedback({ ok: true, message: "Proxy erreichbar (yt-dlp-Test erfolgreich)." });
@@ -325,9 +338,10 @@ export function GeneralSettingsCards({
           <div className="space-y-2">
             <p className="text-sm font-medium">Streaming-Proxy (optional)</p>
             <p className="text-xs text-muted-foreground">
-              Serverseitig über <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> konfigurieren.
-              Proxy-URLs mit Zugangsdaten werden abgelehnt, da yt-dlp sie sonst in Prozessargumenten
-              führen würde.
+              Serverseitig über <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> (sowie optional pro
+              Sender über <code>PINGUFUNK_PROXY_ORF_URL_FILE</code> /{" "}
+              <code>PINGUFUNK_PROXY_SRF_URL_FILE</code>) konfigurieren. Proxy-Zugangsdaten werden
+              niemals in <code>yt-dlp</code>-Prozessargumenten geführt.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Badge
@@ -357,8 +371,10 @@ export function GeneralSettingsCards({
             </div>
             {proxyInvalid && (
               <p role="alert" className="text-xs text-destructive">
-                <code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code> ist nicht lesbar, leer,
-                widersprüchlich oder enthält ungültige Zugangsdaten.
+                Mindestens eine Proxy-Konfiguration (<code>PINGUFUNK_STREAMING_PROXY_URL_FILE</code>{" "}
+                / <code>PINGUFUNK_PROXY_ORF_URL_FILE</code> /{" "}
+                <code>PINGUFUNK_PROXY_SRF_URL_FILE</code>) ist nicht lesbar, leer, widersprüchlich
+                oder syntaktisch ungültig.
               </p>
             )}
             {proxyFeedback && (

@@ -121,20 +121,50 @@ export const arteSource: SourceModule = {
       const parsed = await inspectArteHls(hlsUrl, budget, ctx.signal);
       const rights = id ? await fetchArteRightsAvailability(id, urls, budget, ctx.signal) : null;
       const directSubtitles = extractDirectArteSubtitle(item, parsed.hohSubtitleLanguages);
-      const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, directSubtitles);
+      const subtitleTracks: SourceSubtitleTrack[] = [...directSubtitles];
+      const seenSubKeys = new Set(
+        directSubtitles.map(
+          (t) => `${t.language}:${Boolean(t.hearingImpaired)}:${Boolean(t.forced)}`
+        )
+      );
+      for (const hlsSub of parsed.subtitleTracks) {
+        const key = `${hlsSub.language}:${Boolean(hlsSub.hearingImpaired)}:${Boolean(hlsSub.forced)}`;
+        if (seenSubKeys.has(key)) continue;
+        seenSubKeys.add(key);
+        subtitleTracks.push(hlsSub);
+        if (subtitleTracks.length >= 6) break;
+      }
+      const subtitleLanguages = mergeSubtitleLanguages(parsed.subtitleLanguages, subtitleTracks);
+      const audioTracks = parsed.secondaryAudio
+        ? [
+            ...(parsed.audioLanguage
+              ? [{ language: parsed.audioLanguage, kind: "standard" as const }]
+              : []),
+            {
+              language: parsed.secondaryAudio.language,
+              kind: "original" as const,
+              ...(parsed.secondaryAudio.title ? { label: parsed.secondaryAudio.title } : {}),
+              url: parsed.secondaryAudio.url,
+            },
+          ]
+        : [];
       const extraPayload: Record<string, unknown> = {};
       if (parsed.bandwidthBps && parsed.bandwidthBps > 0) {
         extraPayload.bandwidthBps = parsed.bandwidthBps;
       }
-      if (directSubtitles.length > 0) {
-        extraPayload.subtitleTracks = directSubtitles;
+      if (subtitleTracks.length > 0) {
+        extraPayload.subtitleTracks = subtitleTracks;
+      }
+      if (audioTracks.length > 0) {
+        extraPayload.audioTracks = audioTracks;
       }
       return {
         sourceModule: "arte",
         audioLanguage: parsed.audioLanguage,
         ...(subtitleLanguages[0] ? { subtitleLanguage: subtitleLanguages[0] } : {}),
         ...(subtitleLanguages.length > 0 ? { subtitleLanguages } : {}),
-        ...(directSubtitles.length > 0 ? { subtitleTracks: directSubtitles } : {}),
+        ...(subtitleTracks.length > 0 ? { subtitleTracks } : {}),
+        ...(audioTracks.length > 0 ? { audioTracks } : {}),
         originalVersion: parsed.originalVersion,
         audioDescription: parsed.audioDescription,
         signLanguage: false,
@@ -284,6 +314,7 @@ export const arteSource: SourceModule = {
             ? { subtitleLanguages: facts.subtitleLanguages }
             : {}),
           ...(facts.subtitleTracks?.length ? { sourceSubtitleTracks: facts.subtitleTracks } : {}),
+          ...(facts.audioTracks?.length ? { sourceAudioTracks: facts.audioTracks } : {}),
           ...(bandwidthBps ? { bandwidthBps } : {}),
           ...(facts.originalVersion !== undefined
             ? { originalVersion: facts.originalVersion }

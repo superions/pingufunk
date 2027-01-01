@@ -227,12 +227,14 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         mediaExpectations: spec,
         category: "TV > HD",
         language: "German",
+        sizeBytes: 1_572_864_000,
       });
       expect(parseNzbContent(nzb11)).toMatchObject({
         title: "Original.Title.1080p.WEB.h264-ARD",
         url: "https://example.invalid/video-a.mp4",
         category: "TV > HD",
         language: "German",
+        sizeBytes: 1_572_864_000,
         mediaExpectations: spec,
       });
 
@@ -266,6 +268,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         category: "doku_hd",
         priority: 0,
         status: "queued",
+        totalSize: BigInt(1_572_864_000),
       });
 
       // Query vs Form conflict rejection + truncated multipart rejection
@@ -341,6 +344,7 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       const ownGetPath = createFakeNzbDownloadUrl({
         title: "Force.Item.1080p.WEB.h264-ZDF",
         url: "https://example.invalid/video-force.mp4",
+        sizeBytes: 838_860_800,
         mediaExpectations: createJobSpec({
           url: "https://example.invalid/video-force.mp4",
           audioLanguage: "deu",
@@ -362,6 +366,8 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
       expect(addUrlOk.status).toBe(200);
       const forceId = (await addUrlOk.json()).nzo_ids[0] as string;
       expect(fetchSpy).not.toHaveBeenCalled();
+      const forceRow = await prisma.download.findUnique({ where: { id: forceId } });
+      expect(forceRow?.totalSize).toBe(BigInt(838_860_800));
 
       // SSRF attacks against addurl must ALL be rejected with 0 outbound fetch calls
       for (const badTarget of [

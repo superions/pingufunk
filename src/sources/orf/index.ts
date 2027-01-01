@@ -1,4 +1,5 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { type SourceAvailability } from "@/lib/content-dates";
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
@@ -75,6 +76,7 @@ export const orfSource: SourceModule = {
     const urls = [item.url_video_hd, item.url_video, item.url_video_low].filter(Boolean);
 
     // Stage 1: Public on.orf.at JSON-LD (gracefully degrades on HTML/upstream errors)
+    const proxyUrl = await resolveStreamingProxyUrl("orf", item.url_website);
     let pageFacts: OrfPageFacts | null = null;
     if (isAllowedOrfWebsiteUrl(item.url_website)) {
       try {
@@ -85,7 +87,7 @@ export const orfSource: SourceModule = {
             headers: { Accept: "text/html" },
             ...(ctx.signal ? { signal: ctx.signal } : {}),
           },
-          { requestBudget: budget, maxRetries: 0 }
+          { requestBudget: budget, maxRetries: 0, proxyUrl }
         );
         if (response.ok) {
           const html = await readBoundedProviderText(

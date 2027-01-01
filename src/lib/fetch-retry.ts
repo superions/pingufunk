@@ -1,4 +1,5 @@
 import { recordDecision } from "@/lib/decision-diagnostics-runtime";
+import { proxiedFetch } from "@/lib/proxy-fetch";
 import type { RequestBudgetLike } from "@/types/budget";
 
 /** Bounded retries for provider HTTP requests; response bodies need their own limit. */
@@ -9,6 +10,8 @@ export interface RetryOptions {
   deadlineAt?: number;
   timeoutMs?: number;
   requestBudget?: RequestBudgetLike;
+  /** Optional validated proxy URL for explicitly scoped streaming/geo-blocked provider requests. */
+  proxyUrl?: string | null;
   /**
    * Default `"error"` rejects all redirects. `"manual"` returns 3xx responses so
    * allowlisted callers can validate every redirect target explicitly (never `"follow"`).
@@ -189,8 +192,9 @@ export async function fetchWithRetry(
         }, remaining);
       });
       const redirectMode = options.redirect === "manual" ? "manual" : "error";
+      const fetchInit: RequestInit = { ...init, redirect: redirectMode, signal };
       const response = await Promise.race([
-        fetch(url, { ...init, redirect: redirectMode, signal }),
+        options.proxyUrl ? proxiedFetch(url, fetchInit, options.proxyUrl) : fetch(url, fetchInit),
         timeout,
       ]);
       if (response.ok || !isRetryable(response.status) || attempt === maxRetries) {

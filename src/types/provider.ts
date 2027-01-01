@@ -125,10 +125,22 @@ export interface SourceDownloadContext {
   ) => Promise<void>;
 }
 
+/** Downloadable subtitle track candidate carried from a fresh transport resolution. */
+export interface DownloadSubtitleCandidate {
+  url: string;
+  language: string;
+  format: "vtt" | "ttml" | "xml" | "srt" | "hls";
+  hearingImpaired?: boolean;
+  forced?: boolean;
+  label?: string;
+}
+
 export interface SourceDownloadArtifact {
   path: string;
   /** Selected output suffix, not a replacement for the common physical media probe. */
   extension: string;
+  /** Freshly resolved optional subtitle tracks (takes precedence over cached SourceEnrichment URLs). */
+  subtitleTracks?: DownloadSubtitleCandidate[];
 }
 
 export interface SourceDownloadAdapter {

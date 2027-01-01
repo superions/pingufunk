@@ -10,7 +10,7 @@ Für Betreiber, Self-Hoster und Produktions-Rollouts:
 | Dokument                                                     | Inhalt                                                                                |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
 | [Deployment & Betrieb](operations/deployment.md)             | Docker Compose (SQLite & PostgreSQL 18), `migrator` vs. Auto-Migrate, systemd, Egress |
-| [Konfigurationsreferenz](operations/configuration.md)        | Alle Umgebungsvariablen, alle 13 Secret-Paare (`*_FILE`) und alle 45 DB-Settings      |
+| [Konfigurationsreferenz](operations/configuration.md)        | Alle Umgebungsvariablen, alle 15 Secret-Paare (`*_FILE`) und alle 43 DB-Settings      |
 | [Reverse Proxy & SSE](operations/reverse-proxy.md)           | Traefik, Caddy, Nginx, Forward-Auth-Ausnahmen, SSE `/api/events`, Security-Header     |
 | [Datenbankbetrieb & Cutover](operations/database.md)         | SQLite & PostgreSQL 18, PG-URL-Regeln, ausführbares Cutover-Runbook, Backup/Restore   |
 | [Monitoring & Fehlerbehebung](operations/troubleshooting.md) | Healthchecks, strukturiertes Logging, Webhooks und 9 konkrete Fehler-Playbooks        |

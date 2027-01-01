@@ -40,7 +40,12 @@ import {
   queryTvSearchCandidates,
   resolveArteCatalogueCandidates,
 } from "@/orchestration/tv-search-candidates";
-import { getQualityPreference, dedupeNewznabItems, assembleTvReleases } from "./mediathek-release";
+import {
+  getQualityPreference,
+  getReleaseEditionOptions,
+  dedupeNewznabItems,
+  assembleTvReleases,
+} from "./mediathek-release";
 
 const TV_SEARCH_CANDIDATE_LIMIT = 1500;
 const TV_SEARCH_SNAPSHOT_TTL_MS = 60_000;
@@ -256,9 +261,13 @@ export async function fetchSearchResultsById(
     const neutralBudget =
       neutralItems.length > 0 ? createNeutralEnrichmentBudget(requestBudget) : null;
     if (neutralItems.length > 0 && neutralBudget) {
-      sourceCandidates = (
-        await enrichTvCandidates(neutralItems, neutralBudget, languagePolicy)
-      ).flatMap((item) => generateGenericRssItems(item, quality, "tv"));
+      const [enrichedNeutral, editionOptions] = await Promise.all([
+        enrichTvCandidates(neutralItems, neutralBudget, languagePolicy),
+        getReleaseEditionOptions(),
+      ]);
+      sourceCandidates = enrichedNeutral.flatMap((item) =>
+        generateGenericRssItems(item, quality, "tv", editionOptions)
+      );
     }
   }
   logger.info("Mediathek", `Generated ${newznabItems.length} Newznab items (quality: ${quality})`);
@@ -344,28 +353,37 @@ export async function fetchSearchResultsByString(
   // Coordinate-only candidates may span unrelated shows, so publish only items
   // tied to a ruleset unless the caller also supplied a text query.
   const hasTextQuery = !!trimmedQ;
-  const enrichedCandidates = hasTextQuery
-    ? await enrichTvCandidates(
-        unmatchedItems.filter(
-          (item) =>
-            matchesGenericSearchContext(item, context) ||
-            ((hasEpisodeCoordinates(context) || context.tvdbId !== null) &&
-              matchesUnknownTvCandidate(item, context))
-        ),
-        budget,
-        await getConfiguredLanguagePolicy()
-      )
-    : [];
+  let enrichedCandidates: ApiResultItem[] = [];
+  let editionOptions: Awaited<ReturnType<typeof getReleaseEditionOptions>> = {
+    dualAudioEnabled: false,
+  };
+  if (hasTextQuery) {
+    const [policy, opts] = await Promise.all([
+      getConfiguredLanguagePolicy(),
+      getReleaseEditionOptions(),
+    ]);
+    editionOptions = opts;
+    enrichedCandidates = await enrichTvCandidates(
+      unmatchedItems.filter(
+        (item) =>
+          matchesGenericSearchContext(item, context) ||
+          ((hasEpisodeCoordinates(context) || context.tvdbId !== null) &&
+            matchesUnknownTvCandidate(item, context))
+      ),
+      budget,
+      policy
+    );
+  }
   const genericItems: NewznabItem[] = hasTextQuery
     ? enrichedCandidates
         .filter((item) => matchesGenericSearchContext(item, context))
-        .flatMap((item) => generateGenericRssItems(item, quality))
+        .flatMap((item) => generateGenericRssItems(item, quality, undefined, editionOptions))
     : [];
   const unknownCandidates =
     hasTextQuery && (hasEpisodeCoordinates(context) || context.tvdbId !== null)
       ? enrichedCandidates
           .filter((item) => matchesUnknownTvCandidate(item, context))
-          .flatMap((item) => generateGenericRssItems(item, quality, "tv"))
+          .flatMap((item) => generateGenericRssItems(item, quality, "tv", editionOptions))
       : [];
 
   const allItems = dedupeNewznabItems([...newznabItems, ...genericItems, ...unknownCandidates]);

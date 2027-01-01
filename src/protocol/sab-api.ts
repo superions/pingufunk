@@ -75,7 +75,11 @@ async function handleAddUrl(
     cat,
     release.mediaExpectations,
     enqueueKey,
-    { priority, paused: pause }
+    {
+      priority,
+      paused: pause,
+      ...(release.sizeBytes !== undefined ? { sizeBytes: release.sizeBytes } : {}),
+    }
   );
   recordSabActivity("sab.addurl", title);
   return NextResponse.json({ status: true, nzo_ids: [queueItem.id] });
@@ -379,16 +383,24 @@ async function handlePost(request: NextRequest): Promise<NextResponse> {
     const parsed = parseNzbContent(nzbContent);
     if (!parsed) return sabError("Invalid NZB format", 400);
 
-    const { title: parsedTitle, url, mediaExpectations } = parsed;
+    const { title: parsedTitle, url, mediaExpectations, sizeBytes } = parsed;
     const finalTitle = nzbName?.trim() ? nzbName.trim() : parsedTitle;
     const { priority, pause } = normalizeSabPriority(rawPriority);
+    const enqueueOptions =
+      priority !== 0 || pause || sizeBytes !== undefined
+        ? {
+            priority,
+            paused: pause,
+            ...(sizeBytes !== undefined ? { sizeBytes } : {}),
+          }
+        : undefined;
     const queueItem = await addToQueue(
       url,
       finalTitle,
       cat,
       mediaExpectations,
       key,
-      priority !== 0 || pause ? { priority, paused: pause } : undefined
+      enqueueOptions
     );
 
     recordActivity({

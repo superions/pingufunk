@@ -49,6 +49,21 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
   const metadataTitle = readMetaTag(nzbContent, "title");
   const metadataCategory = readMetaTag(nzbContent, "category");
   const metadataLanguage = readMetaTag(nzbContent, "language");
+  const rawMetadataSize = readMetaTag(nzbContent, "size");
+  let sizeBytes: number | undefined;
+  if (rawMetadataSize && /^\d+$/.test(rawMetadataSize)) {
+    const parsedSize = Number(rawMetadataSize);
+    if (Number.isSafeInteger(parsedSize) && parsedSize > 0) sizeBytes = parsedSize;
+  } else {
+    let segmentSum = 0;
+    for (const segMatch of nzbContent.matchAll(/<segment\b[^>]*\bbytes=["'](\d+)["']/gi)) {
+      const segBytes = Number(segMatch[1]);
+      if (Number.isSafeInteger(segBytes) && segBytes > 0) segmentSum += segBytes;
+    }
+    if (Number.isSafeInteger(segmentSum) && segmentSum > 1024) {
+      sizeBytes = segmentSum;
+    }
+  }
   let title: string | null = null;
   let url: string | null = null;
 
@@ -82,6 +97,7 @@ export function parseNzbContent(nzbContent: string): NzbRelease | null {
     ...(mediaExpectations === undefined ? {} : { mediaExpectations }),
     ...(metadataCategory ? { category: metadataCategory } : {}),
     ...(metadataLanguage ? { language: metadataLanguage } : {}),
+    ...(sizeBytes !== undefined ? { sizeBytes } : {}),
   };
 }
 
@@ -289,6 +305,13 @@ export function generateFakeNzb(release: NzbRelease): string {
   const languageMeta = release.language
     ? `\n    <meta type="language">${escapeXml(release.language)}</meta>`
     : "";
+  const validSizeBytes =
+    typeof release.sizeBytes === "number" &&
+    Number.isSafeInteger(release.sizeBytes) &&
+    release.sizeBytes > 0
+      ? release.sizeBytes
+      : undefined;
+  const sizeMeta = validSizeBytes ? `\n    <meta type="size">${validSizeBytes}</meta>` : "";
   const expectationsMeta =
     release.mediaExpectations === undefined
       ? ""
@@ -302,14 +325,14 @@ export function generateFakeNzb(release: NzbRelease): string {
 <!-- ${encodedUrl} -->
 <nzb xmlns="http://www.newzbin.com/DTD/2003/nzb">
   <head>
-    <meta type="title">${escapedTitle}</meta>${categoryMeta}${languageMeta}${expectationsMeta}
+    <meta type="title">${escapedTitle}</meta>${categoryMeta}${languageMeta}${sizeMeta}${expectationsMeta}
   </head>
   <file poster="${PRODUCT_NAME}" date="${Math.floor(Date.now() / 1000)}" subject="${escapedTitle}">
     <groups>
       <group>a.b.zdf</group>
     </groups>
     <segments>
-      <segment bytes="1024" number="1">ExampleSegmentID@news.example.com</segment>
+      <segment bytes="${validSizeBytes ?? 1024}" number="1">ExampleSegmentID@news.example.com</segment>
     </segments>
   </file>
 </nzb>`;

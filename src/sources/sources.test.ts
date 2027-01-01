@@ -347,9 +347,23 @@ https://media.arte-edge.example/video-1080.m3u8
     subtitleLanguages: ["de", "fr"],
     sourceSubtitleTracks: [
       { url: directVtt, language: "deu", format: "vtt", hearingImpaired: true },
+      {
+        url: "https://media.arte-edge.example/sub-fr.m3u8",
+        language: "fra",
+        format: "hls",
+        label: "Français",
+      },
+    ],
+    sourceAudioTracks: [
+      { language: "de", kind: "standard" },
+      {
+        language: "fra",
+        kind: "original",
+        label: "Français (OV)",
+        url: "https://media.arte-edge.example/fr-ov.m3u8",
+      },
     ],
   });
-  expect(hlsRenditions![0].sourceSubtitleTracks?.some((t) => t.url.endsWith(".m3u8"))).toBe(false);
 
   // 4. 404 returns null cleanly
   vi.stubGlobal(

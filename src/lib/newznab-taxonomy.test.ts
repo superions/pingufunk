@@ -176,11 +176,97 @@ describe("A5.5 ISO-639 / Arr / Newznab / FFmpeg language registry", () => {
     expect(verifiedDe).toBe("Show.S01E01.GERMAN.1080p.WEB.h264-MEDiATHEK");
     expect(verifiedDe).not.toContain("SUBBED");
 
-    // Verified non-German audio with originalVersion emits OV
+    // Verified non-German audio with originalVersion emits language tag + OV (e.g. FRENCH.OV / ENGLISH.OV)
     const verifiedOv = applyLanguageEdition(
       "Show.S01E01.1080p.WEB.h264-MEDiATHEK",
       makeItem({ audioLanguage: "fr-FR", originalVersion: true })
     );
-    expect(verifiedOv).toBe("Show.S01E01.OV.1080p.WEB.h264-MEDiATHEK");
+    expect(verifiedOv).toBe("Show.S01E01.FRENCH.OV.1080p.WEB.h264-MEDiATHEK");
+
+    const verifiedEnOv = applyLanguageEdition(
+      "Show.S01E01.1080p.WEB.h264-MEDiATHEK",
+      makeItem({ audioLanguage: "en", originalVersion: true })
+    );
+    expect(verifiedEnOv).toBe("Show.S01E01.ENGLISH.OV.1080p.WEB.h264-MEDiATHEK");
+
+    // Verified German + non-German secondary audio emits GERMAN.DL ONLY when dualAudioEnabled is true
+    const dualItem = makeItem({
+      audioLanguage: "deu",
+      sourceAudioTracks: [
+        { language: "deu", kind: "standard" },
+        {
+          language: "eng",
+          kind: "original",
+          url: "https://cdn.example.invalid/ov-en.mp4",
+        },
+      ],
+    });
+    expect(applyLanguageEdition("Show.S01E01.1080p.WEB.h264-MEDiATHEK", dualItem)).toBe(
+      "Show.S01E01.GERMAN.1080p.WEB.h264-MEDiATHEK"
+    );
+    expect(
+      applyLanguageEdition("Show.S01E01.1080p.WEB.h264-MEDiATHEK", dualItem, {
+        dualAudioEnabled: true,
+      })
+    ).toBe("Show.S01E01.GERMAN.DL.1080p.WEB.h264-MEDiATHEK");
+    // Accessibility variants must never emit DL even when dualAudioEnabled is true
+    expect(
+      applyLanguageEdition(
+        "Show.S01E01.1080p.WEB.h264-MEDiATHEK",
+        { ...dualItem, audioDescription: true },
+        { dualAudioEnabled: true }
+      )
+    ).toBe("Show.S01E01.GERMAN.AD.1080p.WEB.h264-MEDiATHEK");
+
+    // ORF/SRF HLS items must NOT emit DL until resolveStream supports secondaryAudio
+    const srfHlsItem = makeItem({
+      channel: "SRF",
+      url_video: "https://srf-vod.akamaized.net/master.m3u8",
+      audioLanguage: "deu",
+      sourceAudioTracks: [
+        { language: "deu", kind: "standard" },
+        { language: "eng", kind: "original", url: "https://srf-vod.akamaized.net/en.m3u8" },
+      ],
+    });
+    expect(
+      applyLanguageEdition("Show.S01E01.1080p.WEB.h264-MEDiATHEK", srfHlsItem, {
+        dualAudioEnabled: true,
+        renditionUrl: "https://srf-vod.akamaized.net/master.m3u8",
+      })
+    ).toBe("Show.S01E01.GERMAN.1080p.WEB.h264-MEDiATHEK");
+
+    // MP4 rendition on an item whose secondary track is HLS (.m3u8) or mul must NOT emit DL
+    const mp4WithHlsSecondary = makeItem({
+      channel: "ZDF",
+      url_video: "https://rodlzdf.akamaized.net/de/video.mp4",
+      audioLanguage: "deu",
+      sourceAudioTracks: [
+        { language: "eng", kind: "original", url: "https://zdf.akamaized.net/audio-en.m3u8" },
+        { language: "mul", kind: "original", url: "https://rodlzdf.akamaized.net/de/mul.mp4" },
+      ],
+    });
+    expect(
+      applyLanguageEdition("Show.S01E01.1080p.WEB.h264-MEDiATHEK", mp4WithHlsSecondary, {
+        dualAudioEnabled: true,
+        renditionUrl: "https://rodlzdf.akamaized.net/de/video.mp4",
+      })
+    ).toBe("Show.S01E01.GERMAN.1080p.WEB.h264-MEDiATHEK");
+
+    // ARTE HLS item WITH verified secondary audio emits GERMAN.DL when dualAudioEnabled is true
+    const arteHlsDual = makeItem({
+      channel: "ARTE.DE",
+      url_video: "https://cdn.arte.tv/master.m3u8",
+      audioLanguage: "de",
+      sourceAudioTracks: [
+        { language: "de", kind: "standard" },
+        { language: "fra", kind: "original", url: "https://cdn.arte.tv/fr-ov.m3u8" },
+      ],
+    });
+    expect(
+      applyLanguageEdition("Show.S01E01.1080p.WEB.h264-MEDiATHEK", arteHlsDual, {
+        dualAudioEnabled: true,
+        renditionUrl: "https://cdn.arte.tv/master.m3u8",
+      })
+    ).toBe("Show.S01E01.GERMAN.DL.1080p.WEB.h264-MEDiATHEK");
   });
 });

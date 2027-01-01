@@ -11,13 +11,20 @@ import {
   setStatfsImplementationForTests,
 } from "@/server/disk-space";
 
-const { resolveYoutubeMediaMock, mergeVideoAudioMock } = vi.hoisted(() => ({
-  resolveYoutubeMediaMock: vi.fn(),
-  mergeVideoAudioMock: vi.fn(),
-}));
+const { resolveYoutubeMediaMock, mergeVideoAudioMock, resolveStreamingProxyUrlMock } = vi.hoisted(
+  () => ({
+    resolveYoutubeMediaMock: vi.fn(),
+    mergeVideoAudioMock: vi.fn(),
+    resolveStreamingProxyUrlMock: vi.fn(async (): Promise<string | null> => null),
+  })
+);
 
 vi.mock("@/sources/registry", () => ({
   resolveYoutubeMedia: resolveYoutubeMediaMock,
+}));
+
+vi.mock("@/lib/proxy-routing", () => ({
+  resolveStreamingProxyUrl: resolveStreamingProxyUrlMock,
 }));
 
 vi.mock("./ffmpeg", () => ({

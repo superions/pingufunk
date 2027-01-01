@@ -8,7 +8,7 @@
 import { CREDENTIAL_ENV } from "./settings-redaction";
 import { isDownloadPathInput } from "./download-path-input";
 
-/** All 13 server secret environment variables (each also supports a `*_FILE` sibling). */
+/** All 15 server secret environment variables (each also supports a `*_FILE` sibling). */
 export const SERVER_SECRET_ENVS = [
   ...Object.values(CREDENTIAL_ENV),
   "DATABASE_URL",

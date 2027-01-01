@@ -6,6 +6,7 @@ import { assertNewOutputPath } from "@/lib/download-paths";
 import { SourceDownloadError, transferFailureMessage } from "@/lib/download-failure";
 import { downloadFile } from "./download-transfer";
 import { paceDownloadBytes } from "@/lib/bandwidth-pacer";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import type { SourceDownloadAdapter } from "@/types/provider";
 
 /** YouTube dual-stream transport and local FFmpeg mux. */
@@ -16,6 +17,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
     const { getFfmpegPath, mergeVideoAudio } = await import("./ffmpeg");
     await fs.access(getFfmpegPath());
     const resolved = await resolveYoutubeMedia(source, context.signal, source.selection);
+    const proxyUrl = await resolveStreamingProxyUrl("youtube");
     let reservedBytes = 0;
     if (resolved.size > 0 && context.reserveDiskSpace) {
       await context.reserveDiskSpace(resolved.size);
@@ -50,6 +52,7 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
         {
           chunkSize: 10 * 1024 * 1024,
           pace: paceDownloadBytes,
+          ...(proxyUrl ? { proxyUrl } : {}),
           ...(context.reserveDiskSpace
             ? {
                 onContentLength: async (streamRemainingBytes: number) => {
@@ -91,6 +94,10 @@ export const youtubeDownloadAdapter: SourceDownloadAdapter = {
     }
     await fs.unlink(video);
     await fs.unlink(audio);
-    return { path: output, extension };
+    return {
+      path: output,
+      extension,
+      ...(resolved.subtitleTracks?.length ? { subtitleTracks: resolved.subtitleTracks } : {}),
+    };
   },
 };

@@ -5,6 +5,7 @@ import { stableUrlIdentity } from "@/lib/language-editions";
 import { isGermanLanguageCode } from "@/lib/language-policy";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { getStoredEnrichment } from "@/sources/enrichment-store";
 import type { MkvContainerMetadata } from "@/types/provider";
@@ -97,9 +98,11 @@ async function stageSecondaryMp4Audio(
     await fs.unlink(tempPath).catch(() => {});
   };
   try {
+    const proxyUrl = await resolveStreamingProxyUrl(undefined, candidate.url);
     const failure = await downloadFile(candidate.url, tempPath, undefined, signal, {
       pace: paceDownloadBytes,
       maxDurationMs: SECONDARY_MP4_MAX_DURATION_MS,
+      ...(proxyUrl ? { proxyUrl } : {}),
     });
     if (failure) {
       await cleanup();
@@ -146,6 +149,7 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
   convertedPath: string;
   subtitles: StagedSubtitleTrack[];
   mkvMetadata?: MkvContainerMetadata;
+  primaryAudioLanguage?: string | null;
   signal: AbortSignal;
   isCancelled: () => boolean;
 }): Promise<ConversionResult> {
@@ -164,7 +168,8 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
       options.signal,
       options.subtitles,
       options.mkvMetadata,
-      secondaryAudio ?? undefined
+      secondaryAudio ?? undefined,
+      options.primaryAudioLanguage
     );
     if (!conversion.success && secondaryAudio && !options.isCancelled()) {
       logger.warn("DualAudio", "MKV dual-audio mux failed; retrying single-track German MKV", {
@@ -177,7 +182,9 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
         undefined,
         options.signal,
         options.subtitles,
-        options.mkvMetadata
+        options.mkvMetadata,
+        undefined,
+        options.primaryAudioLanguage
       );
     }
     if (!conversion.success && options.subtitles.length > 0 && !options.isCancelled()) {
@@ -195,7 +202,9 @@ export async function convertMp4ToMkvWithOptionalDualAudio(options: {
         undefined,
         options.signal,
         [],
-        options.mkvMetadata
+        options.mkvMetadata,
+        undefined,
+        options.primaryAudioLanguage
       );
     }
     return conversion;

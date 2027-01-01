@@ -4,6 +4,7 @@ import {
   isSafeDownloadUrl,
   type HostLookupFn,
 } from "@/lib/ip-safety";
+import { proxiedFetch } from "@/lib/proxy-fetch";
 
 const MAX_PLAYLIST_BYTES = 1024 * 1024;
 /** Allows long 2–3 h CMAF media playlists (~15k lines) while `MAX_PLAYLIST_BYTES` bounds memory/CPU. */
@@ -41,6 +42,8 @@ const UNKNOWN_TAG_ATTR_OR_URI = /^(?:[A-Z0-9-]+\s*=)|(?:^|[^a-z])uri(?:$|[^a-z])
 
 export interface HlsPlaylistGuardOptions {
   lookupHost?: HostLookupFn;
+  /** Optional validated streaming proxy URL; when set, manifests are fetched through the proxy. */
+  proxyUrl?: string | null;
   maxDepth?: number;
   maxPlaylists?: number;
   fetchTimeoutMs?: number;
@@ -280,11 +283,13 @@ export async function assertSafeHlsPlaylistTree(
     ? AbortSignal.any([parentSignal, overallTimeout, internalAbort.signal])
     : AbortSignal.any([overallTimeout, internalAbort.signal]);
 
+  const proxyUrl = options?.proxyUrl?.trim() || null;
   const validatedHosts = new Set<string>();
   const validateTarget = async (rawUrl: string): Promise<void> => {
     if (!isSafeDownloadUrl(rawUrl)) {
       throw new SourceDownloadError("Blocked download target");
     }
+    if (proxyUrl) return;
     const parsed = new URL(rawUrl);
     const hostKey = parsed.hostname.toLowerCase();
     if (validatedHosts.has(hostKey)) return;
@@ -317,12 +322,13 @@ export async function assertSafeHlsPlaylistTree(
 
     let response: Response;
     const reqSignal = AbortSignal.any([guardSignal, AbortSignal.timeout(fetchTimeoutMs)]);
+    const reqInit: RequestInit = {
+      method: "GET",
+      redirect: "manual",
+      signal: reqSignal,
+    };
     try {
-      response = await fetch(url, {
-        method: "GET",
-        redirect: "manual",
-        signal: reqSignal,
-      });
+      response = proxyUrl ? await proxiedFetch(url, reqInit, proxyUrl) : await fetch(url, reqInit);
     } catch {
       if (parentSignal?.aborted) {
         throw new SourceDownloadError("Stream download interrupted");

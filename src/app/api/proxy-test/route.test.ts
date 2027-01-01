@@ -63,7 +63,10 @@ describe("/api/proxy-test route", () => {
     );
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ success: true, proxyConfigured: true });
-    expect(testProxyMock).toHaveBeenCalledTimes(1);
+    expect(testProxyMock).toHaveBeenCalledWith("https://www.srf.ch", {
+      allowInstall: false,
+      scope: "default",
+    });
   });
 
   it("POST short-circuits without invoking testProxy when yt-dlp is unavailable", async () => {
@@ -91,5 +94,32 @@ describe("/api/proxy-test route", () => {
     const body = (await res.json()) as { success: boolean; error: string };
     expect(body).toEqual({ success: false, error: "Proxy test failed" });
     expect(body.error).not.toContain("pass");
+  });
+
+  it("POST forwards explicit broadcaster scopes (orf/srf/youtube) and rejects unknown scopes with 400", async () => {
+    testYtdlpMock.mockResolvedValue({ success: true });
+    testProxyMock.mockResolvedValue({ success: true });
+
+    const orfRes = await POST(
+      new NextRequest("http://localhost:3000/api/proxy-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "orf" }),
+      })
+    );
+    expect(orfRes.status).toBe(200);
+    expect(testProxyMock).toHaveBeenLastCalledWith("https://on.orf.at", {
+      allowInstall: false,
+      scope: "orf",
+    });
+
+    const badRes = await POST(
+      new NextRequest("http://localhost:3000/api/proxy-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: "invalid-scope" }),
+      })
+    );
+    expect(badRes.status).toBe(400);
   });
 });

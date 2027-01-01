@@ -1,6 +1,7 @@
 import { sourceEpoch } from "@/lib/content-dates";
 import { matchedEpisodeScope } from "@/lib/episode-scope";
 import { buildReleaseJobSpec } from "@/lib/job-spec";
+import type { ClassifyLanguageEditionOptions } from "@/lib/language-editions";
 import { languageNewznabName } from "@/lib/languages";
 import { resolveMediaCategories } from "@/lib/newznab-taxonomy";
 import { mediaSourceIdentity } from "@/sources/enrichment-store";
@@ -56,10 +57,15 @@ function createRssItem(
   categoryValues: string[],
   url: string,
   episodeType: EpisodeType,
-  qualityIdentity: string
+  qualityIdentity: string,
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem {
+  const scopedEdition: ClassifyLanguageEditionOptions = {
+    ...editionOptions,
+    renditionUrl: url,
+  };
   const adjustedSize = estimateReleaseSizeBytes(info.item, quality, sizeMultiplier);
-  const formattedTitle = formatTitle(generateTitle(info, quality, episodeType));
+  const formattedTitle = formatTitle(generateTitle(info, quality, episodeType, scopedEdition));
   const metadataDurationSeconds = info.pairedEpisodes
     ? info.pairedEpisodes.reduce((sum, ep) => sum + (ep.runtime ?? 0) * 60, 0)
     : info.episode.runtime
@@ -81,7 +87,8 @@ function createRssItem(
     url,
     `tvdb:${info.tvdbId}:S${info.episode.seasonNumber}${matchedEpisodeScope(info)
       .map((part) => `E${part.episodeNumber}`)
-      .join("")}:${episodeType}`
+      .join("")}:${episodeType}`,
+    scopedEdition
   );
   const pubDate = releasePubDate(item);
   const tvairdate = info.episode.aired
@@ -140,7 +147,8 @@ function createRssItems(
   category: string,
   categoryValues: string[],
   url: string,
-  qualityIdentity: string
+  qualityIdentity: string,
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem[] {
   const items: NewznabItem[] = [
     createRssItem(
@@ -151,7 +159,8 @@ function createRssItems(
       categoryValues,
       url,
       "standard" as EpisodeType,
-      qualityIdentity
+      qualityIdentity,
+      editionOptions
     ),
   ];
 
@@ -165,7 +174,8 @@ function createRssItems(
         categoryValues,
         url,
         "daily" as EpisodeType,
-        qualityIdentity
+        qualityIdentity,
+        editionOptions
       )
     );
   }
@@ -174,7 +184,8 @@ function createRssItems(
 
 export function generateRssItems(
   info: MatchedEpisodeInfo,
-  qualityPreference: QualityPreference = "all"
+  qualityPreference: QualityPreference = "all",
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
 
@@ -193,7 +204,8 @@ export function generateRssItems(
         resolved.category,
         resolved.categoryIds,
         rendition.url,
-        rendition.identity
+        rendition.identity,
+        editionOptions
       )
     );
   }
@@ -226,13 +238,24 @@ function createMovieRssItem(
   category: string,
   categoryValues: string[],
   url: string,
-  qualityIdentity: string
+  qualityIdentity: string,
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem {
   const adjustedSize = estimateReleaseSizeBytes(item, quality, sizeMultiplier);
   const movieCodec =
     item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.vcodec : undefined;
+  const movieAudioCodec =
+    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.acodec : undefined;
+  const scopedEdition: ClassifyLanguageEditionOptions = {
+    ...editionOptions,
+    renditionUrl: url,
+  };
   const formattedTitle = formatTitle(
-    applyLanguageEdition(generateMovieTitle(movieData, quality, movieCodec), item)
+    applyLanguageEdition(
+      generateMovieTitle(movieData, quality, movieCodec, movieAudioCodec),
+      item,
+      scopedEdition
+    )
   );
   const expectations = buildReleaseJobSpec(item, url, {
     renditionIdentity: mediaSourceIdentity(
@@ -241,7 +264,7 @@ function createMovieRssItem(
     ),
   });
   const languageName = languageNewznabName(item.audioLanguage) ?? undefined;
-  const guid = buildReleaseGuid(item, qualityIdentity, url, "candidate:movie");
+  const guid = buildReleaseGuid(item, qualityIdentity, url, "candidate:movie", scopedEdition);
   const pubDate = releasePubDate(item);
 
   return {
@@ -283,7 +306,8 @@ function createMovieRssItem(
 export function generateMovieRssItems(
   matchResult: MovieMatchResult,
   movieData: TmdbMovieData,
-  qualityPreference: QualityPreference = "all"
+  qualityPreference: QualityPreference = "all",
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
   const item = matchResult.item;
@@ -302,7 +326,8 @@ export function generateMovieRssItems(
         resolved.category,
         resolved.categoryIds,
         rendition.url,
-        rendition.identity
+        rendition.identity,
+        editionOptions
       )
     );
   }
@@ -312,12 +337,13 @@ export function generateMovieRssItems(
 export function generateMatchedMovieRssItems(
   match: MovieMatchResult,
   movie: TmdbMovieData,
-  quality: QualityPreference
+  quality: QualityPreference,
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem[] {
   if (match.conflictReason) return [];
   return match.identityVerified === true
-    ? generateMovieRssItems(match, movie, quality)
-    : generateGenericRssItems(match.item, quality, "movie");
+    ? generateMovieRssItems(match, movie, quality, editionOptions)
+    : generateGenericRssItems(match.item, quality, "movie", editionOptions);
 }
 
 function createGenericRssItem(
@@ -328,7 +354,8 @@ function createGenericRssItem(
   categoryValues: string[],
   url: string,
   candidateKind: "movie" | "tv" | undefined,
-  qualityIdentity: string
+  qualityIdentity: string,
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem {
   const adjustedSize = estimateReleaseSizeBytes(item, quality, sizeMultiplier);
   const parsed = parseEpisodeFromTitle(item.title);
@@ -336,13 +363,15 @@ function createGenericRssItem(
   const title = withoutSourceResolution(item.title);
   const codec =
     item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.vcodec : undefined;
+  const audioCodec =
+    item.sourceRef && "selection" in item.sourceRef ? item.sourceRef.selection.acodec : undefined;
   let rawTitle: string;
 
   if (candidateKind) {
     rawTitle =
       item.topic === item.title
-        ? `${title}.${renditionSuffix(quality, codec)}`
-        : `${topic}.${title}.${renditionSuffix(quality, codec)}`;
+        ? `${title}.${renditionSuffix(quality, codec, audioCodec)}`
+        : `${topic}.${title}.${renditionSuffix(quality, codec, audioCodec)}`;
   } else if (parsed.episodes.length > 0) {
     const seasonPart =
       parsed.season === null ? "" : `S${parsed.season.toString().padStart(2, "0")}`;
@@ -350,13 +379,17 @@ function createGenericRssItem(
       .map((episode) => `E${episode.toString().padStart(2, "0")}`)
       .join("");
     rawTitle = parsed.episodeName
-      ? `${topic}.${seasonPart}${episodePart}.${withoutSourceResolution(parsed.episodeName)}.${renditionSuffix(quality, codec)}`
-      : `${topic}.${seasonPart}${episodePart}.${renditionSuffix(quality, codec)}`;
+      ? `${topic}.${seasonPart}${episodePart}.${withoutSourceResolution(parsed.episodeName)}.${renditionSuffix(quality, codec, audioCodec)}`
+      : `${topic}.${seasonPart}${episodePart}.${renditionSuffix(quality, codec, audioCodec)}`;
   } else {
-    rawTitle = `${topic}.${title}.${renditionSuffix(quality, codec)}`;
+    rawTitle = `${topic}.${title}.${renditionSuffix(quality, codec, audioCodec)}`;
   }
 
-  const formattedTitle = formatTitle(applyLanguageEdition(rawTitle, item));
+  const scopedEdition: ClassifyLanguageEditionOptions = {
+    ...editionOptions,
+    renditionUrl: url,
+  };
+  const formattedTitle = formatTitle(applyLanguageEdition(rawTitle, item, scopedEdition));
   const expectations = buildReleaseJobSpec(item, url, {
     renditionIdentity: mediaSourceIdentity(
       url,
@@ -370,7 +403,8 @@ function createGenericRssItem(
     url,
     candidateKind
       ? `candidate:${candidateKind}`
-      : `generic:${parsed.season ?? ""}:${parsed.episodes.join("-")}`
+      : `generic:${parsed.season ?? ""}:${parsed.episodes.join("-")}`,
+    scopedEdition
   );
   const pubDate = releasePubDate(item);
 
@@ -425,7 +459,8 @@ function createGenericRssItem(
 export function generateGenericRssItems(
   item: ApiResultItem,
   qualityPreference: QualityPreference = "all",
-  candidateKind?: "movie" | "tv"
+  candidateKind?: "movie" | "tv",
+  editionOptions?: ClassifyLanguageEditionOptions
 ): NewznabItem[] {
   const items: NewznabItem[] = [];
   const kind = candidateKind === "movie" ? "movie" : "tv";
@@ -444,7 +479,8 @@ export function generateGenericRssItems(
         resolved.categoryIds,
         rendition.url,
         candidateKind,
-        rendition.identity
+        rendition.identity,
+        editionOptions
       )
     );
   }

@@ -4,7 +4,12 @@ import * as path from "path";
 import { createHash } from "crypto";
 import release from "./ytdlp-release.json" with { type: "json" };
 import { getYtdlpPath } from "@/lib/env";
-import { getCredentialSetting, readLegacySettingRaw } from "@/lib/settings";
+import { readLegacySettingRaw } from "@/lib/settings";
+import {
+  buildYtdlpProxySpawn,
+  resolveStreamingProxyUrl,
+  type ProxyScope,
+} from "@/lib/proxy-routing";
 import { describeError, logger } from "@/lib/logger";
 import { bindOwnedProcessAbort, buildSafeChildEnv } from "@/lib/owned-process";
 import { createProcessSingleton } from "@/lib/process-singleton";
@@ -74,18 +79,11 @@ export async function getConfiguredYtdlpPath(): Promise<string> {
   return YTDLP_PATH;
 }
 
-export async function getYtdlpProxyUrl(): Promise<string | null> {
-  const proxyUrl = await getCredentialSetting("download.proxyUrl");
-  if (!proxyUrl?.trim()) return null;
-  const parsed = new URL(proxyUrl.trim());
-  if (
-    !["http:", "https:", "socks4:", "socks4a:", "socks5:", "socks5h:"].includes(parsed.protocol) ||
-    parsed.username ||
-    parsed.password
-  ) {
-    throw new Error("Unsupported proxy configuration");
-  }
-  return proxyUrl.trim();
+export async function getYtdlpProxyUrl(
+  scope?: ProxyScope,
+  targetUrl?: string
+): Promise<string | null> {
+  return resolveStreamingProxyUrl(scope, targetUrl);
 }
 
 export async function ensureYtdlpExists(): Promise<boolean> {
@@ -211,9 +209,9 @@ export async function testYtdlp(options?: {
 
 export async function testProxy(
   testUrl: string = "https://www.srf.ch",
-  options?: { allowInstall?: boolean }
+  options?: { allowInstall?: boolean; scope?: ProxyScope }
 ): Promise<{ success: boolean; error?: string }> {
-  const proxyUrl = await getYtdlpProxyUrl();
+  const proxyUrl = await getYtdlpProxyUrl(options?.scope, testUrl);
   if (!proxyUrl) {
     return { success: false, error: "No proxy configured" };
   }
@@ -223,17 +221,19 @@ export async function testProxy(
     return { success: false, error: "yt-dlp not available" };
   }
 
+  const proxySpawn = buildYtdlpProxySpawn(proxyUrl);
+
   return new Promise((resolve) => {
     let settled = false;
     const controller = new AbortController();
     const proc = spawn(
       /*turbopackIgnore: true*/ ytdlpPath,
-      [...buildBaseYtdlpArgs(), "--proxy", proxyUrl, "--simulate", "--no-warnings", "--", testUrl],
+      [...buildBaseYtdlpArgs(), ...proxySpawn.args, "--simulate", "--no-warnings", "--", testUrl],
       {
         detached: process.platform !== "win32",
         windowsHide: true,
         stdio: ["ignore", "ignore", "ignore"],
-        env: buildSafeChildEnv(),
+        env: { ...buildSafeChildEnv(), ...proxySpawn.env },
       }
     );
     bindOwnedProcessAbort(proc, controller.signal);

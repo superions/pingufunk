@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { convertSubtitleToSrt, MAX_SUBTITLE_BYTES } from "./subtitle-convert";
+import {
+  convertHlsWebVttSegmentsToSrt,
+  convertSubtitleToSrt,
+  MAX_SUBTITLE_BYTES,
+} from "./subtitle-convert";
 
 describe("TTML/EBU-TT-D & WebVTT to SRT subtitle conversion", () => {
   it("converts EBU-TT-D TTML XML with nested spans, <br/>, XML entities, and 10h broadcast offset", () => {
@@ -78,6 +82,63 @@ cue-1
     );
     expect(() => convertSubtitleToSrt(Buffer.alloc(MAX_SUBTITLE_BYTES + 1, 65), "vtt")).toThrow(
       /10 MiB/
+    );
+  });
+
+  it("preserves literal angle brackets in WebVTT dialogue while stripping only known WebVTT inline tags", () => {
+    const vtt = `WEBVTT
+
+00:00:01.000 --> 00:00:04.000
+<b>Wichtig:</b> 1 < 2 und 5 > 3, <unbekannt> bleibt!
+<00:00:02.000><c.cyan>Highlight</c> <v Sprecher>Hallo</v>
+`;
+    const srt = convertSubtitleToSrt(vtt, "vtt");
+    expect(srt).toBe(
+      [
+        "1",
+        "00:00:01,000 --> 00:00:04,000",
+        "Wichtig: 1 < 2 und 5 > 3, <unbekannt> bleibt!",
+        "Highlight Hallo",
+        "",
+      ].join("\n")
+    );
+  });
+
+  it("merges multi-segment HLS WebVTT captions with boundary deduplication and monotonic sorting", () => {
+    const seg1 = `WEBVTT
+X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000
+
+00:00:01.000 --> 00:00:04.000
+Erster Satz.
+
+00:00:04.000 --> 00:00:07.500
+Überlappender Satz.
+`;
+    const seg2 = `WEBVTT
+X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000
+
+00:00:04.000 --> 00:00:07.500
+Überlappender Satz.
+
+00:00:08.000 --> 00:00:10.250
+<i>Zweiter Satz.</i>
+`;
+    const merged = convertHlsWebVttSegmentsToSrt([seg2, seg1]);
+    expect(merged).toBe(
+      [
+        "1",
+        "00:00:01,000 --> 00:00:04,000",
+        "Erster Satz.",
+        "",
+        "2",
+        "00:00:04,000 --> 00:00:07,500",
+        "Überlappender Satz.",
+        "",
+        "3",
+        "00:00:08,000 --> 00:00:10,250",
+        "Zweiter Satz.",
+        "",
+      ].join("\n")
     );
   });
 });

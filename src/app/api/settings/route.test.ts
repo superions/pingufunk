@@ -189,4 +189,21 @@ describe("POST /api/settings declarative cache invalidation", () => {
     expect(await singleTmdb.json()).toEqual({ key: "api.tmdb.key", value: "" });
     expect(singleTmdb.headers.get("X-Pingufunk-Invalid-Credentials")).toBe("api.tmdb.key");
   });
+
+  it("validates streaming proxy URL syntax (including per-broadcaster ORF/SRF overrides) in credentialPresence", async () => {
+    getCredentialSettingMock.mockImplementation(async (key: string) => {
+      if (key === "download.proxyUrl") return "socks5h://user:secret@proxy.example:1080";
+      if (key === "download.proxyUrl.orf") return "file:///etc/passwd";
+      if (key === "download.proxyUrl.srf") return "http://ch-proxy.example:8080";
+      return "";
+    });
+
+    const bulkRes = await GET(new NextRequest("http://localhost:3000/api/settings"));
+    expect(bulkRes.status).toBe(200);
+    const bulkBody = (await bulkRes.json()) as Record<string, string>;
+    expect(bulkBody["download.proxyUrl"]).toBe("••••••••");
+    expect(bulkBody["download.proxyUrl.orf"]).toBe("");
+    expect(bulkBody["download.proxyUrl.srf"]).toBe("••••••••");
+    expect(bulkRes.headers.get("X-Pingufunk-Invalid-Credentials")).toBe("download.proxyUrl.orf");
+  });
 });

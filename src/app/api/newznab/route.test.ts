@@ -280,7 +280,7 @@ describe("one movie contract for direct and forwarded indexer requests", () => {
       "radarr",
       mediaExpectations,
       undefined,
-      undefined
+      { paused: false, priority: 0, sizeBytes: 1_000_000_000 }
     );
   });
 });
@@ -455,7 +455,7 @@ describe("Newznab indexer validation", () => {
       "sonarr",
       mediaExpectations,
       undefined,
-      undefined
+      { paused: false, priority: 0, sizeBytes: 1_000_000_000 }
     );
   });
 
@@ -535,7 +535,7 @@ describe("Newznab indexer validation", () => {
         "sonarr",
         mediaExpectations,
         undefined,
-        undefined
+        { paused: false, priority: 0, sizeBytes: 1_000_000_000 }
       );
     }
     expect(rssItems[0].title).toContain("S2026E12");

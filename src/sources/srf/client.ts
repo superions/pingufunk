@@ -13,6 +13,7 @@ import { registerCacheClearHook } from "@/lib/cache";
 import { createProcessSingleton } from "@/lib/process-singleton";
 import { createHash } from "node:crypto";
 import { fetchWithRetry, requestDeadline, type RetryOptions } from "@/lib/fetch-retry";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { describeError, logger } from "@/lib/logger";
 import { readBoundedProviderJson } from "@/lib/bounded-provider-json";
 
@@ -86,6 +87,10 @@ async function getAccessToken(options: SrfRequestOptions = {}): Promise<string |
 
     const deadlineAt = requestDeadline(options);
     const combinedSignal = buildSrfSignal(options.signal);
+    const proxyUrl =
+      options.proxyUrl !== undefined
+        ? options.proxyUrl
+        : await resolveStreamingProxyUrl("srf", API_BASE_URL);
     const response = await fetchWithRetry(
       `${API_BASE_URL}/oauth/v1/accesstoken?grant_type=client_credentials`,
       {
@@ -97,7 +102,7 @@ async function getAccessToken(options: SrfRequestOptions = {}): Promise<string |
           "Content-Type": "application/x-www-form-urlencoded",
         },
       },
-      { ...options, deadlineAt, maxRetries: options.requestBudget ? 2 : 0 }
+      { ...options, deadlineAt, maxRetries: options.requestBudget ? 2 : 0, proxyUrl }
     );
 
     if (!response.ok) {
@@ -163,6 +168,10 @@ async function apiRequest<T>(
     logger.info("SRG-SSR", "API request started");
 
     const combinedSignal = buildSrfSignal(options.signal);
+    const proxyUrl =
+      options.proxyUrl !== undefined
+        ? options.proxyUrl
+        : await resolveStreamingProxyUrl("srf", url);
     const response = await fetchWithRetry(
       url,
       {
@@ -173,7 +182,7 @@ async function apiRequest<T>(
           Accept: "application/json",
         },
       },
-      { ...options, deadlineAt, maxRetries: options.requestBudget ? 2 : 0 }
+      { ...options, deadlineAt, maxRetries: options.requestBudget ? 2 : 0, proxyUrl }
     );
 
     if (!response.ok) {

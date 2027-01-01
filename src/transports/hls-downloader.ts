@@ -9,6 +9,7 @@ import {
   getConfiguredYtdlpPath,
   getYtdlpProxyUrl,
 } from "@/lib/ytdlp-binary";
+import { buildYtdlpProxySpawn } from "@/lib/proxy-routing";
 import { describeError, logger } from "@/lib/logger";
 import { MIN_HLS_LIMIT_RATE_KBPS } from "@/lib/bandwidth-policy";
 import type { MkvContainerMetadata } from "@/types/provider";
@@ -83,6 +84,8 @@ export interface YtdlpDownloadOptions {
   outputPath: string;
   format?: string;
   useProxy?: boolean;
+  /** Optional pre-resolved scoped proxy URL (overrides default lookup when provided). */
+  proxyUrl?: string | null;
   container?: "mkv" | "mp4";
   /** Optional yt-dlp `--limit-rate` cap in KB/s (minimum 64K when > 0). */
   limitRateKbps?: number;
@@ -112,7 +115,13 @@ export async function downloadVideo(
   }
 
   const ytdlpPath = await getConfiguredYtdlpPath();
-  const proxyUrl = options.useProxy !== false ? await getYtdlpProxyUrl() : null;
+  const proxyUrl =
+    options.useProxy === false
+      ? null
+      : options.proxyUrl !== undefined
+        ? options.proxyUrl
+        : await getYtdlpProxyUrl(undefined, url);
+  const proxySpawn = buildYtdlpProxySpawn(proxyUrl);
   await fs.mkdir(path.dirname(options.outputPath), { recursive: true });
 
   const container = options.container || "mkv";
@@ -135,7 +144,7 @@ export async function downloadVideo(
     "--remux-video",
     container,
   ];
-  if (proxyUrl) args.push("--proxy", proxyUrl);
+  args.push(...proxySpawn.args);
   if (options.limitRateKbps && options.limitRateKbps > 0) {
     const rateKbps = Math.max(MIN_HLS_LIMIT_RATE_KBPS, Math.trunc(options.limitRateKbps));
     args.push("--limit-rate", `${rateKbps}K`);
@@ -151,7 +160,7 @@ export async function downloadVideo(
     const proc = spawn(ytdlpPath, args, {
       detached: process.platform !== "win32",
       windowsHide: true,
-      env: buildSafeChildEnv(),
+      env: { ...buildSafeChildEnv(), ...proxySpawn.env },
     });
     const owned = bindOwnedProcessAbort(proc, options.signal);
 
@@ -410,7 +419,8 @@ export async function downloadHlsStream(
   secondaryAudio?: { url: string; language: string; title?: string },
   mkvMetadata?: MkvContainerMetadata,
   limitRateKbps?: number,
-  reserveDiskSpace?: (remainingBytes: number) => Promise<void>
+  reserveDiskSpace?: (remainingBytes: number) => Promise<void>,
+  proxyUrl?: string | null
 ): Promise<YtdlpDownloadResult> {
   const tempDir = path.dirname(outputPath);
   const uid = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -454,6 +464,7 @@ export async function downloadHlsStream(
         : "bestvideo/best",
       ...(limitRateKbps ? { limitRateKbps } : {}),
       ...(reserveDiskSpace ? { reserveDiskSpace } : {}),
+      ...(proxyUrl !== undefined ? { proxyUrl } : {}),
       onProgress: forwardProgress(0, 85, "video"),
       signal,
     });
@@ -522,6 +533,7 @@ export async function downloadHlsStream(
       format: maxHeight ? `bestaudio/best[height<=${maxHeight}]` : "bestaudio/best",
       ...(limitRateKbps ? { limitRateKbps } : {}),
       ...(reserveDiskSpace ? { reserveDiskSpace } : {}),
+      ...(proxyUrl !== undefined ? { proxyUrl } : {}),
       onProgress: forwardProgress(85, 10, "audio"),
       signal,
     });
@@ -537,6 +549,7 @@ export async function downloadHlsStream(
         format: "bestaudio/best",
         ...(limitRateKbps ? { limitRateKbps } : {}),
         ...(reserveDiskSpace ? { reserveDiskSpace } : {}),
+        ...(proxyUrl !== undefined ? { proxyUrl } : {}),
         signal,
       });
       if (secondaryResult.success) {

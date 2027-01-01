@@ -13,6 +13,7 @@ import {
   classifyLanguageEdition,
   getLanguageSourceIdentity,
   stableUrlIdentity,
+  type ClassifyLanguageEditionOptions,
 } from "@/lib/language-editions";
 
 export function formatTitle(title: string): string {
@@ -51,6 +52,7 @@ export function withoutSourceResolution(value: string): string {
 }
 
 export type ReleaseVideoCodec = "h264" | "vp9" | "av1";
+export type ReleaseAudioCodec = "aac" | "opus";
 
 function codecReleaseTag(codec?: ReleaseVideoCodec): string {
   switch (codec) {
@@ -63,9 +65,26 @@ function codecReleaseTag(codec?: ReleaseVideoCodec): string {
   }
 }
 
+function audioCodecReleaseTag(codec?: ReleaseAudioCodec): string | null {
+  switch (codec) {
+    case "opus":
+      return "Opus";
+    case "aac":
+      return "AAC";
+    default:
+      return null;
+  }
+}
+
 /** Arr assumes SD for WEB without a resolution; unknown must not publish that hint. */
-export function renditionSuffix(quality: string, codec?: ReleaseVideoCodec): string {
-  return `${quality}${quality === "UNKNOWN" ? "" : ".WEB"}.${codecReleaseTag(codec)}-MEDiATHEK`;
+export function renditionSuffix(
+  quality: string,
+  codec?: ReleaseVideoCodec,
+  audioCodec?: ReleaseAudioCodec
+): string {
+  const audioTag = audioCodecReleaseTag(audioCodec);
+  const audioPart = audioTag ? `.${audioTag}` : "";
+  return `${quality}${quality === "UNKNOWN" ? "" : ".WEB"}${audioPart}.${codecReleaseTag(codec)}-MEDiATHEK`;
 }
 
 const SOURCE_LANGUAGE_TAG_PATTERN = new RegExp(
@@ -74,7 +93,11 @@ const SOURCE_LANGUAGE_TAG_PATTERN = new RegExp(
 );
 
 /** Add edition claims only after source evidence was classified, before RSS/NZB titles share it. */
-export function applyLanguageEdition(title: string, item: ApiResultItem): string {
+export function applyLanguageEdition(
+  title: string,
+  item: ApiResultItem,
+  options?: ClassifyLanguageEditionOptions
+): string {
   const withoutSourceClaims = title
     .replace(SOURCE_LANGUAGE_TAG_PATTERN, "$1")
     .replace(/\b(?:originalversion|originalfassung|originalton|ov|omu|omdu)\b/gi, "")
@@ -91,7 +114,7 @@ export function applyLanguageEdition(title: string, item: ApiResultItem): string
     )
     .replace(/\.{2,}/g, ".")
     .replace(/(^[.\s]+|[.\s]+$)/g, "");
-  const tokens = classifyLanguageEdition(item).titleTokens;
+  const tokens = classifyLanguageEdition(item, options).titleTokens;
   if (tokens.length === 0) return withoutSourceClaims;
 
   const editionSuffix = `.${tokens.join(".")}`;
@@ -107,9 +130,10 @@ export function buildReleaseGuid(
   item: ApiResultItem,
   quality: string,
   renditionUrl: string,
-  releaseIdentity: string
+  releaseIdentity: string,
+  options?: ClassifyLanguageEditionOptions
 ): string {
-  const edition = classifyLanguageEdition(item);
+  const edition = classifyLanguageEdition(item, options);
   const identity = JSON.stringify([
     getLanguageSourceIdentity(item),
     item.releaseVariantKey ?? edition.variantKey,
@@ -127,7 +151,8 @@ export function buildReleaseGuid(
 export function generateTitle(
   info: MatchedEpisodeInfo,
   quality: string,
-  episodeType: EpisodeType
+  episodeType: EpisodeType,
+  options?: ClassifyLanguageEditionOptions
 ): string {
   const episode = info.episode;
   const showName = withoutSourceResolution(info.releaseShowName ?? info.showName);
@@ -141,34 +166,43 @@ export function generateTitle(
     info.item.sourceRef && "selection" in info.item.sourceRef
       ? info.item.sourceRef.selection.vcodec
       : undefined;
+  const audioCodec =
+    info.item.sourceRef && "selection" in info.item.sourceRef
+      ? info.item.sourceRef.selection.acodec
+      : undefined;
   if (episodeType === "daily" && !info.pairedEpisodes) {
     const aired = episode.aired ? new Date(episode.aired) : new Date();
     const dateStr = aired.toISOString().split("T")[0];
     return applyLanguageEdition(
-      `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec)}`,
-      info.item
+      `${showName}.${dateStr}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec, audioCodec)}`,
+      info.item,
+      options
     ).replace(/ /g, ".");
   }
 
   return applyLanguageEdition(
     `${showName}.S${getPaddedSeason(episode)}${matchedEpisodeScope(info)
       .map((part) => `E${getPaddedEpisode(part)}`)
-      .join("")}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec)}`,
-    info.item
+      .join(
+        ""
+      )}.${withoutSourceResolution(episodeTitle)}.${renditionSuffix(quality, codec, audioCodec)}`,
+    info.item,
+    options
   ).replace(/ /g, ".");
 }
 
 export function generateMovieTitle(
   movieData: TmdbMovieData,
   quality: string,
-  codec?: ReleaseVideoCodec
+  codec?: ReleaseVideoCodec,
+  audioCodec?: ReleaseAudioCodec
 ): string {
   const year =
     movieData.productionYear ?? (movieData.releaseDate ? movieData.releaseDate.split("-")[0] : "");
   const title = withoutSourceResolution(movieData.germanTitle || movieData.title);
   const yearPart = year ? `.${year}` : "";
 
-  return `${title}${yearPart}.${renditionSuffix(quality, codec)}`.replace(/ /g, ".");
+  return `${title}${yearPart}.${renditionSuffix(quality, codec, audioCodec)}`.replace(/ /g, ".");
 }
 
 /**

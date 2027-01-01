@@ -1,8 +1,16 @@
 import type { ApiResultItem } from "@/types";
 import { isGermanLanguageCode, type LanguagePolicy } from "@/lib/language-policy";
 import { languageReleaseTag, normalizeLanguageIso639_1 } from "@/lib/languages";
+import { isStreamingUrl } from "@/lib/stream-url";
 
 type AudioEvidence = "german" | "other" | "unknown";
+
+export interface ClassifyLanguageEditionOptions {
+  /** Emit `DL` alongside `GERMAN` when MKV + original-audio muxing is active and verified. */
+  dualAudioEnabled?: boolean;
+  /** Concrete rendition URL being serialized (aligns DL tag strictly with MP4 vs HLS mux capability). */
+  renditionUrl?: string;
+}
 
 export interface LanguageEdition {
   audioEvidence: AudioEvidence;
@@ -101,11 +109,71 @@ function hasClearSpeechEvidence(item: ApiResultItem): boolean {
   return item.clearSpeech === true || /\bklare\s+sprache\b/i.test(item.title);
 }
 
+function isMp4TrackUrl(rawUrl: string): boolean {
+  try {
+    return /\.mp4$/i.test(new URL(rawUrl).pathname);
+  } catch {
+    return false;
+  }
+}
+
+/** Sources whose HLS `resolveStream` does not currently resolve a separate `secondaryAudio` track. */
+function isNonDualAudioHlsSource(item: ApiResultItem, targetUrl: string): boolean {
+  if (
+    item.sourceProviderId === "orf" ||
+    item.sourceProviderId === "srf" ||
+    item.sourceProviderId === "youtube"
+  ) {
+    return true;
+  }
+  if (/^(?:ORF|SRF|RTS|RSI|RTR)\b/i.test(item.channel)) return true;
+  return /(?:^srgssr:|\.orf\.at|\.apa\.at|\.apa\.net|\.srf\.ch|\.srgssr\.ch|\.rts\.ch|\.rsi\.ch|\.rtr\.ch)/i.test(
+    targetUrl
+  );
+}
+
+/**
+ * True only when the concrete rendition actually has a source-verified non-German secondary track
+ * that the active MP4 or HLS dual-audio pipeline will download and mux into MKV.
+ */
+function hasVerifiedSecondaryOriginalAudio(item: ApiResultItem, renditionUrl?: string): boolean {
+  if (!Array.isArray(item.sourceAudioTracks) || item.sourceAudioTracks.length === 0) {
+    return false;
+  }
+  const targetUrl = (
+    renditionUrl ??
+    item.url_video_hd ??
+    item.url_video ??
+    item.url_video_low ??
+    ""
+  ).trim();
+  const targetIdentity = targetUrl ? stableUrlIdentity(targetUrl) : "";
+  const isHlsTarget = Boolean(targetUrl) && isStreamingUrl(targetUrl);
+  if (isHlsTarget && isNonDualAudioHlsSource(item, targetUrl)) {
+    return false;
+  }
+
+  return item.sourceAudioTracks.some((track) => {
+    if (typeof track.url !== "string" || !track.url.trim()) return false;
+    if (targetIdentity && stableUrlIdentity(track.url) === targetIdentity) return false;
+    const lang = normalizedLanguageCode(track.language);
+    if (lang === null || lang === "multi" || isGermanLanguageCode(lang)) return false;
+    if (isHlsTarget) {
+      return track.kind === "original" || track.kind === "standard";
+    }
+    // Progressive MP4 dual-audio (`src/server/secondary-audio.ts`) requires `kind: "original"` + `.mp4`.
+    return track.kind === "original" && isMp4TrackUrl(track.url);
+  });
+}
+
 /**
  * Derive edition evidence before title cleanup. Channel names, broadcaster domains,
  * and locale path segments are intentionally excluded as audio-language evidence.
  */
-export function classifyLanguageEdition(item: ApiResultItem): LanguageEdition {
+export function classifyLanguageEdition(
+  item: ApiResultItem,
+  options?: ClassifyLanguageEditionOptions
+): LanguageEdition {
   const audioLanguage = normalizedLanguageCode(item.audioLanguage);
   const audioEvidence: AudioEvidence =
     audioLanguage === null ? "unknown" : isGermanLanguageCode(audioLanguage) ? "german" : "other";
@@ -123,16 +191,23 @@ export function classifyLanguageEdition(item: ApiResultItem): LanguageEdition {
   // Preserve original-version identity below without triggering OV exclusions
   // for a release whose actual audio is already proved German. Subtitle-language
   // metadata does not prove burned-in captions; SUBBED triggers Arr hardcoded-sub exclusions.
-  const otherLanguageTag =
-    audioEvidence === "other" && !originalVersion ? languageReleaseTag(audioLanguage) : null;
+  const otherLanguageTag = audioEvidence === "other" ? languageReleaseTag(audioLanguage) : null;
+  const dualAudio =
+    options?.dualAudioEnabled === true &&
+    audioEvidence === "german" &&
+    !originalVersion &&
+    featureTokens.length === 0 &&
+    hasVerifiedSecondaryOriginalAudio(item, options.renditionUrl);
   const titleTokens = [
     ...(audioEvidence === "german" ? ["GERMAN"] : []),
+    ...(dualAudio ? ["DL"] : []),
     ...(otherLanguageTag ? [otherLanguageTag] : []),
     ...(originalVersion && audioEvidence !== "german" ? ["OV"] : []),
     ...(audioEvidence === "german" ? featureTokens : []),
   ];
   const variantKey = [
     audioEvidence === "german" ? "de" : (audioLanguage ?? "unknown-audio"),
+    ...(dualAudio ? ["dl"] : []),
     originalVersion ? "original" : "not-original",
     germanSubtitles ? "de-subtitles" : "no-de-subtitles",
     ...featureTokens,
