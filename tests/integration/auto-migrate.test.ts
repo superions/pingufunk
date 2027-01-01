@@ -285,6 +285,22 @@ if (backend === "sqlite") {
     });
   });
 } else {
+  const clearOwnedSchemaObjects = async (
+    client: import("pg").Client,
+    schemaName: string
+  ): Promise<void> => {
+    const tables = await client.query<{ tablename: string }>(
+      "SELECT tablename FROM pg_tables WHERE schemaname = $1",
+      [schemaName]
+    );
+    for (const { tablename } of tables.rows) {
+      await client.query(`DROP TABLE IF EXISTS "${schemaName}"."${tablename}" CASCADE`);
+    }
+    await client.query(
+      `DROP FUNCTION IF EXISTS "${schemaName}"."pingufunk_fold_search"(text) CASCADE`
+    );
+  };
+
   describe("built-in auto-migrator (postgresql)", () => {
     it("bootstraps an isolated PG schema, passes strict schema check, applies incremental SQL, and fails closed on drift/errors", async () => {
       const baseUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
@@ -302,6 +318,7 @@ if (backend === "sqlite") {
       const workDir = mkdtempSync(path.join(tmpdir(), "pingufunk-automigrate-pg-"));
       const prevUrl = process.env.DATABASE_URL;
       try {
+        await clearOwnedSchemaObjects(admin, schemaName);
         // 1. Fresh bootstrap via built-in migrator (zero Prisma CLI)
         const first = await autoMigratePostgresql(schemaUrl);
         expect(first.provider).toBe("postgresql");
@@ -355,11 +372,7 @@ if (backend === "sqlite") {
       } finally {
         if (prevUrl === undefined) delete process.env.DATABASE_URL;
         else process.env.DATABASE_URL = prevUrl;
-        await Promise.allSettled([
-          admin.query(
-            `DROP TABLE IF EXISTS "${schemaName}"."PgAutoMarker", "${schemaName}"."PgPartialLeak", "${schemaName}"."_prisma_migrations" CASCADE`
-          ),
-        ]);
+        await Promise.allSettled([clearOwnedSchemaObjects(admin, schemaName)]);
         await Promise.allSettled([admin.end()]);
         rmSync(workDir, { recursive: true, force: true });
       }
@@ -372,7 +385,7 @@ if (backend === "sqlite") {
       }
       const { Client } = await import("pg");
       const { readdirSync } = await import("node:fs");
-      const schemaName = "auto_migrate_gsearch_upgrade";
+      const schemaName = "auto_migrate";
       const parsed = new URL(baseUrl);
       parsed.searchParams.set("schema", schemaName);
       const schemaUrl = parsed.toString();
@@ -382,8 +395,7 @@ if (backend === "sqlite") {
       const workDir = mkdtempSync(path.join(tmpdir(), "pingufunk-gsearch-upgrade-"));
       const prevUrl = process.env.DATABASE_URL;
       try {
-        await admin.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
-        await admin.query(`CREATE SCHEMA "${schemaName}"`);
+        await clearOwnedSchemaObjects(admin, schemaName);
 
         // Stage migrations 1..12 (everything before 20270102000000_catalogue_simple_folded_fts)
         const preMigrationsDir = path.join(workDir, "pre-migrations");
@@ -442,7 +454,7 @@ if (backend === "sqlite") {
       } finally {
         if (prevUrl === undefined) delete process.env.DATABASE_URL;
         else process.env.DATABASE_URL = prevUrl;
-        await Promise.allSettled([admin.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)]);
+        await Promise.allSettled([clearOwnedSchemaObjects(admin, schemaName)]);
         await Promise.allSettled([admin.end()]);
         rmSync(workDir, { recursive: true, force: true });
       }
