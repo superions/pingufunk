@@ -211,392 +211,406 @@ describe("A5.5–A5.8 dual-backend protocol contracts (SABnzbd queue, abort, ing
         update: { value: "doku_hd,anime" },
       });
 
-      // Pause global queue first so enqueue tests inspect deterministic queue state before worker consumes them
-      const pauseGlobal = await sabGet(new NextRequest("http://localhost/api?mode=pause"));
-      expect(pauseGlobal.status).toBe(200);
-      expect(await pauseGlobal.json()).toEqual({ status: true });
+      // Pause global queue and hold the single-worker lease while inspecting synthetic
+      // `example.invalid` queue ordering (including priority=2 Force items, which
+      // intentionally bypass global pause when a worker is free to run).
+      const { acquireWorkerLease } = await import("../../src/server/worker-lease");
+      let inspectionLease = await acquireWorkerLease();
+      expect(inspectionLease).not.toBeNull();
+      try {
+        const pauseGlobal = await sabGet(new NextRequest("http://localhost/api?mode=pause"));
+        expect(pauseGlobal.status).toBe(200);
+        expect(await pauseGlobal.json()).toEqual({ status: true });
 
-      // --- A5.8: NZB 1.1 round-trip + multipart/form-data + priority -100->0 + nzbname override ---
-      const spec = createJobSpec({
-        url: "https://example.invalid/video-a.mp4",
-        audioLanguage: "deu",
-      });
-      const nzb11 = generateFakeNzb({
-        title: "Original.Title.1080p.WEB.h264-ARD",
-        url: "https://example.invalid/video-a.mp4",
-        mediaExpectations: spec,
-        category: "TV > HD",
-        language: "German",
-        sizeBytes: 1_572_864_000,
-      });
-      expect(parseNzbContent(nzb11)).toMatchObject({
-        title: "Original.Title.1080p.WEB.h264-ARD",
-        url: "https://example.invalid/video-a.mp4",
-        category: "TV > HD",
-        language: "German",
-        sizeBytes: 1_572_864_000,
-        mediaExpectations: spec,
-      });
-
-      const boundary = "----PingufunkBoundary77";
-      const multipartBody = buildMultipart(boundary, [
-        { name: "mode", value: "addfile" },
-        { name: "cat", value: "doku_hd" },
-        { name: "priority", value: "-100" }, // Sonarr/Radarr default -> 0
-        { name: "nzbname", value: "Override.Title.1080p.WEB.h264-ARD" },
-        {
-          name: "name",
-          value: nzb11,
-          filename: "release.nzb",
-          contentType: "application/x-nzb",
-        },
-      ]);
-      const mpResp = await sabPost(
-        new NextRequest("http://localhost/api", {
-          method: "POST",
-          headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
-          body: multipartBody,
-        })
-      );
-      expect(mpResp.status).toBe(200);
-      const mpJson = await mpResp.json();
-      expect(mpJson.status).toBe(true);
-      const normalId = mpJson.nzo_ids[0] as string;
-      const normalRow = await prisma.download.findUnique({ where: { id: normalId } });
-      expect(normalRow).toMatchObject({
-        title: "Override.Title.1080p.WEB.h264-ARD",
-        category: "doku_hd",
-        priority: 0,
-        status: "queued",
-        totalSize: BigInt(1_572_864_000),
-      });
-
-      // Query vs Form conflict rejection + truncated multipart rejection
-      const conflictResp = await sabPost(
-        new NextRequest("http://localhost/api?cat=sonarr", {
-          method: "POST",
-          headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
-          body: multipartBody,
-        })
-      );
-      expect(conflictResp.status).toBe(400);
-      expect(await conflictResp.json()).toMatchObject({
-        status: false,
-        error: expect.any(String),
-      });
-
-      const truncatedResp = await sabPost(
-        new NextRequest("http://localhost/api", {
-          method: "POST",
-          headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
-          body: multipartBody.replace(`--${boundary}--`, ""),
-        })
-      );
-      expect(truncatedResp.status).toBe(400);
-      expect(await truncatedResp.json()).toMatchObject({
-        status: false,
-        error: expect.any(String),
-      });
-
-      // Raw NZB XML posted with default curl Content-Type (application/x-www-form-urlencoded) must enqueue cleanly
-      const rawFormTypeResp = await sabPost(
-        new NextRequest("http://localhost/api/download?mode=addfile&cat=sonarr", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: nzb11,
-        })
-      );
-      expect(rawFormTypeResp.status).toBe(200);
-      const rawFormId = (await rawFormTypeResp.json()).nzo_ids[0] as string;
-      await prisma.download.delete({ where: { id: rawFormId } });
-
-      // Content-Encoding: gzip valid NZB succeeds + gzip bomb (> MAX_NZB_BYTES) fails with 413
-      const gzippedNzb = gzipSync(Buffer.from(nzb11, "utf8"));
-      const gzOk = await sabPost(
-        new NextRequest("http://localhost/api?mode=addfile&cat=sonarr&priority=-1", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-nzb",
-            "Content-Encoding": "gzip",
-          },
-          body: gzippedNzb,
-        })
-      );
-      expect(gzOk.status).toBe(200);
-      const lowId = (await gzOk.json()).nzo_ids[0] as string;
-
-      const gzipBomb = gzipSync(Buffer.alloc(MAX_NZB_BYTES + 65_536, "A"));
-      const gzBombResp = await sabPost(
-        new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-nzb",
-            "Content-Encoding": "gzip",
-          },
-          body: gzipBomb,
-        })
-      );
-      expect(gzBombResp.status).toBe(413);
-      expect(await gzBombResp.json()).toMatchObject({ status: false, error: expect.any(String) });
-
-      // --- A5.8: SSRF-safe zero-network mode=addurl (form-urlencoded + GET) ---
-      const fetchSpy = vi.spyOn(globalThis, "fetch");
-      const ownGetPath = createFakeNzbDownloadUrl({
-        title: "Force.Item.1080p.WEB.h264-ZDF",
-        url: "https://example.invalid/video-force.mp4",
-        sizeBytes: 838_860_800,
-        mediaExpectations: createJobSpec({
-          url: "https://example.invalid/video-force.mp4",
+        // --- A5.8: NZB 1.1 round-trip + multipart/form-data + priority -100->0 + nzbname override ---
+        const spec = createJobSpec({
+          url: "https://example.invalid/video-a.mp4",
           audioLanguage: "deu",
-        }),
-      });
-      const addUrlForm = new URLSearchParams({
-        mode: "addurl",
-        name: `http://localhost${ownGetPath}`,
-        cat: "custom_active",
-        priority: "2", // Force
-      }).toString();
-      const addUrlOk = await sabPost(
-        new NextRequest("http://localhost/api", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: addUrlForm,
-        })
-      );
-      expect(addUrlOk.status).toBe(200);
-      const forceId = (await addUrlOk.json()).nzo_ids[0] as string;
-      expect(fetchSpy).not.toHaveBeenCalled();
-      const forceRow = await prisma.download.findUnique({ where: { id: forceId } });
-      expect(forceRow?.totalSize).toBe(BigInt(838_860_800));
+        });
+        const nzb11 = generateFakeNzb({
+          title: "Original.Title.1080p.WEB.h264-ARD",
+          url: "https://example.invalid/video-a.mp4",
+          mediaExpectations: spec,
+          category: "TV > HD",
+          language: "German",
+          sizeBytes: 1_572_864_000,
+        });
+        expect(parseNzbContent(nzb11)).toMatchObject({
+          title: "Original.Title.1080p.WEB.h264-ARD",
+          url: "https://example.invalid/video-a.mp4",
+          category: "TV > HD",
+          language: "German",
+          sizeBytes: 1_572_864_000,
+          mediaExpectations: spec,
+        });
 
-      // SSRF attacks against addurl must ALL be rejected with 0 outbound fetch calls
-      for (const badTarget of [
-        `https://evil.example${ownGetPath}`,
-        `http://127.0.0.1:8989${ownGetPath}`,
-        "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
-        "http://localhost/api/settings",
-        "file:///etc/passwd",
-      ]) {
-        const ssrfResp = await sabGet(
+        const boundary = "----PingufunkBoundary77";
+        const multipartBody = buildMultipart(boundary, [
+          { name: "mode", value: "addfile" },
+          { name: "cat", value: "doku_hd" },
+          { name: "priority", value: "-100" }, // Sonarr/Radarr default -> 0
+          { name: "nzbname", value: "Override.Title.1080p.WEB.h264-ARD" },
+          {
+            name: "name",
+            value: nzb11,
+            filename: "release.nzb",
+            contentType: "application/x-nzb",
+          },
+        ]);
+        const mpResp = await sabPost(
+          new NextRequest("http://localhost/api", {
+            method: "POST",
+            headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+            body: multipartBody,
+          })
+        );
+        expect(mpResp.status).toBe(200);
+        const mpJson = await mpResp.json();
+        expect(mpJson.status).toBe(true);
+        const normalId = mpJson.nzo_ids[0] as string;
+        const normalRow = await prisma.download.findUnique({ where: { id: normalId } });
+        expect(normalRow).toMatchObject({
+          title: "Override.Title.1080p.WEB.h264-ARD",
+          category: "doku_hd",
+          priority: 0,
+          status: "queued",
+          totalSize: BigInt(1_572_864_000),
+        });
+
+        // Query vs Form conflict rejection + truncated multipart rejection
+        const conflictResp = await sabPost(
+          new NextRequest("http://localhost/api?cat=sonarr", {
+            method: "POST",
+            headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+            body: multipartBody,
+          })
+        );
+        expect(conflictResp.status).toBe(400);
+        expect(await conflictResp.json()).toMatchObject({
+          status: false,
+          error: expect.any(String),
+        });
+
+        const truncatedResp = await sabPost(
+          new NextRequest("http://localhost/api", {
+            method: "POST",
+            headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+            body: multipartBody.replace(`--${boundary}--`, ""),
+          })
+        );
+        expect(truncatedResp.status).toBe(400);
+        expect(await truncatedResp.json()).toMatchObject({
+          status: false,
+          error: expect.any(String),
+        });
+
+        // Raw NZB XML posted with default curl Content-Type (application/x-www-form-urlencoded) must enqueue cleanly
+        const rawFormTypeResp = await sabPost(
+          new NextRequest("http://localhost/api/download?mode=addfile&cat=sonarr", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: nzb11,
+          })
+        );
+        expect(rawFormTypeResp.status).toBe(200);
+        const rawFormId = (await rawFormTypeResp.json()).nzo_ids[0] as string;
+        await prisma.download.delete({ where: { id: rawFormId } });
+
+        // Content-Encoding: gzip valid NZB succeeds + gzip bomb (> MAX_NZB_BYTES) fails with 413
+        const gzippedNzb = gzipSync(Buffer.from(nzb11, "utf8"));
+        const gzOk = await sabPost(
+          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr&priority=-1", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-nzb",
+              "Content-Encoding": "gzip",
+            },
+            body: gzippedNzb,
+          })
+        );
+        expect(gzOk.status).toBe(200);
+        const lowId = (await gzOk.json()).nzo_ids[0] as string;
+
+        const gzipBomb = gzipSync(Buffer.alloc(MAX_NZB_BYTES + 65_536, "A"));
+        const gzBombResp = await sabPost(
+          new NextRequest("http://localhost/api?mode=addfile&cat=sonarr", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/x-nzb",
+              "Content-Encoding": "gzip",
+            },
+            body: gzipBomb,
+          })
+        );
+        expect(gzBombResp.status).toBe(413);
+        expect(await gzBombResp.json()).toMatchObject({ status: false, error: expect.any(String) });
+
+        // --- A5.8: SSRF-safe zero-network mode=addurl (form-urlencoded + GET) ---
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+        const ownGetPath = createFakeNzbDownloadUrl({
+          title: "Force.Item.1080p.WEB.h264-ZDF",
+          url: "https://example.invalid/video-force.mp4",
+          sizeBytes: 838_860_800,
+          mediaExpectations: createJobSpec({
+            url: "https://example.invalid/video-force.mp4",
+            audioLanguage: "deu",
+          }),
+        });
+        const addUrlForm = new URLSearchParams({
+          mode: "addurl",
+          name: `http://localhost${ownGetPath}`,
+          cat: "custom_active",
+          priority: "2", // Force
+        }).toString();
+        const addUrlOk = await sabPost(
+          new NextRequest("http://localhost/api", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: addUrlForm,
+          })
+        );
+        expect(addUrlOk.status).toBe(200);
+        const forceId = (await addUrlOk.json()).nzo_ids[0] as string;
+        expect(fetchSpy).not.toHaveBeenCalled();
+        const forceRow = await prisma.download.findUnique({ where: { id: forceId } });
+        expect(forceRow?.totalSize).toBe(BigInt(838_860_800));
+
+        // SSRF attacks against addurl must ALL be rejected with 0 outbound fetch calls
+        for (const badTarget of [
+          `https://evil.example${ownGetPath}`,
+          `http://127.0.0.1:8989${ownGetPath}`,
+          "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+          "http://localhost/api/settings",
+          "file:///etc/passwd",
+        ]) {
+          const ssrfResp = await sabGet(
+            new NextRequest(
+              `http://localhost/api?mode=addurl&name=${encodeURIComponent(badTarget)}&cat=sonarr`
+            )
+          );
+          expect(ssrfResp.status).toBe(400);
+          expect(await ssrfResp.json()).toMatchObject({ status: false, error: expect.any(String) });
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
+        fetchSpy.mockRestore();
+
+        // --- A5.7: Queue ordering (Force > Normal > Low), per-job pause/resume/priority/change_cat ---
+        const queueResp1 = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
+        expect(queueResp1.status).toBe(200);
+        const queue1 = (await queueResp1.json()).queue;
+        expect(queue1.paused).toBe(true);
+        expect(queue1.status).toBe("Paused");
+        expect(Number(queue1.diskspacetotal1)).toBeGreaterThan(0);
+        expect(Number(queue1.diskspace1)).toBeGreaterThanOrEqual(0);
+        expect(queue1.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
+          forceId,
+          normalId,
+          lowId,
+        ]);
+
+        // Pause single item, change priority & change category
+        expect(
+          (
+            await sabGet(
+              new NextRequest(`http://localhost/api?mode=queue&name=pause&value=${normalId}`)
+            )
+          ).status
+        ).toBe(200);
+        expect(
+          (
+            await sabGet(
+              new NextRequest(
+                `http://localhost/api?mode=queue&name=priority&value=${lowId}&value2=1`
+              )
+            )
+          ).status
+        ).toBe(200);
+        expect(
+          (
+            await sabGet(
+              new NextRequest(
+                `http://localhost/api?mode=queue&name=change_cat&value=${lowId}&value2=tv`
+              )
+            )
+          ).status
+        ).toBe(200);
+
+        const queueResp2 = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
+        const queue2 = (await queueResp2.json()).queue;
+        expect(queue2.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
+          forceId,
+          lowId,
+          normalId,
+        ]);
+        expect(queue2.slots.find((s: { nzo_id: string }) => s.nzo_id === normalId)?.status).toBe(
+          "Paused"
+        );
+        expect(queue2.slots.find((s: { nzo_id: string }) => s.nzo_id === lowId)).toMatchObject({
+          cat: "tv",
+          priority: "High",
+        });
+
+        // Resume single item
+        expect(
+          (
+            await sabGet(
+              new NextRequest(`http://localhost/api?mode=queue&name=resume&value=${normalId}`)
+            )
+          ).status
+        ).toBe(200);
+        expect((await prisma.download.findUnique({ where: { id: normalId } }))?.status).toBe(
+          "queued"
+        );
+
+        // --- A5.8: mode=get_cats & mode=get_config include configured + active categories ---
+        const catsResp = await sabGet(new NextRequest("http://localhost/api?mode=get_cats"));
+        expect(catsResp.status).toBe(200);
+        const catsJson = await catsResp.json();
+        expect(catsJson.categories).toEqual(
+          expect.arrayContaining(["*", "sonarr", "radarr", "doku_hd", "anime", "custom_active"])
+        );
+        const cfgResp = await sabGet(new NextRequest("http://localhost/api?mode=get_config"));
+        const cfgNames = (await cfgResp.json()).config.categories.map(
+          (c: { name: string }) => c.name
+        );
+        expect(cfgNames).toEqual(
+          expect.arrayContaining(["sonarr", "doku_hd", "anime", "custom_active"])
+        );
+
+        // --- A5.7: fullstatus / status / qstatus return real metrics + diskspace + speedlimit ---
+        for (const statusMode of ["fullstatus", "status", "qstatus"]) {
+          const stResp = await sabGet(new NextRequest(`http://localhost/api?mode=${statusMode}`));
+          expect(stResp.status).toBe(200);
+          const st = (await stResp.json()).status;
+          expect(st.paused).toBe(true);
+          expect(st.state).toBe("Paused");
+          expect(st.noofslots).toBe(3);
+          expect(st.have_warnings).toBe("0");
+          expect(st.speedlimit).toBe("0");
+          expect(st.speedlimit_abs).toBe("0");
+          expect(Number(st.diskspacetotal1)).toBeGreaterThan(0);
+          expect(Number(st.diskspacetotal2)).toBeGreaterThan(0);
+        }
+
+        // --- F4.1: SABnzbd mode=config&name=set_speedlimit + honest queue/fullstatus + maintenance/validation ---
+        const badSpeed = await sabGet(
+          new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=50%25")
+        );
+        expect(badSpeed.status).toBe(400);
+        const negSpeed = await sabGet(
+          new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=-500")
+        );
+        expect(negSpeed.status).toBe(400);
+
+        const setSpeedGet = await sabGet(
+          new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=2M")
+        );
+        expect(setSpeedGet.status).toBe(200);
+        expect(await setSpeedGet.json()).toEqual({
+          status: true,
+          speedlimit: "2048",
+          speedlimit_abs: String(2048 * 1024),
+        });
+
+        const queueWithLimit = (
+          await (await sabGet(new NextRequest("http://localhost/api?mode=queue"))).json()
+        ).queue;
+        expect(queueWithLimit.speedlimit).toBe("2048");
+        expect(queueWithLimit.speedlimit_abs).toBe(String(2048 * 1024));
+
+        const statusWithLimit = (
+          await (await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
+        ).status;
+        expect(statusWithLimit.speedlimit).toBe("2048");
+        expect(statusWithLimit.speedlimit_abs).toBe(String(2048 * 1024));
+
+        // Maintenance mode returns 503 for set_speedlimit.
+        process.env.PINGUFUNK_WRITES_ENABLED = "0";
+        const maintSpeed = await sabGet(
+          new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=500K")
+        );
+        expect(maintSpeed.status).toBe(503);
+        process.env.PINGUFUNK_WRITES_ENABLED = "1";
+
+        // POST mode=config&name=speedlimit&value=100% resets to unlimited ("0").
+        const resetSpeedPost = await sabPost(
+          new NextRequest("http://localhost/api", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              mode: "config",
+              name: "speedlimit",
+              value: "100%",
+            }).toString(),
+          })
+        );
+        expect(resetSpeedPost.status).toBe(200);
+        expect(await resetSpeedPost.json()).toEqual({
+          status: true,
+          speedlimit: "0",
+          speedlimit_abs: "0",
+        });
+        const statusAfterReset = (
+          await (await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
+        ).status;
+        expect(statusAfterReset.speedlimit).toBe("0");
+        expect(statusAfterReset.speedlimit_abs).toBe("0");
+
+        // --- A5.8: Optional API-key auth on SAB (version stays public, form/header work, misconfigured fails closed) ---
+        const secret = "sab-secret-key-884422";
+        process.env.PINGUFUNK_API_KEY = secret;
+        expect((await sabGet(new NextRequest("http://localhost/api?mode=version"))).status).toBe(
+          200
+        );
+        const deniedSab = await sabGet(new NextRequest("http://localhost/api?mode=get_cats"));
+        expect(deniedSab.status).toBe(401);
+        const deniedSabJson = await deniedSab.json();
+        expect(deniedSabJson).toEqual({ status: false, error: "API Key Incorrect" });
+        expect(JSON.stringify(deniedSabJson)).not.toContain(secret);
+
+        const headerAllowed = await sabGet(
+          new NextRequest("http://localhost/api?mode=get_cats", {
+            headers: { "X-Api-Key": secret },
+          })
+        );
+        expect(headerAllowed.status).toBe(200);
+
+        const formAuthBody = new URLSearchParams({
+          mode: "addurl",
+          name: `http://localhost${ownGetPath}`,
+          cat: "sonarr",
+          apikey: secret,
+        }).toString();
+        const formAuthResp = await sabPost(
+          new NextRequest("http://localhost/api", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: formAuthBody,
+          })
+        );
+        expect(formAuthResp.status).toBe(200);
+        const formAuthId = (await formAuthResp.json()).nzo_ids[0] as string;
+
+        // Misconfigured secret file fails closed with HTTP 503
+        delete process.env.PINGUFUNK_API_KEY;
+        process.env.PINGUFUNK_API_KEY_FILE = "/nonexistent/sab-key.secret";
+        const misconfSab = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
+        expect(misconfSab.status).toBe(503);
+        expect(await misconfSab.json()).toMatchObject({ status: false, error: expect.any(String) });
+        delete process.env.PINGUFUNK_API_KEY_FILE;
+
+        // Bulk delete those synthetic queued items via comma-separated list
+        const bulkDel = await sabGet(
           new NextRequest(
-            `http://localhost/api?mode=addurl&name=${encodeURIComponent(badTarget)}&cat=sonarr`
+            `http://localhost/api?mode=queue&name=delete&value=${[forceId, normalId, lowId, formAuthId].join(",")}`
           )
         );
-        expect(ssrfResp.status).toBe(400);
-        expect(await ssrfResp.json()).toMatchObject({ status: false, error: expect.any(String) });
+        expect(bulkDel.status).toBe(200);
+        expect(await prisma.download.count()).toBe(0);
+      } finally {
+        await inspectionLease?.release();
+        inspectionLease = null;
       }
-      expect(fetchSpy).not.toHaveBeenCalled();
-      fetchSpy.mockRestore();
-
-      // --- A5.7: Queue ordering (Force > Normal > Low), per-job pause/resume/priority/change_cat ---
-      const queueResp1 = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
-      expect(queueResp1.status).toBe(200);
-      const queue1 = (await queueResp1.json()).queue;
-      expect(queue1.paused).toBe(true);
-      expect(queue1.status).toBe("Paused");
-      expect(Number(queue1.diskspacetotal1)).toBeGreaterThan(0);
-      expect(Number(queue1.diskspace1)).toBeGreaterThanOrEqual(0);
-      expect(queue1.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
-        forceId,
-        normalId,
-        lowId,
-      ]);
-
-      // Pause single item, change priority & change category
-      expect(
-        (
-          await sabGet(
-            new NextRequest(`http://localhost/api?mode=queue&name=pause&value=${normalId}`)
-          )
-        ).status
-      ).toBe(200);
-      expect(
-        (
-          await sabGet(
-            new NextRequest(`http://localhost/api?mode=queue&name=priority&value=${lowId}&value2=1`)
-          )
-        ).status
-      ).toBe(200);
-      expect(
-        (
-          await sabGet(
-            new NextRequest(
-              `http://localhost/api?mode=queue&name=change_cat&value=${lowId}&value2=tv`
-            )
-          )
-        ).status
-      ).toBe(200);
-
-      const queueResp2 = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
-      const queue2 = (await queueResp2.json()).queue;
-      expect(queue2.slots.map((s: { nzo_id: string }) => s.nzo_id)).toEqual([
-        forceId,
-        lowId,
-        normalId,
-      ]);
-      expect(queue2.slots.find((s: { nzo_id: string }) => s.nzo_id === normalId)?.status).toBe(
-        "Paused"
-      );
-      expect(queue2.slots.find((s: { nzo_id: string }) => s.nzo_id === lowId)).toMatchObject({
-        cat: "tv",
-        priority: "High",
-      });
-
-      // Resume single item
-      expect(
-        (
-          await sabGet(
-            new NextRequest(`http://localhost/api?mode=queue&name=resume&value=${normalId}`)
-          )
-        ).status
-      ).toBe(200);
-      expect((await prisma.download.findUnique({ where: { id: normalId } }))?.status).toBe(
-        "queued"
-      );
-
-      // --- A5.8: mode=get_cats & mode=get_config include configured + active categories ---
-      const catsResp = await sabGet(new NextRequest("http://localhost/api?mode=get_cats"));
-      expect(catsResp.status).toBe(200);
-      const catsJson = await catsResp.json();
-      expect(catsJson.categories).toEqual(
-        expect.arrayContaining(["*", "sonarr", "radarr", "doku_hd", "anime", "custom_active"])
-      );
-      const cfgResp = await sabGet(new NextRequest("http://localhost/api?mode=get_config"));
-      const cfgNames = (await cfgResp.json()).config.categories.map(
-        (c: { name: string }) => c.name
-      );
-      expect(cfgNames).toEqual(
-        expect.arrayContaining(["sonarr", "doku_hd", "anime", "custom_active"])
-      );
-
-      // --- A5.7: fullstatus / status / qstatus return real metrics + diskspace + speedlimit ---
-      for (const statusMode of ["fullstatus", "status", "qstatus"]) {
-        const stResp = await sabGet(new NextRequest(`http://localhost/api?mode=${statusMode}`));
-        expect(stResp.status).toBe(200);
-        const st = (await stResp.json()).status;
-        expect(st.paused).toBe(true);
-        expect(st.state).toBe("Paused");
-        expect(st.noofslots).toBe(3);
-        expect(st.have_warnings).toBe("0");
-        expect(st.speedlimit).toBe("0");
-        expect(st.speedlimit_abs).toBe("0");
-        expect(Number(st.diskspacetotal1)).toBeGreaterThan(0);
-        expect(Number(st.diskspacetotal2)).toBeGreaterThan(0);
-      }
-
-      // --- F4.1: SABnzbd mode=config&name=set_speedlimit + honest queue/fullstatus + maintenance/validation ---
-      const badSpeed = await sabGet(
-        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=50%25")
-      );
-      expect(badSpeed.status).toBe(400);
-      const negSpeed = await sabGet(
-        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=-500")
-      );
-      expect(negSpeed.status).toBe(400);
-
-      const setSpeedGet = await sabGet(
-        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=2M")
-      );
-      expect(setSpeedGet.status).toBe(200);
-      expect(await setSpeedGet.json()).toEqual({
-        status: true,
-        speedlimit: "2048",
-        speedlimit_abs: String(2048 * 1024),
-      });
-
-      const queueWithLimit = (
-        await (await sabGet(new NextRequest("http://localhost/api?mode=queue"))).json()
-      ).queue;
-      expect(queueWithLimit.speedlimit).toBe("2048");
-      expect(queueWithLimit.speedlimit_abs).toBe(String(2048 * 1024));
-
-      const statusWithLimit = (
-        await (await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
-      ).status;
-      expect(statusWithLimit.speedlimit).toBe("2048");
-      expect(statusWithLimit.speedlimit_abs).toBe(String(2048 * 1024));
-
-      // Maintenance mode returns 503 for set_speedlimit.
-      process.env.PINGUFUNK_WRITES_ENABLED = "0";
-      const maintSpeed = await sabGet(
-        new NextRequest("http://localhost/api?mode=config&name=set_speedlimit&value=500K")
-      );
-      expect(maintSpeed.status).toBe(503);
-      process.env.PINGUFUNK_WRITES_ENABLED = "1";
-
-      // POST mode=config&name=speedlimit&value=100% resets to unlimited ("0").
-      const resetSpeedPost = await sabPost(
-        new NextRequest("http://localhost/api", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            mode: "config",
-            name: "speedlimit",
-            value: "100%",
-          }).toString(),
-        })
-      );
-      expect(resetSpeedPost.status).toBe(200);
-      expect(await resetSpeedPost.json()).toEqual({
-        status: true,
-        speedlimit: "0",
-        speedlimit_abs: "0",
-      });
-      const statusAfterReset = (
-        await (await sabGet(new NextRequest("http://localhost/api?mode=fullstatus"))).json()
-      ).status;
-      expect(statusAfterReset.speedlimit).toBe("0");
-      expect(statusAfterReset.speedlimit_abs).toBe("0");
-
-      // --- A5.8: Optional API-key auth on SAB (version stays public, form/header work, misconfigured fails closed) ---
-      const secret = "sab-secret-key-884422";
-      process.env.PINGUFUNK_API_KEY = secret;
-      expect((await sabGet(new NextRequest("http://localhost/api?mode=version"))).status).toBe(200);
-      const deniedSab = await sabGet(new NextRequest("http://localhost/api?mode=get_cats"));
-      expect(deniedSab.status).toBe(401);
-      const deniedSabJson = await deniedSab.json();
-      expect(deniedSabJson).toEqual({ status: false, error: "API Key Incorrect" });
-      expect(JSON.stringify(deniedSabJson)).not.toContain(secret);
-
-      const headerAllowed = await sabGet(
-        new NextRequest("http://localhost/api?mode=get_cats", {
-          headers: { "X-Api-Key": secret },
-        })
-      );
-      expect(headerAllowed.status).toBe(200);
-
-      const formAuthBody = new URLSearchParams({
-        mode: "addurl",
-        name: `http://localhost${ownGetPath}`,
-        cat: "sonarr",
-        apikey: secret,
-      }).toString();
-      const formAuthResp = await sabPost(
-        new NextRequest("http://localhost/api", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: formAuthBody,
-        })
-      );
-      expect(formAuthResp.status).toBe(200);
-      const formAuthId = (await formAuthResp.json()).nzo_ids[0] as string;
-
-      // Misconfigured secret file fails closed with HTTP 503
-      delete process.env.PINGUFUNK_API_KEY;
-      process.env.PINGUFUNK_API_KEY_FILE = "/nonexistent/sab-key.secret";
-      const misconfSab = await sabGet(new NextRequest("http://localhost/api?mode=queue"));
-      expect(misconfSab.status).toBe(503);
-      expect(await misconfSab.json()).toMatchObject({ status: false, error: expect.any(String) });
-      delete process.env.PINGUFUNK_API_KEY_FILE;
-
-      // Bulk delete those synthetic queued items via comma-separated list
-      const bulkDel = await sabGet(
-        new NextRequest(
-          `http://localhost/api?mode=queue&name=delete&value=${[forceId, normalId, lowId, formAuthId].join(",")}`
-        )
-      );
-      expect(bulkDel.status).toBe(200);
-      expect(await prisma.download.count()).toBe(0);
 
       // --- A5.7: Real live-abort test during active streaming download ---
       let releaseServerStream!: () => void;

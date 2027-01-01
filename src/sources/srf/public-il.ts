@@ -204,7 +204,7 @@ export async function fetchPublicSrfComposition(
       headers: { Accept: "application/json" },
       ...(signal ? { signal } : {}),
     },
-    { requestBudget: budget, maxRetries: 0, proxyUrl }
+    { requestBudget: budget, maxRetries: 0, pinDns: true, proxyUrl }
   );
   if (response.status === 404 || response.status === 410) {
     void response.body?.cancel().catch(() => {});

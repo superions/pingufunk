@@ -179,7 +179,7 @@ export async function fetchWithRetry(
   const maxDelayMs = boundedInteger(options.maxDelayMs, 2_000, 10_000);
   const deadlineAt = requestDeadline(options);
 
-  if (options.pinDns && !options.proxyUrl && !isSafeDownloadUrl(url)) {
+  if (options.pinDns && !isSafeDownloadUrl(url)) {
     throw new SsrfBlockedError("Blocked unsafe public target");
   }
 

@@ -5,17 +5,33 @@ import { parseProxyUrl } from "./proxy-fetch";
 
 export type ProxyScope = "default" | "orf" | "srf" | "youtube";
 
+/** Map a known source module ID to its dedicated proxy scope (`undefined` falls back to URL inference). */
+export function proxyScopeForSourceModule(
+  sourceModule: string | null | undefined
+): ProxyScope | undefined {
+  if (sourceModule === "orf" || sourceModule === "srf" || sourceModule === "youtube") {
+    return sourceModule;
+  }
+  return undefined;
+}
+
 /** Infer per-broadcaster proxy scope from a target URL without routing unrelated local services. */
 export function inferProxyScopeForUrl(rawUrl: string): ProxyScope {
   const trimmed = rawUrl.trim();
   if (/^srgssr:/i.test(trimmed)) return "srf";
   try {
-    const host = new URL(trimmed).hostname.toLowerCase();
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+    const isAkamaiCdn = host.endsWith(".akamaihd.net") || host.endsWith(".akamaized.net");
     if (
       host === "orf.at" ||
       host.endsWith(".orf.at") ||
       host.endsWith(".apa.at") ||
-      host.endsWith(".apa.net")
+      host.endsWith(".apa.net") ||
+      host === "ors-cds.at" ||
+      host.endsWith(".ors-cds.at") ||
+      (isAkamaiCdn && /(?:^|[.-])orf(?:vod|on|[-.]|$)/.test(host))
     ) {
       return "orf";
     }
@@ -29,7 +45,11 @@ export function inferProxyScopeForUrl(rawUrl: string): ProxyScope {
       host === "rsi.ch" ||
       host.endsWith(".rsi.ch") ||
       host === "rtr.ch" ||
-      host.endsWith(".rtr.ch")
+      host.endsWith(".rtr.ch") ||
+      (isAkamaiCdn &&
+        (/^srfvod/i.test(host) ||
+          /(?:^|[.-])(?:srf|rts|rsi|rtr|srgssr|srg-ssr)(?:[.-]|$)/.test(host) ||
+          /\/(?:srf|rts|rsi|rtr|srgssr)\//.test(pathname)))
     ) {
       return "srf";
     }

@@ -4,6 +4,7 @@ import { isGermanLanguageCode } from "@/lib/language-policy";
 import { lookupLanguage, normalizeLanguageIso639_1 } from "@/lib/languages";
 import { stableUrlIdentity } from "@/lib/language-editions";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import type { ApiResultItem } from "@/types";
 import { mediaSourceIdentity } from "../enrichment-store";
 import type {
@@ -241,7 +242,16 @@ export async function reconcileZdfMp4Probe(
   }
 
   try {
-    const probed = await probeMp4MediaFacts(input.url, input.budget, true, undefined, input.signal);
+    const proxyUrl = await resolveStreamingProxyUrl("default", input.url);
+    const probed = await probeMp4MediaFacts(
+      input.url,
+      input.budget,
+      true,
+      undefined,
+      input.signal,
+      undefined,
+      proxyUrl
+    );
     if (!width || !height) {
       width = probed.videoDimensions?.width ?? width;
       height = probed.videoDimensions?.height ?? height;
@@ -278,12 +288,15 @@ export async function probeFallbackFacts(
   let probed: Awaited<ReturnType<typeof probeMp4MediaFacts>> | null = null;
   if (probeTarget) {
     try {
+      const proxyUrl = await resolveStreamingProxyUrl("default", probeTarget);
       probed = await probeMp4MediaFacts(
         probeTarget,
         ctx.budget ?? new HttpRequestBudget(4, ctx.timeoutMs ?? 4_000),
         true,
         undefined,
-        ctx.signal
+        ctx.signal,
+        undefined,
+        proxyUrl
       );
     } catch {
       /* Preserve Filmliste subtitle fallback when MP4 range probe or DNS fails. */

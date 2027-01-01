@@ -90,6 +90,7 @@ scripts/*
 !scripts/check-database-schema.mjs
 !scripts/check-sqlite-schema.mjs
 !scripts/sqlite-schema.mjs
+!scripts/sqlite-backup.mjs
 !scripts/sqlite-baseline.mjs
 !scripts/check-postgresql-schema.mjs
 !scripts/download-directories.mjs

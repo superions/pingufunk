@@ -2,6 +2,7 @@ import type { SourceAvailability } from "@/lib/content-dates";
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { describeError, logger } from "@/lib/logger";
 import { isProbeableMp4, probeMp4MediaFacts, type Mp4MediaFacts } from "@/lib/mp4-audio-language";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { getStreamHeight } from "@/lib/stream-url";
 import type { ApiResultItem } from "@/types";
 import {
@@ -78,7 +79,16 @@ async function tryProbeUndeclaredMp4(
     return null;
   }
   try {
-    return await probeMp4MediaFacts(url, budget, includeDimensions, undefined, signal);
+    const proxyUrl = await resolveStreamingProxyUrl("default", url);
+    return await probeMp4MediaFacts(
+      url,
+      budget,
+      includeDimensions,
+      undefined,
+      signal,
+      undefined,
+      proxyUrl
+    );
   } catch (error) {
     logger.warn("ARD", "MP4 header probe fallback failed; keeping Page-Gateway facts", {
       ...describeError(error),

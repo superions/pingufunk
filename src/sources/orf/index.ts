@@ -90,7 +90,7 @@ export const orfSource: SourceModule = {
             headers: { Accept: "text/html" },
             ...(ctx.signal ? { signal: ctx.signal } : {}),
           },
-          { requestBudget: budget, maxRetries: 0, proxyUrl }
+          { requestBudget: budget, maxRetries: 0, pinDns: true, proxyUrl }
         );
         if (response.ok) {
           const html = await readBoundedProviderText(

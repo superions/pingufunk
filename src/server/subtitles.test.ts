@@ -24,6 +24,7 @@ vi.mock("@/catalogue/store", () => ({
 
 vi.mock("@/lib/proxy-routing", () => ({
   inferProxyScopeForUrl: () => "default",
+  proxyScopeForSourceModule: () => undefined,
   resolveStreamingProxyUrl: resolveStreamingProxyUrlMock,
 }));
 

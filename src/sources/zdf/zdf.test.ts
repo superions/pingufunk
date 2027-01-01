@@ -1,4 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/lib/settings", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/settings")>()),
+  getCredentialSetting: vi.fn(async () => null),
+}));
+
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { DEFAULT_LANGUAGE_POLICY } from "@/lib/language-policy";
 import { selectLanguageVariants } from "@/lib/language-editions";

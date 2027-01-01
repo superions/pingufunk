@@ -142,6 +142,7 @@ export interface SourceEnrichmentContext {
 
 export interface ResolvedStream {
   videoUrl: string;
+  sourceModule?: SourceModuleId;
   audioUrl?: string;
   language?: string;
   width?: number;

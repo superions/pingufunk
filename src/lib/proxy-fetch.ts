@@ -6,6 +6,8 @@ import * as tls from "node:tls";
 import { registerRuntimeSecret } from "./logger";
 
 const SUPPORTED_PROXY_PROTOCOLS = new Set(["http:", "https:", "socks5:", "socks5h:"]);
+/** HTTP redirect status codes per Fetch spec (excludes 304 Not Modified). */
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export interface ParsedProxyUrl {
   readonly href: string;
@@ -583,7 +585,7 @@ export async function proxiedFetch(
         return;
       }
       const status = res.statusCode ?? 502;
-      if (redirectMode === "error" && status >= 300 && status < 400) {
+      if (redirectMode === "error" && REDIRECT_STATUSES.has(status)) {
         signal?.removeEventListener("abort", onAbort);
         res.destroy();
         req.destroy();

@@ -41,7 +41,7 @@ export async function resolveSourceStream(
   for (const mod of sourceModules) {
     if (!mod.resolveStream) continue;
     const resolved = await mod.resolveStream(url, ctx);
-    if (resolved) return resolved;
+    if (resolved) return { ...resolved, sourceModule: resolved.sourceModule ?? mod.id };
   }
   return null;
 }

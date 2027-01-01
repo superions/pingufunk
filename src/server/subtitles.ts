@@ -6,7 +6,7 @@ import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { isLoopbackTestHttpUrl, isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
 import { normalizeLanguageIso639_2 } from "@/lib/languages";
 import { describeError, logger } from "@/lib/logger";
-import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
+import { proxyScopeForSourceModule, resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import {
   convertHlsWebVttSegmentsToSrt,
   convertSubtitleToSrt,
@@ -107,10 +107,13 @@ async function resolveSubtitleCandidates(
   downloadUrl: string,
   prefetchedCatalogueSubtitleUrl?: string | null,
   directTracks?: readonly DownloadSubtitleCandidate[]
-): Promise<SourceSubtitleTrack[]> {
+): Promise<{ candidates: SourceSubtitleTrack[]; sourceModule: string | null }> {
   const candidates: SourceSubtitleTrack[] = [];
   const seenUrls = new Set<string>();
   const seenSemanticKeys = new Set<string>();
+
+  const stored = await getStoredEnrichment(downloadUrl);
+  const sourceModule = stored?.sourceModule ?? null;
 
   if (directTracks && directTracks.length > 0) {
     for (const track of directTracks) {
@@ -128,11 +131,10 @@ async function resolveSubtitleCandidates(
         ...(track.forced ? { forced: true } : {}),
         ...(track.label?.trim() ? { label: track.label.trim() } : {}),
       });
-      if (candidates.length >= MAX_SUBTITLE_TRACKS) return candidates;
+      if (candidates.length >= MAX_SUBTITLE_TRACKS) return { candidates, sourceModule };
     }
   }
 
-  const stored = await getStoredEnrichment(downloadUrl);
   if (stored?.extraJson) {
     for (const track of parseStoredSubtitleTracks(stored.extraJson)) {
       const semanticKey = subtitleTrackSemanticKey(track);
@@ -140,7 +142,7 @@ async function resolveSubtitleCandidates(
       seenUrls.add(track.url);
       seenSemanticKeys.add(semanticKey);
       candidates.push(track);
-      if (candidates.length >= MAX_SUBTITLE_TRACKS) return candidates;
+      if (candidates.length >= MAX_SUBTITLE_TRACKS) return { candidates, sourceModule };
     }
   }
 
@@ -167,7 +169,7 @@ async function resolveSubtitleCandidates(
     /* Catalogue lookup is an optional fallback; never block download completion. */
   }
 
-  return candidates.slice(0, MAX_SUBTITLE_TRACKS);
+  return { candidates: candidates.slice(0, MAX_SUBTITLE_TRACKS), sourceModule };
 }
 
 /**
@@ -312,7 +314,7 @@ export async function stageSubtitlesForDownload(
   directTracks?: readonly DownloadSubtitleCandidate[]
 ): Promise<StagedSubtitleTrack[]> {
   signal?.throwIfAborted();
-  const candidates = await resolveSubtitleCandidates(
+  const { candidates, sourceModule } = await resolveSubtitleCandidates(
     downloadUrl,
     prefetchedCatalogueSubtitleUrl,
     directTracks
@@ -321,7 +323,7 @@ export async function stageSubtitlesForDownload(
 
   let proxyUrl: string | null;
   try {
-    proxyUrl = await resolveStreamingProxyUrl(undefined, downloadUrl);
+    proxyUrl = await resolveStreamingProxyUrl(proxyScopeForSourceModule(sourceModule), downloadUrl);
   } catch (error) {
     // Never fall back to direct unproxied traffic when a streaming proxy is misconfigured.
     logger.warn(

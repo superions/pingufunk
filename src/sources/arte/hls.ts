@@ -1,5 +1,6 @@
 import { fetchWithRetry, HttpRequestBudget } from "@/lib/fetch-retry";
 import { isPrivateOrLoopbackHostname } from "@/lib/ip-safety";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import { getStreamHeight } from "@/lib/stream-url";
 import { readBoundedProviderText } from "@/lib/bounded-provider-json";
 import { parseHlsMasterManifest, type HlsMediaTrack } from "@/lib/hls-manifest";
@@ -369,10 +370,11 @@ async function fetchArteHlsManifest(
 ): Promise<string> {
   if (!isArteHls(master)) throw Error("Invalid ARTE manifest");
   const cleanUrl = master.split("#")[0];
+  const proxyUrl = await resolveStreamingProxyUrl("default", cleanUrl);
   const response = await fetchWithRetry(
     cleanUrl,
     { signal, redirect: "error" },
-    { requestBudget: budget, maxRetries: 0, pinDns: true }
+    { requestBudget: budget, maxRetries: 0, pinDns: true, proxyUrl }
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});

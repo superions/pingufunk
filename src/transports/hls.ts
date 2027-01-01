@@ -5,7 +5,7 @@ import { getStreamHeight, isSrfSyntheticUrnUrl, isStreamingUrl } from "@/lib/str
 import { isOriginalAudioEnabled } from "@/lib/settings";
 import { SourceDownloadError } from "@/lib/download-failure";
 import { getHlsSlotLimitKbps } from "@/lib/bandwidth-pacer";
-import { inferProxyScopeForUrl } from "@/lib/proxy-routing";
+import { inferProxyScopeForUrl, proxyScopeForSourceModule } from "@/lib/proxy-routing";
 import { getYtdlpProxyUrl } from "@/lib/ytdlp-binary";
 import type { SourceDownloadAdapter } from "@/types/provider";
 import { resolveSourceStream } from "@/sources/registry";
@@ -87,7 +87,8 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
     });
     const finalVideoUrl = resolvedStream?.videoUrl ?? streamUrl;
     const finalScope =
-      initialScope !== "default" ? initialScope : inferProxyScopeForUrl(finalVideoUrl);
+      proxyScopeForSourceModule(resolvedStream?.sourceModule) ??
+      (initialScope !== "default" ? initialScope : inferProxyScopeForUrl(finalVideoUrl));
     if (finalScope !== initialScope) {
       proxyUrl = await getYtdlpProxyUrl(finalScope, finalVideoUrl);
     }
@@ -144,6 +145,12 @@ export const hlsDownloadAdapter: SourceDownloadAdapter = {
       proxyUrl
     );
     if (!result.success) throw new SourceDownloadError(streamFailure(result.error));
-    return { path: result.outputPath || outputPath, extension };
+    return {
+      path: result.outputPath || outputPath,
+      extension,
+      ...(resolvedStream?.subtitleTracks?.length
+        ? { subtitleTracks: resolvedStream.subtitleTracks }
+        : {}),
+    };
   },
 };

@@ -1,5 +1,6 @@
 import { HttpRequestBudget } from "@/lib/fetch-retry";
 import { isProbeableMp4, probeMp4MediaFacts } from "@/lib/mp4-audio-language";
+import { resolveStreamingProxyUrl } from "@/lib/proxy-routing";
 import type { ApiResultItem } from "@/types";
 import {
   DEFAULT_HTTP_ENRICHMENT_PROFILE,
@@ -226,12 +227,15 @@ export const arteSource: SourceModule = {
         let dim: { width: number; height: number } | null = null;
         if (isProbeableMp4(progressive)) {
           try {
+            const proxyUrl = await resolveStreamingProxyUrl("default", progressive);
             const probed = await probeMp4MediaFacts(
               progressive,
               budget,
               true,
               undefined,
-              ctx.signal
+              ctx.signal,
+              undefined,
+              proxyUrl
             );
             dim = probed.videoDimensions;
           } catch {

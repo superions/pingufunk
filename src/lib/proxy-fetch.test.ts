@@ -3,7 +3,13 @@ import * as net from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { redactText } from "./logger";
 import { parseProxyUrl, proxiedFetch } from "./proxy-fetch";
-import { buildYtdlpProxySpawn, inferProxyScopeForUrl } from "./proxy-routing";
+import { fetchWithRetry } from "./fetch-retry";
+import { SsrfBlockedError } from "./ip-safety";
+import {
+  buildYtdlpProxySpawn,
+  inferProxyScopeForUrl,
+  proxyScopeForSourceModule,
+} from "./proxy-routing";
 
 const cleanupServers: Array<() => Promise<void>> = [];
 
@@ -341,5 +347,41 @@ describe("proxy-fetch & proxy-routing contracts", () => {
         `socks5h://127.0.0.1:${rstSocks.port}`
       )
     ).rejects.toThrow(/closed unexpectedly|ECONNRESET|EPIPE/i);
+  });
+
+  it("preserves HTTP 304 Not Modified under redirect:'error', enforces static SSRF on proxied pinDns, and maps ORF/SRF CDN URLs (Holistic Audit)", async () => {
+    // ORF/SRF Akamai & ORS CDN host inference + sourceModule scope mapping
+    expect(inferProxyScopeForUrl("https://orf-vod.ors-cds.at/clip/master.m3u8")).toBe("orf");
+    expect(inferProxyScopeForUrl("https://srfvodamd-a.akamaihd.net/i/clip/master.m3u8")).toBe(
+      "srf"
+    );
+    expect(inferProxyScopeForUrl("https://srf-vod-amd.akamaized.net/hls/1/master.m3u8")).toBe(
+      "srf"
+    );
+    expect(proxyScopeForSourceModule("orf")).toBe("orf");
+    expect(proxyScopeForSourceModule("srf")).toBe("srf");
+    expect(proxyScopeForSourceModule("ard")).toBeUndefined();
+
+    // HTTP proxy returning 304 Not Modified must NOT be rejected as "Redirect blocked"
+    const proxy304 = await startHttpServer((_req, res) => {
+      res.writeHead(304, { ETag: '"v1"' });
+      res.end();
+    });
+    const res304 = await proxiedFetch(
+      "http://remote.orf.example/manifest.m3u8",
+      { redirect: "error" },
+      `http://127.0.0.1:${proxy304.port}`
+    );
+    expect(res304.status).toBe(304);
+    expect(res304.headers.get("etag")).toBe('"v1"');
+
+    // Static SSRF check runs even when proxyUrl is provided alongside pinDns: true
+    await expect(
+      fetchWithRetry(
+        "http://169.254.169.254/latest/meta-data/",
+        {},
+        { pinDns: true, proxyUrl: `http://127.0.0.1:${proxy304.port}`, maxRetries: 0 }
+      )
+    ).rejects.toBeInstanceOf(SsrfBlockedError);
   });
 });

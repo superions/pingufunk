@@ -3,6 +3,9 @@ import { setHostLookupImplementationForTests } from "@/lib/ip-safety";
 
 vi.mock("@/lib/db", () => ({
   prisma: {
+    config: {
+      findUnique: vi.fn(async () => null),
+    },
     sourceEnrichment: {
       findUnique: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
@@ -196,11 +199,11 @@ it.each([
           !item.audioLanguage && !item.sourceAudioEvidence && !item.sourceVideoDimensions?.length
       )
     ).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(requests);
-    for (const [target] of fetch.mock.calls)
-      expect(target).toBe(
-        `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`
-      );
+    const pageGatewayCalls = fetch.mock.calls.filter(
+      ([target]) =>
+        target === `https://api.ardmediathek.de/page-gateway/pages/ard/item/${id}?embedded=true`
+    );
+    expect(pageGatewayCalls).toHaveLength(requests);
   }
 );
 
@@ -252,10 +255,13 @@ it.each([
 it("cannot transfer RBB evidence across selectors or invent it from an RBB sender label", async () => {
   const fetch = mock();
   const candidate = { ...item, url_website: "https://example.invalid/film" };
+  expect(ardSource.matches(candidate)).toBe(false);
   expect((await enrichSourceAudio([candidate], new HttpRequestBudget())).get(candidate)).toEqual([
     candidate,
   ]);
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch.mock.calls.some(([target]) => String(target).includes("api.ardmediathek.de"))).toBe(
+    false
+  );
   expect(
     ardEdition(
       [

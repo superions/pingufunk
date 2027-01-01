@@ -292,4 +292,46 @@ describe("hlsDownloadAdapter SSRF guards and failure sanitization", () => {
       )
     ).rejects.toThrow(new SourceDownloadError("Insufficient disk space"));
   });
+
+  it("forwards ResolvedStream.subtitleTracks and re-resolves per-broadcaster proxy via ResolvedStream.sourceModule (Holistic Audit)", async () => {
+    getYtdlpProxyUrlMock.mockReset();
+    getYtdlpProxyUrlMock
+      .mockResolvedValueOnce(null) // initial default scope for generic CDN URL
+      .mockResolvedValueOnce("socks5h://ch-proxy.internal:1080"); // re-resolved "srf" scope
+
+    resolveSourceStreamMock.mockResolvedValueOnce({
+      videoUrl: "https://edge-cdn.example/stream/master.m3u8",
+      sourceModule: "srf",
+      subtitleTracks: [
+        {
+          url: "https://edge-cdn.example/stream/subs-deu.m3u8",
+          language: "deu",
+          format: "hls",
+        },
+      ],
+    });
+
+    const artifact = await hlsDownloadAdapter.transfer(
+      { family: "hls", url: "https://edge-cdn.example/initial.m3u8" },
+      makeContext()
+    );
+
+    expect(getYtdlpProxyUrlMock).toHaveBeenNthCalledWith(
+      2,
+      "srf",
+      "https://edge-cdn.example/stream/master.m3u8"
+    );
+    expect(assertSafeHlsPlaylistTreeMock).toHaveBeenLastCalledWith(
+      "https://edge-cdn.example/stream/master.m3u8",
+      expect.any(AbortSignal),
+      { proxyUrl: "socks5h://ch-proxy.internal:1080" }
+    );
+    expect(artifact.subtitleTracks).toEqual([
+      {
+        url: "https://edge-cdn.example/stream/subs-deu.m3u8",
+        language: "deu",
+        format: "hls",
+      },
+    ]);
+  });
 });

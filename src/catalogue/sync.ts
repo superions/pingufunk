@@ -2,7 +2,8 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { Readable } from "node:stream";
 import { pruneExpiredDatabaseCaches } from "@/lib/cache";
-import { isPrivateOrLoopbackIp } from "@/lib/ip-safety";
+import { isPrivateOrLoopbackHostname, isPrivateOrLoopbackIp } from "@/lib/ip-safety";
+import { pinnedPublicFetch } from "@/lib/pinned-fetch";
 import { logger, describeError } from "@/lib/logger";
 import { getSetting } from "@/lib/settings";
 import { configuredSetting } from "@/lib/settings-schema";
@@ -87,10 +88,7 @@ export function onCatalogueSynced(listener: CatalogueSyncedListener): () => void
   };
 }
 
-async function assertPublicHttpsUrl(
-  rawUrl: string,
-  lookupHost: (hostname: string) => Promise<Array<{ address: string; family: number }>>
-): Promise<URL> {
+function assertHttpsPublicSyntax(rawUrl: string): URL {
   const url = new URL(rawUrl);
   if (url.protocol !== "https:") {
     throw new Error(`Blocked non-HTTPS Filmliste URL (${url.protocol})`);
@@ -98,10 +96,28 @@ async function assertPublicHttpsUrl(
   if (url.username || url.password) {
     throw new Error("Blocked Filmliste URL with embedded credentials");
   }
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const hostname = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
   if (!hostname || hostname === "localhost" || hostname.endsWith(".localhost")) {
     throw new Error("Blocked loopback Filmliste host");
   }
+  if (isPrivateOrLoopbackHostname(url.hostname)) {
+    throw new Error("Blocked private/loopback Filmliste host");
+  }
+  return url;
+}
+
+async function assertPublicHttpsUrl(
+  rawUrl: string,
+  lookupHost: (hostname: string) => Promise<Array<{ address: string; family: number }>>
+): Promise<URL> {
+  const url = assertHttpsPublicSyntax(rawUrl);
+  const hostname = url.hostname
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "")
+    .toLowerCase();
   if (net.isIP(hostname)) {
     if (isPrivateOrLoopbackIp(hostname)) {
       throw new Error("Blocked private/loopback Filmliste IP");
@@ -123,7 +139,7 @@ async function assertPublicHttpsUrl(
 /**
  * SSRF-safe HTTPS fetch for Filmliste distribution mirrors.
  * Follows at most 3 HTTPS 301/302/303/307/308 redirects to validated public hosts,
- * blocking HTTP downgrades and loopback/private IP targets.
+ * pinning each hop's TCP/TLS socket to verified public IPs and blocking HTTP downgrades.
  */
 export async function fetchWithSafeRedirects(
   initialUrl: string,
@@ -135,18 +151,27 @@ export async function fetchWithSafeRedirects(
     maxRedirects?: number;
   } = {}
 ): Promise<Response> {
-  const fetchFn = options.fetchImpl ?? globalThis.fetch;
+  const customFetch = options.fetchImpl;
   const lookup = options.lookupHost ?? ((hostname: string) => dns.lookup(hostname, { all: true }));
   const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
 
-  let currentUrl = (await assertPublicHttpsUrl(initialUrl, lookup)).href;
+  let currentUrl = customFetch
+    ? (await assertPublicHttpsUrl(initialUrl, lookup)).href
+    : assertHttpsPublicSyntax(initialUrl).href;
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    const response = await fetchFn(currentUrl, {
+    const reqInit: RequestInit = {
       method: "GET",
       headers,
       redirect: "manual",
       ...(options.signal ? { signal: options.signal } : {}),
-    });
+    };
+    const response = customFetch
+      ? await customFetch(currentUrl, reqInit)
+      : await pinnedPublicFetch(
+          currentUrl,
+          reqInit,
+          options.lookupHost ? { lookupHost: options.lookupHost } : undefined
+        );
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       void response.body?.cancel().catch(() => {});
       if (hop >= maxRedirects) {
@@ -157,7 +182,9 @@ export async function fetchWithSafeRedirects(
         throw new Error(`Redirect response ${response.status} missing Location header`);
       }
       const nextUrl = new URL(location, currentUrl);
-      currentUrl = (await assertPublicHttpsUrl(nextUrl.href, lookup)).href;
+      currentUrl = customFetch
+        ? (await assertPublicHttpsUrl(nextUrl.href, lookup)).href
+        : assertHttpsPublicSyntax(nextUrl.href).href;
       continue;
     }
     return response;
