@@ -168,28 +168,34 @@ export async function validatePostgresqlStructure(pg) {
       table_name: "CatalogueItem",
       index_name: "CatalogueItem_fts_idx",
       access_method: "gin",
-      requiredSubstring: "to_tsvector('german'::regconfig,",
+      requiredSubstrings: [
+        "to_tsvector('simple'::regconfig,",
+        "pingufunk_fold_search(",
+        "COALESCE(title,",
+        "COALESCE(topic,",
+        "COALESCE(channel,",
+      ],
       partialPredicate: null,
     },
     {
       table_name: "CatalogueItem",
       index_name: "CatalogueItem_urlVideoHd_md5_idx",
       access_method: "btree",
-      requiredSubstring: 'md5("urlVideoHd")',
+      requiredSubstrings: ['md5("urlVideoHd")'],
       partialPredicate: "\"urlVideoHd\" <> ''::text",
     },
     {
       table_name: "CatalogueItem",
       index_name: "CatalogueItem_urlVideo_md5_idx",
       access_method: "btree",
-      requiredSubstring: 'md5("urlVideo")',
+      requiredSubstrings: ['md5("urlVideo")'],
       partialPredicate: "\"urlVideo\" <> ''::text",
     },
     {
       table_name: "CatalogueItem",
       index_name: "CatalogueItem_urlVideoLow_md5_idx",
       access_method: "btree",
-      requiredSubstring: 'md5("urlVideoLow")',
+      requiredSubstrings: ['md5("urlVideoLow")'],
       partialPredicate: "\"urlVideoLow\" <> ''::text",
     },
   ];
@@ -252,7 +258,7 @@ export async function validatePostgresqlStructure(pg) {
         !index.primary &&
         predicateMatches &&
         typeof index.index_def === "string" &&
-        index.index_def.includes(declared.requiredSubstring)
+        declared.requiredSubstrings.every((substring) => index.index_def.includes(substring))
       );
     })
   );
@@ -262,6 +268,25 @@ export async function validatePostgresqlStructure(pg) {
     JSON.stringify(canonical(regularIndexes)) !== JSON.stringify(canonical(expectedIndexes))
   )
     throw new Error("PostgreSQL index drift");
+  const foldFunctions = await pg.$queryRaw`
+    SELECT p.proname AS name,
+      pg_catalog.oidvectortypes(p.proargtypes) AS arg_types,
+      pg_catalog.format_type(p.prorettype, NULL) AS return_type,
+      p.provolatile::text AS volatility,
+      p.proisstrict AS is_strict,
+      p.proparallel::text AS parallel_safety
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = current_schema() AND p.proname = 'pingufunk_fold_search'
+  `;
+  if (
+    foldFunctions.length !== 1 ||
+    foldFunctions[0].arg_types !== "text" ||
+    foldFunctions[0].return_type !== "text" ||
+    foldFunctions[0].volatility !== "i" ||
+    foldFunctions[0].is_strict !== true ||
+    foldFunctions[0].parallel_safety !== "s"
+  )
+    throw new Error("PostgreSQL function drift");
   // PostgreSQL 18 also catalogs NOT NULL constraints. Validated entries are
   // already checked via attnotnull above; unvalidated ones still fail closed.
   const constraints = await pg.$queryRaw`

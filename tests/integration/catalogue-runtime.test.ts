@@ -129,12 +129,108 @@ function makeSynthetic25kCatalogue(): CatalogueEntry[] {
       urlSubtitle: "",
       isNew: true,
     },
+    {
+      channel: "ZDF",
+      topic: "Es",
+      title: "Es",
+      description: "Stopword-only title",
+      duration: 5400,
+      size: 1500 * 1024 * 1024,
+      broadcastAt: baseTs + 64000,
+      catalogueUpdatedAt: baseTs + 64000,
+      urlWebsite: "https://www.zdf.de/filme/es",
+      urlVideo: "https://cdn.zdf.example/es-720.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
+    {
+      channel: "RTL",
+      topic: "Unter uns",
+      title: "Wir waren hier",
+      description: "All-stopword German topic and title",
+      duration: 1800,
+      size: 400 * 1024 * 1024,
+      broadcastAt: baseTs + 65000,
+      catalogueUpdatedAt: baseTs + 65000,
+      urlWebsite: "https://www.rtl.example/unter-uns",
+      urlVideo: "https://cdn.rtl.example/unter-uns-1.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
+    {
+      channel: "ARD",
+      topic: "Lindenstraße",
+      title: "Große Straße in Łódź",
+      description: "German sharp-s and Polish diacritics",
+      duration: 1800,
+      size: 420 * 1024 * 1024,
+      broadcastAt: baseTs + 66000,
+      catalogueUpdatedAt: baseTs + 66000,
+      urlWebsite: "https://www.ardmediathek.de/video/lindenstrasse/1",
+      urlVideo: "https://cdn.ard.example/lindenstrasse-1.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
+    {
+      channel: "ARTE.DE",
+      topic: "Café Pulse",
+      title: "L'Étranger — Le Garçon & Søren's Æon Œuvre",
+      description: "European diacritics, apostrophes, and Latin ligatures",
+      duration: 3600,
+      size: 900 * 1024 * 1024,
+      broadcastAt: baseTs + 67000,
+      catalogueUpdatedAt: baseTs + 67000,
+      urlWebsite: "https://www.arte.tv/de/videos/cafe-pulse",
+      urlVideo: "https://cdn.arte.example/cafe-pulse-1.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
+    {
+      channel: "ARTE.DE",
+      topic: "ARTE+7",
+      title: "<U18> Spezial 3+1",
+      description: "Signed-int plus and XML angle-bracket edge cases",
+      duration: 2400,
+      size: 600 * 1024 * 1024,
+      broadcastAt: baseTs + 68000,
+      catalogueUpdatedAt: baseTs + 68000,
+      urlWebsite: "https://www.arte.tv/de/videos/arte-plus-7",
+      urlVideo: "https://cdn.arte.example/arte-plus-7.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
+    {
+      channel: "ARTE.DE",
+      topic: "Weltkino",
+      title: "ゴジラ (Godzilla) · 기생충 (Parasite) · أخبار الأردن",
+      description: "Non-Latin NFC preservation across Japanese, Korean, and Arabic",
+      duration: 7200,
+      size: 2100 * 1024 * 1024,
+      broadcastAt: baseTs + 69000,
+      catalogueUpdatedAt: baseTs + 69000,
+      urlWebsite: "https://www.arte.tv/de/videos/weltkino-nfc",
+      urlVideo: "https://cdn.arte.example/weltkino-nfc.mp4",
+      urlVideoHd: "",
+      urlVideoLow: "",
+      urlSubtitle: "",
+      isNew: false,
+    },
   ];
   for (const t of targets) {
     entries.push({ ...t, id: catalogueEntryId(t) });
   }
   const channels = ["ARD", "ZDF", "BR", "NDR", "WDR", "SWR", "ARTE.DE", "3sat", "KiKA"];
-  for (let i = 0; i < 24_994; i++) {
+  for (let i = 0; i < 25_000 - targets.length; i++) {
     const channel = channels[i % channels.length];
     const base = {
       channel,
@@ -327,8 +423,8 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         "Schmale-Schultern",
       ]);
 
-      // Cycle 2 regression: German stopword-containing titles must match on BOTH SQLite and PG 18
-      // and PG 18 must use the CatalogueItem_fts_idx GIN index rather than a Seq Scan.
+      // Gate G-Search: stopword-only titles, German ß/ẞ, European diacritics/ligatures,
+      // apostrophes/dotted channels, and PG 18 GIN Bitmap Index Scan parity across both backends.
       const stopwordHit1 = await store.search({
         queries: [{ fields: ["topic", "title"], query: "Der Kriminalist" }],
         limit: 10,
@@ -339,12 +435,142 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         limit: 10,
       });
       expect(stopwordHit2.map((e) => e.title)).toEqual(["Lach- und Sachgeschichten"]);
+      const stopwordOnlyEs = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "Es" }],
+        limit: 10,
+      });
+      expect(stopwordOnlyEs.map((e) => e.title)).toEqual(["Es"]);
+      const stopwordOnlyUnterUns = await store.search({
+        queries: [{ fields: ["topic"], query: "Unter uns" }],
+        limit: 10,
+      });
+      expect(stopwordOnlyUnterUns.map((e) => e.title)).toEqual(["Wir waren hier"]);
+      const stopwordOnlyWir = await store.search({
+        queries: [{ fields: ["title"], query: "Wir waren" }],
+        limit: 10,
+      });
+      expect(stopwordOnlyWir.map((e) => e.title)).toEqual(["Wir waren hier"]);
+
+      // Bidirectional ß <-> ss and European diacritics/ligatures/punctuation parity
+      const sharpSFromAscii = await store.search({
+        queries: [
+          { fields: ["topic"], query: "Lindenstrasse" },
+          { fields: ["title"], query: "Grosse Strasse Lodz" },
+        ],
+        limit: 10,
+      });
+      expect(sharpSFromAscii.map((e) => e.title)).toEqual(["Große Straße in Łódź"]);
+      const sharpSExact = await store.search({
+        queries: [{ fields: ["topic"], query: "Lindenstraße" }],
+        limit: 10,
+      });
+      expect(sharpSExact.map((e) => e.title)).toEqual(["Große Straße in Łódź"]);
+      const sharpSUpper = await store.search({
+        queries: [{ fields: ["title"], query: "GROẞE STRAẞE" }],
+        limit: 10,
+      });
+      expect(sharpSUpper.map((e) => e.title)).toEqual(["Große Straße in Łódź"]);
+      const euroFolded = await store.search({
+        queries: [
+          { fields: ["channel"], query: "ARTE.DE" },
+          { fields: ["topic"], query: "Cafe Pulse" },
+          { fields: ["title"], query: "Etranger Garcon Soren Aeon Oeuvre" },
+        ],
+        limit: 10,
+      });
+      expect(euroFolded.map((e) => e.title)).toEqual([
+        "L'Étranger — Le Garçon & Søren's Æon Œuvre",
+      ]);
+      const emptyNegative = await store.search({
+        queries: [{ fields: ["topic", "title"], query: "NichtVorhandenerTitelXYZ" }],
+        limit: 10,
+      });
+      expect(emptyNegative).toEqual([]);
+
+      // Signed-int `+` (`ARTE+7`, `3+1`) and XML `<` (`<U18>`) parity across PG and SQLite
+      expect(
+        (
+          await store.search({
+            queries: [
+              { fields: ["topic"], query: "ARTE+7" },
+              { fields: ["title"], query: "U18 3+1" },
+            ],
+            limit: 10,
+          })
+        ).map((e) => e.title)
+      ).toEqual(["<U18> Spezial 3+1"]);
+
+      // Non-Latin NFC preservation (Japanese voiced kana, Korean Hangul, Arabic hamza)
+      for (const nonLatinQuery of ["ゴジラ", "기생충", "أخبار"]) {
+        expect(
+          (
+            await store.search({
+              queries: [{ fields: ["title"], query: nonLatinQuery }],
+              limit: 10,
+            })
+          ).map((e) => e.topic)
+        ).toEqual(["Weltkino"]);
+      }
+
+      // Overlong token (>2047 UTF-8 bytes) must never trigger PG SQLSTATE 54000
+      expect(
+        await store.search({
+          queries: [{ fields: ["title"], query: "a".repeat(2050) }],
+          limit: 10,
+        })
+      ).toEqual([]);
+
+      // Diff update replacing a title must delete the old FTS tokens (no ghost matches) and index the new folded text.
+      const mutableBase = {
+        channel: "ARD",
+        topic: "Straßenreport",
+        title: "Alte Straße",
+        description: "Original",
+        duration: 1800,
+        size: 300 * 1024 * 1024,
+        broadcastAt: 1760071000,
+        catalogueUpdatedAt: 1760071000,
+        urlWebsite: "https://www.ardmediathek.de/video/strassenreport/1",
+        urlVideo: "https://cdn.ard.example/strassenreport-1.mp4",
+        urlVideoHd: "",
+        urlVideoLow: "",
+        urlSubtitle: "",
+        isNew: true,
+      };
+      const mutableId = catalogueEntryId(mutableBase);
+      await store.applyDiff([{ ...mutableBase, id: mutableId }], { etag: '"d2"' });
+      expect(
+        (await store.search({ queries: [{ fields: ["title"], query: "Alte Strasse" }] })).map(
+          (e) => e.id
+        )
+      ).toEqual([mutableId]);
+      await store.applyDiff([{ ...mutableBase, id: mutableId, title: "Neue Café-Gasse" }], {
+        etag: '"d3"',
+      });
+      expect(
+        await store.search({ queries: [{ fields: ["title"], query: "Alte Strasse" }] })
+      ).toEqual([]);
+      expect(
+        (await store.search({ queries: [{ fields: ["title"], query: "Neue Cafe Gasse" }] })).map(
+          (e) => e.id
+        )
+      ).toEqual([mutableId]);
+
       if (backend === "postgresql") {
+        await prisma.$executeRawUnsafe('ANALYZE "CatalogueItem"');
         const planRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
-          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', 'der:* & kriminalist:*')`
+          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('simple', "pingufunk_fold_search"(coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", ''))) @@ to_tsquery('simple', 'unter:* & uns:*')`
         );
         const planText = planRows.map((row) => row["QUERY PLAN"]).join("\n");
         expect(planText).toContain("CatalogueItem_fts_idx");
+        expect(planText).not.toContain("Seq Scan");
+
+        const sharpSPlanRows = await prisma.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
+          `EXPLAIN SELECT "id" FROM "CatalogueItem" WHERE to_tsvector('simple', "pingufunk_fold_search"(coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", ''))) @@ to_tsquery('simple', 'lindenstrasse:*')`
+        );
+        const sharpSPlanText = sharpSPlanRows.map((row) => row["QUERY PLAN"]).join("\n");
+        expect(sharpSPlanText).toContain("CatalogueItem_fts_idx");
+        expect(sharpSPlanText).not.toContain("Seq Scan");
 
         // P2.1: Exact lookup for HD/SD/Low URLs + empty/fragment short-circuit + EXPLAIN index scan on 25k rows.
         expect(await store.findDownloadMetadataByVideoUrl("")).toBeNull();
@@ -385,7 +611,8 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
         ).toMatchObject({ channel: "ARD", broadcastAt: 1760070000 });
       }
 
-      // SQLite corrupt-file recovery and legacy remove_diacritics=0 FTS5 auto-upgrade
+      // SQLite corrupt-file recovery, legacy external-content FTS5 auto-upgrade, read-only legacy fallback,
+      // and automatic FTS rebuild when items_fts was dropped on a populated items table.
       if (backend === "sqlite") {
         const { DatabaseSync } = await import("node:sqlite");
         const { SqliteCatalogueStore } = await import("@/catalogue/store-sqlite");
@@ -403,21 +630,83 @@ describe("Phase 4 local CatalogueStore, xz sync, local search & demand-driven en
           );
           CREATE VIRTUAL TABLE items_fts USING fts5(
             title, topic, channel, content='items', content_rowid='rowid',
-            tokenize='unicode61 remove_diacritics 0'
+            tokenize='unicode61 remove_diacritics 2'
           );
-          INSERT INTO items (id, channel, topic, title) VALUES ('legacy-1', 'ZDF', 'Spielfilm', 'Black Box - Gefährliche Wahrheit');
+          INSERT INTO items (id, channel, topic, title) VALUES
+            ('legacy-1', 'ZDF', 'Spielfilm', 'Black Box - Gefährliche Wahrheit'),
+            ('legacy-2', 'ARD', 'Lindenstraße', 'Große Straße');
           INSERT INTO items_fts(items_fts) VALUES('rebuild');
         `);
         legacyDb.close();
+
+        // Read-only maintenance mode (PINGUFUNK_WRITES_ENABLED=0) must still find exact ß rows
+        // on an un-upgraded legacy external-content catalogue.sqlite without modifying disk.
+        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+        const roLegacyStore = new SqliteCatalogueStore(legacyPath);
+        expect(
+          (
+            await roLegacyStore.search({
+              queries: [{ fields: ["topic"], query: "Lindenstraße" }],
+            })
+          ).map((e) => e.title)
+        ).toEqual(["Große Straße"]);
+        await roLegacyStore.close();
+        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
         const upgradedStore = new SqliteCatalogueStore(legacyPath);
         const upgradedHits = await upgradedStore.search({
           queries: [{ fields: ["title"], query: "Black Box Gefahrliche Wahrheit" }],
         });
         expect(upgradedHits.map((e) => e.title)).toEqual(["Black Box - Gefährliche Wahrheit"]);
+        const upgradedSharpS = await upgradedStore.search({
+          queries: [
+            { fields: ["topic"], query: "Lindenstrasse" },
+            { fields: ["title"], query: "Grosse Strasse" },
+          ],
+        });
+        expect(upgradedSharpS.map((e) => e.title)).toEqual(["Große Straße"]);
         await upgradedStore.close();
+
+        // Dropping items_fts on a populated items table must auto-recreate and repopulate on next open.
+        const dropFtsDb = new DatabaseSync(legacyPath);
+        dropFtsDb.exec("DROP TABLE items_fts");
+        dropFtsDb.close();
+        const rebuiltStore = new SqliteCatalogueStore(legacyPath);
+        expect(
+          (
+            await rebuiltStore.search({
+              queries: [{ fields: ["topic"], query: "Lindenstrasse" }],
+            })
+          ).map((e) => e.title)
+        ).toEqual(["Große Straße"]);
+        await rebuiltStore.close();
+
+        const verifyUpgraded = new DatabaseSync(legacyPath, { readOnly: true });
+        try {
+          const schemaSql = (
+            verifyUpgraded
+              .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items_fts'")
+              .get() as { sql?: string } | undefined
+          )?.sql;
+          expect(schemaSql).toContain("contentless_delete=1");
+        } finally {
+          verifyUpgraded.close();
+        }
 
         await store.close();
         writeFileSync(sqliteCataloguePath, "NOT A VALID SQLITE FILE");
+        // Under PINGUFUNK_WRITES_ENABLED=0, repeated reads against a corrupt file must never
+        // poison the cached handle or throw unhandled SQLITE_NOTADB.
+        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "0");
+        const roCorruptStore = new SqliteCatalogueStore(sqliteCataloguePath);
+        expect((await roCorruptStore.status()).itemCount).toBe(0);
+        expect((await roCorruptStore.status()).itemCount).toBe(0);
+        expect(
+          await roCorruptStore.search({ queries: [{ fields: ["title"], query: "Tatort" }] })
+        ).toEqual([]);
+        await roCorruptStore.close();
+        vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+
         const recoveredStatus = await store.status();
         expect(recoveredStatus.itemCount).toBe(0);
         expect(await prisma.download.count({ where: { id: "concurrent-check" } })).toBe(1);

@@ -46,7 +46,8 @@ Pingufunk im Format _Kontext / Entscheidung / Konsequenzen_.
 - **Entscheidung:** Unter SQLite liegt der lokale Katalog in einer separaten,
   rekonstruierbaren Datei `catalogue.sqlite` (`node:sqlite`, WAL, FTS5,
   Video-URL-B-Tree-Indizes). Unter PostgreSQL nutzt der Katalog native Tabellen
-  (`CatalogueItem` + `CatalogueSyncState`) mit deutschem GIN-Volltextindex,
+  (`CatalogueItem` + `CatalogueSyncState`) mit sprachneutralem `simple`-GIN-
+  Volltextindex über `pingufunk_fold_search(...)` (0 Stopwords, 0 Extensions),
   kompakten partiellen `md5(...)`-Expression-B-Tree-Indizes und
   `fillfactor = 80` für HOT-Updates.
 - **Konsequenzen:** Millisekundenschnelle lokale Suchen ohne externe API-Aufrufe,

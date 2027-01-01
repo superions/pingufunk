@@ -1,6 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { rmSync } from "node:fs";
-import { extractSearchTokens, type CatalogueEntry, type CatalogueSearchQuery } from "./types";
+import {
+  extractFoldedSearchTokens,
+  extractSearchTokens,
+  foldCatalogueSearchText,
+  type CatalogueEntry,
+  type CatalogueSearchQuery,
+} from "./types";
 
 const SYNC_KEY = "filmliste";
 
@@ -26,9 +32,65 @@ export const EMPTY_SYNC_STATE: SqliteSyncStateRow = {
   updatedAt: null,
 };
 
+const FTS_REBUILD_BATCH_SIZE = 2_000;
+
+/**
+ * Populate the contentless-delete FTS5 index with diacritic- and ligature-folded
+ * `title`, `topic`, and `channel` values in bounded O(1)-memory keyset batches so
+ * no read cursor stays open across write transactions.
+ */
+export function populateSqliteFtsIndex(
+  db: DatabaseSync,
+  options: { manageTransaction?: boolean } = {}
+): void {
+  const manageTransaction = options.manageTransaction ?? true;
+  const selectBatch = db.prepare(
+    "SELECT rowid, title, topic, channel FROM items WHERE rowid > ? ORDER BY rowid ASC LIMIT ?"
+  );
+  const insertFts = db.prepare(
+    "INSERT INTO items_fts(rowid, title, topic, channel) VALUES(?, ?, ?, ?)"
+  );
+
+  let lastRowid = 0;
+  for (;;) {
+    const batch = selectBatch.all(lastRowid, FTS_REBUILD_BATCH_SIZE) as Array<{
+      rowid: number;
+      title: string;
+      topic: string;
+      channel: string;
+    }>;
+    if (batch.length === 0) break;
+
+    if (manageTransaction) db.exec("BEGIN");
+    try {
+      for (const row of batch) {
+        insertFts.run(
+          row.rowid,
+          foldCatalogueSearchText(row.title),
+          foldCatalogueSearchText(row.topic),
+          foldCatalogueSearchText(row.channel)
+        );
+      }
+      if (manageTransaction) db.exec("COMMIT");
+    } catch (error) {
+      if (manageTransaction) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          /* Ignore secondary rollback failure; rethrow primary error. */
+        }
+      }
+      throw error;
+    }
+
+    lastRowid = Number(batch[batch.length - 1].rowid);
+    if (batch.length < FTS_REBUILD_BATCH_SIZE) break;
+  }
+}
+
 /**
  * Initialize or idempotently upgrade the local SQLite catalogue schema, including
- * video URL B-tree indexes and diacritic-folding FTS5 tokenization.
+ * video URL B-tree indexes and contentless-delete FTS5 indexing folded text (`ß/æ/œ/ø/ł/đ`).
  */
 export function initCatalogueSchema(db: DatabaseSync): void {
   db.exec(`
@@ -36,7 +98,13 @@ export function initCatalogueSchema(db: DatabaseSync): void {
     PRAGMA synchronous = NORMAL;
     PRAGMA temp_store = MEMORY;
     PRAGMA busy_timeout = 5000;
+  `);
 
+  const ftsMetaBefore = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items_fts'")
+    .get() as { sql?: string } | undefined;
+
+  db.exec(`
     CREATE TABLE IF NOT EXISTS items (
       id TEXT PRIMARY KEY NOT NULL,
       channel TEXT NOT NULL,
@@ -62,15 +130,6 @@ export function initCatalogueSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS items_url_video_idx ON items(url_video);
     CREATE INDEX IF NOT EXISTS items_url_video_low_idx ON items(url_video_low);
 
-    CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
-      title,
-      topic,
-      channel,
-      content='items',
-      content_rowid='rowid',
-      tokenize='unicode61 remove_diacritics 2'
-    );
-
     CREATE TABLE IF NOT EXISTS sync_state (
       key TEXT PRIMARY KEY NOT NULL,
       item_count INTEGER NOT NULL DEFAULT 0,
@@ -85,25 +144,46 @@ export function initCatalogueSchema(db: DatabaseSync): void {
     );
   `);
 
-  // Upgrade existing SQLite catalogue files created with `remove_diacritics 0` so
-  // ASCII-stripped German umlaut queries match with SQLite/PostgreSQL parity.
+  // Create or atomically upgrade `items_fts` when missing (including on a populated `items`
+  // table) or when still on legacy external-content (`content='items'`) / `remove_diacritics 0`.
+  const needsFtsCreateOrUpgrade =
+    !ftsMetaBefore?.sql ||
+    !ftsMetaBefore.sql.includes("remove_diacritics 2") ||
+    !ftsMetaBefore.sql.includes("contentless_delete=1");
+
+  if (needsFtsCreateOrUpgrade) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        DROP TABLE IF EXISTS items_fts;
+        CREATE VIRTUAL TABLE items_fts USING fts5(
+          title,
+          topic,
+          channel,
+          content='',
+          contentless_delete=1,
+          tokenize='unicode61 remove_diacritics 2'
+        );
+      `);
+      populateSqliteFtsIndex(db, { manageTransaction: false });
+      db.exec("COMMIT");
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK");
+      } catch {
+        /* Ignore secondary rollback failure; rethrow primary error. */
+      }
+      throw error;
+    }
+  }
+}
+
+/** Detect an un-upgraded legacy FTS5 table when opened read-only under PINGUFUNK_WRITES_ENABLED=0. */
+export function isLegacyUnfoldedSqliteFts(db: DatabaseSync): boolean {
   const ftsMeta = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items_fts'")
     .get() as { sql?: string } | undefined;
-  if (ftsMeta?.sql && !ftsMeta.sql.includes("remove_diacritics 2")) {
-    db.exec(`
-      DROP TABLE items_fts;
-      CREATE VIRTUAL TABLE items_fts USING fts5(
-        title,
-        topic,
-        channel,
-        content='items',
-        content_rowid='rowid',
-        tokenize='unicode61 remove_diacritics 2'
-      );
-      INSERT INTO items_fts(items_fts) VALUES('rebuild');
-    `);
-  }
+  return Boolean(ftsMeta?.sql && !ftsMeta.sql.includes("contentless_delete=1"));
 }
 
 export function removeDbFiles(filePath: string): void {
@@ -227,12 +307,16 @@ export function mapSqliteRow(row: Record<string, unknown>): CatalogueEntry {
   };
 }
 
-export function buildFtsMatchExpression(queries: CatalogueSearchQuery["queries"]): string | null {
+export function buildFtsMatchExpression(
+  queries: CatalogueSearchQuery["queries"],
+  options: { folded?: boolean } = {}
+): string | null {
+  const useFolded = options.folded ?? true;
   const tokenGroups: string[] = [];
   for (const clause of queries) {
     const raw = clause.query.trim();
     if (!raw) continue;
-    const tokens = extractSearchTokens(raw);
+    const tokens = useFolded ? extractFoldedSearchTokens(raw) : extractSearchTokens(raw);
     if (tokens.length === 0) continue;
     const fields = clause.fields.filter((f) => ["title", "topic", "channel"].includes(f));
     const quoted = tokens.map((token) => `"${token.replaceAll('"', '""')}"*`);

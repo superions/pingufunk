@@ -151,13 +151,31 @@ export function normalizeCatalogueText(value: string): string {
     .trim();
 }
 
-/** Fold combining diacritics and German ß so ASCII-stripped Arr queries match umlaut catalogue entries. */
-function foldCatalogueDiacritics(value: string): string {
-  return normalizeCatalogueText(value)
-    .replaceAll("ß", "ss")
+/**
+ * Fold combining diacritics (`U+0300..U+036F` after NFD, then re-normalized to NFC so
+ * Korean Hangul, Japanese voiced kana, Arabic, and Indic scripts stay composed) and
+ * non-decomposing Latin ligatures (`ß/ẞ`, `æ/Æ`, `œ/Œ`, `ø/Ø`, `ł/Ł`, `đ/Đ`) identically
+ * to PostgreSQL's `pingufunk_fold_search(text)`.
+ */
+export function foldCatalogueSearchText(value: string): string {
+  return value
     .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .normalize("NFC");
+    .replace(/[\u0300-\u036f]/g, "")
+    .normalize("NFC")
+    .replaceAll("ß", "ss")
+    .replaceAll("ẞ", "ss")
+    .replaceAll("Æ", "ae")
+    .replaceAll("æ", "ae")
+    .replaceAll("Œ", "oe")
+    .replaceAll("œ", "oe")
+    .replace(/[Øø]/g, "o")
+    .replace(/[Łł]/g, "l")
+    .replace(/[Đđ]/g, "d");
+}
+
+/** Fold diacritics, Latin ligatures, and punctuation for exact post-filter parity. */
+function foldCatalogueDiacritics(value: string): string {
+  return normalizeCatalogueText(foldCatalogueSearchText(value));
 }
 
 /** Extract safe Unicode alphanumeric search tokens (preserving umlauts and ß). */
@@ -166,6 +184,11 @@ export function extractSearchTokens(value: string): string[] {
   const matches = normalized.match(/[\p{L}\p{N}]+/gu);
   if (!matches) return [];
   return [...new Set(matches.filter((token) => token.length > 0))];
+}
+
+/** Extract diacritic- and ligature-folded alphanumeric tokens for FTS5 and PG `simple` queries. */
+export function extractFoldedSearchTokens(value: string): string[] {
+  return extractSearchTokens(foldCatalogueSearchText(value));
 }
 
 function fieldValue(entry: CatalogueEntry, field: string): string {

@@ -6,6 +6,7 @@ import { logger } from "@/lib/logger";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
 import {
   filterMatchedCatalogueEntries,
+  foldCatalogueSearchText,
   normalizeCatalogueInputEntry,
   resolveSearchWindow,
   resolveSortColumn,
@@ -24,7 +25,9 @@ import {
   buildSqliteFilterConditions,
   EMPTY_SYNC_STATE,
   initCatalogueSchema,
+  isLegacyUnfoldedSqliteFts,
   mapSqliteRow,
+  populateSqliteFtsIndex,
   readSqliteSyncState,
   removeDbFiles,
   toSqliteItemParams,
@@ -34,6 +37,20 @@ import {
 
 const BATCH_SIZE = 2_000;
 
+function isTransientSqliteLockError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const record = error as { errcode?: unknown; errstr?: unknown; message?: unknown };
+  const errcode = typeof record.errcode === "number" ? record.errcode & 0xff : null;
+  if (errcode === 5 || errcode === 6) return true; // SQLITE_BUSY (5), SQLITE_LOCKED (6)
+  const text = `${String(record.errstr ?? "")} ${String(record.message ?? "")}`.toLowerCase();
+  return (
+    text.includes("sqlite_busy") ||
+    text.includes("sqlite_locked") ||
+    text.includes("database is locked") ||
+    text.includes("database table is locked")
+  );
+}
+
 /**
  * Separate reconstructible SQLite catalogue (WAL + FTS5) kept beside the main DB so
  * 500k-row Filmliste imports never contend with Download/Config writes or checkSqliteSchema.
@@ -42,6 +59,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
   readonly backend = "sqlite" as const;
   private db: DatabaseSync | null = null;
   private dbReadOnly = false;
+  private legacyUnfoldedFts = false;
   private readonly filePath: string;
 
   constructor(filePath: string) {
@@ -57,6 +75,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
     }
     this.db = null;
     this.dbReadOnly = false;
+    this.legacyUnfoldedFts = false;
   }
 
   private ensureOpen(): DatabaseSync {
@@ -64,24 +83,38 @@ export class SqliteCatalogueStore implements CatalogueStore {
     assertWritesEnabled();
     if (this.db && this.dbReadOnly) this.closeCurrentHandle();
     mkdirSync(path.dirname(this.filePath), { recursive: true });
+    let opened: DatabaseSync | null = null;
     try {
-      const db = new DatabaseSync(this.filePath);
-      const check = db.prepare("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
+      opened = new DatabaseSync(this.filePath);
+      const check = opened.prepare("PRAGMA quick_check").get() as
+        { quick_check?: string } | undefined;
       if (check?.quick_check !== "ok") {
-        db.close();
         throw new Error("Catalogue SQLite quick_check failed");
       }
-      initCatalogueSchema(db);
-      this.db = db;
+      initCatalogueSchema(opened);
+      this.db = opened;
       this.dbReadOnly = false;
-      return db;
-    } catch {
+      this.legacyUnfoldedFts = false;
+      return opened;
+    } catch (error) {
+      if (opened) {
+        try {
+          opened.close();
+        } catch {
+          /* Ignore close error before recovery or rethrow. */
+        }
+        opened = null;
+      }
+      if (isTransientSqliteLockError(error)) {
+        throw error;
+      }
       logger.warn("Catalogue", "Recreating missing or corrupt local catalogue.sqlite");
       removeDbFiles(this.filePath);
       const db = new DatabaseSync(this.filePath);
       initCatalogueSchema(db);
       this.db = db;
       this.dbReadOnly = false;
+      this.legacyUnfoldedFts = false;
       return db;
     }
   }
@@ -94,12 +127,22 @@ export class SqliteCatalogueStore implements CatalogueStore {
     if (this.db) return this.db;
     if (!existsSync(this.filePath)) return null;
     if (!writesEnabled()) {
+      let opened: DatabaseSync | null = null;
       try {
-        const db = new DatabaseSync(this.filePath, { readOnly: true });
-        this.db = db;
+        opened = new DatabaseSync(this.filePath, { readOnly: true });
+        const legacyUnfolded = isLegacyUnfoldedSqliteFts(opened);
+        this.db = opened;
         this.dbReadOnly = true;
-        return db;
+        this.legacyUnfoldedFts = legacyUnfolded;
+        return opened;
       } catch {
+        if (opened) {
+          try {
+            opened.close();
+          } catch {
+            /* Ignore close error on unreadable read-only handle. */
+          }
+        }
         return null;
       }
     }
@@ -165,8 +208,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
       }
       flush();
 
-      // Build FTS5 index in one fast bulk pass after all rows are loaded.
-      tempDb.exec("INSERT INTO items_fts(items_fts) VALUES('rebuild')");
+      // Build folded FTS5 index in bounded batches after all rows (and any duplicate-ID replaces) settle.
+      populateSqliteFtsIndex(tempDb);
 
       const itemCount = this.countItems(tempDb);
       const nowIso = (meta?.syncedAt ?? new Date()).toISOString();
@@ -221,10 +264,8 @@ export class SqliteCatalogueStore implements CatalogueStore {
     const db = this.ensureOpen();
     const prev = this.readCurrentSyncState();
 
-    const findRowidStmt = db.prepare("SELECT rowid, title, topic, channel FROM items WHERE id = ?");
-    const deleteFtsStmt = db.prepare(
-      "INSERT INTO items_fts(items_fts, rowid, title, topic, channel) VALUES('delete', ?, ?, ?, ?)"
-    );
+    const findRowidStmt = db.prepare("SELECT rowid FROM items WHERE id = ?");
+    const deleteFtsStmt = db.prepare("DELETE FROM items_fts WHERE rowid = ?");
     const insertFtsStmt = db.prepare(
       "INSERT INTO items_fts(rowid, title, topic, channel) VALUES(?, ?, ?, ?)"
     );
@@ -259,14 +300,18 @@ export class SqliteCatalogueStore implements CatalogueStore {
       try {
         for (const rawEntry of batch) {
           const entry = normalizeCatalogueInputEntry(rawEntry);
-          const existing = findRowidStmt.get(entry.id) as
-            { rowid: number; title: string; topic: string; channel: string } | undefined;
+          const existing = findRowidStmt.get(entry.id) as { rowid: number } | undefined;
           if (existing) {
-            deleteFtsStmt.run(existing.rowid, existing.title, existing.topic, existing.channel);
+            deleteFtsStmt.run(existing.rowid);
           }
           upsertStmt.run(...toSqliteItemParams(entry));
           const updated = findRowidStmt.get(entry.id) as { rowid: number };
-          insertFtsStmt.run(updated.rowid, entry.title, entry.topic, entry.channel);
+          insertFtsStmt.run(
+            updated.rowid,
+            foldCatalogueSearchText(entry.title),
+            foldCatalogueSearchText(entry.topic),
+            foldCatalogueSearchText(entry.channel)
+          );
           upsertedCount++;
         }
         db.exec("COMMIT");
@@ -338,7 +383,7 @@ export class SqliteCatalogueStore implements CatalogueStore {
         : `i.catalogue_updated_at ${sortDir}, i.broadcast_at ${sortDir}, i.id ASC`;
 
     const { conditions, params } = buildSqliteFilterConditions(query, "i.");
-    const ftsExpr = buildFtsMatchExpression(query.queries);
+    const ftsExpr = buildFtsMatchExpression(query.queries, { folded: !this.legacyUnfoldedFts });
     let rows: Record<string, unknown>[];
     if (ftsExpr) {
       conditions.push("items_fts MATCH ?");

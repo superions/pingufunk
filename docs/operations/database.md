@@ -73,19 +73,22 @@ Anwendungs-Schreibzugriffs.
   (natürliche Primärschlüssel, keine Autoincrement-Sequenzen).
 - **Lokaler Mediathek-Katalog (paritätisch auf beiden Backends):**
   - **SQLite:** Separate Datei `catalogue.sqlite` neben der Haupt-DB
-    (`node:sqlite` + WAL + `FTS5` + B-Tree-Indizes auf
+    (`node:sqlite` + WAL + `contentless_delete=1`-`FTS5` über Unicode-NFD-/
+    Ligaturen-gefalteten Suchtext + B-Tree-Indizes auf
     `url_video_hd`/`url_video`/`url_video_low`), damit Katalog-Importe niemals
     `Download`/`Config` sperren.
   - **PostgreSQL:** PG-Tabellen `CatalogueItem` + `CatalogueSyncState` mit
-    deutschem GIN-Volltextindex, GIN-vorgefiltertem SQL-Pushdown, kompakten
-    partiellen `md5(...)`-Expression-B-Tree-Indizes auf nicht-leeren
-    `urlVideoHd`/`urlVideo`/`urlVideoLow`-Werten sowie `fillfactor = 80` für
-    HOT-Updates (gilt für neu geschriebene Heap-Seiten; Bestandsseiten ziehen
-    über den normalen Sync- und Autovacuum-Umschlag nach).
+    sprachneutralem `simple`-GIN-Volltextindex über die `IMMUTABLE`-SQL-Funktion
+    `pingufunk_fold_search(...)` (0 Stopwords, 0 Extensions, volle DE/EN/EU-
+    Diakritika- & `ß/æ/œ/ø/ł/đ`-Parität zu SQLite), GIN-vorgefiltertem
+    SQL-Pushdown, kompakten partiellen `md5(...)`-Expression-B-Tree-Indizes auf
+    nicht-leeren `urlVideoHd`/`urlVideo`/`urlVideoLow`-Werten sowie
+    `fillfactor = 80` für HOT-Updates (gilt für neu geschriebene Heap-Seiten;
+    Bestandsseiten ziehen über den normalen Sync- und Autovacuum-Umschlag nach).
 
 ### Betriebs- & Migrations-Leitplanken für große Tabellen
 
-- **`CatalogueItem` (~600.000+ Zeilen, ~1,35 GB Richtgröße unter PG 18):**
+- **`CatalogueItem` (~600.000+ Zeilen, ~1,44 GB Richtgröße unter PG 18):**
   Der lokale Katalog dominiert Speicherverbrauch, WAL-Volumen und
   Upgrade-Laufzeit. Bestehende `fillfactor = 80`-HOT-Updates und die kompakten
   partiellen `md5(...)`-URL-Indizes bleiben dauerhaft geschützt; PostgreSQL-

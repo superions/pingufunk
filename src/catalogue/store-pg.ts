@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { describeError, logger } from "@/lib/logger";
 import { assertWritesEnabled } from "@/lib/write-gate";
 import {
-  extractSearchTokens,
+  extractFoldedSearchTokens,
   filterMatchedCatalogueEntries,
   normalizeCatalogueInputEntry,
   resolveSearchWindow,
@@ -72,10 +72,22 @@ function mapPgRow(row: PgCatalogueRow): CatalogueEntry {
   };
 }
 
+// PostgreSQL `tsquery` rejects lexemes >= 2047 UTF-8 bytes with SQLSTATE 54000.
+// Capping at 256 Unicode code points (<= 1024 UTF-8 bytes) stays safely below the
+// limit without splitting surrogate pairs; prefix matching (`:*`) plus JS exact
+// post-filtering preserves zero false negatives and zero PG errors on overlong input.
+const MAX_PG_TSQUERY_TOKEN_CODEPOINTS = 256;
+
+function boundPgTsQueryToken(token: string): string {
+  if (token.length <= MAX_PG_TSQUERY_TOKEN_CODEPOINTS) return token;
+  return [...token].slice(0, MAX_PG_TSQUERY_TOKEN_CODEPOINTS).join("");
+}
+
 function tokensToPgTsQuery(tokens: readonly string[]): string | null {
-  const unique = [...new Set(tokens)];
+  const unique = [...new Set(tokens.map(boundPgTsQueryToken).filter((t) => t.length > 0))];
   if (unique.length === 0) return null;
-  // Prefix matching (`:*`) hits the German GIN tsvector index and matches FTS5 prefix semantics.
+  // Prefix matching (`:*`) hits the language-neutral `simple` GIN index with zero stopwords
+  // and matches SQLite FTS5 prefix semantics across DE/EN/European titles.
   return unique.map((token) => `${token}:*`).join(" & ");
 }
 
@@ -84,16 +96,9 @@ function buildPgTsQuery(queries: CatalogueSearchQuery["queries"]): string | null
   for (const clause of queries) {
     const raw = clause.query.trim();
     if (!raw) continue;
-    allTokens.push(...extractSearchTokens(raw));
+    allTokens.push(...extractFoldedSearchTokens(raw));
   }
   return tokensToPgTsQuery(allTokens);
-}
-
-async function compileNonEmptyPgTsQuery(tsQuery: string): Promise<boolean> {
-  const [compiled] = await prisma.$queryRaw<Array<{ q: string }>>(
-    Prisma.sql`SELECT to_tsquery('german', ${tsQuery})::text AS q`
-  );
-  return Boolean(compiled?.q && compiled.q.trim().length > 0);
 }
 
 function buildPgFilterConditions(options: {
@@ -211,7 +216,8 @@ async function upsertBatch(entries: CatalogueEntry[], generation: number): Promi
 }
 
 /**
- * PostgreSQL-native CatalogueStore backed by CatalogueItem + German GIN tsvector index.
+ * PostgreSQL-native CatalogueStore backed by CatalogueItem + language-neutral `simple` GIN index
+ * over `pingufunk_fold_search(...)` (no stopwords, full diacritic/ligature parity with SQLite).
  * Uses streaming batched upserts with generation swap (no triggers, no sequences, no TRUNCATE lock).
  */
 export class PostgresqlCatalogueStore implements CatalogueStore {
@@ -369,11 +375,12 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
 
     const conditions = buildPgFilterConditions(query);
     const tsQuery = buildPgTsQuery(query.queries);
-    if (tsQuery && (await compileNonEmptyPgTsQuery(tsQuery))) {
+    if (tsQuery) {
       // Keep the composite GIN predicate (`CatalogueItem_fts_idx`) as the index pre-filter,
       // then push per-field filters down in SQL so non-matching fields cannot starve `fetchLimit`.
+      // `simple` has zero stopwords, so any non-empty alphanumeric token list produces a valid tsquery.
       conditions.push(
-        Prisma.sql`to_tsvector('german', coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')) @@ to_tsquery('german', ${tsQuery})`
+        Prisma.sql`to_tsvector('simple', "pingufunk_fold_search"(coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", ''))) @@ to_tsquery('simple', ${tsQuery})`
       );
       for (const clause of query.queries) {
         const raw = clause.query.trim();
@@ -383,11 +390,11 @@ export class PostgresqlCatalogueStore implements CatalogueStore {
           .filter((col): col is Prisma.Sql => Boolean(col));
         if (indexedCols.length === 0 || indexedCols.length >= 3) continue;
         if (indexedCols.length !== clause.fields.length) continue;
-        const clauseTsQuery = tokensToPgTsQuery(extractSearchTokens(raw));
-        if (!clauseTsQuery || !(await compileNonEmptyPgTsQuery(clauseTsQuery))) continue;
+        const clauseTsQuery = tokensToPgTsQuery(extractFoldedSearchTokens(raw));
+        if (!clauseTsQuery) continue;
         const perFieldPredicates = indexedCols.map(
           (col) =>
-            Prisma.sql`to_tsvector('german', coalesce(${col}, '')) @@ to_tsquery('german', ${clauseTsQuery})`
+            Prisma.sql`to_tsvector('simple', "pingufunk_fold_search"(coalesce(${col}, ''))) @@ to_tsquery('simple', ${clauseTsQuery})`
         );
         conditions.push(Prisma.sql`(${Prisma.join(perFieldPredicates, " OR ")})`);
       }

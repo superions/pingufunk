@@ -364,5 +364,88 @@ if (backend === "sqlite") {
         rmSync(workDir, { recursive: true, force: true });
       }
     });
+
+    it("upgrades a populated pre-G-Search PostgreSQL CatalogueItem table cleanly to simple folded FTS (Gate G-Search)", async () => {
+      const baseUrl = process.env.PINGUFUNK_TEST_DATABASE_URL;
+      if (!baseUrl) {
+        throw new Error("PINGUFUNK_TEST_DATABASE_URL is required for PostgreSQL upgrade test");
+      }
+      const { Client } = await import("pg");
+      const { readdirSync } = await import("node:fs");
+      const schemaName = "auto_migrate_gsearch_upgrade";
+      const parsed = new URL(baseUrl);
+      parsed.searchParams.set("schema", schemaName);
+      const schemaUrl = parsed.toString();
+
+      const admin = new Client({ connectionString: baseUrl });
+      await admin.connect();
+      const workDir = mkdtempSync(path.join(tmpdir(), "pingufunk-gsearch-upgrade-"));
+      const prevUrl = process.env.DATABASE_URL;
+      try {
+        await admin.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
+        await admin.query(`CREATE SCHEMA "${schemaName}"`);
+
+        // Stage migrations 1..12 (everything before 20270102000000_catalogue_simple_folded_fts)
+        const preMigrationsDir = path.join(workDir, "pre-migrations");
+        mkdirSync(preMigrationsDir, { recursive: true });
+        for (const entry of readdirSync(path.resolve("prisma/migrations"))) {
+          if (/^\d{14}_/.test(entry) && entry < "20270102000000_catalogue_simple_folded_fts") {
+            cpSync(path.resolve("prisma/migrations", entry), path.join(preMigrationsDir, entry), {
+              recursive: true,
+            });
+          }
+        }
+        const pre = await autoMigratePostgresql(schemaUrl, { migrationsDir: preMigrationsDir });
+        expect(pre.applied.length).toBe(12);
+
+        // Populate CatalogueItem before applying migration #13 (German stopword, ß, diacritics/ligatures)
+        await admin.query(
+          `INSERT INTO "${schemaName}"."CatalogueItem" ("id", "channel", "topic", "title", "urlVideo")
+           VALUES
+             ('row-stopword', 'RTL', 'Unter uns', 'Wir waren hier', 'https://cdn.example/1.mp4'),
+             ('row-sharps', 'ARD', 'Lindenstraße', 'Große Straße', 'https://cdn.example/2.mp4'),
+             ('row-euro', 'ARTE.DE', 'Café Pulse', 'Le Garçon & Søren', 'https://cdn.example/3.mp4')`
+        );
+
+        // Apply migration #13 (and any subsequent migrations) on the populated table
+        const upgraded = await autoMigratePostgresql(schemaUrl);
+        expect(upgraded.applied).toContain("20270102000000_catalogue_simple_folded_fts");
+
+        process.env.DATABASE_URL = schemaUrl;
+        await expect(checkPostgresqlSchema()).resolves.toBeUndefined();
+
+        // Verify pg_dump/pg_restore safety: pingufunk_fold_search works even with empty search_path.
+        await admin.query("BEGIN");
+        try {
+          await admin.query("SET LOCAL search_path = ''");
+          const emptyPathFold = await admin.query<{ folded: string }>(
+            `SELECT "${schemaName}"."pingufunk_fold_search"($1) AS folded`,
+            ["Lindenstraße · Café · ARTE+7 · ゴジラ · 기생충 · أخبار"]
+          );
+          expect(emptyPathFold.rows[0]?.folded).toBe(
+            "Lindenstrasse · Cafe · ARTE 7 · ゴジラ · 기생충 · أخبار"
+          );
+        } finally {
+          await admin.query("COMMIT");
+        }
+
+        // Verify all 3 populated rows match via the upgraded simple folded FTS expression
+        await admin.query(`SET search_path TO "${schemaName}"`);
+        const matches = await admin.query<{ id: string }>(
+          `SELECT "id" FROM "CatalogueItem"
+           WHERE to_tsvector('simple', "pingufunk_fold_search"(coalesce("title", '') || ' ' || coalesce("topic", '') || ' ' || coalesce("channel", '')))
+                 @@ to_tsquery('simple', $1)
+           ORDER BY "id"`,
+          ["unter:* & uns:* | lindenstrasse:* | cafe:* & soren:*"]
+        );
+        expect(matches.rows.map((r) => r.id)).toEqual(["row-euro", "row-sharps", "row-stopword"]);
+      } finally {
+        if (prevUrl === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = prevUrl;
+        await Promise.allSettled([admin.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`)]);
+        await Promise.allSettled([admin.end()]);
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    });
   });
 }

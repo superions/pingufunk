@@ -164,6 +164,20 @@ it("migrates populated PostgreSQL rules without changing IDs or payloads", async
         ],
       ],
       [
+        [
+          'DROP INDEX "CatalogueItem_fts_idx"',
+          "CREATE INDEX \"CatalogueItem_fts_idx\" ON \"CatalogueItem\" USING GIN (to_tsvector('german', coalesce(\"title\", '') || ' ' || coalesce(\"topic\", '') || ' ' || coalesce(\"channel\", '')))",
+        ],
+        [
+          'DROP INDEX "CatalogueItem_fts_idx"',
+          "CREATE INDEX \"CatalogueItem_fts_idx\" ON \"CatalogueItem\" USING GIN (to_tsvector('simple', \"pingufunk_fold_search\"(coalesce(\"title\", '') || ' ' || coalesce(\"topic\", '') || ' ' || coalesce(\"channel\", ''))))",
+        ],
+      ],
+      [
+        'ALTER FUNCTION "pingufunk_fold_search"(text) PARALLEL UNSAFE',
+        'ALTER FUNCTION "pingufunk_fold_search"(text) PARALLEL SAFE',
+      ],
+      [
         'ALTER TABLE "TvdbEpisode" DROP CONSTRAINT "TvdbEpisode_seriesId_fkey"',
         'ALTER TABLE "TvdbEpisode" ADD CONSTRAINT "TvdbEpisode_seriesId_fkey" FOREIGN KEY ("seriesId") REFERENCES "TvdbSeries"(id) ON DELETE CASCADE ON UPDATE CASCADE',
       ],
