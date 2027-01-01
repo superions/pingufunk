@@ -297,13 +297,24 @@ export function GeneralSettingsCards({
           <CardDescription>Streaming und Proxy-Konfiguration</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <label className="flex items-center justify-between gap-4 text-sm">
-            ORF-Suche aktivieren
+          <label
+            htmlFor="provider-orf-enabled"
+            aria-label="ORF-Suche aktivieren"
+            className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+          >
+            <span>
+              <span className="block text-sm font-medium">ORF-Suche aktivieren</span>
+              <span className="block text-xs text-muted-foreground mt-1">
+                Bindet ORF-ON-Suchergebnisse zusätzlich zur MediathekView-Filmliste ein (bei
+                Geoblocking optional mit <code>PINGUFUNK_PROXY_ORF_URL_FILE</code>).
+              </span>
+            </span>
             <input
+              id="provider-orf-enabled"
               type="checkbox"
               checked={getFieldValue("provider.orf.enabled") === "true"}
               onChange={(e) => setFieldValue("provider.orf.enabled", String(e.target.checked))}
-              className="h-4 w-4 accent-primary"
+              className="h-4 w-4 shrink-0 accent-primary"
             />
           </label>
           <label

@@ -35,6 +35,10 @@ interface SyncStatusCardProps<TStatus> {
   inputHelp: string;
   saveLabel: string;
   syncLabel: string;
+  secondarySync?: {
+    label: string;
+    postBody: Record<string, unknown>;
+  };
 }
 
 export function SyncStatusCard<TStatus>({
@@ -55,6 +59,7 @@ export function SyncStatusCard<TStatus>({
   inputHelp,
   saveLabel,
   syncLabel,
+  secondarySync,
 }: SyncStatusCardProps<TStatus>) {
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const [status, setStatus] = useState<TStatus | null>(null);
@@ -73,13 +78,14 @@ export function SyncStatusCard<TStatus>({
     void loadStatus();
   }, [loadStatus]);
 
-  const triggerSync = async () => {
+  const triggerSync = async (overrideBody?: Record<string, unknown>) => {
     setSyncing(true);
     setSyncError(null);
+    const bodyToSend = overrideBody ?? postBody;
     try {
       const response = await apiFetch<unknown>(endpoint, {
         method: "POST",
-        ...(postBody ? { body: postBody } : {}),
+        ...(bodyToSend ? { body: bodyToSend } : {}),
       });
       const next = extractPostStatus ? extractPostStatus(response) : (response as TStatus);
       if (next) setStatus(next);
@@ -161,6 +167,17 @@ export function SyncStatusCard<TStatus>({
             <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
             {syncLabel}
           </Button>
+          {secondarySync && (
+            <Button
+              variant="outline"
+              onClick={() => void triggerSync(secondarySync.postBody)}
+              disabled={syncing}
+              aria-busy={syncing}
+            >
+              <RefreshCw className={`w-4 h-4 mr-2 ${syncing ? "animate-spin" : ""}`} />
+              {secondarySync.label}
+            </Button>
+          )}
         </div>
         {syncError && (
           <p role="alert" className="text-sm text-destructive">

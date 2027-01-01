@@ -35,6 +35,11 @@ export default function SetupPage() {
     useSettings();
   const form = useSettingsForm({ settings, updateSettings });
   const [currentStep, setCurrentStep] = useState(0);
+  const [maxVisitedStep, setMaxVisitedStep] = useState(0);
+  const goToStep = (next: number) => {
+    setCurrentStep(next);
+    setMaxVisitedStep((prev) => Math.max(prev, next));
+  };
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   const [isValidating, setIsValidating] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
@@ -62,6 +67,8 @@ export default function SetupPage() {
   }, []);
 
   const downloadPath = form.getFieldValue("download.path") || "/downloads";
+  const downloadPathValid = isDownloadPathInput(downloadPath);
+  const downloadPathDirty = form.hasUnsavedChanges(["download.path"]);
 
   const validatePath = () => {
     setPathValid(isDownloadPathInput(downloadPath));
@@ -87,7 +94,7 @@ export default function SetupPage() {
     setSaveError(null);
     const saved = await form.handleSave(["download.path"]);
     if (saved) {
-      setCurrentStep((prev) => prev + 1);
+      goToStep(currentStep + 1);
     } else {
       setSaveError(
         "Speichern fehlgeschlagen. Der Schritt bleibt offen; Eingaben prüfen und erneut versuchen."
@@ -154,34 +161,52 @@ export default function SetupPage() {
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-3xl mx-auto">
+      <h1 className="sr-only">Pingufunk Setup-Assistent</h1>
       {saveError && (
         <p role="alert" className="mb-4 text-sm text-destructive">
           {saveError}
         </p>
       )}
       <div className="mb-8">
-        <div className="flex items-center justify-between mb-4">
-          {STEPS.map((step, index) => (
-            <div key={step.id} className="flex items-center">
-              <div
-                className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium ${
-                  index <= currentStep
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
-                {index < currentStep ? <Check className="w-4 h-4" /> : index + 1}
-              </div>
-              {index < STEPS.length - 1 && (
-                <div
-                  className={`h-0.5 w-8 sm:w-16 mx-1 ${
-                    index < currentStep ? "bg-primary" : "bg-muted"
+        <nav aria-label="Setup-Schritte" className="flex items-center justify-between mb-4">
+          {STEPS.map((step, index) => {
+            // Never allow jumping past Step 1 with an invalid path, or past Step 2 with unsaved path edits.
+            const reachable =
+              index <= maxVisitedStep &&
+              (index <= 1 || downloadPathValid) &&
+              (index <= 2 || !downloadPathDirty);
+            const isCurrent = index === currentStep;
+            const isDone = index < currentStep;
+            return (
+              <div key={step.id} className="flex items-center">
+                <button
+                  type="button"
+                  disabled={!reachable}
+                  aria-current={isCurrent ? "step" : undefined}
+                  aria-label={`Schritt ${index + 1}: ${step.title}`}
+                  title={step.title}
+                  onClick={() => reachable && goToStep(index)}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    index <= currentStep
+                      ? "bg-primary text-primary-foreground"
+                      : reachable
+                        ? "bg-secondary text-secondary-foreground hover:bg-secondary/80"
+                        : "bg-muted text-muted-foreground cursor-not-allowed"
                   }`}
-                />
-              )}
-            </div>
-          ))}
-        </div>
+                >
+                  {isDone ? <Check className="w-4 h-4" /> : index + 1}
+                </button>
+                {index < STEPS.length - 1 && (
+                  <div
+                    className={`h-0.5 w-8 sm:w-16 mx-1 ${
+                      index < currentStep ? "bg-primary" : "bg-muted"
+                    }`}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </nav>
         <p className="text-center text-sm text-muted-foreground">
           Schritt {currentStep + 1} von {STEPS.length}: {STEPS[currentStep].title}
         </p>
@@ -199,7 +224,7 @@ export default function SetupPage() {
                 Pingufunk indiziert Inhalte aus deutschen Mediatheken und macht sie für Sonarr und
                 Radarr verfügbar. Dieser Assistent hilft dir bei der Einrichtung.
               </p>
-              <Button onClick={() => setCurrentStep(1)} size="lg">
+              <Button onClick={() => goToStep(1)} size="lg">
                 Los geht&apos;s
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Button>
@@ -228,6 +253,7 @@ export default function SetupPage() {
                   onChange={(e) => {
                     form.setFieldValue("download.path", e.target.value);
                     setPathValid(null);
+                    setMaxVisitedStep((prev) => Math.min(prev, 2));
                   }}
                   placeholder="/downloads"
                 />
@@ -245,7 +271,7 @@ export default function SetupPage() {
               )}
 
               <div className="flex justify-between">
-                <Button variant="outline" onClick={() => setCurrentStep(0)}>
+                <Button variant="outline" onClick={() => goToStep(0)}>
                   <ArrowLeft className="w-4 h-4 mr-2" />
                   Zurück
                 </Button>
@@ -253,10 +279,7 @@ export default function SetupPage() {
                   <Button variant="outline" onClick={validatePath} disabled={isValidating}>
                     Eingabe prüfen
                   </Button>
-                  <Button
-                    onClick={() => setCurrentStep(2)}
-                    disabled={!isDownloadPathInput(downloadPath)}
-                  >
+                  <Button onClick={() => goToStep(2)} disabled={!isDownloadPathInput(downloadPath)}>
                     Weiter
                     <ArrowRight className="w-4 h-4 ml-2" />
                   </Button>
@@ -273,7 +296,7 @@ export default function SetupPage() {
               tmdbResult={tmdbResult}
               isValidating={isValidating}
               isSaving={form.isSaving}
-              onBack={() => setCurrentStep(1)}
+              onBack={() => goToStep(1)}
               onTestApis={() => void runAllTests()}
               onSaveAndContinue={() => void saveAndContinue()}
             />
@@ -286,8 +309,8 @@ export default function SetupPage() {
               tmdbResult={tmdbResult}
               isValidating={isValidating}
               onRunTests={() => void runAllTests()}
-              onBack={() => setCurrentStep(2)}
-              onNext={() => setCurrentStep(4)}
+              onBack={() => goToStep(2)}
+              onNext={() => goToStep(4)}
             />
           )}
 
@@ -320,11 +343,11 @@ export default function SetupPage() {
               />
 
               <div className="flex justify-between">
-                <Button variant="outline" onClick={() => setCurrentStep(3)}>
+                <Button variant="outline" onClick={() => goToStep(3)}>
                   <ArrowLeft className="w-4 h-4 mr-2" />
                   Zurück
                 </Button>
-                <Button onClick={() => setCurrentStep(5)}>
+                <Button onClick={() => goToStep(5)}>
                   Weiter
                   <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>

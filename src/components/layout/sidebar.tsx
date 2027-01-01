@@ -14,8 +14,17 @@ import {
   Wand2,
   FileSearch,
   LogOut,
+  Monitor,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
+import {
+  applyThemePreference,
+  persistThemePreference,
+  readStoredTheme,
+  type ThemePreference,
+} from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 interface NavItem {
@@ -47,6 +56,16 @@ const navGroups: { items: NavItem[] }[] = [
   },
 ];
 
+const THEME_OPTIONS: Array<{
+  value: ThemePreference;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { value: "light", label: "Hell", icon: Sun },
+  { value: "dark", label: "Dunkel", icon: Moon },
+  { value: "system", label: "System", icon: Monitor },
+];
+
 interface SidebarProps {
   className?: string;
 }
@@ -55,7 +74,28 @@ export function Sidebar({ className }: SidebarProps) {
   const pathname = usePathname();
   const [canLogout, setCanLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  // Null until post-mount hydration so Effect 2 never briefly applies "system" over a stored "dark"/"light" preference.
+  const [theme, setTheme] = useState<ThemePreference | null>(null);
   const checkedSession = useRef(false);
+
+  useEffect(() => {
+    const initial = readStoredTheme();
+    setTheme(initial);
+    applyThemePreference(initial);
+  }, []);
+
+  useEffect(() => {
+    if (theme === null) return;
+    applyThemePreference(theme);
+    if (theme !== "system" || typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handleChange = () => applyThemePreference("system");
+    if (typeof media.addEventListener === "function") {
+      media.addEventListener("change", handleChange);
+      return () => media.removeEventListener("change", handleChange);
+    }
+    return undefined;
+  }, [theme]);
 
   useEffect(() => {
     if (pathname === "/login") {
@@ -90,6 +130,13 @@ export function Sidebar({ className }: SidebarProps) {
     return null;
   }
 
+  const activeTheme: ThemePreference = theme ?? "system";
+
+  const handleSelectTheme = (next: ThemePreference) => {
+    setTheme(next);
+    persistThemePreference(next);
+  };
+
   const handleLogout = async () => {
     if (loggingOut) return;
     setLoggingOut(true);
@@ -102,19 +149,22 @@ export function Sidebar({ className }: SidebarProps) {
     }
   };
 
+  const labelRevealClass =
+    "whitespace-nowrap opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 lg:opacity-100 transition-opacity";
+
   return (
     <aside
       className={cn(
         "group flex flex-col bg-card border-r border-border h-full shrink-0",
-        // Compact desktop width: icons only, expand on hover; wide desktop: full sidebar
-        "w-16 hover:w-60 transition-all duration-300 overflow-hidden lg:w-60",
+        // Compact desktop width: icons only, expand on hover or keyboard focus-within; wide desktop: full sidebar
+        "w-16 hover:w-60 focus-within:w-60 transition-all duration-300 overflow-hidden lg:w-60",
         className
       )}
     >
       {/* Logo */}
       <div className="p-4 border-b border-border">
-        <Link href="/" className="flex items-center gap-3">
-          <Brand wordmarkClassName="opacity-0 group-hover:opacity-100 lg:opacity-100 transition-opacity" />
+        <Link href="/" className="flex items-center gap-3" title="Pingufunk Dashboard">
+          <Brand wordmarkClassName={labelRevealClass} />
         </Link>
       </div>
 
@@ -129,6 +179,7 @@ export function Sidebar({ className }: SidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  title={item.label}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
                     "flex items-center gap-3 px-3 py-2 rounded-lg transition-colors",
@@ -137,9 +188,7 @@ export function Sidebar({ className }: SidebarProps) {
                   )}
                 >
                   <item.icon className="w-5 h-5 flex-shrink-0" />
-                  <span className="whitespace-nowrap opacity-0 group-hover:opacity-100 lg:opacity-100 transition-opacity">
-                    {item.label}
-                  </span>
+                  <span className={labelRevealClass}>{item.label}</span>
                 </Link>
               );
             })}
@@ -147,10 +196,43 @@ export function Sidebar({ className }: SidebarProps) {
         ))}
       </nav>
 
-      {canLogout && (
-        <div className="p-2 border-t border-border">
+      {/* Footer: Theme switcher + optional Logout */}
+      <div className="p-2 border-t border-border space-y-1">
+        <fieldset className="border-0 p-0 m-0 min-w-0">
+          <legend className="sr-only">Darstellung wählen</legend>
+          <div className="flex flex-col lg:flex-row group-hover:flex-row group-focus-within:flex-row items-stretch gap-1 rounded-lg bg-muted/50 p-1">
+            {THEME_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const active = activeTheme === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  title={`Design: ${opt.label}`}
+                  aria-label={`Design: ${opt.label}`}
+                  aria-pressed={active}
+                  onClick={() => handleSelectTheme(opt.value)}
+                  className={cn(
+                    "flex flex-auto items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] whitespace-nowrap transition-colors",
+                    active
+                      ? "bg-background text-foreground font-medium shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden lg:inline group-hover:inline group-focus-within:inline">
+                    {opt.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        {canLogout && (
           <button
             type="button"
+            title="Abmelden"
             onClick={() => void handleLogout()}
             disabled={loggingOut}
             className={cn(
@@ -159,12 +241,10 @@ export function Sidebar({ className }: SidebarProps) {
             )}
           >
             <LogOut className="w-5 h-5 flex-shrink-0" />
-            <span className="whitespace-nowrap opacity-0 group-hover:opacity-100 lg:opacity-100 transition-opacity">
-              Abmelden
-            </span>
+            <span className={labelRevealClass}>Abmelden</span>
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </aside>
   );
 }

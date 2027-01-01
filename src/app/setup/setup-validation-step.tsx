@@ -77,7 +77,9 @@ export function SetupApiKeysStep({
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">TheTVDB</CardTitle>
+          <CardTitle as="h3" className="text-base">
+            TheTVDB
+          </CardTitle>
           <CardDescription>
             Für TV-Serien-Metadaten. Project API Keys funktionieren ohne PIN; Subscriber-Keys können
             weiterhin eine PIN verwenden.{" "}
@@ -110,7 +112,9 @@ export function SetupApiKeysStep({
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">TMDB</CardTitle>
+          <CardTitle as="h3" className="text-base">
+            TMDB
+          </CardTitle>
           <CardDescription>
             Für Film-Metadaten (optional).{" "}
             <a

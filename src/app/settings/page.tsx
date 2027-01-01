@@ -1,7 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSettings } from "@/contexts/settings-context";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
@@ -16,7 +17,17 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Settings, Key, Sliders, Database, Info, Loader2, Save, Trash2 } from "lucide-react";
+import {
+  Settings,
+  Key,
+  Sliders,
+  Database,
+  Info,
+  Loader2,
+  RotateCcw,
+  Save,
+  Trash2,
+} from "lucide-react";
 import { useSettingsForm } from "@/hooks/use-settings-form";
 import { YoutubeSettings } from "./youtube-settings";
 import { GeneralSettingsCards } from "./general-settings-cards";
@@ -25,6 +36,7 @@ import { SystemInfoCard } from "./system-info-card";
 import { SettingsSaveBanner } from "./settings-save-banner";
 import { OrphanFilesCard } from "./orphan-files-card";
 import { EnrichmentCacheCard } from "./enrichment-cache-card";
+import { ProvidersStatusCard } from "./providers-status-card";
 import {
   CatalogueSyncCard,
   ToleranceSettingsCard,
@@ -48,18 +60,33 @@ export default function SettingsPage() {
     uiAuthStatus,
     webhookStatus,
     updateSettings,
+    resetSetting,
     refreshSettings,
   } = useSettings();
-  const form = useSettingsForm({ settings, updateSettings });
+  const form = useSettingsForm({ settings, updateSettings, resetSetting });
   const {
+    dirtyKeys,
     getFieldValue,
     setFieldValue,
     handleSave,
+    handleResetKey,
+    canResetKey,
     isSaving,
     saveFeedback,
     dismissSaveFeedback,
     resetDraft,
   } = form;
+  const hasAnyUnsavedChanges = dirtyKeys.length > 0;
+
+  useEffect(() => {
+    if (!hasAnyUnsavedChanges) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [hasAnyUnsavedChanges]);
   const refreshing = useRef(false);
   const handleRefresh = async () => {
     if (refreshing.current || isSaving) return;
@@ -163,24 +190,59 @@ export default function SettingsPage() {
       </div>
 
       {invalidKeys.length > 0 && (
-        <p role="alert" className="text-sm text-destructive">
-          Ungültiger gespeicherter Stand: {invalidKeys.join(", ")}. Die Daten bleiben erhalten.
-          Betroffene Werte ausdrücklich korrigieren; Matching verwendet keine stillen Ersatzregeln.
-        </p>
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 space-y-2 text-sm text-destructive"
+        >
+          <p>
+            Ungültiger gespeicherter Stand: {invalidKeys.join(", ")}. Die Daten bleiben erhalten.
+            Betroffene Werte ausdrücklich korrigieren oder auf Produktdefault zurücksetzen; Matching
+            verwendet keine stillen Ersatzregeln.
+          </p>
+          {canResetKey && (
+            <div className="flex flex-wrap gap-2">
+              {invalidKeys.map((key) => (
+                <Button
+                  key={key}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={isSaving}
+                  onClick={() => void handleResetKey(key)}
+                >
+                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                  {key} zurücksetzen
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
       )}
       {error && !saveFeedback?.error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      <Button
-        variant="outline"
-        onClick={() => void handleRefresh()}
-        aria-disabled={isSaving || isLoading}
-        aria-busy={isLoading}
-      >
-        Gespeicherten Stand neu laden
-      </Button>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          variant="outline"
+          onClick={() => void handleRefresh()}
+          aria-disabled={isSaving || isLoading}
+          aria-busy={isLoading}
+        >
+          Gespeicherten Stand neu laden
+        </Button>
+        {hasAnyUnsavedChanges && (
+          <Badge
+            variant="outline"
+            className="border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+          >
+            {dirtyKeys.length === 1
+              ? "1 ungespeicherte Änderung"
+              : `${dirtyKeys.length} ungespeicherte Änderungen`}
+          </Badge>
+        )}
+      </div>
       <SettingsSaveBanner feedback={saveFeedback} onDismiss={dismissSaveFeedback} />
 
       {/* Tabs */}
@@ -375,7 +437,7 @@ export default function SettingsPage() {
                       Standard: 86400 (24 Stunden). Diese Daten ändern sich selten.
                     </p>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <Button
                       onClick={() => void handleSave(["cache.ttl.metadata"])}
                       aria-disabled={isSaving}
@@ -388,6 +450,17 @@ export default function SettingsPage() {
                       )}
                       Speichern
                     </Button>
+                    {canResetKey && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => void handleResetKey("cache.ttl.metadata")}
+                        disabled={isSaving}
+                      >
+                        <RotateCcw className="w-4 h-4 mr-1.5" />
+                        Standard (86400 s)
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       onClick={() => setShowClearConfirm(true)}
@@ -420,6 +493,7 @@ export default function SettingsPage() {
                 onRefresh={() => void fetchSystemInfo()}
                 onSettingsRestored={handleRefresh}
               />
+              <ProvidersStatusCard />
               <OrphanFilesCard />
             </TabsContent>
           </Tabs>

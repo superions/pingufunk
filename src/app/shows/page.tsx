@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -13,9 +13,18 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { apiFetch } from "@/lib/api-client";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
-import { RefreshCw, Search, Tv, ExternalLink, Clock, ArrowUpDown } from "lucide-react";
+import {
+  RefreshCw,
+  Search,
+  Tv,
+  ExternalLink,
+  Clock,
+  ArrowUpDown,
+  Database,
+  FolderSync,
+} from "lucide-react";
 import Link from "next/link";
 import type { InventoryAvailabilityResponse } from "@/orchestration/availability";
 import { WantedMoviesTable } from "./wanted-movies-table";
@@ -38,18 +47,20 @@ interface Show {
 type AvailabilityFilter = "all" | "available" | "match_blocked" | "not_found" | "expiring";
 type MediaKindFilter = "all" | "series" | "movies";
 
+function parseExpiryTimestamp(raw: string | null): number {
+  if (!raw) return Number.MAX_SAFE_INTEGER;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER;
+}
+
 function sortByEarliestExpiry<T extends { earliestAvailableUntil: string | null; title: string }>(
   items: T[],
   enabled: boolean
 ): T[] {
   if (!enabled) return items;
   return [...items].sort((a, b) => {
-    const ta = a.earliestAvailableUntil
-      ? Date.parse(a.earliestAvailableUntil)
-      : Number.MAX_SAFE_INTEGER;
-    const tb = b.earliestAvailableUntil
-      ? Date.parse(b.earliestAvailableUntil)
-      : Number.MAX_SAFE_INTEGER;
+    const ta = parseExpiryTimestamp(a.earliestAvailableUntil);
+    const tb = parseExpiryTimestamp(b.earliestAvailableUntil);
     return ta !== tb ? ta - tb : a.title.localeCompare(b.title, "de");
   });
 }
@@ -69,11 +80,23 @@ export default function ShowsPage() {
   const [querySynced, setQuerySynced] = useState(false);
   const [kindFilter, setKindFilter] = useState<MediaKindFilter>("all");
   const [sortByExpiry, setSortByExpiry] = useState(false);
+  const [wantedQuery, setWantedQuery] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("");
+  const [syncingTarget, setSyncingTarget] = useState<"arr" | "catalogue" | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<{ error: boolean; message: string } | null>(
+    null
+  );
 
   const showsAbortRef = useRef<AbortController | null>(null);
   const showsGenerationRef = useRef(0);
   const inventoryAbortRef = useRef<AbortController | null>(null);
   const inventoryGenerationRef = useRef(0);
+  const mountedRef = useRef(true);
+  const activeFiltersRef = useRef({ availability: availabilityFilter, kind: kindFilter });
+
+  useEffect(() => {
+    activeFiltersRef.current = { availability: availabilityFilter, kind: kindFilter };
+  }, [availabilityFilter, kindFilter]);
 
   useEffect(() => {
     const expiring = new URLSearchParams(window.location.search).get("expiring");
@@ -152,8 +175,10 @@ export default function ShowsPage() {
   );
 
   useEffect(() => {
+    mountedRef.current = true;
     void fetchShows();
     return () => {
+      mountedRef.current = false;
       showsAbortRef.current?.abort();
       inventoryAbortRef.current?.abort();
     };
@@ -179,31 +204,153 @@ export default function ShowsPage() {
     }
   }, [searchQuery, shows]);
 
+  const availableSources = useMemo(() => {
+    if (!inventory) return [];
+    const labels = new Set<string>();
+    for (const s of inventory.series) {
+      for (const badge of s.sources) labels.add(badge.source);
+    }
+    for (const m of inventory.movies) {
+      for (const badge of m.sources) labels.add(badge.source);
+    }
+    return [...labels].sort((a, b) => a.localeCompare(b, "de"));
+  }, [inventory]);
+
+  useEffect(() => {
+    if (sourceFilter && !availableSources.includes(sourceFilter)) {
+      setSourceFilter("");
+    }
+  }, [availableSources, sourceFilter]);
+
+  const visibleSeries = useMemo(() => {
+    if (!inventory) return [];
+    const q = wantedQuery.trim().toLowerCase();
+    const filtered = inventory.series.filter((item) => {
+      if (q && !item.title.toLowerCase().includes(q) && !String(item.tvdbId).includes(q)) {
+        return false;
+      }
+      if (sourceFilter && !item.sources.some((s) => s.source === sourceFilter)) {
+        return false;
+      }
+      return true;
+    });
+    return sortByEarliestExpiry(filtered, sortByExpiry || availabilityFilter === "expiring");
+  }, [inventory, wantedQuery, sourceFilter, sortByExpiry, availabilityFilter]);
+
+  const visibleMovies = useMemo(() => {
+    if (!inventory) return [];
+    const q = wantedQuery.trim().toLowerCase();
+    const filtered = inventory.movies.filter((item) => {
+      if (q && !item.title.toLowerCase().includes(q) && !String(item.tmdbId).includes(q)) {
+        return false;
+      }
+      if (sourceFilter && !item.sources.some((s) => s.source === sourceFilter)) {
+        return false;
+      }
+      return true;
+    });
+    return sortByEarliestExpiry(filtered, sortByExpiry || availabilityFilter === "expiring");
+  }, [inventory, wantedQuery, sourceFilter, sortByExpiry, availabilityFilter]);
+
   const handleRefreshAll = () => {
     void fetchInventory(availabilityFilter, kindFilter);
     void fetchShows();
   };
 
+  const triggerSync = async (target: "arr" | "catalogue") => {
+    if (syncingTarget) return;
+    setSyncingTarget(target);
+    setSyncFeedback(null);
+    try {
+      if (target === "arr") {
+        await apiFetch("/api/inventory/sync", { method: "POST" });
+        setSyncFeedback({ error: false, message: "Arr-Bestand wurde erfolgreich synchronisiert." });
+      } else {
+        await apiFetch("/api/catalogue/sync", { method: "POST", body: { mode: "auto" } });
+        setSyncFeedback({
+          error: false,
+          message: "Mediathek-Katalog wurde erfolgreich aktualisiert.",
+        });
+      }
+      if (!mountedRef.current) return;
+      const latest = activeFiltersRef.current;
+      await fetchInventory(latest.availability, latest.kind);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const detail =
+        err instanceof ApiClientError && err.message.trim().length > 0 ? `: ${err.message}` : "";
+      setSyncFeedback({
+        error: true,
+        message:
+          target === "arr"
+            ? `Arr-Sync fehlgeschlagen${detail}`
+            : `Katalog-Sync fehlgeschlagen${detail}`,
+      });
+    } finally {
+      if (mountedRef.current) {
+        setSyncingTarget(null);
+      }
+    }
+  };
+
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">Bestand (Sonarr &amp; Radarr)</h1>
           <p className="text-muted-foreground text-sm">
             Abgeleitete Quellen-Verfügbarkeit, Ablauf-Radar und gespeicherte TVDB-Serien
           </p>
         </div>
-        <Button
-          variant="outline"
-          onClick={handleRefreshAll}
-          disabled={isLoadingShows || isLoadingInventory}
-        >
-          <RefreshCw
-            className={`w-4 h-4 mr-2 ${isLoadingShows || isLoadingInventory ? "animate-spin" : ""}`}
-          />
-          Aktualisieren
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void triggerSync("arr")}
+            disabled={syncingTarget !== null}
+          >
+            <FolderSync
+              className={`w-4 h-4 mr-1.5 ${syncingTarget === "arr" ? "animate-spin" : ""}`}
+            />
+            Arr-Sync
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void triggerSync("catalogue")}
+            disabled={syncingTarget !== null}
+          >
+            <Database
+              className={`w-4 h-4 mr-1.5 ${syncingTarget === "catalogue" ? "animate-spin" : ""}`}
+            />
+            Katalog-Sync
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleRefreshAll}
+            disabled={isLoadingShows || isLoadingInventory}
+          >
+            <RefreshCw
+              className={`w-4 h-4 mr-1.5 ${isLoadingShows || isLoadingInventory ? "animate-spin" : ""}`}
+            />
+            Aktualisieren
+          </Button>
+        </div>
       </div>
+
+      {syncFeedback &&
+        (syncFeedback.error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {syncFeedback.message}
+          </p>
+        ) : (
+          <output className="block text-sm text-emerald-600 dark:text-emerald-400">
+            {syncFeedback.message}
+          </output>
+        ))}
 
       <Tabs defaultValue="wanted" className="space-y-4">
         <TabsList>
@@ -218,67 +365,115 @@ export default function ShowsPage() {
 
         <TabsContent value="wanted" className="space-y-4">
           <Card>
-            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
-              <fieldset className="border-0 p-0 m-0 min-w-0">
-                <legend className="sr-only">Verfügbarkeit filtern</legend>
-                <div className="flex flex-wrap items-center gap-2">
-                  {(
-                    [
-                      ["all", "Alle"],
-                      ["available", "Verfügbar"],
-                      ["expiring", "Bald ablaufend (≤ 7 Tage)"],
-                      ["match_blocked", "Match blockiert"],
-                      ["not_found", "Nicht gefunden"],
-                    ] as const
-                  ).map(([value, label]) => (
-                    <Button
-                      key={value}
-                      size="sm"
-                      variant={availabilityFilter === value ? "default" : "outline"}
-                      aria-pressed={availabilityFilter === value}
-                      onClick={() => setAvailabilityFilter(value)}
-                    >
-                      {value === "expiring" && <Clock className="w-3.5 h-3.5 mr-1" />}
-                      {label}
-                      {value === "expiring" && inventory && inventory.summary.expiringSoonCount > 0
-                        ? ` (${inventory.summary.expiringSoonCount})`
-                        : ""}
-                    </Button>
-                  ))}
-                </div>
-              </fieldset>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant={sortByExpiry ? "secondary" : "outline"}
-                  aria-pressed={sortByExpiry}
-                  onClick={() => setSortByExpiry((prev) => !prev)}
-                >
-                  <ArrowUpDown className="w-3.5 h-3.5 mr-1" />
-                  Nach Ablaufdatum
-                </Button>
+            <CardContent className="p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <fieldset className="border-0 p-0 m-0 min-w-0">
-                  <legend className="sr-only">Medientyp filtern</legend>
+                  <legend className="sr-only">Verfügbarkeit filtern</legend>
                   <div className="flex flex-wrap items-center gap-2">
                     {(
                       [
-                        ["all", "Serien & Filme"],
-                        ["series", "Nur Serien"],
-                        ["movies", "Nur Filme"],
+                        ["all", "Alle"],
+                        ["available", "Verfügbar"],
+                        ["expiring", "Bald ablaufend (≤ 7 Tage)"],
+                        ["match_blocked", "Match blockiert"],
+                        ["not_found", "Nicht gefunden"],
                       ] as const
                     ).map(([value, label]) => (
                       <Button
                         key={value}
                         size="sm"
-                        variant={kindFilter === value ? "secondary" : "outline"}
-                        aria-pressed={kindFilter === value}
-                        onClick={() => setKindFilter(value)}
+                        variant={availabilityFilter === value ? "default" : "outline"}
+                        aria-pressed={availabilityFilter === value}
+                        onClick={() => setAvailabilityFilter(value)}
                       >
+                        {value === "expiring" && <Clock className="w-3.5 h-3.5 mr-1" />}
                         {label}
+                        {value === "expiring" &&
+                        inventory &&
+                        inventory.summary.expiringSoonCount > 0
+                          ? ` (${inventory.summary.expiringSoonCount})`
+                          : ""}
                       </Button>
                     ))}
                   </div>
                 </fieldset>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant={sortByExpiry ? "secondary" : "outline"}
+                    aria-pressed={sortByExpiry}
+                    onClick={() => setSortByExpiry((prev) => !prev)}
+                  >
+                    <ArrowUpDown className="w-3.5 h-3.5 mr-1" />
+                    Nach Ablaufdatum
+                  </Button>
+                  <fieldset className="border-0 p-0 m-0 min-w-0">
+                    <legend className="sr-only">Medientyp filtern</legend>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(
+                        [
+                          ["all", "Serien & Filme"],
+                          ["series", "Nur Serien"],
+                          ["movies", "Nur Filme"],
+                        ] as const
+                      ).map(([value, label]) => (
+                        <Button
+                          key={value}
+                          size="sm"
+                          variant={kindFilter === value ? "secondary" : "outline"}
+                          aria-pressed={kindFilter === value}
+                          onClick={() => setKindFilter(value)}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </fieldset>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-56">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    aria-label="Gesuchten Bestand nach Titel oder ID filtern"
+                    placeholder="Titel, TVDB- oder TMDB-ID filtern..."
+                    value={wantedQuery}
+                    onChange={(e) => setWantedQuery(e.target.value)}
+                    className="pl-9 h-9"
+                  />
+                </div>
+                {availableSources.length > 0 && (
+                  <fieldset className="border-0 p-0 m-0 min-w-0">
+                    <legend className="sr-only">Quelle filtern</legend>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-muted-foreground">Quelle:</span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={sourceFilter === "" ? "default" : "outline"}
+                        className="h-7 px-2.5 text-xs"
+                        aria-pressed={sourceFilter === ""}
+                        onClick={() => setSourceFilter("")}
+                      >
+                        Alle
+                      </Button>
+                      {availableSources.map((src) => (
+                        <Button
+                          key={src}
+                          type="button"
+                          size="sm"
+                          variant={sourceFilter === src ? "default" : "outline"}
+                          className="h-7 px-2.5 text-xs"
+                          aria-pressed={sourceFilter === src}
+                          onClick={() => setSourceFilter(src)}
+                        >
+                          {src.toUpperCase()}
+                        </Button>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -305,36 +500,28 @@ export default function ShowsPage() {
                 Lade Bestands-Verfügbarkeit...
               </CardContent>
             </Card>
-          ) : !inventory || (inventory.series.length === 0 && inventory.movies.length === 0) ? (
+          ) : !inventory || (visibleSeries.length === 0 && visibleMovies.length === 0) ? (
             <Card>
               <CardContent className="p-8 text-center text-muted-foreground">
-                Keine passenden überwachten fehlenden Titel gefunden. Konfiguriere Sonarr/Radarr in
-                den{" "}
-                <Link href="/settings" className="underline">
-                  Einstellungen
-                </Link>{" "}
-                oder ändere den Filter.
+                {wantedQuery || sourceFilter ? (
+                  "Keine Titel für den aktiven Text- oder Quellenfilter gefunden."
+                ) : (
+                  <>
+                    Keine passenden überwachten fehlenden Titel gefunden. Konfiguriere Sonarr/Radarr
+                    in den{" "}
+                    <Link href="/settings" className="underline">
+                      Einstellungen
+                    </Link>{" "}
+                    oder ändere den Filter.
+                  </>
+                )}
               </CardContent>
             </Card>
           ) : (
             <div className="space-y-4">
-              {inventory.series.length > 0 && (
-                <WantedSeriesTable
-                  series={sortByEarliestExpiry(
-                    inventory.series,
-                    sortByExpiry || availabilityFilter === "expiring"
-                  )}
-                />
-              )}
+              {visibleSeries.length > 0 && <WantedSeriesTable series={visibleSeries} />}
 
-              {inventory.movies.length > 0 && (
-                <WantedMoviesTable
-                  movies={sortByEarliestExpiry(
-                    inventory.movies,
-                    sortByExpiry || availabilityFilter === "expiring"
-                  )}
-                />
-              )}
+              {visibleMovies.length > 0 && <WantedMoviesTable movies={visibleMovies} />}
             </div>
           )}
         </TabsContent>

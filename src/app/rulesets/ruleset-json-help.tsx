@@ -9,7 +9,7 @@ export interface DryRunResponse {
   totalEvaluated: number;
   matchedCount: number;
   rejectedCount: number;
-  candidates: RulesetDryRunCandidate[];
+  candidates: Array<RulesetDryRunCandidate & { resolvedEpisode?: string }>;
 }
 
 /** Collapsible quick-reference with valid JSON examples for Ruleset filters and title rules. */
@@ -92,6 +92,11 @@ export function RulesetDryRunPreview({ dryRun }: { dryRun: DryRunResponse }) {
                   </Badge>
                   <span className="font-medium truncate">{cand.title}</span>
                 </div>
+                {cand.resolvedEpisode && (
+                  <p className="text-emerald-700 dark:text-emerald-400 pl-5 font-medium">
+                    Snapshot-Zuordnung: {cand.resolvedEpisode}
+                  </p>
+                )}
                 {cand.rejectionReason && (
                   <p className="text-destructive pl-5">{cand.rejectionReason}</p>
                 )}

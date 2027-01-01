@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { RotateCcw, Trash2, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -36,6 +37,8 @@ export interface HistorySlot {
   fail_message: string;
 }
 
+type ClearHistoryScope = "completed" | "failed" | "all";
+
 export function HistorySection({
   history,
   completedCount,
@@ -50,6 +53,8 @@ export function HistorySection({
   onDeleteItem,
   onRetryFailed,
   onClearCompleted,
+  onClearFailed,
+  onClearAll,
 }: {
   history: HistorySlot[];
   completedCount: number;
@@ -64,11 +69,39 @@ export function HistorySection({
   onDeleteItem: (id: string, delFiles: boolean) => void;
   onRetryFailed: () => void;
   onClearCompleted: (delFiles: boolean) => void;
+  onClearFailed?: (delFiles: boolean) => void;
+  onClearAll?: (delFiles: boolean) => void;
 }) {
-  const [clearDialogOpen, setClearDialogOpen] = useState(false);
+  const [clearScope, setClearScope] = useState<ClearHistoryScope | null>(null);
   const [deleteFilesOnClear, setDeleteFilesOnClear] = useState(false);
   const [pendingDeleteItem, setPendingDeleteItem] = useState<HistorySlot | null>(null);
   const [deleteFilesOnItem, setDeleteFilesOnItem] = useState(false);
+
+  const totalCount = completedCount + failedCount;
+
+  const openClearDialog = (scope: ClearHistoryScope) => {
+    setDeleteFilesOnClear(false);
+    setClearScope(scope);
+  };
+
+  const clearDialogCopy =
+    clearScope === "failed"
+      ? {
+          title: "Fehlgeschlagene Downloads leeren?",
+          description: `Es werden alle fehlgeschlagenen Einträge (${failedCount}) aus der Download-History entfernt. Abgeschlossene Einträge und aktive Queue-Aufträge bleiben unberührt.`,
+          confirmLabel: "Fehlgeschlagene leeren",
+        }
+      : clearScope === "all"
+        ? {
+            title: "Gesamte Download-History leeren?",
+            description: `Es werden alle ${totalCount} Einträge (${completedCount} abgeschlossen, ${failedCount} fehlgeschlagen) aus der Download-History entfernt. Aktive Queue-Aufträge bleiben unberührt.`,
+            confirmLabel: "Alle leeren",
+          }
+        : {
+            title: "Abgeschlossene Downloads leeren?",
+            description: `Es werden alle abgeschlossenen Einträge (${completedCount}) aus der Download-History entfernt. Fehlgeschlagene Einträge und aktive Queue-Aufträge bleiben unberührt.`,
+            confirmLabel: "Abgeschlossene leeren",
+          };
 
   return (
     <>
@@ -94,14 +127,36 @@ export function HistorySection({
             variant="outline"
             size="sm"
             disabled={!writesEnabled || busyGlobal || completedCount === 0}
-            onClick={() => {
-              setDeleteFilesOnClear(false);
-              setClearDialogOpen(true);
-            }}
+            onClick={() => openClearDialog("completed")}
           >
             <Trash2 className="w-4 h-4 mr-1.5" />
             Abgeschlossene leeren
           </Button>
+          {onClearFailed && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!writesEnabled || busyGlobal || failedCount === 0}
+              onClick={() => openClearDialog("failed")}
+            >
+              <Trash2 className="w-4 h-4 mr-1.5" />
+              Fehlgeschlagene leeren
+            </Button>
+          )}
+          {onClearAll && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-destructive"
+              disabled={!writesEnabled || busyGlobal || totalCount === 0}
+              onClick={() => openClearDialog("all")}
+            >
+              <Trash2 className="w-4 h-4 mr-1.5" />
+              Alle leeren
+            </Button>
+          )}
         </div>
       </div>
 
@@ -115,6 +170,7 @@ export function HistorySection({
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
+                <TableHead>Kategorie</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Abgeschlossen</TableHead>
                 <TableHead>Größe</TableHead>
@@ -124,17 +180,32 @@ export function HistorySection({
             <TableBody>
               {history.map((item) => (
                 <TableRow key={item.nzo_id}>
-                  <TableCell className="font-medium max-w-xs">
-                    <span className="truncate block">{item.name}</span>
+                  <TableCell className="font-medium max-w-sm">
+                    <span className="truncate block" title={item.name}>
+                      {item.name}
+                    </span>
+                    {item.storage && (
+                      <span
+                        className="block truncate font-mono text-[11px] text-muted-foreground"
+                        title={item.storage}
+                      >
+                        {item.storage}
+                      </span>
+                    )}
                     {item.fail_message && (
-                      <span className="text-xs text-destructive">
+                      <span className="text-xs text-destructive block">
                         Fehler gemeldet – geschlossene Diagnose lesen.
                       </span>
                     )}
                     <JobDiagnosis id={item.nzo_id} />
                   </TableCell>
-                  <TableCell>{getStatusBadge(item.status)}</TableCell>
                   <TableCell>
+                    <Badge variant="outline" className="text-xs font-normal">
+                      {item.category || "default"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>{getStatusBadge(item.status)}</TableCell>
+                  <TableCell className="whitespace-nowrap">
                     {new Date(item.completed * 1000).toLocaleDateString("de-DE", {
                       day: "2-digit",
                       month: "2-digit",
@@ -143,7 +214,7 @@ export function HistorySection({
                       minute: "2-digit",
                     })}
                   </TableCell>
-                  <TableCell>{formatSize(item.bytes)}</TableCell>
+                  <TableCell className="whitespace-nowrap">{formatSize(item.bytes)}</TableCell>
                   <TableCell>
                     <div className="flex gap-1">
                       {item.status.toLowerCase() === "failed" && (
@@ -153,7 +224,7 @@ export function HistorySection({
                           aria-label={`Download ${item.name} erneut versuchen`}
                           onClick={() => onRetryItem(item.nzo_id)}
                           title="Erneut versuchen"
-                          disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
+                          disabled={!writesEnabled || busyGlobal || pendingIds.has(item.nzo_id)}
                         >
                           <RotateCcw className="w-4 h-4" />
                         </Button>
@@ -167,7 +238,7 @@ export function HistorySection({
                           setPendingDeleteItem(item);
                         }}
                         title="Löschen"
-                        disabled={!writesEnabled || pendingIds.has(item.nzo_id)}
+                        disabled={!writesEnabled || busyGlobal || pendingIds.has(item.nzo_id)}
                       >
                         <X className="w-4 h-4" />
                       </Button>
@@ -181,19 +252,18 @@ export function HistorySection({
       )}
 
       <AlertDialog
-        open={clearDialogOpen}
+        open={clearScope !== null}
         onOpenChange={(open) => {
-          setClearDialogOpen(open);
-          if (!open) setDeleteFilesOnClear(false);
+          if (!open) {
+            setClearScope(null);
+            setDeleteFilesOnClear(false);
+          }
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Abgeschlossene Downloads leeren?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Es werden alle abgeschlossenen Einträge ({completedCount}) aus der Download-History
-              entfernt. Fehlgeschlagene Einträge und aktive Queue-Aufträge bleiben unberührt.
-            </AlertDialogDescription>
+            <AlertDialogTitle>{clearDialogCopy.title}</AlertDialogTitle>
+            <AlertDialogDescription>{clearDialogCopy.description}</AlertDialogDescription>
           </AlertDialogHeader>
           <div className="rounded-md border p-3 space-y-1.5">
             <label
@@ -219,13 +289,16 @@ export function HistorySection({
             <AlertDialogCancel>Abbrechen</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
+                const scope = clearScope;
                 const delFiles = deleteFilesOnClear;
-                setClearDialogOpen(false);
+                setClearScope(null);
                 setDeleteFilesOnClear(false);
-                onClearCompleted(delFiles);
+                if (scope === "failed") onClearFailed?.(delFiles);
+                else if (scope === "all") onClearAll?.(delFiles);
+                else onClearCompleted(delFiles);
               }}
             >
-              Abgeschlossene leeren
+              {clearDialogCopy.confirmLabel}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

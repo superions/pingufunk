@@ -27,7 +27,10 @@ function clearSubmittedFields(
 export function useSettingsForm({
   settings,
   updateSettings,
-}: Pick<ReturnType<typeof useSettings>, "settings" | "updateSettings">) {
+  resetSetting,
+}: Pick<ReturnType<typeof useSettings>, "settings" | "updateSettings"> & {
+  resetSetting?: ReturnType<typeof useSettings>["resetSetting"];
+}) {
   const [isSaving, setIsSaving] = useState(false);
   const saving = useRef(false);
   const [saveFeedback, setSaveFeedback] = useState<{ error: boolean; message: string } | null>(
@@ -44,8 +47,12 @@ export function useSettingsForm({
     setFormState((prev) => ({ ...prev, [key]: value }));
   };
 
+  const dirtyKeys = (Object.keys(formState) as WritableSettingKey[]).filter(
+    (key) => formState[key] !== undefined && formState[key] !== (settings?.[key] ?? "")
+  );
+
   const hasUnsavedChanges = (keys?: readonly WritableSettingKey[]): boolean => {
-    const targetKeys = keys ?? (Object.keys(formState) as WritableSettingKey[]);
+    const targetKeys = keys ?? dirtyKeys;
     return targetKeys.some(
       (key) => formState[key] !== undefined && formState[key] !== (settings?.[key] ?? "")
     );
@@ -71,9 +78,16 @@ export function useSettingsForm({
       app === "sonarr" ? "integration.sonarr.url" : "integration.radarr.url";
     const enabledKey: WritableSettingKey =
       app === "sonarr" ? "integration.sonarr.enabled" : "integration.radarr.enabled";
-    const sizeKey: WritableSettingKey =
-      app === "sonarr" ? "integration.sonarr.windowDays" : "integration.radarr.inventoryMaxMiB";
-    if (formError([enabledKey, urlKey, sizeKey]))
+    const keysToValidate: WritableSettingKey[] =
+      app === "sonarr"
+        ? [
+            enabledKey,
+            urlKey,
+            "integration.sonarr.windowDays",
+            "integration.sonarr.inventoryMaxMiB",
+          ]
+        : [enabledKey, urlKey, "integration.radarr.inventoryMaxMiB"];
+    if (formError(keysToValidate))
       return "Ungültige Eingabe: Grenzen und HTTP(S)-URL ohne Zugangsdaten, Query oder Fragment prüfen.";
     if (getFieldValue(enabledKey) === "true" && !getFieldValue(urlKey).trim())
       return "Zum Aktivieren eine Basis-URL eingeben.";
@@ -142,8 +156,40 @@ export function useSettingsForm({
     }
   };
 
+  const handleResetKey = async (key: WritableSettingKey): Promise<boolean> => {
+    if (!resetSetting || saving.current) return false;
+    saving.current = true;
+    setIsSaving(true);
+    setSaveFeedback(null);
+    try {
+      await resetSetting(key);
+      setFormState((previous) => {
+        if (!Object.hasOwn(previous, key)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+      setSaveFeedback({
+        error: false,
+        message: `Einstellung „${key}“ auf Produktdefault zurückgesetzt.`,
+      });
+      return true;
+    } catch (err) {
+      const rawMessage = err instanceof Error ? err.message.trim() : "";
+      setSaveFeedback({
+        error: true,
+        message: rawMessage || `Einstellung „${key}“ konnte nicht zurückgesetzt werden.`,
+      });
+      return false;
+    } finally {
+      saving.current = false;
+      setIsSaving(false);
+    }
+  };
+
   return {
     formState,
+    dirtyKeys,
     getFieldValue,
     setFieldValue,
     hasUnsavedChanges,
@@ -153,6 +199,8 @@ export function useSettingsForm({
     getLanguagePolicy,
     setLanguagePreference,
     handleSave,
+    handleResetKey,
+    canResetKey: Boolean(resetSetting),
     isSaving,
     saveFeedback,
     dismissSaveFeedback,

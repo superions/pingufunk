@@ -9,11 +9,13 @@ import {
   Clock,
   Search,
   SearchCheck,
+  Settings2,
   Tv,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { buildRulesetDraftHref } from "@/lib/ruleset-draft";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -144,6 +146,23 @@ export function WantedSeriesTable({ series }: WantedSeriesTableProps) {
                     </TableCell>
                     <TableCell className="text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        {(() => {
+                          const rulesetHref = buildRulesetDraftHref({
+                            tvdbId: item.tvdbId,
+                            topic: item.title,
+                            showName: item.title,
+                          });
+                          return rulesetHref ? (
+                            <Link
+                              href={rulesetHref}
+                              className={buttonVariants({ size: "sm", variant: "ghost" })}
+                              title="Ruleset-Entwurf für diese Serie öffnen"
+                            >
+                              <Settings2 className="w-3.5 h-3.5 mr-1" />
+                              Ruleset
+                            </Link>
+                          ) : null;
+                        })()}
                         <Link
                           href={item.matchExplainHref}
                           className={buttonVariants({ size: "sm", variant: "outline" })}

@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { RefreshCw } from "lucide-react";
+import { Download, Pause, Play, RefreshCw, Search } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
 import { DecisionDiagnosis } from "@/components/decision-diagnosis";
 import { readUiDiagnosis } from "@/lib/ui-diagnostics";
 import type { DecisionReport } from "@/lib/decision-diagnostics";
@@ -63,6 +64,8 @@ export default function LogsPage() {
     null
   );
   const [filter, setFilter] = useState<FilterKey>("all");
+  const [searchTerm, setSearchTerm] = useState("");
+  const [streamPaused, setStreamPaused] = useState(false);
   const [events, setEvents] = useState<DiagnosticEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -127,16 +130,17 @@ export default function LogsPage() {
     const onVisibility = () => {
       const next = document.visibilityState === "visible";
       setVisible(next);
-      if (next) void loadEvents(filter);
+      if (next && !streamPaused) void loadEvents(filter);
     };
     setVisible(document.visibilityState === "visible");
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, [filter, loadEvents]);
+  }, [filter, loadEvents, streamPaused]);
 
   const sseConnected = useLiveEvents({
-    enabled: visible,
+    enabled: visible && !streamPaused,
     onActivityRecorded: (incoming) => {
+      if (streamPaused) return;
       const matchesFilter =
         filter === "all" ||
         (filter === "error"
@@ -151,12 +155,58 @@ export default function LogsPage() {
   });
 
   useEffect(() => {
-    if (!visible || sseConnected) return;
+    if (!visible || sseConnected || streamPaused) return;
     const timer = setInterval(() => {
       void loadEvents(filter);
     }, 10_000);
     return () => clearInterval(timer);
-  }, [visible, sseConnected, filter, loadEvents]);
+  }, [visible, sseConnected, streamPaused, filter, loadEvents]);
+
+  const visibleEvents = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return events;
+    return events.filter((event) => {
+      const haystack = [
+        event.type,
+        event.target,
+        event.detail,
+        event.errorCode,
+        event.enrichmentStatus,
+        ...(Array.isArray(event.releaseSample) ? event.releaseSample : []),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [events, searchTerm]);
+
+  const handleExportJson = () => {
+    if (visibleEvents.length === 0 || typeof window === "undefined") return;
+    const payload = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        filter,
+        ...(searchTerm.trim() ? { searchTerm: searchTerm.trim() } : {}),
+        count: visibleEvents.length,
+        events: visibleEvents,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `pingufunk-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+    try {
+      document.body.appendChild(link);
+      link.click();
+    } finally {
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    }
+  };
 
   return (
     <div className="p-4 md:p-6 lg:p-8 max-w-6xl mx-auto space-y-6">
@@ -167,10 +217,43 @@ export default function LogsPage() {
             Redaktierter Ringpuffer der letzten 100 Newznab-, SAB- und Worker-Ereignisse
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline" className="text-xs font-normal">
-            {sseConnected ? "Live (SSE)" : "Polling"}
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={streamPaused ? "secondary" : "outline"} className="text-xs font-normal">
+            {streamPaused ? "Stream pausiert" : sseConnected ? "Live (SSE)" : "Polling"}
           </Badge>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-pressed={streamPaused}
+            onClick={() => {
+              const next = !streamPaused;
+              setStreamPaused(next);
+              if (!next) void loadEvents(filter);
+            }}
+          >
+            {streamPaused ? (
+              <>
+                <Play className="w-4 h-4 mr-1.5" />
+                Stream fortsetzen
+              </>
+            ) : (
+              <>
+                <Pause className="w-4 h-4 mr-1.5" />
+                Stream pausieren
+              </>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleExportJson}
+            disabled={visibleEvents.length === 0}
+          >
+            <Download className="w-4 h-4 mr-1.5" />
+            JSON exportieren
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -221,6 +304,16 @@ export default function LogsPage() {
                   </div>
                 </fieldset>
               </div>
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  aria-label="Ereignisse durchsuchen"
+                  placeholder="Typ, Ziel, Fehlercode oder Release-Titel filtern..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="pl-9 h-9"
+                />
+              </div>
             </CardHeader>
             <CardContent>
               {error && (
@@ -228,12 +321,14 @@ export default function LogsPage() {
                   {error}
                 </p>
               )}
-              {!error && !loading && events.length === 0 && (
+              {!error && !loading && visibleEvents.length === 0 && (
                 <p className="text-sm text-muted-foreground py-6 text-center">
-                  Keine passenden Ereignisse im Ringpuffer vorhanden.
+                  {searchTerm.trim()
+                    ? "Keine Ereignisse für diesen Suchbegriff im aktuellen Filter."
+                    : "Keine passenden Ereignisse im Ringpuffer vorhanden."}
                 </p>
               )}
-              {!error && events.length > 0 && (
+              {!error && visibleEvents.length > 0 && (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
@@ -248,7 +343,7 @@ export default function LogsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y">
-                      {events.map((event) => {
+                      {visibleEvents.map((event) => {
                         const badge = OUTCOME_BADGE[event.outcome];
                         const statusNote = [event.enrichmentStatus, event.errorCode]
                           .filter(Boolean)

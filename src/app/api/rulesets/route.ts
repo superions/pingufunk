@@ -4,21 +4,43 @@ import { prisma } from "@/lib/db";
 import { clearMetadataCaches } from "@/lib/cache";
 import { isPrismaErrorCode } from "@/lib/errors";
 import { rulesetSaveSchema } from "@/matching/ruleset-eval";
-import { loadGeneratedRulesets } from "@/matching/rulesets";
+import {
+  ensureRulesetsLoaded,
+  getBundledRulesets,
+  loadGeneratedRulesets,
+  resolveRulesetTvdbId,
+} from "@/matching/rulesets";
 
 async function refreshRulesetCaches(): Promise<void> {
   await loadGeneratedRulesets();
   clearMetadataCaches();
 }
 
-// GET /api/rulesets - Fetch all persisted custom/generated rulesets
+// GET /api/rulesets - Fetch custom rulesets (or { custom, bundled } when ?includeBundled=1)
 export const GET = withApiHandler(
   { scope: "Rulesets", errorMessage: "Rulesets konnten nicht geladen werden." },
-  async () => {
+  async ({ request }) => {
+    const includeBundled = request?.nextUrl?.searchParams.get("includeBundled") === "1";
     const rulesets = await prisma.generatedRuleset.findMany({
       orderBy: { updatedAt: "desc" },
     });
-    return NextResponse.json(rulesets);
+    if (!includeBundled) {
+      return NextResponse.json(rulesets);
+    }
+    await ensureRulesetsLoaded();
+    const bundled = getBundledRulesets().map((rs) => ({
+      id: rs.id,
+      topic: rs.topic,
+      tvdbId: resolveRulesetTvdbId(rs),
+      showName: rs.media?.media_name ?? rs.topic,
+      matchingStrategy: rs.matchingStrategy,
+      priority: rs.priority,
+      filters: rs.filters,
+      episodeRegex: rs.episodeRegex ?? "",
+      seasonRegex: rs.seasonRegex ?? "",
+      titleRegexRules: rs.titleRegexRules,
+    }));
+    return NextResponse.json({ custom: rulesets, bundled });
   }
 );
 

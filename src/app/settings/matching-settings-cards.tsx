@@ -251,6 +251,10 @@ export function CatalogueSyncCard({ form }: MatchingCardProps) {
       inputHelp="Filtert kurze Nachrichten-Schnipsel beim Katalog-Import (0–7200 s; Produktdefault 120 s)."
       saveLabel="Mindestdauer speichern"
       syncLabel="Katalog jetzt aktualisieren"
+      secondarySync={{
+        label: "Voll-Sync erzwingen",
+        postBody: { mode: "full", force: true },
+      }}
     />
   );
 }

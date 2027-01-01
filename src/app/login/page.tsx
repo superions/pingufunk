@@ -77,7 +77,7 @@ function LoginForm() {
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-3">
           <Brand />
-          <CardTitle className="flex items-center gap-2 text-xl">
+          <CardTitle as="h1" className="flex items-center gap-2 text-xl">
             <Lock className="w-5 h-5 text-primary" />
             Web-UI Anmeldung
           </CardTitle>

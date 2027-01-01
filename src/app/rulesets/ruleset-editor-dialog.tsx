@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Play, Save, X } from "lucide-react";
+import { Loader2, Play, Save, Sparkles, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api-client";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,28 @@ export interface RulesetRecord {
   updatedAt: string;
 }
 
+export interface BundledRulesetRecord {
+  id: number;
+  topic: string;
+  tvdbId: number | null;
+  showName: string;
+  matchingStrategy: string;
+  priority: number;
+  filters: string;
+  episodeRegex: string;
+  seasonRegex: string;
+  titleRegexRules: string;
+}
+
+interface RulesetSuggestionResponse {
+  topic: string;
+  sampleCount: number;
+  matchingStrategy: string;
+  seasonRegex: string;
+  episodeRegex: string;
+  titleRegexRules: string;
+}
+
 export const STRATEGY_LABELS: Record<CanonicalMatchingStrategy, string> = {
   SeasonAndEpisodeNumber: "Staffel & Episode (S+E)",
   ItemTitleExact: "Episodentitel (exakt)",
@@ -39,6 +61,7 @@ interface RulesetEditorDialogProps {
   open: boolean;
   initial: RulesetRecord | null;
   draft?: RulesetDraft | null;
+  bundledTemplate?: BundledRulesetRecord | null;
   onClose: () => void;
   onSaved: () => Promise<void>;
 }
@@ -55,6 +78,7 @@ export function RulesetEditorDialog({
   open,
   initial,
   draft = null,
+  bundledTemplate = null,
   onClose,
   onSaved,
 }: RulesetEditorDialogProps) {
@@ -71,26 +95,59 @@ export function RulesetEditorDialog({
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestNote, setSuggestNote] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState<DryRunResponse | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const savingRef = useRef(false);
+  useEffect(() => {
+    savingRef.current = saving;
+  }, [saving]);
 
-  // Draft pre-fills create mode only (initial === null); never attaches an id or auto-saves.
+  // Draft/bundledTemplate pre-fills create mode only (initial === null); never attaches an id or auto-saves.
   useEffect(() => {
     if (!open) return;
-    const source = initial ?? draft;
+    const source = initial ?? bundledTemplate ?? draft;
     setTopic(source?.topic ?? "");
-    setTvdbId(source ? String(source.tvdbId) : "");
+    setTvdbId(source?.tvdbId ? String(source.tvdbId) : "");
     setShowName(source?.showName ?? "");
     setGermanName(initial?.germanName ?? "");
-    setMatchingStrategy(normalizeInitialStrategy(initial?.matchingStrategy));
-    setSeasonRegex(initial ? (initial.seasonRegex ?? "") : (draft?.seasonRegex ?? ""));
-    setEpisodeRegex(initial ? (initial.episodeRegex ?? "") : (draft?.episodeRegex ?? ""));
-    setFilters(initial ? initial.filters || "[]" : (draft?.filtersJson ?? "[]"));
-    setTitleRegexRules(initial?.titleRegexRules || "[]");
+    setMatchingStrategy(
+      normalizeInitialStrategy(initial?.matchingStrategy ?? bundledTemplate?.matchingStrategy)
+    );
+    setSeasonRegex(
+      initial
+        ? (initial.seasonRegex ?? "")
+        : bundledTemplate
+          ? (bundledTemplate.seasonRegex ?? "")
+          : (draft?.seasonRegex ?? "")
+    );
+    setEpisodeRegex(
+      initial
+        ? (initial.episodeRegex ?? "")
+        : bundledTemplate
+          ? (bundledTemplate.episodeRegex ?? "")
+          : (draft?.episodeRegex ?? "")
+    );
+    setFilters(
+      initial
+        ? initial.filters || "[]"
+        : bundledTemplate
+          ? bundledTemplate.filters || "[]"
+          : (draft?.filtersJson ?? "[]")
+    );
+    setTitleRegexRules(
+      initial
+        ? initial.titleRegexRules || "[]"
+        : bundledTemplate
+          ? bundledTemplate.titleRegexRules || "[]"
+          : "[]"
+    );
     setFormError(null);
+    setSuggestNote(null);
     setDryRun(null);
-  }, [open, initial, draft]);
+  }, [open, initial, draft, bundledTemplate]);
 
   // Open as native modal dialog via showModal() for real focus-trap, backdrop and Escape support.
   useEffect(() => {
@@ -104,16 +161,16 @@ export function RulesetEditorDialog({
     }
     const handleCancel = (event: Event) => {
       event.preventDefault();
-      onClose();
+      if (!savingRef.current) onClose();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        if (!savingRef.current) onClose();
       }
     };
     const handleBackdropClick = (event: MouseEvent) => {
-      if (event.target === dialog) onClose();
+      if (event.target === dialog && !savingRef.current) onClose();
     };
     dialog.addEventListener("cancel", handleCancel);
     dialog.addEventListener("keydown", handleKeyDown);
@@ -144,6 +201,37 @@ export function RulesetEditorDialog({
     }
   };
 
+  const handleSuggestPatterns = async () => {
+    setFormError(null);
+    setSuggestNote(null);
+    if (!topic.trim()) {
+      setFormError("Bitte zuerst ein Mediathek-Topic eingeben.");
+      return;
+    }
+    setSuggesting(true);
+    try {
+      const data = await apiFetch<RulesetSuggestionResponse>("/api/rulesets/test", {
+        method: "POST",
+        body: { mode: "suggest", topic: topic.trim() },
+      });
+      if (!data || data.sampleCount === 0) {
+        setSuggestNote("Keine Katalog-Einträge für dieses Topic gefunden.");
+        return;
+      }
+      setMatchingStrategy(normalizeInitialStrategy(data.matchingStrategy));
+      setSeasonRegex(data.seasonRegex ?? "");
+      setEpisodeRegex(data.episodeRegex ?? "");
+      setTitleRegexRules(data.titleRegexRules || "[]");
+      setSuggestNote(
+        `Muster aus ${data.sampleCount} Katalog-Einträgen vorgeschlagen (noch nicht gespeichert).`
+      );
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Muster-Vorschlag fehlgeschlagen.");
+    } finally {
+      setSuggesting(false);
+    }
+  };
+
   const handleDryRun = async () => {
     setFormError(null);
     setDryRun(null);
@@ -155,6 +243,7 @@ export function RulesetEditorDialog({
     if (!parsedFilters) return;
     const parsedRules = parseJsonField(titleRegexRules, "Titel-Regex-Regeln");
     if (!parsedRules) return;
+    const parsedTvdbId = Number.parseInt(tvdbId.trim(), 10);
 
     setTesting(true);
     try {
@@ -162,6 +251,7 @@ export function RulesetEditorDialog({
         method: "POST",
         body: {
           topic: topic.trim(),
+          ...(Number.isInteger(parsedTvdbId) && parsedTvdbId > 0 ? { tvdbId: parsedTvdbId } : {}),
           matchingStrategy,
           seasonRegex,
           episodeRegex,
@@ -229,9 +319,20 @@ export function RulesetEditorDialog({
     >
       <div className="flex items-center justify-between border-b px-6 py-4">
         <h2 id="ruleset-dialog-title" className="text-lg font-semibold">
-          {initial ? "Ruleset bearbeiten" : "Neues Ruleset erstellen"}
+          {initial
+            ? "Ruleset bearbeiten"
+            : bundledTemplate
+              ? "Gebündeltes Ruleset als Vorlage anpassen"
+              : "Neues Ruleset erstellen"}
         </h2>
-        <Button type="button" variant="ghost" size="icon" onClick={onClose} aria-label="Schließen">
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onClose}
+          disabled={saving}
+          aria-label="Schließen"
+        >
           <X className="w-4 h-4" />
         </Button>
       </div>
@@ -291,7 +392,7 @@ export function RulesetEditorDialog({
           </label>
           <select
             id="rs-strategy"
-            className="block w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+            className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-sm"
             value={matchingStrategy}
             onChange={(e) => setMatchingStrategy(e.target.value as CanonicalMatchingStrategy)}
           >
@@ -359,6 +460,12 @@ export function RulesetEditorDialog({
 
         <RulesetJsonHelp />
 
+        {suggestNote && (
+          <output className="block text-xs text-emerald-700 dark:text-emerald-400">
+            {suggestNote}
+          </output>
+        )}
+
         {formError && (
           <p role="alert" className="text-sm text-destructive">
             {formError}
@@ -366,19 +473,34 @@ export function RulesetEditorDialog({
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t">
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => void handleDryRun()}
-            disabled={testing || saving}
-          >
-            {testing ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <Play className="w-4 h-4 mr-2" />
-            )}
-            Gegen Katalog testen
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => void handleDryRun()}
+              disabled={testing || suggesting || saving}
+            >
+              {testing ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Play className="w-4 h-4 mr-2" />
+              )}
+              Gegen Katalog testen
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleSuggestPatterns()}
+              disabled={testing || suggesting || saving}
+            >
+              {suggesting ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4 mr-2" />
+              )}
+              Automatisch vorschlagen
+            </Button>
+          </div>
 
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" onClick={onClose} disabled={saving}>

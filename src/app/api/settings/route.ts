@@ -16,6 +16,7 @@ import {
   resolveSettingInvalidations,
 } from "@/lib/settings-schema";
 import { clearSettingsCache, getCredentialSetting } from "@/lib/settings";
+import { writesEnabled } from "@/lib/write-gate";
 import { clearMetadataCaches, clearSearchSnapshots, clearTTLCache } from "@/lib/cache";
 import {
   CREDENTIAL_ENV,
@@ -62,6 +63,7 @@ function settingsHeaders(settings: Record<string, string>): Record<string, strin
   return {
     "Cache-Control": "no-store",
     "X-Pingufunk-Invalid-Settings": invalidSettingKeys(settings).join(","),
+    "X-Pingufunk-Writes-Enabled": String(writesEnabled()),
   };
 }
 

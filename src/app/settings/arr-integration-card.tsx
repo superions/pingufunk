@@ -36,6 +36,14 @@ interface ArrIntegrationCardSpec {
   numericMin: number;
   numericMax: number;
   numericHelp: string;
+  secondaryNumeric?: {
+    key: WritableSettingKey;
+    id: string;
+    label: string;
+    min: number;
+    max: number;
+    help: string;
+  };
   saveLabel: string;
   saveNote: string;
 }
@@ -59,6 +67,14 @@ const ARR_CARD_SPECS: Record<"sonarr" | "radarr", ArrIntegrationCardSpec> = {
     numericMin: SETTING_DEFINITIONS["integration.sonarr.windowDays"].min,
     numericMax: SETTING_DEFINITIONS["integration.sonarr.windowDays"].max,
     numericHelp: "1–90 Tage; nur überwachte Serien. Snapshots sind zeit- und mengenbegrenzt.",
+    secondaryNumeric: {
+      key: "integration.sonarr.inventoryMaxMiB",
+      id: "sonarr-inventory",
+      label: "Maximales Sonarr-Inventar (MiB)",
+      min: SETTING_DEFINITIONS["integration.sonarr.inventoryMaxMiB"].min,
+      max: SETTING_DEFINITIONS["integration.sonarr.inventoryMaxMiB"].max,
+      help: "1–64 MiB; Produktdefault 20 MiB. Obergrenze für die Sonarr-API-Antwort bei großen Mediatheken.",
+    },
     saveLabel: "Sonarr-Einstellungen speichern",
     saveNote: "Speichern führt keine Sonarr-Abfrage aus.",
   },
@@ -98,7 +114,13 @@ export function ArrIntegrationCard({
   const spec = ARR_CARD_SPECS[target];
   const { getFieldValue, setFieldValue, handleSave, isSaving, hasUnsavedChanges } = form;
   const formError = target === "sonarr" ? form.sonarrFormError : form.radarrFormError;
-  const dirty = hasUnsavedChanges([spec.enabledKey, spec.urlKey, spec.numericKey]);
+  const cardKeys: WritableSettingKey[] = [
+    spec.enabledKey,
+    spec.urlKey,
+    spec.numericKey,
+    ...(spec.secondaryNumeric ? [spec.secondaryNumeric.key] : []),
+  ];
+  const dirty = hasUnsavedChanges(cardKeys);
 
   return (
     <Card>
@@ -150,9 +172,27 @@ export function ArrIntegrationCard({
           />
           <p className="text-xs text-muted-foreground mt-1">{spec.numericHelp}</p>
         </div>
+        {spec.secondaryNumeric && (
+          <div>
+            <label htmlFor={spec.secondaryNumeric.id} className="text-sm font-medium">
+              {spec.secondaryNumeric.label}
+            </label>
+            <Input
+              id={spec.secondaryNumeric.id}
+              type="number"
+              min={spec.secondaryNumeric.min}
+              max={spec.secondaryNumeric.max}
+              step="1"
+              value={getFieldValue(spec.secondaryNumeric.key)}
+              onChange={(event) => setFieldValue(spec.secondaryNumeric!.key, event.target.value)}
+              className="mt-1"
+            />
+            <p className="text-xs text-muted-foreground mt-1">{spec.secondaryNumeric.help}</p>
+          </div>
+        )}
         <div className="flex flex-wrap items-start gap-3">
           <Button
-            onClick={() => void handleSave([spec.enabledKey, spec.urlKey, spec.numericKey])}
+            onClick={() => void handleSave(cardKeys)}
             disabled={formError !== null}
             aria-disabled={isSaving}
             aria-busy={isSaving}

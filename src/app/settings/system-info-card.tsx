@@ -87,7 +87,7 @@ export function SystemInfoCard({
           )}
 
           <div>
-            <h4 className="text-sm font-medium mb-3">Versionen</h4>
+            <h3 className="text-sm font-medium mb-3">Versionen</h3>
             <div className="grid grid-cols-2 md:grid-cols-6 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Pingufunk</p>
@@ -156,7 +156,7 @@ export function SystemInfoCard({
           </div>
 
           <div>
-            <h4 className="text-sm font-medium mb-3">Datenbank</h4>
+            <h3 className="text-sm font-medium mb-3">Datenbank</h3>
             <p className="text-xs text-muted-foreground mb-3">
               Historische TVDB-Zeilen sind kein aktiver Metadaten-Cache.
             </p>
@@ -193,7 +193,7 @@ export function SystemInfoCard({
           </div>
 
           <div>
-            <h4 className="text-sm font-medium mb-3">Downloads</h4>
+            <h3 className="text-sm font-medium mb-3">Downloads</h3>
             <div className="grid grid-cols-3 gap-4">
               <div>
                 <p className="text-xs text-muted-foreground">Abgeschlossen</p>

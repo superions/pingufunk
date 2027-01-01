@@ -10,7 +10,13 @@ export interface UiEnqueueRequest {
   fingerprint: string;
   category: string;
 }
-export class UiEnqueueError extends Error {}
+export class UiEnqueueError extends Error {
+  readonly httpStatus?: number;
+  constructor(message: string, httpStatus?: number) {
+    super(message);
+    this.httpStatus = httpStatus;
+  }
+}
 type Registry = Record<string, string>;
 
 function load(storage: Storage): Registry {
@@ -103,7 +109,8 @@ export async function enqueueUiNzb(
             ? "Auftragsschlüssel-Konflikt. Queue prüfen; nicht automatisch neu einreihen."
             : error.status === 503
               ? "Wartungsmodus aktiv: Schreibvorgänge sind derzeit deaktiviert."
-              : "Der Download wurde nicht bestätigt. Bewusstes Wiederholen verwendet denselben Auftragsschlüssel. Queue prüfen."
+              : "Der Download wurde nicht bestätigt. Bewusstes Wiederholen verwendet denselben Auftragsschlüssel. Queue prüfen.",
+          error.status
         );
       }
       throw error;

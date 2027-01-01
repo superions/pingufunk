@@ -76,7 +76,14 @@ describe("/api/downloads route contract (P3.5)", () => {
     });
     downloadMocks.getAvailableCategories.mockResolvedValueOnce(["sonarr", "radarr"]);
     prismaMock.download.count.mockResolvedValueOnce(10).mockResolvedValueOnce(2);
-    prismaMock.download.findMany.mockResolvedValueOnce([{ id: "q-1", priority: 2 }]);
+    prismaMock.download.findMany.mockResolvedValueOnce([
+      {
+        id: "q-1",
+        priority: 2,
+        url: "https://media.example.invalid/tatort.m3u8",
+        mediaExpectations: null,
+      },
+    ]);
 
     const res = await GET(
       new NextRequest("http://localhost:3000/api/downloads?queueLimit=10&historyLimit=5")
@@ -85,7 +92,13 @@ describe("/api/downloads route contract (P3.5)", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const json = await res.json();
     expect(json.queue.slots).toEqual([
-      { nzo_id: "q-1", filename: "Tatort.S2026E01.mkv", status: "Queued", priorityValue: 2 },
+      {
+        nzo_id: "q-1",
+        filename: "Tatort.S2026E01.mkv",
+        status: "Queued",
+        priorityValue: 2,
+        transport: "hls",
+      },
     ]);
     expect(json.history.noofslots).toBe(12);
     expect(json.historyCounts).toEqual({ completed: 10, failed: 2 });

@@ -9,6 +9,7 @@ import { parseDownloadRead } from "@/lib/download-read";
 import { validateReleaseTitle } from "@/lib/download-paths";
 import { ENQUEUE_KEY_HEADER, parseEnqueueKey } from "@/lib/enqueue-request";
 import { parseNzbContent } from "@/protocol/nzb-release";
+import { downloadWorkerFamily } from "@/transports/dispatch";
 import {
   addToQueue,
   changeQueueCategory,
@@ -136,23 +137,32 @@ export const GET = withApiHandler(
     );
 
     const queueIds = queue.slots.map((slot) => slot.nzo_id);
-    const priorityRows =
+    const metaRows =
       queueIds.length > 0
         ? await boundedRead(() =>
             prisma.download.findMany({
               where: { id: { in: queueIds } },
-              select: { id: true, priority: true },
+              select: { id: true, priority: true, url: true, mediaExpectations: true },
             })
           )
         : [];
-    const priorityById = Object.fromEntries(priorityRows.map((row) => [row.id, row.priority]));
+    const metaById = Object.fromEntries(
+      metaRows.map((row) => [
+        row.id,
+        {
+          priority: row.priority,
+          transport: downloadWorkerFamily(row.url, row.mediaExpectations),
+        },
+      ])
+    );
 
     return NextResponse.json({
       queue: {
         ...queue,
         slots: queue.slots.map((slot) => ({
           ...slot,
-          priorityValue: priorityById[slot.nzo_id] ?? 0,
+          priorityValue: metaById[slot.nzo_id]?.priority ?? 0,
+          transport: metaById[slot.nzo_id]?.transport,
         })),
       },
       history,
@@ -333,13 +343,23 @@ export const POST = withApiHandler(
           const { validateReleaseSource } = await import("@/downloads/source-enqueue");
           await validateReleaseSource(release.url, release.mediaExpectations);
         }
-        const queueItem = await addToQueue(
-          release.url,
-          release.title,
-          payload.category,
-          release.mediaExpectations,
-          enqueueKey
-        );
+        const queueItem =
+          release.sizeBytes !== undefined
+            ? await addToQueue(
+                release.url,
+                release.title,
+                payload.category,
+                release.mediaExpectations,
+                enqueueKey,
+                { sizeBytes: release.sizeBytes }
+              )
+            : await addToQueue(
+                release.url,
+                release.title,
+                payload.category,
+                release.mediaExpectations,
+                enqueueKey
+              );
         recordActivity({
           category: "download",
           type: "ui.enqueue",

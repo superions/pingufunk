@@ -226,6 +226,40 @@ export function useDownloads() {
     [fetchData]
   );
 
+  const runSpeedLimitChange = useCallback(
+    async (kbps: number, persist?: (value: string) => Promise<void>) => {
+      setActionError(null);
+      setActionNotice(null);
+      setBusyGlobal(true);
+      try {
+        const value = String(kbps);
+        if (persist) {
+          await persist(value);
+        } else {
+          await apiFetch("/api/settings", {
+            method: "POST",
+            body: { key: "download.speedLimitKbps", value },
+          });
+        }
+        setActionNotice(
+          kbps > 0
+            ? `Globales Geschwindigkeitslimit auf ${kbps >= 1024 ? `${(kbps / 1024).toFixed(kbps % 1024 === 0 ? 0 : 1)} MB/s` : `${kbps} KB/s`} gesetzt.`
+            : "Globales Geschwindigkeitslimit aufgehoben (unbegrenzt)."
+        );
+        await fetchData();
+      } catch (error) {
+        setActionError(
+          error instanceof Error && error.message
+            ? error.message
+            : "Geschwindigkeitslimit konnte nicht geändert werden."
+        );
+      } finally {
+        setBusyGlobal(false);
+      }
+    },
+    [fetchData]
+  );
+
   return {
     queue,
     history,
@@ -260,5 +294,6 @@ export function useDownloads() {
     sseConnected,
     fetchData,
     runAction,
+    runSpeedLimitChange,
   };
 }

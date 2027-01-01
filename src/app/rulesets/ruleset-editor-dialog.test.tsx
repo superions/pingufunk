@@ -153,4 +153,61 @@ describe("RulesetEditorDialog", () => {
       HTMLDialogElement.prototype.close = originalClose;
     }
   });
+
+  it("pre-fills bundled template without id and populates suggested patterns from /api/rulesets/test suggest mode", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const onSaved = vi.fn(async () => {});
+
+    render(
+      <RulesetEditorDialog
+        open
+        initial={null}
+        bundledTemplate={{
+          id: 42,
+          topic: "Wilsberg",
+          tvdbId: 79480,
+          showName: "Wilsberg",
+          matchingStrategy: "ItemTitleExact",
+          priority: 1,
+          filters: '[{"attribute":"channel","type":"ExactMatch","value":"ZDF"}]',
+          seasonRegex: "",
+          episodeRegex: "",
+          titleRegexRules: '[{"type":"regex","field":"title","pattern":"^Wilsberg:\\\\s*(.+)"}]',
+        }}
+        onClose={onClose}
+        onSaved={onSaved}
+      />
+    );
+
+    expect((screen.getByLabelText("Mediathek-Topic") as HTMLInputElement).value).toBe("Wilsberg");
+    expect((screen.getByLabelText("TVDB-ID") as HTMLInputElement).value).toBe("79480");
+
+    apiFetchMock.mockResolvedValueOnce({
+      topic: "Wilsberg",
+      sampleCount: 12,
+      matchingStrategy: "SeasonAndEpisodeNumber",
+      seasonRegex: "(?<=S)(\\d{1,4})(?=/E)",
+      episodeRegex: "(?<=E)(\\d{1,4})(?=\\))",
+      titleRegexRules: "[]",
+    });
+
+    await user.click(screen.getByRole("button", { name: /Automatisch vorschlagen/i }));
+    await waitFor(() =>
+      expect(apiFetchMock).toHaveBeenCalledWith("/api/rulesets/test", {
+        method: "POST",
+        body: { mode: "suggest", topic: "Wilsberg" },
+      })
+    );
+    expect(
+      (screen.getByLabelText("seasonRegex (Capture-Gruppe 1)") as HTMLInputElement).value
+    ).toBe("(?<=S)(\\d{1,4})(?=/E)");
+    expect(screen.getByText(/12 Katalog-Einträgen vorgeschlagen/i)).toBeTruthy();
+
+    apiFetchMock.mockResolvedValueOnce({ id: "created-1" });
+    await user.click(screen.getByRole("button", { name: "Speichern" }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    const saveCall = apiFetchMock.mock.calls.find(([url]) => url === "/api/rulesets");
+    expect(saveCall?.[1]?.body).not.toHaveProperty("id");
+  });
 });

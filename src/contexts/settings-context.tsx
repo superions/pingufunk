@@ -13,6 +13,7 @@ import { usePathname } from "next/navigation";
 import { ApiClientError, apiFetch, apiFetchResponse } from "@/lib/api-client";
 import { confirmedSettings } from "@/lib/settings-confirmation";
 import {
+  DEFAULT_PRODUCT_SETTINGS,
   invalidSettingKeys,
   isWritableSettingKey,
   type WritableSettingKey,
@@ -34,8 +35,10 @@ interface SettingsContextType {
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
+  writesEnabled: boolean;
   updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
+  resetSetting: (key: WritableSettingKey) => Promise<void>;
   refreshSettings: () => Promise<boolean | void>;
 }
 
@@ -56,6 +59,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     useState<PingufunkApiKeyStatus>("unknown");
   const [uiAuthStatus, setUiAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const [webhookStatus, setWebhookStatus] = useState<PingufunkApiKeyStatus>("unknown");
+  const [writesEnabled, setWritesEnabled] = useState(true);
   const responseOrder = useRef(new SettingsResponseOrder());
   const hasFetchedForSession = useRef(false);
 
@@ -93,6 +97,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setPingufunkApiKeyStatus(parseSecretStatus(headers.get("X-Pingufunk-Api-Key-Status")));
         setUiAuthStatus(parseSecretStatus(headers.get("X-Pingufunk-Ui-Auth-Status")));
         setWebhookStatus(parseSecretStatus(headers.get("X-Pingufunk-Webhook-Status")));
+        setWritesEnabled(headers.get("X-Pingufunk-Writes-Enabled") !== "false");
         return true;
       }
       return false;
@@ -161,6 +166,34 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     [updateSettings]
   );
 
+  const resetSetting = useCallback((key: WritableSettingKey): Promise<void> => {
+    return responseOrder.current.enqueueWrite(async () => {
+      setIsLoading(false);
+      try {
+        try {
+          await apiFetch(`/api/settings?key=${encodeURIComponent(key)}`, {
+            method: "DELETE",
+          });
+        } catch (err) {
+          const detail =
+            err instanceof ApiClientError && err.message.trim().length > 0
+              ? `: ${err.message.trim()}`
+              : "";
+          throw new Error(`Zurücksetzen nicht bestätigt${detail}`);
+        }
+        const defaultValue = DEFAULT_PRODUCT_SETTINGS[key];
+        setError(null);
+        setSettings((prev) => (prev ? { ...prev, [key]: defaultValue } : null));
+        setStoredInvalidKeys((previous) => previous.filter((entry) => entry !== key));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Unbekannter Fehler");
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    });
+  }, []);
+
   return (
     <SettingsContext.Provider
       value={{
@@ -171,12 +204,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         pingufunkApiKeyStatus,
         uiAuthStatus,
         webhookStatus,
+        writesEnabled,
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),
         ],
         invalidCredentials,
         updateSetting,
         updateSettings,
+        resetSetting,
         refreshSettings: fetchSettings,
       }}
     >

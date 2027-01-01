@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { RefreshCw } from "lucide-react";
 import type { DownloadPageMeta } from "@/downloads/download-page";
+import { useSettings } from "@/contexts/settings-context";
 import { QueueStatusHeader, QueueTable } from "./queue-controls";
 import { HistorySection } from "./history-controls";
 import { DOWNLOADS_PAGE_SIZE, useDownloads } from "./use-downloads";
@@ -48,6 +49,7 @@ function PageControls({
 }
 
 export default function DownloadsPage() {
+  const { updateSetting } = useSettings();
   const {
     queue,
     history,
@@ -75,6 +77,7 @@ export default function DownloadsPage() {
     sseConnected,
     fetchData,
     runAction,
+    runSpeedLimitChange,
   } = useDownloads();
 
   return (
@@ -106,6 +109,9 @@ export default function DownloadsPage() {
             undefined,
             pause ? "Queue konnte nicht pausiert werden." : "Queue konnte nicht fortgesetzt werden."
           )
+        }
+        onChangeSpeedLimit={(kbps) =>
+          void runSpeedLimitChange(kbps, (value) => updateSetting("download.speedLimitKbps", value))
         }
       />
 
@@ -148,13 +154,13 @@ export default function DownloadsPage() {
             onChange={(event) => setDraft({ ...draft, category: event.target.value })}
           />
         </div>
-        <div className="space-y-1">
+        <div className="flex flex-col gap-1">
           <label htmlFor="download-status" className="text-sm font-medium">
             History-Status
           </label>
           <select
             id="download-status"
-            className="block h-9 rounded-md border bg-background px-3 text-sm"
+            className="h-9 min-w-36 rounded-md border border-input bg-background px-3 py-1 text-sm"
             value={draft.status}
             onChange={(event) => setDraft({ ...draft, status: event.target.value })}
           >
@@ -198,6 +204,7 @@ export default function DownloadsPage() {
                   queue={queue}
                   categories={categories}
                   writesEnabled={writesEnabled}
+                  busyGlobal={busyGlobal}
                   pendingIds={pendingIds}
                   onPauseItem={(id) =>
                     void runAction({ action: "pause", ids: [id] }, id, "Pausieren fehlgeschlagen.")
@@ -228,6 +235,51 @@ export default function DownloadsPage() {
                       { action: "delete", target: "queue", ids: [id], delFiles },
                       id,
                       "Download konnte nicht entfernt werden."
+                    )
+                  }
+                  onBulkPause={(ids) =>
+                    void runAction(
+                      { action: "pause", ids },
+                      undefined,
+                      "Auswahl konnte nicht pausiert werden.",
+                      () => `${ids.length} Auftrag/Aufträge pausiert.`
+                    )
+                  }
+                  onBulkResume={(ids) =>
+                    void runAction(
+                      { action: "resume", ids },
+                      undefined,
+                      "Auswahl konnte nicht fortgesetzt werden.",
+                      () => `${ids.length} Auftrag/Aufträge fortgesetzt.`
+                    )
+                  }
+                  onBulkPriority={(ids, priority) =>
+                    void runAction(
+                      { action: "priority", ids, priority },
+                      undefined,
+                      "Priorität für Auswahl konnte nicht geändert werden.",
+                      () => `Priorität für ${ids.length} Auftrag/Aufträge aktualisiert.`
+                    )
+                  }
+                  onBulkCategory={(ids, category) =>
+                    void runAction(
+                      { action: "change_cat", ids, category },
+                      undefined,
+                      "Kategorie für Auswahl konnte nicht geändert werden.",
+                      () =>
+                        `Kategorie für ${ids.length} Auftrag/Aufträge auf „${category}“ gesetzt.`
+                    )
+                  }
+                  onBulkDelete={(ids, delFiles) =>
+                    void runAction(
+                      { action: "delete", target: "queue", ids, delFiles },
+                      undefined,
+                      "Ausgewählte Downloads konnten nicht entfernt werden.",
+                      (data) => {
+                        const deleted =
+                          typeof data.deleted === "number" ? data.deleted : ids.length;
+                        return `${deleted} Auftrag/Aufträge aus der Queue entfernt.`;
+                      }
                     )
                   }
                 />
@@ -285,6 +337,34 @@ export default function DownloadsPage() {
                       return skipped > 0
                         ? `${deleted} abgeschlossene Einträge geleert (${skipped} geschützte Einträge übersprungen).`
                         : `${deleted} abgeschlossene Einträge geleert.`;
+                    }
+                  )
+                }
+                onClearFailed={(delFiles) =>
+                  void runAction(
+                    { action: "delete", target: "history", ids: "failed", delFiles },
+                    undefined,
+                    "Fehlgeschlagene Downloads konnten nicht geleert werden.",
+                    (data) => {
+                      const deleted = typeof data.deleted === "number" ? data.deleted : 0;
+                      const skipped = typeof data.skipped === "number" ? data.skipped : 0;
+                      return skipped > 0
+                        ? `${deleted} fehlgeschlagene Einträge geleert (${skipped} geschützte Einträge übersprungen).`
+                        : `${deleted} fehlgeschlagene Einträge geleert.`;
+                    }
+                  )
+                }
+                onClearAll={(delFiles) =>
+                  void runAction(
+                    { action: "delete", target: "history", ids: "all", delFiles },
+                    undefined,
+                    "Download-History konnte nicht geleert werden.",
+                    (data) => {
+                      const deleted = typeof data.deleted === "number" ? data.deleted : 0;
+                      const skipped = typeof data.skipped === "number" ? data.skipped : 0;
+                      return skipped > 0
+                        ? `${deleted} History-Einträge geleert (${skipped} geschützte Einträge übersprungen).`
+                        : `${deleted} History-Einträge geleert.`;
                     }
                   )
                 }

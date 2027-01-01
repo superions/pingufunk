@@ -3,11 +3,14 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-const { refreshSettingsMock, updateSettingsMock, youtubeMountCount } = vi.hoisted(() => ({
-  refreshSettingsMock: vi.fn(async (): Promise<boolean> => true),
-  updateSettingsMock: vi.fn(async () => undefined),
-  youtubeMountCount: { current: 0 },
-}));
+const { refreshSettingsMock, updateSettingsMock, resetSettingMock, youtubeMountCount } = vi.hoisted(
+  () => ({
+    refreshSettingsMock: vi.fn(async (): Promise<boolean> => true),
+    updateSettingsMock: vi.fn(async () => undefined),
+    resetSettingMock: vi.fn(async () => undefined),
+    youtubeMountCount: { current: 0 },
+  })
+);
 
 let currentSettings: Record<string, string> = {
   "download.path": "/downloads",
@@ -16,19 +19,22 @@ let currentSettings: Record<string, string> = {
   "matching.minDuration": "300",
   "cache.ttl.metadata": "86400",
 };
+let currentInvalidKeys: string[] = [];
 
 vi.mock("@/contexts/settings-context", () => ({
   useSettings: () => ({
     settings: currentSettings,
     isLoading: false,
     error: null,
-    invalidKeys: [],
+    invalidKeys: currentInvalidKeys,
     invalidCredentials: [],
     arrCredentials: { sonarr: "missing", radarr: "missing" },
     pingufunkApiKeyStatus: "missing",
     uiAuthStatus: "missing",
     webhookStatus: "missing",
+    writesEnabled: true,
     updateSettings: updateSettingsMock,
+    resetSetting: resetSettingMock,
     refreshSettings: refreshSettingsMock,
   }),
 }));
@@ -91,6 +97,7 @@ vi.mock("./system-info-card", () => ({
   ),
 }));
 vi.mock("./orphan-files-card", () => ({ OrphanFilesCard: () => <div>Orphans</div> }));
+vi.mock("./providers-status-card", () => ({ ProvidersStatusCard: () => <div>Providers</div> }));
 vi.mock("./enrichment-cache-card", () => ({ EnrichmentCacheCard: () => <div>Enrichment</div> }));
 vi.mock("./matching-settings-cards", () => ({
   CatalogueSyncCard: () => null,
@@ -107,6 +114,7 @@ describe("SettingsPage (/settings) draft reset & YouTube tab persistence", () =>
   beforeEach(() => {
     vi.clearAllMocks();
     youtubeMountCount.current = 0;
+    currentInvalidKeys = [];
     currentSettings = {
       "download.path": "/downloads",
       "matching.strategy": "fuzzy",
@@ -200,5 +208,23 @@ describe("SettingsPage (/settings) draft reset & YouTube tab persistence", () =>
     expect((screen.getByLabelText("YouTube-Entwurf") as HTMLInputElement).value).toBe(
       "Neuer Kanal-Entwurf"
     );
+  });
+
+  it("shows unsaved-changes badge when dirty and lets users reset invalid keys to defaults", async () => {
+    const user = userEvent.setup();
+    currentInvalidKeys = ["matching.minDuration"];
+    render(<SettingsPage />);
+
+    const resetInvalidBtn = screen.getByRole("button", {
+      name: /matching\.minDuration zurücksetzen/i,
+    });
+    await user.click(resetInvalidBtn);
+    await waitFor(() => expect(resetSettingMock).toHaveBeenCalledWith("matching.minDuration"));
+
+    expect(screen.queryByText(/ungespeicherte Änderung/i)).toBeNull();
+    const pathInput = screen.getByLabelText("Download-Pfad") as HTMLInputElement;
+    await user.clear(pathInput);
+    await user.type(pathInput, "/neu");
+    expect(screen.getByText("1 ungespeicherte Änderung")).toBeTruthy();
   });
 });

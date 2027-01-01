@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { Sidebar } from "@/components/layout/sidebar";
+import { MaintenanceBanner } from "@/components/layout/maintenance-banner";
 import { SettingsProvider } from "@/contexts/settings-context";
 import { PRODUCT_NAME, PRODUCT_DESCRIPTION } from "@/lib/brand";
+import { THEME_INIT_SCRIPT } from "@/lib/theme";
 
 const inter = Inter({ subsets: ["latin"] });
 
@@ -26,14 +28,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `
-              (function() {
-                const darkMode = window.matchMedia('(prefers-color-scheme: dark)').matches;
-                if (darkMode) {
-                  document.documentElement.classList.add('dark');
-                }
-              })();
-            `,
+            __html: THEME_INIT_SCRIPT,
           }}
         />
       </head>
@@ -51,6 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
             {/* Main content area */}
             <div className="flex-1 flex flex-col overflow-hidden">
+              <MaintenanceBanner />
               {/* Page Content */}
               <main
                 id="main-content"

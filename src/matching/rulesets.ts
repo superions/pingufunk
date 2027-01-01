@@ -320,6 +320,16 @@ export function getAllTopics(): string[] {
   return topics;
 }
 
+/** Return all currently loaded bundled/configured rulesets sorted by topic and priority. */
+export function getBundledRulesets(): Ruleset[] {
+  const state = getRulesetsState();
+  const list: Ruleset[] = [];
+  for (const group of state.rulesetsByTopic.values()) {
+    list.push(...group);
+  }
+  return list.sort((a, b) => a.topic.localeCompare(b.topic, "de") || a.priority - b.priority);
+}
+
 /**
  * Check if we have a ruleset for a TVDB ID (from any source)
  */
