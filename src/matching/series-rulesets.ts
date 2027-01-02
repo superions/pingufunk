@@ -49,6 +49,20 @@ function findEpisodeByAbsoluteNumber(
   absoluteNumber: number
 ): TvdbEpisode | null {
   if (!Number.isInteger(absoluteNumber) || absoluteNumber <= 0) return null;
+  const explicitMatches = tvdbData.episodes.filter(
+    (ep) => ep.absoluteEpisodeNumber === absoluteNumber
+  );
+  if (explicitMatches.length === 1) return explicitMatches[0];
+  if (explicitMatches.length > 1) return null;
+  // When Sonarr supplies explicit absolute numbering for this series, fail closed on
+  // missing numbers instead of guessing a wrong episode by positional offset.
+  if (
+    tvdbData.episodes.some(
+      (ep) => typeof ep.absoluteEpisodeNumber === "number" && ep.absoluteEpisodeNumber > 0
+    )
+  ) {
+    return null;
+  }
   const ordered = tvdbData.episodes
     .filter((ep) => ep.seasonNumber > 0 && ep.episodeNumber > 0)
     .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber);

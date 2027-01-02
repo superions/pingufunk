@@ -16,6 +16,8 @@ function makeMovie(overrides: Partial<InventoryMovieSnapshot> = {}): InventoryMo
     aliases: [],
     year: 2024,
     runtimeMinutes: 90,
+    status: "released",
+    minimumAvailability: "released",
     monitored: true,
     hasFile: false,
     syncedAt: NOW,

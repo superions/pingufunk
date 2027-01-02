@@ -181,4 +181,49 @@ describe("ShowsPage (/shows)", () => {
       )
     );
   });
+
+  it("renders honest Radarr release status badges for unreleased movies without misleading 'nicht gefunden' (W2.2)", async () => {
+    apiFetchMock.mockImplementation(async (url: string) => {
+      if (url === "/api/shows") return [];
+      if (url.startsWith("/api/inventory")) {
+        return makeInventoryResponse({
+          series: [],
+          movies: [
+            {
+              tmdbId: 901,
+              title: "Kommender Kinofilm",
+              year: 2028,
+              releaseStatus: "announced",
+              minimumAvailability: "released",
+              earliestAvailableUntil: null,
+              sources: [],
+              status: "not_found",
+              matchExplainHref: "/logs?tab=explain&tmdbId=901",
+              searchHref: "/search?type=movies&q=Kommender%20Kinofilm",
+            },
+            {
+              tmdbId: 902,
+              title: "Aktueller Kinofilm",
+              year: 2027,
+              releaseStatus: "inCinemas",
+              minimumAvailability: "released",
+              earliestAvailableUntil: null,
+              sources: [],
+              status: "not_found",
+              matchExplainHref: "/logs?tab=explain&tmdbId=902",
+              searchHref: "/search?type=movies&q=Aktueller%20Kinofilm",
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    render(<ShowsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Angekündigt")).toBeTruthy();
+      expect(screen.getByText("Im Kino")).toBeTruthy();
+    });
+    expect(screen.queryByText("nicht gefunden")).toBeNull();
+  });
 });

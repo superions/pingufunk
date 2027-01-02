@@ -8,7 +8,7 @@
       "tier_default": false,
       "replacement_notes": "Selected by --changed on metadata/inventory paths; excluded from --tier fast default because unit.all already runs all unit specs in one cold start.",
       "owner_domain": "metadata-inventory",
-      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/inventory/arr-resilience.test.ts src/inventory/radarr-provider.test.ts src/metadata/tmdb/movies.test.ts src/metadata/tmdb/search.test.ts src/metadata/tmdb/series.test.ts src/metadata/tvdb.test.ts src/metadata/sonarr-metadata.test.ts src/orchestration/movie-availability.test.ts src/app/api/inventory/sync/route.test.ts src/app/api/shows/route.test.ts",
+      "command": "node scripts/test/run-vitest.mjs -- --run --project unit-shared --project unit-isolated src/lib/arr-movie-status.test.ts src/inventory/arr-resilience.test.ts src/inventory/radarr-provider.test.ts src/metadata/tmdb/movies.test.ts src/metadata/tmdb/search.test.ts src/metadata/tmdb/series.test.ts src/metadata/tvdb.test.ts src/metadata/sonarr-metadata.test.ts src/orchestration/movie-availability.test.ts src/app/api/inventory/sync/route.test.ts src/app/api/shows/route.test.ts",
       "cwd": ".",
       "blocking_mode": "blocking",
       "default_gate": false,
@@ -52,6 +52,7 @@
         "data/**",
         "src/lib/read-only-arr-client.ts",
         "src/lib/arr-base-url.ts",
+        "src/lib/arr-movie-status*",
         "src/lib/sonarr-settings.ts",
         "src/lib/tvdb-auth.ts",
         "tests/integration/metadata-inventory-runtime.test.ts"

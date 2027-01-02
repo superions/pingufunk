@@ -1,4 +1,5 @@
 import { getMinDurationSeconds, getSetting } from "@/lib/settings";
+import { isArrMoviePreRelease } from "@/lib/arr-movie-status";
 import { configuredSetting } from "@/lib/settings-schema";
 import { getCatalogueStore } from "@/catalogue/store";
 import {
@@ -63,6 +64,8 @@ export interface WantedMovieAvailability {
   imdbId: string | null;
   title: string;
   year: number | null;
+  releaseStatus?: string | null;
+  minimumAvailability?: string | null;
   status: SeriesAvailabilityStatus;
   blockReason?: MovieMatchBlockReason;
   earliestAvailableUntil: string | null;
@@ -145,7 +148,13 @@ export async function computeInventoryAvailability(options?: {
 
   const seriesGroups = new Map<
     number,
-    { title: string; aliases: string[]; syncedAt: Date; episodes: WantedEpisodeInput[] }
+    {
+      title: string;
+      aliases: string[];
+      seriesType: "standard" | "daily" | "anime";
+      syncedAt: Date;
+      episodes: WantedEpisodeInput[];
+    }
   >();
   for (const { series, episode } of wantedEpisodes) {
     let group = seriesGroups.get(series.tvdbId);
@@ -153,6 +162,7 @@ export async function computeInventoryAvailability(options?: {
       group = {
         title: series.title,
         aliases: series.aliases,
+        seriesType: series.seriesType,
         syncedAt: series.syncedAt,
         episodes: [],
       };
@@ -161,6 +171,7 @@ export async function computeInventoryAvailability(options?: {
     group.episodes.push({
       seasonNumber: episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
+      absoluteEpisodeNumber: episode.absoluteEpisodeNumber,
       title: episode.title,
       airDate: episode.airDate,
       runtimeMinutes: episode.runtimeMinutes,
@@ -215,6 +226,12 @@ export async function computeInventoryAvailability(options?: {
   }
 
   for (const movie of wantedMovies) {
+    // Unreleased pre-theatrical/announced/deleted titles cannot exist in public Mediatheken yet;
+    // skip FTS queries to avoid wasted work and false title collisions with older remakes.
+    if (isArrMoviePreRelease(movie.status)) {
+      movieCandidates.set(movie.tmdbId, []);
+      continue;
+    }
     const terms = buildMovieAvailabilitySearchTerms(
       movie.title,
       movie.originalTitle,
@@ -262,6 +279,9 @@ export async function computeInventoryAvailability(options?: {
       title: group.title,
       aliases: [...new Set([...group.aliases, ...extraAliases])],
       ruleTopics,
+      seriesType: group.seriesType,
+      hasExplicitAbsoluteNumbers: batchedContext.hasExplicitAbsoluteNumbersBySeries.has(tvdbId),
+      duplicateAbsoluteNumbers: batchedContext.duplicateAbsoluteNumbersBySeries.get(tvdbId),
       seasonConsistentRuntimes: batchedContext.seasonRuntimesBySeries.get(tvdbId),
       minDurationSeconds: minDuration,
       tolerancePercent: sonarrTolerance,
@@ -309,6 +329,8 @@ export async function computeInventoryAvailability(options?: {
       imdbId: movie.imdbId,
       title: movie.title,
       year: movie.year,
+      ...(movie.status ? { releaseStatus: movie.status } : {}),
+      ...(movie.minimumAvailability ? { minimumAvailability: movie.minimumAvailability } : {}),
       status: evaluated.status,
       ...(evaluated.blockReason ? { blockReason: evaluated.blockReason } : {}),
       earliestAvailableUntil: evaluated.earliestAvailableUntil,

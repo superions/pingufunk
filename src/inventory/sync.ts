@@ -81,6 +81,7 @@ function hashSonarrPayload(items: SonarrShow[]): string {
           ep.sonarrId,
           ep.seasonNumber,
           ep.episodeNumber,
+          ep.absoluteEpisodeNumber ?? null,
           ep.title,
           ep.airedDay ?? null,
           ep.aired ? ep.aired.toISOString() : null,
@@ -104,6 +105,8 @@ function hashRadarrPayload(movies: RadarrLibraryMovie[]): string {
       m.aliases,
       m.year,
       m.runtimeMinutes,
+      m.status ?? null,
+      m.minimumAvailability ?? null,
       m.monitored,
       m.hasFile,
     ]);

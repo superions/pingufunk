@@ -7,6 +7,7 @@ import {
   normalizePositiveRuntime,
 } from "@/matching/series-episode-match";
 import { hasSeriesTopicOwnership } from "@/matching/series-programme";
+import { parseMultiPartNotation } from "@/matching/title-normalize";
 import type { ApiResultItem, TvdbData } from "@/types";
 import type { SourceAvailabilityBadge } from "./availability-context";
 
@@ -19,6 +20,7 @@ export type SeriesAvailabilityStatus =
 export interface WantedEpisodeInput {
   seasonNumber: number;
   episodeNumber: number;
+  absoluteEpisodeNumber?: number | null;
   title: string;
   airDate: string | null;
   runtimeMinutes?: number | null;
@@ -40,6 +42,9 @@ export interface SeriesAvailabilityMatchContext {
   title: string;
   aliases: readonly string[];
   ruleTopics: readonly string[];
+  seriesType?: "standard" | "daily" | "anime";
+  hasExplicitAbsoluteNumbers?: boolean;
+  duplicateAbsoluteNumbers?: ReadonlySet<number>;
   seasonConsistentRuntimes?: ReadonlyMap<number, number>;
   minDurationSeconds?: number;
   tolerancePercent?: number;
@@ -106,7 +111,10 @@ function isConcreteTitleMatch(ep: WantedEpisodeInput, candidate: ParsedCandidate
 function matchesEpisode(
   ep: WantedEpisodeInput,
   tvdbId: number,
-  candidate: ParsedCandidate
+  candidate: ParsedCandidate,
+  seriesType: "standard" | "daily" | "anime" | undefined,
+  hasExplicitAbsoluteNumbers: boolean,
+  duplicateAbsoluteNumbers: ReadonlySet<number>
 ): boolean {
   const { item, parsed, normalizedTitle, normalizedEpisodeName, candidateDate } = candidate;
 
@@ -124,9 +132,30 @@ function matchesEpisode(
     return parsed.season === ep.seasonNumber && parsed.episodes.includes(ep.episodeNumber);
   }
 
-  // 3. Episode-only coordinate (e.g. "Folge 1"): match season 1 or matching episode title.
+  // 3. Episode-only coordinate (e.g. "Folge 1" or anime "Folge 42"):
   const normEpTitle = normalizeCatalogueText(ep.title);
   if (parsed.season === null && parsed.episodes.length > 0) {
+    if (seriesType === "anime") {
+      const hasFraction =
+        parseMultiPartNotation(item.title) !== null || /\(\s*\d+\s*\/\s*\d+\s*\)/.test(item.title);
+      if (!hasFraction && parsed.episodes.length === 1) {
+        const targetAbs = parsed.episodes[0]!;
+        if (
+          targetAbs > 0 &&
+          !duplicateAbsoluteNumbers.has(targetAbs) &&
+          typeof ep.absoluteEpisodeNumber === "number" &&
+          ep.absoluteEpisodeNumber > 0 &&
+          ep.absoluteEpisodeNumber === targetAbs
+        ) {
+          return true;
+        }
+      }
+      // Mirror Stage 2c fail-closed contract: when explicit Sonarr absolute numbering or a
+      // fraction/multi-part marker (`(1/12)`) is present, never fall back to S01E{n}.
+      if (hasExplicitAbsoluteNumbers || hasFraction) {
+        return false;
+      }
+    }
     if (ep.seasonNumber === 1 && parsed.episodes.includes(ep.episodeNumber)) {
       return true;
     }
@@ -284,9 +313,31 @@ export function computeSeriesEpisodeAvailability(
       ))
     : new Map<number, number>();
 
+  const seriesType = matchContext?.seriesType;
+  const seenAbsolute = new Set<number>();
+  const duplicateAbsoluteNumbers = new Set<number>(matchContext?.duplicateAbsoluteNumbers ?? []);
+  let hasExplicitAbsoluteNumbers = matchContext?.hasExplicitAbsoluteNumbers ?? false;
+  for (const ep of episodes) {
+    if (typeof ep.absoluteEpisodeNumber === "number" && ep.absoluteEpisodeNumber > 0) {
+      hasExplicitAbsoluteNumbers = true;
+      if (seenAbsolute.has(ep.absoluteEpisodeNumber)) {
+        duplicateAbsoluteNumbers.add(ep.absoluteEpisodeNumber);
+      } else {
+        seenAbsolute.add(ep.absoluteEpisodeNumber);
+      }
+    }
+  }
+
   return sortedEpisodes.map((ep) => {
     const matchedParsed = parsedCandidates.filter((candidate) =>
-      matchesEpisode(ep, tvdbId, candidate)
+      matchesEpisode(
+        ep,
+        tvdbId,
+        candidate,
+        seriesType,
+        hasExplicitAbsoluteNumbers,
+        duplicateAbsoluteNumbers
+      )
     );
     const explainHref = buildMatchExplainHref({
       kind: "series",

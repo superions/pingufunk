@@ -8,6 +8,7 @@ import { createReadOnlyArrJsonClient } from "@/lib/read-only-arr-client";
 import { configuredSetting } from "@/lib/settings-schema";
 import type { RequestBudgetLike } from "@/types/budget";
 import { describeError, logger } from "@/lib/logger";
+import { normalizeArrMinimumAvailability, normalizeArrMovieStatus } from "@/lib/arr-movie-status";
 import type { TmdbMovieData } from "@/types";
 
 class RadarrUnavailableError extends Error {
@@ -72,6 +73,8 @@ export interface RadarrLibraryMovie {
   aliases: string[];
   year: number | null;
   runtimeMinutes: number | null;
+  status?: string | null;
+  minimumAvailability?: string | null;
   monitored: boolean;
   hasFile: boolean;
 }
@@ -80,6 +83,8 @@ const libraryRowSchema = z.object({
   id: id,
   monitored: z.boolean(),
   hasFile: z.boolean().optional(),
+  status: z.string().trim().max(40).nullish(),
+  minimumAvailability: z.string().trim().max(40).nullish(),
 });
 
 /** Read the full Radarr library (monitored + hasFile) with per-row isolation for ArrInventory sync. */
@@ -129,6 +134,8 @@ export async function getRadarrLibrarySnapshot(
         aliases: movie.aliases ?? [],
         year: movie.productionYear ?? null,
         runtimeMinutes: movie.runtime,
+        status: normalizeArrMovieStatus(meta.data.status),
+        minimumAvailability: normalizeArrMinimumAvailability(meta.data.minimumAvailability),
         monitored: meta.data.monitored,
         hasFile: meta.data.hasFile === true,
       });

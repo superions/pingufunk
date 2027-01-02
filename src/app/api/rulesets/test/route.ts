@@ -14,6 +14,7 @@ import { normalizeMatchText } from "@/matching/title-normalize";
 
 const MAX_DRY_RUN_CANDIDATES = 25;
 const MAX_SUGGEST_CANDIDATES = 50;
+const MAX_SNAPSHOT_EPISODES = 1000;
 
 const rulesetSuggestSchema = z
   .object({
@@ -27,6 +28,7 @@ const rulesetTestRequestSchema = z.union([rulesetSuggestSchema, rulesetTestSchem
 interface LocalEpisodeRow {
   seasonNumber: number;
   episodeNumber: number;
+  absoluteEpisodeNumber: number | null;
   title: string;
   airDate: string | null;
 }
@@ -39,7 +41,8 @@ function formatEpisodeLabel(ep: LocalEpisodeRow): string {
 function resolveSnapshotEpisode(
   candidate: RulesetDryRunCandidate,
   episodes: readonly LocalEpisodeRow[],
-  strategy: string
+  strategy: string,
+  episodesTruncated: boolean
 ): string | null {
   if (!candidate.matched || episodes.length === 0) return null;
   if (candidate.season !== null && candidate.episode !== null) {
@@ -47,6 +50,26 @@ function resolveSnapshotEpisode(
       (ep) => ep.seasonNumber === candidate.season && ep.episodeNumber === candidate.episode
     );
     return exact ? formatEpisodeLabel(exact) : null;
+  }
+  if (candidate.absoluteEpisode !== null) {
+    const explicit = episodes.filter(
+      (ep) => ep.absoluteEpisodeNumber === candidate.absoluteEpisode
+    );
+    if (explicit.length === 1) return formatEpisodeLabel(explicit[0]!);
+    if (explicit.length > 1) return null;
+    if (
+      episodesTruncated ||
+      episodes.some(
+        (ep) => typeof ep.absoluteEpisodeNumber === "number" && ep.absoluteEpisodeNumber > 0
+      )
+    ) {
+      return null;
+    }
+    const ordered = [...episodes]
+      .filter((ep) => ep.seasonNumber > 0 && ep.episodeNumber > 0)
+      .sort((a, b) => a.seasonNumber - b.seasonNumber || a.episodeNumber - b.episodeNumber);
+    const fallback = ordered[candidate.absoluteEpisode - 1];
+    return fallback ? formatEpisodeLabel(fallback) : null;
   }
   if (candidate.extractedAirDate) {
     const byDate = episodes.filter((ep) => ep.airDate === candidate.extractedAirDate);
@@ -116,7 +139,7 @@ export const POST = withApiHandler(
       sortOrder: "desc",
     });
 
-    const localEpisodes: LocalEpisodeRow[] = draft.tvdbId
+    const rawLocalEpisodes: LocalEpisodeRow[] = draft.tvdbId
       ? await prisma.arrEpisode
           .findMany({
             where: { seriesTvdbId: draft.tvdbId },
@@ -124,20 +147,26 @@ export const POST = withApiHandler(
             select: {
               seasonNumber: true,
               episodeNumber: true,
+              absoluteEpisodeNumber: true,
               title: true,
               airDate: true,
             },
-            take: 1000,
+            take: MAX_SNAPSHOT_EPISODES + 1,
           })
           .catch(() => [])
       : [];
+    const episodesTruncated = rawLocalEpisodes.length > MAX_SNAPSHOT_EPISODES;
+    const localEpisodes = episodesTruncated
+      ? rawLocalEpisodes.slice(0, MAX_SNAPSHOT_EPISODES)
+      : rawLocalEpisodes;
 
     const candidates = entries.map((entry) => {
       const evaluated = evaluateRulesetDraftAgainstItem(catalogueEntryToApiItem(entry), draft);
       const resolvedEpisode = resolveSnapshotEpisode(
         evaluated,
         localEpisodes,
-        draft.matchingStrategy
+        draft.matchingStrategy,
+        episodesTruncated
       );
       return resolvedEpisode ? { ...evaluated, resolvedEpisode } : evaluated;
     });

@@ -946,4 +946,131 @@ describe("S2.1 strictly intra-season runtime inference and S2.2 alternateNames m
     expect(explainedEp2[1].verdict).toBe("rejected");
     expect(explainedEp2[1].rejectionReason).toContain("Doppelfolge");
   });
+
+  it("matches Stage-2c anime episodes via Sonarr absoluteEpisodeNumber and stays fail-closed on fractions, missing runtime, gaps, or conflicts (W2.2)", async () => {
+    const animeShow: TvdbData = {
+      id: 94100,
+      name: "Sternenreise",
+      germanName: "Sternenreise",
+      seriesType: "anime",
+      aliases: [],
+      sonarrVerifiedCoordinates: ["1:1", "2:1", "2:2", "2:3", "2:4", "3:1"],
+      episodes: [
+        mkEpisode(1, 1, "Aufbruch", 24, { absoluteEpisodeNumber: 1 }),
+        // Explicit gap (e.g. recap special skipped): S02E01 has absoluteEpisodeNumber 42, not positional 2!
+        mkEpisode(2, 1, "Der Sturm", 24, { absoluteEpisodeNumber: 42 }),
+        mkEpisode(2, 2, "Das Ziel", 24, { absoluteEpisodeNumber: 43 }),
+        // S02E03 lacks own runtime, but S02 is homogeneous (24 min) -> inferred runtime applies for coordinate matches,
+        // while an exact concrete title match allows an overlength 48-min finale.
+        mkEpisode(2, 3, "Episode 3", null, { absoluteEpisodeNumber: 44 }),
+        mkEpisode(2, 4, "Das grosse Finale", null, { absoluteEpisodeNumber: 45 }),
+        // S03E01 lacks own runtime AND has no homogeneous season siblings -> fail-closed without title match.
+        mkEpisode(3, 1, "Episode 1", null, { absoluteEpisodeNumber: 60 }),
+      ],
+    };
+
+    const hits = matchSonarrEpisodes(
+      animeShow,
+      [
+        // Valid absolute episode match: "Folge 42" -> S02E01
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 42", duration: 24 * 60 },
+        // Homogeneous season runtime inference: S02E03 (abs 44, runtime null) matches 24m but rejects 50m
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 44", duration: 24 * 60 },
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 44", duration: 50 * 60 },
+        // Exact concrete title match on S02E04 (abs 45, runtime null) accepts overlength 48m finale
+        {
+          ...item,
+          topic: "Sternenreise",
+          title: "Sternenreise Folge 45: Das grosse Finale",
+          duration: 48 * 60,
+        },
+        // Missing own AND inferred runtime with placeholder title (abs 60) -> must fail closed!
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 60", duration: 24 * 60 },
+        // Seasonal fraction / multi-part notations and Folge 0 must NEVER match abs 1!
+        { ...item, topic: "Sternenreise", title: "Sternenreise (1/12)", duration: 24 * 60 },
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 1 (1/12)", duration: 24 * 60 },
+        {
+          ...item,
+          topic: "Sternenreise",
+          title: "Sternenreise Folge 1 Teil 1 von 2",
+          duration: 24 * 60,
+        },
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 0", duration: 24 * 60 },
+        // Missing absolute number 2 (even though positional index 2 exists!) -> must fail closed
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 2", duration: 24 * 60 },
+        // Contradicting concrete title of another episode -> must fail closed
+        {
+          ...item,
+          topic: "Sternenreise",
+          title: "Folge 42: Das Ziel",
+          duration: 24 * 60,
+        },
+        // Out-of-tolerance runtime -> must fail closed
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 43", duration: 50 * 60 },
+      ],
+      300,
+      10
+    );
+
+    expect(hits.map((h) => h.episode.absoluteEpisodeNumber)).toEqual([42, 44, 45]);
+    expect(hits[0].episode).toMatchObject({
+      seasonNumber: 2,
+      episodeNumber: 1,
+      absoluteEpisodeNumber: 42,
+    });
+
+    // Duplicate absoluteEpisodeNumber must also fail closed
+    const duplicateAbsShow: TvdbData = {
+      ...animeShow,
+      episodes: [
+        mkEpisode(2, 1, "Der Sturm", 24, { absoluteEpisodeNumber: 42 }),
+        mkEpisode(2, 2, "Das Ziel", 24, { absoluteEpisodeNumber: 42 }),
+      ],
+    };
+    expect(
+      matchSonarrEpisodes(
+        duplicateAbsShow,
+        [{ ...item, topic: "Sternenreise", title: "Sternenreise Folge 42", duration: 24 * 60 }],
+        300,
+        10
+      )
+    ).toEqual([]);
+
+    // explainSeries reports cause-specific German diagnostics for Stage-2c anime candidates
+    const { explainSeries } = await import("./explain-series");
+    const { DEFAULT_LANGUAGE_POLICY } = await import("@/lib/language-policy");
+    const explainOpts = {
+      minDurationSeconds: 300,
+      sonarrTolerance: 10,
+      matchingStrategy: "fuzzy" as const,
+      matchingThreshold: 0.7,
+      languagePolicy: DEFAULT_LANGUAGE_POLICY,
+      ruleTopics: [],
+      enrichmentByItem: new Map(),
+    };
+    const explained = explainSeries(
+      [
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 42", duration: 24 * 60 },
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 43", duration: 50 * 60 },
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 60", duration: 24 * 60 },
+        { ...item, topic: "Sternenreise", title: "Sternenreise Folge 2", duration: 24 * 60 },
+      ],
+      animeShow,
+      explainOpts
+    );
+    expect(explained[0]).toMatchObject({
+      verdict: "matched",
+      matching: { matched: true, matchedEpisode: "S02E01" },
+    });
+    expect(explained[1].rejectionReason).toContain("Laufzeit außerhalb Toleranz");
+    expect(explained[2].rejectionReason).toContain("ohne Laufzeitangabe");
+    expect(explained[3].rejectionReason).toContain("Absolute Episodennummer 2");
+
+    const explainedDup = explainSeries(
+      [{ ...item, topic: "Sternenreise", title: "Sternenreise Folge 42", duration: 24 * 60 }],
+      duplicateAbsShow,
+      explainOpts
+    );
+    expect(explainedDup[0].rejectionReason).toContain("Mehrdeutige absolute Episodennummer 42");
+  });
 });

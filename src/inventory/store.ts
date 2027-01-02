@@ -1,4 +1,5 @@
 import { prisma, writeTransaction } from "@/lib/db";
+import { normalizeArrMinimumAvailability, normalizeArrMovieStatus } from "@/lib/arr-movie-status";
 import { parseAliases } from "@/lib/title-search-terms";
 import { writesEnabled } from "@/lib/write-gate";
 import type { SonarrShow } from "@/inventory/sonarr-provider";
@@ -56,6 +57,9 @@ export function arrSeriesToSonarrShow(row: InventorySeriesSnapshot): SonarrShow 
       seriesId: row.sonarrId,
       seasonNumber: ep.seasonNumber,
       episodeNumber: ep.episodeNumber,
+      ...(ep.absoluteEpisodeNumber !== null && ep.absoluteEpisodeNumber > 0
+        ? { absoluteEpisodeNumber: ep.absoluteEpisodeNumber }
+        : {}),
       title: ep.title,
       aired: ep.airDateUtc,
       ...(ep.airDate ? { airedDay: ep.airDate } : {}),
@@ -87,6 +91,7 @@ function mapSeriesRow(row: {
     seriesTvdbId: number;
     seasonNumber: number;
     episodeNumber: number;
+    absoluteEpisodeNumber: number | null;
     title: string;
     airDate: string | null;
     airDateUtc: Date | null;
@@ -121,6 +126,8 @@ function mapMovieRow(row: {
   aliasesJson: string;
   year: number | null;
   runtimeMinutes: number | null;
+  status: string | null;
+  minimumAvailability: string | null;
   monitored: boolean;
   hasFile: boolean;
   syncedAt: Date;
@@ -134,6 +141,8 @@ function mapMovieRow(row: {
     aliases: parseAliases(row.aliasesJson),
     year: row.year,
     runtimeMinutes: row.runtimeMinutes,
+    status: row.status,
+    minimumAvailability: row.minimumAvailability,
     monitored: row.monitored,
     hasFile: row.hasFile,
     syncedAt: row.syncedAt,
@@ -237,6 +246,7 @@ export async function listWantedArrEpisodes(): Promise<
         seriesTvdbId: row.seriesTvdbId,
         seasonNumber: row.seasonNumber,
         episodeNumber: row.episodeNumber,
+        absoluteEpisodeNumber: row.absoluteEpisodeNumber,
         title: row.title,
         airDate: row.airDate,
         airDateUtc: row.airDateUtc,
@@ -341,6 +351,7 @@ export async function replaceSonarrSnapshot(
         seriesTvdbId: number;
         seasonNumber: number;
         episodeNumber: number;
+        absoluteEpisodeNumber: number | null;
         title: string;
         airDate: string | null;
         airDateUtc: Date | null;
@@ -427,12 +438,19 @@ export async function replaceSonarrSnapshot(
           const runtimeMinutes =
             ep.expectedRuntimeSeconds !== null ? Math.round(ep.expectedRuntimeSeconds / 60) : null;
           const airDate = ep.airedDay ?? null;
+          const absoluteEpisodeNumber =
+            typeof ep.absoluteEpisodeNumber === "number" &&
+            Number.isSafeInteger(ep.absoluteEpisodeNumber) &&
+            ep.absoluteEpisodeNumber > 0
+              ? ep.absoluteEpisodeNumber
+              : null;
           const existingEp = existingEpisodeByPk.get(ep.sonarrId);
           const sameRow =
             existingEp &&
             existingEp.seriesTvdbId === series.tvdbId &&
             existingEp.seasonNumber === ep.seasonNumber &&
             existingEp.episodeNumber === ep.episodeNumber &&
+            existingEp.absoluteEpisodeNumber === absoluteEpisodeNumber &&
             existingEp.title === ep.title &&
             existingEp.airDate === airDate &&
             sameNullableTime(existingEp.airDateUtc, ep.aired) &&
@@ -450,6 +468,7 @@ export async function replaceSonarrSnapshot(
             seriesTvdbId: series.tvdbId,
             seasonNumber: ep.seasonNumber,
             episodeNumber: ep.episodeNumber,
+            absoluteEpisodeNumber,
             title: ep.title,
             airDate,
             airDateUtc: ep.aired,
@@ -521,12 +540,16 @@ export async function replaceRadarrSnapshot(
         aliasesJson: string;
         year: number | null;
         runtimeMinutes: number | null;
+        status: string | null;
+        minimumAvailability: string | null;
         monitored: boolean;
         hasFile: boolean;
         syncedAt: Date;
       }> = [];
       for (const movie of deduped) {
         const aliasesJson = JSON.stringify(movie.aliases);
+        const status = normalizeArrMovieStatus(movie.status);
+        const minimumAvailability = normalizeArrMinimumAvailability(movie.minimumAvailability);
         const existing = existingByTmdb.get(movie.tmdbId);
         const sameRow =
           existing &&
@@ -537,6 +560,8 @@ export async function replaceRadarrSnapshot(
           existing.aliasesJson === aliasesJson &&
           existing.year === movie.year &&
           existing.runtimeMinutes === movie.runtimeMinutes &&
+          existing.status === status &&
+          existing.minimumAvailability === minimumAvailability &&
           existing.monitored === movie.monitored &&
           existing.hasFile === movie.hasFile;
         if (sameRow) continue;
@@ -551,6 +576,8 @@ export async function replaceRadarrSnapshot(
           aliasesJson,
           year: movie.year,
           runtimeMinutes: movie.runtimeMinutes,
+          status,
+          minimumAvailability,
           monitored: movie.monitored,
           hasFile: movie.hasFile,
           syncedAt,

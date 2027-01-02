@@ -2,6 +2,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -21,6 +22,7 @@ import {
   resolveDatabaseConfig,
 } from "../../scripts/database-config.mjs";
 import { postgresqlRequiresTls } from "../../scripts/postgresql-transport.mjs";
+import { inspectSource } from "../../scripts/postgresql-preflight.mjs";
 import { createOnlineSqliteBackup } from "../../scripts/sqlite-backup.mjs";
 import { checkSqliteSchema } from "../../scripts/check-sqlite-schema.mjs";
 import { checkPostgresqlSchema } from "../../scripts/check-postgresql-schema.mjs";
@@ -157,6 +159,90 @@ if (backend === "sqlite") {
             )
             .get() as { name: string } | undefined;
           expect(table?.name).toBe("AutoMigrateMarker");
+        } finally {
+          verifyDb.close();
+        }
+      } finally {
+        rmSync(workDir, { recursive: true, force: true });
+      }
+    });
+
+    it("upgrades a populated pre-W2.2 SQLite database (10 -> 11) and preserves preflight source recognition (W2.2)", () => {
+      const workDir = mkdtempSync(path.join(tmpdir(), "pingufunk-sqlite-w22-upgrade-"));
+      try {
+        const preMigrationsDir = path.join(workDir, "pre-migrations");
+        mkdirSync(preMigrationsDir, { recursive: true });
+        for (const entry of readdirSync(path.resolve("prisma/legacy/sqlite/migrations"))) {
+          if (/^\d{14}_/.test(entry) && entry < "20270102010000_index_hygiene_and_arr_fields") {
+            cpSync(
+              path.resolve("prisma/legacy/sqlite/migrations", entry),
+              path.join(preMigrationsDir, entry),
+              { recursive: true }
+            );
+          }
+        }
+
+        const dbPath = path.join(workDir, "pre-w22.db");
+        const pre = autoMigrateSqlite(dbPath, { migrationsDir: preMigrationsDir });
+        expect(pre.applied.length).toBe(10);
+
+        const seedDb = new DatabaseSync(dbPath);
+        try {
+          seedDb.exec(`
+            INSERT INTO "Download" ("id", "title", "url", "category", "status", "createdAt")
+            VALUES ('dl-pre-w22', 'Existing.Download', 'https://cdn.example/pre.mp4', 'tv', 'queued', '2026-12-31T12:00:00.000Z');
+            INSERT INTO "ArrSeries" ("tvdbId", "sonarrId", "title")
+            VALUES (70001, 1, 'Existing Anime');
+            INSERT INTO "ArrEpisode" ("sonarrEpisodeId", "seriesTvdbId", "seasonNumber", "episodeNumber", "title")
+            VALUES (70010, 70001, 1, 1, 'Pilot');
+            INSERT INTO "ArrMovie" ("tmdbId", "radarrId", "title", "originalTitle")
+            VALUES (80001, 1, 'Existing Movie', 'Existing Movie');
+          `);
+        } finally {
+          seedDb.close();
+        }
+
+        // Pre-W2.2 10-migration SQLite DB must still be recognized by PostgreSQL migration preflight!
+        const preInspection = inspectSource(dbPath);
+        expect(preInspection.variant).toBe("downloadPriority");
+        expect(preInspection.ledgerNames).toHaveLength(10);
+
+        // Apply Migration #11 onto the populated database.
+        const upgraded = autoMigrateSqlite(dbPath);
+        expect(upgraded.applied).toEqual(["20270102010000_index_hygiene_and_arr_fields"]);
+        expect(() => checkSqliteSchema(dbPath)).not.toThrow();
+
+        const postInspection = inspectSource(dbPath);
+        expect(postInspection.variant).toBe("current");
+        expect(postInspection.ledgerNames).toHaveLength(11);
+
+        const verifyDb = new DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const indexes = verifyDb
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .all() as Array<{ name: string }>;
+          const indexNames = indexes.map((row) => row.name);
+          expect(indexNames).not.toContain("Download_status_idx");
+          expect(indexNames).toContain("Download_status_priority_createdAt_id_idx");
+          expect(indexNames).toContain("Download_status_completedAt_idx");
+          expect(indexNames).toContain("SourceEnrichment_expiresAt_idx");
+          expect(indexNames).toContain("TvdbSeries_expiresAt_idx");
+          expect(indexNames).toContain("TmdbMovie_expiresAt_idx");
+
+          expect(
+            verifyDb
+              .prepare(
+                'SELECT "absoluteEpisodeNumber" FROM "ArrEpisode" WHERE "sonarrEpisodeId" = 70010'
+              )
+              .get()
+          ).toEqual({ absoluteEpisodeNumber: null });
+          expect(
+            verifyDb
+              .prepare(
+                'SELECT "status", "minimumAvailability" FROM "ArrMovie" WHERE "tmdbId" = 80001'
+              )
+              .get()
+          ).toEqual({ status: null, minimumAvailability: null });
         } finally {
           verifyDb.close();
         }
@@ -410,7 +496,7 @@ if (backend === "sqlite") {
         const pre = await autoMigratePostgresql(schemaUrl, { migrationsDir: preMigrationsDir });
         expect(pre.applied.length).toBe(12);
 
-        // Populate CatalogueItem before applying migration #13 (German stopword, ß, diacritics/ligatures)
+        // Populate CatalogueItem, Download, and Arr snapshots before applying migrations #13 + #14
         await admin.query(
           `INSERT INTO "${schemaName}"."CatalogueItem" ("id", "channel", "topic", "title", "urlVideo")
            VALUES
@@ -418,10 +504,40 @@ if (backend === "sqlite") {
              ('row-sharps', 'ARD', 'Lindenstraße', 'Große Straße', 'https://cdn.example/2.mp4'),
              ('row-euro', 'ARTE.DE', 'Café Pulse', 'Le Garçon & Søren', 'https://cdn.example/3.mp4')`
         );
+        await admin.query(
+          `INSERT INTO "${schemaName}"."Download" ("id", "title", "url", "category", "status")
+           VALUES ('dl-pre-w22', 'Existing.Download', 'https://cdn.example/pre.mp4', 'tv', 'queued')`
+        );
+        await admin.query(
+          `INSERT INTO "${schemaName}"."ArrSeries" ("tvdbId", "sonarrId", "title")
+           VALUES (70001, 1, 'Existing Anime')`
+        );
+        await admin.query(
+          `INSERT INTO "${schemaName}"."ArrEpisode" ("sonarrEpisodeId", "seriesTvdbId", "seasonNumber", "episodeNumber", "title")
+           VALUES (70010, 70001, 1, 1, 'Pilot')`
+        );
+        await admin.query(
+          `INSERT INTO "${schemaName}"."ArrMovie" ("tmdbId", "radarrId", "title", "originalTitle")
+           VALUES (80001, 1, 'Existing Movie', 'Existing Movie')`
+        );
 
-        // Apply migration #13 (and any subsequent migrations) on the populated table
+        // Apply migrations #13 + #14 on the populated tables
         const upgraded = await autoMigratePostgresql(schemaUrl);
         expect(upgraded.applied).toContain("20270102000000_catalogue_simple_folded_fts");
+        expect(upgraded.applied).toContain("20270102010000_index_hygiene_and_arr_fields");
+
+        // Verify pre-existing Download/Arr rows survived Migration #14 cleanly with NULL new columns
+        const upgradedEp = await admin.query<{ absoluteEpisodeNumber: number | null }>(
+          `SELECT "absoluteEpisodeNumber" FROM "${schemaName}"."ArrEpisode" WHERE "sonarrEpisodeId" = 70010`
+        );
+        expect(upgradedEp.rows).toEqual([{ absoluteEpisodeNumber: null }]);
+        const upgradedMovie = await admin.query<{
+          status: string | null;
+          minimumAvailability: string | null;
+        }>(
+          `SELECT "status", "minimumAvailability" FROM "${schemaName}"."ArrMovie" WHERE "tmdbId" = 80001`
+        );
+        expect(upgradedMovie.rows).toEqual([{ status: null, minimumAvailability: null }]);
 
         process.env.DATABASE_URL = schemaUrl;
         await expect(checkPostgresqlSchema()).resolves.toBeUndefined();

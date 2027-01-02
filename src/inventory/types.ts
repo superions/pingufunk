@@ -3,6 +3,7 @@ export interface InventoryEpisodeSnapshot {
   seriesTvdbId: number;
   seasonNumber: number;
   episodeNumber: number;
+  absoluteEpisodeNumber: number | null;
   title: string;
   airDate: string | null;
   airDateUtc: Date | null;
@@ -36,6 +37,8 @@ export interface InventoryMovieSnapshot {
   aliases: string[];
   year: number | null;
   runtimeMinutes: number | null;
+  status: string | null;
+  minimumAvailability: string | null;
   monitored: boolean;
   hasFile: boolean;
   syncedAt: Date;

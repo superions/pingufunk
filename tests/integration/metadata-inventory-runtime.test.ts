@@ -1650,7 +1650,291 @@ for (const provider of selectedTestBackends()) {
       expect(await prisma.sourceEnrichment.findMany({ select: { urlHash: true } })).toEqual([
         { urlHash: "p23-active-enrich" },
       ]);
+
+      // W2.2: Persist ArrEpisode.absoluteEpisodeNumber + ArrMovie.status/minimumAvailability,
+      // resolve Stage-2c + ByAbsoluteEpisodeNumber through readArrSeriesSnapshotForMetadata()
+      // (live Newznab/search path), verify anime /shows availability, and verify legacy null fail-open.
+      const { replaceRadarrSnapshot, listArrSeriesSnapshots } =
+        await import("../../src/inventory/store");
+      const { readArrSeriesSnapshotForMetadata } = await import("../../src/metadata/arr-bridge");
+      const { warmWantedInventoryEnrichment } = await import("../../src/server/enrichment-worker");
+      const { matchSonarrEpisodes } = await import("../../src/matching/series-episode-match");
+      const { evaluateSeriesRulesetsReadOnly } = await import("../../src/matching/series-rulesets");
+      const { mergeSonarrShow } = await import("../../src/metadata/sonarr-metadata");
+      const { clearRulesetsMemoryCache, ensureRulesetsLoaded } =
+        await import("../../src/matching/rulesets");
+
+      await replaceSonarrSnapshot([
+        {
+          series: {
+            sonarrId: 501,
+            tvdbId: 55001,
+            title: "Anime Test",
+            monitored: true,
+            seriesType: "anime",
+            aliases: [],
+          },
+          episodes: [
+            {
+              sonarrId: 5000,
+              seriesId: 501,
+              seasonNumber: 1,
+              episodeNumber: 1,
+              absoluteEpisodeNumber: 1,
+              title: "Episode 1",
+              aired: new Date("2025-05-01T18:00:00Z"),
+              airedDay: "2025-05-01",
+              expectedRuntimeSeconds: 1440,
+              monitored: true,
+              hasFile: false,
+            },
+            {
+              sonarrId: 5001,
+              seriesId: 501,
+              seasonNumber: 2,
+              episodeNumber: 5,
+              absoluteEpisodeNumber: 42,
+              title: "Episode 42",
+              aired: new Date("2026-05-01T18:00:00Z"),
+              airedDay: "2026-05-01",
+              expectedRuntimeSeconds: 1440,
+              monitored: true,
+              hasFile: false,
+            },
+          ],
+        },
+      ]);
+      const seriesSnaps = await listArrSeriesSnapshots({ includeEpisodes: true });
+      expect(
+        seriesSnaps[0]?.episodes.find((ep) => ep.sonarrEpisodeId === 5001)?.absoluteEpisodeNumber
+      ).toBe(42);
+
+      // Live metadata bridge (used by resolveSeries -> Newznab tvsearch / /api/search) MUST propagate absoluteEpisodeNumber!
+      const bridgedShow = await readArrSeriesSnapshotForMetadata(55001);
+      expect(bridgedShow?.episodes.find((ep) => ep.sonarrId === 5001)?.absoluteEpisodeNumber).toBe(
+        42
+      );
+      const animeTvdb = mergeSonarrShow(null, bridgedShow)!;
+      expect(
+        animeTvdb.episodes.find((ep) => ep.seasonNumber === 2 && ep.episodeNumber === 5)
+          ?.absoluteEpisodeNumber
+      ).toBe(42);
+
+      // Stage 2c native anime matching via the live readArrSeriesSnapshotForMetadata() path
+      const animeItem42 = {
+        channel: "ARD",
+        topic: "Anime Test",
+        title: "Anime Test - Folge 42",
+        description: "",
+        filmlisteTimestamp: 1_795_000_000,
+        duration: 1440,
+        size: 1000,
+        url_website: "https://example.invalid/anime-42",
+        url_video: "https://example.invalid/anime-42.mp4",
+        url_video_low: "",
+        url_video_hd: "",
+      };
+      const animeItemGap = {
+        ...animeItem42,
+        title: "Anime Test - Folge 2",
+        url_website: "https://example.invalid/anime-2",
+        url_video: "https://example.invalid/anime-2.mp4",
+      };
+      const animeItemFraction = {
+        ...animeItem42,
+        title: "Anime Test (1/12)",
+        url_website: "https://example.invalid/anime-frac",
+        url_video: "https://example.invalid/anime-frac.mp4",
+      };
+      const stage2cHits = matchSonarrEpisodes(
+        animeTvdb,
+        [animeItem42, animeItemGap, animeItemFraction],
+        300,
+        10
+      );
+      expect(stage2cHits).toHaveLength(1);
+      expect(stage2cHits[0]?.episode).toMatchObject({
+        seasonNumber: 2,
+        episodeNumber: 5,
+        absoluteEpisodeNumber: 42,
+      });
+
+      await replaceRadarrSnapshot([
+        {
+          radarrId: 601,
+          tmdbId: 66001,
+          imdbId: "tt6600001",
+          title: "Unveröffentlichter Blockbuster",
+          originalTitle: "Unreleased Blockbuster",
+          aliases: [],
+          year: 2028,
+          runtimeMinutes: 120,
+          status: "announced",
+          minimumAvailability: "released",
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          radarrId: 602,
+          tmdbId: 66002,
+          imdbId: "tt6600002",
+          title: "Erschienener Spielfilm",
+          originalTitle: "Released Film",
+          aliases: [],
+          year: 2025,
+          runtimeMinutes: 95,
+          status: "released",
+          minimumAvailability: "released",
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          radarrId: 603,
+          tmdbId: 66003,
+          imdbId: "tt6600003",
+          title: "Legacy Film Ohne Status",
+          originalTitle: "Legacy Movie Without Status",
+          aliases: [],
+          year: 2024,
+          runtimeMinutes: 92,
+          status: null,
+          minimumAvailability: null,
+          monitored: true,
+          hasFile: false,
+        },
+      ]);
+      const movieSnaps = await listArrMovieSnapshots();
+      expect(movieSnaps.find((m) => m.tmdbId === 66001)).toMatchObject({
+        status: "announced",
+        minimumAvailability: "released",
+      });
+      expect(movieSnaps.find((m) => m.tmdbId === 66003)).toMatchObject({
+        status: null,
+        minimumAvailability: null,
+      });
+
+      const searchedQueries: string[] = [];
+      const spyStore = {
+        status: async () => ({
+          itemCount: 10,
+          lastFullSyncAt: new Date(),
+          lastDiffSyncAt: null,
+          lastError: null,
+          syncing: false,
+          stale: false,
+          syncGeneration: 1,
+        }),
+        search: async (req: { queries: Array<{ query: string }> }) => {
+          for (const q of req.queries) searchedQueries.push(q.query);
+          if (req.queries.some((q) => q.query.includes("Anime Test"))) {
+            return [
+              {
+                id: "cat-anime-42",
+                channel: "ARD",
+                topic: "Anime Test",
+                title: "Anime Test - Folge 42",
+                description: "",
+                duration: 1440,
+                size: 1000,
+                broadcastAt: 1_795_000_000,
+                catalogueUpdatedAt: 1_795_000_000,
+                urlWebsite: "https://example.invalid/anime-42",
+                urlVideo: "https://example.invalid/anime-42.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                isNew: false,
+              },
+              {
+                id: "cat-anime-frac",
+                channel: "ARD",
+                topic: "Anime Test",
+                title: "Anime Test (1/12)",
+                description: "",
+                duration: 1440,
+                size: 1000,
+                broadcastAt: 1_795_000_000,
+                catalogueUpdatedAt: 1_795_000_000,
+                urlWebsite: "https://example.invalid/anime-frac",
+                urlVideo: "https://example.invalid/anime-frac.mp4",
+                urlVideoLow: "",
+                urlVideoHd: "",
+                urlSubtitle: "",
+                isNew: false,
+              },
+            ];
+          }
+          return [];
+        },
+        findByVideoUrl: async () => null,
+        findDownloadMetadataByVideoUrl: async () => null,
+        replaceAll: async () => ({ upserted: 0 }),
+        applyDiff: async () => ({ upserted: 0 }),
+        close: async () => undefined,
+      };
+
+      // Warmup skips the announced movie while still searching for released AND legacy null-status movies.
+      await warmWantedInventoryEnrichment({ store: spyStore as never, maxCandidates: 10 });
+      expect(searchedQueries).toContain("Erschienener Spielfilm");
+      expect(searchedQueries).toContain("Legacy Film Ohne Status");
+      expect(searchedQueries).not.toContain("Unveröffentlichter Blockbuster");
+
+      // computeInventoryAvailability skips FTS for announced movie, fails open on legacy null-status movie,
+      // and matches Stage-2c anime episodes by absoluteEpisodeNumber while failing closed on `(1/12)` fractions.
+      searchedQueries.length = 0;
+      const avail = await computeInventoryAvailability({
+        store: spyStore as never,
+        type: "all",
+      });
+      expect(searchedQueries).toContain("Erschienener Spielfilm");
+      expect(searchedQueries).toContain("Legacy Film Ohne Status");
+      expect(searchedQueries).not.toContain("Unveröffentlichter Blockbuster");
+      expect(avail.movies.find((m) => m.tmdbId === 66001)).toMatchObject({
+        status: "not_found",
+        releaseStatus: "announced",
+        minimumAvailability: "released",
+      });
+      const animeAvail = avail.series.find((s) => s.tvdbId === 55001);
+      expect(
+        animeAvail?.episodes.find((ep) => ep.seasonNumber === 2 && ep.episodeNumber === 5)?.status
+      ).toBe("available");
+      expect(
+        animeAvail?.episodes.find((ep) => ep.seasonNumber === 1 && ep.episodeNumber === 1)?.status
+      ).toBe("not_found");
+
+      // Verify Stage-3 ByAbsoluteEpisodeNumber ruleset matching uses persisted absoluteEpisodeNumber
+      await prisma.generatedRuleset.create({
+        data: {
+          topic: "Anime Test",
+          tvdbId: 55001,
+          showName: "Anime Test",
+          matchingStrategy: "ByAbsoluteEpisodeNumber",
+          filters: "[]",
+          episodeRegex: "Folge\\s+(\\d+)",
+          seasonRegex: "",
+          titleRegexRules: "[]",
+        },
+      });
+      clearRulesetsMemoryCache();
+      await ensureRulesetsLoaded();
+      const hit42 = evaluateSeriesRulesetsReadOnly(animeItem42, animeTvdb, 300, 10, "fuzzy", 0.7);
+      expect(hit42.matched?.episode).toMatchObject({
+        seasonNumber: 2,
+        episodeNumber: 5,
+        absoluteEpisodeNumber: 42,
+      });
+      const missGap = evaluateSeriesRulesetsReadOnly(
+        animeItemGap,
+        animeTvdb,
+        300,
+        10,
+        "fuzzy",
+        0.7
+      );
+      expect(missGap.matched).toBeNull();
     } finally {
+      const { clearRulesetsMemoryCache } = await import("../../src/matching/rulesets");
+      clearRulesetsMemoryCache();
       if (pg) {
         await prisma.generatedRuleset.deleteMany();
         await prisma.sourceEnrichment.deleteMany();

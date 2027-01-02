@@ -26,6 +26,8 @@ const MS_PER_DAY = 86_400_000;
 
 export interface BatchedSeriesAvailabilityContext {
   seasonRuntimesBySeries: Map<number, Map<number, number>>;
+  hasExplicitAbsoluteNumbersBySeries: Set<number>;
+  duplicateAbsoluteNumbersBySeries: Map<number, Set<number>>;
   extraAliasesBySeries: Map<number, string[]>;
   ruleTopicsBySeries: Map<number, string[]>;
 }
@@ -170,11 +172,19 @@ export async function loadBatchedSeriesAvailabilityContext(
   tolerancePercent: number
 ): Promise<BatchedSeriesAvailabilityContext> {
   const seasonRuntimesBySeries = new Map<number, Map<number, number>>();
+  const hasExplicitAbsoluteNumbersBySeries = new Set<number>();
+  const duplicateAbsoluteNumbersBySeries = new Map<number, Set<number>>();
   const extraAliasesBySeries = new Map<number, string[]>();
   const ruleTopicsBySeries = new Map<number, string[]>();
 
   if (tvdbIds.length === 0) {
-    return { seasonRuntimesBySeries, extraAliasesBySeries, ruleTopicsBySeries };
+    return {
+      seasonRuntimesBySeries,
+      hasExplicitAbsoluteNumbersBySeries,
+      duplicateAbsoluteNumbersBySeries,
+      extraAliasesBySeries,
+      ruleTopicsBySeries,
+    };
   }
 
   const uniqueIds = [...new Set(tvdbIds)];
@@ -183,16 +193,23 @@ export async function loadBatchedSeriesAvailabilityContext(
     idChunks.push(uniqueIds.slice(i, i + 500));
   }
 
-  // 1. Batched season runtimes including already-downloaded sibling episodes (`hasFile: true`)
-  //    so S2.1 intra-season runtime inference works even when E01/E02 are already on disk.
+  // 1. Batched season runtimes & absolute-number inventory across ALL episodes (including
+  //    already-downloaded `hasFile: true` rows) so S2.1 runtime inference and Stage-2c anime
+  //    fail-closed checks match live `matchSonarrEpisodes()`.
   const episodesBySeries = new Map<
     number,
     Array<{ seasonNumber: number; runtime: number | null }>
   >();
+  const seenAbsoluteBySeries = new Map<number, Set<number>>();
   for (const chunk of idChunks) {
     const rows = await prisma.arrEpisode.findMany({
       where: { seriesTvdbId: { in: chunk } },
-      select: { seriesTvdbId: true, seasonNumber: true, runtimeMinutes: true },
+      select: {
+        seriesTvdbId: true,
+        seasonNumber: true,
+        runtimeMinutes: true,
+        absoluteEpisodeNumber: true,
+      },
     });
     for (const row of rows) {
       let list = episodesBySeries.get(row.seriesTvdbId);
@@ -201,6 +218,24 @@ export async function loadBatchedSeriesAvailabilityContext(
         episodesBySeries.set(row.seriesTvdbId, list);
       }
       list.push({ seasonNumber: row.seasonNumber, runtime: row.runtimeMinutes });
+      if (typeof row.absoluteEpisodeNumber === "number" && row.absoluteEpisodeNumber > 0) {
+        hasExplicitAbsoluteNumbersBySeries.add(row.seriesTvdbId);
+        let seen = seenAbsoluteBySeries.get(row.seriesTvdbId);
+        if (!seen) {
+          seen = new Set<number>();
+          seenAbsoluteBySeries.set(row.seriesTvdbId, seen);
+        }
+        if (seen.has(row.absoluteEpisodeNumber)) {
+          let dupes = duplicateAbsoluteNumbersBySeries.get(row.seriesTvdbId);
+          if (!dupes) {
+            dupes = new Set<number>();
+            duplicateAbsoluteNumbersBySeries.set(row.seriesTvdbId, dupes);
+          }
+          dupes.add(row.absoluteEpisodeNumber);
+        } else {
+          seen.add(row.absoluteEpisodeNumber);
+        }
+      }
     }
   }
   for (const [tvdbId, eps] of episodesBySeries) {
@@ -253,7 +288,13 @@ export async function loadBatchedSeriesAvailabilityContext(
     if (topics.length > 0) ruleTopicsBySeries.set(tvdbId, topics);
   }
 
-  return { seasonRuntimesBySeries, extraAliasesBySeries, ruleTopicsBySeries };
+  return {
+    seasonRuntimesBySeries,
+    hasExplicitAbsoluteNumbersBySeries,
+    duplicateAbsoluteNumbersBySeries,
+    extraAliasesBySeries,
+    ruleTopicsBySeries,
+  };
 }
 
 /** Build deduplicated series catalogue search terms (verified rule topics first, capped at 6). */

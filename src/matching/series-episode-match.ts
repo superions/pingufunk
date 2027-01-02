@@ -501,6 +501,96 @@ export function matchSonarrEpisodes(
       }
     }
 
+    // Stage 2c: Native anime absolute episode match (`show.seriesType === "anime"`) via
+    // episode-only numbers (`Folge 42`, `Episode 105`) backed by Sonarr `absoluteEpisodeNumber`.
+    // Never interpret seasonal fraction/multi-part markers (`(1/12)`, `Teil 1 von 12`) as absolute numbers.
+    if (
+      show.seriesType === "anime" &&
+      sourceSeason === null &&
+      sourceEpisodes.length === 1 &&
+      multiPart === null &&
+      !/\(\s*\d+\s*\/\s*\d+\s*\)/.test(item.title)
+    ) {
+      const targetAbsolute = sourceEpisodes[0];
+      const animeMatches =
+        targetAbsolute > 0
+          ? episodeInfos.filter((info) => info.episode.absoluteEpisodeNumber === targetAbsolute)
+          : [];
+      if (animeMatches.length === 1) {
+        const matchedAnime = animeMatches[0];
+        const yearConflict = sourceYears.some(
+          (year) => matchedAnime.airedYear === null || year !== matchedAnime.airedYear
+        );
+        const titleMatched = !matchedAnime.isPlaceholder && titleMatches.has(matchedAnime.episode);
+        let contradictsOther = false;
+        if (
+          !titleMatched &&
+          title &&
+          !nameSet.has(normalizeMatchText(cleanedTitle)) &&
+          !isGenericEpisodeSegment(cleanedTitle, titleNum)
+        ) {
+          allShowConcreteTitleIndexes ??= buildEpisodeTitleIndexes(show.episodes, names, true);
+          const knownMatches = lookupTitleMatches(allShowConcreteTitleIndexes, title, titleNum);
+          contradictsOther = knownMatches.size > 0 && !knownMatches.has(matchedAnime.episode);
+        }
+        if (yearConflict || contradictsOther) {
+          recordDecision(
+            "identity",
+            yearConflict ? "year_conflict" : "alias_conflict",
+            "conflicting"
+          );
+          continue;
+        }
+        if (!titleMatched && !matchedAnime.hasValidRuntime) {
+          recordDecision("runtime", "runtime_missing", "missing");
+          continue;
+        }
+        // Apply intra-season inferred runtime only when the episode lacks its own positive
+        // runtime and relied on coordinate matching (never reject an exact title match on a longer finale).
+        const effectiveRuntime =
+          matchedAnime.ownRuntime ?? (titleMatched ? null : matchedAnime.inferredRuntime);
+        const durationOk = verifiedDurationCheck(
+          item.duration,
+          effectiveRuntime === null ? null : effectiveRuntime * 60,
+          minimumSeconds,
+          tolerancePercent
+        ).accepted;
+        recordDecision("identity", "identity_verified", "proven");
+        recordDecision(
+          "runtime",
+          !durationOk
+            ? "runtime_outside_tolerance"
+            : effectiveRuntime !== null
+              ? "runtime_verified"
+              : "runtime_missing",
+          !durationOk ? "conflicting" : effectiveRuntime !== null ? "proven" : "missing"
+        );
+        if (durationOk) {
+          matches.push({
+            episode: matchedAnime.episode,
+            item,
+            showName: show.germanName || show.name,
+            releaseShowName: show.sonarrReleaseName,
+            matchedTitle: item.title,
+            tvdbId: show.id,
+            ...seriesMatchMeta(show),
+          });
+        }
+        continue;
+      }
+      if (
+        animeMatches.length > 1 ||
+        episodeInfos.some(
+          (info) =>
+            typeof info.episode.absoluteEpisodeNumber === "number" &&
+            info.episode.absoluteEpisodeNumber > 0
+        )
+      ) {
+        recordDecision("identity", "coordinate_conflict", "conflicting");
+        continue;
+      }
+    }
+
     let possible: TvdbData["episodes"][number][];
     if (sourceSeason === null && sourceEpisodes.length === 0 && sourceYears.length === 0) {
       possible = [...titleMatches];

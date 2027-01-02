@@ -23,6 +23,8 @@ model TvdbSeries {
   cachedAt   DateTime      @default(now()) @db.Timestamptz(3)
   expiresAt  DateTime      @db.Timestamptz(3)
   episodes   TvdbEpisode[]
+
+  @@index([expiresAt])
 }
 
 model TvdbEpisode {
@@ -57,7 +59,8 @@ model Download {
   createdAt         DateTime  @default(now()) @db.Timestamptz(3)
   completedAt       DateTime? @db.Timestamptz(3)
 
-  @@index([status])
+  @@index([status, priority, createdAt, id])
+  @@index([status, completedAt])
 }
 
 // Receipt survives deliberate history removal/retry; no FK cascade to a job.
@@ -116,6 +119,7 @@ model TmdbMovie {
   expiresAt      DateTime @db.Timestamptz(3)
 
   @@index([imdbId])
+  @@index([expiresAt])
 }
 
 // Read-only snapshots of monitored Sonarr/Radarr inventory; Arr remains sole source of truth.
@@ -141,34 +145,37 @@ model ArrSeries {
 }
 
 model ArrEpisode {
-  sonarrEpisodeId Int       @id
-  seriesTvdbId    Int
-  seasonNumber    Int
-  episodeNumber   Int
-  title           String    @default("")
-  airDate         String?
-  airDateUtc      DateTime? @db.Timestamptz(3)
-  runtimeMinutes  Int?
-  monitored       Boolean   @default(false)
-  hasFile         Boolean   @default(false)
-  syncedAt        DateTime  @default(now()) @db.Timestamptz(3)
-  series          ArrSeries @relation(fields: [seriesTvdbId], references: [tvdbId], onDelete: Cascade, onUpdate: Cascade)
+  sonarrEpisodeId       Int       @id
+  seriesTvdbId          Int
+  seasonNumber          Int
+  episodeNumber         Int
+  absoluteEpisodeNumber Int?
+  title                 String    @default("")
+  airDate               String?
+  airDateUtc            DateTime? @db.Timestamptz(3)
+  runtimeMinutes        Int?
+  monitored             Boolean   @default(false)
+  hasFile               Boolean   @default(false)
+  syncedAt              DateTime  @default(now()) @db.Timestamptz(3)
+  series                ArrSeries @relation(fields: [seriesTvdbId], references: [tvdbId], onDelete: Cascade, onUpdate: Cascade)
 
   @@index([seriesTvdbId, monitored, hasFile])
 }
 
 model ArrMovie {
-  tmdbId         Int      @id
-  radarrId       Int
-  imdbId         String?
-  title          String
-  originalTitle  String
-  aliasesJson    String   @default("[]")
-  year           Int?
-  runtimeMinutes Int?
-  monitored      Boolean  @default(true)
-  hasFile        Boolean  @default(false)
-  syncedAt       DateTime @default(now()) @db.Timestamptz(3)
+  tmdbId              Int      @id
+  radarrId            Int
+  imdbId              String?
+  title               String
+  originalTitle       String
+  aliasesJson         String   @default("[]")
+  year                Int?
+  runtimeMinutes      Int?
+  status              String?
+  minimumAvailability String?
+  monitored           Boolean  @default(true)
+  hasFile             Boolean  @default(false)
+  syncedAt            DateTime @default(now()) @db.Timestamptz(3)
 
   @@index([monitored, hasFile])
   @@index([imdbId])
@@ -193,6 +200,7 @@ model SourceEnrichment {
   expiresAt             DateTime  @db.Timestamptz(3)
 
   @@index([sourceModule, expiresAt])
+  @@index([expiresAt])
 }
 
 // PostgreSQL-only operational state; never imported from the legacy SQLite source.

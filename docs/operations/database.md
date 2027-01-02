@@ -69,8 +69,16 @@ Anwendungs-Schreibzugriffs.
 
 ### Rekonstruierbare Caches & Snapshots (bauen sich selbstständig neu auf)
 
-- `TmdbMovie`, `ArrSeries`, `ArrEpisode`, `ArrMovie`, `SourceEnrichment`
+- `TmdbMovie`, `ArrSeries`, `ArrEpisode` (inkl. optionaler
+  `absoluteEpisodeNumber` für Anime- und `ByAbsoluteEpisodeNumber`-Matching),
+  `ArrMovie` (inkl. optionalem Radarr-`status` und `minimumAvailability` für
+  Warmup-Skip und ehrliche `/shows`-Status-Badges), `SourceEnrichment`
   (natürliche Primärschlüssel, keine Autoincrement-Sequenzen).
+- **Index-Hygiene (Migration `20270102010000_index_hygiene_and_arr_fields`):**
+  `Download` trägt gezielte Composite-Indizes (`[status, priority, createdAt, id]`
+  für Worker-Scans und `[status, completedAt]` für History/Retention statt
+  redundanter Einzelspalten-Indizes); `SourceEnrichment`, `TvdbSeries` und
+  `TmdbMovie` tragen jeweils `[expiresAt]`-Indizes für `pruneExpiredDatabaseCaches()`.
 - **Lokaler Mediathek-Katalog (paritätisch auf beiden Backends):**
   - **SQLite:** Separate Datei `catalogue.sqlite` neben der Haupt-DB
     (`node:sqlite` + WAL + `contentless_delete=1`-`FTS5` über Unicode-NFD-/

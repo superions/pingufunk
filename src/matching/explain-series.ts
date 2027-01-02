@@ -13,6 +13,7 @@ import {
 } from "@/metadata/sonarr-metadata";
 import { parseEpisodeFromTitle } from "@/matching/release-title";
 import { ensureRulesetsLoaded } from "@/matching/rulesets";
+import { parseMultiPartNotation } from "@/matching/title-normalize";
 import { verifiedRuleTopics } from "@/matching/tv-search-terms";
 import type { ApiResultItem, MatchedEpisodeInfo, TvdbData, TvdbEpisode } from "@/types";
 import {
@@ -104,6 +105,9 @@ export async function loadReadOnlySeries(tvdbId: number): Promise<ReadOnlyLoaded
         seriesId: arrSeries.sonarrId,
         seasonNumber: ep.seasonNumber,
         episodeNumber: ep.episodeNumber,
+        ...(ep.absoluteEpisodeNumber !== null && ep.absoluteEpisodeNumber > 0
+          ? { absoluteEpisodeNumber: ep.absoluteEpisodeNumber }
+          : {}),
         title: ep.title,
         aired: ep.airDateUtc ?? (ep.airDate ? new Date(`${ep.airDate}T00:00:00Z`) : null),
         ...(ep.airDate ? { airedDay: ep.airDate } : {}),
@@ -252,6 +256,54 @@ function diagnoseSeriesRejection(
         ).accepted
       ) {
         return `Laufzeit außerhalb Toleranz (${Math.round(item.duration / 60)} Min vs. ${effectiveRuntime} Min)`;
+      }
+    }
+  } else if (
+    show.seriesType === "anime" &&
+    parsed.season === null &&
+    parsed.episodes.length === 1 &&
+    parseMultiPartNotation(item.title) === null &&
+    !/\(\s*\d+\s*\/\s*\d+\s*\)/.test(item.title)
+  ) {
+    const targetAbsolute = parsed.episodes[0];
+    if (targetAbsolute > 0) {
+      const animeMatches = show.episodes.filter(
+        (candidate) => candidate.absoluteEpisodeNumber === targetAbsolute
+      );
+      if (animeMatches.length > 1) {
+        return `Mehrdeutige absolute Episodennummer ${targetAbsolute} im Serienbestand`;
+      }
+      if (animeMatches.length === 1) {
+        const ep = animeMatches[0]!;
+        const coord = `${ep.seasonNumber}:${ep.episodeNumber}`;
+        if (show.sonarrBlockedCoordinates?.includes(coord)) {
+          return `Episode ${formatEpisodeCode(ep)} wegen Metadaten-Konflikt zwischen TVDB/TMDB und Sonarr gesperrt`;
+        }
+        const ownRuntime = normalizePositiveRuntime(ep.runtime);
+        const effectiveRuntime =
+          ownRuntime ??
+          (ep.seasonNumber > 0 ? (seasonConsistentRuntimes.get(ep.seasonNumber) ?? null) : null);
+        if (effectiveRuntime === null) {
+          return "Episode ohne Laufzeitangabe in Sonarr/TVDB (kein sicherer Koordinaten-Match)";
+        }
+        if (
+          !verifiedDurationCheck(
+            item.duration,
+            effectiveRuntime * 60,
+            options.minDurationSeconds,
+            options.sonarrTolerance
+          ).accepted
+        ) {
+          return `Laufzeit außerhalb Toleranz (${Math.round(item.duration / 60)} Min vs. ${effectiveRuntime} Min)`;
+        }
+      } else if (
+        show.episodes.some(
+          (candidate) =>
+            typeof candidate.absoluteEpisodeNumber === "number" &&
+            candidate.absoluteEpisodeNumber > 0
+        )
+      ) {
+        return `Absolute Episodennummer ${targetAbsolute} im Sonarr-Serienbestand nicht vorhanden`;
       }
     }
   }

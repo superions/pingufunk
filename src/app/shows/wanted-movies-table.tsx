@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { AlertTriangle, Clock, Film, Search, SearchCheck } from "lucide-react";
+import { AlertTriangle, CalendarClock, Clock, Film, Search, SearchCheck } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -13,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { arrMovieStatusBadge } from "@/lib/arr-movie-status";
 import { formatExpiryBadge } from "@/lib/expiry-format";
 import type { MovieMatchBlockReason, WantedMovieAvailability } from "@/orchestration/availability";
 
@@ -55,6 +56,10 @@ export function WantedMoviesTable({ movies }: WantedMoviesTableProps) {
           <TableBody>
             {movies.map((movie) => {
               const expiry = formatExpiryBadge(movie.earliestAvailableUntil);
+              const releaseBadge = arrMovieStatusBadge(
+                movie.releaseStatus,
+                movie.minimumAvailability
+              );
               return (
                 <TableRow key={movie.tmdbId}>
                   <TableCell className="font-medium">
@@ -68,6 +73,12 @@ export function WantedMoviesTable({ movies }: WantedMoviesTableProps) {
                         <Badge variant={expiry.urgent ? "destructive" : "outline"}>
                           <Clock className="w-3 h-3 mr-1" />
                           {expiry.label}
+                        </Badge>
+                      )}
+                      {releaseBadge && (
+                        <Badge variant="outline" className="text-muted-foreground">
+                          <CalendarClock className="w-3 h-3 mr-1" />
+                          {releaseBadge.label}
                         </Badge>
                       )}
                       {movie.sources.length > 0 ? (
@@ -87,9 +98,9 @@ export function WantedMoviesTable({ movies }: WantedMoviesTableProps) {
                           <AlertTriangle className="w-3 h-3 mr-1" />
                           {movieMatchBlockedLabel(movie.blockReason)}
                         </Badge>
-                      ) : (
+                      ) : !releaseBadge?.unreleased ? (
                         <Badge variant="outline">nicht gefunden</Badge>
-                      )}
+                      ) : null}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">

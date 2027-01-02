@@ -54,6 +54,9 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     expect(column("TvdbSeries", "cachedAt")?.data_type).toBe("timestamp with time zone");
     expect(column("TvdbSeries", "cachedAt")?.datetime_precision).toBe(3);
     expect(column("Download", "createdAt")?.datetime_precision).toBe(3);
+    expect(column("ArrEpisode", "absoluteEpisodeNumber")?.data_type).toBe("integer");
+    expect(column("ArrMovie", "status")?.data_type).toBe("text");
+    expect(column("ArrMovie", "minimumAvailability")?.data_type).toBe("text");
     const indexes = await pg.$queryRaw<Array<{ indexname: string }>>`
       SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
     `;
@@ -69,6 +72,13 @@ it("checks the applied PostgreSQL catalog, types and relationships", async () =>
     expect(indexNames).not.toContain("CatalogueItem_urlVideo_idx");
     expect(indexNames).not.toContain("CatalogueItem_urlVideoLow_idx");
     expect(indexNames).not.toContain("CatalogueItem_channel_topic_idx");
+    // W2.2: Composite Download indexes & cache-pruning expiresAt indexes replace redundant Download(status)
+    expect(indexNames).toContain("Download_status_priority_createdAt_id_idx");
+    expect(indexNames).toContain("Download_status_completedAt_idx");
+    expect(indexNames).not.toContain("Download_status_idx");
+    expect(indexNames).toContain("SourceEnrichment_expiresAt_idx");
+    expect(indexNames).toContain("TvdbSeries_expiresAt_idx");
+    expect(indexNames).toContain("TmdbMovie_expiresAt_idx");
     const [catalogueRel] = await pg.$queryRaw<Array<{ reloptions: string[] | null }>>`
       SELECT c.reloptions
       FROM pg_class c

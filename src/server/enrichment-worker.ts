@@ -7,6 +7,7 @@ import {
   type ExpiringNotificationItem,
 } from "@/lib/notifications";
 import { getSetting } from "@/lib/settings";
+import { isArrMovieUnreleased } from "@/lib/arr-movie-status";
 import { writesEnabled } from "@/lib/write-gate";
 import { listArrMovieSnapshots, listWantedArrEpisodes } from "@/inventory/store";
 import { onInventorySynced } from "@/inventory/sync";
@@ -278,10 +279,14 @@ export async function warmWantedInventoryEnrichment(options?: {
         return { candidates: 0, enriched: 0 };
       }
 
-      const [wantedEpisodes, wantedMovies] = await Promise.all([
+      const [wantedEpisodes, allWantedMovies] = await Promise.all([
         listWantedArrEpisodes(),
         listArrMovieSnapshots({ monitoredOnly: true, missingOnly: true }),
       ]);
+      // Skip unreleased/announced Radarr movies so background warmup never wastes API calls.
+      const wantedMovies = allWantedMovies.filter(
+        (movie) => !isArrMovieUnreleased(movie.status, movie.minimumAvailability)
+      );
 
       const cap = options?.maxCandidates ?? MAX_WANTED_CANDIDATES_PER_RUN;
       const effectiveSignal = options?.signal ?? state.workerController?.signal;

@@ -38,6 +38,8 @@ const episodeSchema = z.object({
   seriesId: positiveId,
   seasonNumber: z.number().int().nonnegative().max(2_147_483_647),
   episodeNumber: z.number().int().nonnegative().max(2_147_483_647),
+  // Sonarr can emit 0 or -1 for unmapped episodes/specials; normalize non-positive values to omitted instead of dropping the row.
+  absoluteEpisodeNumber: z.number().int().min(-1).max(2_147_483_647).nullish(),
   title: z.string().trim().nullish(),
   airDateUtc: z.string().nullish(),
   airDate: z.string().nullish(),
@@ -84,6 +86,7 @@ export interface SonarrEpisodeMetadata {
   seriesId: number;
   seasonNumber: number;
   episodeNumber: number;
+  absoluteEpisodeNumber?: number | null;
   title: string;
   aired: Date | null;
   /** Explicit broadcast calendar day for identity checks; never an RSS instant. */
@@ -182,11 +185,13 @@ export function parseSonarrEpisodes(payload: unknown, seriesId: number): SonarrE
       continue;
     ids.add(episode.id);
     coordinates.add(coordinate);
+    const absoluteEpisodeNumber = normalizeOptionalId(episode.absoluteEpisodeNumber);
     episodes.push({
       sonarrId: episode.id,
       seriesId: episode.seriesId,
       seasonNumber: episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
+      ...(absoluteEpisodeNumber !== null ? { absoluteEpisodeNumber } : {}),
       title: episode.title ?? "",
       aired: parseAired(episode.airDateUtc),
       ...(sourceDay(episode.airDate) ? { airedDay: sourceDay(episode.airDate) } : {}),
@@ -268,24 +273,31 @@ export function mergeSonarrShow(
           ? episode.expectedRuntimeSeconds / 60
           : null;
       const nextRuntime = sonarrRuntime ?? original.runtime;
+      const incomingAbsolute = normalizeOptionalId(episode.absoluteEpisodeNumber);
+      const existingAbsolute = normalizeOptionalId(original.absoluteEpisodeNumber);
+      const nextAbsolute = incomingAbsolute ?? existingAbsolute;
       if (
         nextAltNames.length !== (original.alternateNames?.length ?? 0) ||
-        nextRuntime !== original.runtime
+        nextRuntime !== original.runtime ||
+        nextAbsolute !== existingAbsolute
       ) {
         episodes[originalIdx] = {
           ...original,
           ...(nextAltNames.length > 0 ? { alternateNames: nextAltNames } : {}),
+          ...(nextAbsolute !== null ? { absoluteEpisodeNumber: nextAbsolute } : {}),
           runtime: nextRuntime,
         };
       }
       continue;
     }
+    const incomingAbsolute = normalizeOptionalId(episode.absoluteEpisodeNumber);
     episodes.push({
       name: episode.title,
       aired: episode.aired,
       runtime: episode.expectedRuntimeSeconds === null ? null : episode.expectedRuntimeSeconds / 60,
       seasonNumber: episode.seasonNumber,
       episodeNumber: episode.episodeNumber,
+      ...(incomingAbsolute !== null ? { absoluteEpisodeNumber: incomingAbsolute } : {}),
       metadataSource: "sonarr",
     });
   }

@@ -162,4 +162,102 @@ describe("mergeSonarrShow language-aware merge and P19.1 conflict preservation (
 
     expect(merged?.sonarrBlockedCoordinates).toEqual(["10:1", "10:2"]);
   });
+
+  it("parses and merges Sonarr absoluteEpisodeNumber onto both existing and Sonarr-only episodes (W2.2)", async () => {
+    const { parseSonarrEpisodes } = await import("./sonarr-metadata");
+    const parsed = parseSonarrEpisodes(
+      [
+        {
+          id: 2001,
+          seriesId: 42,
+          seasonNumber: 2,
+          episodeNumber: 1,
+          absoluteEpisodeNumber: 42,
+          title: "Der Sturm",
+          airDate: "2026-09-25",
+          airDateUtc: "2026-09-25T18:00:00Z",
+          runtime: 24,
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          id: 2002,
+          seriesId: 42,
+          seasonNumber: 2,
+          episodeNumber: 2,
+          absoluteEpisodeNumber: 43,
+          title: "Das Ziel",
+          airDate: "2026-10-02",
+          airDateUtc: "2026-10-02T18:00:00Z",
+          runtime: 24,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+      42
+    );
+    expect(parsed.map((ep) => ep.absoluteEpisodeNumber)).toEqual([42, 43]);
+
+    const base: TvdbData = {
+      id: 83172,
+      name: "Anime",
+      germanName: "Anime",
+      aliases: [],
+      episodes: [
+        {
+          name: "Der Sturm",
+          seasonNumber: 2,
+          episodeNumber: 1,
+          aired: new Date("2026-09-25T18:00:00Z"),
+          runtime: 24,
+        },
+      ],
+    };
+    const merged = mergeSonarrShow(base, makeSonarrShow(parsed));
+    expect(merged?.episodes).toHaveLength(2);
+    expect(merged?.episodes[0]?.absoluteEpisodeNumber).toBe(42);
+    expect(merged?.episodes[1]?.absoluteEpisodeNumber).toBe(43);
+
+    // Non-positive absoluteEpisodeNumber (0 / -1 for specials or unmapped rows) must keep the
+    // episode intact and normalize to omitted instead of dropping the episode row.
+    const withZeroAndNegative = parseSonarrEpisodes(
+      [
+        {
+          id: 2003,
+          seriesId: 42,
+          seasonNumber: 0,
+          episodeNumber: 1,
+          absoluteEpisodeNumber: 0,
+          title: "OVA Special",
+          airDate: "2026-10-09",
+          airDateUtc: "2026-10-09T18:00:00Z",
+          runtime: 24,
+          monitored: true,
+          hasFile: false,
+        },
+        {
+          id: 2004,
+          seriesId: 42,
+          seasonNumber: 2,
+          episodeNumber: 3,
+          absoluteEpisodeNumber: -1,
+          title: "Unmapped Episode",
+          airDate: "2026-10-16",
+          airDateUtc: "2026-10-16T18:00:00Z",
+          runtime: 24,
+          monitored: true,
+          hasFile: false,
+        },
+      ],
+      42
+    );
+    expect(withZeroAndNegative).toHaveLength(2);
+    expect(withZeroAndNegative[0]?.absoluteEpisodeNumber).toBeUndefined();
+    expect(withZeroAndNegative[1]?.absoluteEpisodeNumber).toBeUndefined();
+    const mergedSpecials = mergeSonarrShow(null, makeSonarrShow(withZeroAndNegative));
+    expect(mergedSpecials?.episodes).toHaveLength(2);
+    expect(mergedSpecials?.episodes.every((ep) => ep.absoluteEpisodeNumber === undefined)).toBe(
+      true
+    );
+  });
 });
