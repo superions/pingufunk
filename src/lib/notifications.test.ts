@@ -13,6 +13,7 @@ import {
   getWebhookConfig,
   getWebhookStatus,
   notifyLowDiskSpace,
+  notifyRestartRecovery,
   notifyWorkerLeaseLost,
   sendWebhookNotification,
   warmNotificationSettingsSnapshot,
@@ -513,6 +514,48 @@ describe("SSRF-safe notification webhooks (E5.2)", () => {
     expect(completedReq.headers.Tags).toBe("white_check_mark,pingufunk");
     expect(typeof notifyWorkerLeaseLost).toBe("function");
     expect(typeof notifyLowDiskSpace).toBe("function");
+    expect(typeof notifyRestartRecovery).toBe("function");
+  });
+
+  it("reports requeued and failed counts accurately in notifyRestartRecovery (W2.1)", async () => {
+    process.env.PINGUFUNK_WEBHOOK_URL = "http://127.0.0.1:9999/hook";
+    const boolSpy = vi
+      .spyOn(settingsModule, "getBooleanSetting")
+      .mockImplementation(async (key) => key === "notifications.onDownloadFailed");
+    const enumSpy = vi.spyOn(settingsModule, "getEnumSetting").mockResolvedValue("generic");
+    const payloads: Array<{ message: string; details?: Record<string, unknown> }> = [];
+    const captureFetch: typeof fetch = async (_url, init) => {
+      payloads.push(JSON.parse(String(init?.body)));
+      return new Response("ok", { status: 200 });
+    };
+
+    try {
+      expect(
+        await notifyRestartRecovery(
+          { count: 2, requeued: 2, failed: 0 },
+          { fetchImpl: captureFetch, retryDelaysMs: [1] }
+        )
+      ).toBe(true);
+      expect(payloads[0]?.message).toContain("2 unterbrochene Download-Aufträge");
+      expect(payloads[0]?.message).toContain("automatisch neu eingereiht");
+      expect(payloads[0]?.details).toEqual({
+        interruptedCount: 2,
+        requeuedCount: 2,
+        failedCount: 0,
+      });
+
+      expect(
+        await notifyRestartRecovery(
+          { count: 3, requeued: 1, failed: 2 },
+          { fetchImpl: captureFetch, retryDelaysMs: [1] }
+        )
+      ).toBe(true);
+      expect(payloads[1]?.message).toContain("1 unterbrochene Download-Aufträge");
+      expect(payloads[1]?.message).toContain("2 als fehlgeschlagen markiert");
+    } finally {
+      boolSpy.mockRestore();
+      enumSpy.mockRestore();
+    }
   });
 
   it("delivers worker.lease_lost during a first DB outage after snapshot warmup and enforces failure backoff/cooldown (Welle 1 P5)", async () => {

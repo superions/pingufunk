@@ -35,6 +35,7 @@ interface SettingsContextType {
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
+  youtubeCookiesStatus: PingufunkApiKeyStatus;
   writesEnabled: boolean;
   updateSetting: (key: WritableSettingKey, value: string) => Promise<void>;
   updateSettings: (updates: Partial<Record<WritableSettingKey, string>>) => Promise<void>;
@@ -59,6 +60,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     useState<PingufunkApiKeyStatus>("unknown");
   const [uiAuthStatus, setUiAuthStatus] = useState<PingufunkApiKeyStatus>("unknown");
   const [webhookStatus, setWebhookStatus] = useState<PingufunkApiKeyStatus>("unknown");
+  const [youtubeCookiesStatus, setYoutubeCookiesStatus] =
+    useState<PingufunkApiKeyStatus>("unknown");
   const [writesEnabled, setWritesEnabled] = useState(true);
   const responseOrder = useRef(new SettingsResponseOrder());
   const hasFetchedForSession = useRef(false);
@@ -97,6 +100,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         setPingufunkApiKeyStatus(parseSecretStatus(headers.get("X-Pingufunk-Api-Key-Status")));
         setUiAuthStatus(parseSecretStatus(headers.get("X-Pingufunk-Ui-Auth-Status")));
         setWebhookStatus(parseSecretStatus(headers.get("X-Pingufunk-Webhook-Status")));
+        setYoutubeCookiesStatus(
+          parseSecretStatus(headers.get("X-Pingufunk-Youtube-Cookies-Status"))
+        );
         setWritesEnabled(headers.get("X-Pingufunk-Writes-Enabled") !== "false");
         return true;
       }
@@ -204,6 +210,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         pingufunkApiKeyStatus,
         uiAuthStatus,
         webhookStatus,
+        youtubeCookiesStatus,
         writesEnabled,
         invalidKeys: [
           ...new Set([...storedInvalidKeys, ...(settings ? invalidSettingKeys(settings) : [])]),

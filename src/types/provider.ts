@@ -87,6 +87,8 @@ export interface JobSpec {
   audioLanguage?: string | null;
   youtubeRef?: YoutubeSourceReference;
   programmeBinding?: JobProgrammeBinding;
+  /** Number of automatic restart recoveries already consumed by this job (reset on manual retry). */
+  restartAttempts?: number;
 }
 
 /** Staged local SRT subtitle track ready for FFmpeg MKV muxing or MP4 sidecar delivery. */

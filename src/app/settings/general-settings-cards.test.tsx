@@ -263,4 +263,45 @@ describe("GeneralSettingsCards & SystemInfoCard backend wiring (P3.4)", () => {
       (screen.getByRole("button", { name: /Proxy testen/i }) as HTMLButtonElement).disabled
     ).toBe(true);
   });
+
+  it("saves download.autoRetryOnRestart toggle and renders read-only YouTube cookies status badge and alert (W2.1)", async () => {
+    const updateSettings = vi.fn(async () => undefined);
+
+    function Harness({ cookiesStatus }: { cookiesStatus: "present" | "missing" | "invalid" }) {
+      const settings: SettingsMap = {
+        ...DEFAULT_PRODUCT_SETTINGS,
+        "download.autoRetryOnRestart": "false",
+      };
+      const form = useSettingsForm({ settings, updateSettings });
+      return (
+        <GeneralSettingsCards
+          form={form}
+          settings={settings}
+          webhookStatus="missing"
+          youtubeCookiesStatus={cookiesStatus}
+        />
+      );
+    }
+
+    const { rerender } = render(<Harness cookiesStatus="present" />);
+    const retryToggle = screen.getByRole("checkbox", {
+      name: /Unterbrochene Downloads nach Neustart automatisch fortsetzen/i,
+    }) as HTMLInputElement;
+    expect(retryToggle.checked).toBe(false);
+    fireEvent.click(retryToggle);
+    expect(retryToggle.checked).toBe(true);
+
+    const saveButtons = screen.getAllByRole("button", { name: /^Speichern$/i });
+    fireEvent.click(saveButtons[0]!);
+    await waitFor(() => {
+      expect(updateSettings).toHaveBeenCalledWith({ "download.autoRetryOnRestart": "true" });
+    });
+
+    expect(screen.getByText("PINGUFUNK_YTDLP_COOKIES_FILE")).toBeTruthy();
+    expect(screen.getByText("Konfiguriert")).toBeTruthy();
+
+    rerender(<Harness cookiesStatus="invalid" />);
+    expect(screen.getByText("Fehlkonfiguriert")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("PINGUFUNK_YTDLP_COOKIES_FILE");
+  });
 });

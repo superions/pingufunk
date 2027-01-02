@@ -7,8 +7,10 @@ import { createProcessSingleton } from "./process-singleton";
 export const UI_SESSION_COOKIE_NAME = "pingufunk_ui_session";
 export const UI_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
-const TOKEN_VERSION = "v1";
+const TOKEN_VERSION_V1 = "v1";
+const TOKEN_VERSION_V2 = "v2";
 const MAX_CLOCK_SKEW_SECONDS = 60;
+const EPOCH_TOKEN_RE = /^(?:0|[1-9]\d{0,11})$/;
 
 // Bounded per-client login failure tracker with progressive backoff (no global admin DoS lockout).
 const LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
@@ -79,27 +81,59 @@ export function verifyUiPassword(candidate: string, expected: string): boolean {
   return constantTimeEquals(candidate, expected);
 }
 
-/** Create a stateless HMAC-SHA256 signed session cookie value (no DB session table required). */
-export function createUiSessionToken(password: string, nowMs = Date.now()): string {
+/**
+ * Create a stateless HMAC-SHA256 signed session cookie value bound to a monotonic
+ * server-side revocation epoch (`v2.<epoch>.<expiresAtSec>.<nonce>.<sig>`).
+ */
+export function createUiSessionToken(password: string, nowMs = Date.now(), epoch = 0): string {
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || !EPOCH_TOKEN_RE.test(String(epoch))) {
+    throw new RangeError("Invalid UI session epoch");
+  }
   const expiresAtSec = Math.floor(nowMs / 1000) + UI_SESSION_TTL_SECONDS;
   const nonce = randomBytes(16).toString("hex");
-  const payload = `${TOKEN_VERSION}.${expiresAtSec}.${nonce}`;
+  const payload = `${TOKEN_VERSION_V2}.${epoch}.${expiresAtSec}.${nonce}`;
   const signature = createHmac("sha256", deriveSigningKey(password))
     .update(payload)
     .digest("base64url");
   return `${payload}.${signature}`;
 }
 
+/**
+ * Verify a signed UI session token against the current server-side revocation epoch.
+ * - Legacy `v1` tokens remain valid strictly while `expectedEpoch === 0` (pre-revocation).
+ * - `v2` tokens require an exact match on `expectedEpoch` (zero same-second relogin race).
+ */
 export function verifyUiSessionToken(
   token: string | undefined | null,
   password: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  expectedEpoch = 0
 ): boolean {
   if (!token || !password) return false;
+  if (!Number.isSafeInteger(expectedEpoch) || expectedEpoch < 0) return false;
   const parts = token.split(".");
-  if (parts.length !== 4) return false;
-  const [version, expiresRaw, nonce, providedSignature] = parts;
-  if (version !== TOKEN_VERSION) return false;
+
+  let payload: string;
+  let expiresRaw: string;
+  let nonce: string;
+  let providedSignature: string;
+
+  if (parts.length === 4 && parts[0] === TOKEN_VERSION_V1) {
+    if (expectedEpoch !== 0) return false;
+    [, expiresRaw, nonce, providedSignature] = parts;
+    payload = `${TOKEN_VERSION_V1}.${expiresRaw}.${nonce}`;
+  } else if (parts.length === 5 && parts[0] === TOKEN_VERSION_V2) {
+    const [, epochRaw, exp, n, sig] = parts;
+    if (!EPOCH_TOKEN_RE.test(epochRaw)) return false;
+    if (Number(epochRaw) !== expectedEpoch) return false;
+    expiresRaw = exp;
+    nonce = n;
+    providedSignature = sig;
+    payload = `${TOKEN_VERSION_V2}.${epochRaw}.${expiresRaw}.${nonce}`;
+  } else {
+    return false;
+  }
+
   if (!/^\d{9,12}$/.test(expiresRaw)) return false;
   if (!/^[a-f0-9]{32}$/.test(nonce)) return false;
   if (!/^[A-Za-z0-9_-]{32,64}$/.test(providedSignature)) return false;
@@ -109,7 +143,6 @@ export function verifyUiSessionToken(
   if (!Number.isSafeInteger(expiresAtSec) || expiresAtSec <= nowSec) return false;
   if (expiresAtSec > nowSec + UI_SESSION_TTL_SECONDS + MAX_CLOCK_SKEW_SECONDS) return false;
 
-  const payload = `${version}.${expiresRaw}.${nonce}`;
   const expectedSignature = createHmac("sha256", deriveSigningKey(password))
     .update(payload)
     .digest("base64url");

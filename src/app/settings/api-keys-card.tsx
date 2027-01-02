@@ -1,9 +1,23 @@
 "use client";
 
+import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Loader2, LogOut } from "lucide-react";
 import { ConnectionTestButton } from "@/components/shared/connection-test-button";
 import type { PingufunkApiKeyStatus, useSettings } from "@/contexts/settings-context";
+import { ApiClientError, apiFetch } from "@/lib/api-client";
 import type { CredentialSettingKey } from "@/lib/settings-redaction";
 
 interface ApiKeysCardsProps {
@@ -11,6 +25,7 @@ interface ApiKeysCardsProps {
   pingufunkApiKeyStatus: PingufunkApiKeyStatus;
   uiAuthStatus: PingufunkApiKeyStatus;
   webhookStatus: PingufunkApiKeyStatus;
+  writesEnabled?: boolean;
   invalidCredentials?: readonly CredentialSettingKey[];
 }
 
@@ -33,8 +48,30 @@ export function ApiKeysCards({
   pingufunkApiKeyStatus,
   uiAuthStatus,
   webhookStatus,
+  writesEnabled = true,
   invalidCredentials = [],
 }: ApiKeysCardsProps) {
+  const [showLogoutAllConfirm, setShowLogoutAllConfirm] = useState(false);
+  const [revokingSessions, setRevokingSessions] = useState(false);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
+
+  const handleLogoutAllSessions = async () => {
+    if (revokingSessions || !writesEnabled) return;
+    setShowLogoutAllConfirm(false);
+    setRevokingSessions(true);
+    setRevokeError(null);
+    try {
+      await apiFetch("/api/auth/logout-all", { method: "POST" });
+      window.location.assign("/login");
+    } catch (err) {
+      setRevokeError(
+        err instanceof ApiClientError && err.message.trim().length > 0
+          ? err.message
+          : "Sitzungen konnten nicht widerrufen werden."
+      );
+      setRevokingSessions(false);
+    }
+  };
   const apiKeyBadge = SECRET_STATUS_BADGE[pingufunkApiKeyStatus];
   const uiAuthBadge = SECRET_STATUS_BADGE[uiAuthStatus];
   const webhookBadge = WEBHOOK_STATUS_BADGE[webhookStatus];
@@ -92,9 +129,37 @@ export function ApiKeysCards({
             <code>PINGUFUNK_API_KEY_FILE</code> eigenständig geschützt. Außerhalb eines
             vertrauenswürdigen LANs stets beide Secrets setzen.
           </p>
-          <Badge variant="outline" className={uiAuthBadge.className}>
-            {uiAuthBadge.label}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-3">
+            <Badge variant="outline" className={uiAuthBadge.className}>
+              {uiAuthBadge.label}
+            </Badge>
+            {uiAuthStatus === "present" && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={!writesEnabled || revokingSessions}
+                title={
+                  writesEnabled
+                    ? "Widerruft alle aktiven Browser-Sitzungen serverseitig"
+                    : "Im schreibgeschützten Wartungsmodus nicht verfügbar"
+                }
+                onClick={() => setShowLogoutAllConfirm(true)}
+              >
+                {revokingSessions ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <LogOut className="w-4 h-4 mr-1.5" />
+                )}
+                {revokingSessions ? "Widerrufe…" : "Alle Sitzungen abmelden"}
+              </Button>
+            )}
+          </div>
+          {revokeError && (
+            <p role="alert" className="text-sm text-destructive">
+              {revokeError}
+            </p>
+          )}
           {uiAuthStatus === "invalid" && (
             <p role="alert" className="text-sm text-destructive">
               <code>PINGUFUNK_UI_PASSWORD_FILE</code> oder <code>PINGUFUNK_UI_PASSWORD</code> ist
@@ -270,6 +335,24 @@ export function ApiKeysCards({
           </p>
         </CardContent>
       </Card>
+
+      <AlertDialog open={showLogoutAllConfirm} onOpenChange={setShowLogoutAllConfirm}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Alle Sitzungen abmelden?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Alle aktiven Web-UI-Sitzungen — einschließlich dieses Browsers — werden sofort
+              serverseitig ungültig. Eine erneute Anmeldung ist erforderlich.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Abbrechen</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleLogoutAllSessions()}>
+              Alle abmelden
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 }

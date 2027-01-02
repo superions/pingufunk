@@ -111,6 +111,15 @@ export const RUNTIME_ENV_SPEC: readonly RuntimeEnvSpecEntry[] = [
       "Optional server-only path to the yt-dlp binary (empty uses bundled/auto-installed path).",
   },
   {
+    name: "PINGUFUNK_YTDLP_COOKIES_FILE",
+    category: "downloads",
+    defaultValue: "(unset)",
+    description:
+      "Optional absolute path to a regular Netscape cookies.txt file passed exclusively to YouTube yt-dlp metadata calls (copied ephemerally so read-only mounts work safely).",
+    secret: true,
+    supportsFile: false,
+  },
+  {
     name: "PINGUFUNK_WORKER_LEASE_TTL_MS",
     category: "downloads",
     defaultValue: "30000",

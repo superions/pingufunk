@@ -9,9 +9,10 @@ export async function register() {
     const { initCacheTTL, startDatabaseCachePruneScheduler, stopDatabaseCachePruneScheduler } =
       await import("@/lib/cache");
     const { warmNotificationSettingsSnapshot } = await import("@/lib/notifications");
+    const { warmUiSessionEpoch } = await import("@/lib/ui-session-revocation");
     await import("@/inventory/arr-metadata-bridge");
     await initCacheTTL();
-    await warmNotificationSettingsSnapshot();
+    await Promise.all([warmNotificationSettingsSnapshot(), warmUiSessionEpoch()]);
     logger.info("Startup", "Cache TTL initialized from database");
 
     // Warn once per boot when Web-UI auth is enabled without an Arr API key:

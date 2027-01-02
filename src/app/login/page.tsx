@@ -36,10 +36,15 @@ function LoginForm() {
       } catch (err) {
         if (cancelled) return;
         if (err instanceof ApiClientError && err.status === 503) {
-          setSessionState("misconfigured");
-          setError(
-            "Web-UI-Authentifizierung ist fehlkonfiguriert (PINGUFUNK_UI_PASSWORD / PINGUFUNK_UI_PASSWORD_FILE prüfen)."
-          );
+          if (!err.message || /misconfigured/i.test(err.message)) {
+            setSessionState("misconfigured");
+            setError(
+              "Web-UI-Authentifizierung ist fehlkonfiguriert (PINGUFUNK_UI_PASSWORD / PINGUFUNK_UI_PASSWORD_FILE prüfen)."
+            );
+          } else {
+            setSessionState("ready");
+            setError("Sitzungsstatus derzeit nicht verfügbar. Bitte später erneut versuchen.");
+          }
           return;
         }
         setSessionState("ready");

@@ -23,15 +23,28 @@ interface GeneralSettingsProps {
   form: ReturnType<typeof useSettingsForm>;
   settings: NonNullable<ReturnType<typeof useSettings>["settings"]>;
   webhookStatus: PingufunkApiKeyStatus;
+  youtubeCookiesStatus?: PingufunkApiKeyStatus;
   invalidCredentials?: readonly CredentialSettingKey[];
 }
+
+const YOUTUBE_COOKIES_STATUS_BADGE: Record<
+  PingufunkApiKeyStatus,
+  { label: string; className?: string }
+> = {
+  present: { label: "Konfiguriert" },
+  missing: { label: "Nicht konfiguriert" },
+  invalid: { label: "Fehlkonfiguriert", className: "border-destructive text-destructive" },
+  unknown: { label: "Unbekannt" },
+};
 
 export function GeneralSettingsCards({
   form,
   settings,
   webhookStatus,
+  youtubeCookiesStatus = "unknown",
   invalidCredentials = [],
 }: GeneralSettingsProps) {
+  const youtubeCookiesBadge = YOUTUBE_COOKIES_STATUS_BADGE[youtubeCookiesStatus];
   const { getFieldValue, setFieldValue, handleSave, isSaving } = form;
   const downloadPathError =
     normalizeSetting("download.path", getFieldValue("download.path")) === null;
@@ -203,6 +216,31 @@ export function GeneralSettingsCards({
               className="h-4 w-4 shrink-0 accent-primary"
             />
           </label>
+          <label
+            htmlFor="download-auto-retry-on-restart"
+            aria-label="Unterbrochene Downloads nach Neustart automatisch fortsetzen"
+            className="flex items-center justify-between gap-4 rounded-md border border-input p-3"
+          >
+            <span>
+              <span className="block text-sm font-medium">
+                Unterbrochene Downloads nach Neustart automatisch fortsetzen (max. 1×)
+              </span>
+              <span className="block text-xs text-muted-foreground mt-1">
+                Opt-in: Reicht beim Neustart unterbrochene Jobs einmalig sauber neu in die
+                Warteschlange ein (inkl. Bereinigung unvollständiger Staging-Dateien). Nach einem
+                erneuten Abbruch wird der Job dauerhaft als fehlgeschlagen markiert.
+              </span>
+            </span>
+            <input
+              id="download-auto-retry-on-restart"
+              type="checkbox"
+              checked={getFieldValue("download.autoRetryOnRestart") === "true"}
+              onChange={(e) =>
+                setFieldValue("download.autoRetryOnRestart", String(e.target.checked))
+              }
+              className="h-4 w-4 shrink-0 accent-primary"
+            />
+          </label>
 
           <div className="space-y-2">
             <div className="grid grid-cols-3 gap-4">
@@ -269,6 +307,7 @@ export function GeneralSettingsCards({
                 "download.convertToMkv",
                 "download.includeSubtitles",
                 "download.includeOriginalAudio",
+                "download.autoRetryOnRestart",
                 ...parallelKeys,
                 "download.categories",
               ])
@@ -345,6 +384,25 @@ export function GeneralSettingsCards({
               standardmäßig gebündelt unter <code>/app/ytdlp/yt-dlp</code>; ungesetzt nutzt den
               automatischen Pfad).
             </p>
+          </div>
+          <div className="space-y-2">
+            <p className="text-sm font-medium">YouTube-Cookies (optional)</p>
+            <p className="text-xs text-muted-foreground">
+              Serverseitig über <code>PINGUFUNK_YTDLP_COOKIES_FILE</code> (absoluter Pfad zu einer
+              regulären Netscape-<code>cookies.txt</code>) konfigurieren. Wird ausschließlich für
+              YouTube-<code>yt-dlp</code>-Metadatenabrufe per flüchtiger Kopie verwendet — niemals
+              für Sender-HLS-Streams und niemals exportiert oder geloggt.
+            </p>
+            <Badge variant="outline" className={youtubeCookiesBadge.className}>
+              {youtubeCookiesBadge.label}
+            </Badge>
+            {youtubeCookiesStatus === "invalid" && (
+              <p role="alert" className="text-xs text-destructive">
+                <code>PINGUFUNK_YTDLP_COOKIES_FILE</code> ist kein absoluter regulärer Dateipfad,
+                nicht lesbar, leer, binär oder größer als 1 MiB. YouTube-Metadatenabrufe lehnen den
+                Zugriff fail-closed ab, bis die Konfiguration korrigiert wurde.
+              </p>
+            )}
           </div>
           <div className="space-y-2">
             <p className="text-sm font-medium">Streaming-Proxy (optional)</p>

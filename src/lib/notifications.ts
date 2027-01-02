@@ -654,11 +654,12 @@ export async function notifyWorkerLeaseLost(options?: {
 }
 
 /**
- * Fire-and-forget alert when startup recovery marks interrupted jobs as failed.
+ * Fire-and-forget alert when startup recovery reconciles interrupted jobs
+ * (marking them failed by default, or auto-requeuing once when opted in).
  * Never throws and never blocks worker startup.
  */
 export async function notifyRestartRecovery(
-  input: { count: number },
+  input: { count: number; requeued?: number; failed?: number },
   options?: { fetchImpl?: typeof fetch; retryDelaysMs?: readonly number[] }
 ): Promise<boolean> {
   if (!Number.isSafeInteger(input.count) || input.count <= 0) return false;
@@ -667,13 +668,34 @@ export async function notifyRestartRecovery(
     if (config.state !== "enabled") return false;
     if (!(await isOperationalAlertsEnabled())) return false;
 
+    const requeued =
+      typeof input.requeued === "number" &&
+      Number.isSafeInteger(input.requeued) &&
+      input.requeued > 0
+        ? input.requeued
+        : 0;
+    const failed =
+      typeof input.failed === "number" && Number.isSafeInteger(input.failed) && input.failed >= 0
+        ? input.failed
+        : Math.max(0, input.count - requeued);
+    const message =
+      requeued > 0 && failed === 0
+        ? `${requeued} unterbrochene Download-Aufträge wurden beim Neustart automatisch neu eingereiht.`
+        : requeued > 0
+          ? `${requeued} unterbrochene Download-Aufträge wurden beim Neustart automatisch neu eingereiht, ${failed} als fehlgeschlagen markiert.`
+          : `${input.count} laufende Download-Aufträge wurden beim Neustart als fehlgeschlagen markiert und können explizit neu gestartet werden.`;
+
     const result = await sendWebhookNotification(
       {
         event: "worker.restart_recovery",
         title: `Neustart-Recovery: ${input.count} unterbrochene Jobs`,
-        message: `${input.count} laufende Download-Aufträge wurden beim Neustart als fehlgeschlagen markiert und können explizit neu gestartet werden.`,
+        message,
         severity: "warning",
-        details: { interruptedCount: input.count },
+        details: {
+          interruptedCount: input.count,
+          ...(requeued > 0 || input.requeued !== undefined ? { requeuedCount: requeued } : {}),
+          ...(requeued > 0 || input.failed !== undefined ? { failedCount: failed } : {}),
+        },
       },
       { fetchImpl: options?.fetchImpl, retryDelaysMs: options?.retryDelaysMs }
     );

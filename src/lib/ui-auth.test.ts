@@ -1,8 +1,19 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+
+const { getUiSessionEpochMock } = vi.hoisted(() => ({
+  getUiSessionEpochMock: vi.fn<() => Promise<number>>(),
+}));
+
+vi.mock("./ui-session-revocation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./ui-session-revocation")>()),
+  getUiSessionEpoch: getUiSessionEpochMock,
+}));
+
 import {
   checkLoginRateLimit,
   clearLoginFailures,
@@ -18,10 +29,16 @@ import {
   verifyUiPassword,
   verifyUiSessionToken,
 } from "./ui-auth";
+import { UiSessionEpochUnavailableError } from "./ui-session-revocation";
 import { proxy } from "@/proxy";
 
 describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
   const tempDirs: string[] = [];
+
+  beforeEach(() => {
+    getUiSessionEpochMock.mockReset();
+    getUiSessionEpochMock.mockResolvedValue(0);
+  });
 
   afterEach(async () => {
     delete process.env.PINGUFUNK_UI_PASSWORD;
@@ -251,6 +268,79 @@ describe("Optional Web-UI authentication & Next 16 proxy (E5.1)", () => {
     expect(loginRedirect.status).toBe(307);
     expect(loginRedirect.headers.get("location")).toBe(
       "http://localhost:3000/search?q=was?jetzt&a=1"
+    );
+  });
+
+  it("enforces monotonic v2 session epochs, retires legacy v1 cookies on revocation, and fails closed with 503 when epoch is unavailable (W2.1)", async () => {
+    const now = 1_800_000_000_000;
+    const password = "epoch-secret-password";
+    const key = createHmac("sha256", password).update("pingufunk-ui-session-key-v1").digest();
+    const expSec = Math.floor(now / 1000) + UI_SESSION_TTL_SECONDS;
+    const v1Payload = `v1.${expSec}.${"a".repeat(32)}`;
+    const v1Sig = createHmac("sha256", key).update(v1Payload).digest("base64url");
+    const legacyV1Token = `${v1Payload}.${v1Sig}`;
+
+    // Legacy v1 token accepted only at epoch 0; rejected immediately once epoch >= 1.
+    expect(verifyUiSessionToken(legacyV1Token, password, now, 0)).toBe(true);
+    expect(verifyUiSessionToken(legacyV1Token, password, now, 1)).toBe(false);
+
+    // v2 token requires exact epoch match (zero same-second relogin race) and rejects leading zeros.
+    const epoch0Token = createUiSessionToken(password, now, 0);
+    const epoch1Token = createUiSessionToken(password, now, 1);
+    expect(epoch0Token.startsWith("v2.0.")).toBe(true);
+    expect(epoch1Token.startsWith("v2.1.")).toBe(true);
+    expect(verifyUiSessionToken(epoch0Token, password, now, 0)).toBe(true);
+    expect(verifyUiSessionToken(epoch0Token, password, now, 1)).toBe(false);
+    expect(verifyUiSessionToken(epoch1Token, password, now, 1)).toBe(true);
+    expect(verifyUiSessionToken(epoch1Token, password, now, 0)).toBe(false);
+
+    const paddedPayload = `v2.01.${expSec}.${"b".repeat(32)}`;
+    const paddedSig = createHmac("sha256", key).update(paddedPayload).digest("base64url");
+    expect(verifyUiSessionToken(`${paddedPayload}.${paddedSig}`, password, now, 1)).toBe(false);
+
+    // Proxy rejects revoked epoch-0 cookie when active epoch advances to 1, accepts epoch-1 cookie.
+    process.env.PINGUFUNK_UI_PASSWORD = password;
+    const liveEpoch0 = createUiSessionToken(password, Date.now(), 0);
+    const liveEpoch1 = createUiSessionToken(password, Date.now(), 1);
+    getUiSessionEpochMock.mockResolvedValue(1);
+
+    const revokedApi = await proxy(
+      new NextRequest("http://localhost:3000/api/settings", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${liveEpoch0}` },
+      })
+    );
+    expect(revokedApi.status).toBe(401);
+
+    const freshApi = await proxy(
+      new NextRequest("http://localhost:3000/api/settings", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${liveEpoch1}` },
+      })
+    );
+    expect(freshApi.status).toBe(200);
+
+    // Fail closed with 503 when epoch cannot be verified, while /login, /api/health, and Arr stay reachable.
+    getUiSessionEpochMock.mockRejectedValue(new UiSessionEpochUnavailableError());
+    const api503 = await proxy(
+      new NextRequest("http://localhost:3000/api/settings", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${liveEpoch1}` },
+      })
+    );
+    expect(api503.status).toBe(503);
+    const page503 = await proxy(
+      new NextRequest("http://localhost:3000/settings", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${liveEpoch1}` },
+      })
+    );
+    expect(page503.status).toBe(503);
+    const loginStillReachable = await proxy(
+      new NextRequest("http://localhost:3000/login", {
+        headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${liveEpoch1}` },
+      })
+    );
+    expect(loginStillReachable.status).toBe(200);
+    expect((await proxy(new NextRequest("http://localhost:3000/api/health"))).status).toBe(200);
+    expect((await proxy(new NextRequest("http://localhost:3000/api/newznab?t=caps"))).status).toBe(
+      200
     );
   });
 });

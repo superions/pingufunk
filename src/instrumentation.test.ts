@@ -5,6 +5,7 @@ const {
   startDatabaseCachePruneScheduler,
   stopDatabaseCachePruneScheduler,
   warmNotificationSettingsSnapshot,
+  warmUiSessionEpoch,
   hydrateQueuePausedFromDb,
   recoverInterruptedDownloads,
   startDownloadProcessing,
@@ -16,6 +17,7 @@ const {
   startDatabaseCachePruneScheduler: vi.fn(),
   stopDatabaseCachePruneScheduler: vi.fn().mockResolvedValue(undefined),
   warmNotificationSettingsSnapshot: vi.fn().mockResolvedValue(undefined),
+  warmUiSessionEpoch: vi.fn().mockResolvedValue(undefined),
   hydrateQueuePausedFromDb: vi.fn().mockResolvedValue(false),
   recoverInterruptedDownloads: vi.fn().mockResolvedValue(0),
   startDownloadProcessing: vi.fn().mockResolvedValue(undefined),
@@ -30,6 +32,9 @@ vi.mock("@/lib/cache", () => ({
 }));
 vi.mock("@/lib/notifications", () => ({
   warmNotificationSettingsSnapshot,
+}));
+vi.mock("@/lib/ui-session-revocation", () => ({
+  warmUiSessionEpoch,
 }));
 const catalogue = vi.hoisted(() => ({
   startYoutubeCatalogueRefresh: vi.fn(),
@@ -73,6 +78,7 @@ it("does not mutate download rows outside the booted single-worker runtime", asy
   vi.stubEnv("PINGUFUNK_BOOT_QUEUE", "0");
   await register();
   expect(warmNotificationSettingsSnapshot).toHaveBeenCalledOnce();
+  expect(warmUiSessionEpoch).toHaveBeenCalledOnce();
   expect(recoverInterruptedDownloads).not.toHaveBeenCalled();
 });
 

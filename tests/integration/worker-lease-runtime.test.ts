@@ -553,9 +553,159 @@ for (const provider of backends)
       expect(recovered.status).toBe("failed");
       expect(recovered.error).toContain("Interrupted");
       expect(stillQueued.status).toBe("queued");
+
+      // 7. Opt-in download.autoRetryOnRestart cleans stale staging, requeues eligible interrupted
+      // jobs once (restartAttempts=1), stops crash loops on the second crash, fails closed on
+      // corrupt specs, and resets restartAttempts on explicit manual retryDownload (W2.1).
+      const { recoverInterruptedDownloads } = await import("../../src/server/worker/recovery");
+      const { retryDownload } = await import("../../src/downloads/history");
+      const { readPersistedJobSpec, serializeJobSpec } = await import("../../src/lib/job-spec");
+      const { jobDirectoryName } = await import("../../src/lib/download-paths");
+      const downloadRoot = path.join(root, "w21-downloads");
+      const tempRoot = path.join(downloadRoot, "incomplete");
+      vi.stubEnv("DOWNLOAD_FOLDER_PATH", downloadRoot);
+      vi.stubEnv("DOWNLOAD_TEMP_PATH", tempRoot);
+
+      await prisma.config.upsert({
+        where: { key: "download.path" },
+        create: { key: "download.path", value: downloadRoot },
+        update: { value: downloadRoot },
+      });
+      await prisma.config.upsert({
+        where: { key: "download.autoRetryOnRestart" },
+        create: { key: "download.autoRetryOnRestart", value: "true" },
+        update: { value: "true" },
+      });
+      clearSettingsCache();
+
+      const freshJobId = "w21-auto-retry-fresh";
+      const exhaustedJobId = "w21-auto-retry-exhausted";
+      const corruptJobId = "w21-auto-retry-corrupt";
+      const badTitleJobId = "w21-auto-retry-badtitle";
+      const freshTitle = "AutoRetry.Fresh.S01E01";
+      const freshStagingDir = path.join(tempRoot, jobDirectoryName(freshTitle, freshJobId));
+      const { mkdirSync, symlinkSync } = await import("node:fs");
+      mkdirSync(path.join(freshStagingDir, "segments"), { recursive: true });
+      writeFileSync(path.join(freshStagingDir, "partial.mp4"), "stale-bytes");
+      writeFileSync(path.join(freshStagingDir, "segments", "seg0.ts"), "stale-seg");
+
+      await prisma.download.createMany({
+        data: [
+          {
+            id: freshJobId,
+            title: freshTitle,
+            status: "downloading",
+            progress: 42,
+            downloadedBytes: BigInt(123456),
+            speed: BigInt(9999),
+            category: "tv",
+            url: "https://example.invalid/fresh.mp4",
+          },
+          {
+            id: exhaustedJobId,
+            title: "AutoRetry.Exhausted.S01E02",
+            status: "converting",
+            category: "tv",
+            url: "https://example.invalid/exhausted.mp4",
+            mediaExpectations: serializeJobSpec({
+              schema: "job_spec_v1",
+              transport: "mp4",
+              restartAttempts: 1,
+            }),
+          },
+          {
+            id: corruptJobId,
+            title: "AutoRetry.Corrupt.S01E03",
+            status: "downloading",
+            category: "tv",
+            url: "https://example.invalid/corrupt.mp4",
+            mediaExpectations: "{corrupt-json",
+          },
+          {
+            id: badTitleJobId,
+            title: "../escape-title",
+            status: "downloading",
+            category: "tv",
+            url: "https://example.invalid/badtitle.mp4",
+          },
+        ],
+      });
+
+      const recoveredCount = await recoverInterruptedDownloads();
+      expect(recoveredCount).toBe(4);
+
+      // Fresh job: staging directory removed and row requeued with restartAttempts=1.
+      expect(existsSync(freshStagingDir)).toBe(false);
+      const requeued = await prisma.download.findUniqueOrThrow({ where: { id: freshJobId } });
+      expect(requeued.status).toBe("queued");
+      expect(requeued.progress).toBe(0);
+      expect(requeued.downloadedBytes).toBe(BigInt(0));
+      expect(requeued.speed).toBe(BigInt(0));
+      expect(requeued.error).toBeNull();
+      expect(readPersistedJobSpec(requeued.mediaExpectations, requeued.url)?.restartAttempts).toBe(
+        1
+      );
+
+      // Already-retried job: marked failed (no infinite crash loop).
+      const exhausted = await prisma.download.findUniqueOrThrow({ where: { id: exhaustedJobId } });
+      expect(exhausted.status).toBe("failed");
+      expect(exhausted.error).toContain("after automatic retry");
+
+      // Corrupt spec and invalid title rows: failed closed instead of requeuing.
+      const corrupt = await prisma.download.findUniqueOrThrow({ where: { id: corruptJobId } });
+      expect(corrupt.status).toBe("failed");
+      const badTitle = await prisma.download.findUniqueOrThrow({ where: { id: badTitleJobId } });
+      expect(badTitle.status).toBe("failed");
+
+      // Symlinked DOWNLOAD_TEMP_PATH must fail closed without touching target files.
+      const outsideTarget = path.join(root, "outside-target");
+      const symlinkJobId = "w21-auto-retry-symlink";
+      const symlinkTitle = "AutoRetry.Symlink.S01E04";
+      const outsideJobDir = path.join(outsideTarget, jobDirectoryName(symlinkTitle, symlinkJobId));
+      mkdirSync(outsideJobDir, { recursive: true });
+      const sentinelFile = path.join(outsideJobDir, "keep.txt");
+      writeFileSync(sentinelFile, "do-not-delete");
+      const symlinkTempRoot = path.join(root, "symlink-temp-root");
+      symlinkSync(outsideTarget, symlinkTempRoot);
+      vi.stubEnv("DOWNLOAD_TEMP_PATH", symlinkTempRoot);
+      await prisma.download.create({
+        data: {
+          id: symlinkJobId,
+          title: symlinkTitle,
+          status: "downloading",
+          category: "tv",
+          url: "https://example.invalid/symlink.mp4",
+        },
+      });
+      expect(await recoverInterruptedDownloads()).toBe(1);
+      expect(existsSync(sentinelFile)).toBe(true);
+      expect(
+        (await prisma.download.findUniqueOrThrow({ where: { id: symlinkJobId } })).status
+      ).toBe("failed");
+      vi.stubEnv("DOWNLOAD_TEMP_PATH", tempRoot);
+
+      // Manual retry resets restartAttempts so the newly queued job gets a fresh automatic retry budget.
+      // Preload download-manager and mark drainRequested so retryDownload's fire-and-forget
+      // triggerDownloadProcessing() resolves immediately as a no-op before test teardown.
+      await import("../../src/server/download-manager");
+      workerState.drainRequested = true;
+      const retried = await retryDownload(exhaustedJobId);
+      expect(retried).not.toBeNull();
+      const manualRetryRow = await prisma.download.findUniqueOrThrow({
+        where: { id: retried!.id },
+      });
+      expect(manualRetryRow.status).toBe("queued");
+      expect(
+        readPersistedJobSpec(manualRetryRow.mediaExpectations, manualRetryRow.url)?.restartAttempts
+      ).toBeUndefined();
     } finally {
+      const { drainDownloadProcessing } = await import("../../src/server/download-manager");
       const { getDownloadWorkerState } = await import("../../src/server/download-worker-state");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      await drainDownloadProcessing();
       const workerState = getDownloadWorkerState();
+      workerState.drainRequested = false;
+      workerState.shuttingDown = false;
       workerState.queuePaused = false;
       workerState.queuePausedHydrated = false;
       vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");

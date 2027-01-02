@@ -59,6 +59,8 @@ export default function SettingsPage() {
     pingufunkApiKeyStatus,
     uiAuthStatus,
     webhookStatus,
+    youtubeCookiesStatus,
+    writesEnabled,
     updateSettings,
     resetSetting,
     refreshSettings,
@@ -295,6 +297,7 @@ export default function SettingsPage() {
                 form={form}
                 settings={settings}
                 webhookStatus={webhookStatus}
+                youtubeCookiesStatus={youtubeCookiesStatus}
                 invalidCredentials={invalidCredentials}
               />
             </TabsContent>
@@ -306,6 +309,7 @@ export default function SettingsPage() {
                 pingufunkApiKeyStatus={pingufunkApiKeyStatus}
                 uiAuthStatus={uiAuthStatus}
                 webhookStatus={webhookStatus}
+                writesEnabled={writesEnabled}
                 invalidCredentials={invalidCredentials}
               />
             </TabsContent>

@@ -86,6 +86,9 @@ export async function startDownloadProcessing(): Promise<void> {
             await processQueue();
           } else {
             await recoverInterruptedDownloads();
+            if (await hasForceQueuedDownload()) {
+              await processQueue();
+            }
           }
         } else {
           await processQueue();

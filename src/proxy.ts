@@ -7,6 +7,7 @@ import {
   UI_SESSION_COOKIE_NAME,
   verifyUiSessionToken,
 } from "@/lib/ui-auth";
+import { getUiSessionEpoch } from "@/lib/ui-session-revocation";
 
 const EXEMPT_EXACT_PATHS = new Set([
   "/api",
@@ -88,10 +89,17 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   if (isExemptPath(pathname)) {
     if (normalizePathname(pathname) === "/login" && auth.state === "enabled") {
       const token = request.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
-      if (verifyUiSessionToken(token, auth.password)) {
-        const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));
-        const target = new URL(nextPath, resolveRequestPublicOrigin(request));
-        return attachSecurityHeaders(request, NextResponse.redirect(target));
+      if (token) {
+        try {
+          const epoch = await getUiSessionEpoch();
+          if (verifyUiSessionToken(token, auth.password, Date.now(), epoch)) {
+            const nextPath = sanitizeNextPath(request.nextUrl.searchParams.get("next"));
+            const target = new URL(nextPath, resolveRequestPublicOrigin(request));
+            return attachSecurityHeaders(request, NextResponse.redirect(target));
+          }
+        } catch {
+          /* Leave /login accessible when session state is temporarily unavailable. */
+        }
       }
     }
     return attachSecurityHeaders(request, NextResponse.next());
@@ -122,8 +130,33 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     );
   }
 
+  let sessionEpoch: number;
+  try {
+    sessionEpoch = await getUiSessionEpoch();
+  } catch {
+    if (isApiPath(pathname)) {
+      return attachSecurityHeaders(
+        request,
+        NextResponse.json(
+          { error: "Web UI session state is temporarily unavailable" },
+          { status: 503, headers: { "Cache-Control": "no-store" } }
+        )
+      );
+    }
+    return attachSecurityHeaders(
+      request,
+      new NextResponse("Web UI session state is temporarily unavailable.", {
+        status: 503,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      })
+    );
+  }
+
   const token = request.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
-  if (verifyUiSessionToken(token, auth.password)) {
+  if (verifyUiSessionToken(token, auth.password, Date.now(), sessionEpoch)) {
     return attachSecurityHeaders(request, NextResponse.next());
   }
 

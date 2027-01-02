@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { assertWritesEnabled, writesEnabled } from "@/lib/write-gate";
+import { YoutubeCookiesConfigurationError } from "@/lib/ytdlp-cookies";
 import {
   readYoutubeCataloguePage,
   readYoutubeMetadata,
@@ -220,11 +221,13 @@ async function scanCatalogue(
           : "failed",
       message: controller.signal.aborted
         ? "Scan beendet; kein neuer Index veröffentlicht."
-        : error instanceof YoutubeCatalogueError ||
-            error instanceof YoutubeMetadataError ||
-            error instanceof YoutubeCatalogueDataError
-          ? error.message
-          : "Metadatenscan fehlgeschlagen; letzter vollständiger Index bleibt erhalten.",
+        : error instanceof YoutubeCookiesConfigurationError
+          ? "YouTube-Cookies-Datei (PINGUFUNK_YTDLP_COOKIES_FILE) ist fehlkonfiguriert."
+          : error instanceof YoutubeCatalogueError ||
+              error instanceof YoutubeMetadataError ||
+              error instanceof YoutubeCatalogueDataError
+            ? error.message
+            : "Metadatenscan fehlgeschlagen; letzter vollständiger Index bleibt erhalten.",
     };
     try {
       if (writesEnabled() && (await loadRegistry()).revision === loaded.revision)

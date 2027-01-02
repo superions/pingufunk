@@ -6,6 +6,7 @@ import { describeError, logger } from "@/lib/logger";
 import { recordActivity } from "@/lib/activity-log";
 import { getUiAuthStatus } from "@/lib/ui-auth";
 import { getWebhookStatus, warmNotificationSettingsSnapshot } from "@/lib/notifications";
+import { getYoutubeCookiesStatus } from "@/lib/ytdlp-cookies";
 import { CredentialConfigurationError } from "@/lib/credential-settings";
 import { parseProxyUrl } from "@/lib/proxy-fetch";
 import {
@@ -174,9 +175,10 @@ export const GET = withApiHandler(
         arrCredentials.push(`${key.split(".")[1]}=${credential.status}`);
       if (key === "api.pingufunk.key") pingufunkApiKeyStatus = credential.status;
     }
-    const [uiAuthStatus, webhookStatus] = await Promise.all([
+    const [uiAuthStatus, webhookStatus, youtubeCookiesStatus] = await Promise.all([
       getUiAuthStatus(),
       getWebhookStatus(),
+      getYoutubeCookiesStatus(),
     ]);
     return NextResponse.json(
       Object.fromEntries(
@@ -194,6 +196,7 @@ export const GET = withApiHandler(
           "X-Pingufunk-Api-Key-Status": pingufunkApiKeyStatus,
           "X-Pingufunk-Ui-Auth-Status": uiAuthStatus,
           "X-Pingufunk-Webhook-Status": webhookStatus,
+          "X-Pingufunk-Youtube-Cookies-Status": youtubeCookiesStatus,
           ...(invalidCredentials.length > 0
             ? { "X-Pingufunk-Invalid-Credentials": invalidCredentials.join(",") }
             : {}),

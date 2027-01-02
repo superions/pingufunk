@@ -9,6 +9,7 @@ import {
   youtubeSaveSchema,
   YoutubeCatalogueDataError,
 } from "@/lib/youtube-catalogue";
+import { YoutubeCookiesConfigurationError } from "@/lib/ytdlp-cookies";
 import { YoutubeMetadataError } from "@/sources/registry";
 import {
   youtubeCatalogueSnapshot,
@@ -35,15 +36,19 @@ function failure(error: unknown) {
   const status =
     error instanceof YoutubeCatalogueError
       ? error.status
-      : error instanceof YoutubeMetadataError || error instanceof YoutubeCatalogueDataError
-        ? 502
-        : 503;
+      : error instanceof YoutubeCookiesConfigurationError
+        ? 503
+        : error instanceof YoutubeMetadataError || error instanceof YoutubeCatalogueDataError
+          ? 502
+          : 503;
   const message =
-    error instanceof YoutubeCatalogueError ||
-    error instanceof YoutubeMetadataError ||
-    error instanceof YoutubeCatalogueDataError
-      ? error.message
-      : "YouTube-Katalog unbestätigt. Gespeicherten Stand neu laden.";
+    error instanceof YoutubeCookiesConfigurationError
+      ? "YouTube-Cookies-Datei (PINGUFUNK_YTDLP_COOKIES_FILE) ist fehlkonfiguriert."
+      : error instanceof YoutubeCatalogueError ||
+          error instanceof YoutubeMetadataError ||
+          error instanceof YoutubeCatalogueDataError
+        ? error.message
+        : "YouTube-Katalog unbestätigt. Gespeicherten Stand neu laden.";
   return NextResponse.json(
     { error: message, ...(status === 500 ? { committed: "unknown" } : {}) },
     { status }

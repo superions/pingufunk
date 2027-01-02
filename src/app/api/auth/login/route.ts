@@ -12,6 +12,7 @@ import {
   UI_SESSION_TTL_SECONDS,
   verifyUiPassword,
 } from "@/lib/ui-auth";
+import { getUiSessionEpoch, UiSessionEpochUnavailableError } from "@/lib/ui-session-revocation";
 
 export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ request }) => {
   const auth = await getUiAuthConfig();
@@ -59,8 +60,21 @@ export const POST = withApiHandler({ scope: "Auth", csrf: true }, async ({ reque
     return NextResponse.json({ error: "Ungültiges Passwort" }, { status: 401 });
   }
 
+  let sessionEpoch: number;
+  try {
+    sessionEpoch = await getUiSessionEpoch({ bypassCache: true });
+  } catch (error) {
+    if (error instanceof UiSessionEpochUnavailableError) {
+      return NextResponse.json(
+        { error: "Sitzungsstatus derzeit nicht verfügbar." },
+        { status: 503 }
+      );
+    }
+    throw error;
+  }
+
   clearLoginFailures(clientKey);
-  const token = createUiSessionToken(auth.password);
+  const token = createUiSessionToken(auth.password, Date.now(), sessionEpoch);
   const response = NextResponse.json({ success: true, enabled: true });
   response.cookies.set(UI_SESSION_COOKIE_NAME, token, {
     httpOnly: true,

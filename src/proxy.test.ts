@@ -1,9 +1,23 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+
+const { getUiSessionEpochMock } = vi.hoisted(() => ({
+  getUiSessionEpochMock: vi.fn<() => Promise<number>>(),
+}));
+
+vi.mock("@/lib/ui-session-revocation", () => ({
+  getUiSessionEpoch: getUiSessionEpochMock,
+}));
+
 import { createUiSessionToken, UI_SESSION_COOKIE_NAME } from "@/lib/ui-auth";
 import { proxy } from "./proxy";
 
 describe("Next 16 reverse-proxy redirect origin resolution (P1.3)", () => {
+  beforeEach(() => {
+    getUiSessionEpochMock.mockReset();
+    getUiSessionEpochMock.mockResolvedValue(0);
+  });
+
   afterEach(() => {
     delete process.env.PINGUFUNK_UI_PASSWORD;
     delete process.env.PINGUFUNK_UI_PASSWORD_FILE;

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -2003,6 +2003,270 @@ for (const provider of backends) {
       await db.prisma.config.deleteMany({
         where: { key: { in: ["download.path", "download.convertToMkv"] } },
       });
+    }
+  }, 30_000);
+
+  it(`revokes all Web-UI sessions durably via monotonic epoch and reports YouTube cookies status on ${provider} (W2.1)`, async () => {
+    directory = mkdtempSync(path.join(tmpdir(), "pingufunk-w21-auth-"));
+    const target = provider === "postgresql" ? new URL(pgUrl!) : null;
+    target?.searchParams.set("schema", "p12_settings");
+    const dbUrl = target?.href ?? `file:${path.join(directory, "db.sqlite")}`;
+    const cookiesFile = path.join(directory, "yt_cookies.txt");
+    writeFileSync(
+      cookiesFile,
+      "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t1893456000\tCONSENT\tYES+cb\n",
+      "utf8"
+    );
+
+    vi.stubEnv("DATABASE_URL", dbUrl);
+    vi.stubEnv("DATABASE_URL_FILE", undefined);
+    vi.stubEnv("DATABASE_PROVIDER", provider);
+    vi.stubEnv("PINGUFUNK_WRITES_ENABLED", "1");
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD", "w21-integration-secret");
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD_FILE", undefined);
+    vi.stubEnv("PINGUFUNK_YTDLP_COOKIES_FILE", cookiesFile);
+    expect(
+      spawnSync(process.execPath, [path.resolve("scripts/database-migrate.mjs")], {
+        env: process.env,
+        encoding: "utf8",
+        timeout: 30_000,
+      }).status
+    ).toBe(0);
+
+    vi.resetModules();
+    const { prisma } = await import("@/lib/db");
+    disconnect = () => prisma.$disconnect();
+    const {
+      UI_SESSION_EPOCH_KEY,
+      getUiSessionEpoch,
+      resetUiSessionEpochCacheForTest,
+      revokeAllUiSessions,
+    } = await import("@/lib/ui-session-revocation");
+    const { UI_SESSION_COOKIE_NAME, resetLoginRateLimitsForTest } = await import("@/lib/ui-auth");
+    const { POST: loginRoute } = await import("@/app/api/auth/login/route");
+    const { GET: sessionRoute } = await import("@/app/api/auth/session/route");
+    const { POST: logoutAllRoute } = await import("@/app/api/auth/logout-all/route");
+    const {
+      GET: settingsGetRoute,
+      POST: settingsPostRoute,
+      DELETE: settingsDeleteRoute,
+    } = await import("@/app/api/settings/route");
+    const { GET: exportRoute } = await import("@/app/api/settings/export/route");
+    const { POST: importRoute } = await import("@/app/api/settings/import/route");
+    const { proxy } = await import("@/proxy");
+
+    try {
+      await prisma.config.deleteMany({ where: { key: UI_SESSION_EPOCH_KEY } });
+      resetUiSessionEpochCacheForTest();
+      resetLoginRateLimitsForTest();
+
+      // 1. Login issues an epoch-0 v2 cookie accepted by proxy + /api/auth/session.
+      const login1 = await loginRoute(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          method: "POST",
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ password: "w21-integration-secret" }),
+        })
+      );
+      expect(login1.status).toBe(200);
+      const token0 = login1.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
+      expect(token0?.startsWith("v2.0.")).toBe(true);
+
+      const session0 = await sessionRoute(
+        new NextRequest("http://localhost:3000/api/auth/session", {
+          headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token0}` },
+        })
+      );
+      expect(session0.status).toBe(200);
+      expect(await session0.json()).toEqual({
+        enabled: true,
+        authenticated: true,
+        status: "present",
+      });
+
+      // 2. Unauthenticated logout-all is rejected with 401; authenticated logout-all increments epoch to 1.
+      const unauthRevoke = await logoutAllRoute(
+        new NextRequest("http://localhost:3000/api/auth/logout-all", {
+          method: "POST",
+          headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+        })
+      );
+      expect(unauthRevoke.status).toBe(401);
+
+      const revokeRes = await logoutAllRoute(
+        new NextRequest("http://localhost:3000/api/auth/logout-all", {
+          method: "POST",
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            Cookie: `${UI_SESSION_COOKIE_NAME}=${token0}`,
+          },
+        })
+      );
+      expect(revokeRes.status).toBe(200);
+      expect(await revokeRes.json()).toEqual({ success: true, enabled: true });
+
+      const storedEpoch = await prisma.config.findUnique({ where: { key: UI_SESSION_EPOCH_KEY } });
+      expect(storedEpoch?.value).toBe("1");
+
+      // 3. Previously valid token0 is immediately rejected by proxy & /api/auth/session.
+      const staleProxyRes = await proxy(
+        new NextRequest("http://localhost:3000/api/settings", {
+          headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token0}` },
+        })
+      );
+      expect(staleProxyRes.status).toBe(401);
+
+      const staleSessionRes = await sessionRoute(
+        new NextRequest("http://localhost:3000/api/auth/session", {
+          headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token0}` },
+        })
+      );
+      expect(await staleSessionRes.json()).toEqual({
+        enabled: true,
+        authenticated: false,
+        status: "present",
+      });
+
+      // 4. Immediate same-second relogin receives epoch-1 token that unlocks proxy + settings.
+      const login2 = await loginRoute(
+        new NextRequest("http://localhost:3000/api/auth/login", {
+          method: "POST",
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ password: "w21-integration-secret" }),
+        })
+      );
+      expect(login2.status).toBe(200);
+      const token1 = login2.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
+      expect(token1?.startsWith("v2.1.")).toBe(true);
+
+      const freshProxyRes = await proxy(
+        new NextRequest("http://localhost:3000/api/settings", {
+          headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token1}` },
+        })
+      );
+      expect(freshProxyRes.status).toBe(200);
+
+      // 5. Internal epoch key is never readable, writable, deletable, exportable, or importable
+      // via /api/settings*, and GET /api/settings exposes X-Pingufunk-Youtube-Cookies-Status.
+      const settingsRes = await settingsGetRoute(
+        new NextRequest("http://localhost:3000/api/settings")
+      );
+      expect(settingsRes.status).toBe(200);
+      expect(settingsRes.headers.get("x-pingufunk-youtube-cookies-status")).toBe("present");
+      const settingsBody = (await settingsRes.json()) as Record<string, string>;
+      expect(settingsBody[UI_SESSION_EPOCH_KEY]).toBeUndefined();
+
+      expect(
+        (
+          await settingsGetRoute(
+            new NextRequest(
+              `http://localhost:3000/api/settings?key=${encodeURIComponent(UI_SESSION_EPOCH_KEY)}`
+            )
+          )
+        ).status
+      ).toBe(404);
+      expect(
+        (
+          await settingsPostRoute(
+            new NextRequest("http://localhost:3000/api/settings", {
+              method: "POST",
+              headers: {
+                Host: "localhost:3000",
+                Origin: "http://localhost:3000",
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ key: UI_SESSION_EPOCH_KEY, value: "0" }),
+            })
+          )
+        ).status
+      ).toBe(404);
+      expect(
+        (
+          await settingsDeleteRoute(
+            new NextRequest(
+              `http://localhost:3000/api/settings?key=${encodeURIComponent(UI_SESSION_EPOCH_KEY)}`,
+              {
+                method: "DELETE",
+                headers: { Host: "localhost:3000", Origin: "http://localhost:3000" },
+              }
+            )
+          )
+        ).status
+      ).toBe(400);
+
+      const exportRes = await exportRoute(
+        new NextRequest("http://localhost:3000/api/settings/export")
+      );
+      const exportBody = (await exportRes.json()) as {
+        schema: string;
+        exportedAt: string;
+        settings: Record<string, string>;
+        rulesets: unknown[];
+        youtube: unknown;
+      };
+      expect(exportBody.settings[UI_SESSION_EPOCH_KEY]).toBeUndefined();
+
+      const importInternalRes = await importRoute(
+        new NextRequest("http://localhost:3000/api/settings/import", {
+          method: "POST",
+          headers: {
+            Host: "localhost:3000",
+            Origin: "http://localhost:3000",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            ...exportBody,
+            settings: { ...exportBody.settings, [UI_SESSION_EPOCH_KEY]: "0" },
+          }),
+        })
+      );
+      expect(importInternalRes.status).toBe(400);
+
+      // 6. Concurrent revokeAllUiSessions() stays strictly monotonic and never downgrades cache.
+      const concurrent = await Promise.all([revokeAllUiSessions(), revokeAllUiSessions()]);
+      expect(new Set(concurrent).size).toBe(2);
+      const highestEpoch = Math.max(...concurrent);
+      expect(highestEpoch).toBe(3);
+      expect(await getUiSessionEpoch()).toBe(highestEpoch);
+
+      // 7. Corrupt persisted epoch fails closed immediately even when cache was previously warm.
+      await prisma.config.update({
+        where: { key: UI_SESSION_EPOCH_KEY },
+        data: { value: "not-a-number" },
+      });
+      await expect(getUiSessionEpoch({ bypassCache: true })).rejects.toThrow();
+      // Subsequent cached proxy/session reads must also fail closed (stale cache cleared on corruption).
+      expect(
+        (
+          await proxy(
+            new NextRequest("http://localhost:3000/api/settings", {
+              headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token1}` },
+            })
+          )
+        ).status
+      ).toBe(503);
+      expect(
+        (
+          await sessionRoute(
+            new NextRequest("http://localhost:3000/api/auth/session", {
+              headers: { Cookie: `${UI_SESSION_COOKIE_NAME}=${token1}` },
+            })
+          )
+        ).status
+      ).toBe(503);
+    } finally {
+      resetUiSessionEpochCacheForTest();
+      resetLoginRateLimitsForTest();
+      await prisma.config.deleteMany({ where: { key: UI_SESSION_EPOCH_KEY } });
     }
   }, 30_000);
 }

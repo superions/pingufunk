@@ -47,6 +47,7 @@ function makeSettingsResponse(overrides: Record<string, string> = {}) {
       "X-Pingufunk-Api-Key-Status": "present",
       "X-Pingufunk-Ui-Auth-Status": "missing",
       "X-Pingufunk-Webhook-Status": "invalid",
+      "X-Pingufunk-Youtube-Cookies-Status": "present",
     }),
   };
 }
@@ -74,6 +75,7 @@ describe("SettingsProvider / useSettings", () => {
     expect(result.current.pingufunkApiKeyStatus).toBe("present");
     expect(result.current.uiAuthStatus).toBe("missing");
     expect(result.current.webhookStatus).toBe("invalid");
+    expect(result.current.youtubeCookiesStatus).toBe("present");
   });
 
   it("skips fetching /api/settings on /login and settles isLoading=false", async () => {

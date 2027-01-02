@@ -1,16 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+
+const { getUiSessionEpochMock } = vi.hoisted(() => ({
+  getUiSessionEpochMock: vi.fn<() => Promise<number>>(),
+}));
+
+vi.mock("@/lib/ui-session-revocation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ui-session-revocation")>()),
+  getUiSessionEpoch: getUiSessionEpochMock,
+}));
+
 import {
   resetLoginRateLimitsForTest,
   UI_SESSION_COOKIE_NAME,
   verifyUiSessionToken,
 } from "@/lib/ui-auth";
+import { UiSessionEpochUnavailableError } from "@/lib/ui-session-revocation";
 import { POST } from "./route";
 
 describe("/api/auth/login route", () => {
   beforeEach(() => {
     vi.unstubAllEnvs();
     resetLoginRateLimitsForTest();
+    getUiSessionEpochMock.mockReset();
+    getUiSessionEpochMock.mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -131,5 +144,42 @@ describe("/api/auth/login route", () => {
       expect((await loginAttempt("wrong-pass", "203.0.113.30")).status).toBe(401);
     }
     expect((await loginAttempt("valid-password-123", "203.0.113.30")).status).toBe(429);
+  });
+
+  it("binds issued session cookies to the active revocation epoch and fails closed with 503 if epoch read fails (W2.1)", async () => {
+    vi.stubEnv("PINGUFUNK_UI_PASSWORD", "epoch-login-pass");
+    getUiSessionEpochMock.mockResolvedValueOnce(4);
+
+    const okRes = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ password: "epoch-login-pass" }),
+      })
+    );
+    expect(okRes.status).toBe(200);
+    const cookie = okRes.cookies.get(UI_SESSION_COOKIE_NAME)?.value;
+    expect(cookie?.startsWith("v2.4.")).toBe(true);
+    expect(verifyUiSessionToken(cookie, "epoch-login-pass", Date.now(), 4)).toBe(true);
+    expect(verifyUiSessionToken(cookie, "epoch-login-pass", Date.now(), 0)).toBe(false);
+
+    getUiSessionEpochMock.mockRejectedValueOnce(new UiSessionEpochUnavailableError());
+    const outageRes = await POST(
+      new NextRequest("http://localhost:3000/api/auth/login", {
+        method: "POST",
+        headers: {
+          Host: "localhost:3000",
+          Origin: "http://localhost:3000",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ password: "epoch-login-pass" }),
+      })
+    );
+    expect(outageRes.status).toBe(503);
+    expect(outageRes.cookies.get(UI_SESSION_COOKIE_NAME)).toBeUndefined();
   });
 });

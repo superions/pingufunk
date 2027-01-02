@@ -44,6 +44,7 @@ const jobSpecSchema = z
     audioLanguage: z.string().min(2).max(12).nullable().optional(),
     youtubeRef: youtubeSourceReferenceSchema.optional(),
     programmeBinding: programmeBindingSchema.optional(),
+    restartAttempts: z.number().int().min(0).max(5).optional(),
   })
   .strict()
   .superRefine((spec, ctx) => {

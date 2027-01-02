@@ -17,7 +17,7 @@ import {
   validateCategory,
   validateReleaseTitle,
 } from "@/lib/download-paths";
-import { JobSpecError, readPersistedJobSpec } from "@/lib/job-spec";
+import { JobSpecError, readPersistedJobSpec, serializeJobSpec } from "@/lib/job-spec";
 import { describeError, logger } from "@/lib/logger";
 import { triggerDownloadProcessing } from "./queue-mutations";
 
@@ -270,7 +270,13 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
   validateReleaseTitle(download.title);
 
   // Do not let a retry downgrade corrupt v1 data or inherit a prior probe result.
-  readPersistedJobSpec(download.mediaExpectations, download.url);
+  // Manual retries also reset any automatic restart recovery attempt counter.
+  const parsedSpec = readPersistedJobSpec(download.mediaExpectations, download.url);
+  let nextExpectations = download.mediaExpectations ?? null;
+  if (parsedSpec && parsedSpec.restartAttempts !== undefined) {
+    const { restartAttempts: _reset, ...cleanSpec } = parsedSpec;
+    nextExpectations = serializeJobSpec(cleanSpec);
+  }
 
   // A failed insertion must not discard the old history entry; a new ID owns
   // the retry so its temp and completed paths cannot collide with the old job.
@@ -285,7 +291,7 @@ export async function retryDownload(nzoId: string): Promise<{ id: string } | nul
         status: "queued",
         progress: 0,
         priority: download.priority,
-        mediaExpectations: download.mediaExpectations ?? null,
+        mediaExpectations: nextExpectations,
       },
     });
     await tx.download.delete({ where: { id: nzoId } });
